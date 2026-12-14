@@ -5,7 +5,6 @@
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	setExecutorsTestContext();
 	import { onDestroy, tick, untrack } from 'svelte';
-	import { SubagentToolbarState } from '$lib/chat/transcript/subagent-toolbar-state.svelte.js';
 	import ConversationWorkspace from '../ConversationWorkspace.svelte';
 	import ConversationPanel from '../ConversationPanel.svelte';
 	import {
@@ -185,6 +184,7 @@
 	setChatSessions(sessions as never);
 	setSidebarOrder({ moveChatToBoundary: async () => null });
 	setLocalSettings({
+		hiddenToolTypes: [],
 		...COMPOSER_STATUS_BAR_DEFAULTS,
 		autoScrollToBottom: true,
 		get composerStatusBarCommit() {
@@ -355,7 +355,6 @@
 	setConversationPanels(conversationPanels);
 	const conversationPanel = conversationPanels.panel(CANONICAL_CHAT_SURFACE_ID)!;
 
-	const subagentToolbar = new SubagentToolbarState();
 	let panelActions = $state.raw<ConversationPanelActions | null>(null);
 	let branchAction = Promise.resolve();
 	let showTestLayer = $state(false);
@@ -470,7 +469,6 @@
 	{onRegisterAppendToDraft}
 	isVisible={!showTestLayer}
 	isPresented={true}
-	{subagentToolbar}
 	onRegisterPanelActions={(actions) => (panelActions = actions)}
 />
 <ConversationPanel

@@ -36,7 +36,8 @@ test('Composer status bar items follow Appearance settings', async () => {
     const branch = page.getByRole('button', { name: /current ref/ });
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
     async function expectMinimalTray() {
-      await browserExpect(bar.getByRole('button', { name: 'Delegated chats', exact: true })).toBeVisible();
+      await browserExpect(bar).toBeVisible();
+      await browserExpect(bar.getByRole('button')).toHaveCount(0);
       await browserExpect(pathButton).toHaveCount(0);
       await browserExpect(commit).toHaveCount(0);
       await browserExpect(branch).toHaveCount(0);
@@ -55,6 +56,8 @@ test('Composer status bar items follow Appearance settings', async () => {
     }
 
     await browserExpect(bar).toHaveAttribute('aria-busy', 'false');
+    await browserExpect(bar.getByRole('button')).toHaveCount(1);
+    await browserExpect(bar.getByRole('button')).toHaveAccessibleName(`Change project path: ${plainFolder}`);
     await browserExpect(commit).toHaveCount(0);
     await browserExpect(branch).toHaveCount(0);
     await setOptions({ 'Project path': false });

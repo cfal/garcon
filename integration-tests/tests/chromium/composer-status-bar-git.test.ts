@@ -54,7 +54,7 @@ test('Composer status bar shows the path during repository classification and ke
       const tray = page.locator('[data-composer-status-bar="idle"]');
       await browserExpect(tray).toHaveAttribute('aria-busy', 'true');
       await browserExpect(tray.locator('[data-composer-project-path]')).toHaveAccessibleName(`Change project path: ${project}`);
-      await browserExpect(tray.getByRole('button', { name: 'Delegated chats', exact: true })).toBeVisible();
+      await browserExpect(tray.locator('[data-agents-trigger]')).toHaveCount(0);
       await browserExpect(gitButton).toHaveCount(0);
     } finally {
       release.resolve();

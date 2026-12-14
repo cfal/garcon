@@ -1,7 +1,9 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { getAsyncQuestionController, setAsyncQuestionPanel } from '$lib/chat/conversation/async-question-context.js';
-	import DelegatedChatsButton from './DelegatedChatsButton.svelte';
+	import { panelSubagents, revealPanelSubagentTool } from '$lib/chat/transcript/panel-subagents.js';
+	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management.js';
+	import AgentsButton from './AgentsButton.svelte';
 	import ConversationFeed from './transcript/ConversationFeed.svelte';
 	import ConversationPanelScrollControls from './ConversationPanelScrollControls.svelte';
 	import ConversationPanelStatusDock from './ConversationPanelStatusDock.svelte';
@@ -122,6 +124,33 @@
 	const queue = $derived(conversationUi.getExecutionControl(chatId)?.queue ?? null);
 	const pendingPermissions = $derived(conversationUi.pendingPermissionsFor(chatId));
 	const isProcessing = $derived(sessions.isChatProcessing(chatId));
+	const currentPanel = $derived(
+		isVisible && panel.surfaceId === surfaceId && panel.chatId === chatId &&
+			panel.transcript.activeChatId === chatId ? panel : null,
+	);
+	const nativeEntries = $derived(currentPanel ? panelSubagents(currentPanel.transcript, isProcessing) : []);
+	const subagents: SubagentManagementEntry[] = $derived(
+		nativeEntries.length > 0 && localSettings.hiddenToolTypes.includes('codex-subagent-tool-use')
+			? nativeEntries.map(({ anchorId: _anchorId, ...entry }) => entry)
+			: nativeEntries,
+	);
+	const onJumpToTool = $derived.by(() => {
+		const source = panel;
+		const viewId = source.transcript.transcriptViewId;
+		function canJump(anchorId: string) {
+			return source === currentPanel && source.isPresentationVisible &&
+				Boolean(viewId) && source.transcript.transcriptViewId === viewId &&
+				subagents.some((entry) => entry.anchorId === anchorId);
+		}
+		return async (anchorId: string) => {
+			if (!canJump(anchorId)) return;
+			if (revealPanelSubagentTool(source.transcript, anchorId)) {
+				await tick();
+				if (!canJump(anchorId)) return;
+			}
+			void source.scroll.jumpToDomAnchor(anchorId);
+		};
+	});
 	const canInterrupt = $derived(
 		isProcessing && panel.lifecycle.loadingStatus?.can_interrupt !== false,
 	);
@@ -193,7 +222,7 @@
 	let scrollContainer = $state<HTMLDivElement | null>(null);
 	let conversationViewport = $state<ConversationViewportPort | null>(null);
 	let queueControlsContainer = $state<HTMLDivElement>();
-	let delegatesButton = $state<{ close(): void }>();
+	let agentsButton = $state<{ close(): void }>();
 	let queuePresentation = $state<{ prepareForHide(): void }>();
 	let feedPresentation = $state<ConversationFeedPresentationPort | null>(null);
 	let detachedRestoreTarget: ConversationPanelRestoreTarget | null = null;
@@ -218,11 +247,11 @@
 				captureRestoreTarget: () =>
 					feedPresentation?.captureRestoreTarget() ?? detachedRestoreTarget,
 				closeTransients: () => {
-					delegatesButton?.close();
+					agentsButton?.close();
 					feedPresentation?.closeTransients();
 				},
 				prepareForHide: () => {
-					delegatesButton?.close();
+					agentsButton?.close();
 					feedPresentation?.prepareForHide();
 					queuePresentation?.prepareForHide();
 				},
@@ -428,8 +457,10 @@
 		onCommit={() => actions?.openCommit(surfaceId, chatId)}
 	>
 		{#snippet delegates()}
-			<DelegatedChatsButton
-				bind:this={delegatesButton}
+			<AgentsButton
+				bind:this={agentsButton}
+				{subagents}
+				{onJumpToTool}
 				parentChatId={chatId}
 				isMobile={appShell.isMobile}
 				onSelect={(targetChatId) => actions?.selectDelegate(surfaceId, chatId, targetChatId)}

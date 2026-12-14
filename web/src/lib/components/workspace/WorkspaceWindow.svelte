@@ -6,7 +6,6 @@
 	import ConversationPanel from '$lib/components/chat/ConversationPanel.svelte';
 	import { resolveChatSurfacePresentation } from '$lib/components/chat/chat-surface-presentation.js';
 	import type { ConversationPanelActions } from '$lib/components/chat/conversation-panel-actions.js';
-	import SubagentManagementControl from '$lib/components/chat/SubagentManagementControl.svelte';
 	import {
 		getChatSessions,
 		getConversationPanels,
@@ -23,7 +22,6 @@
 		type WorkspaceWindowDropZonePresentation,
 	} from '$lib/workspace/window-drop-geometry.js';
 	import type { RenderedPortablePresentation } from '$lib/workspace/visible-presentations.js';
-	import type { SubagentToolbarState } from '$lib/chat/transcript/subagent-toolbar-state.svelte.js';
 	import type { SurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
 	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 	import PortableSurfaceFrame from './PortableSurfaceFrame.svelte';
@@ -46,7 +44,6 @@
 		panelActions,
 		composerInsetPx,
 		composerNotice,
-		subagentToolbar,
 		titlebarMetrics,
 		surfaceMenuItems,
 		frameBridge,
@@ -66,7 +63,6 @@
 		panelActions: ConversationPanelActions | null;
 		composerInsetPx: number;
 		composerNotice: ComposerAvailabilityNoticePresentation | null;
-		subagentToolbar: SubagentToolbarState;
 		titlebarMetrics: WorkspaceWindowTitlebarMetrics;
 		surfaceMenuItems?: WorkspaceWindowSurfaceMenuItems;
 		frameBridge(surfaceId: string): SurfaceFrameBridge;
@@ -83,7 +79,6 @@
 	const localSettings = getLocalSettings();
 	const snapshot = $derived(workspace.layout.snapshot);
 	const activeSurface = $derived(snapshot.surfaces[workspaceWindow.tabs.activeId] ?? null);
-	const activeChatIsLive = $derived(isCurrent && activeSurface?.type === 'chat');
 	const activeSurfaceIsCommandOwner = $derived(
 		isVisible &&
 			workspace.focusOwner.kind !== 'chat-list' &&
@@ -313,21 +308,7 @@
 		{isCurrent}
 		{surfaceMenuItems}
 		{titlebarMetrics}
-	>
-		{#snippet auxiliaryActions()}
-			{#if activeChatIsLive && subagentToolbar.model}
-				<SubagentManagementControl
-					model={subagentToolbar.model}
-					sizing={{
-						controlHeightPx: titlebarMetrics.controlSizePx + 4,
-						iconSizePx: titlebarMetrics.iconSizePx,
-						fontSizePx: titlebarMetrics.labelFontSizePx + 2,
-					}}
-					onJumpToTool={(anchorId) => subagentToolbar.jumpToTool(anchorId)}
-				/>
-			{/if}
-		{/snippet}
-	</WorkspaceWindowTitleBar>
+	/>
 	<div
 		class={cn(
 			'relative min-h-0 flex-1 overflow-hidden',

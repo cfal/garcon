@@ -11,11 +11,9 @@
 		type WorkspaceChatActions,
 	} from '$lib/context';
 	import ConversationWorkspace from './ConversationWorkspace.svelte';
-	import SubagentManagementControl from './SubagentManagementControl.svelte';
 	import CurrentChatMenu from '$lib/components/layout/CurrentChatMenu.svelte';
 	import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 	import { INITIAL_VISIBLE_MESSAGES } from '$lib/chat/transcript/active-transcript-state.svelte.js';
-	import type { SubagentToolbarState } from '$lib/chat/transcript/subagent-toolbar-state.svelte.js';
 	import type {
 		UserMessageNavigatorCommand,
 		UserMessageNavigatorRegistration,
@@ -49,7 +47,6 @@
 		onRegisterPanelActions,
 		onComposerHeightChange,
 		onComposerNoticeChange,
-		subagentToolbar,
 		chatActions = noopChatActions,
 		transcriptCache: providedTranscriptCache,
 	}: {
@@ -63,7 +60,6 @@
 		onRegisterPanelActions?: (actions: ConversationPanelActions | null) => void;
 		onComposerHeightChange?: (height: number) => void;
 		onComposerNoticeChange?: (notice: ComposerAvailabilityNoticePresentation | null) => void;
-		subagentToolbar: SubagentToolbarState;
 		chatActions?: WorkspaceChatActions;
 		transcriptCache?: ChatTranscriptCache;
 	} = $props();
@@ -129,19 +125,10 @@
 
 <div class="relative flex h-full flex-col" inert={!isInteractive}>
 	{#if isMobile}
-		{@const toolbarModel = mobileToolbarChat ? subagentToolbar.model : null}
 		<div
 			data-mobile-chat-toolbar
-			class="pointer-events-none absolute inset-x-3 top-3 z-20 flex min-w-0 items-start justify-between gap-2"
+			class="pointer-events-none absolute inset-x-3 top-3 z-20 flex min-w-0 items-start justify-end"
 		>
-			<div class="pointer-events-auto min-w-0">
-				{#if toolbarModel}
-					<SubagentManagementControl
-						model={toolbarModel}
-						onJumpToTool={(anchorId) => subagentToolbar.jumpToTool(anchorId)}
-					/>
-				{/if}
-			</div>
 			<div data-mobile-current-chat-menu class="pointer-events-auto shrink-0">
 				<CurrentChatMenu
 					selectedChat={mobileToolbarChat}
@@ -193,7 +180,6 @@
 		data-conversation-workspace-layer
 	>
 		<ConversationWorkspace
-			{subagentToolbar}
 			isPresented={conversationWorkspacePresented}
 			onRegisterSubmit={(submit) => onRegisterSubmit?.(submit)}
 			onRegisterUserMessageNavigator={handleRegisterUserMessageNavigator}

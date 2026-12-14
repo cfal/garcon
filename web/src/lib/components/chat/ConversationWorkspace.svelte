@@ -15,13 +15,11 @@
 	import { createConversationPanelActions } from './conversation-panel-action-dispatcher.js';
 	import { INITIAL_VISIBLE_MESSAGES } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 	import { recentRecallPrompts } from '$lib/chat/composer/prompt-recall';
-	import { UserMessage } from '$shared/chat-types';
 	import { sameGitProject } from '$lib/git/targets/git-target.js';
 	import type { ProjectTarget } from '$shared/project-resolution';
 	import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 	import { ComposerState } from '$lib/chat/composer/composer.svelte.js';
 	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
-	import type { SubagentToolbarState } from '$lib/chat/transcript/subagent-toolbar-state.svelte.js';
 	import { AgentState } from '$lib/chat/conversation/agent-state.svelte.js';
 	import {
 		reloadChatFromNative,
@@ -47,7 +45,6 @@
 	import { QueuedInputEditorState } from '$lib/chat/conversation/queued-input-editor-state.svelte.js';
 	import type { QueueEntry } from '$lib/types/chat';
 	import { isChatProcessing } from '$lib/chat/sessions/chat-processing.js';
-	import { buildSubagentManagementModel } from '$lib/chat/transcript/subagent-management.js';
 	import { playCompletionSound } from '$lib/notifications/completion-sound.js';
 	import {
 		getChatSessions,
@@ -91,7 +88,6 @@
 		onComposerHeightChange?: (height: number) => void;
 		onComposerNoticeChange?: (notice: ComposerAvailabilityNoticePresentation | null) => void;
 		onChooseProjectFolder?: (chatId: string) => void;
-		subagentToolbar: SubagentToolbarState;
 		transcriptCache?: ChatTranscriptCache;
 		reserveMobileToolbar?: boolean;
 		isVisible?: boolean;
@@ -109,7 +105,6 @@
 		onComposerHeightChange,
 		onComposerNoticeChange,
 		onChooseProjectFolder,
-		subagentToolbar,
 		transcriptCache: providedTranscriptCache,
 		reserveMobileToolbar = false,
 		isVisible = true,
@@ -204,22 +199,7 @@
 	setAgentState(agentState);
 
 	const selectedIsProcessing = $derived(isChatProcessing(sessions.selectedChat));
-	const selectedTitle = $derived(sessions.selectedChat?.title || 'Root');
-	const selectedModel = $derived(sessions.selectedChat?.model ?? agentState.model);
 	const recallPrompts = $derived(recentRecallPrompts(chatState.entries));
-	const subagentModel = $derived.by(() => {
-		const index = chatState.rowIndex;
-		const optimistic = index.hasSubagentEvents ? chatState.visibleOptimisticInputs : [];
-		const messages = !index.hasSubagentEvents ? [] : optimistic.length === 0 ? index.subagentMessages : [
-			...index.subagentMessages,
-			...optimistic.map(input => new UserMessage(input.createdAt, input.content)),
-		];
-		return buildSubagentManagementModel(messages, {
-			rootTitle: selectedTitle,
-			rootModel: selectedModel,
-			rootStatus: selectedIsProcessing ? 'running' : 'idle',
-		});
-	});
 	const canInterruptSelectedChat = $derived(
 		selectedIsProcessing && lifecycle.loadingStatus?.can_interrupt !== false,
 	);
@@ -461,15 +441,8 @@
 		onRegisterUserMessageNavigator?.(() => void userMessageNavigator.openForActiveChat());
 		onRegisterPanelActions?.(panelActions);
 		onRegisterPrepareHide?.(() => currentPanel()?.prepareForInteractionLoss());
-		const unregisterSubagentToolbar = subagentToolbar.register({
-			get model() {
-				return subagentModel;
-			},
-			jumpToTool: jumpToToolInput,
-		});
 
 		return () => {
-			unregisterSubagentToolbar();
 			onRegisterUserMessageNavigator?.(null);
 			onRegisterPanelActions?.(null);
 			onRegisterPrepareHide?.(null);
@@ -559,10 +532,6 @@
 	function closeQueueEditor(): void {
 		queueEditorChatId = null;
 		queuedInputEditor.close();
-	}
-
-	function jumpToToolInput(anchorId: string): void {
-		void currentPanel()?.scroll.jumpToDomAnchor(anchorId);
 	}
 
 	async function submitToActiveChat(message: string): Promise<boolean> {

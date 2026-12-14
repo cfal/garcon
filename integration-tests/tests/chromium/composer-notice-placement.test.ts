@@ -167,14 +167,15 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
           held.releaseEcho();
         }
 
-        phase('notice stays close to the composer with only delegated chats enabled');
+        phase('notice stays close to the composer with no tray actions');
         await page.evaluate(() => {
           const settings = JSON.parse(localStorage.getItem('pref_local_settings') ?? '{}');
           localStorage.setItem('pref_local_settings', JSON.stringify({ ...settings, composerStatusBarGitBranch: false, composerStatusBarCommit: false, composerStatusBarProjectPath: false }));
         });
         await page.reload();
         await browserExpect(notice).toBeVisible();
-        await browserExpect(cap.locator('[data-delegated-chats-trigger]')).toBeVisible();
+        await browserExpect(cap).toBeVisible();
+        await browserExpect(cap.getByRole('button')).toHaveCount(0);
         for (const width of [1440, 390]) {
           await page.setViewportSize({ width, height: 900 });
           await expectNoticeAboveCap(notice, cap, composer);

@@ -717,6 +717,11 @@
 	--composer-thinking-status-border: hsl(var(--composer-thinking-static-start));
 }
 
+[data-agents-trigger][data-agents-active] {
+	border-color: hsl(var(--composer-thinking-static-start));
+	animation: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
 	.composer-thinking-active:not(.composer-reduce-motion) {
 		--composer-thinking-animation: composer-thinking-border-pulse var(--processing-pulse-duration)
@@ -724,6 +729,11 @@
 		--composer-thinking-composer-background: hsl(var(--card));
 		--composer-thinking-composer-border: hsl(var(--border));
 		--composer-thinking-status-border: hsl(var(--border));
+	}
+
+	:root:not([data-reduce-motion]) [data-agents-trigger][data-agents-active] {
+		animation: composer-thinking-border-pulse var(--processing-pulse-duration)
+			var(--processing-motion-timing) infinite;
 	}
 
 	.chat-processing-spinner {

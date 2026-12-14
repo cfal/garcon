@@ -1,5 +1,4 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
 	import Minimize2 from '@lucide/svelte/icons/minimize-2';
 	import X from '@lucide/svelte/icons/x';
@@ -24,7 +23,6 @@
 		dnd,
 		isCurrent,
 		titlebarMetrics,
-		auxiliaryActions,
 		surfaceMenuItems,
 	}: {
 		workspaceWindow: WorkspaceWindowNode;
@@ -32,7 +30,6 @@
 		dnd: WorkspaceWindowDndController;
 		isCurrent: boolean;
 		titlebarMetrics: WorkspaceWindowTitlebarMetrics;
-		auxiliaryActions?: Snippet;
 		surfaceMenuItems?: WorkspaceWindowSurfaceMenuItems;
 	} = $props();
 
@@ -123,7 +120,6 @@
 		/>
 	</div>
 	<div class="flex min-w-0 shrink-0 items-center gap-0.5">
-		<div class="flex min-w-0 shrink empty:hidden">{@render auxiliaryActions?.()}</div>
 		<WorkspaceWindowAddMenu
 			windowId={workspaceWindow.id}
 			tabs={workspaceWindow.tabs}
