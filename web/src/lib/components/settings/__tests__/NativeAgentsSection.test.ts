@@ -23,9 +23,9 @@ describe('NativeAgentsSection', () => {
 	it('shows the proxy only after expansion below sign-in and its error', async () => {
 		const settingsAuth = { ...authDouble(), authFor: () => ({ ...SIGNED_OUT, error: 'Login failed' }) };
 		render(NativeAgentsSection, { settingsAuth, proxyFor });
-		expect(screen.queryByRole('button', { name: 'Proxy · Inherit' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Configure proxy (Inherit)' })).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: /Claude OAuth/ }));
-		const proxy = await screen.findByRole('button', { name: 'Proxy · Inherit' });
+		const proxy = await screen.findByRole('button', { name: 'Configure proxy (Inherit)' });
 		const content = within(proxy.closest<HTMLElement>('[data-slot="collapsible-content"]')!);
 		const signIn = content.getByRole('button', { name: 'Sign in' });
 		const error = content.getByRole('alert');
@@ -43,10 +43,10 @@ describe('NativeAgentsSection', () => {
 	])('allows proxy expansion without exposing unavailable login controls (%j)', async ({ offline, auth }) => {
 		const settingsAuth = { ...authDouble(), authFor: () => auth };
 		render(NativeAgentsSection, { settingsAuth, proxyFor, offline });
-		expect(screen.queryByRole('button', { name: 'Proxy · Inherit' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Configure proxy (Inherit)' })).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: /Claude OAuth/ }));
 		expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
-		await fireEvent.click(await screen.findByRole('button', { name: 'Proxy · Inherit' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Configure proxy (Inherit)' }));
 		expect(await screen.findByText('Claude OAuth · Local')).toBeTruthy();
 		expect(settingsAuth.handleLogin).not.toHaveBeenCalled();
 	});

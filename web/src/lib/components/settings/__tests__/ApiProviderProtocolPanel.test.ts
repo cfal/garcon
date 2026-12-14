@@ -137,11 +137,11 @@ describe('ApiProviderProtocolPanel', () => {
 			apiProviderCatalog: [profile], executors: [localExecutor, offlineWorker],
 			assignments: { [offlineWorker.id]: [profile.id] },
 		});
-		expect(screen.queryByRole('button', { name: /Proxy ·/ })).toBeNull();
+		expect(screen.queryByRole('button', { name: /^Configure proxy \(/ })).toBeNull();
 
 		for (const action of ['Cancel', 'Save']) {
 			await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker endpoint' }));
-			const proxy = await screen.findByRole('button', { name: 'Proxy · Custom' });
+			const proxy = await screen.findByRole('button', { name: 'Configure proxy (Custom)' });
 			const models = screen.getByLabelText('Models');
 			const parentAction = screen.getByRole('button', { name: action });
 			expect(models.compareDocumentPosition(proxy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -177,7 +177,7 @@ describe('ApiProviderProtocolPanel', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Add provider' }));
 		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Add Ollama' }));
 		expect((await screen.findByLabelText<HTMLInputElement>('Display name')).value).toBe('Ollama');
-		expect(screen.getByRole('button', { name: 'Proxy · Inherit' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Configure proxy (Inherit)' })).toBeTruthy();
 		expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Test from' }).value).toBe('local');
 		await fireEvent.input(screen.getByLabelText('API key or token'), { target: { value: 'synthetic-draft-key' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -185,7 +185,7 @@ describe('ApiProviderProtocolPanel', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Duplicate Worker endpoint' }));
 		expect((await screen.findByLabelText<HTMLInputElement>('Display name')).value).toBe('Worker endpoint copy');
-		expect(screen.getByRole('button', { name: 'Proxy · Inherit' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Configure proxy (Inherit)' })).toBeTruthy();
 		expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Test from' }).value).toBe(remoteExecutor.id);
 		expect(screen.getByLabelText<HTMLInputElement>('API key or token').value).toBe('');
 		expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);

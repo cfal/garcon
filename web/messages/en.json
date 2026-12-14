@@ -4,7 +4,7 @@
 	"settings_proxy_inherit": "Inherit",
 	"settings_proxy_direct": "Direct",
 	"settings_proxy_custom": "Custom",
-	"settings_proxy_button": "Proxy · {mode}",
+	"settings_proxy_button": "Configure proxy ({mode})",
 	"settings_proxy_unavailable": "Proxy unavailable",
 	"settings_proxy_http": "Proxy for HTTP destinations",
 	"settings_proxy_https": "Proxy for HTTPS destinations",

@@ -259,6 +259,6 @@ it('keeps the header proxy editable offline for Other Agents', async () => {
 		proxy: { kind: 'agent', label: 'Amp · Remote', policy: { mode: 'inherit' }, save: vi.fn() },
 	});
 	expect(screen.getAllByRole('button')).toHaveLength(1);
-	await fireEvent.click(screen.getByText('Proxy · Inherit'));
+	await fireEvent.click(screen.getByText('Configure proxy (Inherit)'));
 	expect(await screen.findByText('Amp · Remote')).toBeTruthy();
 });

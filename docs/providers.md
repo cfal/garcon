@@ -41,9 +41,9 @@ Provider assignments are configuration, not an execution queue. Nothing is repla
 
 ## Provider proxies
 
-Under **Providers**, expand a native provider to find **Proxy** below the sign-in controls. Under **Other Agents**, use **Proxy** on the agent card. These settings apply to that agent on the named executor.
+Under **Providers**, expand a native provider to find **Configure proxy** below the sign-in controls. Under **Other Agents**, use **Configure proxy** on the agent card. These settings apply to that agent on the named executor.
 
-For a shared custom profile, choose **Edit** and open **Proxy** at the bottom of the dialog. **Apply** updates the draft. **Save** commits the change for all assigned executors. Selecting that profile through a CLI uses the profile's policy, even when it says Inherit. The executor owns the network and parent environment.
+For a shared custom profile, choose **Edit** and open **Configure proxy** at the bottom of the dialog. **Apply** updates the draft. **Save** commits the change for all assigned executors. Selecting that profile through a CLI uses the profile's policy, even when it says Inherit. The executor owns the network and parent environment.
 
 - **Inherit** preserves the executor's proxy environment. This is the default for existing profiles and agents.
 - **Direct** clears both cases of HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY for the child and disables proxying for direct API requests.

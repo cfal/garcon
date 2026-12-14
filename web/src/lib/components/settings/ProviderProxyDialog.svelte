@@ -69,7 +69,7 @@
 	}
 </script>
 
-<Button type="button" variant="outline" size="sm" onclick={start} disabled={!target}>
+<Button type="button" variant="outline" size="sm" class="h-auto min-h-8 max-w-full whitespace-normal py-1" onclick={start} disabled={!target}>
 	{target ? m.settings_proxy_button({ mode: labels[target.policy.mode] }) : m.settings_proxy_unavailable()}
 </Button>
 

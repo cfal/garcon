@@ -973,13 +973,13 @@ describe('Settings', () => {
 		});
 		try {
 			await fireEvent.click(await screen.findByRole('button', { name: /Claude OAuth/ }));
-			await fireEvent.click(await screen.findByText('Proxy · Custom'));
+			await fireEvent.click(await screen.findByText('Configure proxy (Custom)'));
 			const address = await screen.findByLabelText('Proxy for HTTP destinations');
 			await fireEvent.input(address, { target: { value: saved.httpProxy } });
 			await fireEvent.submit(address.closest('form')!);
 			await waitFor(() => expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull());
 			expect(proxyApi.getAgentProxies).toHaveBeenCalledTimes(2);
-			await fireEvent.click(screen.getByText('Proxy · Custom'));
+			await fireEvent.click(screen.getByText('Configure proxy (Custom)'));
 			const reopened = await screen.findByLabelText('Proxy for HTTP destinations');
 			expect((reopened as HTMLInputElement).value).toBe(saved.httpProxy);
 			await fireEvent.submit(reopened.closest('form')!);
@@ -987,7 +987,7 @@ describe('Settings', () => {
 			await waitFor(() => expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull());
 			refresh.resolve({ byAgent: { claude: original } });
 			await refresh.promise;
-			await fireEvent.click(screen.getByText('Proxy · Custom'));
+			await fireEvent.click(screen.getByText('Configure proxy (Custom)'));
 			const latest = await screen.findByLabelText('Proxy for HTTP destinations');
 			expect((latest as HTMLInputElement).value).toBe(saved.httpProxy);
 		} finally {
