@@ -207,22 +207,15 @@ pub(super) fn worktree_mutation(
             .filter(|value| !value.is_empty())
     };
     match method {
-        GitMethod::CreateWorktree | GitMethod::RemoveWorktree => {
+        GitMethod::CreateWorktree => {
             let path = text("worktreePath").ok_or(GitInputError::Validation(
                 "Missing required parameters: project and worktreePath.",
             ))?;
             put("worktreePath", json!(path));
-            if method == GitMethod::CreateWorktree {
-                for key in ["branch", "newBranch", "baseRef", "detach"] {
-                    if let Some(value) = fields.get(key) {
-                        put(key, value.clone());
-                    }
+            for key in ["branch", "newBranch", "baseRef", "detach"] {
+                if let Some(value) = fields.get(key) {
+                    put(key, value.clone());
                 }
-            } else {
-                put(
-                    "force",
-                    json!(fields.get("force").and_then(Value::as_bool) == Some(true)),
-                );
             }
         }
         GitMethod::StagePaths => {
