@@ -13,8 +13,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 
 use crate::{
-    http_route::{malformed_json_response, route_error, shutting_down},
-    http_route_types::{LoggedRouteFailure, RouteResult},
+    http_route_types::{LoggedRouteFailure, RouteResponse, RouteResult},
     json_route::{InvalidRequestBody, json_response},
 };
 
@@ -123,14 +122,72 @@ fn reported_response(error: Box<dyn Error>, status: Option<StatusCode>) -> Route
 
 fn unknown_error_response(error: &(dyn Error + 'static)) -> RouteResult {
     if error.is::<LoggedRouteFailure>() {
-        return Ok(route_error(
-            "Internal server error",
-            StatusCode::INTERNAL_SERVER_ERROR,
-            None,
-            None,
-        ));
+        return Ok(internal_server_error());
     }
     Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None).map(Some))
+}
+
+pub(crate) fn shutting_down() -> RouteResponse {
+    fixed_reply(
+        StatusCode::SERVICE_UNAVAILABLE,
+        ErrorCode::SERVER_SHUTTING_DOWN,
+        "The server is shutting down",
+        true,
+    )
+}
+
+pub(crate) fn cli_controller_changed() -> RouteResponse {
+    fixed_reply(
+        StatusCode::CONFLICT,
+        ErrorCode::CLI_CONTROLLER_CHANGED,
+        "Garcon restarted; start a new CLI invocation",
+        false,
+    )
+}
+
+pub fn malformed_json_response(error: MalformedJsonError) -> RouteResponse {
+    fixed_reply(
+        StatusCode::BAD_REQUEST,
+        ErrorCode::VALIDATION_FAILED,
+        error.message(),
+        false,
+    )
+}
+
+pub(crate) fn internal_server_error() -> RouteResponse {
+    fixed_reply(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        ErrorCode::INTERNAL_ERROR,
+        "Internal server error",
+        true,
+    )
+}
+
+pub(crate) fn invalid_token() -> RouteResponse {
+    fixed_reply(
+        StatusCode::UNAUTHORIZED,
+        ErrorCode::AUTH_SESSION_INVALID,
+        "Invalid token",
+        false,
+    )
+}
+
+pub(crate) fn invalid_absolute_target() -> RouteResponse {
+    fixed_reply(
+        StatusCode::BAD_REQUEST,
+        ErrorCode::VALIDATION_FAILED,
+        "Invalid absolute request target",
+        false,
+    )
+}
+
+fn fixed_reply(
+    status: StatusCode,
+    code: ErrorCode,
+    message: &'static str,
+    retryable: bool,
+) -> RouteResponse {
+    json_error(message, status, Some(code.as_str()), Some(retryable), None).map(Some)
 }
 
 impl From<Envelope> for RouteError {

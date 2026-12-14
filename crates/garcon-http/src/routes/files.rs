@@ -39,11 +39,10 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::malformed_json_response,
     http_route_types::{Route, RouteResult},
     json_route::{deserialize_request, json_response, read_json_body},
     listener::HttpRequest,
-    route_error::RouteError,
+    route_error::{RouteError, malformed_json_response},
 };
 
 use super::{
