@@ -9,6 +9,10 @@ streaming, input arbitration between people and agents, agent automation through
 
 ## Decisions
 
+The [browser preview transport plan](./BROWSER_PREVIEW_TRANSPORT.md) records
+the next changes to socket sharing, binary frames and recovery for PR #1493.
+The contract below describes the current implementation.
+
 - The executor owns the browser. `localhost`, files, credentials and network
   position belong to the executor, so a tab on a remote executor reaches that
   host's dev servers without tunnels. The controller never runs Chromium.
