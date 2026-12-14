@@ -437,8 +437,8 @@ impl Fixture {
             .method(Method::POST)
             .uri(url.as_str())
             .header(CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                Bytes::from(serde_json::to_vec(body).unwrap()),
+            .body(RequestBody::new(
+                http_body_util::Full::new(Bytes::from(serde_json::to_vec(body).unwrap())),
                 CancellationToken::new(),
             ))
             .unwrap();

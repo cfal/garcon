@@ -156,7 +156,10 @@ async fn forwarded_settings_uses_only_the_cli_execution_projection() {
     let path = "/api/v1/app/settings";
     let url = Url::parse(&format!("http://localhost{path}")).unwrap();
     let request = Request::get(url.as_str())
-        .body(RequestBody::buffered(Bytes::new(), Default::default()))
+        .body(RequestBody::new(
+            http_body_util::Full::new(Bytes::new()),
+            Default::default(),
+        ))
         .unwrap();
     let reply = invoke_raw_route(
         &routes[path][&Method::GET],

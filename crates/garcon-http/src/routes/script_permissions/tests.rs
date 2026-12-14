@@ -110,7 +110,10 @@ async fn dispatch(
         .uri(path)
         .method(&method)
         .header(CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(body.into(), Default::default()))
+        .body(RequestBody::new(
+            http_body_util::Full::new(body.into()),
+            Default::default(),
+        ))
         .unwrap();
     let (_, route) = routes.lookup(&method, url.path()).unwrap();
     let response = invoke_raw_route(route, request, url, context)

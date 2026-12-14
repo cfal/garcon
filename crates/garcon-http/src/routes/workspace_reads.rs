@@ -60,7 +60,10 @@ mod tests {
             request = request.header(CONTENT_LENGTH, length.to_string());
         }
         request
-            .body(RequestBody::buffered(body.into(), Default::default()))
+            .body(RequestBody::new(
+                http_body_util::Full::new(body.into()),
+                Default::default(),
+            ))
             .unwrap()
     }
 

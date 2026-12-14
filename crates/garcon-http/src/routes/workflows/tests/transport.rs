@@ -166,13 +166,15 @@ async fn refuses_non_browser_principals_before_reading_a_body() {
 fn decide_request() -> Request<RequestBody> {
     Request::post("http://localhost/api/v1/workflows/runs/decide")
         .header(CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            json!({
-                "requestId": "request-a", "runId": "run-a", "operationId": "operation-a",
-                "choice": "approved", "fields": {}
-            })
-            .to_string()
-            .into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(
+                json!({
+                    "requestId": "request-a", "runId": "run-a", "operationId": "operation-a",
+                    "choice": "approved", "fields": {}
+                })
+                .to_string()
+                .into(),
+            ),
             CancellationToken::new(),
         ))
         .unwrap()

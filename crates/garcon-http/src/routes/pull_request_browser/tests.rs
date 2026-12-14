@@ -162,8 +162,8 @@ async fn call(
         .method(&method)
         .uri(url.as_str())
         .header(CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            body.to_owned().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(body.to_owned().into()),
             CancellationToken::new(),
         ))
         .unwrap();

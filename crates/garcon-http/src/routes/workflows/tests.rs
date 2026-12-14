@@ -415,8 +415,8 @@ async fn call(
         .method(&method)
         .uri(url.as_str())
         .header(CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            body.unwrap_or("").to_owned().into(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(body.unwrap_or("").to_owned().into()),
             Default::default(),
         ))
         .unwrap();
@@ -940,8 +940,8 @@ async fn decodes_and_serializes_intent_off_the_route_thread() {
     let url = Url::parse("http://localhost/test/intent").unwrap();
     let request = Request::post(url.as_str())
         .header(CONTENT_TYPE, "application/json")
-        .body(RequestBody::buffered(
-            bytes::Bytes::new(),
+        .body(RequestBody::new(
+            http_body_util::Full::new(bytes::Bytes::new()),
             CancellationToken::new(),
         ))
         .unwrap();

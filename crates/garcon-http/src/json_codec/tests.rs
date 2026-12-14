@@ -51,8 +51,8 @@ fn request(body: &[u8], content_type: Option<&str>, declared: Option<usize>) -> 
         builder = builder.header(CONTENT_LENGTH, declared.to_string());
     }
     builder
-        .body(RequestBody::buffered(
-            Bytes::copy_from_slice(body),
+        .body(RequestBody::new(
+            http_body_util::Full::new(Bytes::copy_from_slice(body)),
             CancellationToken::new(),
         ))
         .expect("a valid request")
