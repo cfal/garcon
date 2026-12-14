@@ -13,6 +13,7 @@ use http::Request;
 use serde_json::json;
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
+use url::Url;
 
 use super::*;
 use crate::{
