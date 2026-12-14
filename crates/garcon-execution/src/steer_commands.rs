@@ -269,7 +269,9 @@ impl SteerCommands {
         let queue = self.options.queue.as_ref();
         if initial_chat.is_none() {
             if let Some(result) = self.options.ledger.observe(&acceptance).await? {
-                return self.duplicate(accepted_record(result)?.0).await;
+                return self
+                    .duplicate(accepted_record(result)?.0, input.chat_id)
+                    .await;
             }
             return Err(validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404).into());
         }
@@ -338,10 +340,10 @@ impl SteerCommands {
         let (record, duplicate) = accepted_record(accepted)?;
         *outcome_turn = record.turn_id.clone();
         if duplicate {
-            return self.duplicate(record).await;
+            return self.duplicate(record, input.chat_id).await;
         }
         *outcome_turn = observed.as_ref().map(|target| target.turn_id.clone());
-        let command = accepted_command(&record);
+        let command = accepted_command(&record, &input.chat_id);
         if !self.options.support.chats.has_chat(chat) {
             let error = DomainError::new(
                 ErrorCode::SESSION_NOT_FOUND,
@@ -527,18 +529,17 @@ impl SteerCommands {
     async fn duplicate(
         &self,
         record: CommandLedgerRecord,
+        chat: ChatId,
     ) -> ExecutionOperationResult<SteerResponse> {
         if record.status == CommandLedgerStatus::Finished {
             if let Some(turn) = record.turn_id.clone() {
-                let chat = ChatId::parse_str(&record.chat_id)?;
                 return Ok(delivered(record, chat, turn, CommandStatus::Duplicate));
             }
             if let Some(entry) = record.entry_id.clone() {
-                let chat = ChatId::parse_str(&record.chat_id)?;
                 let control = self
                     .options
                     .queue
-                    .read_chat_execution_control(&record.chat_id)
+                    .read_chat_execution_control(&chat)
                     .await?;
                 return Ok(SteerResponse::Queued(QueuedSteerResponse {
                     accepted: command_result_from_record(record, chat, CommandStatus::Duplicate),
@@ -572,7 +573,7 @@ impl SteerCommands {
             SteerDeliveryFailureOutcome::Unknown,
         );
         self.settlement
-            .settle_steer_failure(&accepted_command(&record), &error, None)
+            .settle_steer_failure(&accepted_command(&record, &chat), &error, None)
             .await?;
         Err(error.into())
     }
@@ -639,10 +640,10 @@ fn steer_acceptance(
     }
 }
 
-fn accepted_command(record: &CommandLedgerRecord) -> AcceptedExecutionCommand {
+fn accepted_command(record: &CommandLedgerRecord, chat: &ChatId) -> AcceptedExecutionCommand {
     AcceptedExecutionCommand {
         key: record.key.clone(),
-        chat_id: record.chat_id.clone(),
+        chat_id: chat.clone(),
         client_request_id: record.client_request_id.clone(),
         turn_id: None,
         entry_id: None,
