@@ -51,10 +51,10 @@ pub(crate) enum Request {
 use garcon_eval_protocol::Argument;
 use serde_json::Value;
 
-pub struct Host {
-    pub domain: Domain,
-    pub simulated_chats: BTreeMap<SimulatedChatId, BTreeSet<String>>,
-    pub checkpoints: BTreeMap<String, Checkpoint>,
+pub(crate) struct Host {
+    pub(crate) domain: Domain,
+    pub(crate) simulated_chats: BTreeMap<SimulatedChatId, BTreeSet<String>>,
+    pub(crate) checkpoints: BTreeMap<String, Checkpoint>,
 }
 fn record(v: &Value) -> Result<WorkflowData, String> {
     serde_json::from_value(v.clone()).map_err(|e| e.to_string())
@@ -353,7 +353,7 @@ fn names(value: &Value) -> Result<Vec<String>, String> {
     Ok(names)
 }
 impl Host {
-    pub fn capture(
+    pub(crate) fn capture(
         &self,
         bindings: &crate::declarations::Bindings,
         program: &garcon_contract::workflows::WorkflowProgram,

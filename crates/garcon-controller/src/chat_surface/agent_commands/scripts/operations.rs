@@ -146,7 +146,7 @@ impl Operations {
         Ok(permit)
     }
 
-    pub async fn call(&self, request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
+    pub(crate) async fn call(&self, request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
         let result = match &request.call {
             ScriptCall::SendMessage(message) => self.send_message(&request, message).await,
             ScriptCall::StartAgent(start) => self.start_agent(&request, start).await,

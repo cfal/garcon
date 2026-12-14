@@ -69,6 +69,10 @@ mod writer {
     };
 
     #[derive(Clone)]
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(unreachable_pub, reason = "Re-exported only for test-support writers.")
+    )]
     pub struct ScheduledPromptsFile {
         pub(super) version: u64,
         pub(super) revision: u64,

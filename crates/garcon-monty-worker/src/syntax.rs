@@ -608,7 +608,7 @@ impl Gate<'_> {
         Ok((code, columns))
     }
 }
-pub fn compile(
+pub(crate) fn compile(
     source: &str,
     p: Profile,
     persist: bool,

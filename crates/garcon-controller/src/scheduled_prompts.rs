@@ -155,7 +155,7 @@ impl ScheduledPrompts {
         self.scheduler.spawn_tracked(work)
     }
 
-    pub fn routes(&self) -> RouteMap<Route> {
+    pub(crate) fn routes(&self) -> RouteMap<Route> {
         create_scheduled_prompt_routes(&self.scheduler, self.trigger_authority.get().cloned())
     }
 
@@ -234,7 +234,7 @@ impl ScheduledPrompts {
             .map_err(|error| AgentScheduleError::Failed(error.into()))?
     }
 
-    pub fn on_invalidated(&self, sockets: &Rc<BrowserSockets>) {
+    pub(crate) fn on_invalidated(&self, sockets: &Rc<BrowserSockets>) {
         let sockets = Rc::downgrade(sockets);
         let subscription = self.scheduler.on_invalidated(Rc::new(move |reason| {
             let payload = serde_json::to_vec(&ScheduledPromptsInvalidatedMessage::new(reason));

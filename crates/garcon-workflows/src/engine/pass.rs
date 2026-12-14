@@ -62,11 +62,11 @@ fn declaration(
 }
 
 pub(super) struct Loaded {
-    pub program: WorkflowProgram,
-    pub bindings: Bindings,
-    pub sources: SourceIndex,
-    pub session: Option<Box<dyn EvaluatorPass>>,
-    pub last_call: u32,
+    pub(super) program: WorkflowProgram,
+    pub(super) bindings: Bindings,
+    pub(super) sources: SourceIndex,
+    pub(super) session: Option<Box<dyn EvaluatorPass>>,
+    pub(super) last_call: u32,
 }
 fn advance(
     session: &mut Option<Box<dyn EvaluatorPass>>,

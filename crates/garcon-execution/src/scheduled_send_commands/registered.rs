@@ -43,7 +43,7 @@ impl ScheduledSendCommands {
         submit(&self.queue.support, self.clone(), input).await
     }
 
-    pub fn workflow_prompt_grant(
+    pub(crate) fn workflow_prompt_grant(
         &self,
         caller: WorkflowControlIdentity,
         target: &WorkflowControlTarget,
@@ -80,7 +80,7 @@ impl ScheduledSendCommands {
         Ok(grant)
     }
 
-    pub fn check_workflow_prompt(
+    pub(crate) fn check_workflow_prompt(
         &self,
         grant: &WorkflowPromptGrant,
         instance: &str,

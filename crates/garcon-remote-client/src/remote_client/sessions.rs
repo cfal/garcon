@@ -176,7 +176,7 @@ impl RemoteSessions {
         }
     }
 
-    pub fn owns_script_sessions(
+    pub(crate) fn owns_script_sessions(
         &self,
         primary: &Rc<RemoteSessionBacking>,
         bulk: &Rc<RemoteSessionBacking>,
@@ -196,7 +196,7 @@ impl RemoteSessions {
                 .is_some_and(|current| Rc::ptr_eq(current, bulk))
     }
 
-    pub fn latest(&self) -> ExecutorResult<Rc<RemoteSessionBacking>> {
+    pub(crate) fn latest(&self) -> ExecutorResult<Rc<RemoteSessionBacking>> {
         self.latest
             .borrow()
             .as_ref()

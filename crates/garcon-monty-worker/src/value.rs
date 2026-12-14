@@ -1,7 +1,7 @@
 use super::*;
 use monty_types::ObjectRef;
 use serde_json::Value as J;
-pub fn initial_persist(value: J) -> Result<V, Code> {
+pub(crate) fn initial_persist(value: J) -> Result<V, Code> {
     fn valid(value: &J, depth: u32) -> bool {
         if depth > 32 {
             return false;
@@ -21,7 +21,7 @@ pub fn initial_persist(value: J) -> Result<V, Code> {
     }
     input(value).map_err(|_| Code::InvalidPersist)
 }
-pub fn input(x: J) -> Result<V, Code> {
+pub(crate) fn input(x: J) -> Result<V, Code> {
     Ok(match x {
         J::Null => V::none(),
         J::Bool(v) => V::bool(v),
@@ -43,7 +43,7 @@ pub fn input(x: J) -> Result<V, Code> {
         ),
     })
 }
-pub fn answer(x: HostValue) -> Result<V, Code> {
+pub(crate) fn answer(x: HostValue) -> Result<V, Code> {
     let keys = |ks: Vec<String>| V::list(ks.into_iter().map(V::string));
     let (tag, v, e) = match x {
         HostValue::Checkpoint {
@@ -108,7 +108,7 @@ fn data(v: ObjectRef<'_>, limit: usize) -> Result<J, Code> {
     encode(&x, limit).map_err(|_| Code::DataLimit)?;
     Ok(x)
 }
-pub fn output(v: V, p: Profile) -> Result<PassOutput, Code> {
+pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Code> {
     if p == Profile::Inspect {
         return Ok(PassOutput::Inspect {});
     }
@@ -132,7 +132,7 @@ pub fn output(v: V, p: Profile) -> Result<PassOutput, Code> {
         _ => return Err(Code::InvalidArgument),
     })
 }
-pub fn request(
+pub(crate) fn request(
     c: &monty::FunctionCall,
     p: Profile,
     call: u32,

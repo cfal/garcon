@@ -19,20 +19,20 @@ use windows_sys::Win32::{
 
 const SUPERVISOR_EXIT: u32 = 0xe0000001;
 
-pub fn terminated_by_supervisor(exit: ExitStatus) -> bool {
+pub(crate) fn terminated_by_supervisor(exit: ExitStatus) -> bool {
     exit.code() == Some(SUPERVISOR_EXIT as i32)
 }
 
-pub struct Child {
+pub(crate) struct Child {
     process: OwnedHandle,
     _job: OwnedHandle,
     _profile: AppContainerProfile,
 }
 impl Child {
-    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+    pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         self.status(0)
     }
-    pub fn wait(&self) -> io::Result<ExitStatus> {
+    pub(crate) fn wait(&self) -> io::Result<ExitStatus> {
         self.status(INFINITE)?.ok_or(io::ErrorKind::TimedOut.into())
     }
     fn status(&self, timeout: u32) -> io::Result<Option<ExitStatus>> {
@@ -49,7 +49,7 @@ impl Child {
             }
         }
     }
-    pub fn kill(&self) -> io::Result<()> {
+    pub(crate) fn kill(&self) -> io::Result<()> {
         // SAFETY: The job belongs exclusively to this child.
         checked("TerminateJobObject", unsafe {
             TerminateJobObject(self._job.as_raw_handle(), SUPERVISOR_EXIT)
@@ -168,7 +168,7 @@ impl Drop for AppContainerProfile {
     }
 }
 
-pub fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
+pub(crate) fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
     let (stdin, input) = pipe()?;
     let (output, stdout) = pipe()?;
     let (_, stderr) = pipe()?;

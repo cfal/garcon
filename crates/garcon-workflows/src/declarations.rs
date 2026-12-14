@@ -49,7 +49,7 @@ pub(crate) fn is_field_name(text: &str) -> bool {
 
 #[derive(Default)]
 pub(crate) struct Declarations {
-    pub actions: Vec<WorkflowAction>,
+    pub(crate) actions: Vec<WorkflowAction>,
     bindings: Bindings,
     workflow: Option<(String, WorkflowSchema)>,
     encoded_bytes: usize,
@@ -57,7 +57,7 @@ pub(crate) struct Declarations {
 #[derive(Default)]
 pub(crate) struct Bindings {
     digests: BTreeMap<usize, String>,
-    pub handles: BTreeMap<String, usize>,
+    pub(crate) handles: BTreeMap<String, usize>,
 }
 fn schema(value: Option<&Value>) -> Result<WorkflowSchema, String> {
     let Some(value) = value else {
@@ -69,7 +69,7 @@ fn schema(value: Option<&Value>) -> Result<WorkflowSchema, String> {
     }
     Ok(fields)
 }
-pub fn key() -> String {
+pub(crate) fn key() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 impl Declarations {
@@ -86,7 +86,7 @@ impl Declarations {
         self.encoded_bytes += size + separator;
         Ok(())
     }
-    pub fn register(
+    pub(crate) fn register(
         &mut self,
         bundle: &Bundle,
         call: &ProposedCall,
@@ -258,7 +258,7 @@ impl Declarations {
         self.actions.push(action);
         Ok(HostValue::Ref { key })
     }
-    pub fn finish(self) -> Result<(WorkflowProgram, Bindings), String> {
+    pub(crate) fn finish(self) -> Result<(WorkflowProgram, Bindings), String> {
         let (name, inputs) = self.workflow.ok_or("Missing workflow registration")?;
         Ok((
             WorkflowProgram {
@@ -271,7 +271,7 @@ impl Declarations {
     }
 }
 impl Bindings {
-    pub fn digest(&mut self, program: &WorkflowProgram, index: usize) -> Option<&str> {
+    pub(crate) fn digest(&mut self, program: &WorkflowProgram, index: usize) -> Option<&str> {
         let action = program.actions.get(index)?;
         Some(self.digests.entry(index).or_insert_with(|| {
             let mut semantic = serde_json::json!(action);

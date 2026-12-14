@@ -5,7 +5,7 @@ use garcon_contract::workflows::{
 use garcon_workflows::{Interrupt, SimulationRun, run_simulation};
 use serde_json::{Value, json};
 
-pub const REVIEW_LOOP: &str = r#"
+pub(crate) const REVIEW_LOOP: &str = r#"
 writer = agent(name="write", prompt="Draft a release note about the supplied topic.")
 fixer = agent(name="fix", prompt="Revise the draft using the supplied feedback.")
 review = user_decision(name="review", prompt="Approve the note or request edits.", choices=[
@@ -24,7 +24,7 @@ async def run(wf, inputs):
 workflow(name="Review a release note", run=run, inputs={"topic": "text"})
 "#;
 
-pub const FAN_OUT: &str = r#"
+pub(crate) const FAN_OUT: &str = r#"
 research = agent(name="research", prompt="Find claims.", signals={"finding": {"claim": "text"}})
 verifier = agent(name="verify", prompt="Verify the finding.")
 auditor = agent(name="audit", prompt="Audit the finding.")
@@ -43,11 +43,11 @@ async def run(wf, inputs):
 workflow(name="Check findings", run=run, inputs={"topic": "text"})
 "#;
 
-pub fn request(source: &str, inputs: Value, scenario: Value) -> WorkflowSimulateRequest {
+pub(crate) fn request(source: &str, inputs: Value, scenario: Value) -> WorkflowSimulateRequest {
     request_with_limit(source, inputs, scenario, 200)
 }
 
-pub fn request_with_limit(
+pub(crate) fn request_with_limit(
     source: &str,
     inputs: Value,
     scenario: Value,
@@ -63,7 +63,7 @@ pub fn request_with_limit(
     .expect("the test request is well formed")
 }
 
-pub fn fixture(branch: &[&str], action: &str, occurrence: u32, observation: Value) -> Value {
+pub(crate) fn fixture(branch: &[&str], action: &str, occurrence: u32, observation: Value) -> Value {
     json!({
         "branchPath": branch,
         "actionId": action,
@@ -72,35 +72,35 @@ pub fn fixture(branch: &[&str], action: &str, occurrence: u32, observation: Valu
     })
 }
 
-pub fn agent(text: &str) -> Value {
+pub(crate) fn agent(text: &str) -> Value {
     json!({ "agent": { "text": text } })
 }
 
-pub fn decision(choice: &str, fields: Value) -> Value {
+pub(crate) fn decision(choice: &str, fields: Value) -> Value {
     json!({ "decision": { "choice": choice, "fields": fields } })
 }
 
-pub fn signal(signal: &str, key: &str, data: Value) -> Value {
+pub(crate) fn signal(signal: &str, key: &str, data: Value) -> Value {
     json!({ "signal": { "signalId": signal, "key": key, "data": data } })
 }
 
-pub fn close(signal: &str) -> Value {
+pub(crate) fn close(signal: &str) -> Value {
     json!({ "close": { "signalId": signal } })
 }
 
-pub fn failure(message: &str) -> Value {
+pub(crate) fn failure(message: &str) -> Value {
     json!({ "failure": { "message": message } })
 }
 
-pub fn unknown(message: &str) -> Value {
+pub(crate) fn unknown(message: &str) -> Value {
     json!({ "unknown": { "message": message } })
 }
 
-pub fn simulate(request: &WorkflowSimulateRequest) -> SimulationRun {
+pub(crate) fn simulate(request: &WorkflowSimulateRequest) -> SimulationRun {
     run_simulation(request, &Interrupt::new())
 }
 
-pub fn operation<'a>(
+pub(crate) fn operation<'a>(
     response: &'a WorkflowSimulateResponse,
     id: &str,
 ) -> &'a WorkflowTraceOperation {
@@ -111,7 +111,7 @@ pub fn operation<'a>(
         .unwrap_or_else(|| panic!("no operation {id} in {:#?}", response.trace))
 }
 
-pub fn ids(response: &WorkflowSimulateResponse) -> Vec<String> {
+pub(crate) fn ids(response: &WorkflowSimulateResponse) -> Vec<String> {
     response
         .trace
         .iter()
@@ -119,7 +119,7 @@ pub fn ids(response: &WorkflowSimulateResponse) -> Vec<String> {
         .collect()
 }
 
-pub fn assert_status(response: &WorkflowSimulateResponse, status: WorkflowSimulationStatus) {
+pub(crate) fn assert_status(response: &WorkflowSimulateResponse, status: WorkflowSimulationStatus) {
     assert_eq!(
         response.status, status,
         "diagnostics: {:#?}\nunused: {:#?}\ntrace: {:#?}",
@@ -127,7 +127,7 @@ pub fn assert_status(response: &WorkflowSimulateResponse, status: WorkflowSimula
     );
 }
 
-pub fn codes(response: &WorkflowSimulateResponse) -> Vec<String> {
+pub(crate) fn codes(response: &WorkflowSimulateResponse) -> Vec<String> {
     response
         .diagnostics
         .iter()
@@ -135,7 +135,7 @@ pub fn codes(response: &WorkflowSimulateResponse) -> Vec<String> {
         .collect()
 }
 
-pub fn parallel_members(count: usize, callback: &str) -> String {
+pub(crate) fn parallel_members(count: usize, callback: &str) -> String {
     (0..count)
         .map(|i| format!("'m{i}': {callback}"))
         .collect::<Vec<_>>()

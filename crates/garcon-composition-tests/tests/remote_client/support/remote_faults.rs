@@ -635,11 +635,11 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    pub fn encoded_len(&self) -> usize {
+    pub(crate) fn encoded_len(&self) -> usize {
         self.encoded.len()
     }
 
-    pub fn release(self) {
+    pub(crate) fn release(self) {
         self.faults.resend(&self.session.channel, self.encoded);
     }
 

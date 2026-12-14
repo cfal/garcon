@@ -6,12 +6,12 @@ use std::{
     process::{Command, Stdio},
 };
 
-pub fn terminated_by_supervisor(exit: std::process::ExitStatus) -> bool {
+pub(crate) fn terminated_by_supervisor(exit: std::process::ExitStatus) -> bool {
     use std::os::unix::process::ExitStatusExt;
     exit.signal() == Some(libc::SIGKILL)
 }
 
-pub fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
+pub(crate) fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
     let mut cmd = Command::new(path);
     cmd.env_clear()
         .current_dir(dir)
