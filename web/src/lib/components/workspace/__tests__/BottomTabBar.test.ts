@@ -33,7 +33,12 @@ afterEach(cleanup);
 
 describe('BottomTabBar', () => {
 	it('opens agent tabs and creates browser tabs on the chosen executor', async () => {
-		render(BottomTabBar, { activeItem: 'chat', onTabChange: vi.fn(), onMenuClick: vi.fn() });
+		render(BottomTabBar, {
+			activeItem: 'chat',
+			extras: ['browser'],
+			onTabChange: vi.fn(),
+			onMenuClick: vi.fn(),
+		});
 		const trigger = screen.getByRole('button', { name: m.browser_tab_actions() });
 		await fireEvent.click(trigger);
 		await fireEvent.click(await screen.findByRole('menuitem', { name: /Preview/ }));
@@ -44,11 +49,29 @@ describe('BottomTabBar', () => {
 		expect(workspace.createBrowserTab).toHaveBeenCalledWith('remote');
 	});
 
-	it('keeps only the primary mobile destinations and routes their actions', async () => {
+	it('shows only the default destinations without extras', () => {
+		render(BottomTabBar, {
+			activeItem: 'terminal',
+			extras: [],
+			onTabChange: vi.fn(),
+			onMenuClick: vi.fn(),
+		});
+
+		expect(screen.getAllByRole('button').map((button) => button.textContent?.trim())).toEqual([
+			m.mobile_menu(),
+			m.sidebar_navigation_chat(),
+			m.sidebar_navigation_git(),
+			m.sidebar_navigation_files(),
+		]);
+		expect(screen.queryByRole('button', { current: 'page' })).toBeNull();
+	});
+
+	it('adds enabled extras in canonical order and routes their actions', async () => {
 		const onTabChange = vi.fn();
 		const onMenuClick = vi.fn();
 		render(BottomTabBar, {
 			activeItem: 'git',
+			extras: ['terminal', 'workflows', 'browser'],
 			onTabChange,
 			onMenuClick,
 		});

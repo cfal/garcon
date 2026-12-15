@@ -23,6 +23,9 @@ describe('settings search', () => {
 		'Project path',
 		'Git branch',
 		'Commit button with diff',
+		'Mobile navigation bar',
+		'Workflows',
+		'Browser',
 	])('finds %s under Appearance', (label) => {
 		expect(searchSettings(settingsSearchEntries(), label)).toContainEqual({
 			tab: 'appearance',

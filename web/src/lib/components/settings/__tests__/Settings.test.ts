@@ -146,6 +146,38 @@ describe('Settings', () => {
 		}
 	});
 
+	it('adds mobile navigation destinations from Appearance and restores them', async () => {
+		localStorage.clear();
+		const appShell = createAppShellStore();
+		appShell.openSettings('appearance');
+		const props = { appShell, remoteSettings: new RemoteSettingsStore() };
+		const names = ['Terminal', 'Workflows', 'Browser'];
+		let rendered = render(SettingsTestHost, props);
+		try {
+			const section = within(screen.getByRole('region', { name: 'Mobile navigation bar' }));
+			for (const name of names) {
+				expect(section.getByRole('switch', { name }).getAttribute('aria-checked')).toBe('false');
+			}
+			await fireEvent.click(section.getByRole('switch', { name: 'Browser' }));
+			await fireEvent.click(section.getByRole('switch', { name: 'Terminal' }));
+			expect(
+				JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings)!).mobileNavigationExtras,
+			).toEqual(['terminal', 'browser']);
+			rendered.unmount();
+			rendered = render(SettingsTestHost, props);
+			const restored = within(screen.getByRole('region', { name: 'Mobile navigation bar' }));
+			expect(
+				names.map((name) => restored.getByRole('switch', { name }).getAttribute('aria-checked')),
+			).toEqual(['true', 'false', 'true']);
+			await fireEvent.click(restored.getByRole('switch', { name: 'Terminal' }));
+			expect(
+				JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings)!).mobileNavigationExtras,
+			).toEqual(['browser']);
+		} finally {
+			rendered.unmount();
+		}
+	});
+
 	it('persists appearance and fonts independently of system and fixed palettes', async () => {
 		localStorage.clear();
 		const appShell = createAppShellStore();

@@ -742,6 +742,7 @@
 			{#if isMobile && !mobileKeyboardVisible && !mobileTransientSurface}
 				<BottomTabBar
 					activeItem={mobileActiveTab}
+					extras={localSettings.mobileNavigationExtras}
 					onTabChange={handleMobileTabChange}
 					onMenuClick={mobileDrawer.toggle}
 				/>

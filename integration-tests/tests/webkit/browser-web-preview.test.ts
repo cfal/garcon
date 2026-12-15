@@ -26,11 +26,13 @@ test.skipIf(!browserExecutablePath)('mobile WebKit paints a preview and forwards
           viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block',
         });
         await authenticateChromiumContext(context, integration);
+        await context.addInitScript(() => {
+          const key = 'pref_local_settings';
+          const stored = JSON.parse(globalThis.localStorage.getItem(key) ?? '{}');
+          globalThis.localStorage.setItem(key, JSON.stringify({ ...stored, mobileNavigationExtras: ['browser'] }));
+        });
         const page = await context.newPage();
         await page.goto(`${integration.garcon.baseUrl}/`);
-        const welcome = page.getByRole('dialog', { name: 'Welcome to Garcon', exact: true });
-        await welcome.getByRole('button', { name: 'Close', exact: true }).tap();
-        await expect(welcome).toBeHidden();
         await page.getByRole('button', { name: 'Browser tab actions', exact: true }).first().tap();
         await page.getByRole('menuitem', { name: /Touch target/ }).tap();
         const canvas = page.locator('canvas:visible').first();
