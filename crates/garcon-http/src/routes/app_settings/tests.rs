@@ -267,3 +267,38 @@ async fn deletes_a_saved_search_by_id() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn settings_reject_array_shaped_features_after_title_validation() {
+    let fixture = Fixture::new().await;
+    let host = Rc::new(Host::default());
+    let routes = create_app_settings_routes(fixture.store.clone(), host.clone());
+    for (patch, code) in [
+        (
+            json!({"features":[], "ui":{"appIdentity":{"title":" "}}}),
+            "title_required",
+        ),
+        (json!({"features":[]}), "INVALID_REMOTE_SETTINGS"),
+        (json!({"features":null}), "INVALID_REMOTE_SETTINGS"),
+        (
+            json!({"features":{"transcriptSearch":[true]}}),
+            "INVALID_REMOTE_SETTINGS",
+        ),
+        (
+            json!({"features":{"transcriptSearch":null}}),
+            "INVALID_REMOTE_SETTINGS",
+        ),
+    ] {
+        let (status, body) = call(
+            &routes,
+            Method::PUT,
+            "/api/v1/app/settings",
+            patch.to_string().into(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["errorCode"], code);
+    }
+    assert_eq!(host.validation_calls.get(), 0);
+    assert!(!fixture.root.path().join("project-settings.json").exists());
+}

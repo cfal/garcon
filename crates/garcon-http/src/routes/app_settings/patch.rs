@@ -22,7 +22,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::{trim, utf16};
 use garcon_stores::settings::{SettingsFeaturePatch, SettingsStore};
 use http::StatusCode;
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::{http_route_types::RouteResponse, json_route::json_response, route_error::RouteError};
@@ -50,7 +50,35 @@ impl InvalidPatch {
     }
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SettingsInput {
+    paths: Value,
+    ui: Value,
+    #[serde(deserialize_with = "supplied")]
+    features: Option<Value>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct FeatureInput {
+    #[serde(deserialize_with = "supplied")]
+    transcript_search: Option<Value>,
+    #[serde(deserialize_with = "supplied")]
+    agent_commands: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct SearchInput {
+    enabled: bool,
+}
+
+fn supplied<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(input).map(Some)
+}
+
 struct Patch {
+    paths: Option<Map<String, Value>>,
     ui: Option<Map<String, Value>>,
     transcript_search: Option<bool>,
     agent_commands: Map<String, Value>,
@@ -65,10 +93,11 @@ pub(super) async fn apply(
 ) -> ExecutorResult<RouteResponse> {
     context.assert_current()?;
     let Patch {
+        paths,
         ui,
         transcript_search,
         agent_commands,
-    } = match parse(&input) {
+    } = match parse(input) {
         Ok(patch) => patch,
         Err(error) => {
             return RouteError::envelope(StatusCode::BAD_REQUEST, error.code, error.message, false)
@@ -115,7 +144,7 @@ pub(super) async fn apply(
             if let Some(ui) = ui {
                 settings.set_ui_settings(&ui).await?;
             }
-            if let Some(paths) = input["paths"].as_object() {
+            if let Some(paths) = &paths {
                 settings.set_path_settings(paths).await?;
             }
             Ok(None)
@@ -152,16 +181,27 @@ pub(super) async fn apply(
     )?)
 }
 
-fn parse(input: &Value) -> Result<Patch, InvalidPatch> {
-    if input["paths"]
-        .get("byExecutor")
+fn parse(input: Value) -> Result<Patch, InvalidPatch> {
+    let input = if input.is_object() {
+        serde_json::from_value::<SettingsInput>(input)
+            .map_err(|_| InvalidPatch::settings("Invalid settings."))?
+    } else {
+        SettingsInput::default()
+    };
+    let paths = match input.paths {
+        Value::Object(paths) => Some(paths),
+        _ => None,
+    };
+    if paths
+        .as_ref()
+        .and_then(|paths| paths.get("byExecutor"))
         .is_some_and(|entry| parse_executor_project_preferences_patch(entry).is_none())
     {
         return Err(InvalidPatch::settings(
             "Invalid executor project preferences.",
         ));
     }
-    let ui = &input["ui"];
+    let ui = &input.ui;
     for key in GENERATION_UI_SETTING_KEYS {
         if let Some(error) = generation_selection_executor_error(&ui[key]) {
             return Err(InvalidPatch::settings(error));
@@ -181,14 +221,20 @@ fn parse(input: &Value) -> Result<Patch, InvalidPatch> {
     let ui = sanitize_ui_patch(ui)?;
     let mut transcript_search = None;
     let mut agent_commands = Map::new();
-    if let Some(features) = input.get("features") {
+    if let Some(features) = input.features {
         let invalid_search =
             || InvalidPatch::settings("features.transcriptSearch.enabled must be a boolean");
-        let features = features.as_object().ok_or_else(invalid_search)?;
-        if let Some(search) = features.get("transcriptSearch") {
-            transcript_search = Some(search["enabled"].as_bool().ok_or_else(invalid_search)?);
+        if !features.is_object() {
+            return Err(invalid_search());
         }
-        if let Some(commands) = features.get("agentCommands") {
+        let features =
+            serde_json::from_value::<FeatureInput>(features).map_err(|_| invalid_search())?;
+        if let Some(search) = features.transcript_search {
+            let search = garcon_contract::strict_json::decode::<SearchInput>(&search)
+                .map_err(|_| invalid_search())?;
+            transcript_search = Some(search.enabled);
+        }
+        if let Some(commands) = features.agent_commands {
             let commands = commands.as_object().ok_or_else(|| {
                 InvalidPatch::settings("features.agentCommands must be an object")
             })?;
@@ -205,6 +251,7 @@ fn parse(input: &Value) -> Result<Patch, InvalidPatch> {
         }
     }
     Ok(Patch {
+        paths,
         ui,
         transcript_search,
         agent_commands,
