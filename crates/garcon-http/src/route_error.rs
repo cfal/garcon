@@ -5,6 +5,7 @@ use garcon_base::{
     errors::{ErrorInput, js_string},
     http_body::MalformedJsonError,
     http_error::status_code,
+    json_file_store::as_corrupt_state_file_error,
     log::{Logger, create_logger},
 };
 use garcon_contract::{error_codes::ErrorCode, http_error::HttpErrorResponse};
@@ -111,6 +112,13 @@ impl RouteError {
 
     pub(crate) fn reported_with_status(error: Box<dyn Error>, status: StatusCode) -> Self {
         Self::Reported(error, Some(status))
+    }
+
+    pub(crate) fn bad_request_unless_corrupt_state(error: Box<dyn Error>) -> Self {
+        if as_corrupt_state_file_error(error.as_ref()).is_some() {
+            return Self::reported(error);
+        }
+        Self::reported_with_status(error, StatusCode::BAD_REQUEST)
     }
 
     pub(crate) fn reported_shared(error: Rc<Box<dyn Error>>) -> Self {

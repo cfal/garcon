@@ -46,6 +46,44 @@ fn an_unclassified_failure_answers_400_as_the_unknown_error_policy_does() {
     assert_eq!(direct.status(), StatusCode::BAD_REQUEST);
 }
 
+#[tokio::test]
+async fn a_corrupt_provider_state_file_answers_the_reported_internal_error() {
+    use garcon_base::json_file_store::{JsonFileStore, ReadJsonStateError};
+
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("api-providers.json");
+    tokio::fs::write(&file, "{broken").await.unwrap();
+    let store = JsonFileStore::default();
+    let read_corrupt = store
+        .read_json_state_file(&file, || (), |_| Ok(()))
+        .await
+        .unwrap_err();
+    let ReadJsonStateError::Corrupt(bare_corrupt) = store
+        .read_json_state_file(&file, || (), |_| Ok(()))
+        .await
+        .unwrap_err()
+    else {
+        panic!("a quarantined state file reads as corrupt");
+    };
+    let corrupt: [(&str, Box<dyn std::error::Error>); 2] = [
+        ("read corrupt", Box::new(read_corrupt)),
+        ("bare corrupt", Box::new(bare_corrupt)),
+    ];
+    for (shape, error) in corrupt {
+        let response = provider_error(error).unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{shape}"
+        );
+        assert_eq!(
+            response.body().as_deref(),
+            Some(br#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#.as_slice()),
+            "{shape}"
+        );
+    }
+}
+
 struct Fixture {
     config: tempfile::TempDir,
     workspace: tempfile::TempDir,
