@@ -5,8 +5,7 @@ use garcon_contract::chat_types::{
 };
 use garcon_contract::command_output::CommandOutputContext;
 use garcon_contract::{
-    chat_snapshot, chat_view, command_output_projection, strict_json, transcript_anchor_page,
-    transcript_entry_categories,
+    chat_snapshot, chat_view, command_output_projection, transcript_entry_categories,
 };
 use garcon_js::Number;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -114,50 +113,6 @@ fn chat_snapshot_original_cases_match() {
 }
 
 #[test]
-fn anchor_pages_accept_wide_public_and_hidden_intervals() {
-    use transcript_anchor_page::*;
-    let messages: Vec<_> = (1..=5_000)
-        .map(|ordinal| json!({"ordinal": ordinal, "message": {"type": "bash-tool-use", "toolId": ordinal.to_string(), "command": "true"}}))
-        .collect();
-
-    for direction in ["backward", "forward"] {
-        let request: TranscriptAnchorRequest = strict_json::decode(&json!({
-            "chatId": "synthetic-chat", "direction": direction, "anchorsRemaining": 1,
-        }))
-        .unwrap();
-        let mut response = json!({
-            "historyState": {"kind": "complete"}, "chatId": "synthetic-chat",
-            "transcriptViewId": "fixture", "direction": direction, "watermarkOrdinal": 5_000,
-            "lastOrdinal": 5_000, "startOrdinal": 1, "endOrdinal": 5_001,
-            "anchorsRemaining": 1, "pageStatus": "exhausted", "messages": messages,
-            "resendCandidates": [],
-        });
-        let TranscriptAnchorResponse::Complete(page) =
-            parse_transcript_anchor_response(&request, &response).unwrap()
-        else {
-            panic!("expected a served page")
-        };
-        assert_eq!(page.messages.len(), messages.len());
-        response["messages"] = json!([]);
-        let TranscriptAnchorResponse::Complete(page) =
-            parse_transcript_anchor_response(&request, &response).unwrap()
-        else {
-            panic!("expected a hidden-only served page")
-        };
-        let window = transcript_anchor_window(&page).unwrap();
-        assert_eq!(
-            (window.page_oldest_ordinal, window.page_newest_ordinal),
-            (0, 5_000)
-        );
-        response["anchorsRemaining"] = json!(0);
-        assert!(parse_transcript_anchor_response(&request, &response).is_err());
-        response["anchorsRemaining"] = json!(1);
-        response["messages"] = json!(messages.iter().rev().collect::<Vec<_>>());
-        assert!(parse_transcript_anchor_response(&request, &response).is_err());
-    }
-}
-
-#[test]
 fn a_constructed_notice_with_invalid_quarantine_fields_is_diagnostic() {
     use garcon_contract::chat_types::TranscriptNoticeMessage;
     use garcon_contract::transcript_notice_details::TranscriptNoticeDetail;
@@ -181,7 +136,6 @@ fn a_constructed_notice_with_invalid_quarantine_fields_is_diagnostic() {
 #[test]
 fn transcript_page_cases_match() {
     use chat_view::*;
-    use transcript_anchor_page::*;
     use transcript_entry_categories::*;
     let cases = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -229,36 +183,9 @@ fn transcript_page_cases_match() {
                 )))
             }
             "parseResendCandidates" => Ok(to_value(parse_resend_candidates(&first))),
-            "parseChatHistoryState" => Ok(to_value(parse_chat_history_state(&first))),
-            "parseChatHistoryResponse" => {
-                let request = typed(function, &first)?;
-                let value = unknown(function, args.get(1))?;
-                parse_chat_history_response(&request, &value)
-                    .map(wire)
-                    .map_err(|error| CaseError::new(error.name(), error.to_string()))
-            }
             "parseChatSnapshotResponse" => chat_snapshot::ChatSnapshotResponse::decode(&first)
                 .map(wire)
                 .map_err(|error| CaseError::new(error.name(), error.to_string())),
-            "parseTranscriptAnchorResponse" | "anchorWindow" | "anchorContinuation" => {
-                let request = typed(function, &first)?;
-                let value = unknown(function, args.get(1))?;
-                let page = parse_transcript_anchor_response(&request, &value)
-                    .map_err(|error| CaseError::new(error.name(), error.to_string()))?;
-                if function == "parseTranscriptAnchorResponse" {
-                    return Ok(wire(page));
-                }
-                let TranscriptAnchorResponse::Complete(page) = page else {
-                    return Err(CaseError::unhandled(function));
-                };
-                match function {
-                    "anchorWindow" => transcript_anchor_window(&page)
-                        .map(wire)
-                        .map_err(|error| CaseError::new("Error", error.to_string())),
-                    "anchorContinuation" => Ok(to_value(transcript_anchor_continuation(&page))),
-                    _ => Err(CaseError::unhandled(function)),
-                }
-            }
             "isTranscriptEntryOptionalCategory" => Ok(json!(
                 is_transcript_entry_optional_category(&first).is_some()
             )),

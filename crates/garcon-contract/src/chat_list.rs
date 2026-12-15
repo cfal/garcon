@@ -1,4 +1,4 @@
-use garcon_js::{OptionalNullable, is_safe_integer, json::as_number};
+use garcon_js::OptionalNullable;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -75,14 +75,6 @@ pub struct ChatListPreview {
     pub first_message: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatListResponse {
-    pub sessions: Vec<ChatListEntry>,
-    pub total: u64,
-    pub last_selected_chat_id: Option<ChatId>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ChatListContractError {
     #[error("Invalid chat list response: {0}")]
@@ -99,47 +91,18 @@ impl ChatListContractError {
     }
 }
 
-pub fn parse_chat_list_response(value: &Value) -> Result<ChatListResponse, ChatListContractError> {
-    use ChatListContractError::Field;
-    let sessions = value["sessions"]
-        .as_array()
-        .ok_or_else(|| Field("sessions".into()))?;
-    let total = as_number(&value["total"])
-        .filter(|&n| is_safe_integer(n) && n >= 0.0)
-        .ok_or_else(|| Field("total".into()))? as u64;
-    let sessions = sessions
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| parse_chat_list_entry(entry, index))
-        .collect::<Result<Vec<_>, _>>()?;
-    if total != sessions.len() as u64 {
-        return Err(Field("total does not match sessions".into()));
-    }
-    let last_selected_chat_id =
-        nullable(value.get("lastSelectedChatId"), |id| parse_chat_id(id).ok())
-            .ok_or_else(|| Field("lastSelectedChatId".into()))?;
-    Ok(ChatListResponse {
-        sessions,
-        total,
-        last_selected_chat_id,
-    })
-}
-
 impl ChatListEntry {
     pub fn decode(value: &Value) -> Result<Self, ChatListContractError> {
-        parse_chat_list_entry(value, 0)
+        parse_chat_list_entry(value)
     }
 }
 
-fn parse_chat_list_entry(
-    value: &Value,
-    index: usize,
-) -> Result<ChatListEntry, ChatListContractError> {
+fn parse_chat_list_entry(value: &Value) -> Result<ChatListEntry, ChatListContractError> {
     use ChatListContractError::Field;
     let entry = value
         .as_object()
-        .ok_or_else(|| Field(format!("sessions[{index}]")))?;
-    let field = |name: &str| Field(format!("sessions[{index}].{name}"));
+        .ok_or_else(|| Field("sessions[0]".into()))?;
+    let field = |name: &str| Field(format!("sessions[0].{name}"));
     let id = parse_chat_id(&value["id"]).map_err(|_| field("id"))?;
     if entry.contains_key("parentChat") {
         return Err(field("parentChat is no longer supported"));

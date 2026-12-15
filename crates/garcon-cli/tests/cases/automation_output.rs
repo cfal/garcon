@@ -20,13 +20,13 @@ use garcon_contract::{
     },
     chat_execution_control::parse_chat_execution_control_state,
     chat_id::parse_chat_id,
-    chat_list::parse_chat_list_response,
+    chat_list::ChatListEntry,
     chat_parentage::parse_chat_lineage,
     chat_stop::ChatStopOutcome,
     strict_json,
 };
 use garcon_js::OptionalNullable;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 #[test]
 fn lifecycle_envelopes_match_the_original() {
@@ -86,14 +86,7 @@ fn lifecycle_envelopes_match_the_original() {
                 accepted_at: string(raw, "acceptedAt").into(),
                 tag_mutation: None,
             };
-            let chat = nullable(raw, "chat", |value| {
-                parse_chat_list_response(
-                    &json!({"sessions":[value],"total":1,"lastSelectedChatId":null}),
-                )
-                .unwrap()
-                .sessions
-                .remove(0)
-            });
+            let chat = nullable(raw, "chat", |value| ChatListEntry::decode(value).unwrap());
             let relationships = relationships(raw);
             if function == "startAsyncJsonEnvelope" {
                 return Ok(start_async_json_envelope(
