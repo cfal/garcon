@@ -17,7 +17,7 @@ async fn unavailable_indexer_does_not_drain_the_entire_backlog_in_one_poll() {
             service.indexer.retire();
 
             let (first, replies) = {
-                let mut ingest = service.ingest.borrow_mut();
+                let ingest = &mut service.state.borrow_mut().ingest;
                 let replies = ["first", "second"].map(|chat_id| {
                     let (answer, receive) = oneshot::channel();
                     ingest.chats.insert(chat_id.into());
@@ -45,7 +45,7 @@ async fn unavailable_indexer_does_not_drain_the_entire_backlog_in_one_poll() {
                     Err(SearchServiceError::Unavailable)
                 ));
             }
-            assert_eq!(service.ingest.borrow().queued(), 0);
+            assert_eq!(service.state.borrow().ingest.queued(), 0);
             service.close().await.unwrap();
         })
         .await;

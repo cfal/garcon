@@ -115,7 +115,8 @@ impl Drop for DrainGuard {
         let Some(service) = self.service.take().and_then(|service| service.upgrade()) else {
             return;
         };
-        if let Ok(mut ingest) = service.ingest.try_borrow_mut() {
+        if let Ok(mut state) = service.state.try_borrow_mut() {
+            let ingest = &mut state.ingest;
             if let Some(chat) = self.chat.take() {
                 ingest.chats.remove(&chat);
             }
@@ -178,7 +179,7 @@ impl TranscriptSearchService {
         }
         let (answer, receive) = oneshot::channel();
         let first = {
-            let mut ingest = self.ingest.borrow_mut();
+            let ingest = &mut self.state.borrow_mut().ingest;
             if !ingest.chats.insert(work.chat_id().into()) {
                 return Err(SearchServiceError::JobConflict);
             }
@@ -208,11 +209,16 @@ impl TranscriptSearchService {
     }
 
     pub(super) fn reject_ingest(&self) {
-        let mut ingest = self.ingest.borrow_mut();
-        let urgent = std::mem::take(&mut ingest.urgent);
-        let builds = std::mem::take(&mut ingest.builds);
-        for Job { work, answer } in urgent.into_iter().chain(builds) {
-            ingest.chats.remove(work.chat_id());
+        let (urgent, builds) = {
+            let ingest = &mut self.state.borrow_mut().ingest;
+            let urgent = std::mem::take(&mut ingest.urgent);
+            let builds = std::mem::take(&mut ingest.builds);
+            for job in urgent.iter().chain(&builds) {
+                ingest.chats.remove(job.work.chat_id());
+            }
+            (urgent, builds)
+        };
+        for Job { answer, .. } in urgent.into_iter().chain(builds) {
             let _ = answer.send(Err(SearchServiceError::Unavailable));
         }
     }
@@ -234,11 +240,12 @@ impl TranscriptSearchService {
             };
             microtask_hop().await;
             let _ = job.answer.send(outcome);
+            let running = self.running();
             let next = {
-                let mut ingest = self.ingest.borrow_mut();
+                let ingest = &mut self.state.borrow_mut().ingest;
                 ingest.chats.remove(job.work.chat_id());
                 ingest.progress = None;
-                if self.running() {
+                if running {
                     ingest.next()
                 } else {
                     ingest.active = false;
@@ -302,7 +309,7 @@ impl TranscriptSearchService {
     fn admitted_indexer(&self) -> SearchResult<IndexerWorker> {
         self.indexer
             .worker()
-            .filter(|_| !self.recreation_pending.get())
+            .filter(|_| !self.state.borrow().recreation_pending)
             .ok_or(SearchServiceError::Unavailable)
     }
 
@@ -431,7 +438,8 @@ impl TranscriptSearchService {
     }
 
     fn set_progress(&self, position: u64, total: u64) {
-        self.ingest.borrow_mut().progress = Some(TranscriptSearchActiveChat { position, total });
+        self.state.borrow_mut().ingest.progress =
+            Some(TranscriptSearchActiveChat { position, total });
     }
 
     async fn run_delete(

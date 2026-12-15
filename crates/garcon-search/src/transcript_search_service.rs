@@ -7,7 +7,7 @@ mod status;
 mod tests;
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::HashMap,
     error::Error,
     future::Future,
@@ -99,32 +99,44 @@ pub struct TranscriptSearchServiceOptions {
     pub reader_request_timeout: Option<Duration>,
 }
 
+#[derive(Default)]
+enum Teardown {
+    #[default]
+    Open,
+    Closing(CancellationToken),
+    Complete,
+}
+
+#[derive(Default)]
+struct ServiceState {
+    lifetime: CancellationToken,
+    enabled: bool,
+    phase_override: Option<TranscriptSearchPhase>,
+    ingest: ingest::Ingest,
+    status: status::Status,
+    latency: QueryLatencyStats,
+    last_log: HashMap<&'static str, Instant>,
+    resync_handler: Option<ResyncHandler>,
+    teardown: Teardown,
+    recreation_pending: bool,
+}
+
 pub struct TranscriptSearchService {
+    state: RefCell<ServiceState>,
     search_directory: PathBuf,
     db_path: PathBuf,
     logger: Rc<dyn AgentLogger>,
     clock: Rc<dyn Clock>,
     reader_request_timeout: Duration,
     lifecycle: Mutex<()>,
-    lifetime: RefCell<CancellationToken>,
     sealed: CancellationToken,
-    enabled: Cell<bool>,
-    phase_override: Cell<Option<TranscriptSearchPhase>>,
     indexer: IndexerSlot,
     readers: readers::Readers,
-    ingest: RefCell<ingest::Ingest>,
-    status: RefCell<status::Status>,
-    latency: RefCell<QueryLatencyStats>,
-    last_log: RefCell<HashMap<&'static str, Instant>>,
-    resync_handler: RefCell<Option<ResyncHandler>>,
     close_tasks: TaskTracker,
     deletions: TaskTracker,
-    closing: RefCell<Option<CancellationToken>>,
-    torn_down: Cell<bool>,
     filesystem: TaskTracker,
     recreations: TaskTracker,
     index_removal: fn(&Path) -> std::io::Result<()>,
-    recreation_pending: Cell<bool>,
 }
 
 impl TranscriptSearchService {
@@ -135,48 +147,48 @@ impl TranscriptSearchService {
     pub fn with_clock(options: TranscriptSearchServiceOptions, clock: Rc<dyn Clock>) -> Rc<Self> {
         let search_directory = options.workspace_directory.join("transcript-search");
         Rc::new(Self {
+            state: RefCell::default(),
             db_path: search_directory.join("index.sqlite"),
             search_directory,
             logger: options.logger,
             clock,
             reader_request_timeout: options.reader_request_timeout.unwrap_or(REQUEST_TIMEOUT),
             lifecycle: Mutex::new(()),
-            lifetime: RefCell::new(CancellationToken::new()),
             sealed: CancellationToken::new(),
-            enabled: Cell::new(false),
-            phase_override: Cell::new(None),
             indexer: indexer_slot(),
             readers: readers::Readers::new(),
-            ingest: RefCell::new(ingest::Ingest::default()),
-            status: RefCell::new(status::Status::default()),
-            latency: RefCell::new(QueryLatencyStats::default()),
-            last_log: RefCell::new(HashMap::new()),
-            resync_handler: RefCell::new(None),
             close_tasks: TaskTracker::new(),
             deletions: TaskTracker::new(),
-            closing: RefCell::new(None),
-            torn_down: Cell::new(false),
             filesystem: TaskTracker::new(),
             recreations: TaskTracker::new(),
             index_removal: remove_search_database,
-            recreation_pending: Cell::new(false),
         })
     }
 
     pub fn set_resync_handler(&self, handler: ResyncHandler) {
-        self.resync_handler.replace(Some(handler));
+        let previous = self.state.borrow_mut().resync_handler.replace(handler);
+        drop(previous);
     }
 
     pub fn query_stats(&self) -> TranscriptSearchQueryStatsV1 {
-        self.latency.borrow().snapshot()
+        self.state.borrow().latency.snapshot()
+    }
+
+    fn torn_down(&self) -> bool {
+        matches!(self.state.borrow().teardown, Teardown::Complete)
+    }
+
+    fn renew_lifetime(&self, next: CancellationToken) {
+        let previous = std::mem::replace(&mut self.state.borrow_mut().lifetime, next);
+        previous.cancel();
     }
 
     fn running(&self) -> bool {
-        self.enabled.get() && !self.sealed.is_cancelled()
+        self.state.borrow().enabled && !self.sealed.is_cancelled()
     }
 
     fn lifecycle_token(&self) -> CancellationToken {
-        self.lifetime.borrow().clone()
+        self.state.borrow().lifetime.clone()
     }
 
     fn log_fields(
@@ -192,7 +204,7 @@ impl TranscriptSearchService {
 
     fn log_allowed(&self, code: &'static str) -> bool {
         let now = Instant::now();
-        let mut last = self.last_log.borrow_mut();
+        let last = &mut self.state.borrow_mut().last_log;
         if last
             .get(code)
             .is_some_and(|previous| now - *previous < Duration::from_secs(10))
@@ -218,7 +230,7 @@ impl TranscriptSearchService {
 
 impl Drop for TranscriptSearchService {
     fn drop(&mut self) {
-        self.lifetime.get_mut().cancel();
+        self.state.get_mut().lifetime.cancel();
         self.indexer.retire();
         for reader in &self.readers.slots {
             reader.worker.retire();
