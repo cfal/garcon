@@ -608,11 +608,7 @@ async fn is_reachable_only_from_browser_ingress() {
         let body = manifest(json!([{"path": "main.py"}]));
         for context in [
             HttpRouteContext::private_cli(None),
-            HttpRouteContext::delegated(
-                REMOTE.into(),
-                SocketAddr::from(([127, 0, 0, 1], 0)),
-                || Ok(()),
-            ),
+            HttpRouteContext::delegated(REMOTE.into(), || Ok(())),
             HttpRouteContext::new(None, SocketAddr::from(([127, 0, 0, 1], 0))),
         ] {
             let reply = f.post_as(&body, context).await;

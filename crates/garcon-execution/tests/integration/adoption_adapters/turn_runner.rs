@@ -1159,9 +1159,9 @@ async fn trace(scenario: &str) -> Value {
         access,
         Rc::new(move |_, _| {
             if external_model {
-                vec![ApiProtocol::OpenAiCompatible]
+                Ok(vec![ApiProtocol::OpenAiCompatible])
             } else {
-                vec![]
+                Ok(vec![])
             }
         }),
     ));

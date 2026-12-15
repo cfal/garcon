@@ -7,16 +7,21 @@ use garcon_execution::{
     session_commands::CommandExecutionControlError,
     types::{QueueEntryMutationCode, QueueEntryMutationError, QueuePauseChangedError},
 };
-use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{
+        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+    },
+};
 use garcon_stores::api_providers::endpoint_resolver::{
     ModelSelectionError, ModelSelectionErrorCode,
 };
-use http::StatusCode;
+use http::{StatusCode, header::CONTENT_TYPE};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{command_error, command_error_with_control, queue_error, settings::settings_error};
-use crate::json_route::json_response;
+use crate::{http_route_types::RouteResult, json_route::json_response};
 
 type Case = (
     fn() -> Box<dyn std::error::Error>,
@@ -26,7 +31,7 @@ type Case = (
     bool,
 );
 
-fn assert_envelope(result: crate::http_route_types::RouteResult, case: &Case) {
+fn assert_envelope(result: RouteResult, case: &Case) {
     let (_, status, code, message, retryable) = case;
     let response = result.unwrap();
     assert_eq!(response.status(), *status, "{code}");
@@ -272,4 +277,376 @@ fn a_control_failure_renders_the_bytes_of_the_typed_body_it_replaces() {
     assert_eq!(actual.status(), typed.status());
     assert_eq!(actual.headers(), typed.headers());
     assert_eq!(actual.body(), typed.body());
+}
+
+const VALIDATION_REPLY: &str = r#"{"success":false,"error":"Synthetic busy command","errorCode":"SESSION_BUSY","retryable":true}"#;
+const PROJECT_UNAVAILABLE_REPLY: &str = r#"{"success":false,"error":"Synthetic missing project","errorCode":"PROJECT_UNAVAILABLE","retryable":false}"#;
+const EXECUTION_CONTROL_REPLY: &str = r#"{"success":false,"error":"Synthetic handoff needs an idle chat","errorCode":"AGENT_HANDOFF_REQUIRES_IDLE","retryable":true}"#;
+const EXECUTION_CONTROL_WITH_CONTROL_REPLY: &str = r#"{"success":false,"error":"Synthetic handoff needs an idle chat","errorCode":"AGENT_HANDOFF_REQUIRES_IDLE","retryable":true,"control":{"serverInstanceId":"fixture-instance","queue":{"entries":[],"steeringEntryId":null,"recentlyDispatched":[],"pause":null,"reorderRevision":0},"version":0,"updatedAt":null}}"#;
+const ENTRY_MISSING_WITH_CONTROL_REPLY: &str = r#"{"success":false,"error":"Synthetic missing entry","errorCode":"QUEUE_ENTRY_NOT_FOUND","retryable":false,"control":{"serverInstanceId":"fixture-instance","queue":{"entries":[],"steeringEntryId":null,"recentlyDispatched":[],"pause":null,"reorderRevision":0},"version":0,"updatedAt":null}}"#;
+const ENTRY_CONFLICT_WITH_CONTROL_REPLY: &str = r#"{"success":false,"error":"Synthetic entry revision conflict","errorCode":"QUEUE_ENTRY_REVISION_CONFLICT","retryable":false,"control":{"serverInstanceId":"fixture-instance","queue":{"entries":[],"steeringEntryId":null,"recentlyDispatched":[],"pause":null,"reorderRevision":0},"version":0,"updatedAt":null}}"#;
+const PAUSE_CHANGED_WITH_CONTROL_REPLY: &str = r#"{"success":false,"error":"The queue pause changed before it could be resumed","errorCode":"QUEUE_PAUSE_CHANGED","retryable":false,"control":{"serverInstanceId":"fixture-instance","queue":{"entries":[],"steeringEntryId":null,"recentlyDispatched":[],"pause":null,"reorderRevision":0},"version":0,"updatedAt":null}}"#;
+const AGENT_BUSY_REPLY: &str = r#"{"success":false,"error":"Synthetic agent busy","errorCode":"SESSION_BUSY","retryable":true}"#;
+const AGENT_UNAVAILABLE_REPLY: &str = r#"{"success":false,"error":"Synthetic agent unavailable","errorCode":"UNAVAILABLE","retryable":false}"#;
+const AGENT_TIMEOUT_REPLY: &str =
+    r#"{"success":false,"error":"Synthetic agent timeout","errorCode":"TIMEOUT","retryable":true}"#;
+const AGENT_INVALID_SETTINGS_REPLY: &str = r#"{"success":false,"error":"Synthetic invalid agent settings","errorCode":"INVALID_SETTINGS","retryable":false}"#;
+const CALL_BUSY_REPLY: &str = r#"{"success":false,"error":"Synthetic busy call","errorCode":"SESSION_BUSY","retryable":false}"#;
+const CALL_TIMEOUT_REPLY: &str = r#"{"success":false,"error":"Synthetic timed out call","errorCode":"TIMEOUT","retryable":false}"#;
+const MISSING_CHAT_REPLY: &str = r#"{"success":false,"error":"Synthetic missing chat","errorCode":"SESSION_NOT_FOUND","retryable":false}"#;
+const INTERNAL_ERROR_REPLY: &str = r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#;
+
+type Refusal = (
+    &'static str,
+    fn() -> Box<dyn std::error::Error>,
+    StatusCode,
+    &'static str,
+);
+
+type Policy = fn(Box<dyn std::error::Error>) -> RouteResult;
+
+fn validation_refusal() -> Box<dyn std::error::Error> {
+    Box::new(CommandValidationError::new(
+        ErrorCode::SESSION_BUSY,
+        "Synthetic busy command",
+        409,
+        true,
+    ))
+}
+
+fn project_unavailable_refusal() -> Box<dyn std::error::Error> {
+    Box::new(StartProjectUnavailableError {
+        reason: ProjectUnavailableReason::NotFound,
+        validation: CommandValidationError::new(
+            ErrorCode::PROJECT_UNAVAILABLE,
+            "Synthetic missing project",
+            409,
+            false,
+        ),
+    })
+}
+
+fn execution_control_refusal() -> Box<dyn std::error::Error> {
+    Box::new(CommandExecutionControlError {
+        validation: CommandValidationError::new(
+            ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE,
+            "Synthetic handoff needs an idle chat",
+            409,
+            true,
+        ),
+        control: Box::new(empty_stored_chat_execution_control("fixture-instance")),
+    })
+}
+
+fn entry_missing_refusal() -> Box<dyn std::error::Error> {
+    Box::new(QueueEntryMutationError::new(
+        QueueEntryMutationCode::NotFound,
+        "Synthetic missing entry",
+        &empty_stored_chat_execution_control("fixture-instance"),
+    ))
+}
+
+fn entry_conflict_refusal() -> Box<dyn std::error::Error> {
+    Box::new(QueueEntryMutationError::new(
+        QueueEntryMutationCode::RevisionConflict,
+        "Synthetic entry revision conflict",
+        &empty_stored_chat_execution_control("fixture-instance"),
+    ))
+}
+
+fn pause_changed_refusal() -> Box<dyn std::error::Error> {
+    Box::new(QueuePauseChangedError::new(
+        &empty_stored_chat_execution_control("fixture-instance"),
+    ))
+}
+
+fn agent_refusal(
+    code: AgentIntegrationErrorCode,
+    message: &str,
+    retryable: bool,
+) -> Box<dyn std::error::Error> {
+    Box::new(AgentIntegrationError::new(code, message, retryable, None))
+}
+
+fn agent_call_refusal(
+    outcome: AgentDeliveryOutcome,
+    code: AgentIntegrationErrorCode,
+    message: &str,
+) -> Box<dyn std::error::Error> {
+    Box::new(AgentCallError::with_code(outcome, message, code))
+}
+
+fn missing_chat_refusal() -> Box<dyn std::error::Error> {
+    Box::new(DomainError::new(
+        ErrorCode::SESSION_NOT_FOUND,
+        "Synthetic missing chat",
+        404,
+        false,
+    ))
+}
+
+fn unexpected_failure() -> Box<dyn std::error::Error> {
+    Box::new(std::io::Error::other("Synthetic private command cause"))
+}
+
+fn command_error_refusals() -> [Refusal; 14] {
+    [
+        (
+            "validation",
+            validation_refusal,
+            StatusCode::CONFLICT,
+            VALIDATION_REPLY,
+        ),
+        (
+            "start project unavailable",
+            project_unavailable_refusal,
+            StatusCode::CONFLICT,
+            PROJECT_UNAVAILABLE_REPLY,
+        ),
+        (
+            "execution control",
+            execution_control_refusal,
+            StatusCode::CONFLICT,
+            EXECUTION_CONTROL_REPLY,
+        ),
+        (
+            "queue entry mutation",
+            entry_missing_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "queue pause changed",
+            pause_changed_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "agent session busy",
+            || {
+                agent_refusal(
+                    AgentIntegrationErrorCode::SESSION_BUSY,
+                    "Synthetic agent busy",
+                    true,
+                )
+            },
+            StatusCode::CONFLICT,
+            AGENT_BUSY_REPLY,
+        ),
+        (
+            "agent unavailable",
+            || {
+                agent_refusal(
+                    AgentIntegrationErrorCode::UNAVAILABLE,
+                    "Synthetic agent unavailable",
+                    false,
+                )
+            },
+            StatusCode::SERVICE_UNAVAILABLE,
+            AGENT_UNAVAILABLE_REPLY,
+        ),
+        (
+            "agent timeout",
+            || {
+                agent_refusal(
+                    AgentIntegrationErrorCode::TIMEOUT,
+                    "Synthetic agent timeout",
+                    true,
+                )
+            },
+            StatusCode::GATEWAY_TIMEOUT,
+            AGENT_TIMEOUT_REPLY,
+        ),
+        (
+            "agent invalid settings",
+            || {
+                agent_refusal(
+                    AgentIntegrationErrorCode::INVALID_SETTINGS,
+                    "Synthetic invalid agent settings",
+                    true,
+                )
+            },
+            StatusCode::UNPROCESSABLE_ENTITY,
+            AGENT_INVALID_SETTINGS_REPLY,
+        ),
+        (
+            "agent rate limited",
+            || {
+                agent_refusal(
+                    AgentIntegrationErrorCode::RATE_LIMITED,
+                    "Synthetic rate limit",
+                    true,
+                )
+            },
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "agent call session busy",
+            || {
+                agent_call_refusal(
+                    AgentDeliveryOutcome::NotDispatched,
+                    AgentIntegrationErrorCode::SESSION_BUSY,
+                    "Synthetic busy call",
+                )
+            },
+            StatusCode::SERVICE_UNAVAILABLE,
+            CALL_BUSY_REPLY,
+        ),
+        (
+            "agent call timeout",
+            || {
+                agent_call_refusal(
+                    AgentDeliveryOutcome::Unknown,
+                    AgentIntegrationErrorCode::TIMEOUT,
+                    "Synthetic timed out call",
+                )
+            },
+            StatusCode::SERVICE_UNAVAILABLE,
+            CALL_TIMEOUT_REPLY,
+        ),
+        (
+            "domain",
+            missing_chat_refusal,
+            StatusCode::NOT_FOUND,
+            MISSING_CHAT_REPLY,
+        ),
+        (
+            "unexpected",
+            unexpected_failure,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+    ]
+}
+
+fn control_refusals() -> [Refusal; 6] {
+    [
+        (
+            "execution control",
+            execution_control_refusal,
+            StatusCode::CONFLICT,
+            EXECUTION_CONTROL_WITH_CONTROL_REPLY,
+        ),
+        (
+            "validation",
+            validation_refusal,
+            StatusCode::CONFLICT,
+            VALIDATION_REPLY,
+        ),
+        (
+            "start project unavailable",
+            project_unavailable_refusal,
+            StatusCode::CONFLICT,
+            PROJECT_UNAVAILABLE_REPLY,
+        ),
+        (
+            "queue entry mutation",
+            entry_missing_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "agent session busy",
+            || {
+                agent_refusal(
+                    AgentIntegrationErrorCode::SESSION_BUSY,
+                    "Synthetic agent busy",
+                    true,
+                )
+            },
+            StatusCode::CONFLICT,
+            AGENT_BUSY_REPLY,
+        ),
+        (
+            "unexpected",
+            unexpected_failure,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+    ]
+}
+
+fn queue_refusals() -> [Refusal; 7] {
+    [
+        (
+            "queue entry missing",
+            entry_missing_refusal,
+            StatusCode::NOT_FOUND,
+            ENTRY_MISSING_WITH_CONTROL_REPLY,
+        ),
+        (
+            "queue entry revision conflict",
+            entry_conflict_refusal,
+            StatusCode::CONFLICT,
+            ENTRY_CONFLICT_WITH_CONTROL_REPLY,
+        ),
+        (
+            "queue pause changed",
+            pause_changed_refusal,
+            StatusCode::CONFLICT,
+            PAUSE_CHANGED_WITH_CONTROL_REPLY,
+        ),
+        (
+            "execution control",
+            execution_control_refusal,
+            StatusCode::CONFLICT,
+            EXECUTION_CONTROL_REPLY,
+        ),
+        (
+            "validation",
+            validation_refusal,
+            StatusCode::CONFLICT,
+            VALIDATION_REPLY,
+        ),
+        (
+            "agent timeout",
+            || {
+                agent_refusal(
+                    AgentIntegrationErrorCode::TIMEOUT,
+                    "Synthetic agent timeout",
+                    true,
+                )
+            },
+            StatusCode::GATEWAY_TIMEOUT,
+            AGENT_TIMEOUT_REPLY,
+        ),
+        (
+            "unexpected",
+            unexpected_failure,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+    ]
+}
+
+#[test]
+fn chat_command_refusals_keep_their_bytes_status_and_headers() {
+    let policies: [(&str, Policy, &[Refusal]); 3] = [
+        ("command", command_error, &command_error_refusals()),
+        ("control", command_error_with_control, &control_refusals()),
+        ("queue", queue_error, &queue_refusals()),
+    ];
+    for (policy, render, refusals) in policies {
+        for (shape, refusal, status, expected) in refusals {
+            let reply = render(refusal()).unwrap();
+            assert_eq!(reply.status(), *status, "{policy} {shape}");
+            assert_eq!(
+                reply.headers().len(),
+                1,
+                "{policy} {shape}: {:?}",
+                reply.headers()
+            );
+            assert_eq!(
+                reply.headers()[CONTENT_TYPE],
+                "application/json;charset=utf-8",
+                "{policy} {shape}"
+            );
+            assert_eq!(
+                std::str::from_utf8(reply.body().as_deref().unwrap()).unwrap(),
+                *expected,
+                "{policy} {shape}"
+            );
+        }
+    }
 }

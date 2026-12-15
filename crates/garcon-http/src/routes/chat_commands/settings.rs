@@ -21,7 +21,6 @@ use garcon_interface::{
 };
 use garcon_js::{OptionalNullable, json::Opaque, trim};
 use garcon_remote_client::executor_manager::ExecutorManager;
-use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;
 use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::Value;
@@ -271,15 +270,6 @@ fn optional_string(body: &Value, field: &str) -> OptionalNullable<String> {
 }
 
 pub(super) fn settings_error(error: Box<dyn Error>) -> RouteResult {
-    if error.is::<ModelSelectionError>() {
-        return RouteError::envelope(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "MODEL_SELECTION_ERROR",
-            error.to_string(),
-            false,
-        )
-        .into_response();
-    }
     if let Some(error) = error.downcast_ref::<AgentIntegrationError>()
         && error.code == AgentIntegrationErrorCode::INVALID_SETTINGS
     {

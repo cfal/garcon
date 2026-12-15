@@ -1,4 +1,5 @@
-use futures::TryFutureExt;
+use std::convert::Infallible;
+
 use garcon_base::{
     event_loop::yield_to_event_loop,
     panic_containment::{contain_sync, test_fault},
@@ -8,15 +9,18 @@ use crate::{
     blocking_store::OpenFailure,
     connection_entry::ConnectionEntry,
     connection_setup::{rehydrate_checked_out_connection, restore_checked_out_writer},
-    failure_fences::{StagedWriteError, staged_write_error},
+    failure_fences::{StagedWriteError, StoreAccessError, staged_write_error},
     fault_points,
     ledger_v4::{corrupt_storage, validated_next_ordinal},
     sqlite_operations::{run_transaction, with_warm_writer_io},
-    staging_views::{Batches, delete_staging_batch, warn_staging_cleanup_deferred},
+    staging_views::{
+        Batches, StagingAbandoned, delete_staging_batch, warn_staging_cleanup_deferred,
+    },
 };
 
 use super::{
     super::{LOGGER, LedgerPin, TranscriptReadSignal},
+    seed_error::SeedError,
     *,
 };
 
@@ -77,31 +81,30 @@ impl ManagedStagedView {
 }
 
 impl Stage {
-    fn check(&self) -> LedgerResult<()> {
+    fn check(&self) -> Result<(), SeedError<Infallible>> {
         self.store.require_staging_authority(&self.key)?;
         self.store
             .staging
-            .assert_generation(self.key.chat_id(), self.generation)
+            .assert_generation(self.key.chat_id(), self.generation)?;
+        Ok(())
     }
 
-    fn check_source(&self, pin: &LedgerPin) -> LedgerResult<()> {
+    fn check_source(&self, pin: &LedgerPin) -> Result<(), SeedError<Infallible>> {
         if let Some(source) = &self.source {
             let current = self.store.current_view_for_pin(&self.key, pin)?;
             if let Some(current) = current {
                 if &current.view_id == source {
                     return Ok(());
                 }
-                return Err(LedgerError::StaleView {
+                return Err(SeedError::StaleView {
                     chat_id: self.key.chat_id().into(),
                     requested_view_id: source.to_string(),
                     current_view_id: current.view_id.to_string(),
-                }
-                .into());
+                });
             }
-            return Err(LedgerError::ViewNotInitialized {
+            return Err(SeedError::NotInitialized {
                 chat_id: self.key.chat_id().into(),
-            }
-            .into());
+            });
         }
         Ok(())
     }
@@ -145,7 +148,7 @@ impl Stage {
     async fn discard(&self) -> LedgerResult<()> {
         loop {
             let result = self
-                .run_batch(None, &|| Ok(()), |entry, view| {
+                .run_batch(None, &|| Ok::<(), Infallible>(()), |entry, view| {
                     test_fault::reach_blocking(
                         fault_points::DELETE_STAGING_BATCH,
                         &entry.directory,
@@ -160,18 +163,20 @@ impl Stage {
         }
     }
 
-    async fn insert(
+    async fn insert<E>(
         &self,
         rows: &[LedgerRowDraft],
         signal: Option<TranscriptReadSignal<'_>>,
-        check: &impl Fn() -> LedgerResult<()>,
-    ) -> LedgerResult<ResendCache> {
+        check: &impl Fn() -> Result<(), E>,
+    ) -> Result<ResendCache, SeedError<E>> {
         let mut batches = Batches::new(rows);
         let mut resend = ResendCache::new_view(&self.view.view_id);
         let staged_next_ordinal = rows.len() as u64 + 1;
         while batches.has_more() {
             check_work(signal, check)?;
-            let batch = batches.encode(&self.view.view_id)?;
+            let batch = batches
+                .encode(&self.view.view_id)
+                .map_err(SeedError::Work)?;
             let last = !batches.has_more();
             resend = self
                 .run_batch(signal, check, move |entry, view| {
@@ -181,7 +186,8 @@ impl Stage {
                     {
                         return Err(corrupt_storage(
                             "A staged transcript view does not end where its batches did",
-                        ));
+                        )
+                        .into());
                     }
                     Ok(inserted)
                 })
@@ -191,41 +197,37 @@ impl Stage {
         Ok(resend)
     }
 
-    async fn run_batch<T: Send + 'static>(
+    async fn run_batch<T: Send + 'static, E>(
         &self,
         signal: Option<TranscriptReadSignal<'_>>,
-        check: &impl Fn() -> LedgerResult<()>,
+        check: &impl Fn() -> Result<(), E>,
         sql: impl FnOnce(&ConnectionEntry, &TranscriptViewId) -> BatchOutcome<T> + Send + 'static,
-    ) -> LedgerResult<Option<T>> {
+    ) -> Result<Option<T>, SeedError<E>> {
         let store = &self.store;
         let ticket = loop {
-            self.check()?;
+            self.check().map_err(SeedError::widen)?;
             check_work(signal, check)?;
-            let probe = store.probe_existing_pinned(&self.key).err_into();
-            let Some(pin) = until_cancelled(signal, probe).await? else {
+            let probe = store.probe_existing_pinned(&self.key);
+            let Some(pin) = until_cancelled(signal, probe).await?? else {
                 return Ok(None);
             };
-            self.check()?;
+            self.check().map_err(SeedError::widen)?;
             check_work(signal, check)?;
-            self.check_source(&pin)?;
+            self.check_source(&pin).map_err(SeedError::widen)?;
             let reservation = store.reserve_staging_checkout(&self.key, &pin)?;
             drop(pin);
             match reservation {
                 Ok(ticket) => break ticket,
-                Err(changed) => {
-                    until_cancelled(signal, async {
-                        changed.notified().await;
-                        Ok(())
-                    })
-                    .await?;
-                }
+                Err(changed) => until_cancelled(signal, changed.notified()).await?,
             }
         };
         let entry = match async {
             store.wait_checkout(&ticket).await?;
-            self.check()?;
+            self.check().map_err(SeedError::widen)?;
             check_work(signal, check)?;
-            store.take_entry(&ticket)
+            store
+                .take_entry_classified(&ticket)
+                .map_err(|failure| SeedError::<E>::from(failure.into_access()))
         }
         .await
         {
@@ -236,7 +238,7 @@ impl Stage {
             }
             Ok(None) => {
                 let _ = store.cancel_checkout(ticket);
-                return Err(self.abandoned());
+                return Err(self.abandoned().into());
             }
         };
 
@@ -277,20 +279,23 @@ impl Stage {
                             });
                             let value = store.finish_fenced_return(ticket, entry, result)?;
                             store.schedule_passive_checkpoint(due);
-                            Ok(Some(value))
+                            Ok::<_, StoreAccessError<LedgerError>>(Some(value))
                         }
-                        Err(error) => store.finish_return_lost(ticket, error),
+                        Err(error) => store
+                            .finish_return_lost(ticket, error)
+                            .map_err(StoreAccessError::widen),
                     }
                 }
             })
-            .await?
+            .await
+            .map_err(SeedError::Lost)?
+            .map_err(Into::into)
     }
 
-    fn abandoned(&self) -> Box<dyn std::error::Error> {
-        LedgerError::BulkOperationAbandoned {
+    fn abandoned(&self) -> StagingAbandoned {
+        StagingAbandoned {
             chat_id: self.key.chat_id().into(),
         }
-        .into()
     }
 }
 
@@ -301,7 +306,7 @@ impl TranscriptLedgerStore {
         source: Option<TranscriptViewId>,
         view_id: TranscriptViewId,
         content_start_ordinal: u64,
-    ) -> LedgerResult<ManagedStagedView> {
+    ) -> Result<ManagedStagedView, SeedError<Infallible>> {
         let created_at = (self.now)()?;
         self.staging.begin(
             self,
@@ -327,14 +332,14 @@ impl TranscriptLedgerStore {
         })
     }
 
-    pub(crate) async fn seed_managed_with(
+    pub(crate) async fn seed_managed_with<E>(
         self: &Rc<Self>,
         key: &LedgerKey,
         input: InitializeViewInput<'_>,
         signal: Option<TranscriptReadSignal<'_>>,
-        check: impl Fn() -> LedgerResult<()>,
-        settled: impl FnOnce(&LedgerPin, &TranscriptView, bool) -> LedgerResult<()>,
-    ) -> LedgerResult<TranscriptView> {
+        check: impl Fn() -> Result<(), E>,
+        settled: impl FnOnce(&LedgerPin, &TranscriptView, bool) -> Result<(), E>,
+    ) -> Result<TranscriptView, SeedError<E>> {
         validate_content_start_ordinal(input.content_start_ordinal, input.rows.len())?;
         check_work(signal, &check)?;
         self.require_staging_authority(key)?;
@@ -343,14 +348,14 @@ impl TranscriptLedgerStore {
             Some(view) => view,
             None => self.new_view_id()?,
         };
-        let pin = until_cancelled(signal, self.ensure_open_pinned(key).err_into()).await?;
+        let pin = until_cancelled(signal, self.ensure_open_pinned(key)).await??;
         check_work(signal, &check)?;
         if self.current_view_for_pin(key, &pin)?.is_some() {
             drop(pin);
             if small {
                 let mut batches = Batches::new(input.rows);
                 while batches.has_more() {
-                    batches.encode(&requested_view)?;
+                    batches.encode(&requested_view).map_err(SeedError::Work)?;
                     if batches.has_more() {
                         yield_to_event_loop().await;
                         check_work(signal, &check)?;
@@ -358,33 +363,37 @@ impl TranscriptLedgerStore {
                     }
                 }
             }
-            let pin = until_cancelled(signal, self.probe_existing_pinned(key).err_into())
-                .await?
-                .ok_or_else(|| LedgerError::ViewNotInitialized {
-                    chat_id: key.chat_id().into(),
-                })?;
+            let not_initialized = || SeedError::NotInitialized {
+                chat_id: key.chat_id().into(),
+            };
+            let pin = until_cancelled(signal, self.probe_existing_pinned(key))
+                .await??
+                .ok_or_else(not_initialized)?;
             check_work(signal, &check)?;
-            let current = self.current_view_for_pin(key, &pin)?.ok_or_else(|| {
-                LedgerError::ViewNotInitialized {
-                    chat_id: key.chat_id().into(),
-                }
-            })?;
-            settled(&pin, &current, false)?;
+            let current = self
+                .current_view_for_pin(key, &pin)?
+                .ok_or_else(not_initialized)?;
+            settled(&pin, &current, false).map_err(SeedError::Caller)?;
             return Ok(current);
         }
 
-        let mut receipt =
-            self.begin_managed_stage(key, None, requested_view, input.content_start_ordinal)?;
+        let mut receipt = self
+            .begin_managed_stage(key, None, requested_view, input.content_start_ordinal)
+            .map_err(SeedError::widen)?;
         drop(pin);
-        let resend = receipt.stage()?.insert(input.rows, signal, &check).await?;
-        let stage = receipt.stage()?;
-        let pin = until_cancelled(signal, self.probe_existing_pinned(key).err_into())
-            .await?
+        let resend = receipt
+            .stage()
+            .map_err(SeedError::Work)?
+            .insert(input.rows, signal, &check)
+            .await?;
+        let stage = receipt.stage().map_err(SeedError::Work)?;
+        let pin = until_cancelled(signal, self.probe_existing_pinned(key))
+            .await??
             .ok_or_else(|| stage.abandoned())?;
-        stage.check()?;
+        stage.check().map_err(SeedError::widen)?;
         check_work(signal, &check)?;
         if let Some(current) = self.current_view_for_pin(key, &pin)? {
-            settled(&pin, &current, false)?;
+            settled(&pin, &current, false).map_err(SeedError::Caller)?;
             return Ok(current);
         }
         let mut promoted = stage.view.clone();
@@ -403,7 +412,7 @@ impl TranscriptLedgerStore {
             Ok(())
         })?;
         receipt.disarm();
-        settled(&pin, &promoted, true)?;
+        settled(&pin, &promoted, true).map_err(SeedError::Caller)?;
         Ok(promoted)
     }
 
@@ -416,12 +425,12 @@ impl TranscriptLedgerStore {
     ) -> LedgerResult<ManagedStagedView> {
         validate_content_start_ordinal(input.content_start_ordinal, input.rows.len())?;
         self.require_staging_authority(key)?;
-        let pin = until_cancelled(signal, self.probe_existing_writable_pinned(key).err_into())
-            .await?
+        let pin = until_cancelled(signal, self.probe_existing_writable_pinned(key))
+            .await??
             .ok_or_else(|| LedgerError::ViewNotInitialized {
                 chat_id: key.chat_id().into(),
             })?;
-        check_work(signal, &|| Ok(()))?;
+        check_work(signal, &|| Ok::<(), Infallible>(()))?;
         self.read(key.chat_id(), |entry| {
             assert_current(entry, expected_source).map(|_| ())
         })?;
@@ -434,11 +443,11 @@ impl TranscriptLedgerStore {
         drop(pin);
         let resend = receipt
             .stage()?
-            .insert(input.rows, signal, &|| Ok(()))
+            .insert(input.rows, signal, &|| Ok::<(), Infallible>(()))
             .await?;
         receipt.resend = Some(Box::new(resend));
         receipt.stage()?.check()?;
-        check_work(signal, &|| Ok(()))?;
+        check_work(signal, &|| Ok::<(), Infallible>(()))?;
         Ok(receipt)
     }
 
@@ -495,26 +504,40 @@ impl TranscriptLedgerStore {
     }
 }
 
-fn check_work(
+fn check_work<E>(
     signal: Option<TranscriptReadSignal<'_>>,
-    check: &impl Fn() -> LedgerResult<()>,
-) -> LedgerResult<()> {
+    check: &impl Fn() -> Result<(), E>,
+) -> Result<(), SeedError<E>> {
     if let Some(signal) = signal {
-        signal.check()?;
+        signal.check().map_err(SeedError::Aborted)?;
     }
-    check()
+    check().map_err(SeedError::Caller)
+}
+
+struct Cancelled(Box<dyn std::error::Error>);
+
+impl<E> From<Cancelled> for SeedError<E> {
+    fn from(Cancelled(reason): Cancelled) -> Self {
+        Self::Aborted(reason)
+    }
+}
+
+impl From<Cancelled> for Box<dyn std::error::Error> {
+    fn from(Cancelled(reason): Cancelled) -> Self {
+        reason
+    }
 }
 
 async fn until_cancelled<T>(
     signal: Option<TranscriptReadSignal<'_>>,
-    work: impl Future<Output = LedgerResult<T>>,
-) -> LedgerResult<T> {
+    work: impl Future<Output = T>,
+) -> Result<T, Cancelled> {
     let Some(signal) = signal else {
-        return work.await;
+        return Ok(work.await);
     };
     tokio::select! {
         biased;
-        () = signal.token().cancelled() => Err(signal.abort_error()),
-        result = work => result,
+        () = signal.token().cancelled() => Err(Cancelled(signal.abort_error())),
+        output = work => Ok(output),
     }
 }

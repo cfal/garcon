@@ -10,7 +10,7 @@ use crate::{
     directories::prepare_v4_file,
     errors::LedgerError,
     file_stat::{RegularFileProbe, not_a_regular_file, probe_regular_file},
-    sqlite_operations::{LedgerResult, as_error, bind_ordinal, run_transaction},
+    sqlite_operations::{StorageError, bind_ordinal, run_transaction},
 };
 
 use super::{NewRow, TailInserter, ViewSeq, require_view_seq, schema, seal::seal_complete_blocks};
@@ -28,7 +28,7 @@ struct BulkView {
 }
 
 impl LedgerV4BulkWriter {
-    pub fn create(path: &Path, synchronous: LedgerSynchronous) -> LedgerResult<Self> {
+    pub fn create(path: &Path, synchronous: LedgerSynchronous) -> Result<Self, StorageError> {
         match probe_regular_file(path)? {
             RegularFileProbe::Missing | RegularFileProbe::Regular(0) => {}
             RegularFileProbe::Regular(_) => {
@@ -40,9 +40,10 @@ impl LedgerV4BulkWriter {
             return Err(LedgerError::Schema("Bulk ledger path is not valid UTF-8".into()).into());
         }
         prepare_v4_file(path, true)?;
-        let db = Connection::open(path).map_err(as_error)?;
-        db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT).map_err(as_error)?;
-        schema::prepare_new_file(&db).map_err(as_error)?;
+        let db = Connection::open(path).map_err(StorageError::sqlite)?;
+        db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT)
+            .map_err(StorageError::sqlite)?;
+        schema::prepare_new_file(&db).map_err(StorageError::sqlite)?;
         db.execute_batch(match synchronous {
             LedgerSynchronous::Normal => {
                 "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON"
@@ -51,7 +52,7 @@ impl LedgerV4BulkWriter {
                 "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON"
             }
         })
-        .map_err(as_error)?;
+        .map_err(StorageError::sqlite)?;
         schema::create_schema(&db)?;
         Ok(Self {
             db,
@@ -60,7 +61,7 @@ impl LedgerV4BulkWriter {
         })
     }
 
-    pub fn begin_view(&mut self, view: &TranscriptView) -> LedgerResult<()> {
+    pub fn begin_view(&mut self, view: &TranscriptView) -> Result<(), StorageError> {
         if self.view.is_some() {
             return Err(LedgerError::Schema("Bulk ledger already holds a view".into()).into());
         }
@@ -68,7 +69,7 @@ impl LedgerV4BulkWriter {
             TranscriptViewStatus::Current => "current",
             TranscriptViewStatus::Staging => "staging",
         };
-        run_transaction(&self.db, || {
+        run_transaction(&self.db, || -> Result<(), StorageError> {
             self.db
                 .prepare_cached(
                     "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
@@ -82,7 +83,7 @@ impl LedgerV4BulkWriter {
                         bind_ordinal(view.content_start_ordinal)
                     ])
                 })
-                .map_err(as_error)?;
+                .map_err(StorageError::sqlite)?;
             Ok(())
         })?;
         self.view = Some(BulkView {
@@ -93,7 +94,7 @@ impl LedgerV4BulkWriter {
         Ok(())
     }
 
-    pub fn append(&mut self, rows: &[StoredLedgerRow]) -> LedgerResult<()> {
+    pub fn append(&mut self, rows: &[StoredLedgerRow]) -> Result<(), StorageError> {
         self.append_with(
             rows,
             |row| Ok(decode_stored_ledger_row(row)?),
@@ -105,7 +106,7 @@ impl LedgerV4BulkWriter {
         &mut self,
         rows: &[StoredLedgerRow],
         mut decode: impl FnMut(&StoredLedgerRow) -> Result<LedgerRow, E>,
-        target: impl Fn(Box<dyn std::error::Error>) -> E,
+        target: impl Fn(StorageError) -> E,
     ) -> Result<(), E> {
         let Self { db, encoder, view } = self;
         let view = view
@@ -124,7 +125,7 @@ impl LedgerV4BulkWriter {
             }
             decoded.push(decode(row)?);
         }
-        run_transaction(db, || {
+        run_transaction(db, || -> Result<(), StorageError> {
             let mut inserter = TailInserter::open(db, view.view_id.as_str())?;
             for (index, (row, decoded)) in rows.iter().zip(&decoded).enumerate() {
                 inserter.insert(
@@ -142,7 +143,7 @@ impl LedgerV4BulkWriter {
             seal_complete_blocks(db, view.seq, encoder, usize::MAX)?;
             Ok(())
         })
-        .map_err(target)?;
+        .map_err(|error| target(error.into()))?;
         view.next_ordinal += rows.len() as u64;
         Ok(())
     }
@@ -155,9 +156,12 @@ impl LedgerV4BulkWriter {
         &self.db
     }
 
-    pub fn finish(self) -> LedgerResult<()> {
+    pub fn finish(self) -> Result<(), StorageError> {
         let frames = truncate_checkpoint_frames(&self.db);
-        let closed = self.db.close().map_err(|(_, error)| as_error(error));
+        let closed = self
+            .db
+            .close()
+            .map_err(|(_, error)| StorageError::sqlite(error));
         let (busy_frames, log_frames, checkpointed_frames) = frames?;
         closed?;
         if busy_frames != 0 || (log_frames > 0 && log_frames != checkpointed_frames) {

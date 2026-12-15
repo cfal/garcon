@@ -4,7 +4,6 @@ use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use bytes::Bytes;
 use futures::{StreamExt, stream};
 use garcon_base::{
-    executor_connection_url::executor_connection_url,
     json_file_store::{
         WriteFileError,
         testing::{fail_directory_sync, hold_rename},
@@ -12,6 +11,7 @@ use garcon_base::{
     subscription::Subscription,
 };
 use garcon_contract::{
+    executor_connection_url::executor_connection_url,
     script_permissions::{
         CliDefaults, CliPermissionKey, CliPermissionMode, CliPermissionValue, CliPermissions,
         SetExecutorScriptPermissionsRequest, SetWorkspaceScriptPermissionsRequest,

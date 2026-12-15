@@ -156,7 +156,7 @@ fn confirm_published_with(
             "The published ledger could not be read back",
         )
     };
-    let db = open_read_only(target).map_err(unreadable)?;
+    let db = open_read_only(target).map_err(|error| unreadable(error.into()))?;
     let read = read_back(&db);
     let closed = db.close().map_err(|(_, error)| unreadable(as_error(error)));
     let found = read.map_err(unreadable)?;

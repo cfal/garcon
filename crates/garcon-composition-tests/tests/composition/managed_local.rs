@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use garcon_base::executor_connection_url::create_executor_secret;
+use garcon_base::executor_secret::create_executor_secret;
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_controller::{
     config::{ConfigEnvironment, ServerConfig, parse_server_config},

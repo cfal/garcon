@@ -1,9 +1,7 @@
 use std::borrow::Cow;
 
-use garcon_base::{
-    event_loop::microtask_hop,
-    http_body::{MalformedJsonError, fetch_header_value, parse_json_body},
-};
+use bytes::Bytes;
+use garcon_base::http_body::{MalformedJsonError, fetch_header_value, parse_json_body};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::{MAX_JSON_DEPTH, Opaque, drop_value};
 use http::{
@@ -17,6 +15,7 @@ use url::{Url, form_urlencoded};
 
 use crate::{
     http_route_types::WorkspaceWriteFence,
+    json_codec::{BodyBudget, ByteLimit, JsonBody, bound_encoded_json, read_bounded_body},
     json_route::{body_result, deserialize_request, nests_deeper_than},
     listener::HttpRequest,
 };
@@ -131,7 +130,7 @@ impl RouteRequest {
                 *read.headers_mut() = headers;
                 body_result(parse_json_body(read).await)?
             }
-            RouteSource::Forwarded(call) => call.read_json_body().await?,
+            RouteSource::Forwarded(call) => call.read_json_body()?,
         };
         if let Some(writes) = &self.writes {
             writes.check()?;
@@ -149,6 +148,22 @@ impl RouteRequest {
         Ok(request?)
     }
 
+    pub(crate) async fn read_bounded_body(
+        self,
+        limit: ByteLimit,
+        budget: BodyBudget,
+    ) -> ExecutorResult<JsonBody> {
+        let Self { source, writes } = self;
+        let body = match source {
+            RouteSource::Http { request, .. } => read_bounded_body(*request, limit, budget).await?,
+            RouteSource::Forwarded(call) => call.read_encoded_body(limit, budget)?,
+        };
+        if let Some(writes) = &writes {
+            writes.check()?;
+        }
+        Ok(body)
+    }
+
     pub(crate) fn raw_body(&mut self) -> RawBody<'_> {
         match &mut self.source {
             RouteSource::Http { request, .. } => RawBody::Http(request),
@@ -163,8 +178,7 @@ pub(crate) enum RawBody<'a> {
 }
 
 impl ForwardedCall {
-    pub(crate) async fn read_json_body(&mut self) -> ExecutorResult<Value> {
-        microtask_hop().await;
+    pub(crate) fn read_json_body(&mut self) -> ExecutorResult<Value> {
         let body = std::mem::take(&mut self.body).into_value();
         if nests_deeper_than(&body, MAX_JSON_DEPTH) {
             drop_value(body);
@@ -174,6 +188,15 @@ impl ForwardedCall {
             Value::Null => Value::Object(Default::default()),
             body => body,
         })
+    }
+
+    fn read_encoded_body(self, limit: ByteLimit, budget: BodyBudget) -> ExecutorResult<JsonBody> {
+        let bytes = if self.body.is_null() {
+            Bytes::new()
+        } else {
+            Bytes::from(garcon_js::json::to_vec(&self.body)?)
+        };
+        bound_encoded_json(bytes, limit, budget)
     }
 }
 

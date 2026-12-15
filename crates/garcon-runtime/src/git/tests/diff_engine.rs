@@ -18,14 +18,14 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::task::LocalSet;
 
-use super::diff_engine::{DiffEngine, not_repository_snapshot, selected_patch};
-use super::git_domain_error::GitDomainError;
-use super::git_fixture::GitFixture;
-use super::review_diff_batch::GitReviewDiffBatchContext;
-use super::review_document_registry::GitReviewDocumentRegistry;
-use super::review_document_service::GitReviewDocumentOperations;
-use super::temporary_index::TemporaryGitIndexEnvironment;
-use super::types::GitCommandTrace;
+use super::super::diff_engine::{DiffEngine, not_repository_snapshot, selected_patch};
+use super::super::git_domain_error::GitDomainError;
+use super::super::git_fixture::GitFixture;
+use super::super::review_diff_batch::GitReviewDiffBatchContext;
+use super::super::review_document_registry::GitReviewDocumentRegistry;
+use super::super::review_document_service::GitReviewDocumentOperations;
+use super::super::temporary_index::TemporaryGitIndexEnvironment;
+use super::super::types::GitCommandTrace;
 
 #[test]
 fn recorded_diff_engine_matches() {
@@ -49,7 +49,7 @@ async fn assert_snapshot(
     project: &str,
     empty: Option<&str>,
 ) {
-    let row = include_str!("../../tests/fixtures/git-workbench.jsonl")
+    let row = include_str!("../../../tests/fixtures/git-workbench.jsonl")
         .lines()
         .map(|line| garcon_js::json::from_str::<Value>(line).unwrap())
         .find(|row| row["case"] == case)
@@ -77,7 +77,7 @@ async fn assert_snapshot(
         expected = expected.replace("<empty>", &replace_path(path));
     }
     let current =
-        super::working_tree_observation::get_working_tree_fingerprint(project, None, None)
+        super::super::working_tree_observation::get_working_tree_fingerprint(project, None, None)
             .await
             .unwrap();
     let current = serde_json::to_value(current).unwrap();
@@ -833,7 +833,7 @@ async fn invalid_selections_and_identifiers_leave_the_index_unchanged() {
 async fn failed_git_apply_leaves_the_index_bytes_unchanged() {
     LocalSet::new()
         .run_until(async {
-            use super::types::GitProcessError;
+            use super::super::types::GitProcessError;
 
             let repo = GitFixture::with_commit().await;
             let project = repo.path().to_str().unwrap();
@@ -881,7 +881,7 @@ async fn reads_head_entries_only_for_deleted_working_files() {
         use garcon_cases::fixtures::write_executable;
         use garcon_contract::git::{GitReviewBodyState, GitReviewLimitReason};
         use crate::ChildEnvironment;
-        use super::operation_context::with_git_operation_with_environment;
+        use super::super::operation_context::with_git_operation_with_environment;
 
         let repo = GitFixture::with_commit().await;
         let project = repo.path().to_str().unwrap();

@@ -299,7 +299,7 @@ async fn persistent_requires_an_exact_model_after_resolving_the_selected_endpoin
             ApiProviderAssignmentStore::open(path).await.unwrap(),
             Rc::new(|executor| executor == "local"),
         ),
-        Rc::new(|_, _| vec![ApiProtocol::OpenAiCompatible]),
+        Rc::new(|_, _| Ok(vec![ApiProtocol::OpenAiCompatible])),
     );
     for (model, endpoint, allowed) in [
         ("gpt-6.3-astra", None, true),

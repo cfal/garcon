@@ -206,7 +206,7 @@ fn process_cpu_us() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, io};
+    use std::{cell::Cell, error::Error, io};
 
     use garcon_js::json::from_slice;
     use rusqlite::{
@@ -300,7 +300,7 @@ mod tests {
             || {
                 wall.set(60.0);
                 db.execute("INSERT INTO entries VALUES (42)", [])?;
-                Ok(42)
+                Ok::<_, rusqlite::Error>(42)
             },
             &mut timings,
         );
@@ -330,7 +330,7 @@ mod tests {
         let failure = Box::new(io::Error::other("synthetic storage failure"));
         let original_cause = std::ptr::from_ref(failure.as_ref());
 
-        let result = run_timed_transaction::<()>(
+        let result = run_timed_transaction::<(), Box<dyn Error>>(
             &db,
             || {
                 wall.set(60.0);
@@ -340,8 +340,7 @@ mod tests {
         );
         fail_after_reporting(timings);
 
-        let error = result
-            .unwrap_err()
+        let error = Box::<dyn Error>::from(result.unwrap_err())
             .downcast::<TransactionFailure>()
             .unwrap();
         assert!(std::ptr::eq(

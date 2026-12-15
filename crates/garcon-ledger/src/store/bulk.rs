@@ -19,6 +19,7 @@ use super::{
 };
 
 mod managed;
+mod seed_error;
 pub use managed::ManagedStagedView;
 
 pub struct StageViewInput<'a> {
@@ -45,8 +46,15 @@ impl TranscriptLedgerStore {
         key: &LedgerKey,
         input: InitializeViewInput<'_>,
     ) -> LedgerResult<TranscriptView> {
-        self.seed_managed_with(key, input, None, || Ok(()), |_, _, _| Ok(()))
-            .await
+        self.seed_managed_with(
+            key,
+            input,
+            None,
+            || Ok::<(), std::convert::Infallible>(()),
+            |_, _, _| Ok(()),
+        )
+        .await
+        .map_err(Into::into)
     }
 
     fn promote_replacement(
@@ -90,7 +98,7 @@ impl TranscriptLedgerStore {
             tokio::task::spawn_blocking(move || drop(prior));
             Self::record_checkpoint_commit(entry, || 0);
             Ok(promoted)
-        })
+        }).map_err(Into::into)
     }
 }
 

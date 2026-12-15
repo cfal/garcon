@@ -422,7 +422,7 @@ impl Fixture {
                 ApiProviderAssignmentStore::open(path).await.unwrap(),
                 Rc::new(|_| true),
             ),
-            Rc::new(|_, _| vec![ApiProtocol::OpenAiCompatible]),
+            Rc::new(|_, _| Ok(vec![ApiProtocol::OpenAiCompatible])),
         ));
         let integrations = Rc::new(AgentDirectory::new(target.clone()));
         let catalog = Rc::new(AgentCatalogService::new(
@@ -555,7 +555,7 @@ impl Fixture {
         let signal = CancellationToken::new();
         self.service
             .create_preparation(HandoffPreparationInput {
-                chat_id: CHAT.into(),
+                chat_id: parse_chat_id(&json!(CHAT)).unwrap(),
                 client_request_id: id.into(),
                 handoff,
                 source,
@@ -859,6 +859,8 @@ async fn closes_checkpoints_decides_and_rolls_ownership_forward_in_order() {
                         events.clone(), f.ownership.clone(), f.chats.clone(), f.store.clone()
                     );
                     move |intent| {
+                        assert_eq!(intent.chat_id, CHAT);
+                        assert_eq!(intent.operation_id, "agent-handoff:01735cd172522423998f0a4590f2fcd87b22f684bfbf8a95f5e45dc4bacf3031");
                         assert_eq!(intent.watermark.view_id, VIEW);
                         assert_eq!(intent.watermark.ordinal, 1);
                         assert_eq!(ownership.pending_handoffs()[0].operation_id, intent.operation_id);
@@ -1366,7 +1368,7 @@ async fn refuses_a_legacy_only_ledger_before_closing_the_producer_or_deciding() 
                 let error = f
                     .service
                     .create_preparation(HandoffPreparationInput {
-                        chat_id: LEGACY_CHAT.into(),
+                        chat_id: parse_chat_id(&json!(LEGACY_CHAT)).unwrap(),
                         client_request_id: "legacy".into(),
                         handoff,
                         source: f.chats.get_chat(LEGACY_CHAT).unwrap(),

@@ -202,7 +202,7 @@ impl HandoffCommands {
                 )
                 .await?;
             let preparation = self.service.create_preparation(HandoffPreparationInput {
-                chat_id: chat.to_string(),
+                chat_id: chat.clone(),
                 client_request_id,
                 handoff,
                 source,

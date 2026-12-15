@@ -1,6 +1,7 @@
 use std::{
     cell::{OnceCell, RefCell},
     collections::{HashMap, HashSet},
+    error::Error,
     rc::Rc,
 };
 
@@ -12,6 +13,7 @@ use tokio::sync::Notify;
 use crate::{
     contracts::{LedgerRowDraft, TranscriptViewId},
     errors::{LedgerError, transcript_failure_metadata},
+    failure_fences::StoreAccessError,
     ledger_v4,
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, run_transaction},
     store::TranscriptLedgerStore,
@@ -19,6 +21,20 @@ use crate::{
 
 pub(super) const BULK_WRITE_ROWS: usize = 500;
 pub(super) const BULK_WRITE_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Debug)]
+pub(crate) struct StagingAbandoned {
+    pub(crate) chat_id: String,
+}
+
+impl From<StagingAbandoned> for Box<dyn Error> {
+    fn from(abandoned: StagingAbandoned) -> Self {
+        LedgerError::BulkOperationAbandoned {
+            chat_id: abandoned.chat_id,
+        }
+        .into()
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct StagingViews {
@@ -106,9 +122,9 @@ impl StagingViews {
         view_id: &TranscriptViewId,
         content_start_ordinal: u64,
         created_at: &str,
-    ) -> LedgerResult<()> {
+    ) -> Result<(), StoreAccessError<Box<dyn Error>>> {
         store.write(chat_id, |entry| {
-            run_transaction(&entry.db, || {
+            run_transaction(&entry.db, || -> LedgerResult<()> {
                 entry
                     .db
                     .prepare_cached(
@@ -134,14 +150,17 @@ impl StagingViews {
         Ok(())
     }
 
-    pub(crate) fn assert_generation(&self, chat_id: &str, expected: u64) -> LedgerResult<()> {
+    pub(crate) fn assert_generation(
+        &self,
+        chat_id: &str,
+        expected: u64,
+    ) -> Result<(), StagingAbandoned> {
         if self.generation(chat_id) == expected {
             Ok(())
         } else {
-            Err(LedgerError::BulkOperationAbandoned {
+            Err(StagingAbandoned {
                 chat_id: chat_id.into(),
-            }
-            .into())
+            })
         }
     }
 }

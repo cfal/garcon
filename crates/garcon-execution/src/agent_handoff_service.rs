@@ -32,7 +32,7 @@ use garcon_chats::{
     token_fitting::carryover::CompactionDestination,
 };
 use garcon_contract::{
-    chat_command_contracts::AgentHandoffRequest, error_codes::ErrorCode,
+    chat_command_contracts::AgentHandoffRequest, chat_id::ChatId, error_codes::ErrorCode,
     executors::effective_executor_id,
 };
 use garcon_interface::domain_error::{DomainError, as_domain_error};
@@ -98,7 +98,7 @@ pub trait HandoffDecisionGuard {
 }
 
 pub struct HandoffPreparationInput {
-    pub chat_id: String,
+    pub chat_id: ChatId,
     pub client_request_id: String,
     pub handoff: AgentHandoffRequest,
     pub source: ChatRegistryEntry,

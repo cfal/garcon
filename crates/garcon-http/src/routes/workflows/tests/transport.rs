@@ -147,7 +147,7 @@ async fn refuses_non_browser_principals_before_reading_a_body() {
     let oversized = " ".repeat(VALIDATE_BODY.bytes + 1);
     for context in [
         HttpRouteContext::private_cli(None),
-        HttpRouteContext::delegated("executor-a".into(), peer(), || Ok(())),
+        HttpRouteContext::delegated("executor-a".into(), || Ok(())),
     ] {
         let (status, body) = call(
             &routes,

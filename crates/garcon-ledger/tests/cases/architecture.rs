@@ -446,7 +446,7 @@ async fn tlv5_l06_01_commits_synchronous_work_before_polling_a_returned_future()
     let after = run_transaction(&db, || {
         assert!(!db.is_autocommit());
         db.execute("INSERT INTO evidence VALUES (1)", [])?;
-        Ok(poll_fn(|_| {
+        Ok::<_, rusqlite::Error>(poll_fn(|_| {
             assert!(db.is_autocommit());
             polled.set(true);
             Poll::Ready(())

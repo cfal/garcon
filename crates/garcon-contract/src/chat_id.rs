@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::fmt;
 use std::ops::Deref;
 use std::str::FromStr;
@@ -22,6 +23,10 @@ impl ChatId {
         Ok(Self(text.to_owned()))
     }
 
+    pub fn created_at_ms(&self) -> i64 {
+        (validated_microseconds(&self.0) / MICROSECONDS_PER_MILLISECOND) as i64
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -40,6 +45,12 @@ impl Deref for ChatId {
 
     fn deref(&self) -> &str {
         &self.0
+    }
+}
+
+impl Borrow<str> for ChatId {
+    fn borrow(&self) -> &str {
+        self.as_str()
     }
 }
 
@@ -98,16 +109,9 @@ impl InvalidChatIdError {
     }
 }
 
-fn ascii_digits(text: &str, length: usize) -> Option<u64> {
-    let bytes = text.as_bytes();
-    if bytes.len() != length || !bytes.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    Some(
-        bytes
-            .iter()
-            .fold(0, |value, byte| value * 10 + u64::from(byte - b'0')),
-    )
+fn validated_microseconds(text: &str) -> u64 {
+    text.bytes()
+        .fold(0, |value, byte| value * 10 + u64::from(byte - b'0'))
 }
 
 fn microseconds_of(text: &str) -> Result<u64, InvalidChatIdError> {
@@ -116,9 +120,10 @@ fn microseconds_of(text: &str) -> Result<u64, InvalidChatIdError> {
             text.to_owned(),
         ))))
     };
-    let Some(epoch_micros) = ascii_digits(text, CHAT_ID_LENGTH) else {
+    if text.len() != CHAT_ID_LENGTH || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(invalid());
-    };
+    }
+    let epoch_micros = validated_microseconds(text);
     if epoch_micros > MAX_SAFE_CHAT_ID {
         return Err(invalid());
     }
@@ -172,6 +177,36 @@ mod tests {
     use super::*;
     use garcon_js::to_iso_string;
     use serde_json::json;
+
+    #[test]
+    fn borrowed_chat_ids_preserve_string_hash_and_equality() {
+        use std::hash::{BuildHasher, RandomState};
+
+        let hashes = RandomState::new();
+        let id = ChatId::parse_str("1783725900000123").unwrap();
+        let borrowed: &str = id.borrow();
+        assert_eq!(borrowed, id.as_str());
+        assert_eq!(hashes.hash_one(&id), hashes.hash_one(borrowed));
+        for text in ["1783725900000123", "1783725900000124"] {
+            let other = ChatId::parse_str(text).unwrap();
+            assert_eq!(id == other, borrowed == text);
+        }
+    }
+
+    #[test]
+    fn created_at_ms_truncates_validated_microseconds_at_both_limits() {
+        for (text, expected) in [
+            ("0000000000001000", 1),
+            ("1783725900000999", 1_783_725_900_000),
+            ("9007199254740991", 9_007_199_254_740),
+        ] {
+            let parsed = ChatId::parse_str(text).unwrap();
+            let decoded: ChatId = serde_json::from_value(json!(text)).unwrap();
+            assert_eq!(parsed.created_at_ms(), expected);
+            assert_eq!(decoded.created_at_ms(), expected);
+            assert_eq!(chat_id_created_at(text).unwrap(), expected);
+        }
+    }
 
     #[test]
     fn parses_the_canonical_safe_microsecond_format() {

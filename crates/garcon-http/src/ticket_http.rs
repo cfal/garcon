@@ -3,7 +3,6 @@ use std::error::Error;
 use bytes::Bytes;
 use garcon_base::{
     errors::{abort_error, is_abort_error},
-    event_loop::microtask_hop,
     http_body::{MalformedJsonError, fetch_header_value, parse_request_json},
     log::{Logger, create_logger},
 };
@@ -129,15 +128,11 @@ fn invalid_json() -> Box<dyn Error> {
 pub(super) async fn read_ticket_body(request: &mut RouteRequest) -> Result<Value, Box<dyn Error>> {
     match request.raw_body() {
         RawBody::Http(request) => read_http_ticket_body(request).await,
-        RawBody::Forwarded(call) => read_forwarded_ticket_body(call).await,
+        RawBody::Forwarded(call) => read_forwarded_ticket_body(call),
     }
 }
 
-async fn read_forwarded_ticket_body(call: &mut ForwardedCall) -> Result<Value, Box<dyn Error>> {
-    if call.signal.is_cancelled() {
-        return Err(abort_error());
-    }
-    microtask_hop().await;
+fn read_forwarded_ticket_body(call: &mut ForwardedCall) -> Result<Value, Box<dyn Error>> {
     if call.signal.is_cancelled() {
         return Err(abort_error());
     }

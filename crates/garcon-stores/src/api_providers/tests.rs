@@ -72,7 +72,9 @@ async fn provider_storage_failure_omits_model_options_but_denies_selection_and_r
                 let resolver = ApiProviderEndpointResolver::new(
                     access,
                     Rc::new(|_, _| {
-                        vec![garcon_contract::api_providers::ApiProtocol::OpenAiCompatible]
+                        Ok(vec![
+                            garcon_contract::api_providers::ApiProtocol::OpenAiCompatible,
+                        ])
                     }),
                 );
                 let input = ModelSelectionInput {

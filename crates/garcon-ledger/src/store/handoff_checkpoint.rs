@@ -63,7 +63,7 @@ impl TranscriptLedgerStore {
                             db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT)?;
                             read_head(&entry)
                         })
-                        .map_err(OpenFailure::capture)
+                        .map_err(|error| OpenFailure::capture(error.into()))
                     }) {
                         Ok(result) => result,
                         Err(report) => {
@@ -86,7 +86,7 @@ impl TranscriptLedgerStore {
                 };
                 let (entry, read) = match returned {
                     Ok(owned) => owned,
-                    Err(join) => return store.finish_return_lost(ticket, join),
+                    Err(join) => return store.finish_return_lost(ticket, join).map_err(Into::into),
                 };
                 match read {
                     Ok((frames, head)) => {
@@ -94,11 +94,13 @@ impl TranscriptLedgerStore {
                             checkpoint_at_expected_head(key.chat_id(), expected, frames, head);
                         store.finish_return(ticket, entry, result)
                     }
-                    Err(cause) => store.finish_fenced_return(
-                        ticket,
-                        entry,
-                        Err(StagedWriteError::same_cause(cause)),
-                    ),
+                    Err(cause) => store
+                        .finish_fenced_return(
+                            ticket,
+                            entry,
+                            Err(StagedWriteError::same_cause(cause)),
+                        )
+                        .map_err(Into::into),
                 }
             })
             .await?
@@ -195,7 +197,8 @@ fn checkpoint_at_expected_head(
 mod tests {
     use super::*;
     use crate::{
-        errors::safe_fence_diagnostic, sqlite_operations::QueryFailure, store::InitializeViewInput,
+        errors::safe_fence_diagnostic, failure_fences::StoreAccessError,
+        sqlite_operations::QueryFailure, store::InitializeViewInput,
     };
 
     fn initialize(store: &TranscriptLedgerStore) -> TranscriptWatermark {
@@ -284,11 +287,8 @@ mod tests {
                     Some(LedgerError::Fenced { .. })
                 ));
                 assert!(matches!(
-                    store
-                        .write("handoff", |_| Ok(()))
-                        .unwrap_err()
-                        .downcast_ref(),
-                    Some(LedgerError::Fenced { .. })
+                    store.write("handoff", |_| Ok(())),
+                    Err(StoreAccessError::Fenced { .. })
                 ));
                 store.close_managed_for_shutdown().await.unwrap();
             })

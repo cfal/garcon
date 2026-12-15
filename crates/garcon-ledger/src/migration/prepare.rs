@@ -59,8 +59,9 @@ pub(crate) fn prepare_source(
         FinalName::Occupied(reason) => return Err(MigrationFailure::destination_conflict(reason)),
     }
     let source_bytes = legacy_bytes + non_empty_size(&wal(&legacy))?;
-    let db = open_legacy_writer(&legacy)
-        .map_err(|error| MigrationFailure::from_source(error.as_ref()))?;
+    let db = open_legacy_writer(&legacy).map_err(|error| {
+        MigrationFailure::from_source(Box::<dyn std::error::Error>::from(error).as_ref())
+    })?;
     let recovered = control
         .watch(&db)
         .and_then(|()| recover_source(&db))
@@ -133,11 +134,12 @@ fn recover_source(db: &Connection) -> Result<(), MigrationFailure> {
     let source = |error: Box<dyn std::error::Error>| MigrationFailure::from_source(error.as_ref());
     db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT)
         .map_err(|error| source(as_error(error)))?;
-    let version = check_legacy_schema(db).map_err(source)?;
+    let version = check_legacy_schema(db).map_err(|error| source(error.into()))?;
     if version < LEGACY_LEDGER_SCHEMA_VERSION {
-        migrate_schema(db, version).map_err(source)?;
+        migrate_schema(db, version).map_err(|error| source(error.into()))?;
     }
-    let (busy, log, checkpointed) = truncate_checkpoint_frames(db).map_err(source)?;
+    let (busy, log, checkpointed) =
+        truncate_checkpoint_frames(db).map_err(|error| source(error.into()))?;
     if busy != 0 || (log >= 0 && log != checkpointed) {
         return Err(source(Box::new(LedgerError::IncompleteCheckpoint {
             busy_frames: busy,

@@ -22,8 +22,8 @@ use tokio::task::LocalSet;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-use super::directory_creation::descriptor_paths_directory;
-use super::service::{FilesService, FilesServiceOptions};
+use super::super::directory_creation::descriptor_paths_directory;
+use super::super::service::{FilesService, FilesServiceOptions};
 use crate::git::operation_context::is_git_cancellation;
 
 struct Fixture {

@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
 use super::harness::{
-    ExecutionOptions, Harness, Level, SESSION_ID, assert_matches, assistant, joined, settle_io,
-    settled, spawn_turn, wait_until,
+    ExecutionOptions, Harness, Level, SESSION_ID, assert_matches, assistant, joined, settled,
+    spawn_turn, wait_until,
 };
 
 #[tokio::test]
@@ -140,20 +140,18 @@ async fn tlv5_l07_05_pi_unit_01_logs_and_drops_a_message_emitted_without_an_acti
             fake.push_event(settled()).await;
             operation.wait_for_events(1).await;
             fake.push_event(assistant("unnamed late output")).await;
-            settle_io().await;
-
-            assert_eq!(
-                json!(operation.events()),
-                json!([{ "type": "run-ended", "runId": "run-a", "outcome": "finished" }])
-            );
-            assert!(
+            wait_until("log the unowned message", || {
                 harness
                     .logger()
                     .warnings()
                     .iter()
-                    .any(|(message, _)| message == "Ignoring Pi message without an active turn"),
-                "{:?}",
-                harness.logger().warnings()
+                    .any(|(message, _)| message == "Ignoring Pi message without an active turn")
+            })
+            .await;
+
+            assert_eq!(
+                json!(operation.events()),
+                json!([{ "type": "run-ended", "runId": "run-a", "outcome": "finished" }])
             );
             runtime.shutdown().await.unwrap();
         })

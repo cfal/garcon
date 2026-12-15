@@ -115,7 +115,7 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                 let to = native(&destination);
                 let outcome = run_project_path_update_transaction(
                     ProjectPathTransaction {
-                        chat_id: CHAT,
+                        chat_id: &ChatId::parse_str(CHAT).unwrap(),
                         agent_id: AGENT,
                         fallback_native_session: OptionalNullable::ABSENT,
                         logger: &create_logger("test"),

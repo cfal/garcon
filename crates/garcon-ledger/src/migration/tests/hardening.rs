@@ -420,11 +420,10 @@ async fn a_broken_block_overflow_chain_is_cached_as_a_structural_open_failure() 
         let path = files.v4();
         let (offset, next_page) = break_overflow_chain(&path);
         let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-        assert_sqlite_corruption(
-            crate::ledger_v4::validated_next_ordinal(&db, VIEW)
-                .unwrap_err()
-                .as_ref(),
-        );
+        let error: Box<dyn Error> = crate::ledger_v4::validated_next_ordinal(&db, VIEW)
+            .unwrap_err()
+            .into();
+        assert_sqlite_corruption(error.as_ref());
         db.close().unwrap();
 
         let store = new_store(root.path());
@@ -947,7 +946,7 @@ impl MigrationBuilder for FullOnFirstBuild {
                 .unwrap(),
             pages
         );
-        let error = target.append(remaining).unwrap_err();
+        let error: Box<dyn Error> = target.append(remaining).unwrap_err().into();
         let failure = MigrationFailure::from_target(error.as_ref());
         assert_eq!(failure.kind, FailureKind::LowDisk);
         assert_eq!(failure.code, "SQLITE_FULL");

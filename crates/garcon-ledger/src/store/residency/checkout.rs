@@ -1,8 +1,11 @@
-use std::{collections::HashSet, marker::PhantomData};
+use std::{collections::HashSet, convert::Infallible, marker::PhantomData};
 
 use crate::{
-    blocking_store::CloseOutcome, connection_entry::ConnectionCloseAttempt,
-    directories::LedgerFormat, errors::LedgerError, failure_fences::StagedWriteError,
+    blocking_store::CloseOutcome,
+    connection_entry::ConnectionCloseAttempt,
+    directories::LedgerFormat,
+    errors::LedgerError,
+    failure_fences::{StagedWriteError, StoreAccessError},
 };
 use garcon_base::log::Logger;
 use tokio_util::task::TaskTracker;
@@ -41,15 +44,19 @@ pub(in crate::store) struct CheckoutTicket {
 }
 
 pub(in crate::store) enum CheckoutTakeFailure {
-    Custody(Box<dyn std::error::Error>),
-    Other(Box<dyn std::error::Error>),
+    Custody(StoreAccessError<Infallible>),
+    Other(StoreAccessError<Infallible>),
 }
 
 impl CheckoutTakeFailure {
-    pub(in crate::store) fn into_error(self) -> Box<dyn std::error::Error> {
+    pub(in crate::store) fn into_access(self) -> StoreAccessError<Infallible> {
         match self {
             Self::Custody(error) | Self::Other(error) => error,
         }
+    }
+
+    pub(in crate::store) fn into_error(self) -> Box<dyn std::error::Error> {
+        self.into_access().into()
     }
 }
 
@@ -135,7 +142,7 @@ impl Residency {
         &mut self,
         key: &LedgerKey,
         reason: CheckoutReason,
-    ) -> LedgerResult<CheckoutTicket> {
+    ) -> Result<CheckoutTicket, Admission> {
         let serial = self.next_serial();
         let slot = self.slot_mut(key)?;
         if let Some(checkout) = &mut slot.checkout {
@@ -143,7 +150,7 @@ impl Residency {
                 || checkout.reason == CheckoutReason::Delete
                 || checkout.delete_after.is_some()
             {
-                return Err(Admission::CheckoutBusy.into());
+                return Err(Admission::CheckoutBusy);
             }
             checkout.delete_after = Some(serial);
         } else {
@@ -230,6 +237,7 @@ impl TranscriptLedgerStore {
             .residency
             .start_checkout(key, CheckoutReason::EvictIdle)
             .map(Some)
+            .map_err(Into::into)
     }
 
     pub(in crate::store) fn maintenance_candidate(
@@ -287,6 +295,7 @@ impl TranscriptLedgerStore {
             .residency
             .start_checkout(key, CheckoutReason::Maintain)
             .map(Some)
+            .map_err(Into::into)
     }
 
     pub(in crate::store) fn suspend_maintenance(&self, key: &LedgerKey) {
@@ -320,14 +329,18 @@ impl TranscriptLedgerStore {
         {
             return Err(failure);
         }
-        state.connections.residency.start_checkout(key, reason)
+        state
+            .connections
+            .residency
+            .start_checkout(key, reason)
+            .map_err(Into::into)
     }
 
     pub(in crate::store) fn reserve_staging_checkout(
         &self,
         key: &LedgerKey,
         pin: &LedgerPin,
-    ) -> LedgerResult<Result<CheckoutTicket, Rc<Notify>>> {
+    ) -> Result<Result<CheckoutTicket, Rc<Notify>>, StoreAccessError<Infallible>> {
         let mut state = self.state.borrow_mut();
         let cache = &state.connections;
         let residency = &cache.residency;
@@ -340,10 +353,10 @@ impl TranscriptLedgerStore {
         }
         if let Some(failure) = state
             .fences
-            .write_failure(key.chat_id())
-            .or_else(|| cache.open_failure(key.chat_id()))
+            .write_fence(key.chat_id())
+            .or_else(|| cache.open_fence(key.chat_id()))
         {
-            return Err(failure);
+            return Err(StoreAccessError::fenced(key.chat_id(), failure));
         }
         if slot.checkout.is_some() || pins.count.get() != 1 || pins.pending.get() != 0 {
             return Ok(Err(residency.changed.clone()));
@@ -355,7 +368,10 @@ impl TranscriptLedgerStore {
         Ok(Ok(ticket))
     }
 
-    pub(in crate::store) fn require_staging_authority(&self, key: &LedgerKey) -> LedgerResult<()> {
+    pub(in crate::store) fn require_staging_authority(
+        &self,
+        key: &LedgerKey,
+    ) -> Result<(), StoreAccessError<Infallible>> {
         self.require_open()?;
         let state = self.state.borrow();
         let residency = &state.connections.residency;
@@ -367,7 +383,7 @@ impl TranscriptLedgerStore {
     pub(in crate::store) async fn wait_checkout(
         &self,
         ticket: &CheckoutTicket,
-    ) -> LedgerResult<()> {
+    ) -> Result<(), Admission> {
         loop {
             let (changed, rejected) = {
                 let state = self.state.borrow();
@@ -380,7 +396,7 @@ impl TranscriptLedgerStore {
                 {
                     let checkout = slot.checkout(ticket)?;
                     if checkout.phase != CheckoutPhase::Reserved {
-                        return Err(Admission::Retired.into());
+                        return Err(Admission::Retired);
                     }
                     if !slot.pinned()
                         && slot.opening.is_none()
@@ -402,7 +418,10 @@ impl TranscriptLedgerStore {
         }
     }
 
-    pub(in crate::store) fn cancel_checkout(&self, ticket: CheckoutTicket) -> LedgerResult<()> {
+    pub(in crate::store) fn cancel_checkout(
+        &self,
+        ticket: CheckoutTicket,
+    ) -> Result<(), Admission> {
         let mut state = self.state.borrow_mut();
         let residency = &mut state.connections.residency;
         let slot = residency.slot_mut(&ticket.key)?;
@@ -413,7 +432,7 @@ impl TranscriptLedgerStore {
                 CheckoutReason::StageBatch | CheckoutReason::Maintain
             ) && checkout.phase == (CheckoutPhase::Taken { has_entry: false }))
         {
-            return Err(Admission::Retired.into());
+            return Err(Admission::Retired);
         }
         slot.deleting = checkout.was_deleting
             || checkout.delete_after.is_some()
@@ -455,14 +474,11 @@ impl TranscriptLedgerStore {
         if slot.close_unknown {
             return Err(CheckoutTakeFailure::Custody(
                 cache.open_failures.get(chat_id).map_or_else(
-                    || {
-                        LedgerError::Fenced {
-                            chat_id: chat_id.into(),
-                            cause: "Ledger writer release is unknown".into(),
-                        }
-                        .into()
+                    || StoreAccessError::Fenced {
+                        chat_id: chat_id.into(),
+                        cause: "Ledger writer release is unknown".into(),
                     },
-                    |failure| failure.fenced(chat_id),
+                    |failure| StoreAccessError::fenced(chat_id, failure),
                 ),
             ));
         }
@@ -473,21 +489,26 @@ impl TranscriptLedgerStore {
             && (cache.entries.contains_key(chat_id) || cache.failed_close.contains_key(chat_id))
             && let Some(failure) = &slot.close_failure
         {
-            return Err(CheckoutTakeFailure::Custody(failure.fenced(chat_id)));
+            return Err(CheckoutTakeFailure::Custody(StoreAccessError::fenced(
+                chat_id, failure,
+            )));
         }
         if checkout.prior_close_refused {
             let failure = slot.close_failure.as_ref().ok_or(Admission::Retired)?;
-            return Err(CheckoutTakeFailure::Custody(failure.fenced(chat_id)));
+            return Err(CheckoutTakeFailure::Custody(StoreAccessError::fenced(
+                chat_id, failure,
+            )));
         }
         if checkout.reason.returns_writer() {
-            if let Some(failure) = fences.write_failure(chat_id).or_else(|| {
+            if let Some(failure) = fences.write_fence(chat_id).or_else(|| {
                 cache
                     .open_failures
                     .get(chat_id)
                     .or(slot.close_failure.as_ref())
-                    .map(|failure| failure.fenced(chat_id))
             }) {
-                return Err(CheckoutTakeFailure::Other(failure));
+                return Err(CheckoutTakeFailure::Other(StoreAccessError::fenced(
+                    chat_id, failure,
+                )));
             }
             if !cache.entries.contains_key(chat_id) {
                 return Err(Admission::NotInstalled.into());
@@ -516,6 +537,15 @@ impl TranscriptLedgerStore {
         entry: ConnectionEntry,
         outcome: LedgerResult<T>,
     ) -> LedgerResult<T> {
+        let restored = self.restore_writer(ticket, entry);
+        outcome.and_then(|value| restored.map(|()| value).map_err(Into::into))
+    }
+
+    fn restore_writer(
+        &self,
+        ticket: CheckoutTicket,
+        entry: ConnectionEntry,
+    ) -> Result<(), Admission> {
         let mut state = self.state.borrow_mut();
         let cache = &mut state.connections;
         let residency = &mut cache.residency;
@@ -528,7 +558,7 @@ impl TranscriptLedgerStore {
             })
         {
             residency.opener.close_off_loop(ticket.key, entry);
-            return outcome.and(Err(Admission::Retired.into()));
+            return Err(Admission::Retired);
         }
         let quiet_since = residency.slot_mut(&ticket.key)?.quiet_since.take();
         let pins = residency.new_pins(quiet_since);
@@ -538,14 +568,14 @@ impl TranscriptLedgerStore {
         slot.settle_checkout(false);
         cache.entries.insert(ticket.key.chat_id.to_string(), entry);
         residency.signal();
-        outcome
+        Ok(())
     }
 
     pub(in crate::store) fn finish_return_lost<T>(
         &self,
         ticket: CheckoutTicket,
         failure: tokio::task::JoinError,
-    ) -> LedgerResult<T> {
+    ) -> Result<T, StoreAccessError<Infallible>> {
         let mut state = self.state.borrow_mut();
         let cache = &mut state.connections;
         let residency = &mut cache.residency;
@@ -562,7 +592,7 @@ impl TranscriptLedgerStore {
         let failure = SharedLedgerFailure::new(Box::new(failure));
         cache.open_failures.insert(chat_id.into(), failure.clone());
         residency.signal();
-        Err(failure.fenced(chat_id))
+        Err(StoreAccessError::fenced(chat_id, &failure))
     }
 
     pub(in crate::store) fn finish_fenced_return<T>(
@@ -570,9 +600,9 @@ impl TranscriptLedgerStore {
         ticket: CheckoutTicket,
         entry: ConnectionEntry,
         result: Result<T, StagedWriteError>,
-    ) -> LedgerResult<T> {
+    ) -> Result<T, StoreAccessError<LedgerError>> {
         let key = ticket.key.clone();
-        self.finish_return(ticket, entry, Ok(()))?;
+        self.restore_writer(ticket, entry)?;
         self.state
             .borrow_mut()
             .fences
@@ -836,7 +866,9 @@ impl TranscriptLedgerStore {
         let mut state = self.state.borrow_mut();
         let residency = &mut state.connections.residency;
         residency.check_drain(drain)?;
-        residency.start_checkout(key, CheckoutReason::Close)
+        residency
+            .start_checkout(key, CheckoutReason::Close)
+            .map_err(Into::into)
     }
 
     pub(in crate::store) fn finish_ledger_reset_after_close_failures(

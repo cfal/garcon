@@ -61,7 +61,7 @@ async fn trace(mode: &str) -> Value {
     let logger = RecordingLogger::default();
     let result = run_project_path_update_transaction(
         ProjectPathTransaction {
-            chat_id: "synthetic-chat",
+            chat_id: &ChatId::parse_str("1783725900000200").unwrap(),
             agent_id: "test",
             fallback_native_session: if mode == "fallback-absent" {
                 OptionalNullable::ABSENT

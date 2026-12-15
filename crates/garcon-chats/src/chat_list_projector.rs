@@ -1,10 +1,10 @@
 mod wire;
 
-use std::{collections::HashSet, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
-    chat_id::{ChatId, InvalidChatIdError, chat_id_created_at},
+    chat_id::ChatId,
     chat_list::{ChatListActivity, ChatListEntry, ChatListPreview, ChatOrderGroup},
     chat_snapshot::{ChatSnapshotActivity, ChatSnapshotChat},
     chat_types::ChatProcessingPhase,
@@ -35,9 +35,35 @@ pub trait ChatListSettings {
 
 #[derive(Debug, Clone, Default)]
 pub struct ChatListMembershipSnapshot {
-    pub pinned: HashSet<String>,
-    pub normal: HashSet<String>,
-    pub archived: HashSet<String>,
+    pub pinned: Vec<String>,
+    pub normal: Vec<String>,
+    pub archived: Vec<String>,
+}
+
+impl ChatListMembershipSnapshot {
+    pub fn capture(settings: &dyn ChatListSettings) -> Self {
+        Self {
+            pinned: settings.pinned_chat_ids(),
+            normal: settings.normal_chat_ids(),
+            archived: settings.archived_chat_ids(),
+        }
+    }
+
+    fn groups(&self) -> impl Iterator<Item = (&str, ChatOrderGroup)> {
+        self.pinned
+            .iter()
+            .map(|id| (id.as_str(), ChatOrderGroup::Pinned))
+            .chain(
+                self.normal
+                    .iter()
+                    .map(|id| (id.as_str(), ChatOrderGroup::Normal)),
+            )
+            .chain(
+                self.archived
+                    .iter()
+                    .map(|id| (id.as_str(), ChatOrderGroup::Archived)),
+            )
+    }
 }
 
 type ProcessingPhase = dyn Fn(&ChatId) -> Option<ChatProcessingPhase>;
@@ -63,8 +89,6 @@ pub struct ChatSummaryProjection {
 #[derive(Debug, thiserror::Error)]
 pub enum ChatListProjectionError {
     #[error(transparent)]
-    ChatId(#[from] InvalidChatIdError),
-    #[error(transparent)]
     Time(#[from] InvalidTimeValue),
 }
 
@@ -73,15 +97,6 @@ pub struct ChatListProjector(ChatListProjectorDeps);
 impl ChatListProjector {
     pub fn new(deps: ChatListProjectorDeps) -> Self {
         Self(deps)
-    }
-
-    pub fn membership_snapshot(&self) -> ChatListMembershipSnapshot {
-        let settings = &self.0.settings;
-        ChatListMembershipSnapshot {
-            pinned: settings.pinned_chat_ids().into_iter().collect(),
-            normal: settings.normal_chat_ids().into_iter().collect(),
-            archived: settings.archived_chat_ids().into_iter().collect(),
-        }
     }
 
     pub fn build_summary(
@@ -99,13 +114,43 @@ impl ChatListProjector {
         &self,
         chat_id: &ChatId,
     ) -> Result<Option<ProjectedChatListEntry>, ChatListProjectionError> {
-        self.build_one_with_membership(chat_id, &self.membership_snapshot())
+        let order = ChatListMembershipSnapshot::capture(self.0.settings.as_ref());
+        self.build_one_in_group(chat_id, classify_order_group(chat_id, &order))
+    }
+
+    pub(crate) fn membership_snapshot(&self) -> HashMap<String, ChatOrderGroup> {
+        let order = ChatListMembershipSnapshot::capture(self.0.settings.as_ref());
+        let mut membership = HashMap::new();
+        for (ids, group) in [
+            (order.pinned, ChatOrderGroup::Pinned),
+            (order.normal, ChatOrderGroup::Normal),
+            (order.archived, ChatOrderGroup::Archived),
+        ] {
+            for id in ids {
+                membership.entry(id).or_insert_with(|| group.clone());
+            }
+        }
+        membership
     }
 
     pub(crate) fn build_one_with_membership(
         &self,
         chat_id: &ChatId,
-        membership: &ChatListMembershipSnapshot,
+        membership: &HashMap<String, ChatOrderGroup>,
+    ) -> Result<Option<ProjectedChatListEntry>, ChatListProjectionError> {
+        self.build_one_in_group(
+            chat_id,
+            membership
+                .get(chat_id.as_str())
+                .cloned()
+                .unwrap_or(ChatOrderGroup::Orphan),
+        )
+    }
+
+    fn build_one_in_group(
+        &self,
+        chat_id: &ChatId,
+        group: ChatOrderGroup,
     ) -> Result<Option<ProjectedChatListEntry>, ChatListProjectionError> {
         let Some(session) = self.0.registry.get_chat(chat_id) else {
             return Ok(None);
@@ -116,7 +161,7 @@ impl ChatListProjector {
             summary,
             &session,
             metadata.as_ref(),
-            membership,
+            group,
         )))
     }
 
@@ -129,8 +174,23 @@ impl ChatListProjector {
         &self,
         sessions: impl IntoIterator<Item = (&'a ChatId, &'a ChatRegistryEntry)>,
     ) -> Result<IndexMap<ChatId, ProjectedChatListEntry>, ChatListProjectionError> {
+        self.build_many_with_order(
+            sessions,
+            &ChatListMembershipSnapshot::capture(self.0.settings.as_ref()),
+        )
+    }
+
+    pub fn build_many_with_order<'a>(
+        &self,
+        sessions: impl IntoIterator<Item = (&'a ChatId, &'a ChatRegistryEntry)>,
+        order: &ChatListMembershipSnapshot,
+    ) -> Result<IndexMap<ChatId, ProjectedChatListEntry>, ChatListProjectionError> {
         let metadata = self.0.metadata.list_all_chat_metadata();
-        let membership = self.membership_snapshot();
+        let mut membership =
+            HashMap::with_capacity(order.pinned.len() + order.normal.len() + order.archived.len());
+        for (id, group) in order.groups() {
+            membership.entry(id).or_insert(group);
+        }
         sessions
             .into_iter()
             .map(|(id, session)| {
@@ -138,7 +198,15 @@ impl ChatListProjector {
                 let summary = self.summary(id, session, metadata)?;
                 Ok((
                     id.clone(),
-                    list_entry(summary, session, metadata, &membership),
+                    list_entry(
+                        summary,
+                        session,
+                        metadata,
+                        membership
+                            .get(id.as_str())
+                            .cloned()
+                            .unwrap_or(ChatOrderGroup::Orphan),
+                    ),
                 ))
             })
             .collect()
@@ -150,7 +218,10 @@ impl ChatListProjector {
         session: &ChatRegistryEntry,
         metadata: Option<&ChatMetadata>,
     ) -> Result<ChatSummaryProjection, ChatListProjectionError> {
-        let inferred_created_at = to_iso_string(chat_id_created_at(chat_id)?)?;
+        let created_at = creation_timestamp(
+            metadata.and_then(|entry| entry.created_at.as_deref()),
+            || Ok(to_iso_string(chat_id.created_at_ms())?),
+        )?;
         let override_title = self.0.settings.chat_name(chat_id);
         let title = resolve_chat_title(
             override_title.as_deref(),
@@ -193,10 +264,7 @@ impl ChatListProjector {
                     chat_id, session,
                 ),
                 activity: ChatSnapshotActivity {
-                    created_at: Some(
-                        nonempty(metadata.and_then(|entry| entry.created_at.as_deref()))
-                            .map_or(inferred_created_at, str::to_owned),
-                    ),
+                    created_at: Some(created_at),
                     last_activity_at: metadata.and_then(|entry| entry.last_activity.clone()),
                 },
             }),
@@ -209,13 +277,12 @@ fn list_entry(
     summary: ChatSummaryProjection,
     session: &ChatRegistryEntry,
     metadata: Option<&ChatMetadata>,
-    membership: &ChatListMembershipSnapshot,
+    order_group: ChatOrderGroup,
 ) -> ProjectedChatListEntry {
     let ChatSummaryProjection {
         chat: ProjectedChatSnapshot(chat),
         processing_phase,
     } = summary;
-    let order_group = classify_order_group(&chat.id, membership);
     let first_message = nonempty(metadata.map(|entry| entry.first_message.as_str()));
     let first_preview = extract_first_line(first_message.unwrap_or(&chat.title)).to_owned();
     let last_preview = extract_first_line(
@@ -282,15 +349,10 @@ pub fn classify_order_group(
     chat_id: &str,
     membership: &ChatListMembershipSnapshot,
 ) -> ChatOrderGroup {
-    if membership.pinned.contains(chat_id) {
-        ChatOrderGroup::Pinned
-    } else if membership.normal.contains(chat_id) {
-        ChatOrderGroup::Normal
-    } else if membership.archived.contains(chat_id) {
-        ChatOrderGroup::Archived
-    } else {
-        ChatOrderGroup::Orphan
-    }
+    membership
+        .groups()
+        .find_map(|(id, group)| (id == chat_id).then_some(group))
+        .unwrap_or(ChatOrderGroup::Orphan)
 }
 
 fn nullable<T>(value: Option<T>) -> OptionalNullable<T> {
@@ -299,4 +361,38 @@ fn nullable<T>(value: Option<T>) -> OptionalNullable<T> {
 
 fn nonempty(value: Option<&str>) -> Option<&str> {
     value.filter(|value| !value.is_empty())
+}
+
+fn creation_timestamp(
+    stored: Option<&str>,
+    infer: impl FnOnce() -> Result<String, ChatListProjectionError>,
+) -> Result<String, ChatListProjectionError> {
+    match nonempty(stored) {
+        Some(timestamp) => Ok(timestamp.to_owned()),
+        None => infer(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_missing_or_empty_creation_timestamps_invoke_the_formatter() {
+        for (stored, expected, calls) in [
+            (Some("stored"), "stored", 0),
+            (Some(" "), " ", 0),
+            (Some(""), "1970-01-01T00:00:00.001Z", 1),
+            (None, "1970-01-01T00:00:00.001Z", 1),
+        ] {
+            let mut formatted = 0;
+            let actual = creation_timestamp(stored, || {
+                formatted += 1;
+                Ok(to_iso_string(1)?)
+            })
+            .unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(formatted, calls);
+        }
+    }
 }

@@ -126,10 +126,10 @@ fn inspect_source(
     let source = |error: Box<dyn std::error::Error>| {
         control.interrupted(MigrationFailure::from_source(error.as_ref()))
     };
-    let db = open_read_only(&request.files.legacy()).map_err(source)?;
+    let db = open_read_only(&request.files.legacy()).map_err(|error| source(error.into()))?;
     let checked = control.watch(&db).and_then(|()| {
-        let views = load_views(&db).map_err(source)?;
-        let current = validated_current_view(&views).map_err(source)?;
+        let views = load_views(&db).map_err(|error| source(error.into()))?;
+        let current = validated_current_view(&views).map_err(|error| source(error.into()))?;
         let rows = check_legacy_rows(&db, &views, current.as_ref(), control).map_err(source)?;
         Ok(current.map(|view| (view, rows)))
     });
@@ -227,14 +227,16 @@ fn write_ledger(
     let source = |error: Box<dyn std::error::Error>| {
         control.interrupted(MigrationFailure::from_source(error.as_ref()))
     };
-    let mut writer =
-        LedgerV4BulkWriter::create(&request.temporary, request.synchronous).map_err(target)?;
+    let mut writer = LedgerV4BulkWriter::create(&request.temporary, request.synchronous)
+        .map_err(|error| target(error.into()))?;
     control.watch(writer.connection())?;
     let mut digest = RowDigest::new();
     let mut facts = LookupFacts::default();
     let view = if let Some((reader, expected_rows)) = source_view {
         let view = reader.view().clone();
-        writer.begin_view(&view).map_err(target)?;
+        writer
+            .begin_view(&view)
+            .map_err(|error| target(error.into()))?;
         loop {
             control.check()?;
             let started = Instant::now();
@@ -244,7 +246,7 @@ fn write_ledger(
             writer.append_with(
                 &rows,
                 |row| digest.add(row, Some(&mut facts)).map_err(source),
-                target,
+                |error| target(error.into()),
             )?;
             control.pace(started.elapsed());
         }
@@ -278,7 +280,7 @@ fn finish(
     };
     control.check()?;
     write_receipt(writer.connection(), &receipt.record()).map_err(target)?;
-    writer.finish().map_err(target)?;
+    writer.finish().map_err(|error| target(error.into()))?;
     sync_file(&request.temporary).map_err(Into::into)
 }
 

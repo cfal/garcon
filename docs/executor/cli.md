@@ -130,7 +130,7 @@ Content-Type: application/json
 
 At the controller's private listener, the verified stream establishes a Local principal and the start handler receives it. At the gateway, the verified local stream only admits requests to the gateway; `controllerCli.request` carries an allowlisted request to the controller, which derives the delegated-executor principal from the link. The gateway returns the controller's application response to the CLI.
 
-Forwarded requests use an internal synthetic URL, not a public controller Host.
+Forwarded requests carry no URL and no public controller Host.
 Executor onboarding and connection reveal therefore use an explicit saved
 advertised URL or the controller's `GARCON_PUBLIC_URL` / `--public-url`; without
 either they return a configuration error. Host-derived suggestions remain
@@ -297,9 +297,9 @@ controllerCli.request({ expectedServerInstanceId, http })
 
 The normal `ExecutorRpc` envelope supplies the RPC UUID, request/result/error/cancel frames, and transport correlation. Existing `clientRequestId`, `clientMessageId`, turn IDs, and ticket operation identities stay inside the application body unchanged. They are not replaced by the RPC UUID or message ordinal.
 
-The gateway authenticates and bounds the local request, validates its allowed method/path and envelope, then captures one RPC backing. The controller independently validates the envelope and operation, checks the expected controller generation, creates the principal, and invokes the existing raw handler with a cancellation-linked `Request` and `HttpRouteContext`. A fixed internal URL can supply normal query parsing; no request-selected host is fetched.
+The gateway authenticates and bounds the local request, validates its allowed method/path and envelope, then captures one RPC backing. The controller independently validates the envelope and operation, checks the expected controller generation, creates the principal, and invokes the operation's shared route handler with a forwarded `RouteRequest` and an `HttpRouteContext`. The forwarded request holds the filled operation path, the ordered query pairs, the decoded JSON body and the cancellation signal; handlers read them through the same accessors as a direct HTTP request. No URL is built and no request-selected host is fetched. An operation whose route has no shared handler counts as unregistered: the dispatcher answers 503 `CLI_CONTROLLER_UNAVAILABLE` and the private listener answers an empty 404.
 
-Reuse the existing route/domain implementation and shared error translation. Extract only the narrow invocation/error-handling helper needed to avoid duplicating middleware behavior. Do not call the controller's listener with a privileged bearer token. HTTP compression and socket idle-timeout handling belong to the real outer HTTP boundary, not the synthetic internal request.
+Reuse the existing route/domain implementation and shared error translation. Extract only the narrow invocation/error-handling helper needed to avoid duplicating middleware behavior. Do not call the controller's listener with a privileged bearer token. HTTP compression and socket idle-timeout handling belong to the real outer HTTP boundary; a forwarded request has neither.
 
 Return finite JSON application responses, including confirmed domain failures. Normalize malformed JSON and uncaught errors consistently with direct HTTP. Unknown paths/methods, unsupported content types, unexpected envelopes, and oversized inputs fail before application dispatch. Do not forward upgrades, arbitrary streams, static assets, or raw filesystem responses.
 

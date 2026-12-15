@@ -108,7 +108,7 @@ async fn fixture(
 
 fn request() -> PrepareProjectPathUpdateRequest {
     PrepareProjectPathUpdateRequest {
-        chat_id: CHAT.into(),
+        chat_id: parse_chat_id(&json!(CHAT)).unwrap(),
         agent_session_id: Some("session-1".into()),
         previous_project_path: "/old".into(),
         next_project_path: "/next".into(),

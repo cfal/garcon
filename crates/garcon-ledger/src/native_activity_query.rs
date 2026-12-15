@@ -16,7 +16,9 @@ pub(crate) fn read_provider_activity_watermark(
     let db = database.db;
     if database.format == LedgerFormat::V4 {
         return match view_seq(db, view_id.as_str())? {
-            Some(seq) => provider_activity_watermark(db, seq, content_start_ordinal),
+            Some(seq) => {
+                provider_activity_watermark(db, seq, content_start_ordinal).map_err(Into::into)
+            }
             None => Ok(None),
         };
     }
@@ -85,4 +87,5 @@ pub(crate) fn read_provider_activity_watermark(
         )
         .optional()
     })
+    .map_err(Into::into)
 }

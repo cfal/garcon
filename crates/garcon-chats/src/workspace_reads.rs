@@ -27,9 +27,7 @@ mod search;
 mod tests;
 mod window;
 
-pub use search::{
-    ChatSearchDep, NormalizedChatSearchRequest, parse_search_request, search_transcripts,
-};
+pub use search::{ChatSearchDep, NormalizedChatSearchRequest, search_transcripts};
 pub use window::read_chat;
 
 const MAX_SAFE_OFFSET: u64 = 9_007_199_254_740_991;

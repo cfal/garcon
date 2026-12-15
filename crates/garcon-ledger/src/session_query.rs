@@ -34,9 +34,7 @@ pub(crate) fn find_current_session(
         find_legacy_session(database, view)?
     };
     if row.as_ref().is_some_and(|row| row.kind != "session") {
-        return Err(corrupt_storage(
-            "Transcript session lookup names a non-session row",
-        ));
+        return Err(corrupt_storage("Transcript session lookup names a non-session row").into());
     }
     row.as_ref()
         .map(decode_stored_ledger_row)

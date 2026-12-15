@@ -102,7 +102,7 @@ impl TranscriptLedgerStore {
                         store.schedule_passive_checkpoint(due);
                         Ok(true)
                     }
-                    Err(error) => store.finish_return_lost(ticket, error),
+                    Err(error) => store.finish_return_lost(ticket, error).map_err(Into::into),
                 }
             })
             .await?
@@ -119,7 +119,7 @@ fn run_maintenance_step(entry: &mut ConnectionEntry) -> Result<StepOutcome, Stag
             .db
             .busy_timeout(OFF_LOOP_BUSY_TIMEOUT)
             .map_err(as_error)?;
-        maintenance_step(&entry.db, view.as_ref(), previous)
+        maintenance_step(&entry.db, view.as_ref(), previous).map_err(Into::into)
     }) {
         Ok(step) => step,
         Err(report) => {
@@ -142,13 +142,15 @@ fn run_maintenance_step(entry: &mut ConnectionEntry) -> Result<StepOutcome, Stag
             ));
         }
     };
-    let wal_truncated = truncate_large_wal(&entry.db, &ledger).unwrap_or_else(|error| {
-        LOGGER.warn(&format!(
-            "Ledger WAL truncation failed for {}: {error}",
-            entry.chat_id
-        ));
-        false
-    });
+    let wal_truncated = truncate_large_wal(&entry.db, &ledger)
+        .map_err(Box::<dyn std::error::Error>::from)
+        .unwrap_or_else(|error| {
+            LOGGER.warn(&format!(
+                "Ledger WAL truncation failed for {}: {error}",
+                entry.chat_id
+            ));
+            false
+        });
     Ok(StepOutcome::Completed {
         step,
         wal_truncated,

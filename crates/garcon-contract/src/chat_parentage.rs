@@ -1,8 +1,10 @@
-use garcon_js::is_safe_integer;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::chat_id::{ChatId, parse_chat_id};
+use crate::{
+    chat_command_contracts::PartialChatRelationships, chat_id::ChatId, js_safe_u64::JsSafeU64,
+    strict_json,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -24,36 +26,69 @@ pub fn chat_lineages_equal(left: Option<&ChatLineage>, right: Option<&ChatLineag
     left == right
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LineageFields {
+    source_chat_id: ChatId,
+    kind: ChatLineageKind,
+    transcript_view_id: String,
+    ordinal: JsSafeU64,
+}
+
+impl LineageFields {
+    fn into_lineage(self) -> Option<ChatLineage> {
+        if self.transcript_view_id.is_empty() {
+            return None;
+        }
+        Some(ChatLineage {
+            source_chat_id: self.source_chat_id,
+            kind: self.kind,
+            transcript_view_id: self.transcript_view_id,
+            ordinal: self.ordinal.get(),
+        })
+    }
+}
+
 pub fn parse_chat_lineage(value: &Value) -> Option<ChatLineage> {
-    let raw = value.as_object()?;
-    if !raw.keys().all(|key| {
-        matches!(
-            key.as_str(),
-            "sourceChatId" | "kind" | "transcriptViewId" | "ordinal"
-        )
-    }) {
-        return None;
+    strict_json::decode::<LineageFields>(value)
+        .ok()?
+        .into_lineage()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RelationshipFields {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    parent_chat_id: Option<ChatId>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    lineage: Option<LineageFields>,
+}
+
+impl PartialChatRelationships {
+    pub fn decode_for_chat(value: &Value, chat_id: &str) -> Option<Self> {
+        if value.get("parentChat").is_some() {
+            return None;
+        }
+        let RelationshipFields {
+            parent_chat_id,
+            lineage,
+        } = strict_json::decode(value).ok()?;
+        if parent_chat_id.as_deref() == Some(chat_id)
+            || lineage
+                .as_ref()
+                .is_some_and(|item| item.source_chat_id.as_str() == chat_id)
+        {
+            return None;
+        }
+        let lineage = match lineage {
+            Some(fields) => Some(fields.into_lineage()?),
+            None => None,
+        };
+        Some(Self {
+            parent_chat_id: parent_chat_id.into(),
+            lineage: lineage.into(),
+        })
     }
-    let source_chat_id = parse_chat_id(raw.get("sourceChatId")?).ok()?;
-    let kind = match raw.get("kind")?.as_str()? {
-        "fork" => ChatLineageKind::Fork,
-        "handoff" => ChatLineageKind::Handoff,
-        _ => return None,
-    };
-    let transcript_view_id = raw.get("transcriptViewId")?.as_str()?;
-    if transcript_view_id.is_empty() {
-        return None;
-    }
-    let ordinal = raw.get("ordinal")?.as_f64()?;
-    if !is_safe_integer(ordinal) || ordinal < 0.0 {
-        return None;
-    }
-    Some(ChatLineage {
-        source_chat_id,
-        kind,
-        transcript_view_id: transcript_view_id.into(),
-        ordinal: ordinal as u64,
-    })
 }
 
 #[cfg(test)]

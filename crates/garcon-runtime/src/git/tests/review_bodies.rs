@@ -19,19 +19,19 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 use tokio::task::LocalSet;
 
-use super::git_fixture::GitFixture;
-use super::review_diff_batch::{
+use super::super::git_fixture::GitFixture;
+use super::super::review_diff_batch::{
     GitReviewDiffBatchContext, is_git_review_collection_limit_body,
     limit_git_review_response_bodies, load_review_diff_batches, loaded_git_review_body_totals,
     plan_review_diff_batches,
 };
-use super::review_document_registry::{
+use super::super::review_document_registry::{
     GitReviewDocumentRegistry, GitReviewDocumentSource, RegisterGitReviewDocumentInput,
     RegisteredGitReviewChange, RegisteredGitReviewDocument, RegisteredGitReviewFile,
 };
-use super::review_document_service::GitReviewDocumentOperations;
-use super::temporary_index::TemporaryGitIndexEnvironment;
-use super::working_path_token::{
+use super::super::review_document_service::GitReviewDocumentOperations;
+use super::super::temporary_index::TemporaryGitIndexEnvironment;
+use super::super::working_path_token::{
     WorkingPathScope, WorkingPathTokenInputs, capture_working_path_tokens,
 };
 
@@ -312,7 +312,7 @@ async fn loads_multiple_revision_files_with_one_git_diff_process() {
         }
         assert_eq!(
             serde_json::to_string(&Compared { results, diffs }).unwrap(),
-            include_str!("../../tests/fixtures/revision-review-bodies.json")
+            include_str!("../../../tests/fixtures/revision-review-bodies.json")
                 .trim_end()
                 .replace(
                     "<root>/missing.txt",

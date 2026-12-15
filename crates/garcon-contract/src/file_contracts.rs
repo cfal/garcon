@@ -201,13 +201,6 @@ pub fn directory_name_problem(name: &str) -> Option<DirectoryNameProblem> {
     (name.len() > MAX_DIRECTORY_NAME_BYTES).then_some(DirectoryNameProblem::TooLong)
 }
 
-pub fn parse_create_directory_request(value: &Value) -> Option<CreateDirectoryRequest> {
-    let name = value.as_object()?.get("name")?.as_str()?;
-    Some(CreateDirectoryRequest {
-        name: name.to_owned(),
-    })
-}
-
 pub fn parse_directory_entry(value: &Value) -> Option<DirectoryEntry> {
     let input = value.as_object()?;
     let name = input.get("name")?;
@@ -334,7 +327,7 @@ mod tests {
     #[test]
     fn parses_only_typed_requests_and_created_directories() {
         assert_eq!(
-            parse_create_directory_request(&json!({ "name": "project", "ignored": true })),
+            serde_json::from_value(json!({ "name": "project", "ignored": true })).ok(),
             Some(CreateDirectoryRequest {
                 name: "project".to_owned()
             })
@@ -346,7 +339,7 @@ mod tests {
             json!({ "name": 7 }),
             json!("project"),
         ] {
-            assert_eq!(parse_create_directory_request(&value), None, "{value}");
+            assert!(serde_json::from_value::<CreateDirectoryRequest>(value).is_err());
         }
         let created = DirectoryEntry {
             name: "project".to_owned(),

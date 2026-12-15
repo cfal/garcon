@@ -81,6 +81,19 @@ pub fn as_agent_integration_error<'a>(
         .or_else(|| as_agent_call_error(error).map(|call| &**call))
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum AgentFailure<'a> {
+    Integration(&'a AgentIntegrationError),
+    Call(&'a AgentCallError),
+}
+
+pub fn agent_failure<'a>(error: &'a (dyn Error + 'static)) -> Option<AgentFailure<'a>> {
+    error
+        .downcast_ref::<AgentIntegrationError>()
+        .map(AgentFailure::Integration)
+        .or_else(|| as_agent_call_error(error).map(AgentFailure::Call))
+}
+
 impl DiagnosticError for ExecutorSessionLostError {
     fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
         ErrorMetadata::coded("AgentCallError", self.call.code.as_str())
@@ -164,5 +177,49 @@ mod tests {
         }
         let plain: Box<dyn Error> = Box::new(reconnect_timed_out());
         assert!(plain.downcast_ref::<ExecutorSessionLostError>().is_none());
+    }
+
+    #[test]
+    fn an_agent_failure_keeps_a_bare_integration_error_apart_from_a_call() {
+        let integration: Box<dyn Error> = Box::new(AgentIntegrationError::new(
+            AgentIntegrationErrorCode::SESSION_BUSY,
+            "Synthetic busy agent",
+            true,
+            None,
+        ));
+        assert!(matches!(
+            agent_failure(integration.as_ref()),
+            Some(AgentFailure::Integration(error))
+                if error.code == AgentIntegrationErrorCode::SESSION_BUSY && error.retryable
+        ));
+        let calls: [Box<dyn Error>; 2] = [
+            Box::new(AgentCallError::with_code(
+                AgentDeliveryOutcome::NotDispatched,
+                "Synthetic busy call",
+                AgentIntegrationErrorCode::SESSION_BUSY,
+            )),
+            Box::new(ExecutorSessionLostError::new(
+                AgentDeliveryOutcome::Unknown,
+                "Synthetic lost session",
+            )),
+        ];
+        for (call, outcome) in calls.iter().zip([
+            AgentDeliveryOutcome::NotDispatched,
+            AgentDeliveryOutcome::Unknown,
+        ]) {
+            assert!(matches!(
+                agent_failure(call.as_ref()),
+                Some(AgentFailure::Call(error)) if error.outcome == outcome
+            ));
+        }
+        let others: [Box<dyn Error>; 2] = [
+            Box::new(crate::domain_error::DomainError::new_validation(
+                "Synthetic domain refusal",
+            )),
+            Box::new(std::io::Error::other("Synthetic unexpected failure")),
+        ];
+        for other in others {
+            assert!(agent_failure(other.as_ref()).is_none(), "{other}");
+        }
     }
 }

@@ -135,7 +135,7 @@ fn replays_single_queries_on_the_selected_executor() {
         let assignments = ApiProviderAssignmentStore::open(path).await.unwrap();
         Rc::new(ApiProviderEndpointResolver::new(
             ApiProviderAccess::new(store, assignments, Rc::new(|_| true)),
-            Rc::new(|_, _| Vec::new()),
+            Rc::new(|_, _| Ok(Vec::new())),
         ))
     });
     replay(
@@ -247,7 +247,7 @@ async fn fixture(
             ApiProviderAssignmentStore::open(path).await.unwrap(),
             Rc::new(|id| id == "local"),
         ),
-        Rc::new(|_, _| vec![ApiProtocol::OpenAiCompatible]),
+        Rc::new(|_, _| Ok(vec![ApiProtocol::OpenAiCompatible])),
     ));
     let captured = Rc::new(CapturedQuery::default());
     let mut local = Rc::into_inner(fixture_integration(None, None)).unwrap();

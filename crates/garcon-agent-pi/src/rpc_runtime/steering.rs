@@ -29,7 +29,7 @@ impl PiRpcRuntime {
                 "The active Pi turn changed",
             ));
         }
-        if turn.settle_observed || session.pending_finish {
+        if turn.settlement.observed() || session.pending_finish {
             return Some(rejected_pi_steer(
                 Reason::TurnChanged,
                 "The active Pi turn settled before steering",

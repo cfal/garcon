@@ -27,12 +27,24 @@ pub(crate) enum PiTurnCompletion {
     Shutdown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PiTurnSettlement {
+    Running,
+    Settled,
+    RestartedAfterSettle,
+}
+
+impl PiTurnSettlement {
+    pub(crate) fn observed(self) -> bool {
+        self != Self::Running
+    }
+}
+
 pub(crate) struct PiActiveTurn {
     pub operation: AgentRuntimeOperation,
     pub bound: bool,
     pub stop_requested: bool,
-    pub settle_observed: bool,
-    pub post_settle_run_observed: bool,
+    pub settlement: PiTurnSettlement,
     pub completion: PiTurnCompletion,
     pub failure_message: Option<String>,
     pub final_response: Option<AgentFinalResponse>,

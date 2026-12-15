@@ -6,9 +6,10 @@ use std::{
 };
 
 use bytes::Bytes;
-use garcon_base::{executor_connection_url::executor_connection_url, log::Logger};
+use garcon_base::log::Logger;
 use garcon_contract::{
     error_codes::ErrorCode,
+    executor_connection_url::executor_connection_url,
     executors::{AgentExecutionTarget, ExecutorSnapshotAvailability},
 };
 use garcon_executor::testing::WorkerFixture;
@@ -368,7 +369,7 @@ async fn reverse_credentials_follow_the_current_assignment_in_both_dial_directio
 
 async fn reverse_credential_policy(controller_dials: bool) {
     use crate::support::remote_faults::Wire;
-    use garcon_base::executor_connection_url::create_executor_secret;
+    use garcon_base::executor_secret::create_executor_secret;
     use garcon_contract::{
         agent_execution::{AgentCredentialReference, AgentCredentialReferenceKind},
         api_providers::{ApiProtocol, ApiProviderCatalogEntry},

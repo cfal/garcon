@@ -48,9 +48,11 @@ pub fn is_remote_executor_id_text(text: &str) -> bool {
 }
 
 pub fn is_executor_secret(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|text| EXECUTOR_SECRET_PATTERN.is_match(text))
+    value.as_str().is_some_and(is_executor_secret_text)
+}
+
+pub(crate) fn is_executor_secret_text(text: &str) -> bool {
+    EXECUTOR_SECRET_PATTERN.is_match(text)
 }
 
 pub fn is_executor_id(value: &Value) -> bool {

@@ -45,7 +45,7 @@ impl MigrationVerifier for IndependentVerifier {
         control.check()?;
         control.gate();
         let failed = checked(control);
-        let target = open_read_only(&request.temporary).map_err(&failed)?;
+        let target = open_read_only(&request.temporary).map_err(|error| failed(error.into()))?;
         let verified = control
             .watch(&target)
             .and_then(|()| verify_target(&target, built, control));
@@ -56,11 +56,12 @@ impl MigrationVerifier for IndependentVerifier {
             return Ok(());
         };
         control.gate();
-        let target = open_read_only(&request.temporary).map_err(&failed)?;
+        let target = open_read_only(&request.temporary).map_err(|error| failed(error.into()))?;
         let source = match open_read_only(&request.files.legacy()) {
             Ok(source) => source,
             Err(error) => {
                 let _ = target.close();
+                let error = Box::<dyn std::error::Error>::from(error);
                 return Err(control.interrupted(MigrationFailure::from_source(error.as_ref())));
             }
         };
@@ -102,9 +103,9 @@ fn verify_target(
     }
     control.check()?;
     control.pace(started.elapsed());
-    check_schema(target).map_err(&failed)?;
-    let views = load_views(target).map_err(&failed)?;
-    let current = validated_current_view(&views).map_err(&failed)?;
+    check_schema(target).map_err(|error| failed(error.into()))?;
+    let views = load_views(target).map_err(|error| failed(error.into()))?;
+    let current = validated_current_view(&views).map_err(|error| failed(error.into()))?;
     expect(
         "view count",
         views.len() == usize::from(built.receipt.view.is_some()),
@@ -129,7 +130,7 @@ fn verify_target(
     };
     let decoder = crate::blocks::BlockDecoder::default();
     let rows = ViewRows::open(target, view.view_id.as_str(), &decoder)
-        .map_err(&failed)?
+        .map_err(|error| failed(error.into()))?
         .ok_or_else(|| MigrationFailure::parity("Migrated ledger has no rows for its view"))?;
     let mut digest = RowDigest::new();
     let mut gap = None;
@@ -160,12 +161,12 @@ fn verify_target(
     }
     expect(
         "last ordinal",
-        rows.last_ordinal().map_err(&failed)? == built.receipt.row_count,
+        rows.last_ordinal().map_err(|error| failed(error.into()))? == built.receipt.row_count,
     )?;
     expect("row count", digest.rows() == built.receipt.row_count)?;
     expect("row digest", digest.finish() == built.receipt.rows_sha256)?;
     let seq = view_seq(target, view.view_id.as_str())
-        .map_err(&failed)?
+        .map_err(|error| failed(error.into()))?
         .ok_or_else(|| MigrationFailure::parity("Migrated ledger lost its view sequence"))?;
     let started = Instant::now();
     let (facts, seqs) = read_target_facts(target, None).map_err(|error| failed(as_error(error)))?;

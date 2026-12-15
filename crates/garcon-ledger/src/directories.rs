@@ -51,12 +51,12 @@ pub struct LedgerFile {
     pub existed: bool,
 }
 
-pub fn ledger_file_path(chat_directory: &str, format: LedgerFormat) -> String {
-    native::join(&[chat_directory, format.file_name()])
+pub fn ledger_file_path(chat_directory: &str, format: LedgerFormat) -> PathBuf {
+    PathBuf::from(native::join(&[chat_directory, format.file_name()]))
 }
 
 pub fn resolve_ledger_file(chat_directory: &str) -> io::Result<LedgerFile> {
-    let v4 = PathBuf::from(ledger_file_path(chat_directory, LedgerFormat::V4));
+    let v4 = ledger_file_path(chat_directory, LedgerFormat::V4);
     let destination = probe_regular_file(&v4)?;
     if matches!(destination, RegularFileProbe::Regular(1..)) {
         return Ok(LedgerFile {
@@ -65,7 +65,7 @@ pub fn resolve_ledger_file(chat_directory: &str) -> io::Result<LedgerFile> {
             existed: true,
         });
     }
-    let legacy = PathBuf::from(ledger_file_path(chat_directory, LedgerFormat::Legacy));
+    let legacy = ledger_file_path(chat_directory, LedgerFormat::Legacy);
     if stat_size_if_exists(&legacy)?.unwrap_or(0) > 0 {
         return Ok(LedgerFile {
             format: LedgerFormat::Legacy,
@@ -233,6 +233,18 @@ pub(crate) fn without_verbatim_prefix(canonical: &std::path::Path) -> String {
 mod tests {
     use super::*;
     use garcon_js::path::{posix, win32};
+
+    #[test]
+    fn ledger_file_path_normalizes_native_components_before_opening() {
+        for (format, name) in [
+            (LedgerFormat::V4, "ledger-v4.sqlite"),
+            (LedgerFormat::Legacy, "ledger.sqlite"),
+        ] {
+            let path = ledger_file_path("café/./一/../会話", format);
+            let expected = Path::new("café").join("会話").join(name);
+            assert_eq!(path.as_os_str(), expected.as_os_str());
+        }
+    }
 
     #[test]
     fn ledger_paths_preserve_non_ascii_posix_and_windows_spelling() {

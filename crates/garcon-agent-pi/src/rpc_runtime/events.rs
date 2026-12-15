@@ -23,8 +23,8 @@ impl PiRpcRuntime {
                 };
                 if let Some(turn) = turn {
                     let mut turn = turn.borrow_mut();
-                    if turn.settle_observed {
-                        turn.post_settle_run_observed = true;
+                    if turn.settlement.observed() {
+                        turn.settlement = Settlement::RestartedAfterSettle;
                     }
                 } else {
                     self.retire_in_background(
@@ -69,7 +69,7 @@ impl PiRpcRuntime {
             }
             Some("compaction_end") => {
                 let turn = session.borrow().turn.clone();
-                if let Some(turn) = turn.filter(|turn| !turn.borrow().settle_observed)
+                if let Some(turn) = turn.filter(|turn| !turn.borrow().settlement.observed())
                     && let Some(message) = pi_compaction_message(event, &timestamp)
                 {
                     self.publish_messages(session, &turn, [ChatMessage::Compaction(message)]);
@@ -86,7 +86,7 @@ impl PiRpcRuntime {
                 };
                 if turn.is_some_and(|turn| {
                     let turn = turn.borrow();
-                    turn.bound && !turn.settle_observed
+                    turn.bound && !turn.settlement.observed()
                 }) {
                     self.handle_settle(session);
                 }
@@ -110,7 +110,7 @@ impl PiRpcRuntime {
             );
             return Ok(());
         };
-        if turn.borrow().settle_observed {
+        if turn.borrow().settlement.observed() {
             return Ok(());
         }
         let role = raw["role"].as_str();
@@ -159,7 +159,7 @@ impl PiRpcRuntime {
             let Some(turn) = &session.turn else {
                 return;
             };
-            turn.borrow_mut().settle_observed = true;
+            turn.borrow_mut().settlement = Settlement::Settled;
             session.last_activity_at = self.now();
             if session.delivery_reservations > 0 {
                 session.pending_finish = true;
@@ -189,7 +189,7 @@ impl PiRpcRuntime {
             let active = turn.borrow();
             let should_retire = !active.steering_queue.is_empty()
                 || !active.follow_up_queue.is_empty()
-                || active.post_settle_run_observed
+                || active.settlement == Settlement::RestartedAfterSettle
                 || session.native_run_open;
             (turn.clone(), should_retire, active.failure_message.clone())
         };

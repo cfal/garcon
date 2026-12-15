@@ -35,9 +35,7 @@ use crate::{
     route_error::RouteError,
 };
 
-pub use garcon_chats::workspace_reads::{
-    ChatSearchDep, NormalizedChatSearchRequest, parse_search_request,
-};
+pub use garcon_chats::workspace_reads::{ChatSearchDep, NormalizedChatSearchRequest};
 
 pub(crate) fn parse_search_navigate_request(
     body: &Value,
@@ -75,10 +73,10 @@ pub struct ChatSearchRouteDeps {
 pub fn create_chat_search_routes(deps: Rc<ChatSearchRouteDeps>) -> RouteMap<Route> {
     let search_page = {
         let deps = deps.clone();
-        Route::new(Default::default(), move |request, _, context| {
+        Route::shared(Default::default(), move |request, context| {
             let deps = deps.clone();
             async move {
-                let signal = request.body().cancellation().clone();
+                let signal = request.cancellation().clone();
                 let request: SearchTranscriptsRequest =
                     super::workspace_reads::read_request(request).await?;
                 context.assert_current()?;
@@ -174,7 +172,7 @@ impl ChatSearchRouteDeps {
         let mut admission = None;
         let result = async {
             let index = self.search_index.as_deref().ok_or_else(unavailable)?;
-            let request = parse_search_request(body)?;
+            let request = NormalizedChatSearchRequest::decode(body)?;
             check_signal(signal)?;
             let admitted_started = Instant::now();
             let ids =

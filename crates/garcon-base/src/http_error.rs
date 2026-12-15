@@ -12,24 +12,10 @@ use http::{HeaderValue, Response, StatusCode, header};
 use crate::errors::{ErrorInput, js_string};
 use crate::log::{Logger, ScopedLogger, create_logger};
 
-pub(crate) const DEFAULT_VALIDATION_ERROR_CODE: &str = "VALIDATION_FAILED";
-pub(crate) const DEFAULT_INTERNAL_ERROR_CODE: &str = "INTERNAL_ERROR";
 const DEFAULT_INTERNAL_ERROR_MESSAGE: &str = "Internal server error";
 
 thread_local! {
     static LOGGER: ScopedLogger = create_logger("http:error");
-}
-
-pub(crate) fn default_error_code_for_status(status: StatusCode) -> &'static str {
-    if default_retryable_for_status(status) {
-        DEFAULT_INTERNAL_ERROR_CODE
-    } else {
-        DEFAULT_VALIDATION_ERROR_CODE
-    }
-}
-
-pub(crate) fn default_retryable_for_status(status: StatusCode) -> bool {
-    status.as_u16() >= 500
 }
 
 pub fn status_code(status: u16) -> StatusCode {
@@ -46,14 +32,9 @@ pub fn json_error(
     retryable: Option<bool>,
     details: Option<String>,
 ) -> Response<Bytes> {
-    let payload = HttpErrorResponse::new(
-        error,
-        error_code.unwrap_or_else(|| default_error_code_for_status(status)),
-        retryable.unwrap_or_else(|| default_retryable_for_status(status)),
-        details,
-    );
-    let body = serde_json::to_vec(&payload).expect("serialize the HTTP error envelope");
-    let mut response = Response::new(Bytes::from(body));
+    let payload =
+        HttpErrorResponse::for_status(error, status.as_u16(), error_code, retryable, details);
+    let mut response = Response::new(Bytes::from(payload.to_json()));
     *response.status_mut() = status;
     response.headers_mut().insert(
         header::CONTENT_TYPE,

@@ -98,7 +98,7 @@ pub(super) async fn test_endpoints(root: &Path) -> Rc<ApiProviderEndpointResolve
             ApiProviderAssignmentStore::open(path).await.unwrap(),
             Rc::new(|id| id == "local"),
         ),
-        Rc::new(|_, _| vec![]),
+        Rc::new(|_, _| Ok(vec![])),
     ))
 }
 

@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::fmt;
+use std::fmt::{self, Write};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -81,14 +81,16 @@ pub fn to_iso_string(epoch_ms: i64) -> Result<String, InvalidTimeValue> {
     );
     let mut text = String::with_capacity(30);
     if (0..=9999).contains(&year) {
-        text.push_str(&format!("{year:04}"));
+        write!(text, "{year:04}")
     } else {
-        let sign = if year < 0 { '-' } else { '+' };
-        text.push_str(&format!("{sign}{:06}", year.unsigned_abs()));
+        write!(text, "{year:+07}")
     }
-    text.push_str(&format!(
+    .map_err(|_| InvalidTimeValue)?;
+    write!(
+        text,
         "-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millisecond:03}Z"
-    ));
+    )
+    .map_err(|_| InvalidTimeValue)?;
     Ok(text)
 }
 
@@ -202,6 +204,59 @@ pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn original_iso_string(epoch_ms: i64) -> Result<String, InvalidTimeValue> {
+        if epoch_ms.unsigned_abs() > 8_640_000_000_000_000 {
+            return Err(InvalidTimeValue);
+        }
+        let (year, month, day) = civil_from_days(epoch_ms.div_euclid(86_400_000));
+        let time = epoch_ms.rem_euclid(86_400_000);
+        let (hour, minute, second, millisecond) = (
+            time / 3_600_000,
+            time % 3_600_000 / 60_000,
+            time % 60_000 / 1_000,
+            time % 1_000,
+        );
+        let mut text = String::with_capacity(30);
+        if (0..=9999).contains(&year) {
+            text.push_str(&format!("{year:04}"));
+        } else {
+            let sign = if year < 0 { '-' } else { '+' };
+            text.push_str(&format!("{sign}{:06}", year.unsigned_abs()));
+        }
+        text.push_str(&format!(
+            "-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millisecond:03}Z"
+        ));
+        Ok(text)
+    }
+
+    const DATE_LIMIT: i64 = 8_640_000_000_000_000;
+
+    proptest::proptest! {
+        #[test]
+        fn iso_format_matches_original_across_date_range(ms in -DATE_LIMIT..=DATE_LIMIT) {
+            proptest::prop_assert_eq!(to_iso_string(ms), original_iso_string(ms));
+        }
+    }
+
+    #[test]
+    fn iso_format_preserves_year_transitions_milliseconds_and_invalid_bounds() {
+        for base in [
+            -DATE_LIMIT,
+            -62_167_219_200_000,
+            -1_000,
+            0,
+            253_402_300_800_000,
+            DATE_LIMIT,
+        ] {
+            for ms in base - 1..=base + 999 {
+                assert_eq!(to_iso_string(ms), original_iso_string(ms), "{ms}");
+            }
+        }
+        for ms in [i64::MIN, -DATE_LIMIT - 1, DATE_LIMIT + 1, i64::MAX] {
+            assert_eq!(to_iso_string(ms), Err(InvalidTimeValue));
+        }
+    }
 
     #[test]
     fn formats_iso_timestamps_with_three_fractional_digits() {

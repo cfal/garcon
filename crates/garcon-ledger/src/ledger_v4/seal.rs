@@ -6,7 +6,7 @@ use crate::{
     blocks::{BLOCK_MAX_ROWS, BlockEncoder, BlockRow, BlockRowRef, encoded_row_bytes, plan_blocks},
     connection_setup::try_truncate_wal,
     errors::LedgerError,
-    sqlite_operations::{LedgerResult, as_error, non_negative_integer},
+    sqlite_operations::{StorageError, non_negative_integer},
 };
 
 use super::{ViewSeq, WAL_TRUNCATE_BYTES, corrupt_storage, ordinal_of_id, rows::sealed_through};
@@ -49,7 +49,7 @@ pub(crate) fn seal_complete_blocks(
     seq: ViewSeq,
     encoder: &mut BlockEncoder,
     max_blocks: usize,
-) -> LedgerResult<SealSummary> {
+) -> Result<SealSummary, StorageError> {
     let tail = db
         .prepare_cached(
             "SELECT id, kind, at, client_message_id, payload_bytes
@@ -79,7 +79,7 @@ pub(crate) fn seal_complete_blocks(
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()
         })
-        .map_err(as_error)?;
+        .map_err(StorageError::sqlite)?;
     if tail.is_empty() {
         return Ok(SealSummary::default());
     }
@@ -119,7 +119,7 @@ pub(crate) fn seal_complete_blocks(
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()
             })
-            .map_err(as_error)?;
+            .map_err(StorageError::sqlite)?;
         if group.len() != rows {
             return Err(corrupt_storage(
                 "Transcript tail rows changed while sealing",
@@ -155,7 +155,10 @@ pub(crate) fn seal_complete_blocks(
     Ok(summary)
 }
 
-pub(crate) fn delete_view_storage_batch(db: &Connection, seq: ViewSeq) -> LedgerResult<bool> {
+pub(crate) fn delete_view_storage_batch(
+    db: &Connection,
+    seq: ViewSeq,
+) -> Result<bool, StorageError> {
     let rows = super::execute_cached(
         db,
         "DELETE FROM transcript_rows WHERE id IN (
@@ -178,13 +181,13 @@ pub(crate) fn delete_view_storage_batch(db: &Connection, seq: ViewSeq) -> Ledger
         let deleted = db
             .prepare_cached(sql)
             .and_then(|mut statement| statement.execute(params![seq.value(), facts_budget as i64]))
-            .map_err(as_error)?;
+            .map_err(StorageError::sqlite)?;
         facts_budget = facts_budget.saturating_sub(deleted);
     }
     Ok((rows as i64) < DELETE_TAIL_ROWS && (blocks as i64) < DELETE_BLOCKS && facts_budget > 0)
 }
 
-pub(crate) fn tail_stats(db: &Connection, seq: ViewSeq) -> LedgerResult<(u64, u64)> {
+pub(crate) fn tail_stats(db: &Connection, seq: ViewSeq) -> Result<(u64, u64), StorageError> {
     db.prepare_cached(
         "SELECT count(*), coalesce(sum(payload_bytes), 0) FROM transcript_rows
          WHERE id BETWEEN ? AND ?",
@@ -197,30 +200,30 @@ pub(crate) fn tail_stats(db: &Connection, seq: ViewSeq) -> LedgerResult<(u64, u6
             ))
         })
     })
-    .map_err(as_error)
+    .map_err(StorageError::sqlite)
 }
 
-pub(crate) fn freelist_pages(db: &Connection) -> LedgerResult<u64> {
+pub(crate) fn freelist_pages(db: &Connection) -> Result<u64, StorageError> {
     db.query_row("PRAGMA freelist_count", [], |row| {
         non_negative_integer(row.get(0)?, 0)
     })
-    .map_err(as_error)
+    .map_err(StorageError::sqlite)
 }
 
-pub(crate) fn truncate_large_wal(db: &Connection, ledger: &Path) -> LedgerResult<bool> {
+pub(crate) fn truncate_large_wal(db: &Connection, ledger: &Path) -> Result<bool, StorageError> {
     let mut wal = ledger.as_os_str().to_owned();
     wal.push("-wal");
     if std::fs::metadata(&wal).map_or(0, |metadata| metadata.len()) <= WAL_TRUNCATE_BYTES {
         return Ok(false);
     }
-    try_truncate_wal(db).map_err(as_error)
+    try_truncate_wal(db).map_err(StorageError::sqlite)
 }
 
-pub(crate) fn incremental_vacuum(db: &Connection, pages: u64) -> LedgerResult<()> {
+pub(crate) fn incremental_vacuum(db: &Connection, pages: u64) -> Result<(), StorageError> {
     let mut statement = db
         .prepare(&format!("PRAGMA incremental_vacuum({pages})"))
-        .map_err(as_error)?;
-    let mut freed = statement.query([]).map_err(as_error)?;
-    while freed.next().map_err(as_error)?.is_some() {}
+        .map_err(StorageError::sqlite)?;
+    let mut freed = statement.query([]).map_err(StorageError::sqlite)?;
+    while freed.next().map_err(StorageError::sqlite)?.is_some() {}
     Ok(())
 }

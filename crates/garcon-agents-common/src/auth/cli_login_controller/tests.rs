@@ -8,6 +8,37 @@ use tokio::io::{AsyncBufReadExt, BufReader, DuplexStream};
 use tokio::{sync::Notify, task::LocalSet};
 
 #[test]
+fn only_a_pending_login_accepts_a_retry_response() {
+    let session = LoginSession::new("synthetic-login".into());
+    let check = |pending, retry: Option<&str>| {
+        assert_eq!(session.is_completion_pending(), pending);
+        let AgentAuthLoginStatus::Running {
+            completion_pending,
+            retryable_error,
+            ..
+        } = session.running_status()
+        else {
+            panic!("expected an active login");
+        };
+        assert_eq!(
+            (completion_pending, retryable_error.as_deref()),
+            (pending, retry)
+        );
+    };
+    session.reopen_completion("unsolicited".into());
+    check(false, None);
+    session.reject_code("invalid".into());
+    check(false, Some("invalid"));
+    session.begin_completion();
+    check(true, None);
+    session.reopen_completion("retry".into());
+    session.reopen_completion("duplicate".into());
+    check(false, Some("retry"));
+    session.begin_completion();
+    check(true, None);
+}
+
+#[test]
 fn reads_device_codes_on_any_ecmascript_line() {
     assert_eq!(
         parse_device_auth(

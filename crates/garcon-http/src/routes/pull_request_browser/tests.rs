@@ -200,11 +200,9 @@ async fn pr_browser_and_trigger_routes_require_browser_ingress_before_validation
             for context in [
                 HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
                 HttpRouteContext::private_cli(None),
-                HttpRouteContext::delegated(
-                    "11111111-1111-4111-8111-111111111111".into(),
-                    ([127, 0, 0, 1], 0).into(),
-                    || Ok(()),
-                ),
+                HttpRouteContext::delegated("11111111-1111-4111-8111-111111111111".into(), || {
+                    Ok(())
+                }),
             ] {
                 let (status, body) = call(&routes, method.clone(), path, &[], "{", context).await;
                 assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {body}");

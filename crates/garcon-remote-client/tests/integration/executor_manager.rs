@@ -122,6 +122,25 @@ async fn offline_local_starts_and_lists_without_runtime_information() {
             assert!(!manager.is_reconnecting("local"));
             assert_eq!(manager.known_agent_support(agent, Some("local")), None);
             assert_eq!(manager.known_agent_support(agent, None), None);
+            for executor in ["local", ID] {
+                let unknown = manager
+                    .known_endpoint_protocols(agent, executor)
+                    .unwrap_err();
+                assert_eq!(
+                    (
+                        unknown.code,
+                        unknown.message.as_str(),
+                        unknown.status,
+                        unknown.retryable
+                    ),
+                    (
+                        ErrorCode::EXECUTOR_UNAVAILABLE,
+                        "Executor is unavailable",
+                        503,
+                        true
+                    )
+                );
+            }
             assert_eq!(
                 manager.instance_id("local").unwrap_err().code,
                 ErrorCode::EXECUTOR_UNAVAILABLE
@@ -140,6 +159,29 @@ async fn offline_local_starts_and_lists_without_runtime_information() {
             let bytes = serde_json::to_string(&wire).unwrap();
             let parsed = parse_executors(&garcon_js::json::from_str(&bytes).unwrap());
             assert_eq!(parsed.unwrap(), manager.list());
+            manager.dispose().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_unconnected_remote_does_not_borrow_the_local_endpoint_catalog() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, manager, _remote) = fixture().await;
+            assert!(
+                manager
+                    .known_endpoint_protocols("unlisted-agent", "local")
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(
+                manager
+                    .known_endpoint_protocols("unlisted-agent", ID)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::EXECUTOR_UNAVAILABLE
+            );
             manager.dispose().await.unwrap();
         })
         .await;

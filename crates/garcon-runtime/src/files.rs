@@ -5,7 +5,4 @@ pub mod file_revision;
 pub mod service;
 
 #[cfg(test)]
-mod service_tests;
-
-#[cfg(all(test, unix))]
-mod parity_tests;
+mod tests;

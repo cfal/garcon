@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    convert::Infallible,
     rc::Rc,
     sync::LazyLock,
 };
@@ -14,7 +15,7 @@ use garcon_contract::{
     js_safe_u64::JsSafeU64,
     preambles::PendingPreambleBoundary,
 };
-use garcon_js::clock::{Clock, SystemClock, to_iso_string};
+use garcon_js::clock::{Clock, InvalidTimeValue, SystemClock, to_iso_string};
 use indexmap::IndexMap;
 use rusqlite::params;
 
@@ -31,7 +32,7 @@ use crate::{
     },
     directories::{LedgerFormat, is_chat_directory_name},
     errors::{LedgerCodecError, LedgerError},
-    failure_fences::{LedgerFailureFences, SharedLedgerFailure},
+    failure_fences::{LedgerFailureFences, SharedLedgerFailure, StoreAccessError},
     input_composition::{compose_input_prompt, read_resend_candidates},
     input_submission::{matching_input_submission, read_submission},
     native_activity_query::read_provider_activity_watermark,
@@ -95,7 +96,7 @@ static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("ledger:s
 pub struct TranscriptLedgerStoreOptions {
     pub connection_cache_size: Option<usize>,
     pub create_view_id: Option<Rc<dyn Fn() -> TranscriptViewId>>,
-    pub now: Option<Rc<dyn Fn() -> LedgerResult<String>>>,
+    pub now: Option<Rc<dyn Fn() -> Result<String, InvalidTimeValue>>>,
     pub synchronous: LedgerSynchronous,
     pub activity_tracker: Option<Rc<ActivityTracker>>,
 }
@@ -115,8 +116,8 @@ pub struct TranscriptLedgerStore {
     trash_removals: tokio_util::task::TaskTracker,
     lifecycle_tasks: tokio_util::task::TaskTracker,
     shutdown: Cell<bool>,
-    create_view_id: Rc<dyn Fn() -> LedgerResult<TranscriptViewId>>,
-    now: Rc<dyn Fn() -> LedgerResult<String>>,
+    create_view_id: Rc<dyn Fn() -> Result<TranscriptViewId, LedgerCodecError>>,
+    now: Rc<dyn Fn() -> Result<String, InvalidTimeValue>>,
     legacy_upgrade: RefCell<Option<Rc<dyn LegacyLedgerUpgrade>>>,
 }
 
@@ -126,7 +127,7 @@ struct StoreState {
 }
 
 impl TranscriptLedgerStore {
-    pub(crate) fn new_view_id(&self) -> LedgerResult<TranscriptViewId> {
+    pub(crate) fn new_view_id(&self) -> Result<TranscriptViewId, LedgerCodecError> {
         (self.create_view_id)()
     }
 
@@ -143,10 +144,10 @@ impl TranscriptLedgerStore {
                 "Ledger connection cache size must be a positive integer",
             ));
         }
-        let create_view_id: Rc<dyn Fn() -> LedgerResult<TranscriptViewId>> =
+        let create_view_id: Rc<dyn Fn() -> Result<TranscriptViewId, LedgerCodecError>> =
             match options.create_view_id {
                 Some(create) => Rc::new(move || Ok(create())),
-                None => Rc::new(|| Ok(transcript_view_id(&uuid::Uuid::new_v4().to_string())?)),
+                None => Rc::new(|| transcript_view_id(&uuid::Uuid::new_v4().to_string())),
             };
         let staging = Rc::new(StagingViews::default());
         let residency = residency::Residency::open(&root_directory, options.synchronous, &staging)?;
@@ -174,7 +175,7 @@ impl TranscriptLedgerStore {
             create_view_id,
             now: options
                 .now
-                .unwrap_or_else(|| Rc::new(|| Ok(to_iso_string(SystemClock.now_ms())?))),
+                .unwrap_or_else(|| Rc::new(|| to_iso_string(SystemClock.now_ms()))),
             legacy_upgrade: RefCell::default(),
         })
     }
@@ -235,6 +236,7 @@ impl TranscriptLedgerStore {
             Self::record_checkpoint_commit(entry, || encoded_payload_bytes(&encoded));
             Ok(rows)
         })
+        .map_err(Into::into)
     }
 
     pub fn has_matching_input_submission(
@@ -328,6 +330,7 @@ impl TranscriptLedgerStore {
                 inserted: true,
             })
         })
+        .map_err(Into::into)
     }
 
     pub fn has_preamble_boundary_proof(
@@ -393,6 +396,7 @@ impl TranscriptLedgerStore {
                 inserted: true,
             })
         })
+        .map_err(Into::into)
     }
 
     pub fn append_selection_change_notice(
@@ -440,6 +444,7 @@ impl TranscriptLedgerStore {
                 inserted: true,
             })
         })
+        .map_err(Into::into)
     }
 
     pub fn resend_candidates(&self, chat_id: &str) -> LedgerResult<Vec<LedgerRow>> {
@@ -554,6 +559,7 @@ impl TranscriptLedgerStore {
             Self::record_checkpoint_commit(entry, || 0);
             Ok(current)
         })
+        .map_err(Into::into)
     }
 
     pub(crate) fn activity_tracker(&self) -> Option<Rc<ActivityTracker>> {
@@ -570,22 +576,24 @@ impl TranscriptLedgerStore {
             connections,
             fences,
         } = &mut *self.state.borrow_mut();
-        fences.read(
-            chat_id,
-            || connections.available(chat_id),
-            |entry| {
-                #[cfg(feature = "test-support")]
-                crate::storage_gate::sqlite_entered();
-                work(entry)
-            },
-        )
+        fences
+            .read(
+                chat_id,
+                || connections.available(chat_id),
+                |entry| {
+                    #[cfg(feature = "test-support")]
+                    crate::storage_gate::sqlite_entered();
+                    work(entry)
+                },
+            )
+            .map_err(Into::into)
     }
 
     pub(crate) fn write<T>(
         &self,
         chat_id: &str,
         work: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<T>,
-    ) -> LedgerResult<T> {
+    ) -> Result<T, StoreAccessError<Box<dyn std::error::Error>>> {
         self.require_open()?;
         let (result, due) = {
             let StoreState {
@@ -597,7 +605,7 @@ impl TranscriptLedgerStore {
             let result = fences.write(
                 chat_id,
                 || connections.available(chat_id),
-                |entry| {
+                |entry| -> LedgerResult<T> {
                     #[cfg(feature = "test-support")]
                     crate::storage_gate::sqlite_entered();
                     require_writable_ledger(entry)?;
@@ -656,11 +664,15 @@ struct ConnectionCache {
 }
 
 impl ConnectionCache {
-    fn available(&mut self, chat_id: &str) -> LedgerResult<&mut ConnectionEntry> {
-        if let Some(failure) = self.open_failure(chat_id) {
-            return Err(failure);
+    fn available(
+        &mut self,
+        chat_id: &str,
+    ) -> Result<&mut ConnectionEntry, StoreAccessError<Infallible>> {
+        if let Some(failure) = self.open_fence(chat_id) {
+            return Err(StoreAccessError::fenced(chat_id, failure));
         }
         self.available_pinned(chat_id)
+            .map_err(StoreAccessError::Admission)
     }
 
     fn open_failure(&self, chat_id: &str) -> Option<Box<dyn std::error::Error>> {
@@ -719,10 +731,13 @@ fn validate_chat_directory_name(chat_id: &str) -> Result<(), LedgerCodecError> {
     Ok(())
 }
 
-pub(crate) fn validate_content_start_ordinal(value: u64, row_count: usize) -> LedgerResult<()> {
+pub(crate) fn validate_content_start_ordinal(
+    value: u64,
+    row_count: usize,
+) -> Result<(), LedgerCodecError> {
     if value < 1 || value > row_count as u64 + 1 {
-        return Err(type_error(
-            "Content-start ordinal must address the view or its append boundary",
+        return Err(LedgerCodecError::Type(
+            "Content-start ordinal must address the view or its append boundary".into(),
         ));
     }
     Ok(())
@@ -739,12 +754,13 @@ fn append_notice(
 ) -> LedgerResult<LedgerRow> {
     let ordinal = entry.next_ordinal;
     let mut rows = materialize_rows(view_id, encoded, ordinal)?;
-    let append = || {
+    let append = || -> LedgerResult<()> {
         with_warm_writer_io(entry, || {
             run_transaction(&entry.db, || {
                 insert_encoded_rows(entry.database(), view_id, encoded, ordinal)
             })
         })
+        .map_err(Into::into)
     };
     #[cfg(feature = "test-support")]
     crate::storage_gate::around_append(&rows[0], append)?;

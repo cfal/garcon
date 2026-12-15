@@ -8,8 +8,7 @@ use garcon_contract::{
     executors::LOCAL_EXECUTOR_ID,
     file_contracts::{
         CanonicalFileIdentity, DirectoryEntry, FileRevisionResponse, FileTreeResponse,
-        MAX_FILE_REVISION_LENGTH, SaveTextResponse, parse_create_directory_request,
-        parse_save_text_request,
+        MAX_FILE_REVISION_LENGTH, SaveTextResponse, parse_save_text_request,
     },
     preambles::ChatPreambleSelection,
 };
@@ -66,7 +65,7 @@ fn file_request_cases(function: &str) -> Vec<Value> {
 }
 
 #[test]
-fn typed_create_directory_matches_legacy_body_admission() {
+fn typed_create_directory_requires_a_string_name() {
     let cases = file_request_cases("parseCreateDirectoryRequest");
     assert_eq!(cases.len(), 73);
     let mut accepted = 0;
@@ -91,9 +90,9 @@ fn typed_create_directory_matches_legacy_body_admission() {
     .chain(cases)
     {
         let actual = directory_body(body.clone());
-        match (parse_create_directory_request(&body), actual) {
-            (Some(legacy), Ok(typed)) => {
-                assert_eq!(typed, legacy, "{body}");
+        match (body.get("name").and_then(Value::as_str), actual) {
+            (Some(name), Ok(typed)) => {
+                assert_eq!(typed.name, name, "{body}");
                 accepted += 1;
             }
             (None, Err(error)) => {
@@ -104,7 +103,7 @@ fn typed_create_directory_matches_legacy_body_admission() {
                 );
                 refused += 1;
             }
-            (legacy, actual) => panic!("{body}: legacy={legacy:?}, typed={actual:?}"),
+            (name, actual) => panic!("{body}: name={name:?}, typed={actual:?}"),
         }
     }
     assert_eq!(accepted + refused, 87);

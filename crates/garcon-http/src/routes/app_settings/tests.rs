@@ -165,7 +165,7 @@ async fn forwarded_settings_uses_only_the_cli_execution_projection() {
         &routes[path][&Method::GET],
         request,
         url,
-        HttpRouteContext::delegated("synthetic".into(), ([127, 0, 0, 1], 0).into(), || Ok(())),
+        HttpRouteContext::delegated("synthetic".into(), || Ok(())),
     )
     .await
     .unwrap();

@@ -24,8 +24,6 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 
-pub const DEFAULT_RESPONSE_TIMEOUT_MS: u64 = 15_000;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct PiRpcResponse {
     pub id: String,

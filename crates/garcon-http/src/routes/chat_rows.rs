@@ -121,7 +121,7 @@ async fn read_chat_row_request(
 ) -> Result<AddChatRowRequest, Box<dyn Error>> {
     match request.raw_body() {
         RawBody::Http(http) => read_http_chat_row_request(http).await,
-        RawBody::Forwarded(call) => chat_row_request(&call.read_json_body().await?),
+        RawBody::Forwarded(call) => chat_row_request(&call.read_json_body()?),
     }
 }
 

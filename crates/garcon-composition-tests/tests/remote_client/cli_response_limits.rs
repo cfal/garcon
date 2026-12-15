@@ -172,7 +172,7 @@ async fn panicking_route() -> RouteResult {
 
 remote_fault_test! {
 async fn a_forwarded_route_panic_answers_the_unhandled_route_error() {
-    let route = Route::new(RouteMetadata::default(), |_, _, _| panicking_route());
+    let route = Route::shared(RouteMetadata::default(), |_, _| panicking_route());
     let adapter = HttpControllerCliRoutes::new(&RouteMap::from([(
         "/api/v1/chats".into(),
         [(Method::GET, route)].into(),
@@ -292,9 +292,9 @@ async fn cli_http_gateway_rejects_and_cancels_oversized_replies_over_noise() {
 remote_fault_test! {
 async fn encoded_request_limits_precede_route_effects_and_raw_errors_stay_opaque() {
     let calls = Rc::new(Cell::new(0));
-    let route = Route::new(RouteMetadata::default(), {
+    let route = Route::shared(RouteMetadata::default(), {
         let calls = calls.clone();
-        move |_, _, _| {
+        move |_, _| {
             calls.update(|n| n + 1);
             async { Err(std::io::Error::other("Synthetic private filesystem detail").into()) }
         }

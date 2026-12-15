@@ -105,6 +105,7 @@ impl TranscriptLedgerStore {
             Self::record_checkpoint_commit(entry, || encoded_payload_bytes(&encoded));
             Ok(view)
         })
+        .map_err(Into::into)
     }
 
     pub fn current_rows(&self, chat_id: &str) -> LedgerResult<Vec<LedgerRow>> {
@@ -129,6 +130,7 @@ impl TranscriptLedgerStore {
             })?;
             Ok(sealed.rows)
         })
+        .map_err(Into::into)
     }
 
     pub async fn pin_chat_for_test(self: &Rc<Self>, chat_id: &str) -> LedgerResult<LedgerPin> {
@@ -279,7 +281,7 @@ fn read_current_view_on_disk(path: &std::path::Path) -> LedgerResult<Option<Tran
     db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT).map_err(as_error)?;
     let current = load_views(&db).and_then(|views| validated_current_view(&views));
     db.close().map_err(|(_, error)| as_error(error))?;
-    current
+    current.map_err(Into::into)
 }
 
 fn read_view_rows(

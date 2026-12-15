@@ -50,7 +50,6 @@ async fn queued_executor_mutations_recheck_the_captured_delegated_grant() {
                 Some("https://fixture.invalid".into()),
                 String::new(),
             );
-            let peer = SocketAddr::from(([127, 0, 0, 1], 0));
             for (operation, suffix, body) in [
                 (
                     ExecutorManagementOperation::Create,
@@ -82,7 +81,6 @@ async fn queued_executor_mutations_recheck_the_captured_delegated_grant() {
                 );
                 let context = HttpRouteContext::delegated(
                     "11111111-1111-4111-8111-111111111111".into(),
-                    peer,
                     move || {
                         if current.get() {
                             Ok(())

@@ -74,7 +74,14 @@ async fn check_publication(phase: &'static str, committed: bool) {
     assert!(held.request.to_string().contains("Synthetic active input"));
 
     let row = |id: &str| row_input(view_id, id);
-    session_committed(&read).await;
+    let session = session_committed(&read).await;
+    let mut streams = [Vec::new(), Vec::new()];
+    capture_until(&mut browsers[0], &mut streams[0], |event| {
+        is_chat(event, "chat-messages")
+            && event["transcriptViewId"] == *view_id
+            && event["lastOrdinal"] == session
+    })
+    .await;
     let listener = UnixListener::bind(&gate.socket).unwrap();
     let first = offer_post(&controller, ROWS, &row(FIRST)).await;
     let (blocked, _) = timeout(Duration::from_secs(10), listener.accept())
@@ -98,7 +105,6 @@ async fn check_publication(phase: &'static str, committed: bool) {
         &json!({"chatId": CHAT, "clientRequestId": "publication-stop"}),
     )
     .await;
-    let mut streams = [Vec::new(), Vec::new()];
     for (browser, events) in browsers.iter_mut().zip(&mut streams) {
         while let Some(event) = browser.next_event().now_or_never() {
             assert!(
@@ -387,17 +393,20 @@ fn row_input(view_id: &Value, id: &str) -> Value {
         "presentation": {"style": "notice"}, "format": "plain", "disclosure": "expanded"})
 }
 
-async fn session_committed(read: &impl Fn() -> Vec<LedgerRow>) {
+async fn session_committed(read: &impl Fn() -> Vec<LedgerRow>) -> u64 {
     timeout(Duration::from_secs(10), async {
-        while !read()
-            .iter()
-            .any(|row| matches!(row.data, LedgerRowData::Session { .. }))
-        {
+        loop {
+            if let Some(row) = read()
+                .iter()
+                .find(|row| matches!(row.data, LedgerRowData::Session { .. }))
+            {
+                return row.ordinal;
+            }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
-    .expect("the run's session row never committed");
+    .expect("the run's session row never committed")
 }
 
 fn is_chat(event: &Value, kind: &str) -> bool {

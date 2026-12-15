@@ -677,3 +677,322 @@ async fn staging_and_seed_commit_failures_preserve_visibility_with_or_without_a_
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn each_seed_refusal_erases_to_the_box_its_source_built() {
+    use std::{convert::Infallible, error::Error};
+
+    use garcon_js::clock::InvalidTimeValue;
+    use tokio_util::sync::CancellationToken;
+
+    use super::seed_error::SeedError;
+    use crate::{
+        errors::LedgerCodecError,
+        failure_fences::{SharedLedgerFailure, StoreAccessError},
+        staging_views::StagingAbandoned,
+        store::{CurrentViewError, LegacyUpgradeRefusal, StoreClosed, TranscriptReadSignal},
+    };
+
+    const CHAT: &str = "seed";
+    type Seed = SeedError<Box<dyn Error>>;
+    fn projection(error: &(dyn Error + 'static)) -> String {
+        let metadata = crate::errors::transcript_failure_metadata(error);
+        format!(
+            "{error} | {error:?} | {}/{}",
+            metadata.name,
+            metadata.code.unwrap_or("-")
+        )
+    }
+    fn erased(error: Seed) -> String {
+        projection(Box::<dyn Error>::from(error).as_ref())
+    }
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            let key = store.register_chat_key("blocked").unwrap();
+            std::fs::write(root.path().join("blocked"), b"synthetic").unwrap();
+            let Err(PinAcquireError::ProbeFailed(probe)) = store.probe_existing_pinned(&key).await
+            else {
+                panic!("a chat directory that is a file must fail its probe");
+            };
+            let lost = tokio::task::spawn_local(std::future::pending::<()>());
+            lost.abort();
+            let lost = lost.await.unwrap_err();
+            let lost_built = projection(&lost);
+            let failure = SharedLedgerFailure::new("synthetic seed failure".into());
+            let cancelled = CancellationToken::new();
+            cancelled.cancel();
+            let abort = || TranscriptReadSignal::new(&cancelled).abort_error();
+            let schema =
+                |message: &str| -> Box<dyn Error> { LedgerError::Schema(message.into()).into() };
+            let stale = || LedgerError::StaleView {
+                chat_id: CHAT.into(),
+                requested_view_id: "requested".into(),
+                current_view_id: "current".into(),
+            };
+            let legacy = || {
+                WritablePinError::LegacyUpgrade(LegacyUpgradeRefusal::Permanent {
+                    chat_id: CHAT.into(),
+                })
+            };
+            let directory = || {
+                CurrentViewError::InvalidDirectoryName(LedgerCodecError::Type(
+                    "synthetic directory name".into(),
+                ))
+            };
+            let cases: Vec<(&str, Seed, Box<dyn Error>)> = vec![
+                (
+                    "caller",
+                    SeedError::Caller(schema("synthetic caller refusal")),
+                    schema("synthetic caller refusal"),
+                ),
+                ("aborted", SeedError::Aborted(abort()), abort()),
+                ("closed", SeedError::Closed, StoreClosed.into()),
+                (
+                    "closed view",
+                    CurrentViewError::StoreClosed.into(),
+                    CurrentViewError::StoreClosed.into(),
+                ),
+                (
+                    "closed store access",
+                    StoreAccessError::<Infallible>::Closed.into(),
+                    StoreAccessError::<Infallible>::Closed.into(),
+                ),
+                (
+                    "admission",
+                    LedgerAdmissionError::Retired.into(),
+                    LedgerAdmissionError::Retired.into(),
+                ),
+                (
+                    "pin admission",
+                    PinAcquireError::Admission(LedgerAdmissionError::CheckoutBusy).into(),
+                    PinAcquireError::Admission(LedgerAdmissionError::CheckoutBusy).into(),
+                ),
+                (
+                    "view admission",
+                    CurrentViewError::Admission(LedgerAdmissionError::NotInstalled).into(),
+                    CurrentViewError::Admission(LedgerAdmissionError::NotInstalled).into(),
+                ),
+                (
+                    "writable pin admission",
+                    WritablePinError::Acquire(PinAcquireError::Admission(
+                        LedgerAdmissionError::Sealed,
+                    ))
+                    .into(),
+                    WritablePinError::Acquire(PinAcquireError::Admission(
+                        LedgerAdmissionError::Sealed,
+                    ))
+                    .into(),
+                ),
+                (
+                    "fenced store access",
+                    StoreAccessError::<Infallible>::fenced(CHAT, &failure).into(),
+                    failure.fenced(CHAT),
+                ),
+                (
+                    "fenced pin",
+                    PinAcquireError::Fenced {
+                        chat_id: CHAT.into(),
+                        cause: failure.boxed_cause(),
+                    }
+                    .into(),
+                    failure.fenced(CHAT),
+                ),
+                (
+                    "fenced view",
+                    CurrentViewError::fenced(CHAT, &failure).into(),
+                    CurrentViewError::fenced(CHAT, &failure).into(),
+                ),
+                (
+                    "abandoned",
+                    StagingAbandoned {
+                        chat_id: CHAT.into(),
+                    }
+                    .into(),
+                    LedgerError::BulkOperationAbandoned {
+                        chat_id: CHAT.into(),
+                    }
+                    .into(),
+                ),
+                (
+                    "not initialized",
+                    SeedError::NotInitialized {
+                        chat_id: CHAT.into(),
+                    },
+                    LedgerError::ViewNotInitialized {
+                        chat_id: CHAT.into(),
+                    }
+                    .into(),
+                ),
+                (
+                    "stale view",
+                    SeedError::StaleView {
+                        chat_id: CHAT.into(),
+                        requested_view_id: "requested".into(),
+                        current_view_id: "current".into(),
+                    },
+                    stale().into(),
+                ),
+                (
+                    "probe failed",
+                    PinAcquireError::ProbeFailed(probe.clone()).into(),
+                    PinAcquireError::ProbeFailed(probe).into(),
+                ),
+                (
+                    "invalid chat id",
+                    PinAcquireError::InvalidChatId.into(),
+                    PinAcquireError::InvalidChatId.into(),
+                ),
+                (
+                    "invalid directory name",
+                    directory().into(),
+                    directory().into(),
+                ),
+                (
+                    "content start",
+                    validate_content_start_ordinal(3, 0).unwrap_err().into(),
+                    crate::store::type_error(
+                        "Content-start ordinal must address the view or its append boundary",
+                    ),
+                ),
+                ("clock", InvalidTimeValue.into(), InvalidTimeValue.into()),
+                ("legacy upgrade", legacy().into(), legacy().into()),
+                (
+                    "staged work",
+                    StoreAccessError::Work(LedgerError::Schema("synthetic staged refusal".into()))
+                        .into(),
+                    schema("synthetic staged refusal"),
+                ),
+                (
+                    "work",
+                    SeedError::Work(schema("synthetic encode refusal")),
+                    schema("synthetic encode refusal"),
+                ),
+            ];
+            let mut changed: Vec<String> = cases
+                .into_iter()
+                .filter_map(|(label, typed, built)| {
+                    let (typed, built) = (erased(typed), projection(built.as_ref()));
+                    (typed != built).then(|| format!("{label}: {typed} != {built}"))
+                })
+                .collect();
+            let lost_typed = erased(SeedError::Lost(lost));
+            if lost_typed != lost_built {
+                changed.push(format!("lost: {lost_typed} != {lost_built}"));
+            }
+            assert_eq!(changed, Vec::<String>::new());
+            store.close_managed_for_shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test(flavor = "current_thread")]
+async fn managed_seed_batches_stay_off_the_loop_with_a_loop_local_caller_error() {
+    use std::{
+        cell::RefCell,
+        sync::mpsc::{Receiver, sync_channel},
+        thread::ThreadId,
+        time::Instant,
+    };
+
+    use super::seed_error::SeedError;
+    use crate::storage_gate::{IoKind, Recorder};
+
+    #[derive(Debug)]
+    struct LoopLocalRefusal<'a> {
+        threads: Rc<RefCell<Vec<ThreadId>>>,
+        chat: &'a str,
+    }
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let recorder = Recorder::install(root.path());
+            let _loop_marker = recorder.mark_controller_loop();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            let chat = String::from("ledger");
+            let key = store.register_chat_key(&chat).unwrap();
+            let rows: Vec<_> = (0..1000).map(managed_row).collect();
+            let threads = Rc::new(RefCell::new(Vec::new()));
+            let path = root.path().join("ledger/ledger-v4.sqlite");
+            let observed: RefCell<Vec<Receiver<Instant>>> = RefCell::default();
+            let observe_next_stage = || {
+                let (entered, reached) = sync_channel(1);
+                recorder.observe_next_io(path.clone(), IoKind::BulkStage, entered);
+                observed.borrow_mut().push(reached);
+            };
+            observe_next_stage();
+            let refusal = store
+                .seed_managed_with(
+                    &key,
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &rows,
+                    },
+                    None,
+                    || {
+                        threads.borrow_mut().push(std::thread::current().id());
+                        let staged =
+                            observed.borrow().len() == 1 && observed.borrow()[0].try_recv().is_ok();
+                        if staged {
+                            observe_next_stage();
+                        }
+                        Ok(())
+                    },
+                    |_, view, promoted| {
+                        threads.borrow_mut().push(std::thread::current().id());
+                        assert!(promoted);
+                        assert_eq!(view.status, TranscriptViewStatus::Current);
+                        Err(LoopLocalRefusal {
+                            threads: threads.clone(),
+                            chat: &chat,
+                        })
+                    },
+                )
+                .await
+                .unwrap_err();
+            let SeedError::Caller(returned) = refusal else {
+                panic!("the settled refusal must come back as the caller's own error: {refusal:?}");
+            };
+            assert!(Rc::ptr_eq(&returned.threads, &threads));
+            assert!(std::ptr::eq(returned.chat, chat.as_str()));
+            let loop_thread = std::thread::current().id();
+            let callbacks = threads.borrow().clone();
+            assert!(callbacks.len() > 2, "{callbacks:?}");
+            assert!(
+                callbacks.iter().all(|thread| *thread == loop_thread),
+                "{callbacks:?}"
+            );
+            let stages: Vec<(bool, bool)> = recorder
+                .take_io()
+                .into_iter()
+                .filter(|receipt| receipt.kind == IoKind::BulkStage)
+                .map(|receipt| (receipt.entered_on_loop, receipt.success))
+                .collect();
+            assert_eq!(stages, [(false, true), (false, true)]);
+            assert_eq!(
+                store
+                    .existing_current_view(&chat)
+                    .unwrap()
+                    .map(|view| view.status),
+                Some(TranscriptViewStatus::Current)
+            );
+            store.close_managed_for_shutdown().await.unwrap();
+        })
+        .await;
+}

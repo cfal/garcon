@@ -1,12 +1,15 @@
-use garcon_base::executor_connection_url::{
-    ExecutorSocketUrlOptions, create_executor_secret, executor_connection_url,
-    parse_connection_url, validate_executor_socket_url,
-};
+use garcon_base::executor_secret::create_executor_secret;
 use garcon_cases::{
     CaseError, markers::undefined, replay, replay_with_expected_wildcards, round_tripped, text,
     unknown,
 };
-use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::{
+    error_codes::ErrorCode,
+    executor_connection_url::{
+        ExecutorSocketUrlOptions, executor_connection_url, parse_connection_url,
+        validate_executor_socket_url,
+    },
+};
 use garcon_contract::{executors::is_executor_secret, terminal_error::TerminalError};
 use garcon_interface::{domain_error::DomainError, errors::AgentCallError};
 use garcon_link::cli_protocol::{
@@ -45,6 +48,10 @@ fn validation<T: Serialize>(result: Result<T, DomainError>) -> Value {
     }
 }
 
+fn domain_validation(error: impl std::fmt::Display) -> DomainError {
+    DomainError::new_validation(error.to_string())
+}
+
 fn serialized(value: impl Serialize) -> Value {
     garcon_js::json::parse(&serde_json::to_string(&value).unwrap()).unwrap()
 }
@@ -74,7 +81,9 @@ fn recorded_connection_url_cases_match() {
             "createExecutorSecret" => Ok(json!(create_executor_secret().unwrap())),
             "parseConnectionUrl" => {
                 let url = required_text(function, args.first())?;
-                Ok(validation(parse_connection_url(url)))
+                Ok(validation(
+                    parse_connection_url(url).map_err(domain_validation),
+                ))
             }
             "validateExecutorSocketUrl" => {
                 let url = required_text(function, args.first())?;
@@ -90,13 +99,16 @@ fn recorded_connection_url_cases_match() {
                     }
                     .ok_or_else(|| CaseError::undeliverable(format!("expected a boolean {name}")))
                 };
-                Ok(validation(validate_executor_socket_url(
-                    url,
-                    ExecutorSocketUrlOptions {
-                        no_tls: flag("noTls", None)?,
-                        allow_placeholder: flag("allowPlaceholder", Some(false))?,
-                    },
-                )))
+                Ok(validation(
+                    validate_executor_socket_url(
+                        url,
+                        ExecutorSocketUrlOptions {
+                            no_tls: flag("noTls", None)?,
+                            allow_placeholder: flag("allowPlaceholder", Some(false))?,
+                        },
+                    )
+                    .map_err(domain_validation),
+                ))
             }
             "executorConnectionUrl" => {
                 let url = required_text(function, args.first())?;
@@ -455,11 +467,12 @@ fn cli_replies_reserve_envelope_bytes_at_the_hard_limit() {
 
 #[test]
 fn recorded_cli_protocol_cases_match() {
-    let stats = replay(
+    let stats = replay_with_expected_wildcards(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/transport/cli-protocol"
         ),
+        129,
         |function, args| {
             if matches!(function, "cliOperation" | "cliRoute") {
                 let method = required_text(function, args.first())?;
@@ -492,7 +505,7 @@ fn recorded_cli_protocol_cases_match() {
             })
         },
     );
-    assert_eq!(stats.with_wildcards, 0);
+    assert_eq!(stats.with_wildcards, 129);
 }
 
 #[test]

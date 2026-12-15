@@ -223,7 +223,7 @@ pub(crate) fn v4_rows(path: &Path) -> Vec<StoredLedgerRow> {
     ViewRows::open(&db, &view, &crate::blocks::BlockDecoder::default())
         .unwrap()
         .unwrap()
-        .ascending(0, u64::MAX, &mut |row| {
+        .ascending::<crate::sqlite_operations::StorageError>(0, u64::MAX, &mut |row| {
             rows.push(row);
             Ok(std::ops::ControlFlow::Continue(()))
         })

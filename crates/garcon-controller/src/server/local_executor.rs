@@ -8,8 +8,8 @@ use std::{
     time::Duration,
 };
 
+use garcon_base::executor_secret::create_executor_secret;
 use garcon_base::{
-    executor_connection_url::create_executor_secret,
     log::{Logger, create_logger},
     subscription::Subscription,
 };

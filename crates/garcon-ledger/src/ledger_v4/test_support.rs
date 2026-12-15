@@ -86,7 +86,7 @@ pub(crate) fn stored_rows(db: &Connection, view_id: &str) -> Vec<crate::codec::S
     if let Some(view) =
         super::ViewRows::open(db, view_id, &crate::blocks::BlockDecoder::default()).unwrap()
     {
-        view.ascending(0, u64::MAX, &mut |row| {
+        view.ascending::<crate::sqlite_operations::StorageError>(0, u64::MAX, &mut |row| {
             rows.push(row);
             Ok(std::ops::ControlFlow::Continue(()))
         })

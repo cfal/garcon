@@ -231,7 +231,11 @@ impl Fixture {
         if let Some((target, id)) = target {
             local = local.with_agent(target, id);
         }
-        let local: Rc<dyn ExecutionRuntimeApi> = Rc::new(local);
+        let local: Rc<dyn ExecutionRuntimeApi> = if provider.unreported_local.get() {
+            Rc::new(Local::without_agents(None))
+        } else {
+            Rc::new(local)
+        };
         let controller = Box::pin(Controller::start_with_resources(
             config,
             async move |_| Ok(Some(local)),

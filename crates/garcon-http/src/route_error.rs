@@ -8,6 +8,7 @@ use garcon_base::{
 use garcon_contract::{error_codes::ErrorCode, http_error::HttpErrorResponse};
 use garcon_interface::domain_error::DomainError;
 use garcon_js::json::Opaque;
+use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;
 use http::StatusCode;
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -100,23 +101,25 @@ impl RouteError {
     pub(crate) fn into_response(self) -> RouteResult {
         match self {
             Self::Envelope(envelope) => envelope.into_response(),
-            Self::Reported(error, status) => reported_response(error, status),
-            Self::ReportedShared(error) => unknown_error_response(error.as_ref().as_ref()),
+            Self::Reported(error, status) => reported_response(error.as_ref(), status),
+            Self::ReportedShared(error) => reported_response(error.as_ref().as_ref(), None),
             Self::Propagated(error) => propagated_response(error),
         }
     }
 }
 
-fn reported_response(error: Box<dyn Error>, status: Option<StatusCode>) -> RouteResult {
+fn reported_response(error: &(dyn Error + 'static), status: Option<StatusCode>) -> RouteResult {
+    if let Some(refusal) = model_selection_refusal(error) {
+        return Ok(refusal);
+    }
     match status {
-        Some(status) if !error.is::<LoggedRouteFailure>() => Ok(json_error_from_unknown(
-            ErrorInput::Error(error.as_ref()),
-            Some(status),
-            None,
-            None,
-        )
-        .map(Some)),
-        _ => unknown_error_response(error.as_ref()),
+        Some(status) if !error.is::<LoggedRouteFailure>() => {
+            Ok(
+                json_error_from_unknown(ErrorInput::Error(error), Some(status), None, None)
+                    .map(Some),
+            )
+        }
+        _ => unknown_error_response(error),
     }
 }
 
@@ -125,6 +128,24 @@ fn unknown_error_response(error: &(dyn Error + 'static)) -> RouteResult {
         return Ok(internal_server_error());
     }
     Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None).map(Some))
+}
+
+pub(crate) fn is_model_selection_refusal(error: &(dyn Error + 'static)) -> bool {
+    error.is::<ModelSelectionError>()
+}
+
+fn model_selection_refusal(error: &(dyn Error + 'static)) -> Option<RouteResponse> {
+    let refusal = error.downcast_ref::<ModelSelectionError>()?;
+    Some(
+        json_error(
+            &refusal.message,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some(ErrorCode::MODEL_SELECTION_ERROR.as_str()),
+            Some(false),
+            None,
+        )
+        .map(Some),
+    )
 }
 
 pub(crate) fn shutting_down() -> RouteResponse {
@@ -278,6 +299,9 @@ fn propagated_response(error: Box<dyn Error>) -> RouteResult {
     }
     if let Some(malformed) = error.downcast_ref::<MalformedJsonError>() {
         return Ok(malformed_json_response(*malformed));
+    }
+    if let Some(refusal) = model_selection_refusal(error.as_ref()) {
+        return Ok(refusal);
     }
     match error.downcast::<InvalidRequestBody>() {
         Ok(invalid) => Ok(invalid.response()),

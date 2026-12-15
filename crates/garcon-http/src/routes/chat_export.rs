@@ -118,7 +118,7 @@ mod tests {
 
     use crate::{
         http_route::{invoke_raw_route, invoke_shared_route},
-        http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
+        http_route_types::{HttpRouteContext, RouteBody},
         listener::{RequestBody, panic_child},
         route_request::ForwardedCall,
     };
@@ -181,7 +181,7 @@ mod tests {
             body: garcon_js::json::Opaque::from_value(Value::Null),
             signal,
         };
-        let ForwardedDispatch::Shared(reply) = route.handle_forwarded(
+        let Some(reply) = route.handle_forwarded(
             call,
             HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
         ) else {

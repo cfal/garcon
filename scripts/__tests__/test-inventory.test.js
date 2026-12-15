@@ -174,6 +174,22 @@ grep -q '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/provid
     && step.shell === 'bash' && step.run?.trimEnd() === commands)).toHaveLength(1);
 });
 
+test('native Windows CI runs both provider server custody witnesses', () => {
+  const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-windows.yml'), 'utf8'));
+  const commands = String.raw`log="$RUNNER_TEMP/codex-custody.log"
+cargo test --locked -p garcon-agent-codex --lib app_server::client::tests::app_server_exit_sweeps_descendants -- --exact >"$log" 2>&1 || { cat "$log"; exit 1; }
+cat "$log"
+grep -Fxq 'test app_server::client::tests::app_server_exit_sweeps_descendants ... ok' "$log"
+grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+log="$RUNNER_TEMP/opencode-custody.log"
+cargo test --locked -p garcon-agent-opencode --lib server_instance::server_exit_sweeps_descendants -- --exact >"$log" 2>&1 || { cat "$log"; exit 1; }
+cat "$log"
+grep -Fxq 'test server_instance::server_exit_sweeps_descendants ... ok' "$log"
+grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"`;
+  expect(jobs['windows-smoke'].steps.filter(step => step.if === undefined
+    && step.shell === 'bash' && step.run?.trimEnd() === commands)).toHaveLength(1);
+});
+
 test('native Windows CI runs the Codex app-server reaper witness', () => {
   const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-windows.yml'), 'utf8'));
   const commands = String.raw`set -o pipefail

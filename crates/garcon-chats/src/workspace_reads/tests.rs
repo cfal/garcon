@@ -1,5 +1,6 @@
 use std::{error::Error, rc::Rc};
 
+use garcon_contract::chat_search::{ChatSearchResultMode, ChatSearchSort};
 use garcon_contract::{chat_types::ChatProcessingPhase, workspace_reads::ReadChatRequest};
 use serde_json::json;
 
@@ -338,4 +339,60 @@ async fn scoped_window_stops_at_the_first_page_after_an_owner_round_trip() {
             assert!(registry.ownership_revision() > revision);
         })
         .await;
+}
+
+#[test]
+fn tokens_supply_a_missing_or_non_string_query() {
+    for query in [json!(false), json!(null), json!("  ")] {
+        let request = NormalizedChatSearchRequest::decode(&json!({
+            "query":query, "textTokens":[" x ", "", "y"], "chatIds":[" a "],
+            "offset":0.0, "snippetLimit":1.0, "mode":"prefix", "sort":"created",
+            "limit":1.0, "extra":true
+        }))
+        .unwrap();
+        assert_eq!(request.query, query.as_str().unwrap_or_default());
+        assert_eq!(request.effective_query, "x y");
+        assert_eq!(request.chat_ids.unwrap(), ["a"]);
+        assert_eq!(request.limit, Some(1));
+        assert_eq!(request.sort, ChatSearchSort::Created);
+        assert_eq!(request.mode, ChatSearchResultMode::Prefix);
+    }
+}
+
+#[test]
+fn refusals_follow_validation_order_independent_of_key_order() {
+    for (body, message) in [
+        (json!([]), "query is required"),
+        (
+            json!({"mode":null,"textTokens":["a", 1]}),
+            "textTokens must be an array of strings",
+        ),
+        (json!({"mode":null}), "query is required"),
+        (
+            json!({"offset":-1,"mode":{"page":null},"query":"x"}),
+            "mode must be page or prefix",
+        ),
+        (
+            json!({"snippetLimit":null,"offset":1.5,"query":"x"}),
+            "offset must be an integer from 0 to 9999",
+        ),
+        (
+            json!({"chatIds":null,"mode":"prefix","offset":1,"snippetLimit":1,"query":"x"}),
+            "prefix mode requires offset 0 and snippetLimit 1",
+        ),
+        (
+            json!({"sort":false,"chatIds":null,"query":"x"}),
+            "chatIds must be an array of strings",
+        ),
+        (
+            json!({"limit":0,"sort":null,"query":"x"}),
+            "sort must be relevance, activity, or created",
+        ),
+    ] {
+        let error = NormalizedChatSearchRequest::decode(&body).unwrap_err();
+        assert_eq!(error.status, 400);
+        assert_eq!(error.code, ErrorCode::VALIDATION_FAILED);
+        assert_eq!(error.message, message, "{body}");
+        assert!(!error.retryable);
+    }
 }

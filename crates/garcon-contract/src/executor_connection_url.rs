@@ -1,13 +1,7 @@
-use std::io;
-
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Serialize;
-use serde_json::Value;
 use url::{Url, form_urlencoded};
 
-use garcon_contract::executors::is_executor_secret;
-
-use garcon_interface::domain_error::DomainError;
+use crate::executors::is_executor_secret_text;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,37 +10,33 @@ pub struct ConnectionUrl {
     pub secret: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ConnectionUrlError {
+    #[error("Invalid executor connection URL")]
+    InvalidUrl,
+    #[error("Invalid executor connection credential")]
+    InvalidCredential,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ExecutorSocketUrlOptions {
     pub no_tls: bool,
     pub allow_placeholder: bool,
 }
 
-pub fn create_executor_secret() -> io::Result<String> {
-    let mut bytes = [0; 32];
-    getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
-}
-
-pub fn parse_connection_url(value: &str) -> Result<ConnectionUrl, DomainError> {
-    let invalid_url = || DomainError::new_validation("Invalid executor connection URL");
-    let invalid_credential =
-        || DomainError::new_validation("Invalid executor connection credential");
-    let mut url = Url::parse(value).map_err(|_| invalid_url())?;
+pub fn parse_connection_url(value: &str) -> Result<ConnectionUrl, ConnectionUrlError> {
+    let mut url = Url::parse(value).map_err(|_| ConnectionUrlError::InvalidUrl)?;
     if !matches!(url.scheme(), "ws" | "wss") || has_credentials(&url) {
-        return Err(invalid_url());
+        return Err(ConnectionUrlError::InvalidUrl);
     }
     let fragment = url.fragment().unwrap_or_default();
     let fragment = fragment.strip_prefix('?').unwrap_or(fragment);
     let mut params = form_urlencoded::parse(fragment.as_bytes());
-    let (name, secret) = params.next().ok_or_else(invalid_credential)?;
-    let secret = Value::String(secret.into_owned());
-    if params.next().is_some() || name != "secret" || !is_executor_secret(&secret) {
-        return Err(invalid_credential());
+    let (name, secret) = params.next().ok_or(ConnectionUrlError::InvalidCredential)?;
+    if params.next().is_some() || name != "secret" || !is_executor_secret_text(&secret) {
+        return Err(ConnectionUrlError::InvalidCredential);
     }
-    let Value::String(secret) = secret else {
-        unreachable!();
-    };
+    let secret = secret.into_owned();
     url.set_fragment(None);
     Ok(ConnectionUrl {
         socket_url: url.into(),
@@ -57,28 +47,19 @@ pub fn parse_connection_url(value: &str) -> Result<ConnectionUrl, DomainError> {
 pub fn validate_executor_socket_url(
     value: &str,
     options: ExecutorSocketUrlOptions,
-) -> Result<String, DomainError> {
-    parse_executor_socket_url(value, options)
-        .map(Into::into)
-        .map_err(|error| {
-            DomainError::new_validation(match error {
-                ExecutorSocketUrlError::InvalidAddress => "Invalid executor address",
-                ExecutorSocketUrlError::UnsupportedScheme
-                | ExecutorSocketUrlError::CredentialsOrFragment => {
-                    "Executor connections require TLS unless no-TLS mode is explicit"
-                }
-                ExecutorSocketUrlError::UnspecifiedAddress => {
-                    "Replace the unspecified address with a reachable hostname or IP"
-                }
-            })
-        })
+) -> Result<String, ExecutorSocketUrlError> {
+    parse_executor_socket_url(value, options).map(Into::into)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ExecutorSocketUrlError {
+    #[error("Invalid executor address")]
     InvalidAddress,
+    #[error("Executor connections require TLS unless no-TLS mode is explicit")]
     UnsupportedScheme,
+    #[error("Executor connections require TLS unless no-TLS mode is explicit")]
     CredentialsOrFragment,
+    #[error("Replace the unspecified address with a reachable hostname or IP")]
     UnspecifiedAddress,
 }
 

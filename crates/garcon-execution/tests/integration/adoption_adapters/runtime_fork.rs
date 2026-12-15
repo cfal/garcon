@@ -261,7 +261,7 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
             ApiProviderAssignmentStore::open(path).await?,
             Rc::new(move |id| id == executor),
         ),
-        Rc::new(|_, _| vec![]),
+        Rc::new(|_, _| Ok(vec![])),
     ));
     let service = ScopedForkSessions {
         directory,
@@ -316,7 +316,7 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
                 assert_eq!(cleanup.scope, scope);
                 let read = || {
                     service.read_history(ForkNativeHistoryInput {
-                        target_chat_id: TARGET,
+                        target_chat_id: &target,
                         source_session: &row,
                         fork: &cleanup,
                         signal: TranscriptReadSignal::new(&signal),

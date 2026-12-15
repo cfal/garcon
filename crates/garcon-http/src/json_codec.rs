@@ -160,6 +160,23 @@ pub async fn read_bounded_body(
     })
 }
 
+pub(crate) fn bound_encoded_json(
+    bytes: Bytes,
+    limit: ByteLimit,
+    budget: BodyBudget,
+) -> ExecutorResult<JsonBody> {
+    if bytes.len() > limit.bytes {
+        return Err(limit.error().into());
+    }
+    let mut reserved = None;
+    reserve(budget, &mut reserved, bytes.len())?;
+    Ok(JsonBody {
+        bytes,
+        json: true,
+        _reserved: reserved,
+    })
+}
+
 pub fn decode_json_body<T: DeserializeOwned>(
     body: &JsonBody,
     code: &'static str,

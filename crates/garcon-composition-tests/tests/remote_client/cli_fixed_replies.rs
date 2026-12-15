@@ -10,6 +10,7 @@ use garcon_http::{
     compose_routes::RouteMap,
     controller_cli_routes::HttpControllerCliRoutes,
     http_route_types::{Route, RouteMetadata, RouteResult},
+    route_request::RouteRequest,
 };
 use garcon_ipc::{Endpoint, RuntimeKind};
 use hyper::Method;
@@ -19,7 +20,6 @@ use tokio::{
     task::{LocalSet, spawn_local},
 };
 use tokio_util::sync::CancellationToken;
-use url::Url;
 
 const MALFORMED_JSON_REPLY: &str = r#"{"success":false,"error":"Malformed JSON","errorCode":"VALIDATION_FAILED","retryable":false}"#;
 const LONE_SURROGATE_REPLY: &str = r#"{"success":false,"error":"Request body is not well-formed Unicode.","errorCode":"VALIDATION_FAILED","retryable":false}"#;
@@ -37,8 +37,8 @@ const ROUTE_FAILURES: [(&str, u16, &str); 4] = [
 const JSON: (&str, &str) = ("content-type", "application/json;charset=utf-8");
 const NO_STORE: (&str, &str) = ("cache-control", "no-store");
 
-async fn failing(url: Url) -> RouteResult {
-    let failure = url
+async fn failing(request: RouteRequest) -> RouteResult {
+    let failure = request
         .query_pairs()
         .find(|(name, _)| name == "fail")
         .map(|(_, value)| value.into_owned());
@@ -52,7 +52,7 @@ async fn failing(url: Url) -> RouteResult {
 }
 
 fn routes() -> HttpControllerCliRoutes {
-    let route = Route::new(RouteMetadata::default(), |_, url, _| failing(url));
+    let route = Route::shared(RouteMetadata::default(), |request, _| failing(request));
     HttpControllerCliRoutes::new(&RouteMap::from([(
         "/api/v1/chats".into(),
         [(Method::GET, route)].into(),

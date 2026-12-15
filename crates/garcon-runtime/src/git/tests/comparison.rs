@@ -1,6 +1,6 @@
 mod snapshots;
 
-pub(super) use snapshots::observe_untracked_stat;
+pub(in crate::git) use snapshots::observe_untracked_stat;
 
 use std::rc::Rc;
 
@@ -25,14 +25,14 @@ use tokio::{process::Command, task::LocalSet};
 
 use crate::fault_points::COMPARISON_BEFORE_VALIDATION;
 
-use super::comparison::{ComparisonOperations, GIT_EMPTY_TREE};
-use super::git_domain_error::GitDomainError;
-use super::git_fixture::GitFixture;
-use super::review_diff_batch::GitReviewDiffBatchContext;
-use super::review_document_registry::GitReviewDocumentRegistry;
-use super::temporary_index::TemporaryGitIndexEnvironment;
-use super::working_tree_observation::get_working_tree_fingerprint;
-use super::worktrees::ProjectPathAllowed;
+use super::super::comparison::{ComparisonOperations, GIT_EMPTY_TREE};
+use super::super::git_domain_error::GitDomainError;
+use super::super::git_fixture::GitFixture;
+use super::super::review_diff_batch::GitReviewDiffBatchContext;
+use super::super::review_document_registry::GitReviewDocumentRegistry;
+use super::super::temporary_index::TemporaryGitIndexEnvironment;
+use super::super::working_tree_observation::get_working_tree_fingerprint;
+use super::super::worktrees::ProjectPathAllowed;
 
 #[derive(Serialize)]
 struct OracleResults<S, F> {
@@ -177,7 +177,7 @@ async fn validates_working_tree_mode_resolved_hashes_and_canonical_repository_bo
         }
         assert_eq!(
             serde_json::to_string(&json!({ "snapshots": snapshots, "freshness": errors })).unwrap(),
-            include_str!("../../tests/fixtures/comparison-invalid.json").trim_end(),
+            include_str!("../../../tests/fixtures/comparison-invalid.json").trim_end(),
         );
 
         let nested = repo.path().join("allowed");
@@ -195,7 +195,7 @@ async fn validates_working_tree_mode_resolved_hashes_and_canonical_repository_bo
                 "snapshots": [{ "code": ProjectBoundaryError::ERROR_CODE, "message": error.to_string() }],
                 "freshness": [],
             })).unwrap(),
-            include_str!("../../tests/fixtures/comparison-boundary.json").trim_end(),
+            include_str!("../../../tests/fixtures/comparison-boundary.json").trim_end(),
         );
     }).await;
 }
@@ -233,13 +233,13 @@ async fn compare_during_validation_edits(edits: &'static [&str]) {
                 assert_eq!(ready.files[0].path, "a.txt");
                 assert_eq!(ready.files[0].additions.get(), 1);
                 normalize_document(&mut snapshot);
-                include_str!("../../tests/fixtures/comparison-retry.json")
+                include_str!("../../../tests/fixtures/comparison-retry.json")
             } else {
                 assert!(matches!(
                     snapshot,
                     GitComparisonSnapshotResponse::WorkingTreeChanging { .. }
                 ));
-                include_str!("../../tests/fixtures/comparison-changing.json")
+                include_str!("../../../tests/fixtures/comparison-changing.json")
             };
             assert_eq!(
                 snapshots_wire(&[snapshot]),
@@ -357,7 +357,7 @@ async fn reports_unrelated_revision_histories_and_limits_conflicted_binary_and_l
             assert_eq!(
                 snapshots_wire(&[no_base, snapshot]),
                 expected_snapshot(
-                    include_str!("../../tests/fixtures/comparison-limits.json"),
+                    include_str!("../../../tests/fixtures/comparison-limits.json"),
                     path
                 )
                 .await
@@ -406,7 +406,7 @@ async fn bounds_untracked_line_counting_across_the_comparison_summary() {
             assert_eq!(
                 snapshots_wire(&[result]),
                 expected_snapshot(
-                    include_str!("../../tests/fixtures/comparison-line-budget.json"),
+                    include_str!("../../../tests/fixtures/comparison-line-budget.json"),
                     path
                 )
                 .await,
@@ -496,7 +496,7 @@ async fn compares_live_revisions_working_tree_and_endpoint_freshness_with_bun() 
         assert!(matches!(got_freshness[2], GitComparisonFreshnessResponse::NotFound { endpoint: GitComparisonEndpointSide::From, .. }));
         assert_eq!(
             serde_json::to_string(&OracleResults { snapshots: got_snapshots, freshness: got_freshness }).unwrap(),
-            expected_snapshot(include_str!("../../tests/fixtures/comparison-freshness.json"), path).await,
+            expected_snapshot(include_str!("../../../tests/fixtures/comparison-freshness.json"), path).await,
         );
     }).await;
 }

@@ -4,14 +4,16 @@ use std::net::Ipv6Addr;
 use std::path::Path;
 use std::process::ExitCode;
 
-use garcon_base::executor_connection_url::{
-    ExecutorSocketUrlOptions, executor_connection_url, parse_connection_url,
-    validate_executor_socket_url,
-};
 use garcon_base::panic_containment::install_panic_hook;
 use garcon_base::runtime_thread::{build_server_runtime, run_on_server_thread};
-use garcon_contract::cli_runtime_paths::executor_data_directory;
 use garcon_contract::config_dir::{ConfigDirectoryEnvironment, resolve_config_directory};
+use garcon_contract::{
+    cli_runtime_paths::executor_data_directory,
+    executor_connection_url::{
+        ExecutorSocketUrlOptions, executor_connection_url, parse_connection_url,
+        validate_executor_socket_url,
+    },
+};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{path::native, trim};
 use garcon_link::websocket_link::ExecutorListenerTls;
@@ -683,7 +685,7 @@ fn on_server_runtime(work: impl Future<Output = ExecutorResult<()>>) -> Executor
 
 #[cfg(test)]
 mod tests {
-    use garcon_base::executor_connection_url::create_executor_secret;
+    use garcon_base::executor_secret::create_executor_secret;
 
     use super::*;
 
@@ -895,6 +897,32 @@ Footer prose names --no-tls.
                 .err()
                 .unwrap();
             assert!(error.to_string().contains(message), "{error}");
+        }
+    }
+
+    #[test]
+    fn worker_cli_reports_connection_url_refusals_with_their_validation_messages() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_str().unwrap();
+        let secret = create_executor_secret().unwrap();
+        for (url, message) in [
+            ("not a url".to_owned(), "Invalid executor connection URL"),
+            (
+                "wss://controller.example/executor#secret=short".to_owned(),
+                "Invalid executor connection credential",
+            ),
+            (
+                format!("ws://controller.example/executor#secret={secret}"),
+                "Executor connections require TLS unless no-TLS mode is explicit",
+            ),
+        ] {
+            let mut env = environment(&[
+                ("HOME", home),
+                ("USERPROFILE", home),
+                ("GARCON_CONTROLLER_URL", &url),
+            ]);
+            let error = read_worker_cli_options(&[], &mut env).err().unwrap();
+            assert_eq!(error.to_string(), message, "{url}");
         }
     }
 

@@ -2,8 +2,9 @@ use http::Request;
 use url::Url;
 
 use crate::{
+    controller_cli_routes::tests::cli_route_failure,
     http_route::{invoke_raw_route, invoke_shared_route},
-    http_route_types::{ForwardedDispatch, HttpRouteContext, RouteBody},
+    http_route_types::{HttpRouteContext, RouteBody},
     listener::RequestBody,
     route_request::ForwardedCall,
 };
@@ -49,11 +50,16 @@ async fn through_http(
         .unwrap();
     let reply = invoke_raw_route(route, request, url, peer_context())
         .await
-        .unwrap();
-    let RouteBody::Buffered(body) = reply.body() else {
-        panic!("expected a buffered reply");
-    };
-    (reply.status(), json_body(body.as_deref()))
+        .map(|reply| {
+            reply.map(|body| {
+                let RouteBody::Buffered(body) = body else {
+                    panic!("expected a buffered reply");
+                };
+                body
+            })
+        })
+        .unwrap_or_else(|error| cli_route_failure(error.as_ref()));
+    (reply.status(), json_body(reply.body().as_deref()))
 }
 
 async fn forwarded(
@@ -68,10 +74,12 @@ async fn forwarded(
         body: garcon_js::json::Opaque::from_value(body.clone()),
         signal,
     };
-    let ForwardedDispatch::Shared(reply) = route.handle_forwarded(call, peer_context()) else {
+    let Some(reply) = route.handle_forwarded(call, peer_context()) else {
         panic!("{path} must be a shared route");
     };
-    let reply = invoke_shared_route(reply).await.unwrap();
+    let reply = invoke_shared_route(reply)
+        .await
+        .unwrap_or_else(|error| cli_route_failure(error.as_ref()));
     (reply.status(), json_body(reply.body().as_deref()))
 }
 
@@ -80,6 +88,7 @@ fn handler_and_method(path: &str) -> (&'static str, Method) {
         SEARCH => ("search", Method::POST),
         STATUS => ("status", Method::GET),
         REBUILD => ("rebuild", Method::POST),
+        CHAT_SEARCH_PAGE_PATH => ("search-page", Method::POST),
         other => panic!("unknown search route {other}"),
     }
 }
@@ -136,6 +145,39 @@ async fn forwarded_and_http_search_routes_answer_as_their_handlers() {
                         "{source:?} {path} {state} {body}"
                     );
                 }
+            }
+        })
+        .await;
+}
+
+fn search_page(field: &str, value: Value) -> Value {
+    let mut page =
+        json!({"query":"needle","sort":"relevance","offset":0,"limit":10,"snippetLimit":1});
+    page[field] = value;
+    page
+}
+
+#[tokio::test]
+async fn forwarded_and_http_search_pages_answer_alike() {
+    LocalSet::new()
+        .run_until(async {
+            let oversized = search_page("filter", json!("x".repeat(64 * 1024)));
+            for (body, state, status) in [
+                (search_page("limit", json!(10)), "ready", Some(200)),
+                (oversized, "ready", Some(413)),
+                (search_page("limit", json!("synthetic")), "ready", Some(400)),
+                (search_page("limit", json!(10)), "absent", Some(503)),
+                (search_page("limit", json!(10)), "aborted", None),
+            ] {
+                let http = answer(Source::Http, CHAT_SEARCH_PAGE_PATH, &body, state).await;
+                if let Some(status) = status {
+                    assert_eq!(http["status"], status, "{state} {body}");
+                }
+                assert_eq!(
+                    answer(Source::Forwarded, CHAT_SEARCH_PAGE_PATH, &body, state).await,
+                    http,
+                    "{state} {body}"
+                );
             }
         })
         .await;

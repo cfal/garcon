@@ -182,7 +182,6 @@ async fn delegated_authority_is_rechecked_at_the_parent_write() {
             let checked = Rc::new(Cell::new(false));
             let context = HttpRouteContext::delegated(
                 "11111111-1111-4111-8111-111111111111".into(),
-                ([127, 0, 0, 1], 0).into(),
                 move || {
                     if checked.replace(true) {
                         Err(garcon_interface::domain_error::DomainError::new(

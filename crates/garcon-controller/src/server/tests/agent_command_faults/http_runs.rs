@@ -227,6 +227,56 @@ async fn persistent_resume_keeps_endpoint_resolution_errors_typed() {
 }
 
 #[tokio::test]
+async fn persistent_run_on_an_unreported_executor_answers_executor_unavailable() {
+    use garcon_chats::store::ChatRegistryPatch;
+    use garcon_contract::chat_modes::ThinkingMode;
+    use garcon_execution::command_ledger::command_ledger_key;
+
+    LocalSet::new()
+        .run_until(async {
+            let provider = http_settings::persistent_provider();
+            provider.unreported_local.set(true);
+            let f = Fixture::open_using(true, provider).await;
+            f.controller
+                .chats()
+                .registry()
+                .update_chat(
+                    CHAT,
+                    ChatRegistryPatch {
+                        thinking_mode: Some(ThinkingMode::Persistent),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let mut input = f.direct_input(REQUEST, MESSAGE);
+            input["model"] = json!(http_settings::ASTRA);
+            input["apiProviderId"] = json!(http_settings::PROFILE);
+            input["modelEndpointId"] = json!(http_settings::ENDPOINT);
+            let before = f.rows(CHAT).unwrap();
+            let (status, _, body) =
+                request_response(&f.controller, "POST", "run", &input.to_string()).await;
+            assert_eq!(
+                (status, body.as_str()),
+                (
+                    503,
+                    r#"{"success":false,"error":"Executor is unavailable","errorCode":"EXECUTOR_UNAVAILABLE","retryable":true}"#
+                )
+            );
+            let ledger = &f.controller.chats().execution.runtime.command_ledger;
+            assert!(
+                ledger
+                    .get_record(&command_ledger_key("agent-run", CHAT, REQUEST))
+                    .await
+                    .is_none()
+            );
+            assert_eq!(f.rows(CHAT).unwrap(), before);
+            assert!(f.provider.resumed.borrow().is_empty());
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn terminal_run_replay_does_not_revalidate_changed_persistent_selection() {
     use garcon_chats::store::ChatRegistryPatch;
     use garcon_contract::chat_modes::ThinkingMode;
@@ -609,6 +659,42 @@ async fn post_agent_handoff_returns_the_durable_chat_without_a_turn_receipt() {
             assert_eq!(chat.agent_id, "codex");
             assert_ne!(chat.agent_ownership_epoch, "synthetic-epoch");
             assert_eq!(f.watermark(CHAT).unwrap().view_id, f.view);
+            assert_eq!(target.start_count.get(), 0);
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn agent_handoff_refuses_a_target_model_its_endpoint_does_not_expose() {
+    LocalSet::new()
+        .run_until(async {
+            let target = http_settings::persistent_provider();
+            let f = Fixture::open_fixture(
+                false,
+                http_settings::persistent_provider(),
+                Some((&target, "codex")),
+            )
+            .await;
+            let mut handoff = handoff_target();
+            handoff["target"]["model"] = json!("unexposed-model");
+            handoff["target"]["apiProviderId"] = json!(http_settings::PROFILE);
+            handoff["target"]["modelEndpointId"] = json!(http_settings::ENDPOINT);
+            let request = json!({
+                "chatId":CHAT,"clientRequestId":"refused-handoff","handoff":handoff,
+            });
+            let (status, _, body) =
+                request_response(&f.controller, "POST", "agent-handoff", &request.to_string())
+                    .await;
+            assert_eq!(
+                (status, body.as_str()),
+                (
+                    422,
+                    r#"{"success":false,"error":"Model is not exposed by endpoint fixture_endpoint: unexposed-model","errorCode":"MODEL_SELECTION_ERROR","retryable":false}"#
+                )
+            );
+            let chat = f.controller.chats().registry().get_chat(CHAT).unwrap();
+            assert_eq!(chat.agent_id, AGENT);
             assert_eq!(target.start_count.get(), 0);
             f.close().await;
         })

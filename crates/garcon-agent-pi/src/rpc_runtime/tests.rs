@@ -50,8 +50,7 @@ async fn steerable_session(runtime: &PiRpcRuntime) -> Session {
         },
         bound: true,
         stop_requested: false,
-        settle_observed: false,
-        post_settle_run_observed: false,
+        settlement: Settlement::Running,
         completion: Completion::Pending,
         failure_message: None,
         final_response: None,
@@ -85,6 +84,37 @@ async fn steerable_session(runtime: &PiRpcRuntime) -> Session {
         .insert(id.to_owned(), session.clone());
     runtime.0.live.borrow_mut().push(session.clone());
     session
+}
+
+#[tokio::test]
+async fn a_second_settle_during_steering_preserves_evidence_of_a_restarted_run() {
+    LocalSet::new()
+        .run_until(timeout(std::time::Duration::from_secs(12), async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = runtime(root.path());
+            let session = steerable_session(&runtime).await;
+            session.borrow_mut().delivery_reservations = 1;
+            for kind in ["agent_settled", "agent_start", "agent_settled"] {
+                runtime
+                    .route_event(&session, 0, &json!({"type": kind}))
+                    .unwrap();
+            }
+            assert!(!session.borrow().native_run_open);
+            assert!(session.borrow().pending_finish);
+            assert_eq!(session.borrow().state, SessionState::Active);
+            session.borrow_mut().delivery_reservations = 0;
+            runtime.flush_pending_finish(&session);
+            assert_eq!(
+                session.borrow().state,
+                SessionState::Retiring,
+                "restarted session was reusable"
+            );
+            let retired = session.borrow().exit_promise.clone().unwrap();
+            retired.await.unwrap();
+            assert!(runtime.0.sessions.borrow().is_empty());
+        }))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -323,7 +353,7 @@ async fn keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack
                 Rc::new(move || {
                     let turn = turn.clone();
                     async move {
-                        turn.borrow_mut().settle_observed = true;
+                        turn.borrow_mut().settlement = Settlement::Settled;
                         Ok(())
                     }
                     .boxed_local()

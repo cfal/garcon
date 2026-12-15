@@ -18,7 +18,7 @@ use crate::handoff_sizing::{
 use crate::hidden_bash_command_patterns::{
     HiddenBashCommandPattern, parse_hidden_bash_command_patterns,
 };
-use crate::ws_value_parsing::non_negative_int;
+use crate::{js_safe_u64::JsSafeU64, strict_json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -982,58 +982,41 @@ fn normalize_remote_telegram_status(value: &Value) -> Option<RemoteTelegramStatu
     })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsFields {
+    version: JsSafeU64,
+    pinned_chat_ids: Vec<String>,
+    project_base_path: String,
+}
+
 pub fn normalize_remote_settings_snapshot(
     value: &Value,
 ) -> Result<Option<RemoteSettingsSnapshot>, InvalidExecutorId> {
-    let Some(raw) = value.as_object() else {
+    let ui_effective = normalize_remote_ui_effective_settings(&value["uiEffective"])?;
+    let Some(ui_effective) = ui_effective else {
         return Ok(None);
     };
-    let version = non_negative_int(field(raw, "version"));
-    let features = normalize_remote_feature_settings(field(raw, "features"));
-    let ui = normalize_remote_ui_settings(field(raw, "ui"));
-    let ui_effective = normalize_remote_ui_effective_settings(field(raw, "uiEffective"))?;
-    let paths = normalize_remote_path_settings(field(raw, "paths"));
-    let pinned_chat_ids = string_array(field(raw, "pinnedChatIds"));
-    let project_base_path = field(raw, "projectBasePath").as_str();
-    let recent_agent_settings = normalize_recent_agent_settings(field(raw, "recentAgentSettings"));
-    let execution_defaults = normalize_remote_execution_defaults(field(raw, "executionDefaults"));
-    let telegram = normalize_remote_telegram_status(field(raw, "telegram"));
-    let (
-        Some(version),
-        Some(ui),
-        Some(ui_effective),
-        Some(paths),
-        Some(pinned_chat_ids),
-        Some(project_base_path),
-        Some(recent_agent_settings),
-        Some(execution_defaults),
-        Some(telegram),
-    ) = (
-        version,
-        ui,
+    Ok(settings_snapshot(value, ui_effective))
+}
+
+fn settings_snapshot(
+    value: &Value,
+    ui_effective: RemoteUiEffectiveSettings,
+) -> Option<RemoteSettingsSnapshot> {
+    let fields: SettingsFields = strict_json::decode(value).ok()?;
+    Some(RemoteSettingsSnapshot {
+        version: fields.version.get(),
+        features: normalize_remote_feature_settings(&value["features"]),
+        ui: normalize_remote_ui_settings(&value["ui"])?,
         ui_effective,
-        paths,
-        pinned_chat_ids,
-        project_base_path,
-        recent_agent_settings,
-        execution_defaults,
-        telegram,
-    )
-    else {
-        return Ok(None);
-    };
-    Ok(Some(RemoteSettingsSnapshot {
-        version,
-        features,
-        ui,
-        ui_effective,
-        paths,
-        pinned_chat_ids,
-        recent_agent_settings,
-        execution_defaults,
-        project_base_path: project_base_path.to_owned(),
-        telegram,
-    }))
+        paths: normalize_remote_path_settings(&value["paths"])?,
+        pinned_chat_ids: fields.pinned_chat_ids,
+        recent_agent_settings: normalize_recent_agent_settings(&value["recentAgentSettings"])?,
+        execution_defaults: normalize_remote_execution_defaults(&value["executionDefaults"])?,
+        project_base_path: fields.project_base_path,
+        telegram: normalize_remote_telegram_status(&value["telegram"])?,
+    })
 }
 
 #[cfg(test)]
@@ -1089,6 +1072,42 @@ mod tests {
             "projectBasePath": "",
             "telegram": {"botTokenAvailable": false, "recipientLinked": false, "pendingLink": false},
         })
+    }
+
+    #[test]
+    fn settings_changed_round_trips_required_fields_and_rejects_invalid_headers() {
+        use crate::ws_events::{ServerWsMessage, parse_server_ws_message};
+
+        let mut settings = snapshot(json!({}));
+        settings["future"] = json!(true);
+        settings["version"] = json!(2.0);
+        settings["pinnedChatIds"] = json!(["first", "first"]);
+        settings["projectBasePath"] = json!("/project");
+        let input = json!({"type": "settings-changed", "settings": settings});
+        let parsed = parse_server_ws_message(&input).unwrap().unwrap();
+        let ServerWsMessage::SettingsChanged(event) = &parsed else {
+            panic!("expected settings-changed");
+        };
+        assert_eq!(event.settings.version, 2);
+        assert_eq!(event.settings.pinned_chat_ids, ["first", "first"]);
+        assert_eq!(event.settings.project_base_path, "/project");
+        assert_eq!(
+            parse_server_ws_message(&json!(parsed)).unwrap(),
+            Some(parsed)
+        );
+        for (field, bad) in [
+            ("version", json!(9007199254740992_u64)),
+            ("version", json!(0.5)),
+            ("pinnedChatIds", json!([null])),
+            ("projectBasePath", Value::Null),
+        ] {
+            let mut invalid = input.clone();
+            invalid["settings"][field] = bad;
+            assert!(
+                parse_server_ws_message(&invalid).unwrap().is_none(),
+                "{field}"
+            );
+        }
     }
 
     #[test]

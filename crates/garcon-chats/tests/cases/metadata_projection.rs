@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use garcon_cases::{CaseError, replay, round_tripped, unknown};
 use garcon_chats::{
     carryover::segments::carry_over_revision,
@@ -23,9 +21,9 @@ struct StatusInput {
 
 #[derive(Deserialize)]
 struct Groups {
-    pinned: HashSet<String>,
-    normal: HashSet<String>,
-    archived: HashSet<String>,
+    pinned: Vec<String>,
+    normal: Vec<String>,
+    archived: Vec<String>,
 }
 
 #[derive(Deserialize)]

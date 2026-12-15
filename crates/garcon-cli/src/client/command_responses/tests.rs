@@ -306,3 +306,40 @@ fn correlates_an_acceptance_by_command_request_and_chat() {
         UNCORRELATED_ACCEPTANCE
     );
 }
+
+#[test]
+fn stop_requires_a_scalar_outcome_and_a_closed_lineage_with_a_safe_ordinal() {
+    let mut reply = stop("already-idle");
+    reply["lineage"] = fork_lineage(SOURCE_CHAT_ID);
+    reply["lineage"]["ordinal"] = json!(4.0);
+    assert_eq!(
+        parse_stop_response(&reply)
+            .unwrap()
+            .relationships
+            .lineage
+            .as_option()
+            .unwrap()
+            .ordinal,
+        4
+    );
+    for (key, bad) in [
+        ("ordinal", json!(9007199254740992_u64)),
+        ("ordinal", json!(0.5)),
+        ("extra", Value::Null),
+        ("transcriptViewId", json!("")),
+        ("kind", json!({"fork":null})),
+    ] {
+        let mut invalid = reply.clone();
+        invalid["lineage"][key] = bad;
+        assert_eq!(
+            message(parse_stop_response(&invalid)),
+            INVALID_RELATIONSHIPS,
+            "{key}"
+        );
+    }
+    reply["outcome"] = json!({"already-idle":null});
+    assert_eq!(
+        message(parse_stop_response(&reply)),
+        "server returned an invalid stop response"
+    );
+}

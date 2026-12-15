@@ -7,7 +7,8 @@ use garcon_interface::errors::{
     AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError,
 };
 use garcon_stores::api_providers::{
-    endpoint_resolver::ModelSelectionInput, service::ApiProviderService,
+    endpoint_resolver::{ModelSelectionError, ModelSelectionErrorCode, ModelSelectionInput},
+    service::ApiProviderService,
 };
 use http::{HeaderMap, header::CONTENT_TYPE};
 
@@ -204,7 +205,7 @@ async fn post_raw_with_reply(
                 submitted["modelEndpointId"] = json!(provider.entry.endpoints[0].id);
                 submitted["modelProtocol"] = json!(protocol);
                 stores = Some((profiles, assignments));
-                Some(ApiProviderEndpointResolver::new(access, Rc::new(move |_, _| vec![protocol])))
+                Some(ApiProviderEndpointResolver::new(access, Rc::new(move |_, _| Ok(vec![protocol]))))
             } else {
                 None
             };
@@ -629,6 +630,28 @@ async fn commit_failures_keep_their_reply_bytes_status_headers_and_executors() {
         assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
         assert_eq!(body, case.body);
     }
+}
+
+#[tokio::test]
+async fn a_refused_generation_model_answers_the_selection_reply_instead_of_a_generation_failure() {
+    let (status, headers, body, calls) = commit_failure_reply(ModelReply {
+        answer: Err(ModelSelectionError::new(
+            "Model is not exposed by endpoint synthetic_endpoint: synthetic-model",
+            ModelSelectionErrorCode::ModelNotFound,
+        )
+        .into()),
+        ..Default::default()
+    })
+    .await;
+    let body = String::from_utf8(body).unwrap();
+    assert_eq!(targets(&calls), [GENERATOR, REPO, GENERATOR], "{body}");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(headers.len(), 1, "{headers:?}");
+    assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+    assert_eq!(
+        body,
+        r#"{"success":false,"error":"Model is not exposed by endpoint synthetic_endpoint: synthetic-model","errorCode":"MODEL_SELECTION_ERROR","retryable":false}"#
+    );
 }
 
 #[test]

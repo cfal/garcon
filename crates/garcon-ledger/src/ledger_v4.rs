@@ -6,7 +6,7 @@ use crate::{
     connection_entry::{LedgerDatabase, LedgerMaintenance},
     contracts::TranscriptViewId,
     errors::{LedgerCodecError, LedgerError, UndecodableLedgerRowError},
-    sqlite_operations::{LedgerResult, as_error, run_query, run_transaction},
+    sqlite_operations::{StorageError, run_query, run_transaction},
 };
 
 mod append;
@@ -43,7 +43,7 @@ const MAX_VIEW_SEQ: i64 = 0x7FFF_FFFF;
 pub(crate) struct ViewSeq(i64);
 
 impl ViewSeq {
-    fn new(value: i64) -> LedgerResult<Self> {
+    fn new(value: i64) -> Result<Self, StorageError> {
         if (1..=MAX_VIEW_SEQ).contains(&value) {
             Ok(Self(value))
         } else {
@@ -67,7 +67,7 @@ impl ViewSeq {
         (self.0 << 32) | ordinal.min(MAX_V4_ORDINAL) as i64
     }
 
-    pub(crate) fn row_id(self, ordinal: u64) -> LedgerResult<i64> {
+    pub(crate) fn row_id(self, ordinal: u64) -> Result<i64, StorageError> {
         if ordinal == 0 || ordinal > MAX_V4_ORDINAL {
             return Err(LedgerError::Schema(format!(
                 "Transcript ordinal {ordinal} is outside the ledger-v4 range"
@@ -82,7 +82,7 @@ pub(crate) fn ordinal_of_id(id: i64) -> u64 {
     (id & ORDINAL_MASK) as u64
 }
 
-pub(crate) fn view_seq(db: &Connection, view_id: &str) -> LedgerResult<Option<ViewSeq>> {
+pub(crate) fn view_seq(db: &Connection, view_id: &str) -> Result<Option<ViewSeq>, StorageError> {
     run_query(db, |db| {
         db.prepare_cached("SELECT view_seq FROM transcript_views WHERE view_id = ?")?
             .query_row([view_id], |row| row.get::<_, i64>(0))
@@ -92,12 +92,12 @@ pub(crate) fn view_seq(db: &Connection, view_id: &str) -> LedgerResult<Option<Vi
     .transpose()
 }
 
-pub(crate) fn require_view_seq(db: &Connection, view_id: &str) -> LedgerResult<ViewSeq> {
+pub(crate) fn require_view_seq(db: &Connection, view_id: &str) -> Result<ViewSeq, StorageError> {
     view_seq(db, view_id)?
         .ok_or_else(|| LedgerError::Schema("Transcript view is missing".into()).into())
 }
 
-pub(crate) fn require_unoccupied_view(db: &Connection, view_id: &str) -> LedgerResult<()> {
+pub(crate) fn require_unoccupied_view(db: &Connection, view_id: &str) -> Result<(), StorageError> {
     let seq = require_view_seq(db, view_id)?;
     for sql in [
         "SELECT EXISTS(SELECT 1 FROM transcript_rows WHERE id BETWEEN ? AND ?)",
@@ -108,7 +108,7 @@ pub(crate) fn require_unoccupied_view(db: &Connection, view_id: &str) -> LedgerR
             .and_then(|mut statement| {
                 statement.query_row(params![seq.first_id(), seq.last_id()], |row| row.get(0))
             })
-            .map_err(as_error)?;
+            .map_err(StorageError::sqlite)?;
         if occupied {
             return Err(corrupt_storage(
                 "A new transcript view sequence already holds rows or blocks",
@@ -118,26 +118,25 @@ pub(crate) fn require_unoccupied_view(db: &Connection, view_id: &str) -> LedgerR
     Ok(())
 }
 
-pub(crate) fn validated_next_ordinal(db: &Connection, view_id: &str) -> LedgerResult<u64> {
-    run_query(db, |db| -> LedgerResult<u64> {
+pub(crate) fn validated_next_ordinal(db: &Connection, view_id: &str) -> Result<u64, StorageError> {
+    run_query(db, |db| -> Result<u64, StorageError> {
         match ViewRows::open(db, view_id, &crate::blocks::BlockDecoder::default())? {
             Some(rows) => Ok(rows.validated_last_ordinal()? + 1),
             None => Ok(1),
         }
     })
+    .map_err(Into::into)
 }
 
 pub(crate) fn maintenance_snapshot(
     db: &Connection,
     current: Option<&TranscriptViewId>,
-) -> LedgerResult<LedgerMaintenance> {
+) -> Result<LedgerMaintenance, StorageError> {
     let (tail_rows, tail_bytes) = match current {
         Some(view) => {
             let decoder = crate::blocks::BlockDecoder::default();
-            let rows = ViewRows::open(db, view.as_str(), &decoder)?.ok_or_else(|| {
-                Box::new(LedgerError::Schema("Transcript view is missing".into()))
-                    as Box<dyn std::error::Error>
-            })?;
+            let rows = ViewRows::open(db, view.as_str(), &decoder)?
+                .ok_or_else(|| LedgerError::Schema("Transcript view is missing".into()))?;
             rows.last_ordinal()?;
             tail_stats(db, rows.seq())?
         }
@@ -161,7 +160,7 @@ pub(crate) fn maintenance_step(
     db: &Connection,
     current: Option<&TranscriptViewId>,
     previous: LedgerMaintenance,
-) -> LedgerResult<MaintenanceStep> {
+) -> Result<MaintenanceStep, StorageError> {
     let mut sealed = SealSummary::default();
     if let Some(view) = current {
         let seq = require_view_seq(db, view.as_str())?;
@@ -198,23 +197,27 @@ pub(crate) fn maintenance_step(
     })
 }
 
-pub(crate) fn reclaims_free_pages(db: &Connection) -> LedgerResult<bool> {
+pub(crate) fn reclaims_free_pages(db: &Connection) -> Result<bool, StorageError> {
     db.query_row("PRAGMA auto_vacuum", [], |row| row.get::<_, i64>(0))
         .map(|mode| mode == AUTO_VACUUM_INCREMENTAL)
-        .map_err(as_error)
+        .map_err(StorageError::sqlite)
 }
 
-fn execute_cached(db: &Connection, sql: &str, args: impl rusqlite::Params) -> LedgerResult<usize> {
+fn execute_cached(
+    db: &Connection,
+    sql: &str,
+    args: impl rusqlite::Params,
+) -> Result<usize, StorageError> {
     db.prepare_cached(sql)
         .and_then(|mut statement| statement.execute(args))
-        .map_err(as_error)
+        .map_err(StorageError::sqlite)
 }
 
 pub(crate) fn lookup_row(
     database: LedgerDatabase<'_>,
     view_id: &str,
-    find: impl FnOnce(ViewSeq) -> LedgerResult<Option<u64>>,
-) -> LedgerResult<Option<StoredLedgerRow>> {
+    find: impl FnOnce(ViewSeq) -> Result<Option<u64>, StorageError>,
+) -> Result<Option<StoredLedgerRow>, StorageError> {
     let Some(view) = database.view_rows(view_id)? else {
         return Ok(None);
     };
@@ -226,8 +229,8 @@ pub(crate) fn lookup_row(
         .ok_or_else(|| corrupt_storage("Transcript lookup names a missing row"))
 }
 
-pub(crate) fn corrupt_storage(message: impl Into<String>) -> Box<dyn std::error::Error> {
-    Box::new(UndecodableLedgerRowError {
+pub(crate) fn corrupt_storage(message: impl Into<String>) -> StorageError {
+    StorageError::Undecodable(UndecodableLedgerRowError {
         cause: LedgerCodecError::Type(message.into()),
     })
 }

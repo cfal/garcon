@@ -1,6 +1,7 @@
 use garcon_chats::{
     carryover::segments::carry_over_revision, registry_contracts::ChatRegistryEntry,
 };
+use garcon_contract::chat_id::ChatId;
 use garcon_interface::{
     native_history::{AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream},
     resources::{AgentInstanceCallOptions, AgentResourceScope, assert_agent_resource_scope},
@@ -20,7 +21,7 @@ use crate::{
 use garcon_remote_client::directory::AgentDirectory;
 
 pub struct ForkNativeHistoryInput<'a> {
-    pub target_chat_id: &'a str,
+    pub target_chat_id: &'a ChatId,
     pub source_session: &'a ChatRegistryEntry,
     pub fork: &'a NativeForkCleanup,
     pub signal: TranscriptReadSignal<'a>,

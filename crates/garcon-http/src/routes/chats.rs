@@ -1,7 +1,9 @@
-use std::{collections::HashMap, rc::Rc};
+use std::rc::Rc;
 
 use garcon_chats::{
-    chat_list_projector::{ChatListProjector, ChatListSettings, ProjectedChatListEntry},
+    chat_list_projector::{
+        ChatListMembershipSnapshot, ChatListProjector, ChatListSettings, ProjectedChatListEntry,
+    },
     last_selected_chat_state::InMemoryLastSelectedChatState,
     store::ChatRegistry,
     workspace_reads::chat_catalog,
@@ -9,13 +11,15 @@ use garcon_chats::{
 use garcon_contract::{
     chat_list::ChatOrderGroup,
     error_codes::ErrorCode,
+    strict_json,
+    trimmed_string::NonEmptyTrimmedString,
     workspace_reads::{CHAT_CATALOG_PATH, ListChatsRequest},
 };
 use garcon_interface::domain_error::DomainError;
-use garcon_js::{collation::Collation, trim};
+use garcon_js::collation::Collation;
 use garcon_link::cli_protocol::{CLI_ENVELOPE_BYTES, CLI_REPLY_BYTES};
 use http::{Method, StatusCode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
@@ -34,10 +38,10 @@ pub struct ChatListRoutes {
 
 pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
     let catalog_deps = deps.clone();
-    let catalog = Route::new(Default::default(), move |request, _, context| {
+    let catalog = Route::shared(Default::default(), move |request, context| {
         let deps = catalog_deps.clone();
         async move {
-            let signal = request.body().cancellation().clone();
+            let signal = request.cancellation().clone();
             let request: ListChatsRequest = super::workspace_reads::read_request(request).await?;
             context.assert_current()?;
             let page = chat_catalog(
@@ -85,20 +89,18 @@ pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
 impl ChatListRoutes {
     fn list(&self) -> RouteResult {
         let sessions = self.registry.list_all_chats();
-        let pinned = self.settings.pinned_chat_ids();
-        let normal = self.settings.normal_chat_ids();
-        let archived = self.settings.archived_chat_ids();
-        let entries = self.projector.build_many(&sessions)?;
-        let by_id: HashMap<_, _> = entries
-            .iter()
-            .map(|(id, entry)| (id.as_str(), entry))
-            .collect();
+        let order = ChatListMembershipSnapshot::capture(self.settings.as_ref());
+        let entries = self.projector.build_many_with_order(&sessions, &order)?;
+        let ChatListMembershipSnapshot {
+            pinned,
+            normal,
+            archived,
+        } = order;
         let ordered = |ids: Vec<String>, group| {
-            let by_id = &by_id;
+            let entries = &entries;
             ids.into_iter().filter_map(move |id| {
-                by_id
+                entries
                     .get(id.as_str())
-                    .copied()
                     .filter(|entry| entry.order_group == group)
             })
         };
@@ -145,26 +147,24 @@ impl ChatListRoutes {
     }
 
     fn set_last_selected(&self, body: &Value) -> RouteResult {
-        let selected = match body.get("chatId") {
-            Some(Value::Null) => None,
-            raw => {
-                let id = raw
-                    .and_then(Value::as_str)
-                    .map(trim)
-                    .filter(|id| !id.is_empty())
-                    .ok_or_else(|| DomainError::new_validation("chatId is required"))?;
-                if !self.registry.has_chat(id) {
-                    return Err(DomainError::new(
-                        ErrorCode::SESSION_NOT_FOUND,
-                        "Session not found",
-                        404,
-                        false,
-                    )
-                    .into());
-                }
-                Some(id)
-            }
-        };
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Selection {
+            #[serde(deserialize_with = "Deserialize::deserialize")]
+            chat_id: Option<NonEmptyTrimmedString>,
+        }
+        let input = strict_json::decode::<Selection>(body)
+            .map_err(|_| DomainError::new_validation("chatId is required"))?;
+        let selected = input.chat_id.as_deref();
+        if selected.is_some_and(|id| !self.registry.has_chat(id)) {
+            return Err(DomainError::new(
+                ErrorCode::SESSION_NOT_FOUND,
+                "Session not found",
+                404,
+                false,
+            )
+            .into());
+        }
         self.last_selected.set_last_selected_chat_id(selected);
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
@@ -185,6 +185,7 @@ impl ChatListRoutes {
 #[cfg(test)]
 mod tests {
     mod archive;
+    mod catalog;
     mod failures;
     mod read;
     mod reorder;
@@ -229,6 +230,7 @@ mod tests {
     }
 
     struct Groups {
+        reads: std::cell::Cell<usize>,
         pinned: Vec<String>,
         normal: Vec<String>,
         archived: Vec<String>,
@@ -236,14 +238,17 @@ mod tests {
 
     impl ChatListSettings for Groups {
         fn pinned_chat_ids(&self) -> Vec<String> {
+            self.reads.set(self.reads.get() + 1);
             self.pinned.clone()
         }
 
         fn normal_chat_ids(&self) -> Vec<String> {
+            self.reads.set(self.reads.get() + 1);
             self.normal.clone()
         }
 
         fn archived_chat_ids(&self) -> Vec<String> {
+            self.reads.set(self.reads.get() + 1);
             self.archived.clone()
         }
 
@@ -521,11 +526,13 @@ mod tests {
         ] {
             let dir = tempfile::tempdir().unwrap();
             let settings = Rc::new(Groups {
+                reads: Default::default(),
                 pinned,
                 normal,
                 archived,
             });
-            let reply = request(configure(dir.path(), settings, &[]).await).await;
+            let reply = request(configure(dir.path(), settings.clone(), &[]).await).await;
+            assert_eq!(settings.reads.get(), 3);
             let read = parse_chat_list_response(&reply).unwrap();
             let sessions = reply["sessions"].as_array().unwrap();
             assert_eq!(read.sessions.len(), sessions.len());
@@ -573,17 +580,32 @@ mod tests {
         routes
             .set_last_selected(&json!({"chatId":format!(" {A}\t")}))
             .unwrap();
-        for invalid in [
-            json!({}),
-            json!({"chatId": false}),
-            json!({"chatId": "unknown"}),
+        for (invalid, status, code) in [
+            (json!({}), 400, ErrorCode::VALIDATION_FAILED),
+            (json!({"chatId": false}), 400, ErrorCode::VALIDATION_FAILED),
+            (json!({"chatId": "  "}), 400, ErrorCode::VALIDATION_FAILED),
+            (
+                json!({"chatId": "unknown"}),
+                404,
+                ErrorCode::SESSION_NOT_FOUND,
+            ),
         ] {
-            assert!(routes.set_last_selected(&invalid).is_err());
+            let error = routes.set_last_selected(&invalid).unwrap_err();
+            let error = garcon_interface::domain_error::as_domain_error(error.as_ref()).unwrap();
+            assert_eq!((error.status, error.code), (status, code));
             assert_eq!(
                 routes.last_selected.get_last_selected_chat_id().as_deref(),
                 Some(A)
             );
         }
+        let reply = routes
+            .set_last_selected(&json!({"chatId": null, "extra": true}))
+            .unwrap();
+        assert_eq!(
+            reply.body().as_deref(),
+            Some(br#"{"success":true,"lastSelectedChatId":null}"#.as_slice())
+        );
+        assert_eq!(routes.last_selected.get_last_selected_chat_id(), None);
         routes
             .last_selected
             .set_last_selected_chat_id(Some("removed"));

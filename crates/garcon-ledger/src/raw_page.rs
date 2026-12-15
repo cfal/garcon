@@ -44,7 +44,7 @@ fn read_v4_page(
 ) -> LedgerResult<Vec<StoredLedgerRow>> {
     let mut stored = Vec::new();
     if let Some(view) = database.view_rows(view_id.as_str())? {
-        view.descending(before.unwrap_or(u64::MAX), &mut |row| {
+        view.descending(before.unwrap_or(u64::MAX), &mut |row| -> LedgerResult<_> {
             stored.push(row);
             Ok(if stored.len() as u64 >= limit {
                 ControlFlow::Break(())

@@ -1018,6 +1018,19 @@ impl ExecutorManager {
             .map(|integrations| integrations.contains_key(agent_id))
     }
 
+    pub fn known_endpoint_protocols(
+        &self,
+        agent_id: &str,
+        executor_id: &str,
+    ) -> Result<Vec<ApiProtocol>, DomainError> {
+        Ok(self
+            .known_integrations(executor_id)
+            .ok_or_else(unavailable)?
+            .get(agent_id)
+            .map(|integration| integration.descriptor.supported_endpoint_protocols.clone())
+            .unwrap_or_default())
+    }
+
     fn known_integrations(&self, executor_id: &str) -> Option<Integrations> {
         if executor_id == LOCAL_EXECUTOR_ID {
             return self.local.integrations.borrow().clone();

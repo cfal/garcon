@@ -67,6 +67,12 @@ describe('startup recents persistence', () => {
 
       expect(failure).toBeInstanceOf(GarconApiError);
       expect((failure as GarconApiError).status).toBe(422);
+      expect((failure as GarconApiError).body).toEqual({
+        success: false,
+        error: `Model is not exposed by endpoint ${provider.endpointId}: model-not-exposed-by-endpoint`,
+        errorCode: 'MODEL_SELECTION_ERROR',
+        retryable: false,
+      });
       expect(await recentAgentSettings(fixture)).toEqual([]);
     });
   });

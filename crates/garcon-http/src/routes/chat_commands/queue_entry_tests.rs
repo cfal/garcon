@@ -143,7 +143,7 @@ async fn queue_profile_comes_from_browser_ingress_not_the_local_principal_alone(
     for context in [
         HttpRouteContext::new(Some(ServerPrincipal::Local), peer),
         HttpRouteContext::private_cli(None),
-        HttpRouteContext::delegated("synthetic-executor".into(), peer, || Ok(())),
+        HttpRouteContext::delegated("synthetic-executor".into(), || Ok(())),
     ] {
         let mut body = create_body(json!([{"data":"data:image/png;base64,iVBORw0K"}]));
         body["content"] = json!("Synthetic prompt");

@@ -175,11 +175,18 @@ struct LoginSession {
 #[derive(Default)]
 struct LoginState {
     process: LoginProcess,
-    completion_pending: bool,
+    completion: LoginCompletion,
     device_auth: Option<AgentDeviceAuthInfo>,
-    retryable_error: Option<String>,
     failure_error: Option<String>,
     watchdog: Option<AbortHandle>,
+}
+
+#[derive(Default)]
+enum LoginCompletion {
+    #[default]
+    Ready,
+    Pending,
+    Retryable(String),
 }
 
 #[derive(Default)]
@@ -251,23 +258,21 @@ impl LoginSession {
     }
 
     fn is_completion_pending(&self) -> bool {
-        self.state.borrow().completion_pending
+        matches!(self.state.borrow().completion, LoginCompletion::Pending)
     }
 
     fn begin_completion(&self) {
-        let mut state = self.state.borrow_mut();
-        state.completion_pending = true;
-        state.retryable_error = None;
+        self.state.borrow_mut().completion = LoginCompletion::Pending;
     }
 
     fn reject_code(&self, message: String) {
-        self.state.borrow_mut().retryable_error = Some(message);
+        self.state.borrow_mut().completion = LoginCompletion::Retryable(message);
     }
 
     fn reopen_completion(&self, message: String) {
         let mut state = self.state.borrow_mut();
-        if std::mem::replace(&mut state.completion_pending, false) {
-            state.retryable_error = Some(message);
+        if matches!(state.completion, LoginCompletion::Pending) {
+            state.completion = LoginCompletion::Retryable(message);
         }
     }
 
@@ -281,11 +286,16 @@ impl LoginSession {
 
     fn running_status(&self) -> AgentAuthLoginStatus {
         let state = self.state.borrow();
+        let (completion_pending, retryable_error) = match &state.completion {
+            LoginCompletion::Ready => (false, None),
+            LoginCompletion::Pending => (true, None),
+            LoginCompletion::Retryable(message) => (false, Some(message.clone())),
+        };
         AgentAuthLoginStatus::Running {
             running: true,
             session_id: self.id.clone(),
-            completion_pending: state.completion_pending,
-            retryable_error: state.retryable_error.clone(),
+            completion_pending,
+            retryable_error,
             device_auth: state.device_auth.clone(),
         }
     }

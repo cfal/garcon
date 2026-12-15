@@ -1020,7 +1020,7 @@ mod tests {
         base_path: &str,
         primary: Rc<dyn PrimaryRequests>,
     ) -> (Fixture, Rc<WebSocketLink>, Rc<WebSocketLink>) {
-        let secret = garcon_base::executor_connection_url::create_executor_secret().unwrap();
+        let secret = garcon_base::executor_secret::create_executor_secret().unwrap();
         let link = |role| {
             let mut options = WebSocketLinkOptions::new(role, secret.clone());
             options.no_tls = true;

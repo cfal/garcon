@@ -28,7 +28,7 @@ use crate::{
     projection::read_preview_edges,
     raw_page::read_raw_page,
     session_query::find_current_session,
-    sqlite_operations::{next_ordinal, run_transaction},
+    sqlite_operations::{StorageError, next_ordinal, run_transaction},
     staging_views::{BoundedPage, encode_drafts, insert_encoded_rows, read_bounded_stored_page},
     ticket_outcome_query::find_ticket_outcome_ordinal,
 };
@@ -639,14 +639,14 @@ fn a_lookup_finds_the_same_row_before_and_after_a_seal_between_two_reads() {
     assert_eq!(view.sealed_through().unwrap(), 128);
     assert_eq!(view.last_ordinal().unwrap(), 130);
     let mut visited = Vec::new();
-    view.ascending(60, 70, &mut |row| {
+    view.ascending::<StorageError>(60, 70, &mut |row| {
         visited.push(row.ordinal.0 as u64);
         Ok(ControlFlow::Continue(()))
     })
     .unwrap();
     assert_eq!(visited, (61..=70).collect::<Vec<_>>());
     let mut visited = Vec::new();
-    view.descending(131, &mut |row| {
+    view.descending::<StorageError>(131, &mut |row| {
         visited.push(row.ordinal.0 as u64);
         Ok(if visited.len() == 5 {
             ControlFlow::Break(())
@@ -699,10 +699,12 @@ fn a_failed_append_leaves_no_row_block_or_lookup_behind() {
         input(Some("taken"), None),
     ];
     let encoded = encode_drafts(&rows).unwrap();
-    let error = run_transaction(&db, || {
-        insert_encoded_rows(v4(&db, &decoder), &view_id(), &encoded, 3)
-    })
-    .unwrap_err();
+    let error = Box::<dyn std::error::Error>::from(
+        run_transaction(&db, || {
+            insert_encoded_rows(v4(&db, &decoder), &view_id(), &encoded, 3)
+        })
+        .unwrap_err(),
+    );
     assert!(error.to_string().contains("UNIQUE"), "{error}");
     assert_eq!((counts(&db), watermark(&db)), before);
 }
@@ -787,11 +789,12 @@ fn a_corrupt_block_fences_reads_with_an_undecodable_row() {
         error.is::<crate::errors::UndecodableLedgerRowError>(),
         "{error}"
     );
-    let error = ViewRows::open(&db, VIEW, &decoder)
+    let error: Box<dyn std::error::Error> = ViewRows::open(&db, VIEW, &decoder)
         .unwrap()
         .unwrap()
         .row(5)
-        .unwrap_err();
+        .unwrap_err()
+        .into();
     assert!(
         error.is::<crate::errors::UndecodableLedgerRowError>(),
         "{error}"
@@ -887,7 +890,7 @@ fn measure_corpus_size_and_full_page_decode() {
                         ],
                     )?;
                 }
-                Ok(())
+                Ok::<_, rusqlite::Error>(())
             })
             .unwrap();
         }
@@ -1086,7 +1089,7 @@ fn next_ordinal_failures_classify_as_query_failures_in_both_formats() {
         .unwrap();
     }
     for database in [legacy(&legacy_db, &legacy_decoder), v4(&v4_db, &decoder)] {
-        let error = next_ordinal(database, VIEW).unwrap_err();
+        let error: Box<dyn std::error::Error> = next_ordinal(database, VIEW).unwrap_err().into();
         assert!(
             crate::sqlite_operations::is_query_failure(error.as_ref()),
             "{error}"
@@ -1406,7 +1409,7 @@ fn a_corruption_reported_through_a_query_failure_compromises_storage() {
     ));
     assert!(!crate::failure_fences::compromises_storage(&busy));
     let undecodable_row =
-        crate::sqlite_operations::QueryFailure(corrupt_storage("Synthetic corrupt layout"));
+        crate::sqlite_operations::QueryFailure(corrupt_storage("Synthetic corrupt layout").into());
     assert!(crate::failure_fences::compromises_storage(&undecodable_row));
 }
 
@@ -1488,7 +1491,7 @@ fn a_kind_scan_loads_notices_and_checks_gaps_without_reading_unrelated_large_pay
 
     let collect_notices = || {
         let mut found = Vec::new();
-        view.ascending_kind(0, 4, "notice", &mut |row| {
+        view.ascending_kind::<Box<dyn std::error::Error>>(0, 4, "notice", &mut |row| {
             found.push(row);
             Ok(())
         })
@@ -1613,7 +1616,7 @@ fn the_validated_head_checks_block_coverage_and_the_final_frame() {
     db.execute("UPDATE transcript_blocks SET end_ordinal = 63", [])
         .unwrap();
     assert_eq!(rows.last_ordinal().unwrap(), 63);
-    let error = rows.validated_last_ordinal().unwrap_err();
+    let error: Box<dyn std::error::Error> = rows.validated_last_ordinal().unwrap_err().into();
     assert!(undecodable(error.as_ref()), "{error}");
     assert!(validated_next_ordinal(&db, VIEW).is_err());
 
@@ -1629,7 +1632,7 @@ fn the_validated_head_checks_block_coverage_and_the_final_frame() {
     .unwrap();
     let rows = ViewRows::open(&db, VIEW, &decoder).unwrap().unwrap();
     assert_eq!(rows.last_ordinal().unwrap(), 132);
-    let error = rows.validated_last_ordinal().unwrap_err();
+    let error: Box<dyn std::error::Error> = rows.validated_last_ordinal().unwrap_err().into();
     assert!(undecodable(error.as_ref()), "{error}");
 }
 

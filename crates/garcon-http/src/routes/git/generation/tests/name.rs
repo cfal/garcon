@@ -4,6 +4,9 @@ use garcon_contract::git_name::GIT_NAME_DESCRIPTION_LIMIT;
 use garcon_interface::errors::{
     AgentDeliveryOutcome, executor_disconnect::ExecutorSessionLostError,
 };
+use garcon_stores::api_providers::endpoint_resolver::{
+    ModelSelectionError, ModelSelectionErrorCode,
+};
 use http::{HeaderMap, header::CONTENT_TYPE};
 
 use super::*;
@@ -333,6 +336,37 @@ async fn name_refusals_keep_their_reply_bytes_status_headers_and_executor() {
                 assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
                 assert_eq!(body, case.body);
             }
+        })
+        .await;
+}
+
+fn refused_name_model() -> ExecutionOperationResult<String> {
+    Err(ModelSelectionError::new(
+        "Model is not exposed by endpoint synthetic_endpoint: synthetic-model",
+        ModelSelectionErrorCode::ModelNotFound,
+    )
+    .into())
+}
+
+#[tokio::test]
+async fn a_refused_title_model_answers_the_selection_reply() {
+    LocalSet::new()
+        .run_until(async {
+            let case = NameRefusal {
+                payload: json!({"description": "Routine UI task", "previousName": ""}),
+                saved: true,
+                unrestricted: false,
+                answer: refused_name_model,
+                targets: &[EXECUTOR, EXECUTOR],
+                status: StatusCode::UNPROCESSABLE_ENTITY,
+                body: r#"{"success":false,"error":"Model is not exposed by endpoint synthetic_endpoint: synthetic-model","errorCode":"MODEL_SELECTION_ERROR","retryable":false}"#,
+            };
+            let (status, headers, body, targets) = name_refusal_reply(&case).await;
+            assert_eq!(targets, case.targets, "{body}");
+            assert_eq!(status, case.status, "{body}");
+            assert_eq!(headers.len(), 1, "{headers:?}");
+            assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+            assert_eq!(body, case.body);
         })
         .await;
 }

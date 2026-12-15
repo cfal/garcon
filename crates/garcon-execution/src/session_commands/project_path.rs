@@ -179,7 +179,7 @@ impl SessionCommands {
                 &self.support.chats,
                 &active.agent_id,
                 PrepareProjectPathUpdateRequest {
-                    chat_id: chat_id.to_string(),
+                    chat_id: chat_id.clone(),
                     agent_session_id: active.agent_session_id,
                     previous_project_path: active.project_path,
                     next_project_path: event.project_path.clone(),

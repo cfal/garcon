@@ -1,7 +1,7 @@
 use std::{error::Error, future::Future, rc::Rc};
 
 use garcon_base::log::Logger;
-use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::{chat_id::ChatId, error_codes::ErrorCode};
 use garcon_interface::{
     domain_error::DomainError, errors::executor_disconnect::as_agent_integration_error,
 };
@@ -17,7 +17,7 @@ use crate::types::ExecutionOperationResult;
 mod tests;
 
 pub struct ProjectPathTransaction<'a> {
-    pub chat_id: &'a str,
+    pub chat_id: &'a ChatId,
     pub agent_id: &'a str,
     pub fallback_native_session: OptionalNullable<AgentNativeSessionRef>,
     pub logger: &'a dyn Logger,

@@ -112,7 +112,7 @@ fn streams_the_current_view_in_bounded_pages_into_a_bulk_v4_ledger() {
     let decoder = crate::blocks::BlockDecoder::default();
     let view = ViewRows::open(&db, VIEW, &decoder).unwrap().unwrap();
     let mut copied = Vec::new();
-    view.ascending(0, u64::MAX, &mut |row| {
+    view.ascending::<crate::sqlite_operations::StorageError>(0, u64::MAX, &mut |row| {
         copied.push(row);
         Ok(ControlFlow::Continue(()))
     })

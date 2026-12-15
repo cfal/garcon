@@ -383,8 +383,10 @@ async fn a_taken_checkout_cannot_be_cancelled_or_finished_twice() {
             serial: ticket.serial,
             _loop_local: PhantomData,
         };
-        let error = store.cancel_checkout(duplicate).unwrap_err();
-        assert_eq!(error.downcast_ref(), Some(&Admission::Retired));
+        assert_eq!(
+            store.cancel_checkout(duplicate).unwrap_err(),
+            Admission::Retired
+        );
         let outcome = store
             .opener()
             .close_off_loop(key.clone(), entry)
@@ -446,4 +448,159 @@ async fn a_lost_physical_close_neither_reopens_nor_allows_a_clean_store_drain() 
             );
         })
         .await;
+}
+
+#[tokio::test]
+async fn a_refused_return_reports_the_work_failure_before_the_refusal() {
+    managed(async |_, store| {
+        for (chat, outcome, expected) in [
+            (
+                "failed-work",
+                Err("synthetic work failure".into()),
+                "synthetic work failure".to_string(),
+            ),
+            ("finished-work", Ok(()), Admission::Retired.to_string()),
+        ] {
+            let key = store.register_chat_key(chat).unwrap();
+            drop(store.ensure_open_pinned(&key).await.unwrap());
+            let ticket = store.begin_checkout(&key, CheckoutReason::Close).unwrap();
+            let entry = store.take_entry(&ticket).unwrap().unwrap();
+            let refused = CheckoutTicket {
+                key: key.clone(),
+                serial: ticket.serial,
+                _loop_local: PhantomData,
+            };
+            let error = store.finish_return(refused, entry, outcome).unwrap_err();
+            assert_eq!(error.to_string(), expected, "{chat}");
+            store
+                .finish_close(&ticket, Some(CloseOutcome::Closed))
+                .unwrap();
+        }
+    })
+    .await;
+}
+
+#[test]
+fn each_checkout_refusal_erases_to_the_box_the_store_built() {
+    const CHAT: &str = "checkout";
+    type Erasure = (
+        &'static str,
+        Box<dyn std::error::Error>,
+        Box<dyn std::error::Error>,
+    );
+    fn erased(error: Box<dyn std::error::Error>) -> String {
+        let metadata = crate::errors::transcript_failure_metadata(error.as_ref());
+        format!(
+            "{error} | {error:?} | {}/{}",
+            metadata.name,
+            metadata.code.unwrap_or("-")
+        )
+    }
+    let failure = SharedLedgerFailure::new("synthetic close failure".into());
+    let unknown = || LedgerError::Fenced {
+        chat_id: CHAT.into(),
+        cause: "Ledger writer release is unknown".into(),
+    };
+    let cases: [Erasure; 7] = [
+        (
+            "custody of an unknown release",
+            CheckoutTakeFailure::Custody(StoreAccessError::Fenced {
+                chat_id: CHAT.into(),
+                cause: "Ledger writer release is unknown".into(),
+            })
+            .into_error(),
+            unknown().into(),
+        ),
+        (
+            "custody of a failed close",
+            CheckoutTakeFailure::Custody(StoreAccessError::fenced(CHAT, &failure)).into_error(),
+            failure.fenced(CHAT),
+        ),
+        (
+            "refused take",
+            CheckoutTakeFailure::from(Admission::CheckoutBusy).into_error(),
+            Admission::CheckoutBusy.into(),
+        ),
+        (
+            "fenced take",
+            CheckoutTakeFailure::Other(StoreAccessError::fenced(CHAT, &failure)).into_error(),
+            failure.fenced(CHAT),
+        ),
+        (
+            "abandoned stage",
+            {
+                let staging = crate::staging_views::StagingViews::default();
+                let generation = staging.generation(CHAT);
+                staging.abandon(CHAT);
+                staging
+                    .assert_generation(CHAT, generation)
+                    .unwrap_err()
+                    .into()
+            },
+            LedgerError::BulkOperationAbandoned {
+                chat_id: CHAT.into(),
+            }
+            .into(),
+        ),
+        (
+            "staged schema refusal",
+            StoreAccessError::Work(LedgerError::Schema("synthetic staged refusal".into())).into(),
+            LedgerError::Schema("synthetic staged refusal".into()).into(),
+        ),
+        (
+            "lost return",
+            StoreAccessError::<std::convert::Infallible>::fenced(CHAT, &failure).into(),
+            failure.fenced(CHAT),
+        ),
+    ];
+    let changed: Vec<String> = cases
+        .into_iter()
+        .filter_map(|(label, typed, built)| {
+            let (typed, built) = (erased(typed), erased(built));
+            (typed != built).then(|| format!("{label}: {typed} != {built}"))
+        })
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_sealed_store_refuses_a_pinned_write_as_closed() {
+    managed(async |_, store| {
+        let key = store.register_chat_key("target").unwrap();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        store.seal();
+        let refusal = store.write("target", |_| Ok(()));
+        assert!(
+            matches!(refusal, Err(StoreAccessError::Closed)),
+            "{refusal:?}"
+        );
+        drop(pin);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_open_fence_refuses_a_staging_reservation_with_its_shared_cause() {
+    managed(async |_, store| {
+        let key = store.register_chat_key("target").unwrap();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        store.state.borrow_mut().connections.open_failures.insert(
+            "target".into(),
+            SharedLedgerFailure::new("synthetic open failure".into()),
+        );
+        let refusal = store.reserve_staging_checkout(&key, &pin).err();
+        let Some(StoreAccessError::Fenced { chat_id, cause }) = &refusal else {
+            panic!("an open fence must refuse a staging reservation with its cause: {refusal:?}");
+        };
+        assert_eq!(chat_id, "target");
+        assert_eq!(cause.to_string(), "synthetic open failure");
+        store
+            .state
+            .borrow_mut()
+            .connections
+            .open_failures
+            .shift_remove("target");
+        drop(pin);
+    })
+    .await;
 }
