@@ -941,6 +941,17 @@ async fn stage_paths_refuses_missing_mode_before_paths_and_invalid_mode_before_n
     let missing = "Missing required parameters: project, paths, and mode.";
     let invalid_paths = "Invalid paths. Expected a non-empty array of non-empty strings.";
     let invalid_mode = "Invalid mode. Expected one of: stage, unstage.";
+    for body in [
+        json!({"project":"/repo","mode":"stage"}),
+        json!({"project":"/repo","paths":[]}),
+        json!({"mode":"wrong","paths":null,"project":""}),
+    ] {
+        let (status, reply, calls) = send("stage-paths", "", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+        assert_eq!(reply["error"], missing);
+        assert!(calls.is_empty());
+    }
     for (paths, mode, message) in [
         (json!([]), json!(false), missing),
         (json!([null]), json!(0), missing),

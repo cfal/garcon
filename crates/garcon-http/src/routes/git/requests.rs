@@ -359,6 +359,7 @@ fn read_history_commits(body: &Value) -> Result<ExecutionGitRequests, GitInputEr
 #[serde(deny_unknown_fields)]
 struct ReviewFilesBody {
     project: RequiredText,
+    #[serde(deserialize_with = "review_document")]
     document: GitReviewDocumentRef,
     files: Vec<RequiredText>,
     purpose: GitReviewBodyPurpose,
@@ -366,10 +367,18 @@ struct ReviewFilesBody {
     _executor_id: Option<IgnoredAny>,
 }
 
+fn review_document<'de, D: Deserializer<'de>>(input: D) -> Result<GitReviewDocumentRef, D::Error> {
+    let document = RequestJson::deserialize(input)?;
+    if !is_git_document_ref(document.as_value()) {
+        return Err(serde::de::Error::custom("Invalid review document"));
+    }
+    garcon_contract::strict_json::decode(document.as_value()).map_err(serde::de::Error::custom)
+}
+
 fn read_review_files(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
     const INVALID: &str = "Missing or invalid parameters: project, document, files, and purpose.";
     let input: ReviewFilesBody = required_body(body, INVALID)?;
-    if input.files.is_empty() || !is_git_document_ref(&body["document"]) {
+    if input.files.is_empty() {
         return Err(GitInputError::Validation(INVALID));
     }
     let maximum = GIT_REVIEW_DOCUMENT_LIMITS.max_body_batch_files;
@@ -392,49 +401,41 @@ fn read_review_files(body: &Value) -> Result<ExecutionGitRequests, GitInputError
 #[serde(deny_unknown_fields)]
 struct StagePathsBody {
     project: RequiredText,
-    paths: Vec<RequiredText>,
-    mode: GitStageMode,
+    #[serde(deserialize_with = "stage_paths")]
+    paths: Option<Vec<RequiredText>>,
+    mode: RequestJson,
     #[serde(default, rename = "executorId")]
     _executor_id: Option<IgnoredAny>,
 }
 
+fn stage_paths<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Vec<RequiredText>>, D::Error> {
+    Ok(Vec::<RequiredText>::deserialize(input)
+        .ok()
+        .filter(|paths| !paths.is_empty()))
+}
+
 fn read_stage_paths(body: &Value) -> Result<ExecutionGitRequests, GitInputError> {
-    const INVALID_PATHS: &str = "Invalid paths. Expected a non-empty array of non-empty strings.";
-    let input = deserialize_request::<StagePathsBody>(body, ErrorCode::VALIDATION_FAILED.as_str())
-        .map_err(|error| {
-            if error.is_unsupported_shape() {
-                return GitInputError::Failure(error.into());
-            }
-            if body["project"].as_str().is_none_or(str::is_empty)
-                || body.get("paths").is_none()
-                || !is_truthy(&body["mode"])
-            {
-                return GitInputError::Validation(
-                    "Missing required parameters: project, paths, and mode.",
-                );
-            }
-            if body["paths"].as_array().is_none_or(|paths| {
-                paths.is_empty()
-                    || paths
-                        .iter()
-                        .any(|path| path.as_str().is_none_or(str::is_empty))
-            }) {
-                return GitInputError::Validation(INVALID_PATHS);
-            }
-            GitInputError::Validation("Invalid mode. Expected one of: stage, unstage.")
-        })?;
-    if input.paths.is_empty() {
-        return Err(GitInputError::Validation(INVALID_PATHS));
+    const MISSING: &str = "Missing required parameters: project, paths, and mode.";
+    let input: StagePathsBody = required_body(body, MISSING)?;
+    if !is_truthy(input.mode.as_value()) {
+        return Err(GitInputError::Validation(MISSING));
     }
-    if input.paths.iter().any(|path| path.0.contains('\0')) {
+    let paths = input.paths.ok_or(GitInputError::Validation(
+        "Invalid paths. Expected a non-empty array of non-empty strings.",
+    ))?;
+    let mode: GitStageMode = required_body(
+        input.mode.as_value(),
+        "Invalid mode. Expected one of: stage, unstage.",
+    )?;
+    if paths.iter().any(|path| path.0.contains('\0')) {
         return Err(GitInputError::Validation(
             "Invalid paths. Pathspecs cannot contain NUL bytes.",
         ));
     }
     Ok(GitRequests::StagePaths(StagePathsOptions {
         project_path: input.project.0,
-        paths: input.paths.into_iter().map(|path| path.0).collect(),
-        mode: input.mode,
+        paths: paths.into_iter().map(|path| path.0).collect(),
+        mode,
     }))
 }
 
