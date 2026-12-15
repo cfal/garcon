@@ -6,12 +6,9 @@ use ruff_python_ast::{
 use ruff_text_size::Ranged;
 use std::collections::BTreeSet;
 const SCRIPT: &str = "chat_id send_message list_chats search_transcripts read_chat";
-const TICKETS: &str =
-    "list read history create update claim release close reopen comment link unlink";
+const WORKFLOW_TICKETS: &str = "list read history create update claim release close reopen comment link unlink comment_edit comment_delete";
 const DECLARE: &str = "agent shell user_decision workflow bundled_text";
 const OPS: &str = "run fork ask start_chat resume_chat stop_chat checkpoint list_chats search_transcripts read_chat send_message schedule sleep_until parallel each each_signal collect_signals";
-const PURE: &str = "len range enumerate sorted sum min max abs all any zip reversed round int float bool list dict tuple";
-const METHODS: &str = "get keys values items copy update append extend insert pop remove reverse sort count index join split splitlines strip lstrip rstrip lower upper replace startswith endswith find isdigit isalpha";
 fn last_argument<'a>(args: &'a Arguments, parameters: &[&str]) -> Option<&'a Expr> {
     let remaining = parameters.get(args.args.len()..)?;
     if remaining.len() != args.keywords.len() {
@@ -45,7 +42,7 @@ fn unsafe_name(x: &str) -> bool {
 }
 fn pinned(x: &str) -> bool {
     unsafe_name(x)
-        || has(PURE, x)
+        || is_script_builtin(x)
         || has(SCRIPT, x)
         || has(DECLARE, x)
         || has("persist tickets emit_signal args", x)
@@ -129,7 +126,7 @@ impl Gate<'_> {
     }
     fn bind(&mut self, name: &str, symbol: Symbol) -> bool {
         if pinned(name)
-            || self.interactive_workspace_call(name)
+            || self.interactive_call(name)
             || self
                 .symbol(name)
                 .is_some_and(|prior| prior != Symbol::Variable || symbol != Symbol::Variable)
@@ -184,24 +181,34 @@ impl Gate<'_> {
                 names.insert(k.value.to_str()) && self.callback(&item.value, arity)
             })
     }
-    fn interactive_workspace_call(&self, name: &str) -> bool {
-        self.profile == Profile::Interactive && value::workspace_arity(name).is_some()
+    fn interactive_call(&self, name: &str) -> bool {
+        self.profile == Profile::Interactive && ScriptFunction::from_qualified_name(name).is_some()
+    }
+    fn coordinates(&self, start: usize) -> (u32, usize) {
+        let line = self.line(start);
+        let column = self.source[self.lines[line - 1]..start].chars().count() + 1;
+        (line as u32 + self.library_offset.unwrap_or(0), column)
+    }
+    fn checked(&self, start: usize, function: &str) -> String {
+        if self.profile != Profile::Interactive {
+            return function.into();
+        }
+        let (line, column) = self.coordinates(start);
+        format!("_g_checked({line},{column},{function})")
     }
     fn host(&mut self, c: &ruff_python_ast::ExprCall) -> bool {
         let name = self.text(c.func.as_ref()).to_owned();
         let start = c.func.start().to_usize();
-        let line = self.line(start);
-        let column = self.source[self.lines[line - 1]..start].chars().count() + 1;
         if name == "str" && !self.helper {
-            self.edits
-                .push((start, c.func.end().to_usize(), "_g_str".into()));
+            self.edits.push((
+                start,
+                c.func.end().to_usize(),
+                self.checked(start, "_g_str"),
+            ));
             return true;
         }
-        let ticket = name
-            .strip_prefix("tickets.")
-            .is_some_and(|x| has(TICKETS, x) || matches!(x, "edit_comment" | "delete_comment"));
-        let script = self.profile == Profile::Interactive
-            && (has(SCRIPT, &name) || ticket || self.interactive_workspace_call(&name));
+        let (line, column) = self.coordinates(start);
+        let script = self.interactive_call(&name);
         let emit = self.profile == Profile::EmitOnly && name == "emit_signal";
         if script || emit {
             if !c.arguments.keywords.is_empty() {
@@ -223,10 +230,7 @@ impl Gate<'_> {
             self.edits.push((
                 start,
                 c.func.end().to_usize(),
-                format!(
-                    "_g_site({},{column},'{kind}','{name}')",
-                    line as u32 + self.library_offset.unwrap_or(0)
-                ),
+                format!("_g_site({line},{column},'{kind}','{name}')"),
             ));
             return true;
         }
@@ -237,9 +241,8 @@ impl Gate<'_> {
         let op = name.split_once('.').is_some_and(|(r, m)| {
             self.receiver(r)
                 && (has(OPS, m)
-                    || m.strip_prefix("tickets.").is_some_and(|x| {
-                        has(TICKETS, x) || matches!(x, "comment_edit" | "comment_delete")
-                    }))
+                    || m.strip_prefix("tickets.")
+                        .is_some_and(|x| has(WORKFLOW_TICKETS, x)))
         }) && self.awaited == Some(c.start().to_usize());
         if declaration || op {
             if !self.callbacks(&name, &c.arguments) {
@@ -429,7 +432,7 @@ impl<'a> Visitor<'a> for Gate<'_> {
                         && !self.callback_sites.remove(&e.start().to_usize())
                     || n.ctx != ExprContext::Load && !self.bind(x, Symbol::Variable)
                     || has(SCRIPT, x)
-                    || self.interactive_workspace_call(x)
+                    || self.interactive_call(x)
                     || has(DECLARE, x)
                     || has("tickets emit_signal", x)
                     || x == "persist" && !self.persist
@@ -475,13 +478,13 @@ impl<'a> Visitor<'a> for Gate<'_> {
                 if !self.host(c) {
                     match &*c.func {
                         Expr::Name(n)
-                            if has(PURE, &n.id)
+                            if is_script_builtin(&n.id)
                                 || matches!(
                                     self.symbol(&n.id),
                                     Some(Symbol::Function | Symbol::Imported)
                                 ) => {}
                         Expr::Attribute(a)
-                            if has(METHODS, &a.attr)
+                            if is_script_method(&a.attr)
                                 || self.symbol(self.text(a.value.as_ref()))
                                     == Some(Symbol::Module)
                                     && !unsafe_name(&a.attr) =>
@@ -519,7 +522,11 @@ impl<'a> Visitor<'a> for Gate<'_> {
                 } else {
                     let start = b.left.start().to_usize();
                     let end = b.left.end().to_usize();
-                    self.edits.push((start, start, "_g_number(".into()));
+                    self.edits.push((
+                        start,
+                        start,
+                        format!("{}(", self.checked(start, "_g_number")),
+                    ));
                     self.edits.push((end, end, ")".into()));
                     visitor::walk_expr(self, e);
                 }
@@ -782,16 +789,7 @@ pub(super) fn compile(
         let mut files = BTreeSet::new();
         let mut offset = code.lines().count() as u32;
         for (index, lib) in libraries.iter().enumerate() {
-            if lib.id.is_empty()
-                || lib.id.len() > 128
-                || lib.id == "main"
-                || !lib
-                    .id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                || !valid_group(&lib.group)
-                || !files.insert(&lib.id)
-            {
+            if !valid_library_id(&lib.id) || !valid_group(&lib.group) || !files.insert(&lib.id) {
                 return Err(Code::Syntax);
             }
             position.file = format!("{}.py", lib.id);

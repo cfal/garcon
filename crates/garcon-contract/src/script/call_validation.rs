@@ -2,10 +2,11 @@ use serde_json::json;
 
 use crate::{
     chat_row_contracts::parse_chat_row_title,
-    executors::is_executor_id,
+    executors::is_executor_id_text,
     garcon_agent_request::is_agent_reference,
     garcon_commands::{GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS},
     garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES,
+    preambles::parse_preamble_selection_ids,
     ticket_commands::parse_markup_ticket_mutation_payload,
     ticket_validation::ticket_ref,
     workspace_reads::LIST_CHATS_MAX_LIMIT,
@@ -91,12 +92,9 @@ impl ScriptCall {
 
 fn valid_start(start: &ScriptStartChat) -> bool {
     valid_text(&start.prompt, GARCON_START_PROMPT_MAX_BYTES)
-        && crate::preambles::normalize_preamble_selection_ids(&json!(start.preambles)).is_some()
+        && parse_preamble_selection_ids(start.preambles.iter().map(|id| Some(id.as_str()))).is_ok()
         && ((start.agent_id.is_none() && start.provider_id.is_none()) || start.model.is_some())
-        && start
-            .executor_id
-            .as_ref()
-            .is_none_or(|id| is_executor_id(&json!(id)))
+        && start.executor_id.as_deref().is_none_or(is_executor_id_text)
         && start.reference.as_deref().is_none_or(is_agent_reference)
         && [
             &start.agent_id,
@@ -124,4 +122,27 @@ fn valid_ticket_reference(reference: Option<&str>) -> bool {
     reference.is_none_or(|reference| {
         ticket_ref(&json!(reference)).is_ok_and(|parsed| parsed == reference)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_validates_executor_and_rejects_duplicate_preambles() {
+        let id = "00000000-0000-4000-8000-000000000001";
+        let mut start: ScriptStartChat = serde_json::from_value(json!({
+            "prompt": "Continue",
+            "executor_id": "local",
+            "preambles": [id]
+        }))
+        .unwrap();
+        assert!(valid_start(&start));
+        start.executor_id = Some("../bad".into());
+        assert!(!valid_start(&start));
+        start.executor_id = None;
+        assert!(valid_start(&start));
+        start.preambles.push(id.into());
+        assert!(!valid_start(&start));
+    }
 }

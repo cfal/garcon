@@ -16,10 +16,7 @@
 	const controller = new ChatPreambleSelectionController({ hub });
 	const target = $derived(appShell.chatPreambleSelectionTarget);
 
-	let refreshedCatalogRevision: number | null = null;
-
 	$effect(() => {
-		refreshedCatalogRevision = null;
 		if (target) void controller.open(target);
 	});
 
@@ -27,9 +24,8 @@
 		const revision = catalog.snapshot?.revision;
 		const projected = controller.projection?.catalogRevision;
 		if (controller.status !== 'ready' || revision === undefined || projected === undefined) return;
-		if (projected >= revision || refreshedCatalogRevision === revision) return;
-		refreshedCatalogRevision = revision;
-		untrack(() => void controller.refreshCatalogProjection());
+		if (projected >= revision) return;
+		untrack(() => void controller.refreshCatalogProjection(revision));
 	});
 
 	onDestroy(() => controller.close());

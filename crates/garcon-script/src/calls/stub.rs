@@ -1,4 +1,4 @@
-use super::{ScriptFunction, argument_count};
+use super::ScriptFunction;
 use ruff_python_ast::Stmt;
 use std::{collections::BTreeMap, ops::RangeInclusive};
 
@@ -52,11 +52,23 @@ fn public_stub_signatures_match_interactive_calls() {
     collect_signatures(&stub.syntax().body, "", &mut signatures);
     let expected = ScriptFunction::all()
         .map(|function| {
+            assert_eq!(
+                ScriptFunction::from_qualified_name(function.qualified_name()),
+                Some(function)
+            );
             (
                 function.qualified_name().to_owned(),
-                argument_count(function),
+                function.argument_count(),
             )
         })
         .collect::<BTreeMap<_, _>>();
     assert_eq!(signatures, expected);
+    for name in [
+        "tickets.comment_edit",
+        "tickets.comment_delete",
+        "tickets.unknown",
+        "edit_comment",
+    ] {
+        assert_eq!(ScriptFunction::from_qualified_name(name), None, "{name}");
+    }
 }

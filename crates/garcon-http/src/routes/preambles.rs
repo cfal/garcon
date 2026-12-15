@@ -116,7 +116,7 @@ async fn preview(request: HttpRequest) -> RouteResult {
     };
     Ok(json_response(
         StatusCode::OK,
-        &PreviewResponse::from(library.as_ref()),
+        &PreviewResponse::from(&library),
     )?)
 }
 

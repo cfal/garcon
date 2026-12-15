@@ -143,13 +143,11 @@ pub(crate) fn script_turn_page(
         Some(Outcome::Pending) => ("running", None, false),
         Some(Outcome::Expired) | None => ("unknown", None, true),
     };
-    const PAGE_BYTES: u32 = 10_000;
     let mut next_offset = None;
     let text = if let Some(text) = text {
         let offset = input.offset.unwrap_or_default();
         let rest = text.get(offset as usize..)?;
-        let end = rest
-            .floor_char_boundary(input.limit_bytes.unwrap_or(PAGE_BYTES).min(PAGE_BYTES) as usize);
+        let end = rest.floor_char_boundary(input.page_bytes());
         if end < rest.len() {
             if end == 0 {
                 return None;

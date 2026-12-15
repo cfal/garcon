@@ -122,12 +122,20 @@ def _g_finish(value, saved):
         _g_check(saved, [_g_limit], 0, saving=True)
     return [silent, value, saved]
 
-def _g_site(line, column, kind, name):
-    def invoke(*args):
+def _g_checked(line, column, fn):
+    def invoke(*args, **kwargs):
         _g_location[1] = column
         _g_location[0] = line
-        return _g_call(kind, name, None, args)
+        result = fn(*args, **kwargs)
+        _g_location[0] = 1
+        _g_location[1] = 1
+        return result
     return invoke
+
+def _g_site(line, column, kind, name):
+    def invoke(*args):
+        return _g_call(kind, name, None, args)
+    return _g_checked(line, column, invoke)
 
 def _g_str(x):
     if type(x) is str or type(x) is int or type(x) is float or type(x) is bool:

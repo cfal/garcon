@@ -1,9 +1,5 @@
 import { expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import type { ScriptDefaults } from '../../../contract/script-permissions.js';
-import { seedCurrentWorkspace } from '../../support/current-workspace.js';
-import { allowWorkspaceReads, directScriptRunner, setChatScriptRules as setRules } from '../../support/garcon-script.js';
+import { allowWorkspaceReads, directScriptRunner, setChatScriptRules as setRules, prepareScriptWorkspace } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 interface DocumentPage {
@@ -23,29 +19,13 @@ function firstPageCursor(page: DocumentPage, chatId: string, total: number) {
   return cursor;
 }
 
-async function prepareControllerWorkspace({ workspace }: { workspace: string }) {
-  await seedCurrentWorkspace(workspace);
-  const scriptDefaults: ScriptDefaults = {
-    read_chat: 'allow', read_chat_details: 'allow', search_transcripts: 'allow', export_chat: 'allow',
-    add_row_other: 'allow', fork_chat: 'allow', copy_history: 'allow', manage_chats: 'deny',
-  };
-  await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
-    scriptPermissions: {
-      scriptsEnabled: true, scriptDefaults, localScriptLimits: { allowWorkspaceReads: false },
-      cliDefaults: { rules: {}, scope: 'this-executor' },
-    },
-  }));
-}
+const prepareControllerWorkspace = prepareScriptWorkspace({
+  read_chat: 'allow', read_chat_details: 'allow', search_transcripts: 'allow', export_chat: 'allow',
+  add_row_other: 'allow', fork_chat: 'allow', copy_history: 'allow', manage_chats: 'deny',
+});
 
 function scriptRunner(fixture: IntegrationFixture, chatId: string) {
-  const run = directScriptRunner(fixture, chatId);
-  return (source: string) => run(sequence => ({
-    source,
-    content: `Synthetic transcript request ${sequence}`,
-    missingRequest: 'Missing script request',
-    missingResult: `Missing transcript result ${sequence}`,
-    malformedResult: 'Missing script result envelope',
-  }));
+  return directScriptRunner(fixture, chatId, 'transcript request');
 }
 
 async function seedChat(fixture: IntegrationFixture, content: string) {

@@ -77,13 +77,7 @@ impl Operations {
         };
         let permit = self.ask(request, &source, &operation).await?;
         self.check_request(request)?;
-        let permit = self
-            .approvals
-            .recheck(permit, &operation)
-            .map_err(|cause| policy_error(request.index, function, cause))?;
-        let approvals = self.approvals.clone();
-        let disclosure: ScriptDisclosureGuard =
-            Rc::new(move || approvals.recheck_disclosure(&permit).is_ok());
+        let disclosure = self.recheck_approval(request, permit, &operation)?;
         let scope = self.scope.clone();
         let prior = request.prior_disclosure.clone();
         let deadline = request.budget.deadline();

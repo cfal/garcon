@@ -3,6 +3,7 @@ import {
 	PREAMBLE_AGENT_FILTER_MAX_COUNT,
 	PREAMBLE_FILE_CONTEXT_SEPARATOR,
 	PREAMBLE_PATH_RULE_MAX_COUNT,
+	PREAMBLE_SCRIPT_MAX_BYTES,
 	PREAMBLE_TAG_FILTER_MAX_COUNT,
 	PREAMBLE_TAG_MAX_CODE_POINTS,
 	PREAMBLE_TITLE_MAX_CODE_POINTS,
@@ -18,7 +19,7 @@ import { createRandomId } from '$lib/utils/random-id.js';
 import { effectiveExecutorId } from '$shared/executors';
 import * as m from '$lib/paraglide/messages.js';
 
-export const PREAMBLE_SCRIPT_MAX_BYTES = 64 * 1024;
+const utf8Encoder = new TextEncoder();
 
 export interface PreamblePathRuleDraft {
 	executorId?: string | null;
@@ -61,10 +62,10 @@ export class PreambleFormState {
 		return null;
 	}
 
-	get contentError(): string | null {
+	readonly contentError = $derived.by((): string | null => {
 		if (this.script !== undefined) {
 			if (this.script.length > PREAMBLE_SCRIPT_MAX_BYTES ||
-				new TextEncoder().encode(this.script).length > PREAMBLE_SCRIPT_MAX_BYTES) {
+				utf8Encoder.encode(this.script).length > PREAMBLE_SCRIPT_MAX_BYTES) {
 				return m.preambles_script_size_limit();
 			}
 			return this.script.trim() ? null : m.preambles_content_required();
@@ -77,7 +78,7 @@ export class PreambleFormState {
 			return m.preambles_content_reserved_separator();
 		}
 		return null;
-	}
+	});
 
 	get snippetShortNameError(): string | null {
 		if (this.script !== undefined || !this.snippetShortName) return null;

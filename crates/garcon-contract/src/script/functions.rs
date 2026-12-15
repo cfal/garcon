@@ -93,6 +93,35 @@ impl ScriptFunction {
         )
     }
 
+    pub fn from_qualified_name(name: &str) -> Option<Self> {
+        Self::all().find(|function| function.qualified_name() == name)
+    }
+
+    pub const fn argument_count(self) -> std::ops::RangeInclusive<usize> {
+        use ScriptFunction::*;
+        match self {
+            ChatId => 0..=0,
+            ListChildren
+            | ListChats
+            | ChatStatus
+            | ListAgents
+            | ArchiveChat
+            | UnarchiveChat
+            | PinChat
+            | UnpinChat
+            | ListSchedules
+            | ScheduleHistory
+            | ExportChat
+            | ExportHandoff
+            | Ticket(TicketAction::List) => 0..=1,
+            ReplyParent | RetireChild | StartChat | StopChat | DeleteChat | AddRow | ListModels
+            | RenameChat | SetChatTags | GetSchedule | CreateSchedule | UpdateSchedule
+            | EnableSchedule | DisableSchedule | DeleteSchedule | ForkChat | Ticket(_) => 1..=1,
+            WatchTurns | SearchTranscripts | ReadChat => 1..=2,
+            GetTurn | ResumeChat | SendMessage => 2..=3,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         let name = self.qualified_name();
         name.strip_prefix("tickets.").unwrap_or(name)

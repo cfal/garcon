@@ -69,12 +69,7 @@ impl ScriptStepRequest {
             Some(id)
                 if matches!(self.profile, ScriptProfile::Interactive { .. })
                     && self.libraries.len() <= crate::preambles::PREAMBLE_MAX_COUNT
-                    && !id.is_empty()
-                    && id != "main"
-                    && id.len() <= 128
-                    && id
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) =>
+                    && crate::script_library::valid_library_id(id) =>
             {
                 let mut selected = self.libraries.iter().filter(|lib| lib.id == id);
                 let Some(lib) = selected.next() else {

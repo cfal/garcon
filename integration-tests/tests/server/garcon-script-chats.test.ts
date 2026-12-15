@@ -1,9 +1,6 @@
 import { expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { ChatScriptPolicySnapshot, ScriptDefaults } from '../../../contract/script-permissions.js';
-import { seedCurrentWorkspace } from '../../support/current-workspace.js';
-import { allowWorkspaceReads, directScriptRunner } from '../../support/garcon-script.js';
+import { allowWorkspaceReads, directScriptRunner, waitForApproval, prepareScriptWorkspace } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 type RunScript = (source: string, pending?: () => Promise<void>) => Promise<unknown>;
@@ -25,42 +22,16 @@ function withChatScripts(
       chatId: recipient, content: 'Synthetic recipient', projectPath, agent: directAgents.openAiResponses,
     });
     expect((await client.waitForTurnTerminal(recipient, seed.turnId)).type).toBe('agent-run-finished');
-    const execute = directScriptRunner(fixture, chatId);
-    const run: RunScript = (source, pending) => execute(sequence => ({
-      source, pending,
-      content: `Synthetic chat operation ${sequence}`,
-      missingRequest: `Missing initial request for ${source}`,
-      missingResult: `Missing result for ${source}`,
-      malformedResult: `Malformed result for ${source}`,
-      acknowledgement: 'Synthetic acknowledgement',
-    }));
+    const run = directScriptRunner(fixture, chatId, 'chat operation');
     await exercise(fixture, chatId, recipient, run);
     expect(fakeProviders.openAiResponses.requests().map(request => request.lastUserText)).toEqual(['Synthetic recipient']);
   }, {
-    prepareControllerWorkspace: async ({ workspace }) => {
-      await seedCurrentWorkspace(workspace);
-      await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
-        scriptPermissions: {
-          scriptsEnabled: true, scriptDefaults, localScriptLimits: { allowWorkspaceReads: true },
-          cliDefaults: { rules: {}, scope: 'this-executor' },
-        },
-      }));
-    },
+    prepareControllerWorkspace: prepareScriptWorkspace(scriptDefaults, { allowWorkspaceReads: true }),
   });
 }
 
 function accepted(operation: string) {
   return { kind: 'workspace', operation, callIndex: 0, status: 'accepted' };
-}
-
-async function waitForApproval(read: () => Promise<ChatScriptPolicySnapshot>) {
-  const deadline = Date.now() + 10_000;
-  do {
-    const { approval } = await read();
-    if (approval) return approval;
-    await Bun.sleep(25);
-  } while (Date.now() < deadline);
-  throw new Error('Missing approval for the large presentation row');
 }
 
 for (const permission of ['allow', 'ask'] as const) {

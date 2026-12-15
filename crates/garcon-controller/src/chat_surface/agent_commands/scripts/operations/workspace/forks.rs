@@ -172,11 +172,9 @@ impl Operations {
             .allocate(|chat| scope.chats.has_chat(chat))
             .map_err(|_| refuse())?;
         authority.admit().map_err(|_| refuse())?;
-        let proof = authority.proof.take().ok_or_else(refuse)?;
-        let disclosure: ScriptDisclosureGuard = Rc::new({
-            let check = authority.check.clone();
-            move || check() && proof() && source_current()
-        });
+        let disclosure = authority
+            .take_disclosure(source_current)
+            .ok_or_else(refuse)?;
         let guard = Rc::new({
             let disclosure = disclosure.clone();
             let store = scope.store.clone();

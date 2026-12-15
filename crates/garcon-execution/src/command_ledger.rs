@@ -1,4 +1,4 @@
-use std::{cell::RefCell, cmp::Ordering, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, cmp::Ordering, rc::Rc};
 
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::script::{ScriptGetTurn, ScriptGetTurnResult};
@@ -135,7 +135,7 @@ struct LedgerState {
     keys_by_identity: IndexMap<RequestIdentity, String>,
     steer_identity_count: usize,
     turn_owner_index: IndexMap<String, String>,
-    latest_indexed_turn: HashMap<String, String>,
+    latest_indexed_turn: std::collections::HashMap<String, String>,
     terminal_waiters: IndexMap<String, IndexMap<u64, Waiter>>,
     next_waiter: u64,
     pending_chat_deletions: IndexSet<String>,

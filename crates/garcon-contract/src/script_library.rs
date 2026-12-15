@@ -6,6 +6,7 @@ use ruff_text_size::Ranged;
 use serde::{Deserialize, Serialize};
 
 mod body;
+pub use body::{is_script_builtin, is_script_method};
 mod declaration;
 #[cfg(test)]
 mod tests;
@@ -54,6 +55,15 @@ pub struct LibraryGroup {
     references: Vec<(Range<usize>, String)>,
 }
 
+pub fn valid_library_id(id: &str) -> bool {
+    !id.is_empty()
+        && id != "main"
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 pub fn valid_group(group: &str) -> bool {
     group.len() <= 64
         && group.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
@@ -64,53 +74,59 @@ pub fn valid_group(group: &str) -> bool {
 
 impl Library {
     pub fn select(&self, id: &str, group: &str) -> Result<ScriptLibrary, String> {
-        let role = self
-            .groups
-            .get(group)
-            .ok_or_else(|| format!("Unknown preamble group {group}"))?;
-        if id.is_empty()
-            || id == "main"
-            || id.len() > 128
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return Err("Invalid preamble ID".into());
-        }
         let mut source = String::new();
-        let mut start = 0;
-        for (span, target) in &role.references {
-            let text = role
-                .source
-                .get(start..span.start)
-                .ok_or("Invalid preamble source range")?;
-            source.push_str(text);
-            source.push('"');
-            source.push_str(id);
-            if target != "default" {
-                source.push(':');
-                source.push_str(target);
-            }
-            source.push('"');
-            start = span.end;
-            if source.len() > MAX_LIBRARY_BYTES {
-                return Err("Selected preamble exceeds 64 KiB".into());
-            }
-        }
-        source.push_str(
-            role.source
-                .get(start..)
-                .ok_or("Invalid preamble source range")?,
-        );
-        if source.len() > MAX_LIBRARY_BYTES {
-            return Err("Selected preamble exceeds 64 KiB".into());
-        }
+        self.expand(id, group, |part| source.push_str(part))?;
         Ok(ScriptLibrary {
             id: id.into(),
             group: group.into(),
             source,
-            exports: role.exports.clone(),
+            exports: self.groups[group].exports.clone(),
         })
+    }
+
+    pub fn selected_size(&self, id: &str, group: &str) -> Result<usize, String> {
+        self.expand(id, group, |_| {})
+    }
+
+    fn expand(&self, id: &str, group: &str, mut emit: impl FnMut(&str)) -> Result<usize, String> {
+        let role = self
+            .groups
+            .get(group)
+            .ok_or_else(|| format!("Unknown preamble group {group}"))?;
+        if !valid_library_id(id) {
+            return Err("Invalid preamble ID".into());
+        }
+        let mut bytes = 0;
+        let mut append = |part: &str| {
+            bytes += part.len();
+            if bytes > MAX_LIBRARY_BYTES {
+                return Err("Selected preamble exceeds 64 KiB");
+            }
+            emit(part);
+            Ok(())
+        };
+        let mut start = 0;
+        for (span, target) in &role.references {
+            append(
+                role.source
+                    .get(start..span.start)
+                    .ok_or("Invalid preamble source range")?,
+            )?;
+            append("\"")?;
+            append(id)?;
+            if target != "default" {
+                append(":")?;
+                append(target)?;
+            }
+            append("\"")?;
+            start = span.end;
+        }
+        append(
+            role.source
+                .get(start..)
+                .ok_or("Invalid preamble source range")?,
+        )?;
+        Ok(bytes)
     }
 }
 
@@ -199,7 +215,11 @@ pub fn parse_library(source: &str) -> Result<Library, String> {
     if source.len() > MAX_LIBRARY_BYTES {
         return Err("Preamble exceeds 64 KiB".into());
     }
-    if source.contains('\0') || source.replace("\r\n", "").contains('\r') {
+    if source
+        .bytes()
+        .enumerate()
+        .any(|(i, byte)| byte == 0 || byte == b'\r' && source.as_bytes().get(i + 1) != Some(&b'\n'))
+    {
         return Err("Invalid preamble source".into());
     }
     check_complexity(source)?;

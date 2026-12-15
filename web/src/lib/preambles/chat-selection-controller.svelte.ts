@@ -69,6 +69,7 @@ export class ChatPreambleSelectionController {
 	#unsubscribe: (() => void) | null = null;
 	#loadVersion = 0;
 	#saveVersion = 0;
+	#attemptedCatalogRevision: number | null = null;
 	#baseIds: PreambleId[] = [];
 	#pendingSave: PendingSave | null = null;
 	#deferredInvalidation: number | null = null;
@@ -118,9 +119,11 @@ export class ChatPreambleSelectionController {
 		await this.#load(target);
 	}
 
-	async refreshCatalogProjection(): Promise<void> {
+	async refreshCatalogProjection(revision: number): Promise<void> {
 		const target = this.#target;
 		if (!target || this.status !== 'ready') return;
+		if (this.#attemptedCatalogRevision === revision) return;
+		this.#attemptedCatalogRevision = revision;
 		const version = ++this.#loadVersion;
 		const saveVersion = this.#saveVersion;
 		try {
@@ -195,6 +198,7 @@ export class ChatPreambleSelectionController {
 		this.#unsubscribe = null;
 		this.#loadVersion += 1;
 		this.#saveVersion += 1;
+		this.#attemptedCatalogRevision = null;
 	}
 
 	#subscribe(chatId: string): void {
@@ -352,6 +356,7 @@ export class ChatPreambleSelectionController {
 		const target = this.#target;
 		if (!target || !this.canSave) return false;
 		const version = ++this.#saveVersion;
+		this.#attemptedCatalogRevision = null;
 		this.status = 'saving';
 		this.error = null;
 		this.conflict = null;

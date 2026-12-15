@@ -9,7 +9,7 @@ use garcon_contract::{
         PreambleSelectionReference, PreambleSelectionUnavailableReason, PreamblesSnapshot,
         UnavailablePreambleSelectionReference, render_preamble_content, split_preamble_selection,
     },
-    script_library::{MAX_SELECTED_BYTES, ScriptLibrary},
+    script_library::{LibraryGroup, MAX_SELECTED_BYTES, ScriptLibrary},
     template_tokens::{RuntimeTemplateValues, TEMPLATE_VALIDATION_VALUES},
 };
 use garcon_interface::domain_error::DomainError;
@@ -32,26 +32,62 @@ pub struct ResolvedPreambleSelection {
     pub unavailable: Vec<UnavailablePreambleSelectionReference>,
 }
 
+pub(super) fn preamble_lookup<'a>(
+    entries: &'a [Preamble],
+    count: usize,
+) -> impl Fn(&str) -> Option<&'a Preamble> {
+    let index: Option<HashMap<_, _>> = (count > 1).then(|| {
+        entries
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry))
+            .collect()
+    });
+    move |id| match &index {
+        Some(index) => index.get(id).copied(),
+        None => entries.iter().rfind(|entry| entry.id == id),
+    }
+}
+
 pub fn resolve_preamble_selection(
     selection: &ChatPreambleSelection,
     catalog: &PreamblesSnapshot,
     canonical_project_path: &str,
     executor_id: Option<&str>,
 ) -> ResolvedPreambleSelection {
-    let by_id: HashMap<_, _> = catalog
-        .preambles
-        .iter()
-        .map(|entry| (entry.id.as_str(), entry))
-        .collect();
-    let mut result = ResolvedPreambleSelection {
-        eligible: Vec::new(),
-        unavailable: Vec::new(),
-    };
+    let (eligible, unavailable) = resolve_entries(
+        selection,
+        catalog,
+        canonical_project_path,
+        executor_id,
+        |_, entry, role| {
+            let mut selected = entry.clone();
+            if let Some(role) = role {
+                selected.definition.content = scripts::guidance(role);
+            }
+            selected
+        },
+    );
+    ResolvedPreambleSelection {
+        eligible,
+        unavailable,
+    }
+}
+
+fn resolve_entries<T>(
+    selection: &ChatPreambleSelection,
+    catalog: &PreamblesSnapshot,
+    canonical_project_path: &str,
+    executor_id: Option<&str>,
+    project: impl Fn(&str, &Preamble, Option<&LibraryGroup>) -> T,
+) -> (Vec<T>, Vec<UnavailablePreambleSelectionReference>) {
+    let by_id = preamble_lookup(&catalog.preambles, selection.ordered_preamble_ids.len());
+    let mut eligible = Vec::new();
+    let mut unavailable = Vec::new();
     let mut seen = HashSet::new();
     for id in &selection.ordered_preamble_ids {
         let selected = split_preamble_selection(id).and_then(|(base, group)| {
             seen.insert(base).then_some(())?;
-            Some((*by_id.get(base)?, group))
+            Some((by_id(base)?, group))
         });
         let reason = match selected {
             None => PreambleSelectionUnavailableReason::Missing,
@@ -61,32 +97,24 @@ pub fn resolve_preamble_selection(
                 PreambleSelectionUnavailableReason::OutOfScope
             }
             Some((preamble, group)) => {
-                if let Some(entry) = with_guidance(preamble, group) {
-                    result.eligible.push(entry);
+                let role = preamble
+                    .definition
+                    .script
+                    .as_ref()
+                    .and_then(|source| source.library().groups.get(group));
+                if role.is_some() || (preamble.definition.script.is_none() && group == "default") {
+                    eligible.push(project(id, preamble, role));
                     continue;
                 }
                 PreambleSelectionUnavailableReason::Missing
             }
         };
-        result
-            .unavailable
-            .push(UnavailablePreambleSelectionReference {
-                id: id.clone(),
-                reason,
-            });
+        unavailable.push(UnavailablePreambleSelectionReference {
+            id: id.clone(),
+            reason,
+        });
     }
-    result
-}
-
-fn with_guidance(entry: &Preamble, group: &str) -> Option<Preamble> {
-    let mut selected = entry.clone();
-    if let Some(source) = &entry.definition.script {
-        let parsed = source.library();
-        selected.definition.content = scripts::guidance(parsed.groups.get(group)?);
-    } else if group != "default" {
-        return None;
-    }
-    Some(selected)
+    (eligible, unavailable)
 }
 
 fn invalid_selection(message: impl Into<String>) -> DomainError {
@@ -103,15 +131,10 @@ pub struct ScriptRequirements {
     pub requires_persist: bool,
 }
 
-#[derive(Default)]
-struct SelectedScripts {
-    libraries: Vec<ScriptLibrary>,
-    requirements: Option<ScriptRequirements>,
-}
-
-enum SelectionPolicy {
-    Strict,
-    AllowUnavailableText,
+enum SelectionPurpose<'a> {
+    StrictRequirements,
+    Validate,
+    Collect(&'a mut Vec<ScriptLibrary>),
 }
 
 pub fn script_requirements(
@@ -120,30 +143,13 @@ pub fn script_requirements(
     canonical_project_path: &str,
     executor_id: Option<&str>,
 ) -> Result<Option<ScriptRequirements>> {
-    Ok(select_scripts(
+    select_scripts(
         selection,
         &catalog.preambles,
         canonical_project_path,
         executor_id,
-        SelectionPolicy::Strict,
-    )?
-    .requirements)
-}
-
-pub fn selected_script_libraries(
-    selection: &ChatPreambleSelection,
-    catalog: &PreamblesSnapshot,
-    canonical_project_path: &str,
-    executor_id: Option<&str>,
-) -> Result<Vec<ScriptLibrary>> {
-    Ok(select_scripts(
-        selection,
-        &catalog.preambles,
-        canonical_project_path,
-        executor_id,
-        SelectionPolicy::Strict,
-    )?
-    .libraries)
+        SelectionPurpose::StrictRequirements,
+    )
 }
 
 pub fn validate_script_selection(
@@ -152,21 +158,14 @@ pub fn validate_script_selection(
     canonical_project_path: &str,
     executor_id: Option<&str>,
 ) -> Result<()> {
-    existing_script_libraries(selection, catalog, canonical_project_path, executor_id).map(drop)
-}
-
-pub fn existing_script_libraries(
-    selection: &ChatPreambleSelection,
-    catalog: &PreamblesSnapshot,
-    canonical_project_path: &str,
-    executor_id: Option<&str>,
-) -> Result<Vec<ScriptLibrary>> {
-    script_libraries_for_entries(
+    select_scripts(
         selection,
         &catalog.preambles,
         canonical_project_path,
         executor_id,
+        SelectionPurpose::Validate,
     )
+    .map(drop)
 }
 
 pub(super) fn script_libraries_for_entries(
@@ -175,14 +174,15 @@ pub(super) fn script_libraries_for_entries(
     canonical_project_path: &str,
     executor_id: Option<&str>,
 ) -> Result<Vec<ScriptLibrary>> {
-    Ok(select_scripts(
+    let mut libraries = Vec::new();
+    select_scripts(
         selection,
         entries,
         canonical_project_path,
         executor_id,
-        SelectionPolicy::AllowUnavailableText,
-    )?
-    .libraries)
+        SelectionPurpose::Collect(&mut libraries),
+    )?;
+    Ok(libraries)
 }
 
 fn select_scripts(
@@ -190,21 +190,15 @@ fn select_scripts(
     entries: &[Preamble],
     canonical_project_path: &str,
     executor_id: Option<&str>,
-    policy: SelectionPolicy,
-) -> Result<SelectedScripts> {
+    mut purpose: SelectionPurpose<'_>,
+) -> Result<Option<ScriptRequirements>> {
     if selection.ordered_preamble_ids.len() > PREAMBLE_MAX_COUNT {
         return Err(invalid_selection("Too many selected preambles").into());
     }
-    if selection.ordered_preamble_ids.is_empty() {
-        return Ok(SelectedScripts::default());
-    }
-    let by_id: HashMap<_, _> = entries
-        .iter()
-        .map(|entry| (entry.id.as_str(), entry))
-        .collect();
+    let by_id = preamble_lookup(entries, selection.ordered_preamble_ids.len());
     let mut seen = HashSet::new();
     let mut names = HashSet::new();
-    let mut result = SelectedScripts::default();
+    let mut result = None;
     let mut bytes = 0;
     for value in &selection.ordered_preamble_ids {
         let (id, group) = split_preamble_selection(value)
@@ -212,9 +206,9 @@ fn select_scripts(
         if !seen.insert(id) {
             return Err(invalid_selection("Select only one group per preamble").into());
         }
-        let entry = by_id.get(id).copied();
+        let entry = by_id(id);
         let source = entry.and_then(|entry| entry.definition.script.as_ref());
-        if (matches!(policy, SelectionPolicy::Strict) || source.is_some())
+        if (matches!(purpose, SelectionPurpose::StrictRequirements) || source.is_some())
             && !entry.is_some_and(|entry| {
                 preamble_scope_matches(entry, canonical_project_path, executor_id)
             })
@@ -227,26 +221,32 @@ fn select_scripts(
             }
             continue;
         };
-        let selected = source
-            .library()
-            .select(id, group)
-            .map_err(invalid_selection)?;
-        bytes += selected.source.len();
+        let library = source.library();
+        bytes += if let SelectionPurpose::Collect(libraries) = &mut purpose {
+            let selected = library.select(id, group).map_err(invalid_selection)?;
+            let size = selected.source.len();
+            libraries.push(selected);
+            size
+        } else {
+            library
+                .selected_size(id, group)
+                .map_err(invalid_selection)?
+        };
         if bytes > MAX_SELECTED_BYTES {
             return Err(invalid_selection("Selected script preambles exceed 128 KiB").into());
         }
-        for name in &selected.exports {
-            if !names.insert(name.clone()) {
+        let role = &library.groups[group];
+        for name in &role.exports {
+            if !names.insert(name) {
                 return Err(
                     invalid_selection(format!("Duplicate script preamble export: {name}")).into(),
                 );
             }
         }
-        let requirements = result.requirements.get_or_insert(ScriptRequirements {
+        let requirements = result.get_or_insert(ScriptRequirements {
             requires_persist: false,
         });
-        requirements.requires_persist |= source.library().groups[group].requires_persist;
-        result.libraries.push(selected);
+        requirements.requires_persist |= role.requires_persist;
     }
     Ok(result)
 }
@@ -257,24 +257,20 @@ pub fn project_preamble_selection(
     canonical_project_path: &str,
     executor_id: Option<&str>,
 ) -> PreambleSelectionProjection {
-    let resolved =
-        resolve_preamble_selection(selection, catalog, canonical_project_path, executor_id);
-    let ids: HashMap<_, _> = selection
-        .ordered_preamble_ids
-        .iter()
-        .filter_map(|value| split_preamble_selection(value).map(|(base, _)| (base, value)))
-        .collect();
+    let (eligible_preambles, unavailable) = resolve_entries(
+        selection,
+        catalog,
+        canonical_project_path,
+        executor_id,
+        |id, entry, _| PreambleSelectionReference {
+            id: id.to_owned(),
+            title: entry.definition.title.clone(),
+        },
+    );
     PreambleSelectionProjection {
         catalog_revision: catalog.revision,
-        eligible_preambles: resolved
-            .eligible
-            .into_iter()
-            .map(|entry| PreambleSelectionReference {
-                id: ids[entry.id.as_str()].clone(),
-                title: entry.definition.title,
-            })
-            .collect(),
-        unavailable: resolved.unavailable,
+        eligible_preambles,
+        unavailable,
     }
 }
 

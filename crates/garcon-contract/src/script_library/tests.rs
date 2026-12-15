@@ -51,6 +51,20 @@ fn isolates_dependencies_and_resolves_only_whole_literals() -> Result<(), String
 }
 
 #[test]
+fn accepts_crlf_but_rejects_unpaired_carriage_returns() {
+    assert!(parse_library(&FILE.replace('\n', "\r\n")).is_ok());
+    for suffix in ["\r", "\r\r\n", "\r ", "\0"] {
+        assert!(parse_library(&format!("{FILE}{suffix}")).is_err());
+    }
+}
+
+#[test]
+fn tickets_clear_is_read_only() {
+    assert!(parse_library(&format!("def patch(): return tickets.clear\n{FILE}")).is_ok());
+    assert!(parse_library(&format!("def patch(): tickets.clear = 1\n{FILE}")).is_err());
+}
+
+#[test]
 fn rejects_invalid_unused_code_and_declarations() {
     for prefix in [
         "import os",
@@ -64,6 +78,8 @@ fn rejects_invalid_unused_code_and_declarations() {
         "@decorator\ndef hidden(): pass",
         "def hidden(a=chat_id()): pass",
         "def hidden(): return unknown()",
+        "def hidden(): return reply_parent()",
+        "def hidden(): return tickets.list({}, {})",
         "def hidden(): return missing",
         "def hidden(): return 'self:absent'",
         "def hidden(): return {'x': 1, 'x': 2}",

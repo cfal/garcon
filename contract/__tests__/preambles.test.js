@@ -15,7 +15,10 @@ import {
   normalizePreambleDefinitionInput,
   normalizePreamblesMutationResponse,
   normalizePreamblesSnapshot,
+  normalizeScriptPreamblePreview,
+  preambleSelectionGroup,
   renderPreambleContent,
+  withPreambleSelectionGroup,
 } from '../preambles.js';
 import {
   createPreamblePrefix,
@@ -273,6 +276,31 @@ describe('script preambles', () => {
     expect(normalizePreamblesSnapshot({ revision: 1, preambles: [{ ...entry, id: TEST_ID_ONE + ':team' }] })).toBeNull();
     for (const change of [{ content: 'body' }, { snippetShortName: 'team' }, { script: ' ' }, { script: 1 }]) {
       expect(normalizePreambleDefinitionInput(definition({ script, content: '', ...change }))).toBeNull();
+    }
+  });
+
+  it('replaces named groups and leaves the default group implicit', () => {
+    expect(preambleSelectionGroup(TEST_ID_ONE)).toBe('default');
+    const member = withPreambleSelectionGroup(TEST_ID_ONE, 'member');
+    expect(preambleSelectionGroup(member)).toBe('member');
+    expect(withPreambleSelectionGroup(member, 'lead')).toBe(TEST_ID_ONE + ':lead');
+    expect(withPreambleSelectionGroup(member, 'default')).toBe(TEST_ID_ONE);
+  });
+
+  it('owns validated script preview groups and their lists', () => {
+    const group = { guidance: 'Guide', signatures: ['run()'], exports: ['run'] };
+    const input = { name: 'Example', version: '1', description: 'Demo', groups: { default: group } };
+    const preview = normalizeScriptPreamblePreview(input);
+    expect(preview).toEqual(input);
+    group.guidance = 'Changed';
+    group.signatures.length = 0;
+    group.exports.length = 0;
+    expect(preview.groups.default).toEqual({ guidance: 'Guide', signatures: ['run()'], exports: ['run'] });
+    expect(normalizeScriptPreamblePreview({ ...input, groups: { member: group } })).toBeNull();
+    for (const invalid of [{ guidance: null }, { exports: [1] }, { signatures: 'run()' }]) {
+      expect(normalizeScriptPreamblePreview({
+        ...input, groups: { default: { ...group, ...invalid } },
+      })).toBeNull();
     }
   });
 

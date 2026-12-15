@@ -80,9 +80,14 @@ use validation::{
     schedule_duration_domain_error, validation_error,
 };
 
+pub enum ChatScheduleRead<'a> {
+    List,
+    History(Option<&'a str>),
+}
+
 pub struct ChatScheduleIndex {
     pub revision: u64,
-    pub ids: Vec<String>,
+    pub positions: Vec<usize>,
     pub run_log: Vec<ScheduledPromptRunLogEntry>,
 }
 
@@ -317,12 +322,19 @@ impl ScheduledPromptScheduler {
     pub async fn chat_index_after_reconciliation_checked(
         self: &Rc<Self>,
         chat_id: &str,
+        read: ChatScheduleRead<'_>,
         check: impl Fn() -> ExecutorResult<()>,
     ) -> ExecutorResult<ChatScheduleIndex> {
-        self.read_after_reconciliation_checked(check, || ChatScheduleIndex {
-            revision: self.deps.store.revision(),
-            ids: self.deps.store.ids_for_chat(chat_id),
-            run_log: self.deps.run_log.list(),
+        self.read_after_reconciliation_checked(check, || {
+            let (id, run_log) = match read {
+                ChatScheduleRead::List => (None, Vec::new()),
+                ChatScheduleRead::History(id) => (id, self.deps.run_log.list()),
+            };
+            ChatScheduleIndex {
+                revision: self.deps.store.revision(),
+                positions: self.deps.store.positions_for_chat(chat_id, id),
+                run_log,
+            }
         })
         .await
     }

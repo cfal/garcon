@@ -1,13 +1,11 @@
 use super::*;
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
-    garcon_schedule::{garcon_schedule_action_content, parse_garcon_schedule_action},
-    schedule_duration::schedule_in_run_at,
-    scheduled_prompts::*,
-    script::*,
+    garcon_schedule::garcon_schedule_action_content, schedule_duration::schedule_in_run_at,
+    scheduled_prompts::*, script::*,
 };
 use garcon_execution::scheduled_prompts::scheduler::{
-    ScheduledPromptCreationOutcomeUnknownError, ScheduledPromptScheduler,
+    ChatScheduleRead, ScheduledPromptCreationOutcomeUnknownError, ScheduledPromptScheduler,
 };
 use garcon_stores::scheduled_prompts::store::{
     ScheduledPromptDomainError, ScheduledPromptWriteError, next_run_at,
@@ -60,23 +58,25 @@ impl Target {
             .await
     }
 
+    fn summary(&self, prompt: &ScheduledPrompt) -> Option<ScriptScheduleSummary> {
+        self.project(prompt)?;
+        Some(ScriptScheduleSummary {
+            schedule_id: prompt.id.clone(),
+            enabled: prompt.enabled,
+            next_run_at: next_run_at(&prompt.schedule).into(),
+        })
+    }
+
     async fn summaries(
-        &self,
-        ids: Vec<String>,
-        lookup: impl Fn(&str) -> Option<ScheduledPrompt>,
+        positions: Vec<usize>,
+        project: impl Fn(usize) -> Option<ScriptScheduleSummary>,
         check: impl Fn() -> ExecutorResult<()>,
     ) -> ExecutorResult<Vec<ScriptScheduleSummary>> {
         let mut steps = EventLoopSteps::new("Project script schedules");
         let mut summaries = Vec::new();
-        for id in ids {
-            if let Some(prompt) = lookup(&id)
-                && self.project(&prompt).is_some()
-            {
-                summaries.push(ScriptScheduleSummary {
-                    schedule_id: id,
-                    enabled: prompt.enabled,
-                    next_run_at: next_run_at(&prompt.schedule).into(),
-                });
+        for position in positions {
+            if let Some(summary) = project(position) {
+                summaries.push(summary);
             }
             if steps.due() {
                 steps.next().await;
@@ -132,32 +132,10 @@ impl Target {
         };
         if target.chat_id != self.chat
             || target.expected_selection.as_ref() != Some(&self.selection)
-            || prompt.name.is_some()
-            || !(ScriptGetSchedule {
-                schedule_id: prompt.id.clone(),
-            })
-            .is_valid()
         {
             return None;
         }
-        let action = parse_garcon_schedule_action(&prompt.prompt)?;
-        if garcon_schedule_action_content(&action.body) != prompt.prompt {
-            return None;
-        }
-        let (interval_minutes, end_at) = match &prompt.schedule {
-            ScheduledPromptSchedule::Once(_) => (None, None),
-            ScheduledPromptSchedule::Recurring(s) => (Some(s.interval_minutes), s.end_at.clone()),
-        };
-        let definition = ScriptSchedule {
-            first_run: ScheduleForChatFirstRun::At {
-                at_utc: next_run_at(&prompt.schedule).into(),
-            },
-            interval_minutes,
-            end_at,
-            busy: target.busy_behavior,
-            body: action.body,
-        };
-        definition.is_valid().then_some(definition)
+        ScriptSchedule::from_stored_prompt(prompt)
     }
 }
 
@@ -259,6 +237,7 @@ impl Operations {
         &self,
         request: &ScriptHostRequest<'_>,
         input: &impl serde::Serialize,
+        read: ChatScheduleRead<'_>,
         project: impl FnOnce(
             &Target,
             u64,
@@ -273,24 +252,26 @@ impl Operations {
         let index = self
             .scheduled
             .script_scheduler()
-            .chat_index_after_reconciliation_checked(&target.chat, check)
+            .chat_index_after_reconciliation_checked(&target.chat, read, check)
             .await
             .map_err(|_| error())?;
         let revision = index.revision;
-        let schedules = target
-            .summaries(
-                index.ids,
-                |id| self.scheduled.script_schedule(id),
-                || {
-                    check()?;
-                    if self.scheduled.script_revision() != revision {
-                        return Err(LockAborted.into());
-                    }
-                    Ok(())
-                },
-            )
-            .await
-            .map_err(|_| error())?;
+        let schedules = Target::summaries(
+            index.positions,
+            |position| {
+                self.scheduled
+                    .project_script_schedule(revision, position, |prompt| target.summary(prompt))
+            },
+            || {
+                check()?;
+                if self.scheduled.script_revision() != revision {
+                    return Err(LockAborted.into());
+                }
+                Ok(())
+            },
+        )
+        .await
+        .map_err(|_| error())?;
         let result = project(&target, revision, schedules, index.run_log);
         target
             .disclose(request.index, chats, &authority, result)
@@ -302,19 +283,24 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         input: &ScriptListSchedules,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        self.read_schedules(request, input, |_, revision, schedules, _| {
-            let total = schedules.len();
-            let items = schedules
-                .into_iter()
-                .skip(input.offset.unwrap_or_default() as usize)
-                .take(input.limit.unwrap_or(20) as usize)
-                .collect();
-            ScriptCallResult::ListSchedules(ScriptListSchedulesResult {
-                revision,
-                total,
-                items,
-            })
-        })
+        self.read_schedules(
+            request,
+            input,
+            ChatScheduleRead::List,
+            |_, revision, schedules, _| {
+                let total = schedules.len();
+                let items = schedules
+                    .into_iter()
+                    .skip(input.offset.unwrap_or_default() as usize)
+                    .take(input.limit.unwrap_or(20) as usize)
+                    .collect();
+                ScriptCallResult::ListSchedules(ScriptListSchedulesResult {
+                    revision,
+                    total,
+                    items,
+                })
+            },
+        )
         .await
     }
 
@@ -360,9 +346,14 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         input: &ScriptScheduleHistory,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        self.read_schedules(request, input, |target, _, schedules, run_log| {
-            ScriptCallResult::ScheduleHistory(history(schedules, run_log, &target.chat, input))
-        })
+        self.read_schedules(
+            request,
+            input,
+            ChatScheduleRead::History(input.schedule_id.as_deref()),
+            |target, _, schedules, run_log| {
+                ScriptCallResult::ScheduleHistory(history(schedules, run_log, &target.chat, input))
+            },
+        )
         .await
     }
     pub(in crate::chat_surface::agent_commands::scripts::operations) async fn change_schedule(
@@ -473,10 +464,7 @@ impl Operations {
                 ScriptEffectStatus::Unknown,
             ),
         };
-        let disclosure = authority.proof.take().map(|proof| {
-            let source = authority.check.clone();
-            Rc::new(move || source() && proof() && target.current(&chats)) as ScriptDisclosureGuard
-        });
+        let disclosure = authority.take_disclosure(Rc::new(move || target.current(&chats)));
         Ok(ScriptHostOutcome {
             answer,
             disclosure,
@@ -726,10 +714,9 @@ mod tests {
         let heartbeat = std::cell::Cell::new(false);
         let rechecked = std::cell::Cell::new(false);
         let target = target();
-        let ids = prompts.iter().map(|p| p.id.clone()).collect();
-        let read = target.summaries(
-            ids,
-            |id| prompts.iter().find(|p| p.id == id).cloned(),
+        let read = Target::summaries(
+            (0..prompts.len()).collect(),
+            |position| target.summary(&prompts[position]),
             || {
                 rechecked.set(heartbeat.get());
                 Ok(())
@@ -755,6 +742,30 @@ mod tests {
         entry.prompt = "arbitrary".into();
         assert!(target().project(&entry).is_none());
     }
+    #[test]
+    fn summaries_require_canonical_actions_and_valid_schedule_fields() {
+        let target = target();
+        let mut entry = prompt();
+        assert!(target.summary(&entry).is_some());
+        entry.id = "unsafe/id".into();
+        assert!(target.summary(&entry).is_none());
+        entry = prompt();
+        entry.name = Some("named".into());
+        assert!(target.summary(&entry).is_none());
+        entry = prompt();
+        entry.prompt = garcon_schedule_action_content("text").replace('\n', "");
+        assert!(target.summary(&entry).is_none());
+        entry.prompt = garcon_schedule_action_content(&"x".repeat(SCRIPT_MAX_VALUE_BYTES));
+        assert!(target.summary(&entry).is_none());
+        entry = prompt();
+        entry.schedule = ScheduledPromptSchedule::Recurring(RecurringScheduledPromptSchedule {
+            next_run_at: "2030-01-01T00:00:00.000Z".into(),
+            interval_minutes: 60,
+            end_at: Some("2029-01-01T00:00:00.000Z".into()),
+        });
+        assert!(target.summary(&entry).is_none());
+    }
+
     #[test]
     fn history_filters_before_limiting_and_omits_private_details() {
         let run = |id: &str, at: &str| ScheduledPromptRunLogEntry {

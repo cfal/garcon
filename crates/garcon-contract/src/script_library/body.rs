@@ -5,21 +5,30 @@ use ruff_python_ast::{
     visitor::{self, Visitor},
 };
 
-const PURE: &str = "len range enumerate sorted sum min max abs all any zip reversed round int float bool list dict tuple str";
+const PURE: &str = "len range enumerate sorted sum min max abs all any zip reversed round int float bool list dict tuple";
 const METHODS: &str = "get keys values items copy update append extend insert pop remove reverse sort count index join split splitlines strip lstrip rstrip lower upper replace startswith endswith find isdigit isalpha";
 
 fn has(words: &str, name: &str) -> bool {
     words.split_ascii_whitespace().any(|word| word == name)
 }
-fn host(name: &str) -> bool {
-    ScriptFunction::all().any(|f| f.qualified_name() == name)
+
+pub fn is_script_method(name: &str) -> bool {
+    has(METHODS, name)
+}
+
+pub fn is_script_builtin(name: &str) -> bool {
+    has(PURE, name)
+}
+
+fn pure(name: &str) -> bool {
+    name == "str" || is_script_builtin(name)
 }
 
 pub(super) fn reserved(name: &str) -> bool {
     !name.is_ascii()
         || name.starts_with('_')
-        || host(name)
-        || has(PURE, name)
+        || ScriptFunction::from_qualified_name(name).is_some()
+        || pure(name)
         || has(
             "preamble persist tickets args emit_signal agent shell user_decision workflow bundled_text type eval exec hash id repr print format open getattr setattr globals locals asyncio object super vars dir input bytes set frozenset",
             name,
@@ -92,9 +101,14 @@ impl Analysis<'_> {
 
     fn call(&mut self, c: &ruff_python_ast::ExprCall) {
         let target = &self.source[span(c.func.as_ref())];
-        if host(target) || has(PURE, target) {
+        let host = ScriptFunction::from_qualified_name(target);
+        if host.is_some() || pure(target) {
             if !c.arguments.keywords.is_empty() {
                 self.scope.error = Some("Use positional calls".into())
+            } else if host.is_some_and(|function| {
+                !function.argument_count().contains(&c.arguments.args.len())
+            }) {
+                self.scope.error = Some(format!("Invalid arguments to {target}"));
             }
         } else if let Expr::Name(n) = &*c.func
             && let Some(Stmt::FunctionDef(f)) = self.symbols.get(n.id.as_str())
@@ -109,7 +123,7 @@ impl Analysis<'_> {
             }
             self.scope.definition.dependencies.insert(n.id.to_string());
         } else if let Expr::Attribute(a) = &*c.func
-            && has(METHODS, &a.attr)
+            && is_script_method(&a.attr)
         {
             self.visit_expr(&a.value);
             let mut seen = BTreeSet::new();
@@ -216,7 +230,8 @@ impl<'a> Visitor<'a> for Analysis<'_> {
                 }
                 visitor::walk_expr(self, e);
             }
-            Expr::Attribute(_) if &self.source[span(e)] == "tickets.clear" => {}
+            Expr::Attribute(a)
+                if a.ctx == ExprContext::Load && &self.source[span(e)] == "tickets.clear" => {}
             Expr::ListComp(c) => self.comprehension(&c.generators, &[&c.elt]),
             Expr::DictComp(c) => {
                 if let Some(key) = c.key.as_deref() {

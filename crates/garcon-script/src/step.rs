@@ -330,9 +330,8 @@ fn evaluate(
                         if index >= SCRIPT_MAX_CALLS {
                             return Err(invalid().into());
                         }
-                        let function = ScriptFunction::all()
-                            .find(|f| f.qualified_name() == name)
-                            .ok_or_else(invalid)?;
+                        let function =
+                            ScriptFunction::from_qualified_name(&name).ok_or_else(invalid)?;
                         let args = arguments(proposal.args, name == "tickets.update")
                             .ok_or_else(invalid)?;
                         let call = parse_call(function, args).ok_or_else(invalid)?;

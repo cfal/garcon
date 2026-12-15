@@ -1,3 +1,5 @@
+import { CommandRequestValidationError } from '../command-request-validation.js';
+import { normalizeOrderedPreambleIds, PREAMBLE_MAX_COUNT } from '../preambles.js';
 import { describe, expect, it } from 'bun:test';
 import {
   CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES,
@@ -86,6 +88,53 @@ describe('chat preamble selection contracts', () => {
       tags: [],
       unexpected: 1,
     })).toThrow('unexpected is not supported');
+  });
+
+  it('preserves remote preview field order for omitted and explicit selections', () => {
+    const input = {
+      executorId: '22222222-2222-4222-8222-222222222222',
+      projectPath: '/repo',
+      agentId: 'codex',
+      tags: [],
+    };
+    expect(Object.keys(parsePreambleSelectionPreviewRequest(input))).toEqual([
+      'executorId', 'projectPath', 'agentId', 'tags',
+    ]);
+    expect(Object.keys(parsePreambleSelectionPreviewRequest({ ...input, orderedPreambleIds: [] }))).toEqual([
+      'projectPath', 'agentId', 'executorId', 'tags', 'orderedPreambleIds',
+    ]);
+  });
+
+  it('reports the first ordered selection failure and preserves required fields', () => {
+    const preview = { projectPath: '/repo', agentId: 'claude', tags: [] };
+    expect(() => parseUpdateChatPreambleSelectionRequest({})).toThrow('orderedPreambleIds is required');
+    for (const [orderedPreambleIds, message] of [
+      [null, 'must be an array'],
+      [Array(PREAMBLE_MAX_COUNT + 1).fill(null), 'is too long'],
+      [[ID_A, `${ID_A}:review`, null], 'contains a duplicate ID'],
+      [[ID_A, null, ID_A], 'contains an invalid preamble ID'],
+    ]) {
+      const parse = () => parsePreambleSelectionPreviewRequest({ ...preview, orderedPreambleIds });
+      expect(parse).toThrow(CommandRequestValidationError);
+      expect(parse).toThrow(`orderedPreambleIds ${message}`);
+      expect(normalizeOrderedPreambleIds(orderedPreambleIds)).toBeNull();
+    }
+  });
+
+  it('allows grouped previews only for distinct catalog IDs', () => {
+    const preview = (orderedPreambleIds) => parsePreambleSelectionPreviewResponse({
+      success: true,
+      canonicalProjectPath: '/repo',
+      orderedPreambleIds,
+      projection: {
+        catalogRevision: 1,
+        eligiblePreambles: orderedPreambleIds.map((id) => ({ id, title: 'Guidance' })),
+        unavailable: [],
+      },
+    });
+    const ids = [`${ID_A}:review`, `${ID_B}:build`];
+    expect(preview(ids)?.orderedPreambleIds).toEqual(ids);
+    expect(preview([`${ID_A}:review`, `${ID_A}:build`])).toBeNull();
   });
 
   it('requires canonical UUID order in preview requests but allows omitted IDs', () => {

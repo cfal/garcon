@@ -7,8 +7,9 @@ use crate::{
     schedule_duration::{SCHEDULE_IN_MAX_DELAY_MINUTES, SCHEDULE_IN_MIN_DELAY_MINUTES},
     scheduled_prompts::{
         SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX, SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN,
-        SCHEDULED_PROMPT_MAX_COUNT, ScheduleForChatFirstRun, ScheduledPromptBusyBehavior,
-        ScheduledPromptRunOutcome,
+        SCHEDULED_PROMPT_MAX_COUNT, ScheduleForChatFirstRun, ScheduledPrompt,
+        ScheduledPromptBusyBehavior, ScheduledPromptRunOutcome, ScheduledPromptSchedule,
+        ScheduledPromptTarget,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -84,10 +85,9 @@ fn valid_recurrence(interval: Option<u64>, end: Option<&str>) -> bool {
     }) && end.is_none_or(|at| interval.is_some() && canonical_instant(at))
 }
 
-fn action_round_trips(body: &str) -> bool {
-    let content = garcon_schedule_action_content(body);
-    parse_garcon_schedule_action(&content)
-        .is_some_and(|action| garcon_schedule_action_content(&action.body) == content)
+fn canonical_action_body(content: &str) -> Option<String> {
+    let action = parse_garcon_schedule_action(content)?;
+    (garcon_schedule_action_content(&action.body) == content).then_some(action.body)
 }
 
 const SCHEDULE_MAX_BYTES: usize = SCRIPT_MAX_VALUE_BYTES - 1024;
@@ -106,7 +106,38 @@ impl ScriptSchedule {
         script_fits_encoded(&absolute, SCHEDULE_MAX_BYTES)
     }
 
+    pub fn from_stored_prompt(prompt: &ScheduledPrompt) -> Option<Self> {
+        let ScheduledPromptTarget::ExistingChat(target) = &prompt.target else {
+            return None;
+        };
+        if prompt.name.is_some() || !valid_id(&prompt.id) {
+            return None;
+        }
+        let body = canonical_action_body(&prompt.prompt)?;
+        let (next_run_at, interval_minutes, end_at) = match &prompt.schedule {
+            ScheduledPromptSchedule::Once(s) => (&s.next_run_at, None, None),
+            ScheduledPromptSchedule::Recurring(s) => {
+                (&s.next_run_at, Some(s.interval_minutes), s.end_at.clone())
+            }
+        };
+        let definition = Self {
+            first_run: ScheduleForChatFirstRun::At {
+                at_utc: next_run_at.clone(),
+            },
+            interval_minutes,
+            end_at,
+            busy: target.busy_behavior,
+            body,
+        };
+        definition.valid_fields().then_some(definition)
+    }
+
     pub fn is_valid(&self) -> bool {
+        self.valid_fields()
+            && canonical_action_body(&garcon_schedule_action_content(&self.body)).is_some()
+    }
+
+    fn valid_fields(&self) -> bool {
         let first_run_valid = match &self.first_run {
             ScheduleForChatFirstRun::After { minutes } => {
                 garcon_js::is_safe_integer(minutes.0)
@@ -122,7 +153,6 @@ impl ScriptSchedule {
             && valid_recurrence(self.interval_minutes, self.end_at.as_deref())
             && self.fits_absolute_projection()
             && garcon_schedule_body_is_valid(&self.body)
-            && action_round_trips(&self.body)
     }
 }
 

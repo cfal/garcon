@@ -1030,7 +1030,7 @@ fn workflow_chat_prompt(id: &str) -> (ScheduledPrompt, WorkflowPromptGrant) {
 }
 
 #[test]
-fn chat_ids_preserve_store_order_and_include_disabled_schedules() {
+fn chat_positions_preserve_store_order_and_include_disabled_schedules() {
     let workspace = tempfile::tempdir().unwrap();
     let store = store(&workspace);
     let (mut other, _) = workflow_chat_prompt("other");
@@ -1046,9 +1046,14 @@ fn chat_ids_preserve_store_order_and_include_disabled_schedules() {
         other,
         disabled,
     ];
-    assert_eq!(store.ids_for_chat("123"), ["z", "a"]);
-    assert_eq!(store.ids_for_chat("456"), ["other"]);
-    assert!(store.ids_for_chat("missing").is_empty());
+    assert_eq!(store.positions_for_chat("123", None), [0, 3]);
+    assert_eq!(store.positions_for_chat("456", None), [2]);
+    assert!(store.positions_for_chat("123", Some("other")).is_empty());
+    assert_eq!(store.positions_for_chat("123", Some("a")), [3]);
+    let revision = store.revision();
+    assert_eq!(store.project_at(revision, 3, |p| p.enabled), Some(false));
+    store.file.borrow_mut().revision += 1;
+    assert_eq!(store.project_at(revision, 3, |p| p.enabled), None);
 }
 
 #[tokio::test]

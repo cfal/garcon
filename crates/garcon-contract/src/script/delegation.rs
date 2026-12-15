@@ -98,6 +98,10 @@ impl ScriptWatchTurns {
 }
 
 impl ScriptGetTurn {
+    pub fn page_bytes(&self) -> usize {
+        self.limit_bytes.unwrap_or(PAGE_BYTES).min(PAGE_BYTES) as usize
+    }
+
     pub(super) fn is_valid(&self) -> bool {
         valid_id(&self.turn_id)
             && self
@@ -116,10 +120,36 @@ impl ScriptGetTurnResult {
                 self.status.as_str(),
                 "running" | "completed" | "failed" | "interrupted" | "unknown"
             )
-            && bytes <= request.limit_bytes.unwrap_or(PAGE_BYTES) as usize
+            && bytes <= request.page_bytes()
             && self.next_offset.is_none_or(|next| {
                 bytes > 0
                     && request.offset.unwrap_or_default().checked_add(bytes as u32) == Some(next)
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turn_page_clamps_projection_without_accepting_invalid_limits() {
+        let mut request = ScriptGetTurn {
+            chat_id: ChatId::parse_str("1700000000000001").unwrap(),
+            turn_id: "turn".into(),
+            offset: None,
+            limit_bytes: None,
+        };
+        for (limit, bytes, valid) in [
+            (None, 10_000, true),
+            (Some(0), 0, false),
+            (Some(1), 1, true),
+            (Some(10_000), 10_000, true),
+            (Some(10_001), 10_000, false),
+        ] {
+            request.limit_bytes = limit;
+            assert_eq!(request.page_bytes(), bytes);
+            assert_eq!(request.is_valid(), valid);
+        }
     }
 }

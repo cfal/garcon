@@ -1,22 +1,45 @@
 use garcon_base::task_worker::TaskFailure;
 use garcon_contract::{
+    chat_export_contracts::TranscriptExportResponse,
+    chat_handoff_artifact_contracts::ChatHandoffArtifactResponse,
     chat_id::ChatId,
     script::{SCRIPT_DOCUMENT_PAGE_BYTES, ScriptExportChatResult, script_document_cursor},
 };
 use garcon_interface::domain_error::DomainError;
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Document {
+#[derive(Debug)]
+pub(crate) struct Document {
     chat_id: ChatId,
     transcript_view_id: String,
     last_ordinal: u64,
     document: String,
 }
 
+impl From<TranscriptExportResponse> for Document {
+    fn from(response: TranscriptExportResponse) -> Self {
+        Self {
+            chat_id: response.chat_id,
+            transcript_view_id: response.transcript_view_id,
+            last_ordinal: response.last_ordinal,
+            document: response.document,
+        }
+    }
+}
+
+impl From<ChatHandoffArtifactResponse> for Document {
+    fn from(response: ChatHandoffArtifactResponse) -> Self {
+        Self {
+            chat_id: response.chat_id,
+            transcript_view_id: response.transcript_view_id,
+            last_ordinal: response.last_ordinal,
+            document: response.document,
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct DocumentPageRequest {
     pub chat_id: ChatId,
     pub view_id: String,
@@ -36,14 +59,11 @@ impl DocumentPageRequest {
             .transpose()
     }
 
-    pub(super) fn extract(
+    pub(crate) fn extract(
         &self,
-        bytes: Vec<u8>,
+        document: Document,
         stop: &CancellationToken,
     ) -> Result<Option<ScriptExportChatResult>, TaskFailure> {
-        let document: Document = garcon_js::json::from_slice(&bytes)
-            .map_err(|_| TaskFailure::new("Invalid rendered document"))?;
-        drop(bytes);
         if self.chat_id != document.chat_id
             || self.view_id != document.transcript_view_id
             || !(4..=SCRIPT_DOCUMENT_PAGE_BYTES).contains(&self.limit_bytes)
@@ -92,7 +112,7 @@ impl DocumentPageRequest {
     }
 }
 
-pub(super) fn stale_document() -> DomainError {
+pub(crate) fn stale_document() -> DomainError {
     DomainError::new(
         garcon_contract::error_codes::ErrorCode::STALE_TRANSCRIPT_VIEW,
         "Transcript projection changed",
@@ -114,13 +134,17 @@ mod tests {
             cursor: None,
             limit_bytes: 4,
         };
-        let render = |text: &str, ordinal: u64| {
-            serde_json::to_vec(&serde_json::json!({
-            "chatId":"1785337200123456", "transcriptViewId":"view", "lastOrdinal":ordinal, "document":text
-        })).unwrap()
+        let render = |text: &str, ordinal: u64| Document {
+            chat_id: ChatId::parse_str("1785337200123456").unwrap(),
+            transcript_view_id: "view".into(),
+            last_ordinal: ordinal,
+            document: text.into(),
         };
         let stop = CancellationToken::new();
         let text = "abc𐐀z";
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        assert!(request.extract(render(text, 1), &cancelled).is_err());
         let first = request.extract(render(text, 1), &stop).unwrap().unwrap();
         assert_eq!(first.document, "abc");
         request.cursor = first.next_cursor;

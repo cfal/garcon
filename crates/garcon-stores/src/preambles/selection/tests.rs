@@ -528,7 +528,8 @@ fn named_group_projects_qualified_id_and_renders_only_permitted_guidance() {
     assert!(content.contains("<garcon-script>"));
     assert!(!content.contains("Owner only") && !content.contains("return body"));
     assert!(catalog.preambles[0].definition.content.is_empty());
-    let libraries = selected_script_libraries(&saved, &catalog, "/repo", None).unwrap();
+    let libraries =
+        script_libraries_for_entries(&saved, &catalog.preambles, "/repo", None).unwrap();
     assert_eq!(libraries[0].group, "member");
     assert_eq!(libraries[0].exports, ["send_note"]);
     assert!(!libraries[0].source.contains("preamble("));
@@ -570,11 +571,11 @@ fn rejects_bad_groups_collisions_and_out_of_scope_scripts() {
     }
     let stale = selection(&[MISSING]);
     assert!(
-        existing_script_libraries(&stale, &catalog, "/repo", None)
+        script_libraries_for_entries(&stale, &catalog.preambles, "/repo", None)
             .unwrap()
             .is_empty()
     );
-    assert!(selected_script_libraries(&stale, &catalog, "/repo", None).is_err());
+    assert!(script_requirements(&stale, &catalog, "/repo", None).is_err());
     let scoped = snapshot([preamble(
         A,
         "Scoped",
@@ -646,11 +647,70 @@ fn strict_requirements_reject_export_collisions_and_unavailable_text() {
         selection(&[C]),
     ] {
         assert!(script_requirements(&saved, &catalog, "/repo", None).is_err());
-        assert!(selected_script_libraries(&saved, &catalog, "/repo", None).is_err());
     }
     assert!(
-        existing_script_libraries(&selection(&[C]), &catalog, "/repo", None)
+        script_libraries_for_entries(&selection(&[C]), &catalog.preambles, "/repo", None)
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn strict_selection_reports_the_first_invalid_entry() {
+    let catalog = snapshot([preamble(A, "Text", "ordinary", Value::Null)]);
+    for (ids, expected) in [
+        ([A, A, MISSING], "Select only one group per preamble"),
+        (
+            [MISSING, A, A],
+            "Requested preamble is missing or out of scope",
+        ),
+    ] {
+        let error: Box<dyn std::error::Error> =
+            script_requirements(&selection(&ids), &catalog, "/repo", None)
+                .unwrap_err()
+                .into();
+        assert_eq!(as_domain_error(error.as_ref()).unwrap().message, expected);
+    }
+}
+
+#[test]
+fn validation_and_pinning_apply_the_same_expanded_source_limit() {
+    let source = format!(
+        "def choose():\n{}preamble(name='Size', groups={{'default': {{'exports': [choose]}}}})",
+        "    value = 'self:default'\n".repeat(1400)
+    );
+    let catalog = snapshot([preamble(A, "Size", "", json!({"script":source}))]);
+    let saved = selection(&[A]);
+    for error in [
+        script_requirements(&saved, &catalog, "/repo", None).unwrap_err(),
+        validate_script_selection(&saved, &catalog, "/repo", None).unwrap_err(),
+        script_libraries_for_entries(&saved, &catalog.preambles, "/repo", None).unwrap_err(),
+    ] {
+        let error: Box<dyn std::error::Error> = error.into();
+        assert_eq!(
+            as_domain_error(error.as_ref()).unwrap().message,
+            "Selected preamble exceeds 64 KiB"
+        );
+    }
+}
+
+#[test]
+fn projection_keeps_the_first_group_when_saved_ids_share_a_base() {
+    let catalog = snapshot([preamble(A, "Notes", "", json!({"script":ROLES}))]);
+    let named = format!("{A}:member");
+    for [first, duplicate] in [[named.as_str(), A], [A, named.as_str()]] {
+        let saved = selection(&[first, duplicate]);
+        let projection = project_preamble_selection(&saved, &catalog, "/repo", None);
+        assert_eq!(
+            json!(projection.eligible_preambles),
+            json!([{"id": first, "title": "Notes"}])
+        );
+        assert_eq!(
+            json!(projection.unavailable),
+            json!([{"id": duplicate, "reason": "missing"}])
+        );
+        let resolved = resolve_preamble_selection(&saved, &catalog, "/repo", None);
+        assert_eq!(resolved.eligible[0].id, A);
+        assert_eq!(resolved.unavailable, projection.unavailable);
+    }
 }

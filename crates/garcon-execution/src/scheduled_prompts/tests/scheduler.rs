@@ -52,24 +52,55 @@ async fn checked_reads_select_one_chat_in_a_full_collection_of_future_prompts() 
     f.scheduler.start(f.clock.now_ms()).await.unwrap();
     let index = f
         .scheduler
-        .chat_index_after_reconciliation_checked("123", || Ok(()))
+        .chat_index_after_reconciliation_checked("123", ChatScheduleRead::List, || Ok(()))
         .await
         .unwrap();
     assert_eq!(index.revision, 7);
     assert!(index.run_log.is_empty());
-    assert_eq!(index.ids.len(), SCHEDULED_PROMPT_MAX_COUNT / 2);
-    assert_eq!(index.ids[0], "future-0");
-    assert_eq!(index.ids[1], "future-2");
-    let last = index.ids.last().unwrap();
-    let found = f
+    assert_eq!(
+        index.positions,
+        (0..SCHEDULED_PROMPT_MAX_COUNT)
+            .step_by(2)
+            .collect::<Vec<_>>()
+    );
+    let history = f
         .scheduler
-        .read_after_reconciliation_checked(|| Ok(()), || f.store.get(last))
+        .chat_index_after_reconciliation_checked(
+            "123",
+            ChatScheduleRead::History(Some("future-498")),
+            || Ok(()),
+        )
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(&found.id, last);
-    assert_eq!(found.prompt.len(), 60 * 1024);
+    assert_eq!(history.positions, [498]);
+
+    assert_eq!(
+        f.store
+            .project_at(history.revision, history.positions[0], |p| p.prompt.len()),
+        Some(60 * 1024)
+    );
     assert_eq!(f.store.revision(), 7);
+}
+
+#[tokio::test]
+async fn only_history_reads_include_the_run_log() {
+    let f = Fixture::new().await;
+    f.scheduler.create(0, &definition(FIRST)).await.unwrap();
+    f.time(FIRST);
+    (f.cron.at(FIRST).callback)().await;
+    let list = f
+        .scheduler
+        .chat_index_after_reconciliation_checked("123", ChatScheduleRead::List, || Ok(()))
+        .await
+        .unwrap();
+    let history = f
+        .scheduler
+        .chat_index_after_reconciliation_checked("123", ChatScheduleRead::History(None), || Ok(()))
+        .await
+        .unwrap();
+    assert!(list.run_log.is_empty());
+    assert_eq!(history.run_log.len(), 1);
+    assert_eq!(list.positions, history.positions);
 }
 
 #[tokio::test]

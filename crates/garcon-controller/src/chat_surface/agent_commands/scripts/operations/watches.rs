@@ -54,11 +54,7 @@ impl Operations {
         };
         let permit = self.ask(request, &source, &operation).await?;
         self.check_request(request)?;
-        let permit = self
-            .approvals
-            .recheck(permit, &operation)
-            .map_err(|cause| policy_error(request.index, function_name(&request.call), cause))?;
-        let approvals = self.approvals.clone();
+        let disclosure = self.recheck_approval(request, permit, &operation)?;
         let scope = self.scope.clone();
         let origin = request.invocation.origin.clone();
         if !targets.iter().all(|binding| binding.is_current(&scope)) {
@@ -72,9 +68,8 @@ impl Operations {
                 current
             })
             .collect();
-        let current: ScriptDisclosureGuard = Rc::new(move || {
-            scope.is_current(&origin) && approvals.recheck_disclosure(&permit).is_ok()
-        });
+        let current: ScriptDisclosureGuard =
+            Rc::new(move || scope.is_current(&origin) && disclosure());
         current().then_some((current, members)).ok_or_else(refuse)
     }
 

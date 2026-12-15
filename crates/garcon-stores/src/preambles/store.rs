@@ -1,11 +1,7 @@
 use crate::persistence::Persistence;
 use garcon_base::reference_retention::RetainReferences;
 use std::path::Path;
-use std::{
-    collections::{HashMap, HashSet},
-    error::Error,
-    rc::Rc,
-};
+use std::{collections::HashSet, error::Error, rc::Rc};
 
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
@@ -394,13 +390,9 @@ impl PreambleStore {
             return true;
         }
         self.catalog.with_state(|file| {
-            let by_id: HashMap<_, _> = file
-                .preambles
-                .iter()
-                .map(|entry| (entry.id.as_str(), entry))
-                .collect();
+            let by_id = super::selection::preamble_lookup(&file.preambles, libraries.len());
             libraries.iter().all(|library| {
-                by_id.get(library.id.as_str()).is_some_and(|entry| {
+                by_id(&library.id).is_some_and(|entry| {
                     super::matching::preamble_scope_matches(entry, path, executor)
                         && entry.definition.script.as_ref().is_some_and(|source| {
                             source.library().groups.contains_key(&library.group)

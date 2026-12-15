@@ -47,7 +47,7 @@ export {
   type AskUserQuestionDecisionResponse,
   type AskUserQuestionSkippedResponse,
 } from './ask-user-question-response.js';
-import { isPreambleSelectionId, preambleCatalogId, PREAMBLE_MAX_COUNT, type PreambleId } from './preambles.js';
+import { optionalOrderedPreambleIds, type PreambleId } from './preambles.js';
 import type { ChatStopOutcome, UserMessagePresentation } from './chat-types.js';
 import {
   CommandRequestValidationError,
@@ -580,27 +580,6 @@ export function parseStartChatCommandRequest(value: unknown): StartChatCommandRe
     ...(userMessagePresentation === undefined ? {} : { userMessagePresentation }),
     ...(orderedPreambleIds === undefined ? {} : { orderedPreambleIds }),
   };
-}
-
-function optionalOrderedPreambleIds(value: unknown): readonly PreambleId[] | undefined {
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value)) {
-    throw new CommandRequestValidationError('orderedPreambleIds must be an array');
-  }
-  if (value.length > PREAMBLE_MAX_COUNT) {
-    throw new CommandRequestValidationError('orderedPreambleIds is too long');
-  }
-  const ids: PreambleId[] = [];
-  for (const item of value) {
-    if (!isPreambleSelectionId(item)) {
-      throw new CommandRequestValidationError('orderedPreambleIds contains an invalid preamble ID');
-    }
-    if (ids.some((id) => preambleCatalogId(id) === preambleCatalogId(item))) {
-      throw new CommandRequestValidationError('orderedPreambleIds contains a duplicate ID');
-    }
-    ids.push(item);
-  }
-  return ids;
 }
 
 function clientChatStartOrigin(value: unknown): ClientChatStartOrigin {

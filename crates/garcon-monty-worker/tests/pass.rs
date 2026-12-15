@@ -1181,6 +1181,8 @@ fn libraries_cannot_run_initializers_or_replace_bindings() {
 #[test]
 fn library_sites_preserve_authored_lines_and_host_arity() {
     for call in [
+        "tickets.list()",
+        "tickets.edit_comment({})",
         "reply_parent('ok')",
         "retire_child('child')",
         "watch_turns([])",
@@ -1199,6 +1201,8 @@ fn library_sites_preserve_authored_lines_and_host_arity() {
         );
     }
     for call in [
+        "tickets.list({}, {})",
+        "tickets.edit_comment()",
         "reply_parent()",
         "retire_child(1,2)",
         "watch_turns()",

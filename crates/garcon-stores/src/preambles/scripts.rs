@@ -8,7 +8,6 @@ use garcon_contract::{
     template_tokens::TEMPLATE_VALIDATION_VALUES,
 };
 use garcon_js::utf16;
-use std::rc::Rc;
 
 fn invalid(message: impl Into<String>) -> PreambleDomainError {
     PreambleDomainError::new(PreambleErrorCode::VALIDATION_FAILED, message, 400)
@@ -29,8 +28,8 @@ pub(super) fn guidance(group: &LibraryGroup) -> String {
     }
 }
 
-pub fn preview_library(source: &str) -> Result<Rc<Library>> {
-    let parsed = Rc::new(parse_library(source).map_err(invalid)?);
+pub fn preview_library(source: &str) -> Result<Library> {
+    let parsed = parse_library(source).map_err(invalid)?;
     validate_guidance(&parsed)?;
     Ok(parsed)
 }
@@ -69,10 +68,11 @@ mod tests {
     #[test]
     fn previews_are_independent_and_validate_all_guidance() {
         let source = "preamble(name='Preview', groups={'default': {'guidance': 'Hello'}})";
-        let preview = preview_library(source).unwrap();
+        let mut preview = preview_library(source).unwrap();
         let next = preview_library(source).unwrap();
         assert_eq!(preview, next);
-        assert!(!Rc::ptr_eq(&preview, &next));
+        preview.groups.clear();
+        assert_eq!(next.groups["default"].guidance, "Hello");
         let oversized = source.replace("Hello", &"x".repeat(PREAMBLE_CONTENT_MAX_LENGTH + 1));
         assert!(preview_library(&oversized).is_err());
     }

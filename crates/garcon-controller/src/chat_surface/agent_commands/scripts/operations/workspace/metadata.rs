@@ -183,9 +183,7 @@ impl Operations {
             return Err(refused());
         }
         authority.admit().map_err(|_| refused())?;
-        let proof = authority.proof.take().ok_or_else(refused)?;
-        let source = authority.check.clone();
-        let disclosure: ScriptDisclosureGuard = Rc::new(move || source() && current() && proof());
+        let disclosure = authority.take_disclosure(current).ok_or_else(refused)?;
         Ok((chat, disclosure))
     }
 

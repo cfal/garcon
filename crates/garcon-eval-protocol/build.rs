@@ -9,6 +9,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "build.rs",
         "src/lib.rs",
         "src/types.rs",
+        "../garcon-contract/src/script/functions.rs",
         "../garcon-contract/src/script_library.rs",
         "../garcon-contract/src/script_library/body.rs",
         "../garcon-contract/src/script_library/declaration.rs",

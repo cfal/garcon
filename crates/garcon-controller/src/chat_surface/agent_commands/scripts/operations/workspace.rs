@@ -50,6 +50,22 @@ pub(super) fn approval_preview(mut text: String) -> String {
     text
 }
 
+fn ticket_change_preview(payload: &MarkupTicketMutationPayload) -> serde_json::Result<String> {
+    let mut preview = payload.clone();
+    let text = match &mut preview {
+        TicketMutationPayload::Create { input } => Some(&mut input.description),
+        TicketMutationPayload::Update(update) => update.patch.description.as_mut(),
+        TicketMutationPayload::Comment { body, .. }
+        | TicketMutationPayload::CommentEdit { body, .. } => Some(body),
+        TicketMutationPayload::Close { comment, .. } => comment.as_mut(),
+        _ => None,
+    };
+    if let Some(text) = text {
+        *text = approval_preview(std::mem::take(text));
+    }
+    serde_json::to_string(&preview)
+}
+
 pub(super) fn workspace_effect(
     call_index: u32,
     operation: ScriptFunction,
@@ -92,6 +108,12 @@ impl Authorized {
         Ok(())
     }
 
+    fn take_disclosure(&self, target: ScriptDisclosureGuard) -> Option<ScriptDisclosureGuard> {
+        let proof = self.proof.take()?;
+        let source = self.check.clone();
+        Some(Rc::new(move || source() && proof() && target()))
+    }
+
     async fn run_read<F>(
         &self,
         index: u32,
@@ -115,10 +137,7 @@ impl Authorized {
         F: Future<Output = ExecutorResult<T>>,
     {
         let refused = || read_error(index);
-        let proof = self.proof.take().ok_or_else(refused)?;
-        let source_current = self.check.clone();
-        let disclosure: ScriptDisclosureGuard =
-            Rc::new(move || source_current() && proof() && target_current());
+        let disclosure = self.take_disclosure(target_current).ok_or_else(refused)?;
         let read_current: ScriptDisclosureGuard = Rc::new({
             let disclosure = disclosure.clone();
             let prior = self.prior_disclosure.clone();
@@ -506,7 +525,9 @@ impl Operations {
                 "Schedule a prompt in this chat",
                 vec![
                     format!("Chat {chat}"),
-                    serde_json::to_string(schedule).map_err(|_| schedule_error(request.index))?,
+                    serde_json::to_string(schedule)
+                        .map(approval_preview)
+                        .map_err(|_| schedule_error(request.index))?,
                 ],
                 digest(&(chat, schedule)).map_err(|_| schedule_error(request.index))?,
             )
@@ -637,7 +658,7 @@ impl Operations {
                 ScriptPermissionKey::WriteTickets,
                 "Change a ticket",
                 vec![
-                    serde_json::to_string(payload)
+                    ticket_change_preview(payload)
                         .map_err(|_| ticket_unavailable(request.index))?,
                     project
                         .clone()

@@ -1,8 +1,10 @@
+import { CommandRequestValidationError } from './command-request-validation.js';
 import { CHAT_ID_TEMPLATE_TOKEN, RUNTIME_TEMPLATE_VARIABLES, expandTemplate, type RuntimeTemplateValues } from './template-tokens.js';
 import { isAgentId, type AgentId } from './agents.js';
 import { isSnippetShortName } from './snippets.js';
 import { normalizeTagSlug } from './tags.js';
 
+export const PREAMBLE_SCRIPT_MAX_BYTES = 64 * 1024;
 export const PREAMBLE_MAX_COUNT = 100;
 export const PREAMBLE_TITLE_MAX_CODE_POINTS = 120;
 export const PREAMBLE_CONTENT_MAX_LENGTH = 32_000;
@@ -63,6 +65,15 @@ export function preambleCatalogId(selection: string): string {
   return selection.split(':', 1)[0]!;
 }
 
+export function preambleSelectionGroup(selection: PreambleId): string {
+  return selection.split(':')[1] ?? 'default';
+}
+
+export function withPreambleSelectionGroup(selection: PreambleId, group: string): PreambleId {
+  const id = preambleCatalogId(selection);
+  return group === 'default' ? id : `${id}:${group}`;
+}
+
 export function isPreambleSelectionId(value: unknown): value is PreambleId {
   if (typeof value !== 'string') return false;
   const [id, group, extra] = value.split(':');
@@ -77,20 +88,35 @@ export interface ScriptPreamblePreview {
   readonly groups: Record<string, { guidance: string; signatures: string[]; exports: string[] }>;
 }
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
 export function normalizeScriptPreamblePreview(value: unknown): ScriptPreamblePreview | null {
   const raw = asRecord(value);
-  const groups = asRecord(raw?.groups);
-  if (!raw || !groups || !Object.hasOwn(groups, 'default') || !nonEmptyString(raw.name)
-    || (raw.description !== undefined && typeof raw.description !== 'string')
-    || (raw.version !== undefined && typeof raw.version !== 'string')) return null;
-  for (const [name, entry] of Object.entries(groups)) {
+  if (!raw) return null;
+  const { name, description, version } = raw;
+  const entries = asRecord(raw.groups);
+  if (!entries || !Object.hasOwn(entries, 'default') || typeof name !== 'string' || !name.trim()
+    || (description !== undefined && typeof description !== 'string')
+    || (version !== undefined && typeof version !== 'string')) return null;
+  const groups: ScriptPreamblePreview['groups'] = {};
+  for (const [key, entry] of Object.entries(entries)) {
     const group = asRecord(entry);
-    if (!GROUP_PATTERN.test(name) || !group || typeof group.guidance !== 'string') return null;
-    for (const list of [group.signatures, group.exports]) {
-      if (!Array.isArray(list) || !list.every((item) => typeof item === 'string')) return null;
-    }
+    if (!GROUP_PATTERN.test(key) || !group || typeof group.guidance !== 'string'
+      || !isStringArray(group.signatures) || !isStringArray(group.exports)) return null;
+    groups[key] = {
+      guidance: group.guidance,
+      signatures: [...group.signatures],
+      exports: [...group.exports],
+    };
   }
-  return value as ScriptPreamblePreview;
+  return {
+    name,
+    ...(description === undefined ? {} : { description }),
+    ...(version === undefined ? {} : { version }),
+    groups,
+  };
 }
 
 export type PreambleSelectionChoice =
@@ -100,16 +126,38 @@ export type PreambleSelectionChoice =
       readonly orderedPreambleIds: readonly PreambleId[];
     };
 
-export function normalizeOrderedPreambleIds(value: unknown): readonly PreambleId[] | null {
-  if (!Array.isArray(value) || value.length > PREAMBLE_MAX_COUNT) return null;
+function parseOrderedPreambleIds(value: readonly unknown[]): readonly PreambleId[] | string {
+  if (value.length > PREAMBLE_MAX_COUNT) return 'orderedPreambleIds is too long';
   const ids: PreambleId[] = [];
   const seen = new Set<PreambleId>();
   for (const id of value) {
-    if (!isPreambleSelectionId(id) || seen.has(preambleCatalogId(id))) return null;
-    seen.add(preambleCatalogId(id));
+    if (!isPreambleSelectionId(id)) return 'orderedPreambleIds contains an invalid preamble ID';
+    const catalogId = preambleCatalogId(id);
+    if (seen.has(catalogId)) return 'orderedPreambleIds contains a duplicate ID';
+    seen.add(catalogId);
     ids.push(id);
   }
   return ids;
+}
+
+export function requiredOrderedPreambleIds(value: readonly unknown[]): readonly PreambleId[] {
+  const result = parseOrderedPreambleIds(value);
+  if (typeof result === 'string') throw new CommandRequestValidationError(result);
+  return result;
+}
+
+export function optionalOrderedPreambleIds(value: unknown): readonly PreambleId[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    throw new CommandRequestValidationError('orderedPreambleIds must be an array');
+  }
+  return requiredOrderedPreambleIds(value);
+}
+
+export function normalizeOrderedPreambleIds(value: unknown): readonly PreambleId[] | null {
+  if (!Array.isArray(value)) return null;
+  const result = parseOrderedPreambleIds(value);
+  return typeof result === 'string' ? null : result;
 }
 
 export function normalizePreambleSelectionChoice(value: unknown): PreambleSelectionChoice | null {

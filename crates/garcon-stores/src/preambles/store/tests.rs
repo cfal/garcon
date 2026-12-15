@@ -812,6 +812,9 @@ preamble(name="Role", groups={
             };
             let current = store.script_libraries(&renamed, path, executor).unwrap();
             assert!(store.scripts_still_selected(&current, path, executor));
+            let mut mixed = current.clone();
+            mixed.extend(pinned);
+            assert!(!store.scripts_still_selected(&mixed, path, executor));
             store.remove(LOCAL.into(), 3, retain()).await.unwrap();
             assert!(!store.scripts_still_selected(&current, path, executor));
             assert!(store.scripts_still_selected(&[], path, executor));

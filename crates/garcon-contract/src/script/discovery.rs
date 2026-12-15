@@ -1,13 +1,9 @@
 use super::{SCRIPT_MAX_VALUE_BYTES, present, script_fits_encoded};
-use crate::{chat_id::ChatId, safe_id::is_safe_id};
+use crate::{chat_id::ChatId, safe_id::is_safe_id_text};
 use serde::{Deserialize, Serialize};
 
 fn valid_page(limit: Option<u32>) -> bool {
     limit.is_none_or(|n| (1..=100).contains(&n))
-}
-
-fn valid_id(id: &str) -> bool {
-    is_safe_id(&serde_json::Value::String(id.into()))
 }
 
 fn endpoint(id: &str) -> bool {
@@ -85,8 +81,8 @@ pub struct ScriptListModels {
 impl ScriptListModels {
     pub fn is_valid(&self) -> bool {
         valid_page(self.limit)
-            && valid_id(&self.agent_id)
-            && self.provider_id.as_deref().is_none_or(valid_id)
+            && is_safe_id_text(&self.agent_id)
+            && self.provider_id.as_deref().is_none_or(is_safe_id_text)
             && self.endpoint_id.as_deref().is_none_or(endpoint)
     }
 }
@@ -140,7 +136,7 @@ impl ScriptChatStatusResult {
             self.phase.as_str(),
             "idle" | "running" | "stopping" | "reconnecting"
         ) && !self.executor_id.is_empty()
-            && valid_id(&self.agent_id)
+            && is_safe_id_text(&self.agent_id)
             && script_fits_encoded(self, SCRIPT_MAX_VALUE_BYTES)
     }
 }
@@ -162,7 +158,7 @@ impl ScriptListAgentsResult {
     pub fn is_valid(&self) -> bool {
         !self.executor_id.is_empty()
             && self.items.len() <= 100
-            && self.items.iter().all(|i| valid_id(&i.agent_id))
+            && self.items.iter().all(|i| is_safe_id_text(&i.agent_id))
             && script_fits_encoded(self, SCRIPT_MAX_VALUE_BYTES)
     }
 }
@@ -186,7 +182,7 @@ impl ScriptListModelsResult {
             && self.items.len() <= 100
             && self.items.iter().all(|i| {
                 !i.model.is_empty()
-                    && i.provider_id.as_deref().is_none_or(valid_id)
+                    && i.provider_id.as_deref().is_none_or(is_safe_id_text)
                     && i.endpoint_id.as_deref().is_none_or(endpoint)
             })
             && script_fits_encoded(self, SCRIPT_MAX_VALUE_BYTES)

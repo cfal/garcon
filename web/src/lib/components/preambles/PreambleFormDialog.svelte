@@ -18,6 +18,7 @@
 	import { getAppShell, getLocalSettings, getModelCatalog, getSidebarSearch, getExecutors } from '$lib/context';
 	import {
 		PREAMBLE_CHAT_ID_TOKEN,
+		PREAMBLE_SCRIPT_MAX_BYTES,
 		type Preamble,
 		type PreambleDefinitionInput,
 	} from '$shared/preambles';
@@ -25,7 +26,7 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import * as m from '$lib/paraglide/messages.js';
-	import { PREAMBLE_SCRIPT_MAX_BYTES, PreambleFormState } from './preamble-form-state.svelte.js';
+	import { PreambleFormState } from './preamble-form-state.svelte.js';
 	import PreambleAutomaticFilters from './PreambleAutomaticFilters.svelte';
 
 	interface Props {
@@ -96,6 +97,7 @@
 		fileRequest++;
 		if (!open) return;
 		pythonDraft = '';
+		markdownEnabled = true;
 		form.reset(preamble);
 		pickerKey = null;
 		pickerFocusReturnTarget = null;

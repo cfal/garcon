@@ -13,6 +13,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import {
 		preambleCatalogId,
+		preambleSelectionGroup,
 		PREAMBLE_MAX_COUNT,
 		type Preamble,
 		type PreambleId,
@@ -164,7 +165,7 @@
 								{preamble.title}
 							</span>
 							{#if selected && preamble.script && reason === 'out-of-scope'}
-								<span class="block text-xs text-muted-foreground">{selection.split(':')[1] ?? 'default'}</span>
+								<span class="block text-xs text-muted-foreground">{preambleSelectionGroup(selection)}</span>
 							{:else if selected && preamble.script}
 								<ScriptGroupPicker script={preamble.script} {selection} {disabled} onSelect={onAdd} />
 							{/if}

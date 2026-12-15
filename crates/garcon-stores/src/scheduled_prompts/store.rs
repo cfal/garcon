@@ -681,11 +681,25 @@ impl ScheduledPromptStore {
         self.file.borrow().prompts.clone()
     }
 
-    pub fn ids_for_chat(&self, chat_id: &str) -> Vec<String> {
-        self.file.borrow().prompts.iter()
-            .filter(|prompt| matches!(&prompt.target, ScheduledPromptTarget::ExistingChat(target) if target.chat_id == chat_id))
-            .map(|prompt| prompt.id.clone())
+    pub fn positions_for_chat(&self, chat_id: &str, id: Option<&str>) -> Vec<usize> {
+        self.file.borrow().prompts.iter().enumerate()
+            .filter(|(_, prompt)| id.is_none_or(|id| prompt.id == id))
+            .filter(|(_, prompt)| matches!(&prompt.target, ScheduledPromptTarget::ExistingChat(target) if target.chat_id == chat_id))
+            .map(|(position, _)| position)
             .collect()
+    }
+
+    pub fn project_at<T>(
+        &self,
+        revision: u64,
+        position: usize,
+        project: impl FnOnce(&ScheduledPrompt) -> T,
+    ) -> Option<T> {
+        let file = self.file.borrow();
+        if file.revision != revision {
+            return None;
+        }
+        file.prompts.get(position).map(project)
     }
 
     pub fn references_api_provider(&self, id: &str) -> bool {

@@ -95,6 +95,29 @@ struct MessageTarget {
     permission_mode: garcon_contract::chat_modes::PermissionMode,
 }
 
+impl MessageTarget {
+    fn summary(&self) -> String {
+        format!(
+            "{} on {} ({}, {}, {})",
+            self.chat_id,
+            self.executor_id,
+            self.project,
+            self.route.model,
+            self.permission_mode.as_str()
+        )
+    }
+
+    fn recipient_preview(&self, limit: usize) -> String {
+        const MARKER: &str = "… [preview truncated]";
+        let mut line = self.summary();
+        if line.len() > limit {
+            line.truncate(line.floor_char_boundary(limit - MARKER.len()));
+            line.push_str(MARKER);
+        }
+        line
+    }
+}
+
 impl Operations {
     fn check_request(&self, request: &ScriptHostRequest<'_>) -> Result<(), ScriptResultError> {
         let function = function_name(&request.call);
@@ -172,15 +195,29 @@ impl Operations {
         Ok(permit)
     }
 
+    fn recheck_approval(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        permit: ScriptAuthorization,
+        operation: &ScriptOperation,
+    ) -> Result<ScriptDisclosureGuard, ScriptResultError> {
+        let proof = self
+            .approvals
+            .recheck(permit, operation)
+            .map_err(|cause| policy_error(request.index, function_name(&request.call), cause))?;
+        let approvals = self.approvals.clone();
+        Ok(Rc::new(move || {
+            approvals.recheck_disclosure(&proof).is_ok()
+        }))
+    }
+
     pub(crate) async fn call(&self, request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
         let result = match &request.call {
             ScriptCall::ReplyParent(input) => self.reply_parent(&request, input).await,
             ScriptCall::WatchTurns(input) => self.watch_turns(&request, input).await,
             ScriptCall::GetTurn(input) => self.get_turn(&request, input).await,
             ScriptCall::RetireChild(input) => self.retire_child(&request, input).await,
-            ScriptCall::ResumeChat(input) if input.allow_steer => {
-                self.resume_or_steer(&request, input).await
-            }
+            ScriptCall::ResumeChat(input) => self.resume_chat(&request, input).await,
             ScriptCall::SendMessage(message) => self.send_message(&request, message).await,
             ScriptCall::StartChat(start) => self.start_chat(&request, start).await,
             ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
@@ -240,14 +277,6 @@ impl Operations {
             ScriptCall::TicketWrite { reference, payload } => {
                 self.write_ticket(&request, reference.as_deref(), payload)
                     .await
-            }
-            ScriptCall::ResumeChat(resume) => {
-                self.child_control(
-                    &request,
-                    &resume.chat_id,
-                    delegation::ChildControl::Resume(resume),
-                )
-                .await
             }
             ScriptCall::StopChat(target) => {
                 self.child_control(&request, &target.chat_id, delegation::ChildControl::Stop)
@@ -392,15 +421,7 @@ impl Operations {
         {
             return Err(refused(request.index));
         }
-        let disclosure = Rc::new(
-            self.approvals
-                .recheck(permit, &operation)
-                .map_err(|error| policy_error(request.index, "send_message", error))?,
-        );
-        let disclosed: ScriptDisclosureGuard = Rc::new({
-            let approvals = self.approvals.clone();
-            move || approvals.recheck_disclosure(&disclosure).is_ok()
-        });
+        let disclosed = self.recheck_approval(request, permit, &operation)?;
         let effect_deadline = request.budget.deadline();
         let check = Rc::new({
             let disclosed = disclosed.clone();
@@ -564,6 +585,14 @@ fn to_policy_origin(origin: &ScriptInvocationOrigin) -> ExecutorResult<ScriptOri
     })
 }
 
+fn dispatch_deadline_ms(deadline: Instant) -> f64 {
+    garcon_base::performance_clock::performance_now_ms()
+        + deadline
+            .saturating_duration_since(Instant::now())
+            .as_secs_f64()
+            * 1000.0
+}
+
 fn digest(value: &impl serde::Serialize) -> ExecutorResult<[u8; 32]> {
     Ok(Sha256::digest(garcon_js::json::to_vec(value)?).into())
 }
@@ -575,6 +604,7 @@ fn message_operation(
     message: &ScriptSendMessage,
     targets: &[MessageTarget],
 ) -> ExecutorResult<ScriptOperation> {
+    const RECIPIENT_PREVIEW_BYTES: usize = 8 * 1024;
     let exact_digest = digest(&(sender, message, targets))?;
     Ok(ScriptOperation {
         request_ordinal: ordinal,
@@ -586,22 +616,15 @@ fn message_operation(
             summary: "Send a message to the listed chats".into(),
             details: targets
                 .iter()
-                .map(|target| {
-                    format!(
-                        "{} on {} ({}, {}, {})",
-                        target.chat_id,
-                        target.executor_id,
-                        target.project,
-                        target.route.model,
-                        target.permission_mode.as_str()
-                    )
-                })
+                .map(|target| target.recipient_preview(RECIPIENT_PREVIEW_BYTES / targets.len()))
                 .chain(std::iter::once(if message.hide_sender {
                     "Hide the sending chat".into()
                 } else {
                     format!("Show the sending chat: {sender}")
                 }))
-                .chain(std::iter::once(message.body.clone()))
+                .chain(std::iter::once(workspace::approval_preview(
+                    message.body.clone(),
+                )))
                 .collect(),
         },
     })

@@ -1,24 +1,11 @@
 import { expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { effectiveExecutorId } from '../../../contract/executors.js';
-import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { withTimeout } from '../../support/deferred.js';
-import { setChatScriptRules } from '../../support/garcon-script.js';
+import { resultFromModelInput, setChatScriptRules, waitForApproval, prepareScriptWorkspace } from '../../support/garcon-script.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
-async function prepareControllerWorkspace({ workspace }: { workspace: string }) {
-  await seedCurrentWorkspace(workspace);
-  await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
-    scriptPermissions: {
-      scriptsEnabled: true,
-      scriptDefaults: { change_target: 'ask' },
-      localScriptLimits: { allowWorkspaceReads: false },
-      cliDefaults: { rules: {}, scope: 'this-executor' },
-    },
-  }));
-}
+const prepareControllerWorkspace = prepareScriptWorkspace({ change_target: 'ask' });
 
 test('cross-integration bypass requires fresh approval even for an identical target', async () => {
   await withIntegrationFixture('script-cross-integration', async fixture => {
@@ -59,13 +46,7 @@ test('cross-integration bypass requires fresh approval even for an identical tar
       const { policyRevision, effective } = await read();
       expect(effective.change_target.value).toBe(changeTarget);
       if (decision) {
-        const end = Date.now() + 10_000;
-        let { approval } = await read();
-        while (!approval && Date.now() < end) {
-          await Bun.sleep(25);
-          approval = (await read()).approval;
-        }
-        if (!approval) throw new Error('Missing cross-integration approval');
+        const approval = await waitForApproval(read);
         expect(approval.allowsSession).toBe(mode === 'default');
         expect(approvals.has(approval.approvalId)).toBe(false);
         approvals.add(approval.approvalId);
@@ -81,9 +62,7 @@ test('cross-integration bypass requires fresh approval even for an identical tar
       const afterIndex = client.markEvents();
       expect(followUp.releaseText('Synthetic receipt acknowledged')).toBe(true);
       expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex })).type).toBe('agent-run-finished');
-      const match = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(response.lastUserText);
-      if (!match) throw new Error('Malformed delegation receipt');
-      const result = JSON.parse(match[1]);
+      const result = resultFromModelInput(response.lastUserText);
       expect(await read()).toMatchObject({
         policyRevision, effective: { change_target: { value: changeTarget } }, approval: null, sessionGrants: [],
       });
@@ -97,7 +76,7 @@ test('cross-integration bypass requires fresh approval even for an identical tar
         return;
       }
       expect(result.status).toBe('ok');
-      const { chat_id: child, turn_id: accepted } = result.value;
+      const { chat_id: child, turn_id: accepted } = result.value as { chat_id: string; turn_id: string };
       expect((await client.waitForTurnTerminal(child, accepted)).type).toBe('agent-run-finished');
       expect((await children()).map(entry => entry.id).sort()).toEqual([...before, child].sort());
       expect(requests()).toHaveLength(before.length + 1);

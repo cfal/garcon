@@ -36,6 +36,32 @@ use crate::{
 use super::*;
 
 #[test]
+fn ticket_previews_keep_targets_and_changes_after_long_descriptions() {
+    use garcon_contract::ticket_commands::parse_markup_ticket_mutation_payload;
+    let preview = |input| {
+        let payload = parse_markup_ticket_mutation_payload(&input).unwrap();
+        let detail = ticket_change_preview(&payload).unwrap();
+        assert!(detail.contains("preview truncated"));
+        assert!(detail.len() < 12 * 1024);
+        garcon_js::json::from_str::<serde_json::Value>(&detail).unwrap()
+    };
+    for project in ["Alpha", "Bravo"] {
+        let create = preview(serde_json::json!({
+            "action": "create",
+            "input": {"title": "Test", "description": "x".repeat(4000), "project": project}
+        }));
+        assert_eq!(create["input"]["project"], project);
+    }
+    let update = preview(serde_json::json!({
+        "action": "update", "ticketId": "G-1", "expectedRevision": 1,
+        "patch": {"description": "界".repeat(16000), "status": "in-progress", "project": "Alpha"}
+    }));
+    assert_eq!(update["ticketId"], "G-1");
+    assert_eq!(update["patch"]["status"], "in-progress");
+    assert_eq!(update["patch"]["project"], "Alpha");
+}
+
+#[test]
 fn approval_preview_marks_long_details_without_splitting_utf8() {
     let original = "界".repeat(1_000);
     assert_eq!(approval_preview(original.clone()), original);
@@ -311,7 +337,20 @@ async fn workspace_admission_checks_prior_disclosure_without_retaining_it_in_rea
     let stale = authorized().await;
     prior.set(false);
     assert!(stale.admit().is_err());
-    assert!(stale.proof.take().is_none());
+    assert!(stale.take_disclosure(Rc::new(|| true)).is_none());
+
+    prior.set(true);
+    let admitted = authorized().await;
+    admitted.admit().unwrap();
+    let current = Rc::new(Cell::new(true));
+    let target = current.clone();
+    let disclosure = admitted
+        .take_disclosure(Rc::new(move || target.get()))
+        .unwrap();
+    assert!(admitted.take_disclosure(Rc::new(|| true)).is_none());
+    assert!(disclosure());
+    current.set(false);
+    assert!(!disclosure());
 
     prior.set(true);
     let in_flight = authorized().await;

@@ -318,6 +318,48 @@ fn message_receipts_preserve_recipient_order_and_unknown_outranks_partial() {
     );
 }
 
+#[test]
+fn message_approval_fits_all_recipients_and_binds_hidden_target_details() {
+    let sender = id("1796000000000001");
+    let mut targets: Vec<_> = (0..MAX_GARCON_MESSAGE_RECIPIENTS)
+        .map(|i| {
+            let mut recipient = target(id(&format!("17960000000001{i:02}")));
+            recipient.project = "界".repeat(1_000);
+            recipient
+        })
+        .collect();
+    let message = ScriptSendMessage {
+        recipients: targets
+            .iter()
+            .map(|target| target.chat_id.clone())
+            .collect(),
+        body: "界".repeat(GARCON_MESSAGE_BODY_MAX_BYTES / 3),
+        hide_sender: false,
+    };
+    let operation = message_operation(1, 0, &sender, &message, &targets).unwrap();
+    let presentation = &operation.presentation;
+    assert_eq!(presentation.details.len(), targets.len() + 2);
+    assert!(
+        presentation.summary.len() + presentation.details.iter().map(String::len).sum::<usize>()
+            <= 12 * 1024
+    );
+    for (line, recipient) in presentation.details.iter().zip(&message.recipients) {
+        assert!(line.starts_with(recipient.as_str()));
+        assert!(line.contains("preview truncated"));
+    }
+    assert!(
+        presentation
+            .details
+            .last()
+            .unwrap()
+            .contains("preview truncated")
+    );
+    targets[0].project.push('x');
+    let changed = message_operation(1, 0, &sender, &message, &targets).unwrap();
+    assert_eq!(operation.presentation, changed.presentation);
+    assert_ne!(operation.exact_digest, changed.exact_digest);
+}
+
 #[tokio::test]
 async fn send_session_grant_covers_only_the_same_message_and_target() {
     let sender = id("1796000000000001");
@@ -325,7 +367,7 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
     let target = target(recipient.clone());
     let mut message = ScriptSendMessage {
         recipients: vec![recipient],
-        body: "Synthetic message".into(),
+        body: "x".repeat(GARCON_MESSAGE_BODY_MAX_BYTES),
         hide_sender: false,
     };
     let stamp = ScriptPolicyStamp {
@@ -403,7 +445,9 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
     changed_presentation.hide_sender = true;
     let original_target_changed = next(&message, &changed_target);
     let visibility_changed = next(&changed_presentation, &target);
-    message.body = "Different synthetic message".into();
+    message.body.pop();
+    message.body.push('y');
+    assert_eq!(operation.presentation, next(&message, &target).presentation);
     for changed in [
         original_target_changed,
         visibility_changed,

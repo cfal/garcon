@@ -1,9 +1,6 @@
 import { expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { ScriptDefaults } from '../../../contract/script-permissions.js';
-import { seedCurrentWorkspace } from '../../support/current-workspace.js';
-import { allowWorkspaceReads, directScriptRunner, setChatScriptRules } from '../../support/garcon-script.js';
+import { allowWorkspaceReads, directScriptRunner, setChatScriptRules, prepareScriptWorkspace } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 const future = '2099-01-01T09:00:00.000Z';
@@ -15,19 +12,14 @@ const recurring = {
 
 function scheduleChat(fixture: IntegrationFixture) {
   const chatId = fixture.newChatId();
-  const run = directScriptRunner(fixture, chatId);
+  const run = directScriptRunner(fixture, chatId, 'schedule request');
 
   function rules(rules: ScriptDefaults) {
     return setChatScriptRules(fixture, chatId, rules);
   }
 
   function call(operation: string, options?: object) {
-    return run(sequence => ({
-      source: `return ${operation}(${options ? JSON.stringify(options) : ''})`,
-      content: `Synthetic schedule request ${sequence}`,
-      missingResult: `Missing result for ${operation}`,
-      malformedResult: `Malformed result for ${operation}`,
-    }));
+    return run(`return ${operation}(${options ? JSON.stringify(options) : ''})`);
   }
 
   async function write(operation: string, options: object, revision: number, scheduleId?: string) {
@@ -165,16 +157,8 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
       ...relativeId, revision: 7, enabled: true, body: once.body, busy: once.busy, next_run_at: future,
     });
   }, {
-    prepareControllerWorkspace: async ({ workspace }) => {
-      await seedCurrentWorkspace(workspace);
-      await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
-        scriptPermissions: {
-          scriptsEnabled: true,
-          scriptDefaults: { read_schedules: 'allow', manage_schedules: 'allow', schedule: 'allow' },
-          localScriptLimits: { allowWorkspaceReads: false },
-          cliDefaults: { rules: {}, scope: 'this-executor' },
-        },
-      }));
-    },
+    prepareControllerWorkspace: prepareScriptWorkspace({
+      read_schedules: 'allow', manage_schedules: 'allow', schedule: 'allow',
+    }),
   });
 }, 120_000);

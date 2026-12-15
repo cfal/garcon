@@ -1,40 +1,20 @@
 import { expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type {
   ChatPreambleSelectionTargetResponse,
   UpdateChatPreambleSelectionResponse,
 } from '../../../contract/chat-preamble-selection-contracts.js';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
-import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { withTimeout } from '../../support/deferred.js';
-import { directScriptRunner } from '../../support/garcon-script.js';
+import { completeScript, directScriptRunner, resultFromModelInput, prepareScriptWorkspace } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 function delegation(fixture: IntegrationFixture) {
   const parent = fixture.newChatId();
-  const execute = directScriptRunner(fixture, parent);
-  const run = (source: string) => execute(sequence => ({
-    content: `Synthetic delegation request ${sequence}`,
-    source,
-    missingRequest: `Missing request for ${source}`,
-    missingResult: `Missing result for ${source}`,
-    malformedResult: `Malformed result for ${source}`,
-  }));
+  const run = directScriptRunner(fixture, parent, 'delegation request');
   return { parent, run };
 }
 
-async function prepareControllerWorkspace({ workspace }: { workspace: string }) {
-  await seedCurrentWorkspace(workspace);
-  await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
-    scriptPermissions: {
-      scriptsEnabled: true,
-      scriptDefaults: { retire_child: 'allow', send_message: 'deny' },
-      localScriptLimits: { allowWorkspaceReads: false },
-      cliDefaults: { rules: {}, scope: 'this-executor' },
-    },
-  }));
-}
+const prepareControllerWorkspace = prepareScriptWorkspace({ retire_child: 'allow', send_message: 'deny' });
 
 function acceptedTurn(result: Record<string, unknown>) {
   expect(result.status).toBe('ok');
@@ -42,12 +22,6 @@ function acceptedTurn(result: Record<string, unknown>) {
   expect(typeof turn.chat_id).toBe('string');
   expect(typeof turn.turn_id).toBe('string');
   return turn;
-}
-
-function scriptResult(text: string) {
-  const match = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(text);
-  if (!match) throw new Error('Missing synthetic script result envelope');
-  return JSON.parse(match[1]) as Record<string, unknown>;
 }
 
 test('Python preserves an ordered live watch across a Markdown selection change and archives settled siblings', async () => {
@@ -84,7 +58,7 @@ test('Python preserves an ordered live watch across a Markdown selection change 
 
     function callbackIds() {
       return openAi.requests().filter(request => isAggregate(request.lastUserText))
-        .map(request => (scriptResult(request.lastUserText).value as { watch_id: string }).watch_id);
+        .map(request => (resultFromModelInput(request.lastUserText).value as { watch_id: string }).watch_id);
     }
 
     async function registerWatch(source: string) {
@@ -95,7 +69,7 @@ test('Python preserves an ordered live watch across a Markdown selection change 
       expect(typeof watchId).toBe('string');
       async function receive() {
         const aggregate = await withTimeout(callback.received, 15_000, () => 'Missing watch callback');
-        const result = scriptResult(aggregate.lastUserText);
+        const result = resultFromModelInput(aggregate.lastUserText);
         expect(result).toMatchObject({ status: 'ok', value: { watch_id: watchId } });
         const afterIndex = client.markEvents();
         expect(callback.releaseText('Synthetic collection received')).toBe(true);
@@ -187,10 +161,14 @@ test('Python refuses unsupported steering without queueing and retirement revoke
     const child = acceptedTurn(await run('return start_chat({"prompt": "Synthetic assignment"})'));
     const chatId = child.chat_id;
     expect((await client.waitForTurnTerminal(chatId, child.turn_id)).type).toBe('agent-run-finished');
-    const held = openAi.holdNext({ lastUserText: 'Synthetic follow-up' });
-    const resumed = acceptedTurn(await run(`return resume_chat("${chatId}", "Synthetic follow-up", {"allow_steer": True})`));
+    const held = openAi.holdNext({ lastUserText: '界'.repeat(4500) });
+    const resumed = acceptedTurn(await run(`return resume_chat("${chatId}", "界" * 4500, {"allow_steer": True})`));
     expect(resumed).toMatchObject({ chat_id: chatId, delivery: 'started' });
     await withTimeout(held.received, 15_000, () => 'Missing resumed child request');
+    expect(await run(`return resume_chat("${chatId}", "Synthetic busy input")`)).toMatchObject({
+      status: 'error', error: { function: 'resume_chat', code: 'CHILD_COMMAND_REFUSED' },
+      effects: [{ kind: 'resume_chat', status: 'rejected' }],
+    });
     expect(await run(`return resume_chat("${chatId}", "Synthetic busy input", {"allow_steer": True})`)).toMatchObject({
       status: 'error', error: { function: 'resume_chat', code: 'BUSY' },
       effects: [{ kind: 'resume_chat', status: 'rejected' }],
@@ -205,16 +183,9 @@ test('Python refuses unsupported steering without queueing and retirement revoke
     async function reply(body: string) {
       const content = `Synthetic report request for ${body}`;
       const request = openAi.holdNext({ lastUserText: content });
-      const result = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
       const turn = await client.runDirectChat({ chatId, content, agent: fixture.directAgents.openAi });
       await withTimeout(request.received, 15_000, () => 'Missing child report request');
-      expect(request.releaseText(`<garcon-script>return reply_parent("${body}")</garcon-script>`)).toBe(true);
-      expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
-      const response = await withTimeout(result.received, 15_000, () => 'Missing reply_parent result');
-      const afterIndex = client.markEvents();
-      expect(result.releaseText('Synthetic report acknowledged')).toBe(true);
-      expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex })).type).toBe('agent-run-finished');
-      return scriptResult(response.lastUserText);
+      return completeScript(fixture, chatId, turn.turnId, request, `return reply_parent("${body}")`);
     }
 
     const sent = await reply('Synthetic active report');

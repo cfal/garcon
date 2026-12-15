@@ -1,13 +1,10 @@
 import { expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 import { isRecord } from '../../../contract/json.js';
 import type { PreamblesSnapshot, ScriptPreamblePreview } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
-import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { withTimeout } from '../../support/deferred.js';
-import { allowWorkspaceReads } from '../../support/garcon-script.js';
+import { allowWorkspaceReads, completeScript, waitForApproval, prepareScriptWorkspace } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -54,16 +51,7 @@ preamble(name="Second team", groups={
 
 function scenario(name: string, exercise: (fixture: IntegrationFixture) => Promise<void>) {
   return withIntegrationFixture(name, exercise, {
-    prepareControllerWorkspace: async ({ workspace }) => {
-      await seedCurrentWorkspace(workspace);
-      await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
-        scriptPermissions: {
-          scriptsEnabled: true, scriptDefaults: { add_row: 'ask' },
-          localScriptLimits: { allowWorkspaceReads: true },
-          cliDefaults: { rules: {}, scope: 'this-executor' },
-        },
-      }));
-    },
+    prepareControllerWorkspace: prepareScriptWorkspace({ add_row: 'ask' }, { allowWorkspaceReads: true }),
   });
 }
 
@@ -78,24 +66,6 @@ async function save({ client }: IntegrationFixture, title: string, script: strin
   if (!entry) throw new Error(`Missing saved preamble ${title}`);
   expect(entry).toMatchObject({ script, content: '' });
   return entry.id;
-}
-
-type Held = ReturnType<IntegrationFixture['fakeProviders']['openAi']['holdNext']>;
-
-async function complete(fixture: IntegrationFixture, chatId: string, turnId: string, request: Held,
-  source: string, pending?: () => Promise<void>) {
-  const { client, fakeProviders: { openAi } } = fixture;
-  const result = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
-  expect(request.releaseText(`<garcon-script>\n${source}\n</garcon-script>`)).toBe(true);
-  expect((await client.waitForTurnTerminal(chatId, turnId)).type).toBe('agent-run-finished');
-  await pending?.();
-  const received = await withTimeout(result.received, 15_000, () => `Missing result for ${source}`);
-  const cursor = client.markEvents();
-  expect(result.releaseText('Result received.')).toBe(true);
-  expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
-  const match = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(received.lastUserText);
-  if (!match) throw new Error(`Malformed result for ${source}`);
-  return JSON.parse(match[1]!) as Record<string, unknown>;
 }
 
 function receiptTurnId(value: unknown): string {
@@ -117,7 +87,7 @@ function scripts(fixture: IntegrationFixture, chatId: string) {
       : await client.runDirectChat(input);
     if (!turn.turnId) throw new Error('Direct script invocation omitted its turn ID.');
     const { lastUserText } = await withTimeout(request.received, 15_000, () => 'Missing script prompt');
-    return { prompt: lastUserText, result: await complete(fixture, chatId, turn.turnId, request, source, pending) };
+    return { prompt: lastUserText, result: await completeScript(fixture, chatId, turn.turnId, request, source, pending) };
   };
 }
 
@@ -156,7 +126,12 @@ test('script preambles preview, isolate helpers and restore selected exports and
 test('invalid declarations and invalid or missing child roles fail before launch', async () => {
   await scenario('script-library-invalid', async fixture => {
     const { client } = fixture;
-    for (const script of [library.replace('[report]', '[absent]'), 'reply_parent("invalid")\n' + library]) {
+    for (const script of [
+      library.replace('[report]', '[absent]'),
+      'reply_parent("invalid")\n' + library,
+      library.replace('return reply_parent(private_label() + body)', 'return reply_parent()'),
+      library.replace('return reply_parent(private_label() + body)', 'tickets.clear = 1'),
+    ]) {
       const error = await rejectionOf(client.post(`${catalog}/preview`, { script }));
       expect(error).toMatchObject({ status: 400, body: { errorCode: 'PREAMBLE_VALIDATION_FAILED' } });
     }
@@ -222,7 +197,7 @@ test('self resolves the exporting file on the first child input and only a bound
       expect(lastUserText).not.toContain(hidden);
     }
     const delivery = openAi.holdNext({ matchesLastUserText: text => text.includes('original findings') });
-    const receipt = await complete(fixture, child.id, turnId, childRequest, 'return report(" findings")');
+    const receipt = await completeScript(fixture, child.id, turnId, childRequest, 'return report(" findings")');
     expect(receipt).toMatchObject({ status: 'ok', value: { delivery: 'started' } });
     const parentTurnId = receiptTurnId(receipt.value);
     const reply = await withTimeout(delivery.received, 15_000, () => 'Missing parent delivery');
@@ -275,6 +250,7 @@ test('one-line scripts identify the edited library when private helpers fail on 
     return labels[key]
 
 def ${name}():
+    chat_id()
     return lookup("${key}")
 
 preamble(name="${name}", groups={"default": {"exports": [${name}]}})`;
@@ -283,6 +259,11 @@ preamble(name="${name}", groups={"default": {"exports": [${name}]}})`;
     const run = scripts(fixture, fixture.newChatId());
     const initial = await run('return [member_name(), leader_name()]', [member, leader]);
     expect(initial.result).toMatchObject({ status: 'ok', value: ['reviewer', 'reviewer'] });
+    for (const [expression, line] of [['str({})', 2], ['"bad" % 1', 2], ['(1, 2)', 1]] as const) {
+      const { result } = await run(`member_name()\nreturn ${expression}`);
+      expect(result).toMatchObject({ status: 'error', error: { code: 'INVALID_ARGUMENT', line }, effects: [] });
+      expect((result.error as { message: string }).message).not.toContain(`${member}.py`);
+    }
     await save(fixture, 'member_name', source('member_name', 'missing'), member);
     await save(fixture, 'leader_name', source('leader_name', 'missing'), leader);
     for (const [name, failing, otherId] of [
@@ -305,16 +286,9 @@ preamble(name="${name}", groups={"default": {"exports": [${name}]}})`;
 const policyRoute = '/api/v1/chats/script-permissions';
 
 async function waitForRowApproval({ client }: IntegrationFixture, chatId: string) {
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    const { approval } = await client.get<ChatScriptPolicySnapshot>(`${policyRoute}?chatId=${chatId}`);
-    if (approval) {
-      expect(approval.operation.summary).toBe('Append a display-only transcript row');
-      return approval.approvalId;
-    }
-    await Bun.sleep(25);
-  }
-  throw new Error('Missing add_row approval');
+  const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${policyRoute}?chatId=${chatId}`));
+  expect(approval.operation.summary).toBe('Append a display-only transcript row');
+  return approval.approvalId;
 }
 
 test('removing a selection withdraws the pending approval without appending a row', async () => {

@@ -120,30 +120,22 @@ impl Operations {
         let _cancel = signal.clone().drop_guard();
         let signal = &signal;
         let read = authority.run_read(request.index, current, |disclose| async move {
-            let extract = |page, bytes| async move {
-                if !disclose() || signal.is_cancelled() {
-                    return Err(LockAborted.into());
-                }
-                self.export_service.document_page(page, bytes, signal).await
+            let result = match projection {
+                Projection::Export(input) => self
+                    .export_service
+                    .export_for_page(input, &page, signal)
+                    .await
+                    .map(ScriptCallResult::ExportChat),
+                Projection::Handoff(input) => self
+                    .handoff_service
+                    .create_for_page(input, &page, signal)
+                    .await
+                    .map(ScriptCallResult::ExportHandoff),
             };
-            match projection {
-                Projection::Export(input) => {
-                    let bytes = self
-                        .export_service
-                        .export_for_page(input, Some(&page), signal)
-                        .await?;
-                    extract(page, bytes).await.map(ScriptCallResult::ExportChat)
-                }
-                Projection::Handoff(input) => {
-                    let bytes = self
-                        .handoff_service
-                        .create_for_page(input, Some(&page), signal)
-                        .await?;
-                    extract(page, bytes)
-                        .await
-                        .map(ScriptCallResult::ExportHandoff)
-                }
+            if !disclose() || signal.is_cancelled() {
+                return Err(LockAborted.into());
             }
+            result
         });
         tokio::select! {
             biased;

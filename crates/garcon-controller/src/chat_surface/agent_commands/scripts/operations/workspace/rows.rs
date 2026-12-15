@@ -88,9 +88,7 @@ impl Operations {
         }
         authority.admit().map_err(|_| refused())?;
         let deadline = authority.deadline;
-        let proof = authority.proof.take().ok_or_else(refused)?;
-        let disclosure: ScriptDisclosureGuard =
-            Rc::new(move || (authority.check)() && proof() && current());
+        let disclosure = authority.take_disclosure(current).ok_or_else(refused)?;
         let guard: AssertAuthority = Rc::new({
             let disclosure = disclosure.clone();
             let prior = request.prior_disclosure.clone();

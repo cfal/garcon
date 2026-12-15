@@ -209,7 +209,11 @@ pub(crate) fn request(
 
 fn valid_call(method: &Method, has_receiver: bool, arity: usize) -> bool {
     match method {
-        Method::Script { name } => !has_receiver && valid_script_arity(name, arity),
+        Method::Script { name } => {
+            !has_receiver
+                && ScriptFunction::from_qualified_name(name)
+                    .is_some_and(|function| function.argument_count().contains(&arity))
+        }
         Method::Emit {} => !has_receiver && arity == 3,
         Method::Declaration { .. } => !has_receiver && arity == 1,
         Method::Group { name } => match name.as_str() {
@@ -220,31 +224,5 @@ fn valid_call(method: &Method, has_receiver: bool, arity: usize) -> bool {
         },
         Method::Operation { .. } => has_receiver && (1..=3).contains(&arity),
         Method::Delivery {} | Method::BranchDone {} => has_receiver && arity == 0,
-    }
-}
-
-fn valid_script_arity(name: &str, arity: usize) -> bool {
-    match name {
-        "chat_id" => arity == 0,
-        "send_message" => (2..=3).contains(&arity),
-        "search_transcripts" | "read_chat" => (1..=2).contains(&arity),
-        "list_chats" | "tickets.list" => arity <= 1,
-        _ if name.starts_with("tickets.") => arity == 1,
-        _ => workspace_arity(name).is_some_and(|range| range.contains(&arity)),
-    }
-}
-
-pub(super) fn workspace_arity(name: &str) -> Option<std::ops::RangeInclusive<usize>> {
-    match name {
-        "resume_chat" | "get_turn" => Some(2..=3),
-        "watch_turns" => Some(1..=2),
-        "reply_parent" | "retire_child" => Some(1..=1),
-        "list_children" | "chat_status" | "list_agents" | "archive_chat" | "unarchive_chat"
-        | "pin_chat" | "unpin_chat" | "list_schedules" | "schedule_history" | "export_chat"
-        | "export_handoff" => Some(0..=1),
-        "start_chat" | "stop_chat" | "delete_chat" | "add_row" | "list_models" | "rename_chat"
-        | "set_chat_tags" | "get_schedule" | "create_schedule" | "update_schedule"
-        | "enable_schedule" | "disable_schedule" | "delete_schedule" | "fork_chat" => Some(1..=1),
-        _ => None,
     }
 }

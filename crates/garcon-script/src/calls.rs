@@ -28,34 +28,9 @@ use std::collections::VecDeque;
 #[cfg(test)]
 mod stub;
 
-fn argument_count(function: ScriptFunction) -> std::ops::RangeInclusive<usize> {
-    use ScriptFunction::*;
-    match function {
-        ChatId => 0..=0,
-        ListChildren
-        | ListChats
-        | ChatStatus
-        | ListAgents
-        | ArchiveChat
-        | UnarchiveChat
-        | PinChat
-        | UnpinChat
-        | ListSchedules
-        | ScheduleHistory
-        | ExportChat
-        | ExportHandoff
-        | Ticket(TicketAction::List) => 0..=1,
-        ReplyParent | RetireChild | StartChat | StopChat | DeleteChat | AddRow | ListModels
-        | RenameChat | SetChatTags | GetSchedule | CreateSchedule | UpdateSchedule
-        | EnableSchedule | DisableSchedule | DeleteSchedule | ForkChat | Ticket(_) => 1..=1,
-        WatchTurns | SearchTranscripts | ReadChat => 1..=2,
-        GetTurn | ResumeChat | SendMessage => 2..=3,
-    }
-}
-
 pub(crate) fn parse_call(function: ScriptFunction, mut args: VecDeque<Json>) -> Option<ScriptCall> {
     use ScriptFunction as Function;
-    if !argument_count(function).contains(&args.len()) {
+    if !function.argument_count().contains(&args.len()) {
         return None;
     }
     let call = match function {

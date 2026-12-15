@@ -269,6 +269,22 @@ impl ScheduledPrompts {
         self.store.get(id).filter(|_| !self.has_schedule_grant(id))
     }
 
+    pub(crate) fn project_script_schedule<T>(
+        &self,
+        revision: u64,
+        position: usize,
+        project: impl FnOnce(&ScheduledPrompt) -> Option<T>,
+    ) -> Option<T> {
+        self.store
+            .project_at(revision, position, |prompt| {
+                if self.has_schedule_grant(&prompt.id) {
+                    return None;
+                }
+                project(prompt)
+            })
+            .flatten()
+    }
+
     pub(crate) async fn schedule_script_prompt(
         &self,
         request: ScheduleForChatRequest,

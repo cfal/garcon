@@ -21,7 +21,7 @@ use garcon_execution::{
 use garcon_stores::api_providers::service::ApiProviderService;
 
 #[derive(serde::Serialize)]
-enum ProviderBinding {
+pub(super) enum ProviderBinding {
     Native,
     Assigned {
         executor: String,
@@ -37,27 +37,46 @@ impl ProviderBinding {
         executor: &str,
         route: &ResolvedModelSelection,
     ) -> Option<Self> {
+        if route.api_provider_id.is_none() {
+            return Some(Self::Native);
+        }
+        Self::from_catalog(&providers.get_catalog(executor).ok()?, executor, route)
+    }
+
+    pub(super) fn route(&self) -> Option<(String, String, i64)> {
+        match self {
+            Self::Native => None,
+            Self::Assigned {
+                provider,
+                endpoint,
+                revision,
+                ..
+            } => Some((provider.clone(), endpoint.clone(), *revision)),
+        }
+    }
+
+    pub(super) fn from_catalog(
+        catalog: &[garcon_contract::api_providers::ApiProviderCatalogEntry],
+        executor: &str,
+        route: &ResolvedModelSelection,
+    ) -> Option<Self> {
         let Some(id) = &route.api_provider_id else {
             return Some(Self::Native);
         };
-        let profile = providers
-            .get_catalog(executor)
-            .ok()?
-            .into_iter()
-            .find(|profile| &profile.id == id)?;
+        let profile = catalog.iter().find(|profile| &profile.id == id)?;
         let endpoint = profile.endpoints.iter().find(|entry| {
             Some(&entry.id) == route.model_endpoint_id.as_ref()
                 && Some(entry.protocol) == route.model_protocol
         })?;
         Some(Self::Assigned {
             executor: executor.into(),
-            provider: profile.id,
+            provider: profile.id.clone(),
             endpoint: endpoint.id.clone(),
             revision: profile.revision,
         })
     }
 
-    fn is_current(&self, providers: &ApiProviderService) -> bool {
+    pub(super) fn is_current(&self, providers: &ApiProviderService) -> bool {
         match self {
             Self::Native => true,
             Self::Assigned {
@@ -102,9 +121,10 @@ fn delivery_route(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Recipient {
+enum DeliveryMode {
     Parent,
-    Child,
+    Resume,
+    ResumeOrSteer,
 }
 
 #[derive(PartialEq, Eq, serde::Serialize)]
@@ -115,7 +135,7 @@ struct Membership {
 
 impl Membership {
     fn capture(
-        recipient: Recipient,
+        mode: DeliveryMode,
         parent: &ChatId,
         child: &ChatId,
         current_parent: Option<&str>,
@@ -123,7 +143,7 @@ impl Membership {
         launch: Option<ScriptLaunch>,
     ) -> Option<Self> {
         if !is_direct_delegated_child(parent, child, current_parent)
-            || (recipient == Recipient::Parent
+            || (mode == DeliveryMode::Parent
                 && launch
                     .as_ref()
                     .is_none_or(|record| &record.parent_chat_id != parent))
@@ -141,18 +161,20 @@ fn membership(
     scope: &Scope,
     sender: &ChatId,
     target: &ChatId,
-    recipient: Recipient,
+    mode: DeliveryMode,
 ) -> Option<Membership> {
-    let (parent, child) = match recipient {
-        Recipient::Parent => (target, sender),
-        Recipient::Child => (sender, target),
+    let (parent, child) = match mode {
+        DeliveryMode::Parent => (target, sender),
+        DeliveryMode::Resume | DeliveryMode::ResumeOrSteer => (sender, target),
     };
-    if scope.settings.is_archived(parent) || scope.settings.is_archived(child) {
+    if scope.settings.is_archived(child)
+        || (mode != DeliveryMode::Resume && scope.settings.is_archived(parent))
+    {
         return None;
     }
     let entry = scope.chats.get_chat(child)?;
     Membership::capture(
-        recipient,
+        mode,
         parent,
         child,
         entry.parent_chat_id.as_deref(),
@@ -206,7 +228,7 @@ impl Operations {
         self.deliver_message(request, &input.body, None).await
     }
 
-    pub(super) async fn resume_or_steer(
+    pub(super) async fn resume_chat(
         &self,
         request: &ScriptHostRequest<'_>,
         input: &ScriptResumeChat,
@@ -224,21 +246,36 @@ impl Operations {
         let index = request.index;
         let function = function_name(&request.call);
         let fail = |code, message| error(index, function, code, message);
+        let mode = match resume {
+            Some(input) if input.allow_steer => DeliveryMode::ResumeOrSteer,
+            Some(_) => DeliveryMode::Resume,
+            None => DeliveryMode::Parent,
+        };
         let refuse = || {
-            fail(
-                "DELIVERY_REFUSED",
-                "The recipient or its authority is unavailable.",
-            )
+            if mode == DeliveryMode::Resume {
+                fail(
+                    "CHILD_COMMAND_REFUSED",
+                    "The directly delegated child is unavailable.",
+                )
+            } else {
+                fail(
+                    "DELIVERY_REFUSED",
+                    "The recipient or its authority is unavailable.",
+                )
+            }
         };
         let mut rules = vec![request.call.function().permission()];
         let source = self.preflight(request, &rules)?;
         let sender = &source.chat_id;
-        let (recipient, chat, command, summary) = match resume {
+        let (chat, command, summary) = match resume {
             Some(input) => (
-                Recipient::Child,
                 input.chat_id.clone(),
                 body.to_owned(),
-                "Resume or steer a delegated child",
+                if mode == DeliveryMode::Resume {
+                    "Resume a delegated child"
+                } else {
+                    "Resume or steer a delegated child"
+                },
             ),
             None => {
                 let parent = self
@@ -248,17 +285,24 @@ impl Operations {
                     .and_then(|entry| entry.parent_chat_id)
                     .ok_or_else(refuse)?;
                 (
-                    Recipient::Parent,
                     parent,
                     format!("Reply from child chat {sender}:\n{body}"),
                     "Reply to the parent chat",
                 )
             }
         };
-        let binding = membership(&self.scope, sender, &chat, recipient).ok_or_else(refuse)?;
+        let binding = membership(&self.scope, sender, &chat, mode).ok_or_else(refuse)?;
+        if mode == DeliveryMode::Resume {
+            let entry = self.scope.chats.get_chat(&chat).ok_or_else(refuse)?;
+            if effective_executor_id(entry.executor_id.as_deref()) != source.executor_id {
+                rules.push(ScriptPermissionKey::ChangeTarget);
+                self.preflight(request, &rules)?;
+            }
+        }
         let from = capture_target(&self.scope, sender).ok_or_else(refuse)?;
         let to = capture_target(&self.scope, &chat).ok_or_else(refuse)?;
-        if recipient == Recipient::Child
+        if mode != DeliveryMode::Parent
+            && !rules.contains(&ScriptPermissionKey::ChangeTarget)
             && (from.executor_id != to.executor_id
                 || from.agent_id != to.agent_id
                 || from.project != to.project
@@ -279,18 +323,7 @@ impl Operations {
         let providers = self.selection.api_providers.clone();
         let provider =
             ProviderBinding::capture(&providers, &to.executor_id, &to.route).ok_or_else(refuse)?;
-        let mut presentation = delivery_presentation(
-            summary,
-            format!(
-                "{} on {} ({}, {}, {})",
-                chat,
-                to.executor_id,
-                to.project,
-                to.route.model,
-                to.permission_mode.as_str()
-            ),
-            &command,
-        );
+        let mut presentation = delivery_presentation(summary, to.summary(), &command);
         provider.describe(&mut presentation);
         let exact_digest =
             digest(&(&request.call, &from, &to, &binding, &provider)).map_err(|_| refuse())?;
@@ -309,15 +342,14 @@ impl Operations {
         self.chat_lock
             .run_exclusive_many(&[&keys[0], &keys[1]], || async {
                 self.check_request(request)?;
-                let proof = Rc::new(
-                    self.approvals
-                        .recheck(permit, &operation)
-                        .map_err(|cause| policy_error(index, function, cause))?,
-                );
-                let disclosed: ScriptDisclosureGuard = Rc::new({
-                    let approvals = self.approvals.clone();
-                    move || approvals.recheck_disclosure(&proof).is_ok()
-                });
+                if mode == DeliveryMode::Resume
+                    && (!self.scope.is_current(origin)
+                        || membership(&self.scope, sender, &chat, mode).as_ref() != Some(&binding)
+                        || capture_target(&self.scope, &chat).as_ref() != Some(&to))
+                {
+                    return Err(refuse());
+                }
+                let disclosed = self.recheck_approval(request, permit, &operation)?;
                 let view = to.view_id.clone();
                 let guard = ScriptControlCheck::new({
                     let scope = self.scope.clone();
@@ -332,7 +364,7 @@ impl Operations {
                             && prior()
                             && disclosed()
                             && scope.is_current(&origin)
-                            && membership(&scope, &from.chat_id, &to.chat_id, recipient).as_ref()
+                            && membership(&scope, &from.chat_id, &to.chat_id, mode).as_ref()
                                 == Some(&binding)
                             && capture_target(&scope, &from.chat_id).as_ref() == Some(&from)
                             && capture_target(&scope, &to.chat_id).as_ref() == Some(&to)
@@ -340,25 +372,31 @@ impl Operations {
                             && supports_conversation(&directory, &to)
                     }
                 });
-                if !guard.is_current() {
-                    return Err(refuse());
-                }
-                let control = self
-                    .coordinator
-                    .read_chat_execution_control(&chat)
-                    .await
-                    .map_err(|_| refuse())?;
-                if !guard.is_current() {
-                    return Err(refuse());
-                }
-                let route =
+                let route = if mode == DeliveryMode::Resume {
+                    guard
+                        .is_current()
+                        .then_some(RunOrSteerRoute::Run)
+                        .ok_or(ScriptSteerFailure::Refused)
+                } else {
+                    if !guard.is_current() {
+                        return Err(refuse());
+                    }
+                    let control = self
+                        .coordinator
+                        .read_chat_execution_control(&chat)
+                        .await
+                        .map_err(|_| refuse())?;
+                    if !guard.is_current() {
+                        return Err(refuse());
+                    }
                     delivery_route(&control, self.coordinator.owns_execution(&chat), || {
                         self.scope.chats.get_chat(&chat).is_some_and(|entry| {
                             self.directory
                                 .require(&entry.agent_id, entry.executor_id.as_deref())
                                 .is_ok_and(|agent| agent.steering.is_some())
                         })
-                    });
+                    })
+                };
                 let mut after_result = None;
                 let before_dispatch: Box<dyn FnOnce(&str) + '_> = Box::new(|turn| {
                     if let (Some(permit), Some(input)) = (notify, resume) {
@@ -381,18 +419,21 @@ impl Operations {
                     client_request_id: uuid::Uuid::new_v4().to_string(),
                     client_message_id: uuid::Uuid::new_v4().to_string(),
                 };
-                let until = garcon_base::performance_clock::performance_now_ms()
-                    + deadline
-                        .saturating_duration_since(Instant::now())
-                        .as_secs_f64()
-                        * 1000.0;
+                let until = dispatch_deadline_ms(deadline);
                 let unknown = || {
                     (
                         ScriptEffectStatus::Unknown,
-                        fail(
-                            "DELIVERY_UNKNOWN",
-                            "Delivery could not be confirmed. The message may have been sent.",
-                        ),
+                        if mode == DeliveryMode::Resume {
+                            fail(
+                                "CHILD_OUTCOME_UNKNOWN",
+                                "The delegated child may have been affected.",
+                            )
+                        } else {
+                            fail(
+                                "DELIVERY_UNKNOWN",
+                                "Delivery could not be confirmed. The message may have been sent.",
+                            )
+                        },
                     )
                 };
                 let busy = || {
@@ -424,8 +465,8 @@ impl Operations {
                         .await
                         .map(|turn| (turn, "steered"))
                         .map_err(steer_failure),
-                    Ok(RunOrSteerRoute::Run) => match recipient {
-                        Recipient::Parent => {
+                    Ok(RunOrSteerRoute::Run) => match mode {
+                        DeliveryMode::Parent => {
                             drop(before_dispatch);
                             self.sessions
                                 .submit_script_parent_reply_locked(
@@ -436,7 +477,7 @@ impl Operations {
                                 )
                                 .await
                         }
-                        Recipient::Child => {
+                        DeliveryMode::Resume | DeliveryMode::ResumeOrSteer => {
                             self.sessions
                                 .submit_script_resume_locked(
                                     input,
@@ -453,7 +494,7 @@ impl Operations {
                         AgentResumeFailureKind::Unknown => unknown(),
                         AgentResumeFailureKind::DomainOrValidation(
                             garcon_contract::error_codes::ErrorCode::SESSION_BUSY,
-                        ) => busy(),
+                        ) if mode != DeliveryMode::Resume => busy(),
                         AgentResumeFailureKind::Preamble(_) => {
                             (ScriptEffectStatus::PreambleRejected, refuse())
                         }
@@ -464,18 +505,20 @@ impl Operations {
                     Ok((turn, delivery)) => {
                         let delivery = delivery.to_owned();
                         let turn_id = turn.clone();
-                        let result = match recipient {
-                            Recipient::Parent => {
+                        let result = match mode {
+                            DeliveryMode::Parent => {
                                 ScriptCallResult::ReplyParent(ScriptReplyParentResult {
                                     turn_id,
                                     delivery,
                                 })
                             }
-                            Recipient::Child => ScriptCallResult::ResumeChat(ScriptChatTurn {
-                                chat_id: chat.clone(),
-                                turn_id,
-                                delivery: Some(delivery),
-                            }),
+                            DeliveryMode::Resume | DeliveryMode::ResumeOrSteer => {
+                                ScriptCallResult::ResumeChat(ScriptChatTurn {
+                                    chat_id: chat.clone(),
+                                    turn_id,
+                                    delivery: (mode != DeliveryMode::Resume).then_some(delivery),
+                                })
+                            }
                         };
                         (Ok(result), ScriptEffectStatus::Accepted, Some(turn))
                     }
@@ -579,6 +622,11 @@ mod tests {
             };
             let capture = || ProviderBinding::capture(&service, "local", &route);
             let pending = capture().unwrap();
+            let catalog = service.get_catalog("local").unwrap();
+            let selected = ProviderBinding::from_catalog(&catalog, "local", &route).unwrap();
+            assert_eq!(selected.route(), Some((profile.id.clone(), endpoint.id.clone(), profile.revision)));
+            assert_eq!(digest(&pending).unwrap(), digest(&selected).unwrap());
+            assert!(ProviderBinding::from_catalog(&[], "local", &route).is_none());
             assert!(pending.is_current(&service));
             let mut presentation = delivery_presentation("Reply", "Parent".into(), "Message");
             pending.describe(&mut presentation);
@@ -589,6 +637,7 @@ mod tests {
             assert!(detail.contains("assigned to local"));
             service.update(profile.id.clone(), json!({"revision":profile.revision,"endpoint":{"clearApiKey":true}})).await.unwrap();
             assert!(!pending.is_current(&service));
+            assert!(!selected.is_current(&service));
             let refreshed = capture().unwrap();
             assert_ne!(digest(&pending).unwrap(),digest(&refreshed).unwrap());
             assert!(refreshed.is_current(&service));
@@ -609,6 +658,19 @@ mod tests {
         assert!(preview.details[1].contains("preview truncated"));
         assert_eq!(preview.details, present(&second).details);
         assert_eq!(present("short").details[1], "short");
+        let plain = |prompt| {
+            ScriptCall::ResumeChat(ScriptResumeChat {
+                chat_id: ChatId::parse_str("1700000000000002").unwrap(),
+                prompt,
+                allow_steer: false,
+                notify: false,
+                reference: None,
+            })
+        };
+        assert_ne!(
+            digest(&plain(first.clone())).unwrap(),
+            digest(&plain(second.clone())).unwrap()
+        );
         let call = |body| ScriptCall::ReplyParent(ScriptReplyParent { body });
         assert_eq!(first.len(), 13501);
         assert_ne!(
@@ -658,7 +720,7 @@ mod tests {
             turn_id: turn.into(),
         };
         let capture = |current: Option<&str>, record| {
-            Membership::capture(Recipient::Parent, &parent, &child, current, 1, record)
+            Membership::capture(DeliveryMode::Parent, &parent, &child, current, 1, record)
         };
         let current = Some(parent.as_str());
         let approved = capture(current, Some(launch("original")));
@@ -668,7 +730,14 @@ mod tests {
         assert!(capture(current, None).is_none());
         assert!(capture(current, Some(launch("replacement"))) != approved);
         let attachment = |revision| {
-            Membership::capture(Recipient::Child, &parent, &child, current, revision, None)
+            Membership::capture(
+                DeliveryMode::ResumeOrSteer,
+                &parent,
+                &child,
+                current,
+                revision,
+                None,
+            )
         };
         let before = attachment(1).unwrap();
         let reattached = attachment(3).unwrap();

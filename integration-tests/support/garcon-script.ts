@@ -1,9 +1,24 @@
 import { expect } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type {
   ChatScriptPolicySnapshot, ExecutorScriptPolicySnapshot, ScriptDefaults, WorkspaceScriptPolicySnapshot,
 } from '../../contract/script-permissions.js';
+import { seedCurrentWorkspace } from './current-workspace.js';
 import { withTimeout } from './deferred.js';
 import type { IntegrationFixture } from './integration-fixture.js';
+
+export function prepareScriptWorkspace(scriptDefaults: ScriptDefaults = {}, { allowWorkspaceReads = false } = {}) {
+  return async ({ workspace }: { workspace: string }) => {
+    await seedCurrentWorkspace(workspace);
+    await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
+      scriptPermissions: {
+        scriptsEnabled: true, scriptDefaults, localScriptLimits: { allowWorkspaceReads },
+        cliDefaults: { rules: {}, scope: 'this-executor' },
+      },
+    }));
+  };
+}
 
 export async function allowWorkspaceReads({ client }: IntegrationFixture) {
   const scriptLimits = { allowWorkspaceReads: true };
@@ -27,42 +42,48 @@ export async function setChatScriptRules({ client }: IntegrationFixture, chatId:
   });
 }
 
-interface ScriptTurn {
-  source: string;
-  content: string;
-  missingRequest?: string;
-  missingResult: string;
-  malformedResult: string;
-  acknowledgement?: string;
-  pending?: (() => Promise<void>) | undefined;
+export function resultFromModelInput(input: string): Record<string, unknown> {
+  const result = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(input);
+  if (!result) throw new Error('The next model turn did not receive a script result');
+  return JSON.parse(result[1]);
 }
 
-export function directScriptRunner(fixture: IntegrationFixture, chatId: string) {
+export async function waitForApproval(read: () => Promise<ChatScriptPolicySnapshot>) {
+  const end = Date.now() + 10_000;
+  do {
+    const pending = (await read()).approval;
+    if (pending) return pending;
+    await Bun.sleep(25);
+  } while (Date.now() < end);
+  throw new Error('Missing approval for the synthetic operation');
+}
+
+type Held = ReturnType<IntegrationFixture['fakeProviders']['openAi']['holdNext']>;
+
+export async function completeScript(fixture: IntegrationFixture, chatId: string, turnId: string | undefined, request: Held,
+  source: string, pending?: () => Promise<void>) {
+  const { client, fakeProviders: { openAi } } = fixture;
+  if (!turnId) throw new Error('Missing turn ID for the script request');
+  const result = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+  expect(request.releaseText(`<garcon-script>\n${source}\n</garcon-script>`)).toBe(true);
+  expect((await client.waitForTurnTerminal(chatId, turnId)).type).toBe('agent-run-finished');
+  await pending?.();
+  const received = await withTimeout(result.received, 15_000, () => `Missing result for ${source}`);
+  const cursor = client.markEvents();
+  expect(result.releaseText('Synthetic result acknowledged.')).toBe(true);
+  expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
+  return resultFromModelInput(received.lastUserText);
+}
+
+export function directScriptRunner(fixture: IntegrationFixture, chatId: string, label: string) {
   const { client, fakeProviders: { openAi } } = fixture;
   let sequence = 0;
-  return async (turnFor: (sequence: number) => ScriptTurn) => {
-    const {
-      source, content, missingRequest, missingResult, malformedResult,
-      acknowledgement = 'Synthetic result acknowledged.', pending,
-    } = turnFor(++sequence);
-    const initial = openAi.holdNext({ lastUserText: content });
-    const reply = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+  return async (source: string, pending?: () => Promise<void>) => {
+    const content = `Synthetic ${label} ${++sequence}`;
+    const request = openAi.holdNext({ lastUserText: content });
     const input = { chatId, content, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi };
     const turn = sequence === 1 ? await client.startDirectChat(input) : await client.runDirectChat(input);
-    if (missingRequest) {
-      await withTimeout(initial.received, 15_000, () => missingRequest);
-    } else {
-      await initial.received;
-    }
-    expect(initial.releaseText(`<garcon-script>\n${source}\n</garcon-script>`)).toBe(true);
-    expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
-    await pending?.();
-    const received = await withTimeout(reply.received, 15_000, () => missingResult);
-    const cursor = client.markEvents();
-    expect(reply.releaseText(acknowledgement)).toBe(true);
-    expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
-    const match = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(received.lastUserText);
-    if (!match) throw new Error(malformedResult);
-    return JSON.parse(match[1]) as Record<string, unknown>;
+    await withTimeout(request.received, 15_000, () => `Missing request for ${content}`);
+    return completeScript(fixture, chatId, turn.turnId, request, source, pending);
   };
 }

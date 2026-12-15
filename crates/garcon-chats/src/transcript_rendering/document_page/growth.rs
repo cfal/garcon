@@ -18,7 +18,7 @@ use super::*;
 use crate::{
     handoff_artifact::{HandoffRenderRequest, render_stored_handoff},
     transcript_export::{
-        TranscriptExportChatMetadata, TranscriptExportDocumentRequest, render_stored_export,
+        TranscriptExportChatMetadata, TranscriptExportDocumentRequest, render_export_response,
         with_document_snapshot,
     },
 };
@@ -61,8 +61,8 @@ fn metadata() -> TranscriptExportChatMetadata {
     }
 }
 
-fn export(snapshot: StoredTranscriptSnapshot, stop: &CancellationToken) -> Vec<u8> {
-    render_stored_export(
+fn export(snapshot: StoredTranscriptSnapshot, stop: &CancellationToken) -> Document {
+    render_export_response(
         TranscriptExportDocumentRequest {
             chat: metadata(),
             transcript_view_id: snapshot.transcript_view_id.to_string(),
@@ -75,9 +75,10 @@ fn export(snapshot: StoredTranscriptSnapshot, stop: &CancellationToken) -> Vec<u
         stop,
     )
     .unwrap()
+    .into()
 }
 
-fn handoff(snapshot: StoredTranscriptSnapshot, stop: &CancellationToken) -> Vec<u8> {
+fn handoff(snapshot: StoredTranscriptSnapshot, stop: &CancellationToken) -> Document {
     let rendered = render_stored_handoff(
         HandoffRenderRequest {
             chat: metadata(),
@@ -90,10 +91,10 @@ fn handoff(snapshot: StoredTranscriptSnapshot, stop: &CancellationToken) -> Vec<
     )
     .unwrap()
     .unwrap();
-    garcon_js::json::to_vec(&rendered.into_response(metadata().id, AT.into())).unwrap()
+    rendered.into_response(metadata().id, AT.into()).into()
 }
 
-async fn assert_growth(render: fn(StoredTranscriptSnapshot, &CancellationToken) -> Vec<u8>) {
+async fn assert_growth(render: fn(StoredTranscriptSnapshot, &CancellationToken) -> Document) {
     let root = tempfile::tempdir().unwrap();
     let store = Rc::new(
         TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default())
@@ -123,7 +124,8 @@ async fn assert_growth(render: fn(StoredTranscriptSnapshot, &CancellationToken) 
     let original = with_document_snapshot(&reader, Some(&request), CHAT, project, &stop)
         .await
         .unwrap();
-    let expected: Document = garcon_js::json::from_slice(&original).unwrap();
+    let original_ordinal = original.last_ordinal;
+    let expected = original.document.clone();
     let first = request.extract(original, &stop).unwrap().unwrap();
     request.cursor = Some(first.next_cursor.unwrap());
     store
@@ -132,15 +134,14 @@ async fn assert_growth(render: fn(StoredTranscriptSnapshot, &CancellationToken) 
     let latest = with_document_snapshot(&reader, None, CHAT, project, &stop)
         .await
         .unwrap();
-    let latest: Document = garcon_js::json::from_slice(&latest).unwrap();
-    assert!(latest.last_ordinal > expected.last_ordinal);
-    assert_ne!(latest.document, expected.document);
+    assert!(latest.last_ordinal > original_ordinal);
+    assert_ne!(latest.document, expected);
     request.limit_bytes = SCRIPT_DOCUMENT_PAGE_BYTES;
     let resumed = with_document_snapshot(&reader, Some(&request), CHAT, project, &stop)
         .await
         .unwrap();
     let second = request.extract(resumed, &stop).unwrap().unwrap();
-    assert_eq!(first.document + &second.document, expected.document);
+    assert_eq!(first.document + &second.document, expected);
     assert!(second.next_cursor.is_none());
 
     let cursor = request.cursor.clone().unwrap();

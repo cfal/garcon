@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { previewScriptPreamble } from '$lib/api/preambles.js';
 	import * as m from '$lib/paraglide/messages.js';
-	import { preambleCatalogId, type ScriptPreamblePreview } from '$shared/preambles';
+	import { preambleSelectionGroup, withPreambleSelectionGroup, type ScriptPreamblePreview } from '$shared/preambles';
 
 	let { script, selection, disabled, onSelect }: {
 		script: string;
@@ -9,7 +9,7 @@
 		disabled: boolean;
 		onSelect: (selection: string) => void;
 	} = $props();
-	const group = $derived(selection.split(':')[1] ?? 'default');
+	const group = $derived(preambleSelectionGroup(selection));
 	let result = $state.raw<ScriptPreamblePreview | 'error' | null>(null);
 
 	$effect(() => {
@@ -37,10 +37,7 @@
 		{m.preambles_script_group()}
 		<select class="max-w-full rounded border bg-background p-1" {disabled}
 			value={group}
-			onchange={(event) => {
-				const next = event.currentTarget.value;
-				onSelect(preambleCatalogId(selection) + (next === 'default' ? '' : ':' + next));
-			}}>
+			onchange={(event) => onSelect(withPreambleSelectionGroup(selection, event.currentTarget.value))}>
 			{#if !Object.hasOwn(result.groups, group)}
 				<option disabled value={group}>{group} ({m.preamble_selection_status_missing()})</option>
 			{/if}
