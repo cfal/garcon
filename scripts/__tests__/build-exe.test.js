@@ -218,7 +218,6 @@ describe('Rust packaging', () => {
         'opt-level': 1,
         'debug-assertions': true,
         'overflow-checks': true,
-        package: { '*': { 'opt-level': 3 } },
       },
     });
   });

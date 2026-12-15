@@ -166,6 +166,3 @@ inherits = "release"
 opt-level = 1
 debug-assertions = true
 overflow-checks = true
-
-[profile.ci-test.package."*"]
-opt-level = 3
