@@ -8,7 +8,10 @@ fn rejects_missing_and_unknown_tasks() {
             .output()
             .unwrap();
         assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("cargo xtask dist"));
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("cargo xtask dist aarch64-musl --executor-only")
+        );
     }
 }
 

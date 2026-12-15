@@ -5,9 +5,9 @@ use std::process::{Command, ExitCode};
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     if args.next().as_deref() != Some("dist".as_ref()) {
-        eprintln!(
-            "Usage: cargo xtask dist [glibc|musl|aarch64-musl|windows-x64] [--executor-only]"
-        );
+        eprintln!("Usage: cargo xtask dist [glibc|musl] [--executor-only]");
+        eprintln!("       cargo xtask dist aarch64-musl --executor-only (native aarch64)");
+        eprintln!("       cargo xtask dist windows-x64");
         return ExitCode::FAILURE;
     }
 

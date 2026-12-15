@@ -35,6 +35,7 @@ esac
 
 if (( $# > 2 )) || [[ -n ${2:-} && $2 != --executor-only ]]; then
   echo "Usage: bash scripts/build-linux.sh [glibc|musl] [--executor-only]" >&2
+  echo "       bash scripts/build-linux.sh aarch64-musl --executor-only (native aarch64)" >&2
   exit 1
 fi
 bins=(garcon-executor)
