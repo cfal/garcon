@@ -19,3 +19,5 @@ serde_json.workspace = true
 
 [dev-dependencies]
 garcon-cases.workspace = true
+ruff_python_ast.workspace = true
+ruff_python_parser.workspace = true

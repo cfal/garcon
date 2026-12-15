@@ -15,7 +15,7 @@ replaces the old category switches, even if you leave Python scripts disabled. C
 with their own saved mode also use these rules. The control and approval
 cards remain available for legacy commands while Python scripts are disabled.
 
-The dialog previews the effective rules. Only Save changes the chat policy;
+The dialog previews the effective rules. Only Save changes the chat policy.
 Cancel and Escape discard the draft. A failed save keeps the draft open.
 
 | Mode | Effective rules |
@@ -25,10 +25,45 @@ Cancel and Escape discard the draft. A failed save keeps the draft open.
 | Custom | Override selected rules. Unspecified rules follow Global. |
 | Off | Do not run ordinary scripts. |
 
-The workspace master switch and executor limits always apply. Workspace chat
-listing, transcript search and transcript reads default to Deny. They also
-require the originating executor's **Allow workspace reads** limit, including
-on Local. An executor's CLI grant does not satisfy this limit. A worker with
+## Script rules and defaults
+
+The workspace master switch and executor limits always apply. Enable Scripts
+for [Python blocks](garcon-script.md). The table shows initial rule values
+once enabled. Only `chat_id`, `persist` and `children` lack Ask support.
+See the [API reference](garcon-script-reference.md) for arguments and results.
+
+| Rule keys | Default | Scope |
+| --- | --- | --- |
+| `chat_id`, `persist`, `children` | Allow | Identity, private state, direct child listing |
+| `start_agent`, `resume_agent`, `stop_agent`, `send_message` | Allow | Corresponding operation |
+| `copy_history` | Allow | Additional check for a child with `fork` and for `fork_chat` |
+| `change_target`, `remove_agent` | Ask | Change target or delete a child with `stop_agent` |
+| `schedule` | Ask | Quick scheduling and additional check for create, update and enable |
+| `read_tickets`, `write_tickets` | Allow | Ticket queries and mutations respectively |
+| `list_chats`, `search_transcripts`, `read_chat` | Deny | Corresponding workspace query |
+
+The following rules **default to Deny and require an interactive turn**.
+Unattended turns cannot use them even with Allow.
+
+| Rule | Operations |
+| --- | --- |
+| `add_row` | Append to the emitting chat |
+| `add_row_other` | Append to another chat. This replaces the self rule for that target. |
+| `chat_status` | Inspect turn and queue state |
+| `discover_agents` | `list_agents`, `list_models` |
+| `manage_chats` | Rename, archive, unarchive, pin, unpin and replace tags |
+| `read_chat_details` | Nonempty `include` also requires `read_chat` |
+| `read_schedules` | List, get and history |
+| `manage_schedules` | Disable and delete. Create, update and enable also require `schedule`. |
+| `export_chat` | Export and handoff documents |
+| `fork_chat` | Fork a chat. Also requires `copy_history`. |
+
+Enable **Allow workspace reads** on the originating executor, including Local,
+for the three workspace queries and **every interactive-only rule except
+`add_row`**. This applies even to a status query about the emitting chat.
+For a chat that only needs to post progress, grant `add_row` and leave that
+executor limit off. Check every required rule before expecting an approval.
+An executor's CLI grant does not satisfy this limit. A worker with
 both read and messaging rights can forward what it reads. Revoking a grant
 cannot recall data already sent to a provider or worker.
 
@@ -40,7 +75,7 @@ without prompting. A separate Allow does not override a required Deny.
 
 An ordinary fork copies saved policy, never temporary approvals. Delegated
 child starts can inherit or narrow the parent's effective rules. Child policy
-does not follow later parent edits. Workflow children default to Off; an
+does not follow later parent edits. Workflow children default to Off. An
 explicit Custom policy in a workflow denies unlisted rules unless the author
 selects Global for those rules. Unattended turns cannot Ask or use interactive
 session grants.
@@ -48,7 +83,7 @@ session grants.
 A delegated start that changes the executor, integration, model or provider
 route also needs the Change target rule. The child cannot use broader provider
 permissions, even with approval. Across different integrations, only Default
-to Default between the built-in direct API integrations is comparable: these
+to Default between the built-in direct API integrations is comparable. These
 integrations do not execute tools on the worker. Other cross-integration starts
 are refused because the same permission label can grant different authority.
 
@@ -80,11 +115,11 @@ A shell running on a remote worker can exercise that account's grants even
 when the chat's own scripts are Off. Managed Local uses the controller's
 account-private CLI listener and does not have a remote CLI policy.
 
-Remote executor CLI policy applies to the authenticated worker account, not
-the chat a CLI request names. CLI Global follows CLI defaults, which deny
+Remote executor CLI policy applies to the authenticated worker account across
+its permitted targets. CLI Global follows CLI defaults, which deny
 all operations initially. Full grants ordinary registered operations across
 executors. Custom can use independently configured operation groups and
-target scope; it defaults to This executor only. Off disables both ordinary
+target scope. It defaults to This executor only. Off disables both ordinary
 and management access and is the default for a new executor. Management
 has a separate opt-in, not included in Full.
 
@@ -99,9 +134,9 @@ request.
 Dedicated GET and PUT policy routes live at `/api/v1/script-permissions/workspace`,
 `/api/v1/script-permissions/executors/:executorId`, and
 `/api/v1/chats/script-permissions` (GET uses `chatId`). PUT requires the policy
-revision from the corresponding GET; chat edits also require the displayed
-ownership epoch and transcript view. A null view means no transcript exists;
-editing its policy does not initialize one. A conflict requires a fresh read.
+revision from the corresponding GET. Chat edits also require the displayed
+ownership epoch and transcript view. A null view means no transcript exists.
+Editing its policy does not initialize one. A conflict requires a fresh read.
 An uncertain write does not publish a new grant.
 
 The workspace snapshot's read-only `scriptPolicyConfigured` field indicates
@@ -114,5 +149,5 @@ script fields and omits that flag does not transition a legacy workspace.
 The chat resource provides pending approval and session-grant summaries. Use
 `POST /api/v1/chats/script-permissions/decision` and
 `POST /api/v1/chats/script-permissions/revoke` for the respective actions. The
-`chat-script-permissions-invalidated` event names only the affected chat;
-clients fetch the current snapshot after receiving it.
+`chat-script-permissions-invalidated` event names only the affected chat.
+Clients fetch the current snapshot after receiving it.

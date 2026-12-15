@@ -24,6 +24,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 use std::collections::VecDeque;
 
+#[cfg(test)]
+mod stub;
+
 fn argument_count(function: ScriptFunction) -> std::ops::RangeInclusive<usize> {
     use ScriptFunction::*;
     match function {

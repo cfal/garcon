@@ -2015,6 +2015,8 @@ dependencies = [
  "garcon-eval-client",
  "garcon-eval-protocol",
  "garcon-js",
+ "ruff_python_ast",
+ "ruff_python_parser",
  "serde",
  "serde_json",
 ]

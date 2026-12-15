@@ -277,6 +277,8 @@ the executable and its config-root argument before stopping that process.
 
 ## For AI Agents
 
+For live assistant messages, see [Garcon Script](docs/garcon-script.md), the [interactive API reference](docs/garcon-script-reference.md) and [operator permissions](docs/script-permissions.md).
+
 ### Setting up Garcon for a user
 
 Follow these rules when asked to install or host Garcon:
