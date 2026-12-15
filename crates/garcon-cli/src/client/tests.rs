@@ -673,3 +673,18 @@ async fn strict_add_row_rejection_exhausts_correlated_recovery() {
     assert_eq!(requests.len(), 3);
     assert!(requests.iter().all(|sent| sent.body == requests[0].body));
 }
+
+#[tokio::test]
+async fn client_chat_ids_advance_through_clock_reversal_without_affecting_other_clients() {
+    let runtime = FakeRuntime::start().await;
+    let first = runtime.client().await;
+    let second = runtime.client().await;
+    let ahead = 8_000_000_000_000.0;
+    first
+        .chat_ids
+        .borrow_mut()
+        .create(Some(ahead), &garcon_js::SystemClock)
+        .unwrap();
+    assert_eq!(first.create_chat_id().unwrap().as_str(), "8000000000000001");
+    assert!(second.create_chat_id().unwrap().as_str() < "8000000000000000");
+}

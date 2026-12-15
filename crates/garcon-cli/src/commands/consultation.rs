@@ -24,7 +24,6 @@ use uuid::Uuid;
 
 use crate::{
     client::{GarconClient, GarconClientError},
-    client_chat_id::create_client_chat_id,
     commands::{
         catalog_selection::{
             RequestedModelSelection, RequestedStartSelection, ResolvedModelSelection,
@@ -72,7 +71,7 @@ pub enum ConsultationInvocation<'a> {
 
 pub struct ConsultationDependencies<'a> {
     pub create_id: &'a dyn Fn() -> String,
-    pub create_chat_id: &'a dyn Fn() -> Result<ChatId, InvalidChatIdError>,
+    pub create_chat_id: &'a dyn Fn(&GarconClient) -> Result<ChatId, InvalidChatIdError>,
     pub poller: &'a dyn ReceiptPollerDependencies,
 }
 
@@ -80,7 +79,7 @@ impl Default for ConsultationDependencies<'_> {
     fn default() -> Self {
         Self {
             create_id: &|| Uuid::new_v4().to_string(),
-            create_chat_id: &create_client_chat_id,
+            create_chat_id: &GarconClient::create_chat_id,
             poller: &crate::commands::receipt_poller::SystemReceiptPollerDependencies,
         }
     }
@@ -151,7 +150,7 @@ async fn submit_start(
             origin: ClientChatStartOrigin::Cli,
             client_request_id: (dependencies.create_id)(),
             client_message_id: (dependencies.create_id)(),
-            chat_id: (dependencies.create_chat_id)()
+            chat_id: (dependencies.create_chat_id)(client)
                 .map_err(|error| submission_error(error.to_string()).with_cause(error))?,
             parent_chat_id: invocation.parent_chat_id.clone(),
             agent_id: invocation.selection.agent_id.clone(),

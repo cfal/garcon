@@ -17,7 +17,12 @@ mod tickets;
 #[cfg(test)]
 pub(crate) mod fake_runtime;
 
-use std::{future::Future, time::Duration};
+use garcon_base::performance_clock::{performance_now_ms, performance_time_origin_ms};
+use garcon_contract::{
+    chat_id::{ChatId, InvalidChatIdError},
+    client_chat_id::ClientChatIdGenerator,
+};
+use std::{cell::RefCell, future::Future, time::Duration};
 
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::{server_runtime::CLI_SERVER_INSTANCE_HEADER, strict_json};
@@ -240,6 +245,7 @@ struct CorrelatedSubmission<'a> {
 }
 
 pub struct GarconClient {
+    chat_ids: RefCell<ClientChatIdGenerator>,
     endpoint: Endpoint,
     generation: Generation,
     instance_id: String,
@@ -250,12 +256,20 @@ pub struct GarconClient {
 impl GarconClient {
     pub fn new(connection: RuntimeConnection) -> Self {
         Self {
+            chat_ids: RefCell::default(),
             endpoint: connection.endpoint,
             generation: connection.generation,
             instance_id: connection.instance_id,
             default_executor_id: connection.default_executor_id,
             workspace_name: connection.workspace_name,
         }
+    }
+
+    pub(crate) fn create_chat_id(&self) -> Result<ChatId, InvalidChatIdError> {
+        self.chat_ids.borrow_mut().create(
+            Some(performance_time_origin_ms() + performance_now_ms()),
+            &SystemClock,
+        )
     }
 
     pub fn server_instance_id(&self) -> &str {

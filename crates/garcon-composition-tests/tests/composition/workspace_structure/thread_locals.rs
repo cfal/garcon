@@ -27,7 +27,7 @@ const THREAD_LOCALS: [(&str, &[&str]); 37] = [
         ],
     ),
     ("garcon-chats", &[]),
-    ("garcon-cli", &["client_chat_id.rs:GENERATOR"]),
+    ("garcon-cli", &[]),
     ("garcon-contract", &[]),
     ("garcon-controller", &[]),
     ("garcon-eval-client", &[]),
