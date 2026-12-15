@@ -93,7 +93,7 @@ impl TranscriptLedgerStore {
                     Ok((frames, head)) => {
                         let result =
                             checkpoint_at_expected_head(key.chat_id(), expected, frames, head);
-                        store.finish_return(ticket, entry, result)
+                        store.finish_return(ticket, entry, result.map_err(Into::into))
                     }
                     Err(cause) => store
                         .finish_fenced_return(
@@ -150,17 +150,18 @@ fn checkpoint_and_read_head(entry: &ConnectionEntry) -> rusqlite::Result<Checkpo
     Ok((frames, head))
 }
 
-fn verify_checkpoint(frames: Option<CheckpointFrames>) -> LedgerResult<(i64, i64)> {
+fn verify_checkpoint(frames: Option<CheckpointFrames>) -> Result<(i64, i64), LedgerError> {
     let Some((busy_frames, log_frames, checkpointed_frames)) = frames else {
-        return Err(LedgerError::Schema("Transcript checkpoint returned no result".into()).into());
+        return Err(LedgerError::Schema(
+            "Transcript checkpoint returned no result".into(),
+        ));
     };
     if busy_frames != 0 || log_frames != checkpointed_frames {
         return Err(LedgerError::IncompleteCheckpoint {
             busy_frames,
             log_frames,
             checkpointed_frames,
-        }
-        .into());
+        });
     }
     Ok((log_frames, checkpointed_frames))
 }
@@ -170,21 +171,19 @@ fn checkpoint_at_expected_head(
     expected: TranscriptWatermark,
     frames: Option<CheckpointFrames>,
     head: Option<CheckpointHead>,
-) -> LedgerResult<LedgerCheckpoint> {
+) -> Result<LedgerCheckpoint, LedgerError> {
     let (log_frames, checkpointed_frames) = verify_checkpoint(frames)?;
     if head.is_none() {
         return Err(LedgerError::ViewNotInitialized {
             chat_id: chat_id.into(),
-        }
-        .into());
+        });
     }
     if !head.is_some_and(|(view, ordinal)| {
         view == expected.view_id.as_str() && ordinal == expected.ordinal
     }) {
         return Err(LedgerError::Ledger(
             "Transcript changed while the handoff checkpoint was captured".into(),
-        )
-        .into());
+        ));
     }
     Ok(LedgerCheckpoint {
         view_id: expected.view_id,
@@ -201,6 +200,39 @@ mod tests {
         errors::safe_fence_diagnostic, failure_fences::StoreAccessError,
         sqlite_operations::QueryFailure, store::InitializeViewInput,
     };
+
+    #[test]
+    fn checkpoint_validation_rejects_missing_or_incomplete_frames_before_the_head() {
+        assert!(matches!(
+            verify_checkpoint(None),
+            Err(LedgerError::Schema(_))
+        ));
+        for frames in [(1, 3, 3), (0, 3, 2)] {
+            assert!(matches!(
+                verify_checkpoint(Some(frames)),
+                Err(LedgerError::IncompleteCheckpoint { .. })
+            ));
+        }
+        let expected = TranscriptWatermark {
+            view_id: crate::contracts::TranscriptViewId("view".into()),
+            ordinal: 2,
+        };
+        let check =
+            |head| checkpoint_at_expected_head("chat", expected.clone(), Some((0, 3, 3)), head);
+        assert!(matches!(
+            check(None),
+            Err(LedgerError::ViewNotInitialized { .. })
+        ));
+        assert!(matches!(
+            check(Some(("view".into(), 1))),
+            Err(LedgerError::Ledger(_))
+        ));
+        assert!(matches!(
+            check(Some(("other".into(), 2))),
+            Err(LedgerError::Ledger(_))
+        ));
+        check(Some(("view".into(), 2))).unwrap();
+    }
 
     fn initialize(store: &TranscriptLedgerStore) -> TranscriptWatermark {
         store
