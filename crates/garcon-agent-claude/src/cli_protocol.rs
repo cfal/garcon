@@ -210,9 +210,6 @@ impl ClaudeTurnState {
     pub fn output_message_count(&self) -> usize {
         self.output_message_count
     }
-    pub fn assistant_content_seen(&self) -> bool {
-        self.assistant_content_seen
-    }
     pub fn assistant_content_since_last_result(&self) -> bool {
         self.assistant_content_version > self.last_result_assistant_content_version
     }

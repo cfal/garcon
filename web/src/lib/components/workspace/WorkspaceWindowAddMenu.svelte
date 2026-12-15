@@ -34,7 +34,10 @@
 	} from '$lib/workspace/surface-types.js';
 	import WorkspaceSurfaceIcon from './WorkspaceSurfaceIcon.svelte';
 	import WorkspaceWindowMenuRoot from './WorkspaceWindowMenuRoot.svelte';
-	import type { WorkspaceWindowTabMeasure } from './workspace-window-add-layout.js';
+	import {
+		workspaceWindowAddControlsWidth,
+		type WorkspaceWindowTabMeasure,
+	} from './workspace-window-add-layout.js';
 	import { WorkspaceWindowAddMenuState } from './workspace-window-add-menu-state.svelte.js';
 	import {
 		DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS,
@@ -198,6 +201,20 @@
 	const inlineActions = $derived(eligibleActions.slice(0, menuState.inlineActionCount));
 	const menuActions = $derived(eligibleActions.slice(menuState.inlineActionCount));
 	const showOverflowMenu = $derived(menuActions.length > 0);
+
+	let renderedControlsWidth = 0;
+
+	$effect(() => {
+		renderedControlsWidth = workspaceWindowAddControlsWidth(
+			inlineActions.length,
+			eligibleActions.length,
+			titlebarMetrics.controlSizePx,
+		);
+	});
+
+	export function controlsWidth(): number {
+		return renderedControlsWidth;
+	}
 
 	function singletonAction(kind: PortableSingletonKind): WorkspaceWindowAddCommand {
 		return {

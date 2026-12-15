@@ -14,7 +14,6 @@ use uuid::Uuid;
 
 use crate::{
     client::{GarconClient, GarconClientError},
-    client_chat_id::create_client_chat_id,
     commands::receipt_poller::{
         ReceiptPollerDependencies, SystemReceiptPollerDependencies, poll_turn_receipt,
     },
@@ -25,7 +24,7 @@ const FORK_CHAT_ID_ATTEMPTS: usize = 3;
 
 pub(crate) struct ChatForkDependencies<'a> {
     pub create_id: &'a dyn Fn() -> String,
-    pub create_chat_id: &'a dyn Fn() -> Result<ChatId, InvalidChatIdError>,
+    pub create_chat_id: &'a dyn Fn(&GarconClient) -> Result<ChatId, InvalidChatIdError>,
     pub poller: &'a dyn ReceiptPollerDependencies,
 }
 
@@ -33,7 +32,7 @@ impl Default for ChatForkDependencies<'_> {
     fn default() -> Self {
         Self {
             create_id: &|| Uuid::new_v4().to_string(),
-            create_chat_id: &create_client_chat_id,
+            create_chat_id: &GarconClient::create_chat_id,
             poller: &SystemReceiptPollerDependencies,
         }
     }
@@ -87,7 +86,7 @@ pub(crate) async fn create_fork(
     on_target_chat_id: impl FnMut(&ChatId),
 ) -> Result<ForkChatResponse, GarconClientError> {
     submit_with_unique_target_chat_id(
-        dependencies.create_chat_id,
+        &|| (dependencies.create_chat_id)(client),
         on_target_chat_id,
         |chat_id| async move {
             client
@@ -121,7 +120,7 @@ pub(crate) async fn submit_fork_run(
         return Err(argument_error("the fork message must not be empty").into());
     }
     submit_with_unique_target_chat_id(
-        dependencies.create_chat_id,
+        &|| (dependencies.create_chat_id)(client),
         on_target_chat_id,
         |chat_id| async move {
             client

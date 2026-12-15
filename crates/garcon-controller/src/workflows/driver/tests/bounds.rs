@@ -180,14 +180,20 @@ fn evaluator_unavailability_defers_without_dispatch_and_pauses_after_a_failed_pr
             driver.deferred_diagnostic(RUN, version).unwrap().code,
             "evaluator-unavailable"
         );
-        driver.deferred.borrow_mut().get_mut(RUN).unwrap().retry = Retry::Ready;
+        driver
+            .state
+            .borrow_mut()
+            .deferred
+            .get_mut(RUN)
+            .unwrap()
+            .retry = Retry::Ready;
         assert!(matches!(
             driver.defer(RUN, version, Retry::Evaluator),
             PassEnd::Deferred
         ));
         assert!(matches!(driver.pass(RUN).await, PassEnd::Deferred));
         assert!(matches!(
-            driver.deferred.borrow()[RUN].retry,
+            driver.state.borrow().deferred[RUN].retry,
             Retry::FailedAfterRecovery
         ));
         assert_eq!(harness.run().await.summary.journal_version, version);
@@ -268,7 +274,7 @@ fn a_funded_wide_frontier_launches_the_remainder_only_after_settlement() {
             })
             .await;
         until("the first admission pass is idle", || {
-            harness.driver.passes.borrow().is_empty()
+            harness.driver.state.borrow().passes.is_empty()
         })
         .await;
         let operations = harness.operations().await;
@@ -443,7 +449,7 @@ fn exhausted_probes_yield_after_a_bounded_batch_and_finish_the_rest() {
             })
             .await;
         until("the driver to go idle", || {
-            !harness.driver.passes.borrow().contains_key(RUN)
+            !harness.driver.state.borrow().passes.contains_key(RUN)
         })
         .await;
         assert!(harness.attempts().await.is_empty());

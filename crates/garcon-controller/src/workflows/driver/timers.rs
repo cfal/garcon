@@ -6,15 +6,19 @@ use garcon_stores::workflows::{
     records::{PendingTimer, TimerFireOutcome},
 };
 
-use super::WorkflowDriver;
+use super::{DriverPhase, WorkflowDriver};
 
 const CLOCK_RECHECK: Duration = Duration::from_secs(1);
 const STORE_FAILURE_BACKOFF: Duration = Duration::from_secs(5);
 
 impl WorkflowDriver {
     pub(super) fn start_timers(&self) {
-        if self.sealed.get() || self.timer_started.replace(true) {
-            return;
+        {
+            let mut state = self.state.borrow_mut();
+            if state.phase != DriverPhase::TimersNotStarted {
+                return;
+            }
+            state.phase = DriverPhase::TimersStarted;
         }
         let Some(driver) = self.this.upgrade() else {
             return;
@@ -26,7 +30,7 @@ impl WorkflowDriver {
 
     async fn drive_timers(&self) {
         let mut cursor = None;
-        while !self.sealed.get() {
+        while !self.sealed() {
             match self.timer_step(&mut cursor).await {
                 Ok(Some(Duration::ZERO)) => continue,
                 Ok(delay) => self.wait_for_timer_change(delay).await,
@@ -78,7 +82,7 @@ impl WorkflowDriver {
         let mut wake = BTreeSet::new();
         let mut failure = None;
         for timer in page.items {
-            if self.sealed.get() {
+            if self.sealed() {
                 break;
             }
             if self.is_fenced(&timer.run_id) {

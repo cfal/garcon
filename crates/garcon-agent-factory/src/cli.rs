@@ -1,10 +1,6 @@
 #[cfg(all(test, unix))]
 mod tests;
 
-#[cfg(all(test, unix))]
-type TestPathLookup =
-    Rc<dyn Fn(CancellationToken) -> LocalBoxFuture<'static, ExecutorResult<Option<String>>>>;
-
 use std::{
     cell::RefCell,
     ffi::{OsStr, OsString},
@@ -16,8 +12,6 @@ use base64::{
     Engine, alphabet,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-#[cfg(all(test, unix))]
-use futures::future::LocalBoxFuture;
 use garcon_agents_common::{
     cli_turn::{
         CliTurnProtocol, TurnEnd,
@@ -64,7 +58,7 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use crate::{
     config::FactoryConfig,
     env::build_factory_cli_env,
-    history_loader::{find_factory_session_file_by_session_id, to_timestamp},
+    history_loader::to_timestamp,
     model_id::{infer_factory_model_supports_images, is_factory_custom_model},
     models::FactoryModelCatalogService,
     text::{convert_factory_assistant_text, visible_factory_assistant_text},
@@ -365,8 +359,6 @@ pub fn factory_cli_runtime(
             models,
             native_path_discovery_timeout: options.native_path_discovery_timeout,
             image_directories: TaskTracker::new(),
-            #[cfg(all(test, unix))]
-            test_path_lookup: RefCell::default(),
         },
         logger,
         clock,
@@ -379,8 +371,6 @@ pub struct FactoryProtocol {
     models: Rc<FactoryModelCatalogService>,
     native_path_discovery_timeout: Duration,
     image_directories: TaskTracker,
-    #[cfg(all(test, unix))]
-    test_path_lookup: RefCell<Option<TestPathLookup>>,
 }
 
 pub struct FactoryTurn {
@@ -655,16 +645,7 @@ async fn discover_native_path(runtime: &FactoryCliRuntime, id: &str) -> Executor
     let protocol = runtime.protocol();
     let home = protocol.config.home_override()?;
     let signal = CancellationToken::new();
-    let lookup = async {
-        #[cfg(all(test, unix))]
-        {
-            let test_lookup = protocol.test_path_lookup.borrow().clone();
-            if let Some(test_lookup) = test_lookup {
-                return test_lookup(signal.clone()).await;
-            }
-        }
-        find_factory_session_file_by_session_id(id, home.as_deref(), Some(&signal)).await
-    };
+    let lookup = (protocol.config.native_path_lookup)(id, home.as_deref(), &signal);
     let result = match timeout(protocol.native_path_discovery_timeout, lookup).await {
         Ok(result) => result?,
         Err(_) => {

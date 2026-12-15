@@ -4,7 +4,8 @@ use garcon_contract::{
     agent_auth::{AgentAuthLoginHttpStatus, AgentAuthLoginStatus, LOGIN_INSTANCE_QUERY},
     agents::AgentCatalog,
     error_codes::ErrorCode,
-    executors::{LOCAL_EXECUTOR_ID, parse_executor_id},
+    executors::{LOCAL_EXECUTOR_ID, is_executor_id_text},
+    strict_json,
 };
 use garcon_execution::{
     generation_config_source::AgentGenerationSource, model_catalog_cache::ModelCatalogResponseCache,
@@ -18,6 +19,7 @@ use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::api_providers::service::ApiProviderService;
 use http::{Method, StatusCode};
 use indexmap::IndexMap;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use super::executor_target::{query_value, requested_executor};
@@ -247,18 +249,42 @@ async fn write_login_response(
         .or_else(|error| route_failure(error, action).into_response())
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct LoginInput {
+    executor_id: Option<String>,
+    #[serde(deserialize_with = "login_text")]
+    agent_id: String,
+    #[serde(deserialize_with = "login_text")]
+    code: String,
+    #[serde(deserialize_with = "login_text")]
+    session_id: String,
+}
+
+fn login_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(String::deserialize(deserializer).unwrap_or_default())
+}
+
 async fn write_login(
     body: &Value,
     action: Login,
     validate: impl FnOnce(&str, &str) -> LoginCapabilities,
 ) -> RouteResult {
-    let executor = parse_executor_id(&body["executorId"])
-        .ok_or_else(|| DomainError::new_validation("Invalid executor ID"))?;
-    let Some(agent) = body["agentId"].as_str().filter(|value| !value.is_empty()) else {
+    if !body.is_object() {
         return bad_request("agentId is required");
-    };
-    let code = body["code"].as_str().unwrap_or_default();
-    let session = body["sessionId"].as_str().unwrap_or_default();
+    }
+    let invalid_executor = || DomainError::new_validation("Invalid executor ID");
+    let input = strict_json::decode::<LoginInput>(body).map_err(|_| invalid_executor())?;
+    let executor = input.executor_id.as_deref().unwrap_or(LOCAL_EXECUTOR_ID);
+    if !is_executor_id_text(executor) {
+        return Err(invalid_executor().into());
+    }
+    let agent = input.agent_id.as_str();
+    if agent.is_empty() {
+        return bad_request("agentId is required");
+    }
+    let code = input.code.as_str();
+    let session = input.session_id.as_str();
     if matches!(action, Login::Complete) {
         if trim(code).is_empty() {
             return bad_request("code is required");
@@ -267,7 +293,7 @@ async fn write_login(
             return bad_request("sessionId is required");
         }
     }
-    let login = match validate(agent, &executor)? {
+    let login = match validate(agent, executor)? {
         Ok(login) => login,
         Err(message) => return bad_request(&message),
     };

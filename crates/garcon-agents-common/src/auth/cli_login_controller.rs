@@ -620,7 +620,7 @@ impl Inner {
         let options = self.process_options()?;
         let process = match &self.options.spawn_process {
             Some(spawn) => spawn(command, options)?,
-            None => spawn_login_process(command, options).await?,
+            None => spawn_login_process(command, options, || self.is_current(&session)).await?,
         };
         let CliLoginProcess {
             stdin,
@@ -903,18 +903,36 @@ impl TerminatingProcess for BrowserLoginChild {
 async fn spawn_login_process(
     command: CliLoginCommand,
     options: CliLoginProcessOptions,
+    admitted: impl FnOnce() -> bool,
 ) -> ExecutorResult<CliLoginProcess> {
     use std::process::Stdio;
-    let mut process = match Command::new(&command.executable)
+    let mut launch = Command::new(&command.executable);
+    launch
         .args(command.args)
         .current_dir(options.cwd)
         .env_clear()
         .envs(&options.env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    let result = {
+        if !admitted() {
+            return Err(SESSION_EXPIRED_ERROR.into());
+        }
+        launch.spawn()
+    };
+    #[cfg(windows)]
+    let result = match crate::lifecycle::process_group::ProcessGroupChild::prepare(launch).await {
+        Ok(prepared) => {
+            if !admitted() {
+                return Err(SESSION_EXPIRED_ERROR.into());
+            }
+            prepared.activate().await
+        }
+        Err(error) => Err(error),
+    };
+    let mut process = match result {
         Ok(process) => process,
         Err(error) => {
             let path = options
@@ -927,18 +945,21 @@ async fn spawn_login_process(
                 .into());
         }
     };
-    let stdin = process
-        .stdin
-        .take()
-        .map(|input| Box::pin(input) as LoginInput);
-    let stdout = process
-        .stdout
-        .take()
-        .map(|output| Box::pin(output) as LoginOutput);
-    let stderr = process
-        .stderr
-        .take()
-        .map(|output| Box::pin(output) as LoginOutput);
+    #[cfg(unix)]
+    let (stdin, stdout, stderr) = (
+        process.stdin.take(),
+        process.stdout.take(),
+        process.stderr.take(),
+    );
+    #[cfg(windows)]
+    let (stdin, stdout, stderr) = (
+        process.take_stdin(),
+        process.take_stdout(),
+        process.take_stderr(),
+    );
+    let stdin = stdin.map(|input| Box::pin(input) as LoginInput);
+    let stdout = stdout.map(|output| Box::pin(output) as LoginOutput);
+    let stderr = stderr.map(|output| Box::pin(output) as LoginOutput);
     #[cfg(unix)]
     let (kill, exited) = {
         use std::os::unix::process::ExitStatusExt;
@@ -975,6 +996,7 @@ async fn spawn_login_process(
     };
     #[cfg(windows)]
     let (kill, exited) = {
+        use crate::lifecycle::process_group::warn_sweep_failure;
         let cancelled = tokio_util::sync::CancellationToken::new();
         let terminate = cancelled.clone();
         let kill: TerminateLogin = Rc::new(move || {
@@ -984,8 +1006,11 @@ async fn spawn_login_process(
         let exited: LocalBoxFuture<'static, _> = Box::pin(async move {
             let status = tokio::select! {
                 biased;
-                exit = process.wait() => exit?,
-                _ = cancelled.cancelled() => { let _ = process.start_kill(); process.wait().await? }
+                exit = process.reap(warn_sweep_failure) => exit?,
+                _ = cancelled.cancelled() => {
+                    process.start_kill()?;
+                    process.reap(warn_sweep_failure).await?
+                }
             };
             Ok(status.code().unwrap_or(1))
         });
@@ -1066,6 +1091,46 @@ fn complete_utf8_prefix(bytes: &[u8]) -> usize {
         }
     }
     bytes.len()
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn browser_login_exit_sweeps_descendants() {
+    use garcon_test_doubles::process_tree::TreeProbe;
+    let Some(probe) =
+        TreeProbe::bind("auth::cli_login_controller::browser_login_exit_sweeps_descendants").await
+    else {
+        return;
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(25), async {
+        let binary = std::env::current_exe()
+            .unwrap()
+            .into_os_string()
+            .into_string()
+            .unwrap();
+
+        let command = CliLoginCommand {
+            executable: binary.into(),
+            args: probe.args().into_iter().map(Into::into).collect(),
+        };
+        let options = CliLoginProcessOptions {
+            cwd: std::env::current_dir().unwrap(),
+            env: probe
+                .cli_environment()
+                .into_iter()
+                .map(|(k, v)| (k.into(), v.into()))
+                .collect(),
+        };
+        let process = spawn_login_process(command, options, || true)
+            .await
+            .unwrap();
+        let launch = process.exited;
+
+        let result = probe.observe_cli(launch).await;
+        assert_eq!(result.unwrap(), 0);
+    })
+    .await
+    .unwrap();
 }
 
 #[cfg(test)]

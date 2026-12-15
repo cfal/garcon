@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     error::Error,
     rc::{Rc, Weak},
     time::Duration,
@@ -82,48 +82,71 @@ enum BindingIngress {
     Open,
     Draining,
     Failed,
+    CloseRequested,
 }
 
 struct Binding {
     reference: AgentProducerBinding,
-    backing: RefCell<Rc<RemoteSessionBacking>>,
-    frontier: RefCell<Frontier>,
     lifetime: CancellationToken,
-    ingress: Cell<BindingIngress>,
-    close_requested: Cell<bool>,
-    acknowledged: Cell<u64>,
-    unsettled: RefCell<IndexMap<String, Rc<UnsettledLaunch>>>,
-    resume: RefCell<Option<ResumeReport>>,
+    inner: RefCell<BindingState>,
+}
+
+struct BindingState {
+    backing: Rc<RemoteSessionBacking>,
+    frontier: Frontier,
+    ingress: BindingIngress,
+    acknowledged: u64,
+    unsettled: IndexMap<String, Rc<UnsettledLaunch>>,
+    resume: Option<ResumeReport>,
 }
 
 impl Binding {
+    fn new(reference: AgentProducerBinding, backing: Rc<RemoteSessionBacking>) -> Self {
+        Self {
+            reference,
+            lifetime: CancellationToken::new(),
+            inner: RefCell::new(BindingState {
+                backing,
+                frontier: Frontier::default(),
+                ingress: BindingIngress::Open,
+                acknowledged: 0,
+                unsettled: IndexMap::new(),
+                resume: None,
+            }),
+        }
+    }
+
     fn fence(&self) {
         self.lifetime.cancel();
         self.retire_ingress(BindingIngress::Draining);
     }
 
     fn retire_ingress(&self, ingress: BindingIngress) -> bool {
-        if self.ingress.get() != BindingIngress::Open {
-            return false;
+        let (launches, report) = {
+            let mut state = self.inner.borrow_mut();
+            if state.ingress != BindingIngress::Open {
+                return false;
+            }
+            state.ingress = ingress;
+            (std::mem::take(&mut state.unsettled), state.resume.take())
+        };
+        for (_, launch) in launches {
+            launch.settled.cancel();
         }
-        self.ingress.set(ingress);
-        self.forget_launches();
-        self.resume.take();
+        drop(report);
         true
     }
 
     fn can_acknowledge(&self) -> bool {
-        self.ingress.get() != BindingIngress::Failed && !self.lifetime.is_cancelled()
+        matches!(
+            self.inner.borrow().ingress,
+            BindingIngress::Open | BindingIngress::Draining
+        ) && !self.lifetime.is_cancelled()
     }
 
     fn forget_launch(&self, run_id: &str) {
-        if let Some(launch) = self.unsettled.borrow_mut().shift_remove(run_id) {
-            launch.settled.cancel();
-        }
-    }
-
-    fn forget_launches(&self) {
-        for (_, launch) in self.unsettled.take() {
+        let removed = self.inner.borrow_mut().unsettled.shift_remove(run_id);
+        if let Some(launch) = removed {
             launch.settled.cancel();
         }
     }
@@ -232,17 +255,7 @@ impl RemoteProducers {
             .into());
         }
         let payload = encode(&request)?;
-        let binding = Rc::new(Binding {
-            reference: request.binding,
-            backing: RefCell::new(held.backing.clone()),
-            frontier: RefCell::default(),
-            lifetime: CancellationToken::new(),
-            ingress: Cell::new(BindingIngress::Open),
-            close_requested: Cell::new(false),
-            acknowledged: Cell::new(0),
-            unsettled: RefCell::default(),
-            resume: RefCell::default(),
-        });
+        let binding = Rc::new(Binding::new(request.binding, held.backing.clone()));
         let displaced = self
             .bindings
             .borrow_mut()
@@ -275,11 +288,11 @@ impl RemoteProducers {
         let state = self.remove(&reference);
         if state
             .as_ref()
-            .is_some_and(|state| state.close_requested.get())
+            .is_some_and(|state| state.inner.borrow().ingress == BindingIngress::CloseRequested)
         {
             return Ok(());
         }
-        let holder = state.map(|state| state.backing.borrow().clone());
+        let holder = state.map(|state| state.inner.borrow().backing.clone());
         self.close_at(reference, holder, options).await
     }
 
@@ -367,9 +380,9 @@ impl RemoteProducers {
                             .upgrade()
                             .zip(state.as_ref().and_then(Weak::upgrade))
                             && producers.ingress_open(&state)
-                            && !state.unsettled.borrow().contains_key(&run_id)
+                            && !state.inner.borrow().unsettled.contains_key(&run_id)
                         {
-                            state.unsettled.borrow_mut().insert(
+                            state.inner.borrow_mut().unsettled.insert(
                                 run_id.clone(),
                                 Rc::new(UnsettledLaunch {
                                     send: RefCell::new(None),
@@ -403,10 +416,12 @@ impl RemoteProducers {
                 send: RefCell::new(Some(send)),
                 settled: CancellationToken::new(),
             });
-            state
-                .unsettled
+            let previous = state
+                .inner
                 .borrow_mut()
+                .unsettled
                 .insert(run_id.to_owned(), lost.clone());
+            drop(previous);
             if let Some(signal) = launch.signal {
                 self.watch_launch_cancel(signal, &state, run_id, &lost);
             }
@@ -456,7 +471,7 @@ impl RemoteProducers {
         };
         let options = HeldCallOptions {
             timeout_ms: None,
-            instance_id: Some(state.backing.borrow().info.instance_id.clone()),
+            instance_id: Some(state.inner.borrow().backing.info.instance_id.clone()),
             ..Default::default()
         };
         let id = self.integration_id.clone();
@@ -491,7 +506,7 @@ impl RemoteProducers {
             .filter(|state| {
                 self.ingress_open(state)
                     && state.reference.scope.instance_id == backing.info.instance_id
-                    && !Rc::ptr_eq(backing, &state.backing.borrow())
+                    && !Rc::ptr_eq(backing, &state.inner.borrow().backing)
             })
             .cloned()
             .collect();
@@ -500,11 +515,25 @@ impl RemoteProducers {
         }
         let lost_run_ids: Vec<_> = suspended
             .iter()
-            .map(|state| state.unsettled.borrow().keys().cloned().collect::<Vec<_>>())
+            .map(|state| {
+                state
+                    .inner
+                    .borrow()
+                    .unsettled
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
             .collect();
         for state in &suspended {
-            state.backing.replace(backing.clone());
-            state.resume.take();
+            let displaced = {
+                let mut current = state.inner.borrow_mut();
+                (
+                    std::mem::replace(&mut current.backing, backing.clone()),
+                    current.resume.take(),
+                )
+            };
+            drop(displaced);
         }
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
@@ -521,7 +550,7 @@ impl RemoteProducers {
                 .iter()
                 .map(|state| ResumeBinding {
                     binding: &state.reference,
-                    acknowledged_seq: state.frontier.borrow().settled(),
+                    acknowledged_seq: state.inner.borrow().frontier.settled(),
                 })
                 .collect(),
         })
@@ -559,14 +588,15 @@ impl RemoteProducers {
             }
         }
         for (state, run_ids) in suspended.into_iter().zip(lost_run_ids) {
-            if !self.ingress_open(&state) || !Rc::ptr_eq(backing, &state.backing.borrow()) {
+            if !self.ingress_open(&state) || !Rc::ptr_eq(backing, &state.inner.borrow().backing) {
                 continue;
             }
             if let Some(report) = reports.shift_remove(&state.reference.id) {
-                state.resume.replace(Some(ResumeReport {
+                let previous = state.inner.borrow_mut().resume.replace(ResumeReport {
                     state: report,
                     run_ids,
-                }));
+                });
+                drop(previous);
                 self.settle_lost_launches(&state);
             } else {
                 let message = if unreadable.contains(&state.reference.id.as_str()) {
@@ -601,8 +631,8 @@ impl RemoteProducers {
         let Some(state) = binding else {
             return Ok(());
         };
-        if state.ingress.get() != BindingIngress::Open
-            || !Rc::ptr_eq(&state.backing.borrow(), backing)
+        if state.inner.borrow().ingress != BindingIngress::Open
+            || !Rc::ptr_eq(&state.inner.borrow().backing, backing)
         {
             return Ok(());
         }
@@ -611,7 +641,7 @@ impl RemoteProducers {
             state.retire_ingress(BindingIngress::Draining);
             return Ok(());
         };
-        let missing = state.frontier.borrow_mut().admit(seq);
+        let missing = state.inner.borrow_mut().frontier.admit(seq);
         let Some(missing_before) = missing else {
             return Ok(());
         };
@@ -631,7 +661,7 @@ impl RemoteProducers {
             wire_bytes: frame.wire_bytes,
         };
         if let Err((refusal, _receipt)) = consumer.try_offer(frame, receipt) {
-            state.frontier.borrow_mut().refuse(seq);
+            state.inner.borrow_mut().frontier.refuse(seq);
             match refusal {
                 RemoteProducerOfferRefusal::Overloaded => {
                     self.retire_failed(&state, BindingFailure::Overloaded);
@@ -652,14 +682,14 @@ impl RemoteProducers {
     }
 
     fn ingress_open(&self, state: &Rc<Binding>) -> bool {
-        state.ingress.get() == BindingIngress::Open && self.is_current(state)
+        state.inner.borrow().ingress == BindingIngress::Open && self.is_current(state)
     }
 
     fn complete(&self, state: &Rc<Binding>, seq: u64, result: RemoteProducerSettlement) {
         if !self.is_current(state) {
             return;
         }
-        let advanced = state.frontier.borrow_mut().complete(
+        let advanced = state.inner.borrow_mut().frontier.complete(
             seq,
             result.preceding_gap_registered,
             result.disposition,
@@ -711,8 +741,11 @@ impl RemoteProducers {
     }
 
     fn request_close(&self, state: &Binding) {
-        state.close_requested.set(true);
-        let backing = state.backing.borrow().clone();
+        let backing = {
+            let mut current = state.inner.borrow_mut();
+            current.ingress = BindingIngress::CloseRequested;
+            current.backing.clone()
+        };
         let reference = state.reference.clone();
         if let Some(producer) = self.weak.upgrade() {
             tokio::task::spawn_local(async move {
@@ -727,16 +760,18 @@ impl RemoteProducers {
     }
 
     fn settle_lost_launches(&self, state: &Rc<Binding>) {
-        if state.resume.borrow().as_ref().is_none_or(|report| {
-            state.frontier.borrow().settled() < report.state.replay_through_seq
-        }) {
-            return;
-        }
-        let Some(report) = state.resume.take() else {
+        let report = {
+            let mut current = state.inner.borrow_mut();
+            let settled = current.frontier.settled();
+            current
+                .resume
+                .take_if(|report| settled >= report.state.replay_through_seq)
+        };
+        let Some(report) = report else {
             return;
         };
         for run_id in report.run_ids {
-            let lost = state.unsettled.borrow().get(&run_id).cloned();
+            let lost = state.inner.borrow().unsettled.get(&run_id).cloned();
             let Some(lost) = lost else {
                 continue;
             };
@@ -780,7 +815,7 @@ impl RemoteProducers {
         send: &LaunchSend,
     ) {
         let replacement = HeldSession {
-            backing: state.backing.borrow().clone(),
+            backing: state.inner.borrow().backing.clone(),
             timeout_ms: None,
         };
         let result = send(replacement);
@@ -842,15 +877,21 @@ impl RemoteProducers {
             if !state.can_acknowledge() {
                 continue;
             }
-            let seq = state.frontier.borrow().settled();
-            let backing = state.backing.borrow();
-            if seq <= state.acknowledged.get() || !backing.rpc.transport.connected() {
+            let (seq, backing) = {
+                let current = state.inner.borrow();
+                let seq = current.frontier.settled();
+                if seq <= current.acknowledged {
+                    continue;
+                }
+                (seq, current.backing.clone())
+            };
+            if !backing.rpc.transport.connected() {
                 continue;
             }
-            state.acknowledged.set(seq);
+            state.inner.borrow_mut().acknowledged = seq;
             let (_, acks) = pending
                 .entry(backing.rpc.transport.id.clone())
-                .or_insert_with(|| (backing.clone(), Vec::new()));
+                .or_insert_with(|| (backing, Vec::new()));
             acks.push(ProducerAcknowledgement {
                 binding_id: state.reference.id.clone(),
                 seq,
@@ -932,8 +973,9 @@ fn launch_options(options: Option<ExecutorCallOptions>) -> HeldCallOptions {
 
 fn is_unsettled(state: &Binding, run_id: &str, expected: &Rc<UnsettledLaunch>) -> bool {
     state
-        .unsettled
+        .inner
         .borrow()
+        .unsettled
         .get(run_id)
         .is_some_and(|lost| Rc::ptr_eq(lost, expected))
 }

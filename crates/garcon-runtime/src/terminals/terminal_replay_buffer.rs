@@ -10,7 +10,7 @@ pub const DEFAULT_TERMINAL_REPLAY_BYTES: usize = 1024 * 1024;
 pub struct InvalidTerminalReplayLimit;
 
 pub struct TerminalReplayBuffer {
-    limit_bytes: f64,
+    limit_bytes: usize,
     chunks: VecDeque<TerminalOutputChunk>,
     bytes: usize,
     first_retained_sequence: Number,
@@ -23,7 +23,7 @@ impl TerminalReplayBuffer {
             return Err(InvalidTerminalReplayLimit);
         }
         Ok(Self {
-            limit_bytes,
+            limit_bytes: limit_bytes as usize,
             chunks: VecDeque::new(),
             bytes: 0,
             first_retained_sequence: Number(1.0),
@@ -40,7 +40,7 @@ impl TerminalReplayBuffer {
 
     pub fn append(&mut self, chunk: TerminalOutputChunk) {
         let bytes = chunk.data.len();
-        if bytes as f64 > self.limit_bytes {
+        if bytes > self.limit_bytes {
             self.chunks.clear();
             self.bytes = 0;
             self.first_retained_sequence = Number(chunk.sequence.0 + 1.0);
@@ -48,7 +48,7 @@ impl TerminalReplayBuffer {
         }
         self.chunks.push_back(chunk);
         self.bytes += bytes;
-        while self.bytes as f64 > self.limit_bytes {
+        while self.bytes > self.limit_bytes {
             let Some(removed) = self.chunks.pop_front() else {
                 break;
             };
@@ -90,6 +90,33 @@ mod tests {
         byte_length: usize,
         first_retained_sequence: Number,
         chunks: Vec<TerminalOutputChunk>,
+    }
+
+    #[test]
+    fn replay_limit_counts_utf8_bytes_and_evicts_whole_chunks() {
+        let mut buffer = TerminalReplayBuffer::new(Some(3.0)).unwrap();
+        for (sequence, data, bytes, first) in [
+            (1.0, "é", 2, 1.0),
+            (2.0, "a", 3, 1.0),
+            (3.0, "b", 2, 2.0),
+            (4.0, "éé", 0, 5.0),
+        ] {
+            buffer.append(TerminalOutputChunk {
+                sequence: Number(sequence),
+                data: data.into(),
+            });
+            assert_eq!(buffer.byte_length(), bytes);
+            assert_eq!(buffer.first_retained_sequence(), Number(first));
+        }
+    }
+
+    #[test]
+    fn replay_limit_validates_before_integer_conversion() {
+        for limit in [0.0, -1.0, 1.5, f64::INFINITY, f64::NAN] {
+            assert!(TerminalReplayBuffer::new(Some(limit)).is_err());
+        }
+        let buffer = TerminalReplayBuffer::new(Some(f64::MAX)).unwrap();
+        assert_eq!(buffer.limit_bytes, usize::MAX);
     }
 
     #[test]

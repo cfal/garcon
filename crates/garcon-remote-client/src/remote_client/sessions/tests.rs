@@ -7,6 +7,31 @@ use serde_json::json;
 
 use super::*;
 
+#[test]
+fn reconnect_wait_respects_lane_deadline_and_fractional_budget() {
+    assert_eq!(reconnect_wait(RpcLane::Primary, None, f64::INFINITY), None);
+    assert_eq!(
+        reconnect_wait(RpcLane::Bulk, None, f64::INFINITY),
+        Some(Duration::from_millis(BULK_ACQUIRE_TIMEOUT_MS))
+    );
+    assert_eq!(
+        reconnect_wait(RpcLane::Bulk, Some(9.0), 1.25),
+        Some(Duration::from_micros(1250))
+    );
+    assert_eq!(
+        reconnect_wait(RpcLane::Primary, Some(0.5), 8.0),
+        Some(Duration::from_micros(500))
+    );
+    assert_eq!(
+        reconnect_wait(RpcLane::Primary, Some(-1.0), 8.0),
+        Some(Duration::ZERO)
+    );
+    assert_eq!(
+        reconnect_wait(RpcLane::Primary, Some(f64::MAX), f64::INFINITY),
+        Some(Duration::MAX)
+    );
+}
+
 #[derive(Default)]
 struct Peer(Cell<usize>);
 

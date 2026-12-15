@@ -21,6 +21,15 @@ use crate::cli_process_transport::ClaudeSubprocess;
 mod cli_runtime;
 mod fake_process;
 
+impl ClaudeCli {
+    pub(crate) fn new(
+        executable: Rc<dyn Fn() -> OsString>,
+        logger: Rc<dyn AgentLogger>,
+    ) -> Rc<Self> {
+        Self::with_executable_reader(Rc::new(move || Ok(executable())), logger)
+    }
+}
+
 #[test]
 fn api_retry_logs_javascript_numbers_and_keeps_signed_zero_until_serialization() {
     #[derive(Default)]

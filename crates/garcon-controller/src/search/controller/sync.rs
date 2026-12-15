@@ -23,12 +23,15 @@ impl TranscriptSearchController {
         let Ok(key) = self.capture_chat_key(chat_id) else {
             return;
         };
-        let mut admissions = self.admissions.borrow_mut();
-        admissions.adoption_failed.remove(chat_id);
-        if !self.enabled() || admissions.adopting.contains(chat_id) {
-            return;
+        {
+            let mut state = self.state.borrow_mut();
+            state.admissions.adoption_failed.remove(chat_id);
+            if !matches!(state.admission, Admission::Enabled(_))
+                || state.admissions.adopting.contains(chat_id)
+            {
+                return;
+            }
         }
-        drop(admissions);
         self.note_catalog_total();
         self.schedule(
             chat_id,
@@ -47,18 +50,19 @@ impl TranscriptSearchController {
     }
 
     pub(super) async fn source_available(&self, chat_id: &str, key: &LedgerKey) {
-        let resync = self.resync_tail.borrow().clone();
+        let resync = self.state.borrow().resync_tail.clone();
         if let Some(resync) = resync {
             resync.wait().await;
         }
-        let tail = self.chat_tails.borrow().get(chat_id).cloned();
+        let tail = self.state.borrow().chat_tails.get(chat_id).cloned();
         if let Some(tail) = tail {
             tail.wait().await;
         }
         if self.key_is_current(chat_id, key)
             && self
-                .admissions
+                .state
                 .borrow()
+                .admissions
                 .adoption_failed
                 .contains_key(chat_id)
         {
@@ -91,7 +95,7 @@ impl TranscriptSearchController {
     pub(super) fn track_resync(&self) -> Option<Tail> {
         let controller = self.weak.upgrade()?;
         let (tail, done) = Tail::new();
-        let previous = self.resync_tail.replace(Some(tail.clone()));
+        let previous = self.state.borrow_mut().resync_tail.replace(tail.clone());
         self.tasks.spawn_local(async move {
             if let Some(previous) = previous {
                 previous.wait().await;
@@ -122,7 +126,7 @@ impl TranscriptSearchController {
                     return Ok(None);
                 }
                 {
-                    let mut state = self.admissions.borrow_mut();
+                    let state = &mut self.state.borrow_mut().admissions;
                     state.adopting.remove(chat_id);
                     state.indexed.remove(chat_id);
                     state.snapshots.remove(chat_id);
@@ -136,12 +140,12 @@ impl TranscriptSearchController {
                 }
                 let code = search_failure_code(error.as_ref());
                 let view = if fenced(error.as_ref()) {
-                    let mut state = self.admissions.borrow_mut();
+                    let state = &mut self.state.borrow_mut().admissions;
                     state.fenced.insert(chat_id.into(), code.clone());
                     state.adoption_failed.remove(chat_id);
                     LEDGER_FENCED_VIEW
                 } else {
-                    let mut state = self.admissions.borrow_mut();
+                    let state = &mut self.state.borrow_mut().admissions;
                     state.fenced.remove(chat_id);
                     state.adoption_failed.insert(chat_id.into(), code.clone());
                     LEDGER_UNADOPTED_VIEW
@@ -185,7 +189,11 @@ impl TranscriptSearchController {
                 if signal.is_cancelled() {
                     return Ok(None);
                 }
-                self.admissions.borrow_mut().adopting.insert(chat_id.into());
+                self.state
+                    .borrow_mut()
+                    .admissions
+                    .adopting
+                    .insert(chat_id.into());
                 let adopted = self
                     .pace("adoption", async {
                         if !self.key_is_current(chat_id, key) || signal.is_cancelled() {
@@ -197,7 +205,7 @@ impl TranscriptSearchController {
                 if !self.key_is_current(chat_id, key) {
                     return Ok(None);
                 }
-                self.admissions.borrow_mut().adopting.remove(chat_id);
+                self.state.borrow_mut().admissions.adopting.remove(chat_id);
                 let Some(view) = adopted? else {
                     return Ok(None);
                 };
@@ -277,7 +285,7 @@ impl TranscriptSearchController {
                         && state.transcript_view_id == snapshot.view_id.as_str()
                         && state.indexed_through >= snapshot.ordinal
                     {
-                        self.admissions.borrow_mut().indexed.insert(
+                        self.state.borrow_mut().admissions.indexed.insert(
                             chat_id.clone(),
                             TranscriptWatermark {
                                 view_id: snapshot.view_id.clone(),
@@ -308,7 +316,7 @@ impl TranscriptSearchController {
                     continue;
                 }
                 {
-                    let mut admissions = self.admissions.borrow_mut();
+                    let admissions = &mut self.state.borrow_mut().admissions;
                     admissions.snapshots.remove(id);
                     admissions.fenced.remove(id);
                 }
@@ -369,8 +377,9 @@ impl TranscriptSearchController {
             .await?
         {
             let current = self
-                .admissions
+                .state
                 .borrow()
+                .admissions
                 .indexed
                 .get(chat_id)
                 .is_some_and(|cached| {
@@ -406,7 +415,7 @@ impl TranscriptSearchController {
             Err(error) if fenced(error.as_ref()) => {
                 let code = search_failure_code(error.as_ref());
                 {
-                    let mut state = self.admissions.borrow_mut();
+                    let state = &mut self.state.borrow_mut().admissions;
                     state.indexed.remove(chat_id);
                     state.snapshots.remove(chat_id);
                     state.fenced.insert(chat_id.into(), code.clone());
@@ -421,7 +430,7 @@ impl TranscriptSearchController {
         };
         self.set_snapshot(chat_id, snapshot.clone());
         let Some(snapshot) = snapshot else {
-            self.admissions.borrow_mut().indexed.remove(chat_id);
+            self.state.borrow_mut().admissions.indexed.remove(chat_id);
             return Ok(());
         };
         self.sync_chat(chat_id, key, &snapshot, SearchSyncMode::Replace, 0)
@@ -485,10 +494,11 @@ impl TranscriptSearchController {
             return;
         };
         self.set_snapshot(chat, snapshot);
-        self.admissions.borrow_mut().adoption_failed.remove(chat);
-        self.dirty.borrow_mut().insert(chat.clone());
         {
-            let mut jobs = self.commit_jobs.borrow_mut();
+            let mut state = self.state.borrow_mut();
+            state.admissions.adoption_failed.remove(chat);
+            state.dirty.insert(chat.clone());
+            let jobs = &mut state.commit_jobs;
             if jobs.get(chat) == Some(&key) {
                 return;
             }
@@ -497,13 +507,13 @@ impl TranscriptSearchController {
         self.schedule(chat, "commit", move |controller, id| async move {
             while controller.enabled()
                 && controller.key_is_current(&id, &key)
-                && controller.dirty.borrow_mut().remove(&id)
+                && controller.state.borrow_mut().dirty.remove(&id)
             {
                 if let Err(error) = controller.sync_committed_chat(&id, &key).await {
                     controller.warn_index_failure(&id, "append", error.as_ref());
                 }
             }
-            let mut jobs = controller.commit_jobs.borrow_mut();
+            let jobs = &mut controller.state.borrow_mut().commit_jobs;
             if jobs.get(&id) == Some(&key) {
                 jobs.remove(&id);
             }
@@ -516,7 +526,7 @@ impl TranscriptSearchController {
             return Ok(());
         }
         let (target, indexed) = {
-            let state = self.admissions.borrow();
+            let state = &self.state.borrow().admissions;
             (
                 state.snapshots.get(chat_id).cloned(),
                 state.indexed.get(chat_id).cloned(),
@@ -606,8 +616,9 @@ impl TranscriptSearchController {
         let id = chat_id.to_owned();
         let (tail, done) = Tail::new();
         let previous = self
-            .chat_tails
+            .state
             .borrow_mut()
+            .chat_tails
             .insert(id.clone(), tail.clone());
         let key = tail.key.clone();
         self.tasks.spawn_local(async move {
@@ -617,20 +628,25 @@ impl TranscriptSearchController {
             if let Err(error) = work(owner.clone(), id.clone()).await {
                 owner.warn_index_failure(&id, operation, error.as_ref());
             }
-            let mut tails = owner.chat_tails.borrow_mut();
-            if tails
-                .get(&id)
-                .is_some_and(|tail| Rc::ptr_eq(&tail.key, &key))
-            {
-                tails.remove(&id);
-            }
+            let retired = {
+                let tails = &mut owner.state.borrow_mut().chat_tails;
+                if tails
+                    .get(&id)
+                    .is_some_and(|tail| Rc::ptr_eq(&tail.key, &key))
+                {
+                    tails.remove(&id)
+                } else {
+                    None
+                }
+            };
+            drop(retired);
             drop(done);
         });
         Some(tail)
     }
 
     fn set_snapshot(&self, chat_id: &str, snapshot: Option<TranscriptWatermark>) {
-        let mut state = self.admissions.borrow_mut();
+        let state = &mut self.state.borrow_mut().admissions;
         state.fenced.remove(chat_id);
         if let Some(snapshot) = snapshot {
             state.adoption_failed.remove(chat_id);
@@ -642,17 +658,19 @@ impl TranscriptSearchController {
 
     fn indexed(&self, chat_id: &str, key: &LedgerKey, snapshot: TranscriptWatermark) {
         if self.key_is_current(chat_id, key) {
-            self.admissions
+            self.state
                 .borrow_mut()
+                .admissions
                 .indexed
                 .insert(chat_id.into(), snapshot);
         }
     }
 
     fn forget_chat(&self, chat_id: &str) {
-        self.dirty.borrow_mut().remove(chat_id);
-        self.commit_jobs.borrow_mut().remove(chat_id);
-        let mut state = self.admissions.borrow_mut();
+        let mut search = self.state.borrow_mut();
+        search.dirty.remove(chat_id);
+        search.commit_jobs.remove(chat_id);
+        let state = &mut search.admissions;
         state.indexed.remove(chat_id);
         state.snapshots.remove(chat_id);
         state.adoption_failed.remove(chat_id);

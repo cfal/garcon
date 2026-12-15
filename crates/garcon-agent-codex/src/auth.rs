@@ -6,11 +6,11 @@ use std::{
     time::Duration,
 };
 
+use crate::app_server::cli_process::spawn_codex_command;
 use base64::{
     Engine, alphabet,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-use garcon_agents_common::lifecycle::process_control::spawn_with_child_path;
 use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
 use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 use garcon_interface::{
@@ -253,23 +253,33 @@ async fn run_codex_login_status(
     tokio::fs::create_dir_all(config.home()?).await?;
     let env = effective_codex_environment(config, environment())?;
     let resolved = resolve_codex_cli(env.get("GARCON_CODEX_CLI").map(String::as_str))?;
+    login_status_output(&resolved.command, &env, ["login", "status"]).await
+}
+
+async fn login_status_output(
+    binary: &str,
+    env: &IndexMap<String, String>,
+    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+) -> ExecutorResult<(i32, String)> {
     let path = env.get("PATH").map(OsStr::new);
-    let child = match spawn_with_child_path(&resolved.command, path, |command| {
+    let child = match spawn_codex_command(binary, path, None, |command| {
         command
-            .args(["login", "status"])
+            .args(args)
             .env_clear()
-            .envs(&env)
+            .envs(env)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         #[cfg(unix)]
         command.process_group(0);
-    }) {
+    })
+    .await
+    {
         Ok(child) => child,
         Err(error) => {
             let diagnostic_path = path.or_else(|| env.get("Path").map(OsStr::new));
-            let error = spawn_failure_in_async(&resolved.command, diagnostic_path, error).await;
+            let error = spawn_failure_in_async(binary, diagnostic_path, error).await;
             return if error.kind() == io::ErrorKind::NotFound {
                 Err(AgentIntegrationError::new(
                     Code::PROVIDER_FAILURE,
@@ -349,3 +359,27 @@ async fn read_auth_label(config: &CodexConfig) -> String {
 
 #[cfg(all(test, unix))]
 mod tests;
+
+#[cfg(windows)]
+#[tokio::test]
+async fn login_status_exit_sweeps_descendants() {
+    use garcon_test_doubles::process_tree::TreeProbe;
+    let Some(probe) = TreeProbe::bind("auth::login_status_exit_sweeps_descendants").await else {
+        return;
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(25), async {
+        let binary = std::env::current_exe()
+            .unwrap()
+            .into_os_string()
+            .into_string()
+            .unwrap();
+
+        let env = IndexMap::from(probe.cli_environment());
+        let launch = login_status_output(&binary, &env, probe.args());
+
+        let result = probe.observe_cli(launch).await;
+        assert_eq!(result.unwrap().0, 0);
+    })
+    .await
+    .unwrap();
+}

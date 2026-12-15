@@ -26,7 +26,7 @@ impl TranscriptSearchController {
         options: TranscriptSearchOptions<'_>,
     ) -> ExecutorResult<ChatSearchResponse> {
         let Some(token) = self.enabled_token() else {
-            return Err(if self.admission.borrow().unavailable() {
+            return Err(if self.state.borrow().admission.unavailable() {
                 unavailable(
                     ErrorCode::SEARCH_INDEX_UNAVAILABLE,
                     "Transcript search is unavailable",
@@ -191,7 +191,7 @@ impl TranscriptSearchController {
         u64,
         usize,
     ) {
-        let state = self.admissions.borrow();
+        let state = &self.state.borrow().admissions;
         let mut unique = HashSet::new();
         let mut allowed = Vec::new();
         let mut failures = Vec::new();

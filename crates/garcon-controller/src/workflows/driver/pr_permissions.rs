@@ -34,7 +34,7 @@ impl WorkflowDriver {
     pub(super) fn fence_pr_failure(&self, run_id: &str) -> RunFence {
         let fence = self.fence(run_id);
         self.cancel_workspace_call(run_id);
-        for ((owner, _), live) in self.attempts.borrow().iter() {
+        for ((owner, _), live) in self.state.borrow().attempts.iter() {
             if owner == run_id {
                 live.close_fence();
             }

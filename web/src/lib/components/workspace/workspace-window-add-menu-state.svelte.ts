@@ -37,7 +37,6 @@ export class WorkspaceWindowAddMenuState {
 			const nextInlineCount = resolveWorkspaceWindowInlineAddActionCount({
 				measure,
 				eligibleCount: actionIds.length,
-				currentInlineCount,
 				controlWidthPx,
 			});
 			const layoutChanged =

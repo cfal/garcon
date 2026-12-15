@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_chats::{registry_contracts::ChatRegistryEntry, store::ChatRegistry};
+use garcon_contract::chat_id::ChatId;
 use garcon_interface::{
     execution::{
         AgentPrepareProjectPathUpdateRequest, AgentPreparedProjectPathUpdate,
@@ -21,15 +22,26 @@ use crate::{
 
 use super::AgentRegistry;
 
+fn check_native_owner(
+    chat_id: &ChatId,
+    agent_id: &str,
+    owner_id: &str,
+) -> ExecutionOperationResult<()> {
+    if owner_id != agent_id {
+        return Err(format!("Native session owner mismatch for {chat_id}").into());
+    }
+    Ok(())
+}
+
 impl AgentRegistry {
     pub async fn resolve_native_session(
         &self,
         chat: &ChatRegistryEntry,
-        chat_id: &str,
+        chat_id: &ChatId,
     ) -> ExecutionOperationResult<Option<AgentNativeSessionRef>> {
-        let Some(session_id) = chat.agent_session_id.as_deref().filter(|id| !id.is_empty()) else {
+        if chat.agent_session_id.as_deref().is_none_or(str::is_empty) {
             return Ok(None);
-        };
+        }
         let executor = chat.executor_id.as_deref();
         if !self.directory.is_ready(executor) {
             return Ok(chat.native_session.clone());
@@ -52,16 +64,8 @@ impl AgentRegistry {
                 signal: CancellationToken::new(),
             })
             .await?;
-        if reference
-            .as_ref()
-            .is_some_and(|reference| reference.owner_id != chat.agent_id)
-        {
-            let identity = if chat_id.is_empty() {
-                session_id
-            } else {
-                chat_id
-            };
-            return Err(format!("Native session owner mismatch for {identity}").into());
+        if let Some(native) = &reference {
+            check_native_owner(chat_id, &chat.agent_id, &native.owner_id)?;
         }
         Ok(reference)
     }
@@ -156,3 +160,6 @@ impl AgentProjectPathUpdatePreparation for ProjectPathPreparation {
             .await
     }
 }
+
+#[cfg(test)]
+mod tests;

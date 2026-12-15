@@ -83,8 +83,8 @@ fn a_disabled_emit_only_policy_cannot_publish_or_certify_a_successful_producer()
                 .await;
             harness.driver.wake(RUN);
             until("replay without a successor", || {
-                harness.driver.attempts.borrow().is_empty()
-                    && harness.driver.passes.borrow().is_empty()
+                harness.driver.state.borrow().attempts.is_empty()
+                    && harness.driver.state.borrow().passes.is_empty()
             })
             .await;
             assert_eq!(steps.received.get(), 1);
@@ -611,7 +611,7 @@ fn seal_before_drain_keeps_a_queued_success_unknown_when_its_script_cannot_be_re
         let (reopened, opened) = harness.restart().await;
         reopened.driver.recover(&opened).await;
         until("the recovery pass finishes", || {
-            reopened.driver.passes.borrow().is_empty()
+            reopened.driver.state.borrow().passes.is_empty()
         })
         .await;
         assert_eq!(reopened.attempts().await[0].status, AttemptStatus::Unknown);
@@ -799,7 +799,7 @@ workflow(name="Recover fan out", run=run)
             )
             .await;
         until("the first recovery pass is idle", || {
-            harness.driver.passes.borrow().is_empty()
+            harness.driver.state.borrow().passes.is_empty()
         })
         .await;
         let recovered = harness.operations().await;
@@ -838,7 +838,7 @@ workflow(name="Recover fan out", run=run)
 
         harness.driver.recover(&opened).await;
         until("the second recovery pass is idle", || {
-            harness.driver.passes.borrow().is_empty()
+            harness.driver.state.borrow().passes.is_empty()
         })
         .await;
         assert_eq!(harness.operations().await, recovered);
@@ -952,7 +952,8 @@ workflow(name="Retry fan out", run=run)
             })
             .await;
         until("the failed producer is no longer observed", || {
-            harness.driver.attempts.borrow().is_empty() && harness.driver.passes.borrow().is_empty()
+            harness.driver.state.borrow().attempts.is_empty()
+                && harness.driver.state.borrow().passes.is_empty()
         })
         .await;
         assert_eq!(harness.run().await.summary.status, RunStatus::Active);
@@ -990,8 +991,13 @@ workflow(name="Retry fan out", run=run)
         assert_eq!(operations[2].attempts, 1);
         let child_b = (RUN.to_owned(), operations[2].id.clone());
         until("both children settled without joining", || {
-            !harness.driver.attempts.borrow().contains_key(&child_b)
-                && harness.driver.passes.borrow().is_empty()
+            !harness
+                .driver
+                .state
+                .borrow()
+                .attempts
+                .contains_key(&child_b)
+                && harness.driver.state.borrow().passes.is_empty()
         })
         .await;
         let run = harness.run().await;

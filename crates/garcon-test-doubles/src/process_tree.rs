@@ -62,13 +62,55 @@ impl TreeProbe {
         )]
     }
 
+    #[cfg(windows)]
+    pub fn cli_environment(&self) -> [(String, String); 2] {
+        let [address] = self.environment();
+        [
+            address,
+            ("SystemRoot".into(), std::env::var("SystemRoot").unwrap()),
+        ]
+    }
+
+    #[cfg(windows)]
+    pub async fn observe_cli<T: std::fmt::Debug>(
+        self,
+        launch: impl std::future::Future<Output = T>,
+    ) -> T {
+        tokio::pin!(launch);
+        let (mut leader, descendant) = tokio::select! {
+            result = &mut launch => panic!("CLI returned before probe handshake: {result:?}"),
+            handshake = timeout(Duration::from_secs(10), self.release_pair()) =>
+                handshake.expect("CLI leader and leaf did not connect"),
+        };
+        let (result, ()) = tokio::join!(
+            async {
+                let result = launch.await;
+                eprintln!("CLI returned after leader release");
+                result
+            },
+            async {
+                let closed = timeout(Duration::from_secs(5), leader.read_u8())
+                    .await
+                    .expect("CLI leader kept its socket open after release");
+                assert_closed(closed);
+                eprintln!("CLI leader disconnected");
+                descendant.assert_swept().await;
+            }
+        );
+        result
+    }
+
     pub async fn release_leader(self) -> Descendant {
+        self.release_pair().await.1
+    }
+
+    async fn release_pair(self) -> (TcpStream, Descendant) {
         let (mut leader, _) = self.listener.accept().await.unwrap();
         assert_eq!(leader.read_u8().await.unwrap(), 0);
         let (mut child, _) = self.listener.accept().await.unwrap();
         assert_eq!(child.read_u8().await.unwrap(), 1);
         leader.write_u8(1).await.unwrap();
-        Descendant(child)
+        (leader, Descendant(child))
     }
 }
 
@@ -77,8 +119,12 @@ impl Descendant {
         let result = timeout(Duration::from_secs(5), self.0.read_u8())
             .await
             .expect("descendant survived leader exit");
-        assert!(
-            matches!(result, Err(error) if matches!(error.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted))
-        );
+        assert_closed(result);
     }
+}
+
+fn assert_closed(result: io::Result<u8>) {
+    assert!(
+        matches!(result, Err(error) if matches!(error.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted))
+    );
 }

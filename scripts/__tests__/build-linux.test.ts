@@ -19,11 +19,22 @@ test.skipIf(process.platform !== 'linux')('Linux packaging builds each libc once
     await writeFile(join(cwd, 'cargo'), `#!/bin/sh
 set -eu
 echo "$*" >> builds
+if [ "$6" != aarch64-unknown-linux-musl ]; then
+  test "$CFLAGS_aarch64_unknown_linux_musl" = -g0
+fi
 case "$6" in
   x86_64-unknown-linux-gnu) test "$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS" = '-C target-feature=+crt-static --cfg getrandom_backend="linux_getrandom"' ;;
   x86_64-unknown-linux-musl)
     test "$CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER" = musl-gcc
     test "$CC_x86_64_unknown_linux_musl" = musl-gcc
+    ;;
+  aarch64-unknown-linux-musl)
+    test "$CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER" = musl-gcc
+    test "$CC_aarch64_unknown_linux_musl" = musl-gcc
+    test "$CFLAGS_aarch64_unknown_linux_musl" = '-g0 -mno-outline-atomics'
+    test -s atomic-probe
+    test "$#" = 8
+    test "$8" = garcon-executor
     ;;
   *) exit 1 ;;
 esac
@@ -41,7 +52,7 @@ test -s "$3" || exit 1
 if [ "$3" = "$DYNAMIC" ]; then echo " (NEEDED)"; fi
 `, { mode: 0o755 });
     const run = (args: string[], dynamic = '') => Bun.spawnSync(['bash', script, ...args], {
-      cwd, env: { ...process.env, PATH: `${cwd}:${process.env.PATH}`, CARGO_TARGET_DIR: 'out', DYNAMIC: dynamic },
+      cwd, env: { ...process.env, PATH: `${cwd}:${process.env.PATH}`, CARGO_TARGET_DIR: 'out', CFLAGS_aarch64_unknown_linux_musl: '-g0', DYNAMIC: dynamic },
     });
     const archive = join(cwd, 'garcon-web.tar');
     expect(run([]).exitCode).not.toBe(0);
@@ -75,6 +86,21 @@ if [ "$3" = "$DYNAMIC" ]; then echo " (NEEDED)"; fi
     await rm(archive);
     await rm(web, { recursive: true });
     expect(run(['glibc', '--executor-only']).exitCode).toBe(0);
+    await staticExecutorFiles(executor, 'glibc');
+    await writeFile(join(cwd, 'musl-gcc'), `#!/bin/sh
+set -eu
+test "$*" = '-mno-outline-atomics -static -x c -o /dev/null -'
+cat > atomic-probe
+grep -q __atomic_fetch_add atomic-probe
+`, { mode: 0o755 });
+    await writeFile(join(cwd, 'uname'), '#!/bin/sh\necho aarch64\n', { mode: 0o755 });
+    await writeFile(join(cwd, 'LICENSE'), 'synthetic license');
+    expect(run(['aarch64-musl']).exitCode).not.toBe(0);
+    expect(run(['aarch64-musl', '--executor-only']).exitCode).toBe(0);
+    const contents = Bun.spawnSync(['tar', '-tzf', 'dist/smoke-aarch64-musl.tar.gz'], { cwd });
+    expect(contents.stdout.toString().trim().split('\n').sort()).toEqual([
+      './', './LICENSE', './garcon-executor-linux-aarch64-musl', './garcon-executor-linux-aarch64-musl.sha256',
+    ]);
     await staticExecutorFiles(executor, 'glibc');
     expect(run(['--original']).exitCode).not.toBe(0);
   } finally {

@@ -178,7 +178,7 @@ async fn assert_pending<F: Future>(mut future: std::pin::Pin<&mut F>) {
 fn route_failure_preserves_auth_error_envelopes() {
     let root = tempfile::tempdir().unwrap();
     let missing = std::fs::read(root.path().join("missing-auth-file")).unwrap_err();
-    let invalid = garcon_contract::auth::parse_login_request(&Value::Null).unwrap_err();
+    let invalid = garcon_contract::auth::LoginRequest::decode(&Value::Null).unwrap_err();
     let cases: [(Box<dyn Error>, StatusCode, &str); 4] = [
         (
             invalid.into(),

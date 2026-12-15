@@ -127,10 +127,7 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
 }
 
 fn route_failure(error: Box<dyn Error>, chat_id: &str, signal: &CancellationToken) -> RouteResult {
-    if matches!(
-        error.downcast_ref::<LedgerError>(),
-        Some(LedgerError::BulkOperationAbandoned { .. })
-    ) {
+    if LedgerError::is_bulk_operation_abandoned(error.as_ref()) {
         return RouteError::envelope(
             StatusCode::SERVICE_UNAVAILABLE,
             ErrorCode::TRANSCRIPT_READ_INTERRUPTED.as_str(),

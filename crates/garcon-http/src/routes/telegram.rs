@@ -6,9 +6,9 @@ use garcon_base::{
     event_loop::spawn_started,
     tracked_tasks::TrackedTasks,
 };
-use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::{error_codes::ErrorCode, strict_json, trimmed_string::NonEmptyTrimmedString};
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{Number, trim};
+use garcon_js::Number;
 use garcon_stores::{
     settings::SettingsStore,
     telegram_settings_store::{
@@ -17,7 +17,7 @@ use garcon_stores::{
     },
 };
 use http::{Method, Response, StatusCode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -167,10 +167,8 @@ async fn handle(
     use Action::*;
     match action {
         Test => reply_to_test(test(services).await),
-        TokenTest => token_test(services, &as_json_body(raw))
-            .await
-            .or_else(reported),
-        PutToken => put_token(services, &as_json_body(raw), context)
+        TokenTest => token_test(services, bot_token(raw)).await.or_else(reported),
+        PutToken => put_token(services, bot_token(raw), context)
             .await
             .or_else(reported),
         DeleteToken => delete_token(services).await.or_else(reported),
@@ -243,10 +241,16 @@ fn link_changed_response() -> RouteResult {
     .into_response()
 }
 
-fn bot_token(body: &Map<String, Value>) -> &str {
-    body.get("botToken")
-        .and_then(Value::as_str)
-        .map_or("", trim)
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TokenInput {
+    bot_token: NonEmptyTrimmedString,
+}
+
+fn bot_token(body: &Value) -> Option<String> {
+    strict_json::decode::<TokenInput>(body)
+        .ok()
+        .map(|input| input.bot_token.into_string())
 }
 
 #[derive(Serialize)]
@@ -266,17 +270,10 @@ struct TelegramBotIdentityReply<'a> {
 
 async fn token_test(
     services: &TelegramRouteServices,
-    body: &Map<String, Value>,
+    bot_token: Option<String>,
 ) -> ExecutorResult<RouteResponse> {
-    let bot_token = bot_token(body);
-    let saved;
-    let token = if bot_token.is_empty() {
-        saved = services.telegram.bot_token();
-        saved.as_str()
-    } else {
-        bot_token
-    };
-    let identity = match services.delivery.bot_identity(Some(token)).await {
+    let token = bot_token.unwrap_or_else(|| services.telegram.bot_token());
+    let identity = match services.delivery.bot_identity(Some(&token)).await {
         Ok(identity) => identity,
         Err(error) => return token_test_failed(error.as_ref()),
     };
@@ -306,11 +303,10 @@ struct Changed<'a> {
 
 async fn put_token(
     services: &TelegramRouteServices,
-    body: &Map<String, Value>,
+    bot_token: Option<String>,
     context: &crate::http_route_types::HttpRouteContext,
 ) -> ExecutorResult<RouteResponse> {
-    let bot_token = bot_token(body);
-    if bot_token.is_empty() {
+    let Some(bot_token) = bot_token else {
         return RouteError::envelope(
             StatusCode::BAD_REQUEST,
             "telegram_bot_token_required",
@@ -318,12 +314,11 @@ async fn put_token(
             false,
         )
         .into_response();
-    }
-    let identity = match services.delivery.bot_identity(Some(bot_token)).await {
+    };
+    let identity = match services.delivery.bot_identity(Some(&bot_token)).await {
         Ok(identity) => identity,
         Err(error) => return token_test_failed(error.as_ref()),
     };
-    let bot_token = bot_token.to_owned();
     context.assert_workspace_write()?;
     persist(services, |services| async move {
         services
@@ -443,10 +438,6 @@ where
 {
     let write = own_detached_route("http.telegram.persist", write(services.clone()));
     spawn_started(services.writes.track_future(write)).await?
-}
-
-fn as_json_body(value: &Value) -> Map<String, Value> {
-    value.as_object().cloned().unwrap_or_default()
 }
 
 fn reply_to_test(result: ExecutorResult<RouteResponse>) -> RouteResult {

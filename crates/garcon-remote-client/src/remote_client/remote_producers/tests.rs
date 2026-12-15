@@ -76,6 +76,17 @@ impl Connected {
         }
     }
 
+    fn binding(&self) -> Binding {
+        Binding::new(
+            AgentProducerBinding {
+                scope: self.backing.scope("fixture"),
+                kind: AgentProducerBindingKind::Producer,
+                id: "binding".into(),
+            },
+            self.backing.clone(),
+        )
+    }
+
     async fn cancellation(&self, run_id: &str) {
         tokio::time::timeout(Duration::from_secs(5), self.peer.sent.notified())
             .await
@@ -120,21 +131,7 @@ async fn lost_launch_stop_claims_a_reconnect_waiter_before_the_replacement_sessi
                 sessions.clone(),
                 Rc::new(create_logger("fixture")),
             );
-            let binding = Binding {
-                reference: AgentProducerBinding {
-                    scope: current.backing.scope("fixture"),
-                    kind: AgentProducerBindingKind::Producer,
-                    id: "binding".into(),
-                },
-                backing: RefCell::new(current.backing.clone()),
-                frontier: RefCell::default(),
-                lifetime: CancellationToken::new(),
-                ingress: Cell::new(BindingIngress::Open),
-                close_requested: Cell::new(false),
-                acknowledged: Cell::new(0),
-                unsettled: RefCell::default(),
-                resume: RefCell::default(),
-            };
+            let binding = current.binding();
             sessions.set_backing(RpcLane::Primary, Some(current.backing.clone()));
             sessions.set_availability(ExecutorAvailability::Ready);
             producers.cancel_launch(&binding, "ready-run");
@@ -155,6 +152,44 @@ async fn lost_launch_stop_claims_a_reconnect_waiter_before_the_replacement_sessi
             replacement.cancellation("lost-run").await;
             assert_eq!(sessions.admission.outgoing.snapshot().primary, 0);
             replacement.transport.close(None);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retiring_ingress_allows_launch_cleanup_to_reenter_the_binding() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let current = Connected::new("original");
+            let binding = Rc::new(current.binding());
+            let weak = Rc::downgrade(&binding);
+            let settled = CancellationToken::new();
+            let observed = settled.clone();
+            let cleanup = Subscription::new(move || {
+                let binding = weak.upgrade().unwrap();
+                assert!(
+                    binding.inner.try_borrow_mut().is_ok(),
+                    "launch cleanup retained the binding borrow"
+                );
+                assert!(observed.is_cancelled());
+                assert!(binding.inner.borrow().unsettled.is_empty());
+                assert!(!binding.can_acknowledge());
+                binding.fence();
+            });
+            let send: Rc<LaunchSend> = Rc::new(move |_| {
+                let _guard = &cleanup;
+                panic!("retired launch was replayed")
+            });
+            binding.inner.borrow_mut().unsettled.insert(
+                "run".into(),
+                Rc::new(UnsettledLaunch {
+                    send: RefCell::new(Some(send)),
+                    settled,
+                }),
+            );
+            assert!(binding.retire_ingress(BindingIngress::Failed));
+            assert!(binding.lifetime.is_cancelled());
+            assert!(binding.inner.borrow().ingress == BindingIngress::Failed);
         })
         .await;
 }

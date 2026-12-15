@@ -1,12 +1,13 @@
 use std::cell::RefCell;
 
+use garcon_contract::chat_id::ChatId;
 use garcon_contract::executors::{ExecutorId, effective_executor_id};
 use indexmap::IndexMap;
 
 use super::outcome::CarryOverOutcome;
 
 pub struct PreparedCarryover {
-    pub chat_id: String,
+    pub chat_id: ChatId,
     pub transcript_view_id: String,
     pub target_agent_id: String,
     pub target_executor_id: ExecutorId,
@@ -26,7 +27,7 @@ pub struct TakePreparedCarryover<'a> {
 
 #[derive(Default)]
 pub struct PreparedCarryoverStore {
-    by_chat: RefCell<IndexMap<String, PreparedCarryover>>,
+    by_chat: RefCell<IndexMap<ChatId, PreparedCarryover>>,
 }
 
 impl PreparedCarryoverStore {

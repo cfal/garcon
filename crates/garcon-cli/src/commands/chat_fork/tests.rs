@@ -82,7 +82,7 @@ fn forked() -> Reply {
 async fn forks_into_a_fresh_chat_id_after_a_collision() {
     let identities = Identities::new(&[OTHER_CHAT_ID, CHAT_ID]);
     let create_id = || identities.create_id();
-    let create_chat_id = || identities.create_chat_id();
+    let create_chat_id = |_: &GarconClient| identities.create_chat_id();
     let dependencies = ChatForkDependencies {
         create_id: &create_id,
         create_chat_id: &create_chat_id,
@@ -119,7 +119,7 @@ async fn forks_into_a_fresh_chat_id_after_a_collision() {
 async fn asks_for_a_handoff_fork_only_when_allowed() {
     let identities = Identities::new(&[CHAT_ID]);
     let create_id = || identities.create_id();
-    let create_chat_id = || identities.create_chat_id();
+    let create_chat_id = |_: &GarconClient| identities.create_chat_id();
     let dependencies = ChatForkDependencies {
         create_id: &create_id,
         create_chat_id: &create_chat_id,
@@ -142,7 +142,7 @@ async fn asks_for_a_handoff_fork_only_when_allowed() {
 async fn gives_up_after_three_collisions() {
     let identities = Identities::new(&[OTHER_CHAT_ID, CHAT_ID, SOURCE_CHAT_ID]);
     let create_id = || identities.create_id();
-    let create_chat_id = || identities.create_chat_id();
+    let create_chat_id = |_: &GarconClient| identities.create_chat_id();
     let dependencies = ChatForkDependencies {
         create_id: &create_id,
         create_chat_id: &create_chat_id,
@@ -172,7 +172,7 @@ async fn gives_up_after_three_collisions() {
 async fn refuses_an_empty_fork_message_before_choosing_a_chat() {
     let identities = Identities::new(&[]);
     let create_id = || identities.create_id();
-    let create_chat_id = || identities.create_chat_id();
+    let create_chat_id = |_: &GarconClient| identities.create_chat_id();
     let dependencies = ChatForkDependencies {
         create_id: &create_id,
         create_chat_id: &create_chat_id,
@@ -210,7 +210,7 @@ async fn refuses_an_empty_fork_message_before_choosing_a_chat() {
 async fn retries_a_fork_run_collision_with_new_identities_and_settles_its_turn() {
     let identities = Identities::new(&[OTHER_CHAT_ID, CHAT_ID]);
     let create_id = || identities.create_id();
-    let create_chat_id = || identities.create_chat_id();
+    let create_chat_id = |_: &GarconClient| identities.create_chat_id();
     let dependencies = ChatForkDependencies {
         create_id: &create_id,
         create_chat_id: &create_chat_id,
@@ -295,7 +295,7 @@ async fn retries_a_fork_run_collision_with_new_identities_and_settles_its_turn()
 async fn returns_other_fork_run_refusals_unchanged() {
     let identities = Identities::new(&[CHAT_ID]);
     let create_id = || identities.create_id();
-    let create_chat_id = || identities.create_chat_id();
+    let create_chat_id = |_: &GarconClient| identities.create_chat_id();
     let dependencies = ChatForkDependencies {
         create_id: &create_id,
         create_chat_id: &create_chat_id,

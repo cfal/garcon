@@ -582,7 +582,8 @@ workflow(name="Siblings", run=run)
             })
             .await;
         until("the stopped driver is idle", || {
-            harness.driver.attempts.borrow().is_empty() && harness.driver.passes.borrow().is_empty()
+            harness.driver.state.borrow().attempts.is_empty()
+                && harness.driver.state.borrow().passes.is_empty()
         })
         .await;
         let run = harness.run().await;
@@ -723,7 +724,7 @@ fn settlement_refuses_a_mismatched_checkpoint_before_a_fork_can_use_it() {
         );
         harness.driver.wake(RUN);
         until("replay after rejected settlement", || {
-            !harness.driver.passes.borrow().contains_key(RUN)
+            !harness.driver.state.borrow().passes.contains_key(RUN)
         })
         .await;
         let run = harness.run().await;
@@ -771,7 +772,7 @@ fn copy_only_fork_uncertainty_releases_its_watch_and_stays_unknown() {
         })
         .await;
         until("no live copy attempts", || {
-            harness.driver.attempts.borrow().is_empty()
+            harness.driver.state.borrow().attempts.is_empty()
         })
         .await;
         for _ in 0..3 {

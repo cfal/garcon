@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
 use garcon_base::log::Logger;
@@ -60,8 +60,9 @@ use super::{
     wire::{decode, encode, own_rpc_error},
 };
 
-const SINGLE_QUERY_RPC_GRACE_MS: f64 = 30_000.0;
-const PERMISSION_RESPONSE_TIMEOUT_MS: f64 = 20_000.0;
+const SINGLE_QUERY_TIMEOUT: Duration = Duration::from_secs(120);
+const SINGLE_QUERY_RPC_GRACE: Duration = Duration::from_secs(30);
+const PERMISSION_RESPONSE_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub(super) struct RemoteAgentIntegration {
     state: Rc<RemoteFacetClient>,
@@ -362,7 +363,8 @@ impl AgentPermissions for RemoteFacetClient {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
         let mut options = options.unwrap_or_default();
-        let timeout = options.timeout_ms.unwrap_or(PERMISSION_RESPONSE_TIMEOUT_MS);
+        let cap_ms = PERMISSION_RESPONSE_TIMEOUT.as_millis() as f64;
+        let timeout = options.timeout_ms.unwrap_or(cap_ms);
         if !is_safe_integer(timeout) || timeout <= 0.0 {
             return Err(garcon_base::errors::NamedError {
                 name: "TypeError".into(),
@@ -371,7 +373,7 @@ impl AgentPermissions for RemoteFacetClient {
             }
             .into());
         }
-        options.timeout_ms = Some(timeout.min(PERMISSION_RESPONSE_TIMEOUT_MS));
+        options.timeout_ms = Some(timeout.min(cap_ms));
         self.call(RpcMethod::PermissionsRespond, request, Some(options))
             .await
     }
@@ -604,13 +606,16 @@ impl AgentEndpoints for RemoteFacetClient {
 #[async_trait(?Send)]
 impl AgentSingleQuery for RemoteFacetClient {
     async fn run(&self, request: AgentSingleQueryRequest) -> ExecutorResult<String> {
-        let timeout = request.timeout_ms.map_or(120_000.0, |timeout| timeout.0);
-        if !(timeout > 0.0 && timeout <= f64::from(i32::MAX) - SINGLE_QUERY_RPC_GRACE_MS) {
+        let grace_ms = SINGLE_QUERY_RPC_GRACE.as_millis() as f64;
+        let timeout = request
+            .timeout_ms
+            .map_or(SINGLE_QUERY_TIMEOUT.as_millis() as f64, |timeout| timeout.0);
+        if !(timeout > 0.0 && timeout <= f64::from(i32::MAX) - grace_ms) {
             return Err(not_dispatched("Single-query timeout is invalid").into());
         }
         let options = Some(ExecutorCallOptions {
             signal: Some(request.signal.token().clone()),
-            timeout_ms: Some(timeout + SINGLE_QUERY_RPC_GRACE_MS),
+            timeout_ms: Some(timeout + grace_ms),
             dispatch_deadline: None,
         });
         self.call(RpcMethod::SingleQueryRun, request, options).await

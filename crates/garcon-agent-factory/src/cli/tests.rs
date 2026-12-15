@@ -18,6 +18,7 @@ use tokio::{
 };
 
 use super::*;
+use crate::config::NativePathLookup;
 
 const ID: &str = "synthetic";
 const CHAT: &str = "synthetic-chat";
@@ -31,6 +32,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(options: FactoryRuntimeOptions) -> Self {
+        Self::with_lookup(options, None)
+    }
+
+    fn with_lookup(options: FactoryRuntimeOptions, lookup: Option<Box<NativePathLookup>>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let host = conformance_host("factory", root.path()).unwrap();
         let binary = root.path().join("droid.ts");
@@ -41,12 +46,15 @@ impl Fixture {
         )
         .unwrap();
         let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(946_684_800_000));
-        let config = Rc::new(crate::config::create_factory_config(Rc::new(
-            TestEnvironment::new([
-                ("FACTORY_BINARY", binary.to_str().unwrap()),
-                ("FACTORY_HOME_OVERRIDE", root.path().to_str().unwrap()),
-            ]),
-        )));
+        let environment = TestEnvironment::new([
+            ("FACTORY_BINARY", binary.to_str().unwrap()),
+            ("FACTORY_HOME_OVERRIDE", root.path().to_str().unwrap()),
+        ]);
+        let mut config = crate::config::create_factory_config(Rc::new(environment));
+        if let Some(lookup) = lookup {
+            config.native_path_lookup = lookup;
+        }
+        let config = Rc::new(config);
         let models = Rc::new(FactoryModelCatalogService::new(
             config.clone(),
             clock.clone(),
@@ -88,13 +96,13 @@ impl Fixture {
             },
         }
     }
+}
 
-    fn install_lookup(&self, lookup: TestPathLookup) {
-        self.runtime
-            .protocol()
-            .test_path_lookup
-            .replace(Some(lookup));
-    }
+fn session_path(id: &str, home: Option<&str>) -> String {
+    Path::new(home.unwrap())
+        .join(format!(".factory/sessions/{id}.jsonl"))
+        .to_string_lossy()
+        .into_owned()
 }
 
 async fn marker(root: &Path, name: &str) {
@@ -202,12 +210,20 @@ async fn releases_the_activation_callback_of_a_retired_start() {
 #[tokio::test]
 async fn drains_stdout_while_native_path_discovery_is_held_and_routes_queued_events_in_order() {
     scenario(async {
-        let fixture = Fixture::new(FactoryRuntimeOptions {
-            native_path_discovery_timeout: Duration::from_secs(10),
-            ..Default::default()
-        });
         let entered = Rc::new(Notify::new());
         let release = Rc::new(Notify::new());
+        let lookup: Box<NativePathLookup> = Box::new({
+            let (entered, release) = (entered.clone(), release.clone());
+            move |id, home, _| {
+                let (entered, release) = (entered.clone(), release.clone());
+                Box::pin(async move {
+                    entered.notify_one();
+                    release.notified().await;
+                    Ok(Some(session_path(id, home)))
+                })
+            }
+        });
+        let fixture = Fixture::with_lookup(FactoryRuntimeOptions::default(), Some(lookup));
         let path = fixture
             .root
             .path()
@@ -215,19 +231,6 @@ async fn drains_stdout_while_native_path_discovery_is_held_and_routes_queued_eve
             .to_str()
             .unwrap()
             .to_owned();
-        fixture.install_lookup(Rc::new({
-            let (entered, release, path) = (entered.clone(), release.clone(), path.clone());
-            move |_| {
-                Box::pin({
-                    let (entered, release, path) = (entered.clone(), release.clone(), path.clone());
-                    async move {
-                        entered.notify_one();
-                        release.notified().await;
-                        Ok(Some(path))
-                    }
-                })
-            }
-        }));
         let start = spawn_local({
             let runtime = fixture.runtime.clone();
             let request = fixture.request("discovery-drain");
@@ -264,25 +267,21 @@ async fn drains_stdout_while_native_path_discovery_is_held_and_routes_queued_eve
 #[tokio::test]
 async fn a_native_path_discovery_finishing_after_shutdown_cannot_activate() {
     scenario(async {
-        let fixture = Fixture::new(FactoryRuntimeOptions::default());
         let (entered, lookup) = oneshot::channel();
         let (release, held) = oneshot::channel();
         let (finished, returned) = oneshot::channel();
-        let path = fixture
-            .root
-            .path()
-            .join(".factory/sessions/synthetic.jsonl");
-        let input = RefCell::new(Some((entered, held, finished, path)));
-        fixture.install_lookup(Rc::new(move |_| {
-            let (entered, held, finished, path) = input.take().unwrap();
+        let input = RefCell::new(Some((entered, held, finished)));
+        let discover: Box<NativePathLookup> = Box::new(move |id, home, _| {
+            let (entered, held, finished) = input.take().unwrap();
             async move {
                 entered.send(()).unwrap();
                 held.await.unwrap();
                 finished.send(()).unwrap();
-                Ok(Some(path.to_string_lossy().into_owned()))
+                Ok(Some(session_path(id, home)))
             }
             .boxed_local()
-        }));
+        });
+        let fixture = Fixture::with_lookup(FactoryRuntimeOptions::default(), Some(discover));
         let mut request = fixture.request("hold");
         let activated = Rc::new(Cell::new(false));
         request.on_session_activated = Some(Rc::new({
@@ -315,18 +314,21 @@ async fn a_native_path_discovery_finishing_after_shutdown_cannot_activate() {
 #[tokio::test]
 async fn bounds_native_path_discovery_and_aborts_the_recursive_lookup_on_timeout() {
     scenario(async {
-        let fixture = Fixture::new(FactoryRuntimeOptions {
-            native_path_discovery_timeout: Duration::from_secs(1),
-            ..Default::default()
-        });
         let signal = Rc::new(RefCell::new(None));
-        fixture.install_lookup(Rc::new({
+        let lookup: Box<NativePathLookup> = Box::new({
             let signal = signal.clone();
-            move |token| {
-                signal.replace(Some(token));
+            move |_, _, token| {
+                signal.replace(Some(token.clone()));
                 Box::pin(pending())
             }
-        }));
+        });
+        let fixture = Fixture::with_lookup(
+            FactoryRuntimeOptions {
+                native_path_discovery_timeout: Duration::from_secs(1),
+                ..Default::default()
+            },
+            Some(lookup),
+        );
         let error = fixture
             .runtime
             .start_session(fixture.request("discovery-timeout"))

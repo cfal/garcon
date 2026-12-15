@@ -21,11 +21,12 @@ use garcon_execution::{
 };
 use garcon_interface::errors::AgentIntegrationErrorCode;
 use garcon_interface::{
-    domain_error::{DomainError, transcript_unavailable_message},
+    domain_error::{
+        DomainError, as_transcript_history_unavailable_error, transcript_unavailable_message,
+    },
     errors::executor_disconnect::as_agent_integration_error,
 };
 use garcon_js::{Clock, to_iso_string};
-use garcon_ledger::view_reader::TranscriptHistoryUnavailableError;
 use http::{HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use tokio_util::sync::CancellationToken;
 
@@ -175,7 +176,7 @@ async fn read_snapshot_transcript(
     match pages.page(chat_id, limit, None, None, &request, None).await {
         Ok(page) => Ok(Available(page)),
         Err(error) => {
-            if let Some(history) = error.downcast_ref::<TranscriptHistoryUnavailableError>()
+            if let Some(history) = as_transcript_history_unavailable_error(error.as_ref())
                 && let ChatHistoryState::Degraded {
                     error_code,
                     retryable,
@@ -220,6 +221,7 @@ mod tests {
     use garcon_execution::control_state::{
         StoredQueueEntry, StoredQueueEntryStatus, empty_stored_chat_execution_control,
     };
+    use garcon_interface::domain_error::TranscriptHistoryUnavailableError;
     use garcon_js::{Number, OptionalNullable};
     use std::cell::RefCell;
     use url::Url;

@@ -889,7 +889,7 @@ static HUNK_HEADER: LazyLock<Regex> = LazyLock::new(|| {
 fn build_hunk_header(
     raw: &str,
     lines: &[std::borrow::Cow<'_, str>],
-    start_offset: &mut f64,
+    start_offset: &mut i64,
 ) -> String {
     let Some(captures) = HUNK_HEADER.captures(raw) else {
         return raw.into();
@@ -906,8 +906,8 @@ fn build_hunk_header(
         if line.starts_with('\\') {
             continue;
         }
-        old += usize::from(!line.starts_with('+'));
-        new += usize::from(!line.starts_with('-'));
+        old += i64::from(!line.starts_with('+'));
+        new += i64::from(!line.starts_with('-'));
     }
     let adjustment = if old == 0 {
         1.0
@@ -916,8 +916,8 @@ fn build_hunk_header(
     } else {
         0.0
     };
-    let new_start = old_start + *start_offset + adjustment;
-    *start_offset += new as f64 - old as f64;
+    let new_start = old_start + *start_offset as f64 + adjustment;
+    *start_offset += new - old;
     format!(
         "@@ -{},{old} +{},{new} @@{trailing}",
         number_to_string(old_start),
@@ -941,7 +941,7 @@ pub(super) fn selected_patch(
     let selected: IndexSet<_> = selection.iter().copied().collect();
     let mut result = staging_header(file, &parsed, mode);
     let header_len = result.len();
-    let mut offset = 0.0;
+    let mut offset = 0;
     let mut index = 0;
     for hunk in &parsed.hunks {
         let lines = transform_hunk_lines(
@@ -1021,6 +1021,33 @@ async fn apply_patch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_hunks_carry_signed_line_offsets_across_empty_ranges() {
+        let mut offset = 0;
+        assert_eq!(
+            build_hunk_header("@@ -0,0 +1 @@", &["+a".into()], &mut offset),
+            "@@ -0,0 +1,1 @@"
+        );
+        assert_eq!(
+            build_hunk_header("@@ -4,2 +5,0 @@", &["-b".into(), "-c".into()], &mut offset),
+            "@@ -4,2 +4,0 @@"
+        );
+        assert_eq!(offset, -1);
+        assert_eq!(
+            build_hunk_header("invalid", &["+d".into()], &mut offset),
+            "invalid"
+        );
+        assert_eq!(
+            build_hunk_header(
+                "@@ -8 +9 @@ tail",
+                &[" keep".into(), "+d".into()],
+                &mut offset
+            ),
+            "@@ -8,1 +7,2 @@ tail"
+        );
+        assert_eq!(offset, 0);
+    }
 
     #[test]
     fn reads_hunk_headers_with_ascii_digits_on_one_ecmascript_line() {

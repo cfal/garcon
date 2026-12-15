@@ -428,8 +428,9 @@ workflow(name="Unrelated schedule", run=run)
         until("unrelated workspace call waiting for admission", || {
             harness
                 .driver
-                .workspace_calls
+                .state
                 .borrow()
+                .workspace_calls
                 .keys()
                 .any(|(run, _)| run == "next-review")
         })

@@ -1,5 +1,6 @@
 use std::{cell::Cell, time::Duration};
 
+use garcon_base::panic_containment::test_fault;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_http::{
     compose_routes::RouteMap,
@@ -16,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use super::*;
+use crate::scanner_worker::BEFORE_EVALUATION;
 use crate::test_support::{
     Archive, Commands, Executors, Gh, GitHub, Host, NOW, REMOTE, deferred, ledger, list_result,
     on_local_set, pull, scan, scoped, stored_repository,
@@ -186,6 +188,7 @@ async fn an_independent_get_between_scan_apply_and_evaluation_cannot_consume_the
     on_local_set(async {
         use serde_json::json;
 
+        const REPO: &str = "snapshot-before-evaluation";
         let root = tempfile::tempdir().unwrap();
         let initial = pull(json!({"title": "Before scan"}));
         {
@@ -193,7 +196,7 @@ async fn an_independent_get_between_scan_apply_and_evaluation_cannot_consume_the
             store
                 .insert_repository(
                     &stored_repository(
-                        "review-repository",
+                        REPO,
                         "acme/app",
                         "https://github.com/acme/app",
                         "/work/app",
@@ -219,9 +222,11 @@ async fn an_independent_get_between_scan_apply_and_evaluation_cannot_consume_the
             },
         )
         .await;
-        let (entered, release) = runtime.service().unwrap().scanner.hold_before_evaluation();
+        let mut evaluation = test_fault::hold(BEFORE_EVALUATION, REPO);
         runtime.start().unwrap();
-        timeout(WAIT, entered).await.unwrap().unwrap();
+        timeout(WAIT, evaluation.entered())
+            .await
+            .expect("scan did not reach evaluation");
         assert!(
             notices.try_recv().is_err(),
             "scan invalidation preceded the installed status"
@@ -242,7 +247,7 @@ async fn an_independent_get_between_scan_apply_and_evaluation_cannot_consume_the
         assert_eq!(before["inbox"][0]["pull"]["title"], "After scan");
         assert_eq!(before["inbox"][0]["autoReview"]["kind"], "eligible");
 
-        release.send(()).unwrap();
+        evaluation.release();
         let revision = timeout(WAIT, notices.recv()).await.unwrap().unwrap();
         assert!(revision > before["revision"].as_u64().unwrap());
         let (status, after) = timeout(WAIT, get()).await.unwrap();
@@ -260,6 +265,7 @@ async fn a_run_write_between_scan_apply_and_first_evaluation_read_retries_withou
     use serde_json::json;
 
     on_local_set(async {
+        const REPO: &str = "run-write-before-evaluation";
         let root = tempfile::tempdir().unwrap();
         let github = GitHub::new(vec![pull(json!({"title": "Committed before run write"}))]);
         let gh = Rc::new(github.service());
@@ -278,7 +284,7 @@ async fn a_run_write_between_scan_apply_and_first_evaluation_read_retries_withou
             .write(|store| {
                 store.insert_repository(
                     &stored_repository(
-                        "repo",
+                        REPO,
                         "acme/app",
                         "https://github.com/acme/app",
                         "/work/app",
@@ -287,7 +293,7 @@ async fn a_run_write_between_scan_apply_and_first_evaluation_read_retries_withou
                     &scan(None),
                     &[pull(json!({}))],
                 )?;
-                let run = store.queue_review("repo", Number(7.0), NOW)?;
+                let run = store.queue_review(REPO, Number(7.0), NOW)?;
                 assert!(store.claim_review(&run.id, "chat-1", NOW)?.is_some());
                 Ok(run.id)
             })
@@ -295,12 +301,11 @@ async fn a_run_write_between_scan_apply_and_first_evaluation_read_retries_withou
             .await
             .unwrap();
         notices.try_recv().unwrap();
-        let (entered, release) = service.scanner.hold_before_evaluation();
+        let mut evaluation = test_fault::hold(BEFORE_EVALUATION, REPO);
         runtime.start().unwrap();
-        timeout(WAIT, entered)
+        timeout(WAIT, evaluation.entered())
             .await
-            .expect("ApplyScan must commit before the test changes the run")
-            .unwrap();
+            .expect("ApplyScan must commit before the test changes the run");
         assert_eq!(gh.list.calls.get(), 1);
         assert!(
             notices.try_recv().is_err(),
@@ -319,7 +324,7 @@ async fn a_run_write_between_scan_apply_and_first_evaluation_read_retries_withou
         let run_write = notices.try_recv().unwrap();
         let (next, retry) = deferred();
         gh.list.once(next);
-        release.send(()).unwrap();
+        evaluation.release();
 
         timeout(WAIT, retry.started())
             .await
@@ -340,7 +345,7 @@ async fn a_run_write_between_scan_apply_and_first_evaluation_read_retries_withou
         assert_eq!(after.revision, scan_revision);
         assert_eq!(after.inbox[0].pull.title, "Evaluated after the retry");
         assert_eq!(
-            service.scanner.auto_review_status("repo", Number(7.0)),
+            service.scanner.auto_review_status(REPO, Number(7.0)),
             Some(garcon_contract::pull_request_reviews::PullRequestAutoReviewStatus::Off),
             "the retry must install a real status, not just the new list",
         );

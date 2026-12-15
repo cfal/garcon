@@ -37,6 +37,7 @@
 	const sessions = getChatSessions();
 	const notifications = getNotifications();
 	let visibleSurfaceIds = $state.raw<readonly string[]>([]);
+	let addMenu: ReturnType<typeof WorkspaceWindowAddMenu> | undefined;
 	let tabMeasure = $state.raw<WorkspaceWindowTabMeasure | null>(null);
 	const snapshot = $derived(workspace.layout.snapshot);
 	const fullscreen = $derived(snapshot.fullscreenWindowId === workspaceWindow.id);
@@ -115,12 +116,14 @@
 			{titlebarMetrics}
 			isChatProcessing={isSurfaceChatProcessing}
 			onVisibleChange={(ids) => (visibleSurfaceIds = ids)}
+			readControlsWidth={() => addMenu?.controlsWidth() ?? 0}
 			onMeasureChange={(measure) => (tabMeasure = measure)}
 			{surfaceMenuItems}
 		/>
 	</div>
 	<div class="flex min-w-0 shrink-0 items-center gap-0.5">
 		<WorkspaceWindowAddMenu
+			bind:this={addMenu}
 			windowId={workspaceWindow.id}
 			tabs={workspaceWindow.tabs}
 			measure={tabMeasure}

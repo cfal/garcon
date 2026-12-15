@@ -87,23 +87,35 @@ impl Drop for RunFence {
 
 type AttemptKey = (String, String);
 
+#[derive(Default, PartialEq, Eq)]
+enum DriverPhase {
+    #[default]
+    TimersNotStarted,
+    TimersStarted,
+    Sealed,
+}
+
+#[derive(Default)]
+struct DriverState {
+    phase: DriverPhase,
+    deferred: HashMap<String, Deferred>,
+    probing_evaluator: bool,
+    probing_executors: bool,
+    evaluating: HashMap<String, CancellationToken>,
+    passes: HashMap<String, Rc<Cell<bool>>>,
+    attempts: HashMap<AttemptKey, Rc<LiveAttempt>>,
+    workspace_calls: HashMap<AttemptKey, Weak<CancellationToken>>,
+    fences: HashMap<String, Rc<Fence>>,
+}
+
 pub(crate) struct WorkflowDriver {
     this: Weak<WorkflowDriver>,
     deps: DriverDeps,
     worker: EvaluationWorker<LiveJob, LiveReply>,
     gate: Semaphore,
-    deferred: RefCell<HashMap<String, Deferred>>,
-    probing_evaluator: Cell<bool>,
+    state: RefCell<DriverState>,
     probe_cancelled: Arc<AtomicBool>,
-    probing_executors: Cell<bool>,
-    evaluating: RefCell<HashMap<String, CancellationToken>>,
-    passes: RefCell<HashMap<String, Rc<Cell<bool>>>>,
-    attempts: RefCell<HashMap<AttemptKey, Rc<LiveAttempt>>>,
-    workspace_calls: RefCell<HashMap<AttemptKey, Weak<CancellationToken>>>,
-    fences: RefCell<HashMap<String, Rc<Fence>>>,
     timer_changed: Notify,
-    timer_started: Cell<bool>,
-    sealed: Cell<bool>,
     tasks: TaskTracker,
     workspace_gate: Semaphore,
     cancel: CancellationToken,
@@ -132,18 +144,9 @@ impl WorkflowDriver {
                 evaluate_live,
             ),
             gate: Semaphore::new(budget.queued),
-            deferred: RefCell::default(),
-            probing_evaluator: Cell::new(false),
+            state: RefCell::default(),
             probe_cancelled: Arc::default(),
-            probing_executors: Cell::new(false),
-            evaluating: RefCell::default(),
-            passes: RefCell::default(),
-            attempts: RefCell::default(),
-            workspace_calls: RefCell::default(),
-            fences: RefCell::default(),
             timer_changed: Notify::new(),
-            timer_started: Cell::new(false),
-            sealed: Cell::new(false),
             tasks: TaskTracker::new(),
             workspace_gate: Semaphore::new(WORKSPACE_CONCURRENCY),
             cancel: CancellationToken::new(),
@@ -153,16 +156,17 @@ impl WorkflowDriver {
 
     pub(super) fn retire_evaluation(&self, id: &str) {
         self.clear_deferred(id);
-        if let Some(token) = self.evaluating.borrow().get(id) {
+        let token = self.state.borrow().evaluating.get(id).cloned();
+        if let Some(token) = token {
             token.cancel();
         }
     }
 
     pub(crate) fn wake(&self, run_id: &str) {
-        if self.sealed.get() {
+        if self.sealed() {
             return;
         }
-        if let Some(dirty) = self.passes.borrow().get(run_id) {
+        if let Some(dirty) = self.state.borrow().passes.get(run_id) {
             dirty.set(true);
             return;
         }
@@ -170,8 +174,9 @@ impl WorkflowDriver {
             return;
         };
         let dirty = Rc::new(Cell::new(false));
-        self.passes
+        self.state
             .borrow_mut()
+            .passes
             .insert(run_id.to_owned(), dirty.clone());
         let run_id = run_id.to_owned();
         self.tasks.spawn_local(async move {
@@ -184,14 +189,15 @@ impl WorkflowDriver {
                     break;
                 }
             }
-            driver.passes.borrow_mut().remove(&run_id);
+            driver.state.borrow_mut().passes.remove(&run_id);
         });
     }
 
     pub(crate) fn fence(&self, run_id: &str) -> RunFence {
         let fence = self
-            .fences
+            .state
             .borrow_mut()
+            .fences
             .entry(run_id.to_owned())
             .or_insert_with(|| {
                 Rc::new(Fence {
@@ -208,26 +214,26 @@ impl WorkflowDriver {
     }
 
     fn release_fence(&self, run_id: &str) {
-        let mut fences = self.fences.borrow_mut();
-        let Some(fence) = fences.get(run_id).cloned() else {
+        let mut state = self.state.borrow_mut();
+        let Some(fence) = state.fences.get(run_id).cloned() else {
             return;
         };
         fence.holders.set(fence.holders.get().saturating_sub(1));
         if fence.holders.get() == 0 {
-            fences.remove(run_id);
-            drop(fences);
+            state.fences.remove(run_id);
+            drop(state);
             fence.released.notify_waiters();
             self.timer_changed.notify_one();
         }
     }
 
     fn is_fenced(&self, run_id: &str) -> bool {
-        self.fences.borrow().contains_key(run_id)
+        self.state.borrow().fences.contains_key(run_id)
     }
 
     async fn wait_unfenced(&self, run_id: &str) -> bool {
         loop {
-            let Some(fence) = self.fences.borrow().get(run_id).cloned() else {
+            let Some(fence) = self.state.borrow().fences.get(run_id).cloned() else {
                 return true;
             };
             let released = fence.released.notified();
@@ -243,8 +249,9 @@ impl WorkflowDriver {
         let mut turns: Vec<ManagedTurnKey> = Vec::new();
         for attempt in &claimed {
             let live = self
-                .attempts
+                .state
                 .borrow()
+                .attempts
                 .get(&(attempt.run_id.clone(), attempt.operation_id.clone()))
                 .cloned();
             let turn = match live {
@@ -264,31 +271,49 @@ impl WorkflowDriver {
     }
 
     pub(crate) fn cancel_workspace_call(&self, run_id: &str) {
-        self.workspace_calls
+        let mut cancelled = Vec::new();
+        self.state
             .borrow_mut()
+            .workspace_calls
             .retain(|(owner, _), call| {
-                let Some(call) = call.upgrade() else {
+                if call.strong_count() == 0 {
                     return false;
-                };
-                if owner == run_id {
-                    call.cancel();
+                }
+                if owner == run_id
+                    && let Some(token) = call.upgrade()
+                {
+                    cancelled.push(token);
                 }
                 true
             });
+        for token in cancelled {
+            token.cancel();
+        }
+    }
+
+    fn sealed(&self) -> bool {
+        self.state.borrow().phase == DriverPhase::Sealed
     }
 
     pub(crate) fn seal(&self) {
-        self.sealed.set(true);
-        self.probe_cancelled.store(true, Ordering::Release);
-        self.deferred.borrow_mut().clear();
-        for fence in self.fences.borrow().values() {
+        let (deferred, fences) = {
+            let mut state = self.state.borrow_mut();
+            state.phase = DriverPhase::Sealed;
+            self.probe_cancelled.store(true, Ordering::Release);
+            (
+                std::mem::take(&mut state.deferred),
+                state.fences.values().cloned().collect::<Vec<_>>(),
+            )
+        };
+        drop(deferred);
+        for fence in fences {
             fence.released.notify_waiters();
         }
     }
 
     pub(crate) async fn drain(&self) {
         self.seal();
-        for live in self.attempts.borrow().values() {
+        for live in self.state.borrow().attempts.values() {
             live.close_fence();
         }
         self.cancel.cancel();

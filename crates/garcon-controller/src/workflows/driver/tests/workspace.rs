@@ -69,7 +69,7 @@ workflow(name="Resume", run=run)
             })
             .await;
         until("driver idle after the limit", || {
-            !harness.driver.passes.borrow().contains_key(RUN)
+            !harness.driver.state.borrow().passes.contains_key(RUN)
         })
         .await;
         assert!(harness.attempts().await.is_empty());
@@ -100,7 +100,7 @@ fn exhausted_schedule_does_not_claim_or_submit_a_prompt() {
             })
             .await;
         until("driver idle", || {
-            !harness.driver.passes.borrow().contains_key(RUN)
+            !harness.driver.state.borrow().passes.contains_key(RUN)
         })
         .await;
         assert!(harness.attempts().await.is_empty());
@@ -132,7 +132,7 @@ fn schedule_spends_one_credit_at_claim_and_stop_revokes_a_waiting_write() {
         drop(fence);
         release.send(()).unwrap();
         until("driver idle after Stop", || {
-            !harness.driver.passes.borrow().contains_key(RUN)
+            !harness.driver.state.borrow().passes.contains_key(RUN)
         })
         .await;
         assert_eq!(harness.workspace.scheduled.get(), 0);
@@ -352,7 +352,7 @@ fn an_unknown_send_keeps_all_receipts_does_not_retry_or_advance() {
         harness.driver.recover(&opened).await;
         harness.driver.wake(RUN);
         until("driver idle after replay", || {
-            !harness.driver.passes.borrow().contains_key(RUN)
+            !harness.driver.state.borrow().passes.contains_key(RUN)
         })
         .await;
         assert!(harness.workspace.calls.borrow().is_empty());
@@ -379,7 +379,7 @@ fn durable_stop_fences_a_send_waiting_for_destination_custody() {
         drop(fence);
         release.send(()).unwrap();
         until("driver idle after Stop", || {
-            !harness.driver.passes.borrow().contains_key(RUN)
+            !harness.driver.state.borrow().passes.contains_key(RUN)
         })
         .await;
         assert_eq!(harness.workspace.sent.get(), 0);

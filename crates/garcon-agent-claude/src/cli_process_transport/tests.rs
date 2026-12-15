@@ -5,6 +5,13 @@ use tokio::{sync::mpsc::UnboundedReceiver, task::LocalSet};
 
 use super::*;
 
+#[cfg(unix)]
+impl ClaudeProcessTransport {
+    pub(crate) fn stderr_summary(&self) -> StderrSummary {
+        self.0.stderr.borrow().summary()
+    }
+}
+
 struct Events {
     messages: UnboundedReceiver<Opaque>,
     failures: UnboundedReceiver<ClaudeTransportFailure>,

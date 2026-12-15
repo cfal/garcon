@@ -202,7 +202,7 @@ fn a_missing_producer_executor_defers_an_ordinary_sibling_until_the_whole_plan_c
                 .decide(&pending_decisions(&ops)[0].id, "yes", WorkflowData::new())
                 .await;
             until("waiting for the approved executor", || {
-                harness.driver.deferred.borrow().contains_key(RUN)
+                harness.driver.state.borrow().deferred.contains_key(RUN)
             })
             .await;
             let run = harness.run().await;

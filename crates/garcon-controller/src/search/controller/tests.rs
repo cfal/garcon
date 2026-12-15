@@ -16,7 +16,10 @@ use garcon_ledger::{
 };
 use garcon_test_doubles::RecordingLogger;
 use serde::Deserialize;
-use std::path::{Path, PathBuf};
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+};
 use tokio::{sync::Notify, task::LocalSet};
 
 use super::frames::searchable_rows;
@@ -31,10 +34,6 @@ impl TranscriptSearchController {
         let drained = self.drain(timeout).await;
         let _ = self.release_index().await;
         drained
-    }
-
-    pub(crate) fn index_released(&self) -> bool {
-        self.index_released.get()
     }
 }
 
@@ -223,7 +222,7 @@ async fn a_transient_ledger_probe_logs_the_sqlite_code_without_fencing_search() 
             tokio::time::timeout(CLOSE_TIMEOUT, fault.entered())
                 .await
                 .unwrap();
-            let resync = f.controller.resync_tail.borrow().clone().unwrap();
+            let resync = f.controller.state.borrow().resync_tail.clone().unwrap();
             tokio::time::timeout(CLOSE_TIMEOUT, resync.wait())
                 .await
                 .unwrap();
@@ -234,7 +233,14 @@ async fn a_transient_ledger_probe_logs_the_sqlite_code_without_fencing_search() 
                 .filter_map(|(_, fields)| fields["code"].as_str())
                 .collect();
             assert_eq!(codes, ["SQLITE_IOERR_READ"]);
-            assert!(!f.controller.admissions.borrow().fenced.contains_key(chat));
+            assert!(
+                !f.controller
+                    .state
+                    .borrow()
+                    .admissions
+                    .fenced
+                    .contains_key(chat)
+            );
             f.controller.close(CLOSE_TIMEOUT).await.unwrap();
             f.store.close_for_test().await.unwrap();
         })
@@ -478,7 +484,7 @@ async fn startup_backfills_sequentially_without_query_side_adoption_and_only_ind
                 );
                 assert_eq!(f.adoption.calls.borrow().as_slice(), ["legacy"]);
                 f.adoption.gate.notify_one();
-                let job = f.controller.resync_tail.borrow().clone().unwrap();
+                let job = f.controller.state.borrow().resync_tail.clone().unwrap();
                 job.wait().await;
                 let after = f.search(&["first", "legacy"], None).await.unwrap();
                 assert_eq!(after.index.indexed_chat_count, 2);
@@ -640,7 +646,7 @@ async fn search_http_keeps_healthy_hits_when_managed_ledger_views_are_unavailabl
                     )
                 };
                 f.controller.start().await.unwrap();
-                let resync = f.controller.resync_tail.borrow().clone().unwrap();
+                let resync = f.controller.state.borrow().resync_tail.clone().unwrap();
                 resync.wait().await;
                 let (status, control) = search(&CHATS).await;
                 assert_eq!(status, 200, "{control}");
@@ -731,7 +737,7 @@ async fn a_fenced_ledger_invalidates_its_stored_result_view() {
                 let f = Fixture::new(&[CHAT]);
                 let view = seed(&f.store, CHAT, &[message("syntheticmarker fenced")]).await;
                 f.controller.start().await.unwrap();
-                let resync = f.controller.resync_tail.borrow().clone().unwrap();
+                let resync = f.controller.state.borrow().resync_tail.clone().unwrap();
                 resync.wait().await;
                 assert!(
                     f.controller
@@ -773,7 +779,7 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
                 let f = Fixture::new(&["first"]);
                 let initial = seed(&f.store, "first", &[message("syntheticmarker first")]).await;
                 f.controller.start().await.unwrap();
-                let resync = f.controller.resync_tail.borrow().clone().unwrap();
+                let resync = f.controller.state.borrow().resync_tail.clone().unwrap();
                 resync.wait().await;
                 for suffix in ["second", "third"] {
                     let rows = f
@@ -796,15 +802,19 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
                 }
                 let append = f
                     .controller
-                    .chat_tails
+                    .state
                     .borrow()
+                    .chat_tails
                     .get("first")
                     .unwrap()
                     .clone();
                 append.wait().await;
                 let result = f.search(&["first"], None).await.unwrap();
                 assert_eq!(result.results[0].matched_message_count, 3);
-                assert_eq!(f.controller.admissions.borrow().indexed["first"].ordinal, 3);
+                assert_eq!(
+                    f.controller.state.borrow().admissions.indexed["first"].ordinal,
+                    3
+                );
                 let indexed = f.controller.deps.service.chat_states().await.unwrap();
                 f.controller.close(CLOSE_TIMEOUT).await.unwrap();
                 let disabled = f.search(&["first"], None).await.unwrap_err();
@@ -830,7 +840,7 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
                     activities: f.controller.deps.activities.clone(),
                 });
                 reopened.start().await.unwrap();
-                let resync = reopened.resync_tail.borrow().clone().unwrap();
+                let resync = reopened.state.borrow().resync_tail.clone().unwrap();
                 resync.wait().await;
                 assert_eq!(reopened.deps.service.chat_states().await.unwrap(), indexed);
                 reopened.close(CLOSE_TIMEOUT).await.unwrap();
@@ -886,7 +896,7 @@ async fn sequential_appends_remain_linear_in_appended_rows() {
                             })
                             .unwrap()
                     };
-                    let resync = f.controller.resync_tail.borrow().clone().unwrap();
+                    let resync = f.controller.state.borrow().resync_tail.clone().unwrap();
                     resync.wait().await;
                     assert_eq!(
                         recorder.replayed_rows(),
@@ -927,14 +937,14 @@ async fn sequential_appends_remain_linear_in_appended_rows() {
                             rows,
                             queued_input: false,
                         });
-                        let append = f.controller.chat_tails.borrow()["linear"].clone();
+                        let append = f.controller.state.borrow().chat_tails["linear"].clone();
                         append.wait().await;
                         series.push(AppendWork {
                             rows_read: recorder.replayed_rows() - read,
                             chunks: count("search_chunks") - chunks,
                             fts: count("search_chunks_fts") - fts,
-                            indexed_through: f.controller.admissions.borrow().indexed["linear"]
-                                .ordinal,
+                            indexed_through:
+                                f.controller.state.borrow().admissions.indexed["linear"].ordinal,
                         });
                     }
                     f.controller.close(CLOSE_TIMEOUT).await.unwrap();
@@ -1015,18 +1025,25 @@ async fn disable_parked_adoption(after_probe: bool) {
                 }));
                 f.controller.initialize(true).await.unwrap();
                 resync.notified().await;
-                let tail = f.controller.resync_tail.borrow().clone().unwrap();
+                let tail = f.controller.state.borrow().resync_tail.clone().unwrap();
                 let held = if after_probe {
                     let mut next = pin!(pacer.lock());
                     assert!(poll!(next.as_mut()).is_pending());
                     drop(held);
                     let held = next.await;
-                    while !f.controller.admissions.borrow().adopting.contains("legacy") {
+                    while !f
+                        .controller
+                        .state
+                        .borrow()
+                        .admissions
+                        .adopting
+                        .contains("legacy")
+                    {
                         tokio::task::yield_now().await;
                     }
                     held
                 } else {
-                    assert!(f.controller.admissions.borrow().adopting.is_empty());
+                    assert!(f.controller.state.borrow().admissions.adopting.is_empty());
                     held
                 };
                 let mut disable = pin!(f.controller.disable_and_delete());
@@ -1039,7 +1056,7 @@ async fn disable_parked_adoption(after_probe: bool) {
                 tail.wait().await;
                 let calls = f.adoption.calls.borrow().clone();
                 let (adopting, failures) = {
-                    let admissions = f.controller.admissions.borrow();
+                    let admissions = &f.controller.state.borrow().admissions;
                     (admissions.adopting.len(), admissions.adoption_failed.len())
                 };
                 let states = f.controller.deps.service.chat_states().await.unwrap();
@@ -1113,7 +1130,7 @@ async fn closing_during_opening_rejects_late_worker_admission() {
                 })));
                 let admitted = f.controller.start().await;
                 wait_closed.await.unwrap().await.unwrap();
-                let has_resync = f.controller.resync_tail.borrow().is_some();
+                let has_resync = f.controller.state.borrow().resync_tail.is_some();
                 let error = f.search(&[], None).await.unwrap_err();
                 let error = error.downcast_ref::<DomainError>().unwrap();
                 assert_eq!(
@@ -1221,8 +1238,9 @@ async fn readiness_retries_failed_adoption_after_the_outstanding_attempt_settles
                 assert_eq!(f.adoption.calls.borrow().as_slice(), [TARGET, TARGET]);
                 let tail = f
                     .controller
-                    .chat_tails
+                    .state
                     .borrow()
+                    .chat_tails
                     .get(TARGET)
                     .cloned()
                     .unwrap();
@@ -1292,7 +1310,7 @@ async fn search_catalog(case: SearchCase, state: &str, phases: &mut WatchdogPhas
             phases.enter("start search controller");
             f.controller.start().await.unwrap();
             phases.enter("wait for initial search resync");
-            let tail = f.controller.resync_tail.borrow().clone().unwrap();
+            let tail = f.controller.state.borrow().resync_tail.clone().unwrap();
             tail.wait().await;
             if state == "aborted" {
                 signal.cancel();
@@ -1436,7 +1454,7 @@ async fn close_reports_success_only_after_a_failed_teardown_released_the_index_w
                 assert!(f.controller.deps.service.chat_states().await.is_ok());
                 let _fault = garcon_base::panic_containment::test_fault::arm_once("search.close");
                 f.controller.close(CLOSE_TIMEOUT).await.unwrap();
-                assert!(f.controller.index_released.get());
+                assert!(f.controller.index_released());
                 assert!(f.controller.deps.service.chat_states().await.is_err());
                 f.controller.close(CLOSE_TIMEOUT).await.unwrap();
             })
@@ -1459,14 +1477,14 @@ async fn a_release_that_cannot_finish_fails_and_a_later_release_completes_it() {
                         usize::MAX,
                     );
                     f.controller.close(CLOSE_TIMEOUT).await.unwrap();
-                    assert!(!f.controller.index_released.get());
+                    assert!(!f.controller.index_released());
                     assert!(f.controller.deps.service.chat_states().await.is_ok());
                     assert!(f.controller.release_index().await.is_err());
-                    assert!(!f.controller.index_released.get());
+                    assert!(!f.controller.index_released());
                 }
                 assert!(f.controller.initialize(true).await.is_err());
                 f.controller.release_index().await.unwrap();
-                assert!(f.controller.index_released.get());
+                assert!(f.controller.index_released());
                 assert!(f.controller.deps.service.chat_states().await.is_err());
             })
             .await
@@ -1496,16 +1514,59 @@ async fn a_drain_timeout_is_reported_when_retirement_must_finish_the_teardown() 
                         error.to_string(),
                         "server: transcript search drain timed out"
                     );
-                    assert!(!f.controller.index_released.get());
+                    assert!(!f.controller.index_released());
                     f.controller.release_index().await.unwrap();
                 }
-                assert!(f.controller.index_released.get());
+                assert!(f.controller.index_released());
                 assert!(f.controller.deps.service.chat_states().await.is_err());
                 f.adoption.gate.notify_one();
                 f.controller.tasks.wait().await;
             })
             .await
             .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn unsubscribe_can_reenter_a_sealed_search_controller() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new(&[]);
+            let called = Rc::new(Cell::new(false));
+            let observed = called.clone();
+            let weak = Rc::downgrade(&f.controller);
+            let subscription = Subscription::new(move || {
+                let controller = weak.upgrade().unwrap();
+                assert!(
+                    controller.state.try_borrow_mut().is_ok(),
+                    "unsubscribe retained the search state borrow"
+                );
+                assert!(matches!(
+                    controller.state.borrow().admission,
+                    Admission::Closed { .. }
+                ));
+                controller.seal();
+                observed.set(true);
+            });
+            let previous = f
+                .controller
+                .state
+                .borrow_mut()
+                .unsubscribe
+                .replace(subscription);
+            drop(previous);
+            f.controller.drain(CLOSE_TIMEOUT).await.unwrap();
+            assert!(called.get());
+            f.controller.release_index().await.unwrap();
+            f.controller.seal();
+            assert!(matches!(
+                f.controller.state.borrow().admission,
+                Admission::Closed {
+                    jobs_drained: true,
+                    index_released: true
+                }
+            ));
         })
         .await;
 }

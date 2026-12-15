@@ -153,8 +153,6 @@ pub(crate) struct ExecutorApi {
     browser: BrowserRuntime,
     script_probe: script_probe::ScriptProbe,
     lifetime: Rc<ExecutorLifetime>,
-    #[cfg(test)]
-    stop_logger: Option<Rc<dyn Logger>>,
 }
 
 impl ExecutorApi {
@@ -348,10 +346,7 @@ impl ExecutionRuntimeApi for ExecutorApi {
         self.script_probe.join().await;
         if first {
             self.scripts.close_and_join().await;
-            let log = create_logger("executor");
-            let log: &dyn Logger = &log;
-            #[cfg(test)]
-            let log = self.stop_logger.as_deref().unwrap_or(log);
+            let log = &create_logger("executor");
             join_all(
                 self.integrations
                     .list()
@@ -502,8 +497,6 @@ impl Executor {
             browser,
             script_probe: script_probe::ScriptProbe::default(),
             lifetime,
-            #[cfg(test)]
-            stop_logger: None,
         });
         Ok(Self { api })
     }
@@ -1328,56 +1321,65 @@ mod tests {
 
     #[tokio::test]
     async fn dispose_logs_a_failed_stop_and_joins_every_integration() {
-        use garcon_base::log::{LogLevel, LogMethod, ScopedLogger, Sink};
-
-        #[derive(Clone, Default)]
-        struct StopLog(Rc<RefCell<Vec<(LogMethod, String)>>>);
-
-        impl Sink for StopLog {
-            fn write(&self, method: LogMethod, message: &str) {
-                self.0.borrow_mut().push((method, message.to_owned()));
-            }
+        const CHILD: &str = "GARCON_TEST_EXECUTOR_STOP_LOG";
+        let classes = default_agent_integrations();
+        if std::env::var_os(CHILD).is_none() {
+            let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "worker::tests::dispose_logs_a_failed_stop_and_joins_every_integration",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env(garcon_base::log::LOG_LEVEL_VARIABLE, "error");
+            let output = garcon_cases::child_test::run_passing_child_test(child).await;
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let failures: Vec<_> = stderr
+                .lines()
+                .filter(|line| line.contains("Failed to stop integration"))
+                .collect();
+            assert_eq!(
+                failures,
+                [format!(
+                    "[executor] Failed to stop integration {}: synthetic unconfirmed child exit",
+                    classes[0].integration_id()
+                )]
+            );
+            return;
         }
 
-        LocalSet::new().run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let events: LifecycleEvents = Rc::default();
-            let classes = default_agent_integrations();
-            let failing = ObservedIntegration {
-                class: classes[0],
-                events: events.clone(),
-                fail_start: false,
-                fail_stop: true,
-            };
-            let other = ObservedIntegration {
-                class: classes[1],
-                events: events.clone(),
-                fail_start: false,
-                fail_stop: false,
-            };
-            let mut executor = Executor::start_with_integrations(
-                local_options(root.path().to_str().unwrap()),
-                &[&failing, &other],
-            ).await.unwrap();
-            events.borrow_mut().clear();
-            let sink = StopLog::default();
-            let log = ScopedLogger::with_sink("executor", LogLevel::Error, sink.clone());
-            Rc::get_mut(&mut executor.api).unwrap().stop_logger = Some(Rc::new(log));
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let events: LifecycleEvents = Rc::default();
+                let failing = ObservedIntegration {
+                    class: classes[0],
+                    events: events.clone(),
+                    fail_start: false,
+                    fail_stop: true,
+                };
+                let other = ObservedIntegration {
+                    class: classes[1],
+                    events: events.clone(),
+                    fail_start: false,
+                    fail_stop: false,
+                };
+                let executor = Executor::start_with_integrations(
+                    local_options(root.path().to_str().unwrap()),
+                    &[&failing, &other],
+                )
+                .await
+                .unwrap();
+                events.borrow_mut().clear();
+                executor.api().dispose().await.unwrap();
 
-            executor.api().dispose().await.unwrap();
-
-            let stops = events.borrow();
-            assert_eq!(stops.len(), 2);
-            assert!(stops.contains(&(failing.integration_id().into(), "stop")));
-            assert!(stops.contains(&(other.integration_id().into(), "stop")));
-            assert_eq!(
-                *sink.0.borrow(),
-                [(LogMethod::Error, format!(
-                    "[executor] Failed to stop integration {}: synthetic unconfirmed child exit",
-                    failing.integration_id()
-                ))]
-            );
-        }).await;
+                let stops = events.borrow();
+                assert_eq!(stops.len(), 2);
+                assert!(stops.contains(&(failing.integration_id().into(), "stop")));
+                assert!(stops.contains(&(other.integration_id().into(), "stop")));
+            })
+            .await;
     }
 
     #[tokio::test]

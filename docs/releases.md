@@ -231,3 +231,7 @@ To rehearse publication, manually run Build Executable with `canary` set to
 role's smoke checks, and prints the plan without changing the tag or release.
 The publisher rechecks the verified artifact's inventory and hashes without
 extracting or executing it.
+
+## Opt-in Linux aarch64 executor verification
+
+Dispatch Rust Windows Smoke with the smoke choice `linux-aarch64-musl`. On native ARM64 Linux with musl-tools and the Rust musl target, `cargo xtask dist aarch64-musl --executor-only` writes `dist/smoke-aarch64-musl.tar.gz`. It contains the static executor, its SHA-256 file and LICENSE. The smoke checks the ELF and checksum, probes isolated script evaluation through the executor and controller themselves, and connects the extracted executor to a native controller. Published downloads and installation are unchanged.

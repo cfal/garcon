@@ -460,3 +460,12 @@ test('untrusted event values are passed through environment variables, not shell
     }
   }
 });
+
+test('release inputs exclude the ARM smoke archive', () => {
+  const upload = workflow('rust-windows').jobs['linux-aarch64-musl'].steps.at(-1).with;
+  for (const input of releaseInputs('0.4.0')) {
+    expect(input.artifact).not.toBe(upload.name);
+    expect(input.archive).not.toBe(upload.path.split('/').at(-1));
+    if (input.kind === 'static-executor') expect(input.archive).toContain('-linux-x86_64-');
+  }
+});

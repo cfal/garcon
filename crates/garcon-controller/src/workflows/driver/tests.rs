@@ -191,6 +191,7 @@ pub(super) struct Checked {
 
 #[derive(Default)]
 pub(super) struct FakeAdmission {
+    on_ready: RefCell<Option<Box<dyn FnOnce()>>>,
     generation: Cell<AdmissionGeneration>,
     calls: Cell<usize>,
     confirmed: Cell<usize>,
@@ -236,6 +237,10 @@ fn revoked() -> DomainError {
 #[async_trait(?Send)]
 impl LaunchAdmission for FakeAdmission {
     fn executor_ready(&self, _: &str) -> bool {
+        let callback = self.on_ready.take();
+        if let Some(callback) = callback {
+            callback();
+        }
         true
     }
 

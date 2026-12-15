@@ -184,12 +184,7 @@ impl HttpRouteContext {
     pub(crate) fn track_workspace_write(&self) -> Result<Option<TaskTrackerToken>, DomainError> {
         self.workspace_writes
             .as_ref()
-            .map(|writes| {
-                writes.try_begin(
-                    #[cfg(test)]
-                    || {},
-                )
-            })
+            .map(|writes| writes.try_begin(TaskTracker::token))
             .transpose()
     }
 
@@ -246,13 +241,11 @@ impl WorkspaceWriteFence {
 
     fn try_begin(
         &self,
-        #[cfg(test)] before_register: impl FnOnce(),
+        register: impl FnOnce(&TaskTracker) -> TaskTrackerToken,
     ) -> Result<TaskTrackerToken, DomainError> {
         let tracker = self.lock();
         Self::check_open(&tracker)?;
-        #[cfg(test)]
-        before_register();
-        Ok(tracker.token())
+        Ok(register(&tracker))
     }
 
     pub fn close(&self) {
@@ -460,9 +453,10 @@ mod tests {
             let writes = writes.clone();
             async move {
                 writes
-                    .try_begin(|| {
+                    .try_begin(|tracker| {
                         checked.send(thread::current().id()).unwrap();
                         resume.recv_timeout(LIMIT).unwrap();
+                        tracker.token()
                     })
                     .unwrap()
             }
@@ -494,7 +488,7 @@ mod tests {
         let mut drain = std::pin::pin!(writes.wait());
         assert!(futures::poll!(&mut drain).is_pending());
         let error = writes
-            .try_begin(|| panic!("a closed gate cannot register"))
+            .try_begin(|_| panic!("a closed gate cannot register"))
             .expect_err("new admissions must be refused");
         assert_eq!(error.code, ErrorCode::SERVER_SHUTTING_DOWN);
         assert_eq!(error.status, 503);

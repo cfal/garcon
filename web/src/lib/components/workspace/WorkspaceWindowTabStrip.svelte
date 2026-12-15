@@ -57,6 +57,7 @@
 		titlebarMetrics = DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS,
 		isChatProcessing = () => false,
 		onVisibleChange,
+		readControlsWidth,
 		onMeasureChange,
 		surfaceMenuItems,
 	}: {
@@ -71,6 +72,7 @@
 		titlebarMetrics?: WorkspaceWindowTitlebarMetrics;
 		isChatProcessing?: (surfaceId: string) => boolean;
 		onVisibleChange?: (ids: readonly string[]) => void;
+		readControlsWidth: () => number;
 		onMeasureChange?: (measure: WorkspaceWindowTabMeasure | null) => void;
 		surfaceMenuItems?: WorkspaceWindowSurfaceMenuItems;
 	} = $props();
@@ -245,12 +247,14 @@
 						0,
 					),
 					viewportWidth,
+					controlsWidth: readControlsWidth(),
 				}
 			: null;
 		if (
 			lastMeasure === undefined ||
 			measure?.naturalWidth !== lastMeasure?.naturalWidth ||
-			measure?.viewportWidth !== lastMeasure?.viewportWidth
+			measure?.viewportWidth !== lastMeasure?.viewportWidth ||
+			measure?.controlsWidth !== lastMeasure?.controlsWidth
 		) {
 			lastMeasure = measure;
 		}

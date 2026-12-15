@@ -454,6 +454,24 @@ struct LoginRefusal {
 async fn login_refusals_keep_their_reply_bytes_status_headers_and_executor() {
     let cases = [
         LoginRefusal {
+            body: json!({"agentId":false,"executorId":7}),
+            action: Login::Launch,
+            message: "Invalid executor ID",
+            validated: None,
+        },
+        LoginRefusal {
+            body: json!({"agentId":"synthetic","executorId":null,"sessionId":false,"code":5}),
+            action: Login::Launch,
+            message: "Unknown agent: synthetic",
+            validated: Some(("synthetic", LOCAL_EXECUTOR_ID)),
+        },
+        LoginRefusal {
+            body: json!({"agentId":"synthetic","sessionId":false,"code":5}),
+            action: Login::Complete,
+            message: "code is required",
+            validated: None,
+        },
+        LoginRefusal {
             body: json!({}),
             action: Login::Launch,
             message: "agentId is required",

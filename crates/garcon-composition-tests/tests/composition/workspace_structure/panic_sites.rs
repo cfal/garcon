@@ -5,7 +5,7 @@ use syn::visit::Visit;
 
 use super::{compiled_only_for_tests, crates_root, metadata, strings};
 
-const NOT_SHIPPING: [(&str, &str); 4] = [
+const NOT_SHIPPING: [(&str, &str); 5] = [
     (
         "garcon-bench",
         "a load generator run by hand against a server; never shipped",
@@ -21,6 +21,10 @@ const NOT_SHIPPING: [(&str, &str); 4] = [
     (
         "garcon-test-doubles",
         "test doubles for the workspace's ports; only tests depend on it",
+    ),
+    (
+        "garcon-xtask",
+        "workspace packaging tool, excluded from release bundles",
     ),
 ];
 

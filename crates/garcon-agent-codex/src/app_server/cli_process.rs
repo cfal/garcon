@@ -1,12 +1,51 @@
-use std::{io, process::ExitStatus};
+use std::{ffi::OsStr, io, process::ExitStatus};
 
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_group};
+#[cfg(windows)]
+use garcon_agents_common::lifecycle::process_group::{
+    ProcessGroupChild as Child, warn_sweep_failure,
+};
 use indexmap::IndexMap;
+#[cfg(unix)]
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Child,
 };
+use tokio_util::sync::CancellationToken;
+
+pub(crate) async fn spawn_codex_command(
+    binary: &str,
+    path: Option<&OsStr>,
+    signal: Option<&CancellationToken>,
+    configure: impl FnOnce(&mut tokio::process::Command),
+) -> io::Result<Child> {
+    #[cfg(unix)]
+    {
+        let _ = signal;
+        garcon_agents_common::lifecycle::process_control::spawn_with_child_path(
+            binary, path, configure,
+        )
+    }
+    #[cfg(windows)]
+    {
+        let prepared = Child::prepare_with_child_path(binary, path, configure).await?;
+        if signal.is_some_and(CancellationToken::is_cancelled) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        prepared.activate().await
+    }
+}
+
+#[cfg(windows)]
+pub(crate) async fn collect_codex_command(child: Child) -> io::Result<(String, String, i32)> {
+    let output = child.wait_with_output(warn_sweep_failure).await?;
+    Ok((
+        decode(&output.stdout),
+        decode(&output.stderr),
+        exit_code(output.status),
+    ))
+}
 
 pub(crate) fn process_environment() -> IndexMap<String, String> {
     std::env::vars_os()
@@ -19,22 +58,27 @@ pub(crate) fn process_environment() -> IndexMap<String, String> {
         .collect()
 }
 
+#[cfg(unix)]
 pub(crate) async fn collect_codex_command(mut child: Child) -> io::Result<(String, String, i32)> {
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    #[cfg(unix)]
     let mut child = TerminateOnDrop(Some(child));
     let (stdout, stderr) = tokio::try_join!(response_text(stdout), response_text(stderr))?;
     Ok((stdout, stderr, exit_code(child.wait().await?)))
 }
 
+#[cfg(unix)]
 async fn response_text(stream: Option<impl AsyncRead + Unpin>) -> io::Result<String> {
     let mut bytes = Vec::new();
     if let Some(mut stream) = stream {
         stream.read_to_end(&mut bytes).await?;
     }
-    let text = String::from_utf8_lossy(&bytes);
-    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
+    Ok(decode(&bytes))
+}
+
+fn decode(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned()
 }
 
 fn exit_code(status: ExitStatus) -> i32 {
