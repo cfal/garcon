@@ -1,13 +1,36 @@
 import type { Page } from 'playwright';
 import { expect } from 'playwright/test';
+import type {
+  ChatBoard,
+  ChatBoardCatalog,
+  ChatBoardMutationResponse,
+  CreateChatBoardResponse,
+} from '../../contract/chat-boards.js';
+import type { ChatTagsMutationResponse } from '../../contract/chat-tag-mutations.js';
+import { normalizeTags } from '../../contract/tags.js';
+import { clickWorkspaceWindowAddAction } from './chromium-workspace.js';
 import type { IntegrationFixture } from './integration-fixture.js';
-import { openWorkspace, openWorkspaceWithFilesWindow } from './workflow-browser.js';
+import { chatComposer, openWorkspace, openWorkspaceWithFilesWindow } from './workflow-browser.js';
 
 const HELD_STYLESHEET_PATH = '/__garcon-held-stylesheet.css';
 const WINDOW_ERRORS_KEY = '__garconWindowErrors';
 const SAME_FRAME_RESIZE_KEY = '__garconSameFrameResize';
 const INLINE_ADD_ACTION_ROOM_PX = 150;
 const FRAMES_WITH_HELD_STYLESHEET = 3;
+const CHAT_BOARD_VIEWPORT = { width: 2400, height: 900 } as const;
+const CHAT_BOARD_COLUMN_ID = '22222222-2222-4222-8222-222222222222';
+const CHAT_BOARD_CARD_COUNT = 3;
+const CHAT_BOARD_AGENT_TAGS = `[data-chat-board-lane-list="${CHAT_BOARD_COLUMN_ID}"] [data-slot="chat-agent-tags"]`;
+const CHAT_BOARD_CARD_TAGS = [
+  'ready',
+  'customer-experience',
+  'release-management',
+  'frontend-platform',
+  'production-support',
+  'quality-assurance',
+  'security-review',
+  'urgent',
+] as const;
 
 export interface SameFrameResize {
   readonly target: string;
@@ -161,6 +184,65 @@ export async function resizeFilesWindowWhileTitlebarTriggerIsWithheld(
 ): Promise<readonly string[]> {
   return await adaptTitlebarWhileStylesheetLoads(page, () => openWorkspaceWithFilesWindow(page, integration), resize);
 }
+
+async function seedTaggedChatBoard(integration: IntegrationFixture): Promise<string> {
+  const catalog = await integration.client.get<ChatBoardCatalog>('/api/v1/chat-boards');
+  const created = await integration.client.post<CreateChatBoardResponse>('/api/v1/chat-boards', {
+    expectedRevision: catalog.revision,
+    name: 'Delivery',
+  });
+  const board: ChatBoard = {
+    id: created.boardId,
+    name: 'Delivery',
+    columns: [{ id: CHAT_BOARD_COLUMN_ID, name: 'Ready', match: 'all', tags: normalizeTags([...CHAT_BOARD_CARD_TAGS]) }],
+  };
+  await integration.client.put<ChatBoardMutationResponse>('/api/v1/chat-boards', {
+    expectedRevision: created.catalog.revision,
+    board,
+  });
+  const chatIds: string[] = [];
+  for (let index = 0; index < CHAT_BOARD_CARD_COUNT; index += 1) {
+    const chatId = integration.newChatId();
+    chatIds.push(chatId);
+    const started = await integration.client.startDirectChat({
+      chatId,
+      content: `Synthetic board card ${index + 1}`,
+      projectPath: integration.dirs.project,
+      agent: integration.directAgents.openAi,
+    });
+    await integration.client.waitForTurnTerminal(chatId, started.turnId);
+    await integration.client.patch<ChatTagsMutationResponse>('/api/v1/chats/tags/delta', {
+      chatId,
+      addTags: [...CHAT_BOARD_CARD_TAGS],
+    });
+  }
+  const [firstChatId] = chatIds;
+  if (!firstChatId) throw new Error('The chat board has no cards.');
+  return firstChatId;
+}
+
+async function openChatBoard(page: Page, integration: IntegrationFixture, chatId: string): Promise<void> {
+  await page.setViewportSize(CHAT_BOARD_VIEWPORT);
+  await page.goto(`${integration.garcon.baseUrl}/chat/${encodeURIComponent(chatId)}`);
+  await expect(chatComposer(page)).toBeVisible();
+  await clickWorkspaceWindowAddAction(page, 'Open Chat Board');
+  await expect(page.locator(`[data-chat-board-lane-list="${CHAT_BOARD_COLUMN_ID}"]`)).toBeVisible();
+  await expect(page.locator(CHAT_BOARD_AGENT_TAGS)).toHaveCount(CHAT_BOARD_CARD_COUNT);
+}
+
+export async function resizeChatBoardWhileTitlebarTriggerIsWithheld(
+  page: Page,
+  integration: IntegrationFixture,
+  resize: SameFrameResize,
+): Promise<readonly string[]> {
+  const chatId = await seedTaggedChatBoard(integration);
+  return await adaptTitlebarWhileStylesheetLoads(page, () => openChatBoard(page, integration, chatId), resize);
+}
+
+export const CHAT_AGENT_TAGS_RESIZE: SameFrameResize = {
+  target: CHAT_BOARD_AGENT_TAGS,
+  style: { 'padding-right': '1px' },
+};
 
 export const FILE_BREADCRUMBS_RESIZE: SameFrameResize = {
   target: '[data-file-tree-breadcrumbs]',

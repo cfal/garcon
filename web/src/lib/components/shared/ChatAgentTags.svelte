@@ -1,7 +1,11 @@
 <script lang="ts">
 	import { cn } from '$lib/utils/cn';
 	import * as m from '$lib/paraglide/messages.js';
-	import { observeChatAgentTagsSize, selectFittingTagPrefix } from './chat-agent-tags-layout.js';
+	import {
+		measureContentBoxWidth,
+		observeChatAgentTagsSize,
+		selectFittingTagPrefix,
+	} from './chat-agent-tags-layout.js';
 	import AgentPill from './AgentPill.svelte';
 	import ColoredTag from './ColoredTag.svelte';
 
@@ -99,13 +103,20 @@
 		measurementKey;
 		const totalTagCount = tags.length;
 		let availableWidth = 0;
+		let disposed = false;
 		const measure = () => measureVisibleTags(actionRoot, rail, availableWidth, totalTagCount);
+		queueMicrotask(() => {
+			if (disposed) return;
+			availableWidth = measureContentBoxWidth(actionRoot);
+			measure()?.();
+		});
 		const stopRootObservation = observeChatAgentTagsSize(actionRoot, (entry) => {
 			availableWidth = entry.contentRect.width;
 			return measure;
 		});
 		const stopRailObservation = observeChatAgentTagsSize(rail, () => measure);
 		return () => {
+			disposed = true;
 			stopRootObservation();
 			stopRailObservation();
 		};

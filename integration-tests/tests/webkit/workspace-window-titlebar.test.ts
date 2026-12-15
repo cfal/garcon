@@ -7,7 +7,9 @@ import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { requireCurrentWebBuild } from '../../support/web-build-gate.js';
 import {
   adaptTitlebarControlsWhileStylesheetLoads,
+  CHAT_AGENT_TAGS_RESIZE,
   FILE_BREADCRUMBS_RESIZE,
+  resizeChatBoardWhileTitlebarTriggerIsWithheld,
   resizeFilesWindowWhileTitlebarTriggerIsWithheld,
   SURFACE_ACTIONS_RESIZE,
 } from '../../support/workspace-titlebar-scenarios.js';
@@ -50,5 +52,12 @@ test('WebKit measures surface actions outside the ResizeObserver delivery while 
   await expectNoWebKitErrors(
     'webkit-surface-actions-held-stylesheet',
     (page, integration) => resizeFilesWindowWhileTitlebarTriggerIsWithheld(page, integration, SURFACE_ACTIONS_RESIZE),
+  );
+}, 120_000);
+
+test('WebKit measures chat agent tags outside the ResizeObserver delivery while a stylesheet loads', async () => {
+  await expectNoWebKitErrors(
+    'webkit-chat-agent-tags-held-stylesheet',
+    (page, integration) => resizeChatBoardWhileTitlebarTriggerIsWithheld(page, integration, CHAT_AGENT_TAGS_RESIZE),
   );
 }, 120_000);
