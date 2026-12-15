@@ -35,6 +35,14 @@ impl fmt::Display for ModelDiscoveryUnavailableError {
 
 impl Error for ModelDiscoveryUnavailableError {}
 
+pub fn stale_discovered_models<'a>(
+    error: &'a (dyn Error + 'static),
+) -> Option<&'a [AgentModelOption]> {
+    error
+        .downcast_ref::<ModelDiscoveryUnavailableError>()
+        .map(|error| error.stale_models.as_slice())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,5 +76,17 @@ mod tests {
             .unwrap();
         assert_eq!(error.stale_models.len(), 1);
         assert_eq!(error.stale_models[0].value, "stale-model");
+    }
+
+    #[test]
+    fn only_a_discovery_failure_has_stale_models() {
+        let error = strict_discovery().unwrap_err();
+        let stale = stale_discovered_models(error.as_ref()).unwrap();
+        assert_eq!(stale.len(), 1);
+        assert_eq!(stale[0].value, "stale-model");
+        let empty = ModelDiscoveryUnavailableError::new("Synthetic discovery failure", Vec::new());
+        assert_eq!(stale_discovered_models(&empty).map(<[_]>::len), Some(0));
+        let other = std::io::Error::other("Synthetic discovery failure");
+        assert!(stale_discovered_models(&other).is_none());
     }
 }
