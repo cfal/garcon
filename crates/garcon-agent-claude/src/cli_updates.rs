@@ -33,11 +33,13 @@ fn managed_settings_path() -> Option<&'static str> {
 }
 
 pub(crate) fn create_claude_cli_updates(
+    installer_locks: Rc<garcon_base::keyed_lock::KeyedLock>,
     config: ClaudeConfig,
     version_probe: Rc<ClaudeCliVersionProbe>,
     logger: Rc<dyn AgentLogger>,
 ) -> CliUpdateService {
     CliUpdateService::new(CliUpdateServiceOptions {
+        installer_locks,
         label: "Claude Code".into(),
         definition: CliInstallDefinition {
             package_name: "@anthropic-ai/claude-code".into(),

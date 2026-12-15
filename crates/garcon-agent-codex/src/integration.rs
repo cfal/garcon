@@ -236,7 +236,7 @@ fn create_integration(
             }
         }),
     });
-    let cli_updates = create_codex_cli_updates(config, logger);
+    let cli_updates = create_codex_cli_updates(host.installer_locks.clone(), config, logger);
     let catalog = ModelCatalog {
         logger: host.logger.clone(),
         default_model: CODEX_MODELS.default.into(),
