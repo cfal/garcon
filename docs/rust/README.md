@@ -78,12 +78,14 @@ keeps serving the last valid build. To roll back, rename a saved copy over
 the active file. Refresh older tabs if they request a chunk that was removed.
 
 On x86-64 Linux, `bun run build-exe` builds and smoke-tests the static glibc
-bundle in `dist/rust` with the binaries and `garcon-web.tar` in `bin/` and
-`SHA256SUMS` at the bundle root. With an existing web build, run `bash scripts/build-linux.sh` or
-`bash scripts/build-linux.sh musl` to package the binaries using Cargo and
-standard Linux tools. Each build also stages its standalone executor and
-checksum in `dist/rust-static-executor`. To build just the executor without web
-assets, run `bash scripts/build-linux.sh glibc --executor-only` or substitute `musl`.
+bundle in `dist/rust` with `garcon-controller`, `garcon-executor`, `garcon-cli`
+and `garcon-web.tar` in `bin/` and `SHA256SUMS` at the bundle root.
+With a prebuilt `garcon-web.tar` at the repository root, run `cargo xtask dist`
+(glibc) or `cargo xtask dist musl`. Both invoke `scripts/build-linux.sh` using
+Cargo and standard Linux tools. Packaging requires no Bun.
+Each build also stages the standalone executor and its checksum in
+`dist/rust-static-executor`. To build just the executor without web assets,
+run `cargo xtask dist glibc --executor-only` or substitute `musl`.
 It still uses host programs such as Git, a shell and enabled provider CLIs.
 See [Static Linux Executor](../executor/static-linux.md) for toolchain
 setup and deployment in both dial directions.

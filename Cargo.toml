@@ -43,6 +43,7 @@ members = [
   "crates/garcon-test-doubles",
   "crates/garcon-tls",
   "crates/garcon-workflows",
+  "crates/garcon-xtask",
 ]
 
 [workspace.package]

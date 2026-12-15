@@ -1,0 +1,52 @@
+use std::process::Command;
+
+#[test]
+fn rejects_missing_and_unknown_tasks() {
+    for args in [vec![], vec!["build"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_garcon-xtask"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("cargo xtask dist"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn dist_forwards_arguments_from_the_workspace_and_propagates_failure() {
+    use std::path::Path;
+
+    let dir = tempfile::tempdir().unwrap();
+    let bash = dir.path().join("bash");
+    garcon_cases::fixtures::write_executable(
+        &bash,
+        "#!/bin/sh\npwd\nprintf '%s\\n' \"$@\"\nexit \"${RESULT}\"\n",
+        0o755,
+    )
+    .unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    for (args, code) in [
+        (&[][..], "0"),
+        (&["glibc"][..], "0"),
+        (&["musl", "--executor-only"][..], "1"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_garcon-xtask"))
+            .current_dir(dir.path())
+            .env("PATH", dir.path())
+            .env("RESULT", code)
+            .arg("dist")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), code == "0");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let mut lines = stdout.lines();
+        assert_eq!(lines.next(), root.to_str());
+        assert_eq!(lines.next(), Some("scripts/build-linux.sh"));
+        assert!(lines.eq(args.iter().copied()));
+    }
+}

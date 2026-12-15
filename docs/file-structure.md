@@ -70,6 +70,7 @@ crates/
   garcon-base/                   Shared logging, process, concurrency and diagnostic primitives
   garcon-js/                     JavaScript-compatible JSON, numbers, strings, dates and paths
   garcon-tls/, garcon-outbound/  TLS configuration and outbound network primitives
+  garcon-xtask/                 Cargo entry point for Linux distribution packaging
   garcon-cases/, garcon-bench/   Recorded-case test support and benchmark workloads
   garcon-test-doubles/           Shared test doubles; a dev-dependency only
   garcon-composition-tests/      Controller, managed Local and remote composition tests; never shipped

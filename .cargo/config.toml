@@ -1,0 +1,2 @@
+[alias]
+xtask = "run --locked --quiet -p garcon-xtask --"
