@@ -122,8 +122,10 @@ struct AdmittedOperation {
     signal: CancellationToken,
 }
 
-thread_local! {
-    static PROCESS: RefCell<ProcessAdmission> = RefCell::default();
+#[derive(Default)]
+pub struct GitCoordination {
+    process: RefCell<ProcessAdmission>,
+    pub(super) mutations: garcon_base::keyed_lock::KeyedLock,
 }
 
 impl ProcessAdmission {
@@ -186,14 +188,13 @@ impl Drop for Admission {
     fn drop(&mut self) {
         let count = self.runtime.admitted_count(self.mutation);
         count.set(count.get() - 1);
-        PROCESS.with_borrow_mut(|process| {
-            if self.mutation {
-                process.mutations -= 1;
-            } else {
-                process.reads -= 1;
-            }
-            process.holders.shift_remove(&self.id);
-        });
+        let mut process = self.runtime.operations.coordination.process.borrow_mut();
+        if self.mutation {
+            process.mutations -= 1;
+        } else {
+            process.reads -= 1;
+        }
+        process.holders.shift_remove(&self.id);
     }
 }
 
@@ -233,24 +234,42 @@ struct GitRuntimeState {
 
 impl GitRuntime {
     pub fn new(configuration: GitRuntimeOptions) -> Self {
+        Self::with_coordination(configuration, Rc::default())
+    }
+    pub fn with_coordination(
+        configuration: GitRuntimeOptions,
+        coordination: Rc<GitCoordination>,
+    ) -> Self {
         Self::construct(
             configuration,
+            coordination,
             #[cfg(test)]
             GitRuntimeHooks::default(),
         )
     }
 
     #[cfg(test)]
-    pub(super) fn new_observed(configuration: GitRuntimeOptions, hooks: GitRuntimeHooks) -> Self {
-        Self::construct(configuration, hooks)
+    pub(super) fn new_observed(
+        coordination: Rc<GitCoordination>,
+        configuration: GitRuntimeOptions,
+        hooks: GitRuntimeHooks,
+    ) -> Self {
+        Self::construct(configuration, coordination, hooks)
     }
 
-    fn construct(configuration: GitRuntimeOptions, #[cfg(test)] hooks: GitRuntimeHooks) -> Self {
+    fn construct(
+        configuration: GitRuntimeOptions,
+        coordination: Rc<GitCoordination>,
+        #[cfg(test)] hooks: GitRuntimeHooks,
+    ) -> Self {
         let boundary = Rc::new(GitPathBoundary {
             base: to_native_path(&configuration.project_base_path, None).into_owned(),
         });
-        let operations =
-            GitOperations::new(configuration.review_registry.clone(), boundary.clone());
+        let operations = GitOperations::new(
+            coordination,
+            configuration.review_registry.clone(),
+            boundary.clone(),
+        );
         let gh = GhOperations::new(boundary.base.clone());
         Self {
             state: Rc::new(GitRuntimeState {
@@ -497,47 +516,46 @@ impl GitRuntimeState {
         mutation: bool,
         signal: CancellationToken,
     ) -> ExecutorResult<Admission> {
-        PROCESS.with_borrow_mut(|process| {
-            let instance = self.admitted_count(mutation);
-            let full = if mutation {
-                instance.get() >= 8 || process.mutations >= 16
-            } else {
-                instance.get() >= GIT_MAX_CONCURRENT_QUERIES
-                    || process.reads >= GIT_MAX_CONCURRENT_QUERIES
-            };
-            if full {
-                process.report_refusal(
-                    method,
-                    #[cfg(test)]
-                    &self.hooks,
-                );
-                return Err(GitServiceError::new(
-                    Code::GIT_SERVICE_BUSY,
-                    "Git operation capacity is exhausted",
-                )
-                .into());
-            }
-            instance.set(instance.get() + 1);
-            if mutation {
-                process.mutations += 1;
-            } else {
-                process.reads += 1;
-            }
-            process.sequence += 1;
-            let id = process.sequence;
-            process.holders.insert(
-                id,
-                AdmittedOperation {
-                    method: method.into(),
-                    started: Instant::now(),
-                    signal,
-                },
+        let mut process = self.operations.coordination.process.borrow_mut();
+        let instance = self.admitted_count(mutation);
+        let full = if mutation {
+            instance.get() >= 8 || process.mutations >= 16
+        } else {
+            instance.get() >= GIT_MAX_CONCURRENT_QUERIES
+                || process.reads >= GIT_MAX_CONCURRENT_QUERIES
+        };
+        if full {
+            process.report_refusal(
+                method,
+                #[cfg(test)]
+                &self.hooks,
             );
-            Ok(Admission {
-                id,
-                mutation,
-                runtime: self.clone(),
-            })
+            return Err(GitServiceError::new(
+                Code::GIT_SERVICE_BUSY,
+                "Git operation capacity is exhausted",
+            )
+            .into());
+        }
+        instance.set(instance.get() + 1);
+        if mutation {
+            process.mutations += 1;
+        } else {
+            process.reads += 1;
+        }
+        process.sequence += 1;
+        let id = process.sequence;
+        process.holders.insert(
+            id,
+            AdmittedOperation {
+                method: method.into(),
+                started: Instant::now(),
+                signal,
+            },
+        );
+        Ok(Admission {
+            id,
+            mutation,
+            runtime: self.clone(),
         })
     }
 
@@ -744,7 +762,8 @@ impl GitRuntimeState {
                 Ok(response)
             };
             if mutation {
-                with_repository_mutation(&project, execute).await
+                with_repository_mutation(&self.operations.coordination.mutations, &project, execute)
+                    .await
             } else {
                 execute().await
             }

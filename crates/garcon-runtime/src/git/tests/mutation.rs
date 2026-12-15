@@ -396,7 +396,7 @@ async fn compares_status_refs_and_literal_selected_commits_without_losing_unrela
             assert_eq!(expected[1]["ok"]["refs"][0]["name"], "topic");
             let index_env = TemporaryGitIndexEnvironment::default();
             let mut committed = serialized(
-                commit(&commit_options(rust_path), &index_env)
+                commit(&Default::default(), &commit_options(rust_path), &index_env)
                     .await
                     .unwrap(),
             );
@@ -454,9 +454,13 @@ async fn compares_the_whole_index_commit_wire_order_with_the_original() {
             let expected = expected("whole-commit");
             let expected = &expected[0]["ok"];
             let mut actual = serialized(
-                commit(&options(&rust), &TemporaryGitIndexEnvironment::default())
-                    .await
-                    .unwrap(),
+                commit(
+                    &Default::default(),
+                    &options(&rust),
+                    &TemporaryGitIndexEnvironment::default(),
+                )
+                .await
+                .unwrap(),
             );
             replace_committed_oid(&rust, &mut actual).await;
             assert_eq!(
@@ -536,9 +540,13 @@ async fn rejects_paths_outside_the_project_root_as_invalid_input() {
                 message: "outside change".into(),
                 files: vec!["../outside.txt".into()],
             };
-            let error = commit(&request, &TemporaryGitIndexEnvironment::default())
-                .await
-                .unwrap_err();
+            let error = commit(
+                &Default::default(),
+                &request,
+                &TemporaryGitIndexEnvironment::default(),
+            )
+            .await
+            .unwrap_err();
             let refusal = error.downcast_ref::<GitDomainError>().unwrap();
             assert_eq!(refusal.code, "INVALID_INPUT");
             assert_eq!(

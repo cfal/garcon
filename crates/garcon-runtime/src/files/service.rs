@@ -58,6 +58,7 @@ pub(crate) type ReadDirectory =
 
 #[derive(Default)]
 pub struct FilesServiceOptions {
+    pub coordination: Rc<FileCoordination>,
     pub executor_id: String,
     pub project_base_path: String,
     pub home_directory: Option<String>,
@@ -71,33 +72,33 @@ pub struct FilesServiceOptions {
 
 const MAX_FILE_CONTENT_OPERATIONS: usize = 8;
 
-thread_local! {
-    static SAVE_LOCKS: Rc<KeyedLock> = Rc::new(KeyedLock::new());
-    static ACTIVE_CONTENT_OPERATIONS: Cell<usize> = const { Cell::new(0) };
+#[derive(Default)]
+pub struct FileCoordination {
+    save_locks: KeyedLock,
+    active: Cell<usize>,
 }
 
-struct ContentPermit;
+struct ContentPermit(Rc<FileCoordination>);
 
 impl ContentPermit {
-    fn acquire() -> Result<Self, DomainError> {
-        ACTIVE_CONTENT_OPERATIONS.with(|active| {
-            if active.get() >= MAX_FILE_CONTENT_OPERATIONS {
-                return Err(DomainError::new(
-                    ErrorCode::FILE_SERVICE_BUSY,
-                    "Too many active file reads or saves",
-                    503,
-                    true,
-                ));
-            }
-            active.set(active.get() + 1);
-            Ok(Self)
-        })
+    fn acquire(coordination: &Rc<FileCoordination>) -> Result<Self, DomainError> {
+        let active = &coordination.active;
+        if active.get() >= MAX_FILE_CONTENT_OPERATIONS {
+            return Err(DomainError::new(
+                ErrorCode::FILE_SERVICE_BUSY,
+                "Too many active file reads or saves",
+                503,
+                true,
+            ));
+        }
+        active.set(active.get() + 1);
+        Ok(Self(coordination.clone()))
     }
 }
 
 impl Drop for ContentPermit {
     fn drop(&mut self) {
-        ACTIVE_CONTENT_OPERATIONS.with(|active| active.set(active.get() - 1));
+        self.0.active.set(self.0.active.get() - 1);
     }
 }
 
@@ -186,7 +187,7 @@ impl FilesService {
         operation: impl FnOnce(Self) -> F,
     ) -> ExecutorResult<T> {
         self.available(options)?;
-        let permit = ContentPermit::acquire()?;
+        let permit = ContentPermit::acquire(&self.options.coordination)?;
         let operation = operation(self.clone());
         spawn_started(async move {
             let _permit = permit;
@@ -226,8 +227,9 @@ impl FilesService {
             let input = to_native_path(&request_target.file_path, None);
             let target = this.resolve_save_target(&root, &input).await?;
             let key = get_file_lock_key(&target).await?;
-            let locks = SAVE_LOCKS.with(Rc::clone);
-            locks
+            this.options
+                .coordination
+                .save_locks
                 .run_exclusive(
                     &key,
                     || async {
@@ -506,6 +508,7 @@ mod tests {
             .run_until(async {
                 let service = FilesService::new(FilesServiceOptions::default());
                 let active = Rc::new(Cell::new(None));
+                let coordination = service.options.coordination.clone();
                 let saving = service.save_with(
                     ExecutionFileTarget {
                         project_path: "project".into(),
@@ -514,7 +517,7 @@ mod tests {
                     {
                         let active = active.clone();
                         move || {
-                            active.set(Some(ACTIVE_CONTENT_OPERATIONS.with(Cell::get)));
+                            active.set(Some(coordination.active.get()));
                             None
                         }
                     },
@@ -523,7 +526,7 @@ mod tests {
 
                 assert!(saving.await.is_err());
                 assert_eq!(active.get(), Some(1));
-                assert_eq!(ACTIVE_CONTENT_OPERATIONS.with(Cell::get), 0);
+                assert_eq!(service.options.coordination.active.get(), 0);
             })
             .await;
     }

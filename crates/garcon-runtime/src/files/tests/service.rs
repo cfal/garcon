@@ -27,6 +27,7 @@ use super::super::service::{FilesService, FilesServiceOptions};
 use crate::git::operation_context::is_git_cancellation;
 
 struct Fixture {
+    coordination: Rc<super::super::service::FileCoordination>,
     _temp: TempDir,
     target: ExecutionFileTarget,
 }
@@ -224,6 +225,7 @@ impl Fixture {
             .unwrap();
         Self {
             _temp: temp,
+            coordination: Rc::default(),
             target: ExecutionFileTarget {
                 project_path: root.to_str().unwrap().to_owned(),
                 file_path: "file.txt".to_owned(),
@@ -235,7 +237,16 @@ impl Fixture {
         FilesService::new(FilesServiceOptions {
             executor_id: "synthetic".to_owned(),
             project_base_path: self.target.project_path.clone(),
+            coordination: self.coordination.clone(),
             ..options
+        })
+    }
+
+    fn independent_service(&self) -> FilesService {
+        FilesService::new(FilesServiceOptions {
+            executor_id: "independent".into(),
+            project_base_path: self.target.project_path.clone(),
+            ..Default::default()
         })
     }
 
@@ -357,6 +368,12 @@ async fn content_admission_survives_lost_replies_and_does_not_gate_metadata() {
             let lost = replies.pop().unwrap();
             lost.abort();
             assert!(lost.await.unwrap_err().is_cancelled());
+            let isolated = fixture
+                .independent_service()
+                .read(fixture.target.clone(), None)
+                .await
+                .unwrap();
+            assert_eq!(isolated.revision, revision);
             let busy = ordinary
                 .read(fixture.target.clone(), None)
                 .await
@@ -475,6 +492,16 @@ async fn replacement_service_cannot_pass_a_cancelled_dispatched_save() {
             first.abort();
             assert!(first.await.unwrap_err().is_cancelled());
 
+            let independent = fixture.independent_service();
+            let stale = fixture.save("file.txt", "independent", &format!("{revision}0"));
+            let conflict = timeout(Duration::from_secs(3), independent.save(stale, None))
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(
+                as_domain_error(conflict.as_ref()).unwrap().code,
+                ErrorCode::FILE_REVISION_CONFLICT
+            );
             let second = tokio::task::spawn_local({
                 let replacement = replacement.clone();
                 async move { replacement.save(second_request, None).await }

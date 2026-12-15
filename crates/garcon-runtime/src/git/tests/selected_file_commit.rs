@@ -3,6 +3,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use garcon_base::keyed_lock::KeyedLock;
 use garcon_cases::fixtures::write_executable;
 use garcon_contract::git::{CommitIndexOptions, CommitOptions, GitCommitResult, GitCommitScope};
 use garcon_interface::resources::ExecutorResult;
@@ -34,7 +35,17 @@ async fn select(
     fields: &[&str],
     subject: &str,
 ) -> ExecutorResult<GitCommitResult> {
+    select_locked(&KeyedLock::default(), repo, fields, subject).await
+}
+
+async fn select_locked(
+    lock: &KeyedLock,
+    repo: &GitFixture,
+    fields: &[&str],
+    subject: &str,
+) -> ExecutorResult<GitCommitResult> {
     commit(
+        lock,
         &CommitOptions {
             project_path: project(repo).into(),
             message: subject.into(),
@@ -126,6 +137,7 @@ exec bun .git/wait-post-commit.js
 }
 
 async fn held_selected_commit(
+    lock: &KeyedLock,
     repo: &GitFixture,
     other: impl Future<Output = ExecutorResult<()>>,
 ) -> ExecutorResult<()> {
@@ -134,7 +146,7 @@ async fn held_selected_commit(
     let listener = UnixListener::bind(&socket_path).unwrap();
     release_hook(repo, &socket_path);
     let deadline = Duration::from_secs(5);
-    let selected = select(repo, &["a.txt"], "first change");
+    let selected = select_locked(lock, repo, &["a.txt"], "first change");
     tokio::pin!(selected);
     let mut peer = timeout(deadline, async {
         tokio::select! {
@@ -176,9 +188,10 @@ async fn serializes_concurrent_selected_file_commits() {
             let repo = GitFixture::with_commit().await;
             write(&repo, "a.txt", "first\n").await;
             write(&repo, "b.txt", "second\n").await;
-            held_selected_commit(&repo, async {
+            let lock = KeyedLock::default();
+            held_selected_commit(&lock, &repo, async {
                 assert!(
-                    select(&repo, &["b.txt"], "second change")
+                    select_locked(&lock, &repo, &["b.txt"], "second change")
                         .await?
                         .index_synchronized
                 );
@@ -321,11 +334,15 @@ async fn serializes_whole_index_commits_behind_selected_file_synchronization() {
         .run_until(async {
             let repo = GitFixture::with_commit().await;
             write(&repo, "a.txt", "selected\n").await;
-            let error = held_selected_commit(&repo, async {
-                commit_index(&CommitIndexOptions {
-                    project_path: project(&repo).into(),
-                    message: "stale index".into(),
-                })
+            let lock = KeyedLock::default();
+            let error = held_selected_commit(&lock, &repo, async {
+                commit_index(
+                    &lock,
+                    &CommitIndexOptions {
+                        project_path: project(&repo).into(),
+                        message: "stale index".into(),
+                    },
+                )
                 .await
                 .map(|_| ())
             })

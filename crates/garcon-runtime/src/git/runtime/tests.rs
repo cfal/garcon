@@ -25,6 +25,7 @@ async fn a_missing_project_cannot_become_an_unchecked_repository_during_s() {
             ] {
                 let observations = Rc::new(Cell::new(0));
                 let runtime = GitRuntime::new_observed(
+                    Default::default(),
                     GitRuntimeOptions {
                         scope: GitExecutorScope {
                             executor_id: LOCAL_EXECUTOR_ID.into(),

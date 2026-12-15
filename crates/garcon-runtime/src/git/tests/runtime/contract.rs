@@ -32,6 +32,7 @@ use crate::git::runtime::GitRuntimeHooks;
 use crate::git::tests::repository_lock_probe::probe_next_lock;
 
 struct Fixture {
+    coordination: Rc<crate::git::runtime::GitCoordination>,
     git: Rc<GitRuntime>,
     repo: GitFixture,
     original: String,
@@ -63,8 +64,13 @@ impl Fixture {
                 },
             ))
         });
-        let git = Rc::new(Self::runtime(base, "serving-one", review_registry));
+        let coordination = Rc::<crate::git::runtime::GitCoordination>::default();
+        let git = Rc::new(GitRuntime::with_coordination(
+            Self::options(base, "serving-one", review_registry),
+            coordination.clone(),
+        ));
         Self {
+            coordination,
             git,
             repo,
             original,
@@ -290,6 +296,7 @@ async fn admits_normal_query_bursts_while_bounding_active_reads_across_serving_i
             };
             let base = fixture.repo.path().parent().unwrap();
             let replacement = GitRuntime::new_observed(
+                fixture.coordination.clone(),
                 Fixture::options(base, "other-instance", None),
                 GitRuntimeHooks {
                     admission_refused: Some(capture_refusal()),
@@ -297,6 +304,7 @@ async fn admits_normal_query_bursts_while_bounding_active_reads_across_serving_i
                 },
             );
             fixture.git = Rc::new(GitRuntime::new_observed(
+                fixture.coordination.clone(),
                 Fixture::options(base, "serving-one", None),
                 GitRuntimeHooks {
                     validate_repository: Some(validate_repository),
@@ -325,6 +333,15 @@ async fn admits_normal_query_bursts_while_bounding_active_reads_across_serving_i
                 );
                 assert_eq!(error.status, 503);
             }
+            let independent = Fixture::runtime(base, "independent", None);
+            assert!(
+                independent
+                    .get_repo_info(fixture.project_options(), None)
+                    .await
+                    .unwrap()
+                    .result
+                    .is_git_repository
+            );
             let refusals = refusals.take();
             assert_eq!(refusals.len(), 1);
             let refusal = &refusals[0];
@@ -413,6 +430,7 @@ async fn validates_every_read_once_and_revalidates_mutations_after_locking() {
             let fixture = Fixture::new().await;
             let checks = Rc::new(Cell::new(0));
             let observed = GitRuntime::new_observed(
+                fixture.coordination.clone(),
                 Fixture::options(fixture.repo.path().parent().unwrap(), "observed", None),
                 GitRuntimeHooks {
                     validate_repository: Some(Box::new({
@@ -701,7 +719,7 @@ async fn linked_worktrees_share_locks_until_native_work_settles_including_across
         let linked = linked_root.path().join("linked");
         let linked_project = linked.to_str().unwrap();
         fixture.repo.run(&["worktree", "add", "-b", "linked", linked_project]).await;
-        let other = Fixture::runtime(linked_root.path(), "other-instance", None);
+        let other = GitRuntime::with_coordination(Fixture::options(linked_root.path(), "other-instance", None), fixture.coordination.clone());
         let (entered, first_ready) = oneshot::channel();
         let settled = Rc::new(Cell::new(false));
         let first = fixture.git.invoke(GitMethod::InitialCommit, fixture.project_options(), None, None, {
@@ -718,6 +736,10 @@ async fn linked_worktrees_share_locks_until_native_work_settles_including_across
                 result = &mut first => panic!("first mutation released its native process: {result:?}"),
             }
         }).await.unwrap();
+        let independent = Fixture::runtime(linked_root.path(), "independent", None);
+        let isolated = independent.invoke(GitMethod::InitialCommit, ProjectOptions { project_path: linked_project.into() }, None, None,
+            async |_, _, _| Ok(successful_commit()));
+        assert!(timeout(Duration::from_secs(5), isolated).await.unwrap().unwrap().result.success);
         let (waiting, acquired) = probe_next_lock();
         let second = other.invoke(GitMethod::InitialCommit, ProjectOptions { project_path: linked_project.into() }, None, None, {
             let settled = settled.clone();
@@ -737,6 +759,33 @@ async fn linked_worktrees_share_locks_until_native_work_settles_including_across
         assert!(one.unwrap().result.success && two.unwrap().result.success);
         assert!(acquired.get());
     }).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn nested_repository_mutations_reenter_only_the_same_lock() {
+    use crate::git::repository_coordination::with_repository_mutation;
+    use garcon_base::keyed_lock::KeyedLock;
+
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let project = fixture.project();
+            let first = KeyedLock::default();
+            let second = KeyedLock::default();
+            let nested = with_repository_mutation(&first, project, || async {
+                with_repository_mutation(&first, project, || async { Ok(()) }).await?;
+                let (_requested, acquired) = probe_next_lock();
+                with_repository_mutation(&second, project, || async { Ok(()) }).await?;
+                assert!(acquired.get());
+                Ok(())
+            });
+            timeout(Duration::from_secs(5), nested)
+                .await
+                .unwrap()
+                .unwrap();
+        })
+        .await;
 }
 
 #[cfg(unix)]
