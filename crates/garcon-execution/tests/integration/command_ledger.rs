@@ -519,6 +519,35 @@ async fn captured_deletion_does_not_retarget_a_pre_schedule_retry() {
 }
 
 #[tokio::test]
+async fn terminal_record_limits_preserve_fractional_and_nonfinite_thresholds() {
+    for (limit, retained) in [(1.75, 1), (-0.5, 0), (f64::NAN, 2), (f64::INFINITY, 2)] {
+        let ledger = ledger(CommandLedgerOptions {
+            record_limit: Some(limit),
+            ..Default::default()
+        });
+        for turn in ["first", "second"] {
+            let record = accept(&ledger, turn).await;
+            ledger
+                .settle_terminal(&record.key, CommandTerminalStatus::Finished, [])
+                .await
+                .unwrap();
+            ledger
+                .mark_public_terminal("chat", turn, None)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            ledger.get_turn_record("chat", "first").await.is_some(),
+            retained == 2
+        );
+        assert_eq!(
+            ledger.get_turn_record("chat", "second").await.is_some(),
+            retained >= 1
+        );
+    }
+}
+
+#[tokio::test]
 async fn captured_deletion_does_not_retarget_an_evicted_private_terminal() {
     let ledger = ledger(CommandLedgerOptions {
         record_limit: Some(0.0),

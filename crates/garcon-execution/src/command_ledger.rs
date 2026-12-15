@@ -1,4 +1,4 @@
-use std::{cell::RefCell, cmp::Ordering, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_interface::producer::AgentFinalResponse;
@@ -146,7 +146,7 @@ pub struct CommandLedger {
     state: Rc<RefCell<LedgerState>>,
     clock: Rc<dyn Clock>,
     steer_identity_limit: u64,
-    record_limit: f64,
+    record_limit: usize,
     turn_result_byte_limit: f64,
     total_turn_result_byte_limit: f64,
 }
@@ -166,7 +166,13 @@ impl CommandLedger {
             state: Rc::default(),
             clock,
             steer_identity_limit: steer_identity_limit as u64,
-            record_limit: options.record_limit.unwrap_or(LEDGER_RECORD_LIMIT as f64),
+            record_limit: options.record_limit.map_or(LEDGER_RECORD_LIMIT, |limit| {
+                if limit.is_nan() {
+                    usize::MAX
+                } else {
+                    limit as usize
+                }
+            }),
             turn_result_byte_limit: options
                 .turn_result_byte_limit
                 .unwrap_or(TURN_RESULT_BYTE_LIMIT as f64),
@@ -530,7 +536,7 @@ impl CommandLedger {
         state: &mut LedgerState,
         key: &str,
         mut record: CommandLedgerRecord,
-        record_limit: f64,
+        record_limit: usize,
     ) -> LiveRecord {
         state.clear_unsuccessful_result(&mut record);
         state.assign_terminal_retention_ordinal(&mut record);
@@ -688,7 +694,7 @@ impl LedgerState {
         )));
     }
 
-    fn trim_records(&mut self, record_limit: f64) {
+    fn trim_records(&mut self, record_limit: usize) {
         let mut evictable: Vec<_> = self
             .records
             .iter()
@@ -702,7 +708,7 @@ impl LedgerState {
         evictable.sort_by_key(|(ordinal, _)| *ordinal);
         let mut remaining = evictable.len();
         for (_, key) in evictable {
-            if (remaining as f64).partial_cmp(&record_limit) != Some(Ordering::Greater) {
+            if remaining <= record_limit {
                 break;
             }
             remaining -= 1;
