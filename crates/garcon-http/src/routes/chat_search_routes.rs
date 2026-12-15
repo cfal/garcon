@@ -40,19 +40,6 @@ use crate::{
 
 pub use garcon_chats::workspace_reads::{ChatSearchDep, NormalizedChatSearchRequest};
 
-pub(crate) fn parse_search_navigate_request(
-    body: &Value,
-) -> Result<ChatSearchNavigateRequest, DomainError> {
-    strict_json::decode::<ChatSearchNavigateRequest>(body)
-        .ok()
-        .filter(|request| {
-            !request.chat_id.is_empty()
-                && !request.transcript_view_id.is_empty()
-                && request.ordinal > 0
-        })
-        .ok_or_else(|| DomainError::new_validation("Invalid search navigation request"))
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum SearchRebuildError {
     #[error("{message}")]
@@ -262,7 +249,8 @@ impl ChatSearchRouteDeps {
     }
 
     fn post_search_navigate(&self, body: &Value) -> RouteResult {
-        let request = parse_search_navigate_request(body)?;
+        let request = strict_json::decode::<ChatSearchNavigateRequest>(body)
+            .map_err(|_| DomainError::new_validation("Invalid search navigation request"))?;
         let chat_id = request.chat_id;
         if !self.registry.has_chat(&chat_id) {
             return RouteError::envelope(
@@ -290,7 +278,7 @@ impl ChatSearchRouteDeps {
             StatusCode::OK,
             &ChatSearchNavigateResponse {
                 chat_id,
-                ordinal: request.ordinal,
+                ordinal: request.ordinal.get(),
             },
         )?)
     }

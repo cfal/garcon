@@ -159,9 +159,19 @@ pub struct ChatSearchSnippet {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSearchNavigateRequest {
+    #[serde(deserialize_with = "navigation_id")]
     pub chat_id: String,
+    #[serde(deserialize_with = "navigation_id")]
     pub transcript_view_id: String,
-    pub ordinal: u64,
+    pub ordinal: std::num::NonZeroU64,
+}
+
+fn navigation_id<'de, D: Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    let id = String::deserialize(input)?;
+    if id.is_empty() {
+        return Err(de::Error::custom("expected a nonempty navigation ID"));
+    }
+    Ok(id)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
