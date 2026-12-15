@@ -328,24 +328,74 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn old_saved_policy_and_damaged_policy_do_not_restore_legacy_authority() {
-        for (policy, marker) in [
-            (json!(WorkspaceScriptPermissions::default()), None),
-            (json!({"scriptDefaults": {"unknown": "allow"}}), Some(false)),
+    async fn old_saved_policy_does_not_restore_legacy_authority() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("project-settings.json");
+        let disk = json!({"scriptPermissions": WorkspaceScriptPermissions::default()});
+        tokio::fs::write(file, disk.to_string()).await.unwrap();
+        for _ in 0..2 {
+            let settings = SettingsStore::open(root.path(), Default::default())
+                .await
+                .unwrap();
+            let snapshot = settings.script_policy().unwrap();
+            assert!(!snapshot.scripts_enabled);
+            assert!(!snapshot.uses_legacy_categories());
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_script_permissions_never_replace_confirmed_policy_or_rewrite_settings() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("project-settings.json");
+        let mut policy = json!(WorkspaceScriptPermissions::default());
+        policy["scriptDefaults"] = json!({"send_message":"deny"});
+        policy["cliDefaults"]["rules"] = json!({"chat_metadata":"allow"});
+        let mut disk = json!({
+            "features":{"agentCommands":{"enabled":true}},
+            "scriptPermissions":policy,
+            "scriptPolicyConfigured":true
+        });
+        tokio::fs::write(&file, disk.to_string()).await.unwrap();
+        let settings = SettingsStore::open(root.path(), Default::default())
+            .await
+            .unwrap();
+        let confirmed = settings.script_policy().unwrap();
+        let generation = settings.script_authority_generation().unwrap();
+        assert_eq!(
+            confirmed
+                .script_defaults
+                .get(ScriptPermissionKey::SendMessage),
+            ScriptPermissionValue::Deny
+        );
+        assert_eq!(
+            confirmed.cli_defaults.rules[&CliPermissionKey::ChatMetadata],
+            CliPermissionValue::Allow
+        );
+
+        policy["scriptDefaults"]["unsupported_rule"] = json!("allow");
+        disk["scriptPolicyConfigured"] = json!(false);
+        for invalid in [
+            policy,
+            json!({"scriptDefaults":{"unknown":"allow"}}),
+            json!(null),
         ] {
-            let root = tempfile::tempdir().unwrap();
-            let path = root.path().to_str().unwrap();
-            let mut disk = json!({"scriptPermissions": policy});
-            if let Some(marker) = marker {
-                disk["scriptPolicyConfigured"] = json!(marker);
-            }
-            std::fs::write(root.path().join("project-settings.json"), disk.to_string()).unwrap();
-            let settings = SettingsStore::open(path, Default::default()).await.unwrap();
-            let reopened = SettingsStore::open(path, Default::default()).await.unwrap();
-            for store in [settings, reopened] {
-                let snapshot = store.script_policy().unwrap();
-                assert!(!snapshot.scripts_enabled);
-                assert!(!snapshot.uses_legacy_categories());
+            disk["scriptPermissions"] = invalid;
+            let bytes = serde_json::to_vec_pretty(&disk).unwrap();
+            tokio::fs::write(&file, &bytes).await.unwrap();
+            assert!(settings.reload().await.is_err());
+            assert_eq!(settings.script_policy().unwrap(), confirmed);
+            assert_eq!(settings.script_authority_generation().unwrap(), generation);
+            assert_eq!(tokio::fs::read(&file).await.unwrap(), bytes);
+            assert!(settings.save_settings(&disk).await.is_err());
+            assert_eq!(tokio::fs::read(&file).await.unwrap(), bytes);
+            for _ in 0..2 {
+                let Err(error) = SettingsStore::open(root.path(), Default::default()).await else {
+                    panic!("invalid scriptPermissions accepted");
+                };
+                let message = error.to_string();
+                assert!(message.contains("scriptPermissions"));
+                assert!(!message.contains("unsupported_rule"));
+                assert_eq!(tokio::fs::read(&file).await.unwrap(), bytes);
             }
         }
     }

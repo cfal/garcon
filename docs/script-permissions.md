@@ -15,6 +15,11 @@ replaces the old category switches, even if you leave Python scripts disabled. C
 with their own saved mode also use these rules. The control and approval
 cards remain available for legacy commands while Python scripts are disabled.
 
+If `project-settings.json` contains an invalid `scriptPermissions` policy,
+Garcon rejects the load and leaves the file untouched. Check the rule names
+and values against the tables below before retrying. A failed reload keeps
+the last confirmed policy in effect.
+
 The dialog previews the effective rules. Only Save changes the chat policy.
 Cancel and Escape discard the draft. A failed save keeps the draft open.
 

@@ -196,8 +196,8 @@ impl SettingsStore {
     pub async fn save_settings(&self, raw: &Value) -> StoreResult<()> {
         self.persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
+                let mut candidate = sanitize_project_settings(raw)?.0;
                 self.confirm_pending().await?;
-                let mut candidate = sanitize_project_settings(raw).0;
                 let current = self.snapshot();
                 candidate
                     .script_permissions
@@ -239,7 +239,7 @@ impl SettingsStore {
                     Mutation::Save(result, notifications) => (result, notifications),
                 };
                 let raw = json::from_slice(&serde_json::to_vec(&next)?)?;
-                self.write_candidate(Rc::new(sanitize_project_settings(&raw).0), notifications)
+                self.write_candidate(Rc::new(sanitize_project_settings(&raw)?.0), notifications)
                     .await?;
                 Ok(result)
             })
@@ -334,10 +334,10 @@ fn generation_references(settings: &ProjectSettings, field: &str) -> Vec<String>
 }
 
 async fn read(file_path: &Path) -> StoreResult<(ProjectSettings, bool)> {
-    Ok(JsonFileStore::default()
+    let raw = JsonFileStore::default()
         .read_json_state_file(
             file_path,
-            || (empty_settings(), false),
+            || None,
             |value| {
                 if !value.is_object() {
                     return Err(Box::new(NamedError {
@@ -346,10 +346,14 @@ async fn read(file_path: &Path) -> StoreResult<(ProjectSettings, bool)> {
                         code: None,
                     }));
                 }
-                Ok(sanitize_project_settings(&value))
+                Ok(Some(value))
             },
         )
-        .await?)
+        .await?;
+    match raw {
+        Some(value) => sanitize_project_settings(&value),
+        None => Ok((empty_settings(), false)),
+    }
 }
 
 fn empty_settings() -> ProjectSettings {
@@ -404,7 +408,7 @@ fn sanitize_saved_search(raw: &Value) -> Option<SavedChatSearch> {
     })
 }
 
-fn sanitize_project_settings(raw: &Value) -> (ProjectSettings, bool) {
+fn sanitize_project_settings(raw: &Value) -> StoreResult<(ProjectSettings, bool)> {
     let features = &raw["features"];
     let commands = &features["agentCommands"];
     let mut migrated = !raw.is_object()
@@ -421,17 +425,14 @@ fn sanitize_project_settings(raw: &Value) -> (ProjectSettings, bool) {
     let script_permissions = raw
         .get("scriptPermissions")
         .map(|value| serde_json::from_value::<WorkspaceScriptPermissions>(value.clone()))
-        .transpose();
-    let invalid_script_policy = script_permissions.is_err();
-    migrated |= invalid_script_policy;
-    let script_permissions = script_permissions.unwrap_or_else(|_| Some(Default::default()));
+        .transpose()
+        .map_err(|_| "Invalid scriptPermissions in project-settings.json. Check permission keys and values before retrying.")?;
     let mut features = normalize_remote_feature_settings(features);
     features.agent_commands.script_policy_configured = false;
     features.agent_commands.scripts_enabled = script_permissions
         .as_ref()
         .is_some_and(|policy| policy.scripts_enabled);
-    let script_policy_configured = invalid_script_policy
-        || features.agent_commands.scripts_enabled
+    let script_policy_configured = features.agent_commands.scripts_enabled
         || match raw.get("scriptPolicyConfigured") {
             Some(Value::Bool(configured)) => *configured,
             _ => script_permissions.is_some() || raw.get("scriptPolicyConfigured").is_some(),
@@ -478,7 +479,7 @@ fn sanitize_project_settings(raw: &Value) -> (ProjectSettings, bool) {
             .map(|(key, name)| (key.clone(), name.clone()))
             .collect(),
     );
-    (
+    Ok((
         ProjectSettings {
             features,
             script_permissions,
@@ -498,7 +499,7 @@ fn sanitize_project_settings(raw: &Value) -> (ProjectSettings, bool) {
             saved_chat_searches,
         },
         migrated,
-    )
+    ))
 }
 
 #[cfg(test)]
