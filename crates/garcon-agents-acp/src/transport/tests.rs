@@ -18,6 +18,38 @@ use super::write::{FrameFlush, flush, write_frame};
 use super::*;
 use crate::testing::{Deferred, FakeAcpControl, FakeAcpProcess, Report};
 
+#[test]
+fn request_and_frame_timeouts_preserve_distinct_disabled_values() {
+    let default = Duration::from_secs(120);
+    for (ms, request, write) in [
+        (None, Some(default), default),
+        (Some(0.0), None, default),
+        (Some(f64::NAN), None, default),
+        (Some(-1.0), None, Duration::ZERO),
+        (Some(f64::INFINITY), Some(Duration::ZERO), Duration::ZERO),
+        (Some(0.5), Some(Duration::ZERO), Duration::ZERO),
+        (
+            Some(5.75),
+            Some(Duration::from_millis(5)),
+            Duration::from_millis(5),
+        ),
+    ] {
+        let transport = AcpTransport::new(AcpTransportOptions {
+            request_timeout_ms: ms,
+            ..Default::default()
+        });
+        assert_eq!(
+            transport
+                .0
+                .request_timeout
+                .as_ref()
+                .map(|timeout| timeout.duration),
+            request
+        );
+        assert_eq!(transport.0.write_timeout, write);
+    }
+}
+
 macro_rules! local_tests {
     (paused: $($name:ident),* $(,)?) => {
         $(#[tokio::test(start_paused = true)]
@@ -636,7 +668,7 @@ setInterval(() => {}, 10000);
 
     pub(super) async fn rejects_requests_on_timeout() {
         let (process, _) = FakeAcpProcess::create();
-        let transport = transport_for(process, 5.0);
+        let transport = transport_for(process, 5.75);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
             .await
@@ -644,7 +676,10 @@ setInterval(() => {}, 10000);
         let error = within(transport.request("slow", None, AcpRequestOptions::default()))
             .await
             .unwrap_err();
-        assert_eq!(error.to_string(), "ACP request timed out after 5ms: slow");
+        assert_eq!(
+            error.to_string(),
+            "ACP request timed out after 5.75ms: slow"
+        );
         transport.close();
     }
 

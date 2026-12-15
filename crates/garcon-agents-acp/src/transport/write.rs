@@ -55,13 +55,7 @@ impl TransportInner {
                     return Ok(());
                 };
                 let hold = output_during_write == AcpOutputDuringWrite::Hold;
-                let timeout_ms = self.request_timeout_ms;
-                let timeout_ms = if timeout_ms == 0.0 || timeout_ms.is_nan() {
-                    DEFAULT_REQUEST_TIMEOUT_MS
-                } else {
-                    timeout_ms
-                };
-                let deadline = sleep(delay(timeout_ms));
+                let deadline = sleep(self.write_timeout);
                 let timer = spawn_local({
                     let transport = self.weak();
                     let error = shared_error("ACP frame write timed out");

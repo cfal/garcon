@@ -46,7 +46,7 @@ use garcon_agents_common::lifecycle::stdout_frame::{StdoutFrameTooLarge, append_
 use process::TransportProcess;
 use read::LineBuffer;
 
-const DEFAULT_REQUEST_TIMEOUT_MS: f64 = 120_000.0;
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_OUTPUT_DURING_SEND: usize = 4 * 1024 * 1024;
 const READ_CHUNK: usize = 64 * 1024;
 const MAX_OUTPUT_LINE_BYTES: usize = 16 * 1024 * 1024;
@@ -133,10 +133,25 @@ struct Listeners {
     exit: ListenerSet<AcpExitListener>,
 }
 
+struct RequestTimeout {
+    duration: Duration,
+    milliseconds: String,
+}
+
+impl RequestTimeout {
+    fn from_ms(ms: f64) -> Option<Self> {
+        (ms > 0.0).then(|| Self {
+            duration: delay(ms),
+            milliseconds: number_to_string(ms),
+        })
+    }
+}
+
 struct TransportInner {
     me: OnceCell<Weak<TransportInner>>,
     spawn: Option<AcpSpawn>,
-    request_timeout_ms: f64,
+    request_timeout: Option<RequestTimeout>,
+    write_timeout: Duration,
     max_line_bytes: usize,
     shutdown: OnceCell<AcpShutdown>,
     state: RefCell<TransportState>,
@@ -154,12 +169,18 @@ impl AcpTransport {
     }
 
     fn with_line_limit(options: AcpTransportOptions, max_line_bytes: usize) -> Self {
+        let timeout_ms = options
+            .request_timeout_ms
+            .unwrap_or(DEFAULT_REQUEST_TIMEOUT.as_millis() as f64);
         let inner = Rc::new(TransportInner {
             me: OnceCell::new(),
             spawn: options.spawn,
-            request_timeout_ms: options
-                .request_timeout_ms
-                .unwrap_or(DEFAULT_REQUEST_TIMEOUT_MS),
+            request_timeout: RequestTimeout::from_ms(timeout_ms),
+            write_timeout: if timeout_ms == 0.0 || timeout_ms.is_nan() {
+                DEFAULT_REQUEST_TIMEOUT
+            } else {
+                delay(timeout_ms)
+            },
             max_line_bytes,
             shutdown: OnceCell::new(),
             state: RefCell::new(TransportState {
@@ -283,16 +304,17 @@ impl AcpTransport {
             state.next_id += 1;
             id
         };
-        let timeout_ms = options.timeout_ms.unwrap_or(self.0.request_timeout_ms);
+        let override_timeout = options.timeout_ms.map(RequestTimeout::from_ms);
+        let timeout = override_timeout.as_ref().unwrap_or(&self.0.request_timeout);
         let (settle, settled) = oneshot::channel();
-        let timer = (timeout_ms > 0.0).then(|| {
+        let timer = timeout.as_ref().map(|timeout| {
             let id = id.clone();
             let transport = Rc::downgrade(&self.0);
             let error = shared_error(format!(
                 "ACP request timed out after {timeout}ms: {method}",
-                timeout = number_to_string(timeout_ms)
+                timeout = timeout.milliseconds
             ));
-            let deadline = sleep(delay(timeout_ms));
+            let deadline = sleep(timeout.duration);
             spawn_local(async move {
                 deadline.await;
                 if let Some(transport) = transport.upgrade() {
