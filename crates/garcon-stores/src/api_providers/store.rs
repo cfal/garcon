@@ -271,25 +271,6 @@ impl ApiProviderStore {
             .cloned())
     }
 
-    pub fn get_endpoint(
-        &self,
-        id: &str,
-    ) -> Result<Option<(StoredApiProvider, StoredApiProviderEndpoint)>> {
-        self.assert_available()?;
-        Ok(self
-            .snapshot
-            .borrow()
-            .api_providers
-            .iter()
-            .find_map(|provider| {
-                provider
-                    .endpoints
-                    .iter()
-                    .find(|endpoint| endpoint.id == id)
-                    .map(|endpoint| (provider.clone(), endpoint.clone()))
-            }))
-    }
-
     pub fn retain_references(&self, next: &[String], current: &[String]) -> Result<ReferenceLease> {
         self.references
             .retain(next, current, |id| Ok(self.get_api_provider(id)?.is_some()))
