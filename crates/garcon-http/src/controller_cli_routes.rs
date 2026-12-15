@@ -491,7 +491,11 @@ pub(crate) mod tests {
                         None,
                     )
                 } else {
-                    request(operation, json!([]), json!({"executorId":target}), None)
+                    let mut body = json!({"executorId": target});
+                    if operation == "POST /api/v1/browser/tabs/dialog" {
+                        body["dialogId"] = json!("opening");
+                    }
+                    request(operation, json!([]), body, None)
                 };
                 let result =
                     router.target_assertion(&request, ORIGIN, CliTargetScope::ThisExecutor);

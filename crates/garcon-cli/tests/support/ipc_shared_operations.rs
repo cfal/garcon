@@ -33,6 +33,7 @@ pub(super) async fn invoke(
     input: &str,
 ) -> Result<()> {
     let raw_operation = match operation {
+        "browser-list" => Some((Method::GET, "/api/v1/browser/tabs")),
         "steer" => Some((Method::POST, "/api/v1/chats/steer")),
         "stale-schedule-delete" => Some((Method::DELETE, "/api/v1/scheduled-prompts")),
         "malformed-ticket" => Some((Method::POST, "/api/v1/tickets/mutate")),
@@ -44,7 +45,26 @@ pub(super) async fn invoke(
         _ => None,
     };
     let value = if let Some((method, path)) = raw_operation {
-        let input: RawBody = from_str(input)?;
+        let (path, input) = if operation == "browser-list" {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct BrowserListQuery {
+                executor_id: String,
+            }
+            let query: BrowserListQuery = from_str(input)?;
+            let encoded = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("executorId", &query.executor_id)
+                .finish();
+            (
+                format!("{path}?{encoded}"),
+                RawBody {
+                    instance: None,
+                    body: String::new(),
+                },
+            )
+        } else {
+            (path.to_owned(), from_str::<RawBody>(input)?)
+        };
         let endpoint = Endpoint::resolve(Path::new(config), kind).await?;
         let generation = endpoint.connect(None).await?.generation;
         let instance = match (operation, input.instance) {
@@ -54,7 +74,7 @@ pub(super) async fn invoke(
                 instance.unwrap_or_else(|| client.server_instance_id().to_owned())
             }
         };
-        raw_request(&endpoint, generation, method, path, &instance, input.body).await?
+        raw_request(&endpoint, generation, method, &path, &instance, input.body).await?
     } else {
         let client = discover_client(config, runtime).await?;
         shipped_operation(&client, operation, input).await?

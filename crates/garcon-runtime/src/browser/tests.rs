@@ -13,7 +13,7 @@ use garcon_contract::browser::{
     BrowserSitePermissions, BrowserSiteRule, BrowserTab, BrowserTabTarget, BrowserWatchRequest,
 };
 use garcon_interface::{
-    browser::{BrowserEventSink, BrowserFrameSink, ExecutionBrowserService},
+    browser::{BrowserCall, BrowserEventSink, BrowserFrameSink, ExecutionBrowserService},
     domain_error::as_domain_error,
 };
 use serde_json::{Value, json};
@@ -237,6 +237,9 @@ async fn start_fixture() -> Option<Fixture> {
 async fn fixture_launching(executable: OsString) -> Fixture {
     let temp = tempfile::tempdir().expect("temp dir");
     let mut environment: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    environment.retain(|(key, _)| {
+        key != "GARCON_BROWSER_EXECUTABLE" && key != "GARCON_BROWSER_NO_SANDBOX"
+    });
     environment.push(("GARCON_BROWSER_EXECUTABLE".into(), executable));
     environment.push(("GARCON_BROWSER_NO_SANDBOX".into(), "1".into()));
     let mut options = BrowserRuntimeOptions::new("runtime-test");
@@ -269,6 +272,523 @@ fn target(tab: &BrowserTab) -> BrowserTabTarget {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn title_storm_coalesces_to_latest_without_delaying_control() {
+    LocalSet::new().run_until(async {
+        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("titles"));
+        let (connection,_reader,mut writer) = testing::connected();
+        let tab = super::runtime::testing::install_browser(&runtime,connection,"target","session");
+        let sink = Rc::new(RecordingSink::default());
+        runtime.subscribe(sink.clone(),None).await.unwrap();
+        for title in 0..1000 {
+            reply(&mut writer,json!({"sessionId":"session","method":"Runtime.bindingCalled","params":{"name":"garconTitleChanged","payload":title.to_string()}})).await;
+        }
+        eventually(async || (tab.state.borrow().title=="999").then_some(())).await;
+        runtime.control(BrowserControlRequest{target:target(&tab.snapshot()),actor:BrowserActor::User,action:BrowserControlAction::Release},None).await.unwrap();
+        assert!(sink.events.borrow().len()<10);
+        assert!(matches!(sink.events.borrow().last(),Some(BrowserEvent::TabUpdated{tab,..}) if tab.holder==BrowserHolder::None && tab.title=="999"));
+        runtime.close_tab_locally(&tab,BrowserCloseReason::Closed);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(matches!(sink.events.borrow().last(),Some(BrowserEvent::TabClosed{..})));
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn evaluation_rejects_context_replacement_during_authorization() {
+    LocalSet::new().run_until(async {
+        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("evaluation"));
+        let (connection,mut reader,mut writer) = testing::connected();
+        let tab = super::runtime::testing::install_browser(&runtime,connection,"target","session");
+        tab.control(&BrowserActor::User,BrowserControlAction::Release,0).unwrap();
+        let created = |id:&str,default:bool| json!({"sessionId":"session","method":"Runtime.executionContextCreated","params":{"context":{"id":1,"uniqueId":id,"auxData":{"isDefault":default,"frameId":"target"}}}});
+        reply(&mut writer,created("first",true)).await;
+        reply(&mut writer,created("isolated",false)).await;
+        let action = runtime.automate(BrowserAutomationRequest {target:target(&tab.snapshot()),policy:Default::default(),action:BrowserAutomationAction::Evaluate{expression:"1".into()}},None);
+        let peer = async {
+            let tree = |request: &Value| json!({"id":request["id"],"result":{"frameTree":{"frame":{"id":"target","url":"about:blank"}}}});
+            let initial = read_message(&mut reader).await;
+            reply(&mut writer,tree(&initial)).await;
+            let check = read_message(&mut reader).await;
+            assert_eq!(check["method"],"Page.getFrameTree");
+            assert_eq!(tab.main_context.borrow().as_deref(),Some("first"));
+            reply(&mut writer,created("replacement",true)).await;
+            reply(&mut writer,tree(&check)).await;
+        };
+        let (result,())=tokio::join!(action,peer);
+        assert_eq!(code(result.unwrap_err()),"BROWSER_ACTION_FAILED");
+        assert!(tokio::time::timeout(Duration::from_millis(30),read_message(&mut reader)).await.is_err());
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn evaluation_fences_main_commits_through_authorization_and_reply() {
+    LocalSet::new().run_until(async {
+        for (main, dispatched) in [(false, false), (true, false), (false, true), (true, true)] {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("evaluation"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            runtime.control(user_control(&tab.snapshot(), BrowserControlAction::Release), None).await.unwrap();
+            tab.main_context.replace(Some("first".into()));
+            let action = runtime.automate(BrowserAutomationRequest {
+                target: target(&tab.snapshot()), policy: Default::default(),
+                action: BrowserAutomationAction::Evaluate { expression: "1".into() },
+            }, None);
+            let peer = async {
+                let tree = |request: &Value| json!({"id":request["id"],"result":{"frameTree":{"frame":{"id":"target","url":"about:blank"}}}});
+                let initial = read_message(&mut reader).await;
+                reply(&mut writer, tree(&initial)).await;
+                let check = read_message(&mut reader).await;
+                assert_eq!(check["method"], "Page.getFrameTree");
+                let evaluation = if dispatched {
+                    reply(&mut writer, tree(&check)).await;
+                    Some(read_message(&mut reader).await)
+                } else {
+                    None
+                };
+                let frame = if main { json!({"id":"target","url":"about:blank"}) } else { json!({"id":"child","parentId":"target","url":"about:blank"}) };
+                reply(&mut writer, json!({"sessionId":"session","method":"Page.frameAttached","params":{"frameId":"child"}})).await;
+                reply(&mut writer, json!({"sessionId":"session","method":"Page.frameNavigated","params":{"frame":frame}})).await;
+                reply(&mut writer, json!({"sessionId":"session","method":"Page.frameDetached","params":{"frameId":"child"}})).await;
+                if main {
+                    reply(&mut writer, json!({"sessionId":"session","method":"Runtime.executionContextCreated","params":{"context":{"id":1,"uniqueId":"first","auxData":{"isDefault":true,"frameId":"target"}}}})).await;
+                }
+                if !dispatched {
+                    reply(&mut writer, tree(&check)).await;
+                }
+                if !main || dispatched {
+                    let eval = match evaluation {
+                        Some(eval) => eval,
+                        None => tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader)).await.expect("evaluation dispatched"),
+                    };
+                    assert_eq!(eval["method"], "Runtime.evaluate");
+                    assert_eq!(eval["params"]["uniqueContextId"], "first");
+                    reply(&mut writer, json!({"id":eval["id"],"result":{"result":{"value":"1"}}})).await;
+                }
+            };
+            let (result, ()) = tokio::join!(action, peer);
+            if main {
+                assert_eq!(code(result.unwrap_err()), if dispatched { "BROWSER_ACTION_PARTIAL" } else { "BROWSER_ACTION_FAILED" });
+            } else {
+                result.expect("child changes leave the main document authorized");
+            }
+            runtime.shutdown();
+        }
+    }).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_abandoned_take_does_not_invalidate_an_outstanding_agent_evaluation() {
+    LocalSet::new().run_until(async {
+        for cancel in [true, false] {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("abandoned-take"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            tab.control(&BrowserActor::User, BrowserControlAction::Release, 0).unwrap();
+            tab.main_context.replace(Some("authorized".into()));
+            let action = runtime.automate(BrowserAutomationRequest {
+                target: target(&tab.snapshot()),
+                policy: Default::default(),
+                action: BrowserAutomationAction::Evaluate { expression: "123".into() },
+            }, None);
+            let peer = async {
+                for _ in 0..2 {
+                    let call = read_message(&mut reader).await;
+                    assert_eq!(call["method"], "Page.getFrameTree");
+                    reply(&mut writer, json!({"id":call["id"],"result":{"frameTree":{"frame":{"id":"target","url":"about:blank"}}}})).await;
+                }
+                let evaluation = read_message(&mut reader).await;
+                assert_eq!(evaluation["method"], "Runtime.evaluate");
+                let signal = tokio_util::sync::CancellationToken::new();
+                let options = BrowserCall::CancellableController {
+                    check: &|| Ok(BrowserAgentPolicy::default()),
+                    signal: signal.clone(),
+                };
+                let take = runtime.control(BrowserControlRequest {
+                    target: target(&tab.snapshot()), actor: BrowserActor::User, action: BrowserControlAction::Take,
+                }, Some(options));
+                let interrupt = async {
+                    eventually(async || tab.handoff.get().is_some().then_some(())).await;
+                    if cancel { signal.cancel(); }
+                };
+                let (failed, ()) = tokio::join!(take, interrupt);
+                let error = failed.unwrap_err();
+                let message = &as_domain_error(error.as_ref()).unwrap().message;
+                if cancel {
+                    assert_eq!(message, "The browser request was cancelled.");
+                } else {
+                    assert!(message.contains("Browser work is still running"));
+                }
+                assert!(tab.handoff.get().is_none());
+                assert_eq!(tab.holder(), BrowserHolder::Agent);
+                reply(&mut writer, json!({"id":evaluation["id"],"result":{"result":{"value":"123"}}})).await;
+            };
+            let (response, ()) = tokio::join!(action, peer);
+            assert_eq!(response.unwrap().tab.holder, BrowserHolder::Agent);
+            runtime.shutdown();
+        }
+    }).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn take_waits_for_evaluate_after_timeout_or_cancellation() {
+    LocalSet::new().run_until(async {
+        for cancel in [false,true] {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("handoff"));
+            let (connection,mut reader,mut writer) = testing::connected();
+            let tab = super::runtime::testing::install_browser(&runtime,connection,"target","session");
+            tab.control(&BrowserActor::User,BrowserControlAction::Release,0).unwrap();
+            tab.main_context.replace(Some("authorized".into()));
+            let signal = tokio_util::sync::CancellationToken::new();
+            let options = garcon_interface::browser::BrowserCall::Executor(garcon_interface::resources::ExecutorCallOptions {signal: Some(signal.clone()),..Default::default()});
+            let action = runtime.automate(BrowserAutomationRequest {target:target(&tab.snapshot()),policy:Default::default(),action:BrowserAutomationAction::Evaluate{expression:"new Promise(()=>{})".into()}},Some(options));
+            let peer = async {
+                for _ in 0..2 {
+                    let call = read_message(&mut reader).await;
+                    reply(&mut writer,json!({"id":call["id"],"result":{"frameTree":{"frame":{"id":"target","url":"about:blank"}}}})).await;
+                }
+                let eval = read_message(&mut reader).await;
+                assert_eq!(eval["method"],"Runtime.evaluate");
+                assert_eq!(eval["params"]["uniqueContextId"],"authorized");
+                if cancel {signal.cancel();}
+                eval
+            };
+            let (result,eval) = tokio::join!(action,peer);
+            assert_eq!(code(result.unwrap_err()),if cancel {"BROWSER_ACTION_PARTIAL"} else {"BROWSER_TIMEOUT"});
+            let control = |action| runtime.control(BrowserControlRequest{target:target(&tab.snapshot()),actor:BrowserActor::User,action},None);
+            assert!(tokio::time::timeout(Duration::from_millis(10),control(BrowserControlAction::Take)).await.is_err());
+            let take = control(BrowserControlAction::Take);
+            let settle = async {
+                tokio::task::yield_now().await;
+                assert!(tab.handoff.get().is_some());
+                assert_eq!(tab.holder(),BrowserHolder::Agent);
+                assert!(tab.agent_policy.borrow().is_some());
+                assert!(control(BrowserControlAction::Release).await.is_err());
+                assert!(runtime.input(BrowserInputRequest{target:target(&tab.snapshot()),event:BrowserInputEvent::Text{text:"blocked".into()}}).await.is_err());
+                reply(&mut writer,json!({"id":eval["id"],"result":{}})).await;
+            };
+            let (taken,())=tokio::join!(take,settle);
+            assert_eq!(taken.unwrap().tab.holder,BrowserHolder::User);
+            runtime.shutdown();
+        }
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn snapshot_shares_a_long_frame_url_across_refs() {
+    LocalSet::new().run_until(async {
+        let Some(fixture) = start_fixture().await else { return; };
+        let tab = open_forms(&fixture).await;
+        evaluate(&fixture,&tab,"history.replaceState(null,'','/?'+ 'x'.repeat(131072)); document.body.innerHTML='<button>test</button>'.repeat(512);true").await;
+        snapshot_text(&fixture,&tab).await;
+        let owner = &fixture.runtime.tabs()[0];
+        let refs = owner.refs.borrow();
+        assert!(refs.len() >= 512);
+        let url = &refs.values().next().expect("button").frame_url;
+        assert!(url.len() >= 131072);
+        assert!(refs.values().all(|target| Rc::ptr_eq(&target.frame_url, url)));
+        drop(refs);
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn user_navigation_reports_load_failure_without_closing_the_tab() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("navigation-test"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab =
+                super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            for error in ["net::ERR_CONNECTION_REFUSED", "net::ERR_ABORTED"] {
+                let navigation = runtime.navigate(
+                    BrowserNavigateRequest {
+                        target: target(&tab.snapshot()),
+                        actor: BrowserActor::User,
+                        navigation: BrowserNavigation::Url {
+                            url: "http://localhost/".into(),
+                        },
+                    },
+                    None,
+                );
+                let peer = async {
+                    let request = read_until(&mut reader, &mut writer, "Page.navigate").await;
+                    reply(
+                        &mut writer,
+                        json!({"id":request["id"],"result":{"errorText":error}}),
+                    )
+                    .await;
+                };
+                let (result, ()) = tokio::join!(navigation, peer);
+                assert_eq!(
+                    code(result.expect_err("load failure")),
+                    "BROWSER_ACTION_FAILED"
+                );
+                assert!(!tab.closed.get());
+            }
+            runtime.shutdown();
+        })
+        .await;
+}
+
+fn user_control(tab: &BrowserTab, action: BrowserControlAction) -> BrowserControlRequest {
+    BrowserControlRequest {
+        target: target(tab),
+        actor: BrowserActor::User,
+        action,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn take_waits_for_navigation_after_caller_loss_and_gates_agent_close() {
+    LocalSet::new().run_until(async {
+        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("navigation"));
+        let (connection, mut reader, mut writer) = testing::connected();
+        let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+        let control = |action| runtime.control(user_control(&tab.snapshot(), action), None);
+        control(BrowserControlAction::Release).await.unwrap();
+        let request = BrowserNavigateRequest {
+            target: target(&tab.snapshot()),
+            actor: agent(Default::default()),
+            navigation: BrowserNavigation::Url { url: "http://localhost/".into() },
+        };
+        let navigating = runtime.clone();
+        let pending = tokio::task::spawn_local(async move { navigating.navigate(request, None).await });
+        let tree = read_message(&mut reader).await;
+        assert_eq!(tree["method"], "Page.getFrameTree");
+        reply(&mut writer, json!({"id":tree["id"],"result":{"frameTree":{"frame":{"id":"target","url":"about:blank"}}}})).await;
+        let navigation = read_message(&mut reader).await;
+        assert_eq!(navigation["method"], "Page.navigate");
+        pending.abort();
+        assert!(pending.await.unwrap_err().is_cancelled());
+        let mut take = std::pin::pin!(control(BrowserControlAction::Take));
+        assert!(tokio::time::timeout(Duration::from_millis(10), &mut take).await.is_err());
+        assert_eq!(tab.holder(), BrowserHolder::Agent);
+        let close = |actor| runtime.close(BrowserCloseRequest { target: target(&tab.snapshot()), actor }, None);
+        assert_eq!(code(close(agent(Default::default())).await.unwrap_err()), "BROWSER_AGENT_IN_CONTROL");
+        reply(&mut writer, json!({"id":navigation["id"],"result":{}})).await;
+        assert_eq!(take.await.unwrap().tab.holder, BrowserHolder::User);
+        assert_eq!(code(close(agent(Default::default())).await.unwrap_err()), "BROWSER_USER_IN_CONTROL");
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn chromium_take_waits_for_abandoned_navigation_response() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let tab = open_as(&fixture, agent(Default::default()), &fixture.origin).await;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let request = BrowserNavigateRequest {
+                target: target(&tab),
+                actor: agent(Default::default()),
+                navigation: BrowserNavigation::Url {
+                    url: format!("http://{}/held", listener.local_addr().unwrap()),
+                },
+            };
+            let receive = async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = [0; 4096];
+                assert!(socket.read(&mut request).await.unwrap() > 0);
+                socket
+            };
+            let mut socket = tokio::select! {
+                result = fixture.runtime.navigate(request, None) => panic!("early navigation: {result:?}"),
+                socket = tokio::time::timeout(Duration::from_secs(10), receive) => socket.unwrap(),
+            };
+            let mut take = std::pin::pin!(fixture.runtime.control(user_control(&tab, BrowserControlAction::Take), None));
+            assert!(tokio::time::timeout(Duration::from_millis(50), &mut take).await.is_err());
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await.unwrap();
+            assert_eq!(take.await.unwrap().tab.holder, BrowserHolder::User);
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_user_close_can_interrupt_take() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("close"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab =
+                super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            let control = |action| runtime.control(user_control(&tab.snapshot(), action), None);
+            control(BrowserControlAction::Release).await.unwrap();
+            let lock = tab.automation.lock().await;
+            let mut take = std::pin::pin!(control(BrowserControlAction::Take));
+            assert!(
+                tokio::time::timeout(Duration::from_millis(10), &mut take)
+                    .await
+                    .is_err()
+            );
+            let close = |actor| {
+                runtime.close(
+                    BrowserCloseRequest {
+                        target: target(&tab.snapshot()),
+                        actor,
+                    },
+                    None,
+                )
+            };
+            assert_eq!(
+                code(close(agent(Default::default())).await.unwrap_err()),
+                "BROWSER_AGENT_IN_CONTROL"
+            );
+            let peer = async {
+                let request = read_message(&mut reader).await;
+                assert_eq!(request["method"], "Target.closeTarget");
+                reply(
+                    &mut writer,
+                    json!({"id":request["id"],"result":{"success":true}}),
+                )
+                .await;
+            };
+            let (result, ()) = tokio::join!(close(BrowserActor::User), peer);
+            assert!(result.unwrap().closed);
+            drop(lock);
+            assert_eq!(code(take.await.unwrap_err()), "BROWSER_TAB_NOT_FOUND");
+            runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn implicit_claims_wait_for_late_agent_close_settlement() {
+    LocalSet::new()
+        .run_until(async {
+            for success in [false, true] {
+                let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("implicit"));
+                let (connection, mut reader, mut writer) = testing::connected();
+                let tab = super::runtime::testing::install_browser(
+                    &runtime,
+                    connection.clone(),
+                    "target",
+                    "session",
+                );
+                runtime
+                    .control(
+                        user_control(&tab.snapshot(), BrowserControlAction::Release),
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                let close = runtime.close(
+                    BrowserCloseRequest {
+                        target: target(&tab.snapshot()),
+                        actor: agent(Default::default()),
+                    },
+                    None,
+                );
+                let (result, request) = tokio::join!(close, read_message(&mut reader));
+                assert_eq!(code(result.unwrap_err()), "BROWSER_TIMEOUT");
+                let input = || {
+                    runtime.input(BrowserInputRequest {
+                        target: target(&tab.snapshot()),
+                        event: BrowserInputEvent::Text {
+                            text: "test".into(),
+                        },
+                    })
+                };
+                assert_eq!(code(input().await.unwrap_err()), "BROWSER_AGENT_IN_CONTROL");
+                let navigation = BrowserNavigateRequest {
+                    target: target(&tab.snapshot()),
+                    actor: BrowserActor::User,
+                    navigation: BrowserNavigation::Reload,
+                };
+                assert_eq!(
+                    code(runtime.navigate(navigation, None).await.unwrap_err()),
+                    "BROWSER_AGENT_IN_CONTROL"
+                );
+                tab.set_dialog(Some(garcon_contract::browser::BrowserDialog {
+                    dialog_id: "dialog".into(),
+                    kind: garcon_contract::browser::BrowserDialogKind::Alert,
+                    message: "test".into(),
+                    default_prompt: None,
+                }));
+                let dialog = BrowserDialogRequest {
+                    target: target(&tab.snapshot()),
+                    actor: BrowserActor::User,
+                    dialog_id: "dialog".into(),
+                    accept: false,
+                    prompt_text: None,
+                };
+                assert_eq!(
+                    code(runtime.dialog(dialog, None).await.unwrap_err()),
+                    "BROWSER_AGENT_IN_CONTROL"
+                );
+                assert_eq!(tab.holder(), BrowserHolder::None);
+                tab.set_dialog(None);
+                reply(
+                    &mut writer,
+                    json!({"id":request["id"],"result":{"success":success}}),
+                )
+                .await;
+                while connection.executing("session") {
+                    connection.execution_changed().await;
+                }
+                if success {
+                    assert_eq!(code(input().await.unwrap_err()), "BROWSER_TAB_NOT_FOUND");
+                } else {
+                    input().await.expect("claim after rejection");
+                    assert_eq!(tab.holder(), BrowserHolder::User);
+                }
+                runtime.shutdown();
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn take_waits_for_agent_close_even_after_timeout() {
+    LocalSet::new()
+        .run_until(async {
+            for success in [false, true] {
+                let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("close"));
+                let (connection, mut reader, mut writer) = testing::connected();
+                let tab = super::runtime::testing::install_browser(
+                    &runtime, connection, "target", "session",
+                );
+                let control = |action| runtime.control(user_control(&tab.snapshot(), action), None);
+                control(BrowserControlAction::Release).await.unwrap();
+                let close = runtime.close(
+                    BrowserCloseRequest {
+                        target: target(&tab.snapshot()),
+                        actor: agent(Default::default()),
+                    },
+                    None,
+                );
+                let (result, request) = tokio::join!(close, read_message(&mut reader));
+                assert_eq!(request["method"], "Target.closeTarget");
+                assert!(request.get("sessionId").is_none());
+                assert_eq!(code(result.unwrap_err()), "BROWSER_TIMEOUT");
+                let mut take = std::pin::pin!(control(BrowserControlAction::Take));
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(10), &mut take)
+                        .await
+                        .is_err()
+                );
+                reply(
+                    &mut writer,
+                    json!({"id":request["id"],"result":{"success":success}}),
+                )
+                .await;
+                if success {
+                    assert_eq!(code(take.await.unwrap_err()), "BROWSER_TAB_NOT_FOUND");
+                    assert!(runtime.tabs().is_empty());
+                } else {
+                    assert_eq!(take.await.unwrap().tab.holder, BrowserHolder::User);
+                }
+                runtime.shutdown();
+            }
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn takeover_interrupts_a_pending_load() {
     LocalSet::new()
         .run_until(async {
@@ -284,7 +804,12 @@ async fn takeover_interrupts_a_pending_load() {
             let wait = super::runtime::wait_for_load(&tab, tab.control_epoch.get());
             let takeover = async {
                 tokio::task::yield_now().await;
-                tab.control(&BrowserActor::User, BrowserControlAction::Take, 1)
+                runtime
+                    .control(
+                        user_control(&tab.snapshot(), BrowserControlAction::Take),
+                        None,
+                    )
+                    .await
                     .expect("take");
             };
             let (result, ()) =
@@ -311,7 +836,29 @@ async fn queued_input_stops_at_a_control_handoff() {
             runtime.input(input("first")).await.expect("first");
             let first = read_until(&mut reader, &mut writer, "Input.insertText").await;
             runtime.input(input("second")).await.expect("second");
-            tab.control(&BrowserActor::User, BrowserControlAction::Release, 0)
+            let epoch = tab.control_epoch.get();
+            runtime
+                .control(
+                    BrowserControlRequest {
+                        target: target(&tab.snapshot()),
+                        actor: BrowserActor::User,
+                        action: BrowserControlAction::Take,
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(tab.control_epoch.get(), epoch);
+            runtime
+                .control(
+                    BrowserControlRequest {
+                        target: target(&tab.snapshot()),
+                        actor: BrowserActor::User,
+                        action: BrowserControlAction::Release,
+                    },
+                    None,
+                )
+                .await
                 .expect("release");
             tab.claim(&agent(BrowserAgentPolicy::default()), 0)
                 .expect("claim");
@@ -401,7 +948,8 @@ async fn popup_attach_stops_on_opener_take() {
         tab.control(&BrowserActor::User,BrowserControlAction::Release,0).expect("release");
         tab.claim(&agent(Default::default()),0).expect("agent");
         reply(&mut writer,json!({"method":"Target.attachedToTarget","params":{"sessionId":"new","targetInfo":{"type":"page","targetId":"popup","openerId":"target"}}})).await;
-        let enable=read_until(&mut reader,&mut writer,"Page.enable").await;
+        let enable=read_until(&mut reader,&mut writer,"Runtime.enable").await;
+        assert_eq!(runtime.tabs().len(),1);
         tab.control(&BrowserActor::User,BrowserControlAction::Take,1).expect("take");
         reply(&mut writer,json!({"id":enable["id"],"result":{}})).await;
         loop {
@@ -415,26 +963,173 @@ async fn popup_attach_stops_on_opener_take() {
     }).await;
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn initial_failure_after_user_take_preserves_tab() {
-    LocalSet::new().run_until(async {
-        let runtime=BrowserRuntime::new(BrowserRuntimeOptions::new("initial"));
-        let (connection,mut reader,mut writer)=testing::connected();
-        super::runtime::testing::install_browser(&runtime,connection,"target","session");
-        let opening=runtime.clone();
-        let pending=tokio::task::spawn_local(async move {opening.open(BrowserOpenRequest{actor:agent(Default::default()),url:Some("http://localhost/".into()),viewport:None},None).await});
-        let create=read_until(&mut reader,&mut writer,"Target.createTarget").await;
-        reply(&mut writer,json!({"method":"Target.attachedToTarget","params":{"sessionId":"new","targetInfo":{"type":"page","targetId":"opened"}}})).await;
-        reply(&mut writer,json!({"id":create["id"],"result":{"targetId":"opened"}})).await;
-        let navigate=read_until(&mut reader,&mut writer,"Page.navigate").await;
-        let tab=runtime.tabs().into_iter().find(|tab|tab.target_id=="opened").expect("opened");
-        tab.control(&BrowserActor::User,BrowserControlAction::Take,1).expect("take");
-        reply(&mut writer,json!({"id":navigate["id"],"error":{"code":-32000,"message":"interrupted"}})).await;
-        assert!(pending.await.expect("open").is_err());
+#[derive(Clone, Copy)]
+enum InitialTake {
+    Commit,
+    Timeout,
+    CancelBeforeFailure,
+    CancelAfterFailure,
+    RetireAfterFailure,
+    CancelBeforeSuccess,
+}
+
+async fn check_initial_take(outcome: InitialTake) {
+    let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("initial"));
+    let (connection, mut reader, mut writer) = testing::connected();
+    super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+    let opening = runtime.clone();
+    let mut pending = tokio::task::spawn_local(async move {
+        opening
+            .open(
+                BrowserOpenRequest {
+                    actor: agent(Default::default()),
+                    url: Some("http://localhost/".into()),
+                    viewport: None,
+                },
+                None,
+            )
+            .await
+    });
+    let create = read_until(&mut reader, &mut writer, "Target.createTarget").await;
+    reply(&mut writer,json!({"method":"Target.attachedToTarget","params":{"sessionId":"new","targetInfo":{"type":"page","targetId":"opened"}}})).await;
+    reply(
+        &mut writer,
+        json!({"id":create["id"],"result":{"targetId":"opened"}}),
+    )
+    .await;
+    let enable = read_until(&mut reader, &mut writer, "Runtime.enable").await;
+    assert_eq!(runtime.tabs().len(), 1);
+    reply(&mut writer, json!({"id":enable["id"],"result":{}})).await;
+    let navigate = read_until(&mut reader, &mut writer, "Page.navigate").await;
+    let tab = runtime
+        .tabs()
+        .into_iter()
+        .find(|tab| tab.target_id == "opened")
+        .expect("opened");
+    let signal = tokio_util::sync::CancellationToken::new();
+    let options = garcon_interface::browser::BrowserCall::Executor(
+        garcon_interface::resources::ExecutorCallOptions {
+            signal: Some(signal.clone()),
+            ..Default::default()
+        },
+    );
+    let mut take = runtime.control(
+        user_control(&tab.snapshot(), BrowserControlAction::Take),
+        Some(options),
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(10), &mut take)
+            .await
+            .is_err()
+    );
+    assert_eq!(tab.holder(), BrowserHolder::Agent);
+    let failure = json!({"id":navigate["id"],"error":{"code":-32000,"message":"interrupted"}});
+    match outcome {
+        InitialTake::Commit | InitialTake::CancelAfterFailure | InitialTake::RetireAfterFailure => {
+            let lock = tab.automation.lock().await;
+            reply(&mut writer, failure).await;
+            assert!(pending.await.unwrap().is_err());
+            assert!(!tab.closed.get());
+            if matches!(outcome, InitialTake::RetireAfterFailure) {
+                signal.cancel();
+            }
+            drop(lock);
+            if matches!(outcome, InitialTake::Commit) {
+                assert_eq!(take.await.unwrap().tab.holder, BrowserHolder::User);
+            } else if matches!(outcome, InitialTake::RetireAfterFailure) {
+                assert_eq!(code(take.await.unwrap_err()), "BROWSER_ACTION_FAILED");
+                assert_eq!(tab.holder(), BrowserHolder::Agent);
+            } else {
+                drop(take);
+            }
+        }
+        InitialTake::CancelBeforeSuccess => {
+            drop(take);
+            reply(&mut writer, json!({"id":navigate["id"],"result":{}})).await;
+            let peer = async {
+                let info = read_until(&mut reader, &mut writer, "Target.getTargetInfo").await;
+                reply(
+                    &mut writer,
+                    json!({"id":info["id"],"result":{"targetInfo":{"url":"http://localhost/"}}}),
+                )
+                .await;
+            };
+            let result = tokio::select! {
+                result = &mut pending => result,
+                () = peer => pending.await,
+            };
+            assert_eq!(result.unwrap().unwrap().tab.holder, BrowserHolder::Agent);
+        }
+        InitialTake::Timeout | InitialTake::CancelBeforeFailure => {
+            if matches!(outcome, InitialTake::Timeout) {
+                assert_eq!(code(take.await.unwrap_err()), "BROWSER_ACTION_FAILED");
+            } else {
+                drop(take);
+            }
+            reply(&mut writer, failure).await;
+            assert!(pending.await.unwrap().is_err());
+        }
+    }
+    if matches!(
+        outcome,
+        InitialTake::Commit | InitialTake::CancelBeforeSuccess
+    ) {
         assert!(!tab.closed.get());
-        assert_eq!(runtime.tabs().len(),2);
-        runtime.shutdown();
-    }).await;
+        assert_eq!(runtime.tabs().len(), 2);
+    } else {
+        assert!(tab.closed.get());
+        assert_eq!(runtime.tabs().len(), 1);
+        let close = read_message(&mut reader).await;
+        assert_eq!(close["method"], "Target.closeTarget");
+        assert_eq!(close["params"]["targetId"], "opened");
+    }
+    runtime.shutdown();
+}
+
+#[tokio::test(start_paused = true)]
+async fn initial_failure_after_user_take_preserves_tab() {
+    LocalSet::new()
+        .run_until(check_initial_take(InitialTake::Commit))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn initial_failure_after_take_timeout_returns_capacity() {
+    LocalSet::new()
+        .run_until(check_initial_take(InitialTake::Timeout))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn initial_failure_after_cancelled_take_returns_capacity() {
+    LocalSet::new()
+        .run_until(check_initial_take(InitialTake::CancelBeforeFailure))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn initial_failure_during_cancelled_take_returns_capacity() {
+    LocalSet::new()
+        .run_until(check_initial_take(InitialTake::CancelAfterFailure))
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_executor_take_loses_to_failed_open_cleanup() {
+    LocalSet::new()
+        .run_until(async {
+            for _ in 0..16 {
+                check_initial_take(InitialTake::RetireAfterFailure).await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn initial_success_after_cancelled_take_keeps_agent() {
+    LocalSet::new()
+        .run_until(check_initial_take(InitialTake::CancelBeforeSuccess))
+        .await;
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -511,6 +1206,278 @@ async fn failed_initial_navigation_returns_tab_capacity() {
                 open_as(&fixture, BrowserActor::User, "about:blank").await;
             }
             fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn static_overflow_restarts_at_lower_quality_then_smaller_dimensions() {
+    LocalSet::new().run_until(async {
+        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("capture"));
+        let (connection, mut reader, mut writer) = testing::connected();
+        let tab = super::runtime::testing::install_browser(&runtime,connection,"target","session");
+        tab.watchers.borrow_mut().insert("test".into(), Rc::new(RecordingSink::default()));
+        tab.screencasting.set(true);
+        let large = "A".repeat(garcon_contract::browser::BROWSER_MAX_FRAME_BASE64_BYTES + 4);
+        let frame = |data: &str| json!({"sessionId":"session","method":"Page.screencastFrame","params":{"sessionId":1,"data":data}});
+        let mut previous = None;
+        for quality in [50,35,35,35] {
+            reply(&mut writer,frame(&large)).await;
+            let start = read_until(&mut reader,&mut writer,"Page.startScreencast").await;
+            let params = &start["params"];
+            assert_eq!(params["sendLastFrame"], true);
+            assert_eq!(params["quality"],quality);
+            let width = params["maxWidth"].as_f64().unwrap();
+            if let Some(old) = previous { assert!(width < old); }
+            if quality == 35 {previous = Some(width);}
+            reply(&mut writer,json!({"id":start["id"],"result":{}})).await;
+        }
+        for data in ["!abc", "éé", "AA=="] { reply(&mut writer,frame(data)).await; }
+        eventually(async || tab.last_frame.borrow().clone()).await;
+        assert_eq!(tab.frame_seq.get(),1);
+        runtime.shutdown();
+    }).await;
+}
+
+async fn start_preview(
+    runtime: &BrowserRuntime,
+    tab: &super::tab::Tab,
+    reader: &mut tokio::io::DuplexStream,
+    writer: &mut tokio::io::DuplexStream,
+) -> Rc<RecordingSink> {
+    let sink = Rc::new(RecordingSink::default());
+    let watch = runtime.watch(
+        BrowserWatchRequest {
+            target: target(&tab.snapshot()),
+            watching: true,
+        },
+        sink.clone(),
+    );
+    let start = async {
+        let request = read_message(reader).await;
+        assert_eq!(request["method"], "Page.startScreencast");
+        assert_eq!(request["params"]["sendLastFrame"], true);
+        reply(writer, json!({"id": request["id"], "result": {}})).await;
+    };
+    let (watched, ()) = tokio::join!(watch, start);
+    watched.unwrap();
+    sink
+}
+
+fn resize_request(tab: &super::tab::Tab) -> garcon_contract::browser::BrowserResizeRequest {
+    garcon_contract::browser::BrowserResizeRequest {
+        target: target(&tab.snapshot()),
+        viewport: garcon_contract::browser::BrowserViewport {
+            width: 800,
+            height: 600,
+            device_scale_factor: 1.0,
+        },
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn older_paints_are_acknowledged_without_replacing_the_preview() {
+    LocalSet::new().run_until(async {
+        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("paint-order"));
+        let (connection, mut reader, mut writer) = testing::connected();
+        let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+        let sink = start_preview(&runtime, &tab, &mut reader, &mut writer).await;
+        for (id, metadata, data, expected, seq) in [
+            (1, json!({"timestamp":2.5}), "AA==", "AA==", 1),
+            (2, json!({"timestamp":2.4}), "AQ==", "AA==", 1),
+            (3, json!({}), "Ag==", "Ag==", 2),
+            (4, json!({"timestamp":2.3}), "Aw==", "Ag==", 2),
+            (5, json!({"timestamp":2.5}), "BA==", "BA==", 3),
+            (6, json!({"timestamp":2.4}), "BQ==", "BA==", 3),
+            (7, json!({"timestamp":2.6}), "Bg==", "Bg==", 4),
+        ] {
+            if id == 6 {
+                let restart = async {
+                    for method in [
+                        "Emulation.setDeviceMetricsOverride",
+                        "Page.stopScreencast",
+                        "Page.startScreencast",
+                    ] {
+                        let call = read_message(&mut reader).await;
+                        assert_eq!(call["method"], method);
+                        reply(&mut writer, json!({"id":call["id"],"result":{}})).await;
+                    }
+                };
+                let (resized, ()) = tokio::join!(runtime.resize(resize_request(&tab)), restart);
+                resized.unwrap();
+            }
+            reply(&mut writer, json!({"sessionId":"session","method":"Page.screencastFrame","params":{"sessionId":id,"metadata":metadata,"data":data}})).await;
+            let ack = tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader)).await.unwrap();
+            assert_eq!(ack["method"], "Page.screencastFrameAck");
+            assert_eq!(ack["params"]["sessionId"], id);
+            assert_eq!(tab.frame_seq.get(), seq);
+            assert_eq!(sink.frames.borrow().len() as u64, seq);
+            assert_eq!(sink.frames.borrow().last().unwrap().data_base64, expected);
+            assert_eq!(tab.last_frame.borrow().as_ref().unwrap().data_base64, expected);
+        }
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_held_watch_retries_after_loading_stops_during_start() {
+    LocalSet::new().run_until(async {
+        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("watch-swap"));
+        let (connection, mut reader, mut writer) = testing::connected();
+        let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+        tab.state.borrow_mut().holder = BrowserHolder::Agent;
+        let sink = Rc::new(RecordingSink::default());
+        let watch = runtime.watch(BrowserWatchRequest {
+            target: target(&tab.snapshot()),
+            watching: true,
+        }, sink.clone());
+        let swap = async {
+            let start = read_message(&mut reader).await;
+            assert_eq!(start["method"], "Page.startScreencast");
+            reply(&mut writer, json!({"sessionId":"session","method":"Page.frameStoppedLoading","params":{"frameId":"target"}})).await;
+            reply(&mut writer, json!({"id":start["id"],"error":{"code":-32000,"message":"Not attached to an active page"}})).await;
+            let retry = tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader)).await.expect("retry without resize or another navigation");
+            assert_eq!(retry["method"], "Page.startScreencast");
+            reply(&mut writer, json!({"id":retry["id"],"result":{}})).await;
+            reply(&mut writer, json!({"sessionId":"session","method":"Page.screencastFrame","params":{"sessionId":42,"data":"AA=="}})).await;
+        };
+        let (watched, ()) = tokio::join!(watch, swap);
+        watched.unwrap();
+        eventually(async || sink.frames.borrow().first().cloned()).await;
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn timed_out_metrics_require_confirmation_even_for_the_cached_viewport() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("metrics-timeout"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab =
+                super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            let original = tab.snapshot().viewport;
+            let (result, request) = tokio::join!(
+                runtime.resize(resize_request(&tab)),
+                read_message(&mut reader)
+            );
+            assert_eq!(request["method"], "Emulation.setDeviceMetricsOverride");
+            assert_eq!(request["params"]["width"], 800);
+            let error = result.unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code.as_str(),
+                "BROWSER_TIMEOUT"
+            );
+            assert_eq!(tab.snapshot().viewport, original);
+            let restore = || {
+                runtime.resize(garcon_contract::browser::BrowserResizeRequest {
+                    target: target(&tab.snapshot()),
+                    viewport: original,
+                })
+            };
+            let confirm = async {
+                let call = tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader))
+                    .await
+                    .expect("cached metrics need confirmation");
+                assert_eq!(call["method"], "Emulation.setDeviceMetricsOverride");
+                assert_eq!(call["params"]["width"], original.width);
+                assert_eq!(call["params"]["height"], original.height);
+                reply(&mut writer, json!({"id":call["id"],"result":{}})).await;
+            };
+            let (restored, ()) = tokio::join!(restore(), confirm);
+            restored.unwrap();
+            restore().await.unwrap();
+            runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn identical_resize_retries_restore_frames_after_failed_screencast_stop() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("resize-retry"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            let sink = start_preview(&runtime, &tab, &mut reader, &mut writer).await;
+            let resize = || runtime.resize(resize_request(&tab));
+            let fail_stop = async {
+                let metrics = read_message(&mut reader).await;
+                assert_eq!(metrics["method"], "Emulation.setDeviceMetricsOverride");
+                reply(&mut writer, json!({"id":metrics["id"],"result":{}})).await;
+                let stop = read_message(&mut reader).await;
+                assert_eq!(stop["method"], "Page.stopScreencast");
+                reply(&mut writer, json!({"id":stop["id"],"error":{"code":-32000,"message":"stop failed"}})).await;
+            };
+            let (failed, ()) = tokio::join!(resize(), fail_stop);
+            let failed = failed.unwrap_err();
+            let failure = as_domain_error(failed.as_ref()).expect("resize error");
+            assert_eq!(failure.code.as_str(), "BROWSER_ACTION_FAILED");
+            assert!(failure.retryable, "viewer must retry missing capture");
+            let (timed_out, start) = tokio::join!(resize(), read_message(&mut reader));
+            assert_eq!(start["method"], "Page.startScreencast");
+            let timed_out = timed_out.unwrap_err();
+            let timeout = as_domain_error(timed_out.as_ref()).expect("capture timeout");
+            assert_eq!(timeout.code.as_str(), "BROWSER_TIMEOUT");
+            assert!(timeout.retryable);
+            let mut first = resize();
+            let mut second = resize();
+            for retry in [&mut first, &mut second] {
+                assert!(tokio::time::timeout(Duration::from_millis(10), retry).await.is_err(), "retry confirmed before capture restarted");
+            }
+            let restart = tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader))
+                .await
+                .expect("watch restarted");
+            assert_eq!(restart["method"], "Page.startScreencast");
+            reply(&mut writer, json!({"id":restart["id"],"result":{}})).await;
+            let (first, second) = tokio::join!(first, second);
+            first.unwrap();
+            second.unwrap();
+            reply(&mut writer, json!({"sessionId":"session","method":"Page.screencastFrame","params":{"sessionId":42,"data":"AA=="}})).await;
+            let frame = eventually(async || sink.frames.borrow().first().cloned()).await;
+            assert_eq!(frame.data_base64, "AA==");
+            assert_eq!((frame.width, frame.height), (800, 600));
+            runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn resize_retries_when_loading_stops_before_renderer_rejects_capture() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("resize-swap"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            let sink = start_preview(&runtime, &tab, &mut reader, &mut writer).await;
+            let resize = || runtime.resize(resize_request(&tab));
+            let swap = async {
+                for method in ["Emulation.setDeviceMetricsOverride", "Page.stopScreencast"] {
+                    let call = read_message(&mut reader).await;
+                    assert_eq!(call["method"], method);
+                    reply(&mut writer, json!({"id":call["id"],"result":{}})).await;
+                }
+                let start = read_message(&mut reader).await;
+                assert_eq!(start["method"], "Page.startScreencast");
+                reply(&mut writer, json!({"sessionId":"session","method":"Page.frameStoppedLoading","params":{"frameId":"target"}})).await;
+                reply(&mut writer, json!({"id":start["id"],"error":{"code":-32000,"message":"Not attached to an active page"}})).await;
+            };
+            let (result, ()) = tokio::join!(resize(), swap);
+            let error = result.expect_err("the viewer must retry deferred capture");
+            assert!(as_domain_error(error.as_ref()).unwrap().retryable);
+            let restart = async {
+                let start = tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader))
+                    .await
+                    .expect("same-size retry must restart capture without another loading event");
+                assert_eq!(start["method"], "Page.startScreencast");
+                reply(&mut writer, json!({"id":start["id"],"result":{}})).await;
+                reply(&mut writer, json!({"sessionId":"session","method":"Page.screencastFrame","params":{"sessionId":42,"data":"AA=="}})).await;
+            };
+            let (retried, ()) = tokio::join!(resize(), restart);
+            retried.unwrap();
+            let frame = eventually(async || sink.frames.borrow().first().cloned()).await;
+            assert_eq!((frame.width, frame.height), (800, 600));
+            runtime.shutdown();
         })
         .await;
 }
@@ -990,6 +1957,50 @@ async fn agents_act_on_refs_within_the_site_policy() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn direct_attachment_open_keeps_the_download_tab_and_enforces_policy() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let url = format!("{}/file.txt", fixture.origin);
+            let denied = BrowserAgentPolicy {
+                sites: vec![BrowserSiteRule {
+                    pattern: "127.0.0.1".into(),
+                    access: None,
+                    downloads: Some(BrowserPermission::Deny),
+                    uploads: None,
+                }],
+                ..BrowserAgentPolicy::default()
+            };
+            for (actor, expected) in [
+                (BrowserActor::User, BrowserDownloadState::Completed),
+                (agent(Default::default()), BrowserDownloadState::Completed),
+                (agent(denied), BrowserDownloadState::Denied),
+            ] {
+                let tab = open_as(&fixture, actor, &url).await;
+                let download = eventually(async || {
+                    current_tab(&fixture.runtime, &tab.tab_id)
+                        .await?
+                        .downloads
+                        .into_iter()
+                        .find(|record| record.state == expected)
+                })
+                .await;
+                assert_eq!(download.url, url);
+                if expected == BrowserDownloadState::Completed {
+                    let path = download.path.expect("retained attachment");
+                    assert_eq!(tokio::fs::read(path).await.unwrap(), b"report body");
+                } else {
+                    assert!(download.path.is_none());
+                }
+            }
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn downloads_dialogs_and_popups_follow_the_tab() {
     LocalSet::new()
         .run_until(async {
@@ -1097,6 +2108,7 @@ async fn downloads_dialogs_and_popups_follow_the_tab() {
                 .runtime
                 .dialog(
                     BrowserDialogRequest {
+                        dialog_id: dialog.dialog_id,
                         target: target(&tab),
                         actor: agent(BrowserAgentPolicy::default()),
                         accept: true,
@@ -1232,6 +2244,51 @@ async fn open_as(fixture: &Fixture, actor: BrowserActor, url: &str) -> BrowserTa
         .await
         .expect("open")
         .tab
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn successive_local_opens_and_navigations_load_the_requested_document() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let origin = fixture.origin.replace("127.0.0.1", "localhost");
+            let actor = agent(BrowserAgentPolicy::default());
+            let mut tabs = Vec::new();
+            for _ in 0..3 {
+                let tab = open_as(&fixture, actor.clone(), &format!("{origin}/second")).await;
+                assert_eq!(
+                    evaluate(&fixture, &tab, "document.body.innerText")
+                        .await
+                        .as_deref(),
+                    Some("\"Second page\"")
+                );
+                tabs.push(tab);
+            }
+            for tab in tabs {
+                fixture
+                    .runtime
+                    .navigate(
+                        BrowserNavigateRequest {
+                            target: target(&tab),
+                            actor: actor.clone(),
+                            navigation: BrowserNavigation::Url {
+                                url: format!("{origin}/"),
+                            },
+                        },
+                        None,
+                    )
+                    .await
+                    .expect("navigate existing tab");
+                assert_eq!(
+                    evaluate(&fixture, &tab, "document.title").await.as_deref(),
+                    Some("\"Fixture\"")
+                );
+            }
+            fixture.runtime.shutdown();
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1539,17 +2596,20 @@ async fn unrelated_commit_during_click_preserves_release() {
 async fn closed_shadow_frame_blocks_press_and_submit() {
     LocalSet::new().run_until(async {
         let Some(fixture) = start_fixture().await else {return;};
-        let child = serve(Rc::new(|_|html("<input>"))).await;
+        let child = serve(Rc::new(|_|html("<input><script>onkeydown=e=>parent.postMessage(e.key,'*')</script>"))).await;
         let policy = deny_site(&child);
         let origin = serve(Rc::new(move |_|html(&format!("<input aria-label='Outer' oninput='focusChild()'><div></div><script>const root=document.querySelector('div').attachShadow({{mode:'closed'}});const frame=document.createElement('iframe');function focusChild(){{frame.contentWindow.focus()}}frame.onload=()=>{{focusChild();document.title='loaded'}};frame.src='{child}';root.append(frame)</script>")))).await;
         let tab = open_as(&fixture,BrowserActor::User,&origin).await;
         eventually(async ||current_tab(&fixture.runtime,&tab.tab_id).await.filter(|tab|tab.title=="loaded")).await;
         release_user(&fixture,&tab).await;
+        evaluate(&fixture,&tab,"window.submitted=false;onmessage=e=>{if(e.data==='Enter')submitted=true};onkeydown=e=>{if(e.key==='Enter')submitted=true};0").await;
         let BrowserAutomationResult::Snapshot{text,..} = automate(&fixture,&tab,policy.clone(),BrowserAutomationAction::Snapshot).await.expect("snapshot") else {panic!("snapshot")};
         let press = automate(&fixture,&tab,policy.clone(),BrowserAutomationAction::Press {key:"Enter".into()}).await;
         let submit = automate(&fixture,&tab,policy,BrowserAutomationAction::Type {reference:reference_for(&text,"Outer"),text:"abc".into(),submit:true}).await;
         assert_eq!(press.err().as_deref(),Some("BROWSER_SITE_DENIED"));
-        assert_eq!(submit.err().as_deref(),Some("BROWSER_SITE_DENIED"));
+        assert_eq!(submit.err().as_deref(),Some("BROWSER_ACTION_PARTIAL"));
+        assert_eq!(evaluate(&fixture,&tab,"document.querySelector('input').value").await.as_deref(),Some("\"abc\""));
+        assert_eq!(evaluate(&fixture,&tab,"window.submitted").await.as_deref(),Some("false"));
         fixture.runtime.shutdown();
     }).await;
 }
@@ -2004,7 +3064,7 @@ async fn inherited_blank_popup_rejects_denied_automation() {
                 "window.popup.setTimeout('confirm(1)', 100);true",
             )
             .await;
-            eventually(async || {
+            let dialog = eventually(async || {
                 current_tab(&fixture.runtime, &popup.tab_id)
                     .await
                     .and_then(|tab| tab.dialog)
@@ -2014,6 +3074,7 @@ async fn inherited_blank_popup_rejects_denied_automation() {
                 .runtime
                 .dialog(
                     BrowserDialogRequest {
+                        dialog_id: dialog.dialog_id,
                         target: target(&popup),
                         actor: agent(policy),
                         accept: true,
@@ -2591,8 +3652,8 @@ async fn submit_stops_when_chromium_moves_focus_during_replacement() {
             );
             let next = reference_for(&snapshot_text(&fixture, &tab).await, "textbox");
             let (code, message) = automate_message(&fixture, &tab, policy, submit(next, "a  b")).await;
-            assert_eq!(code, "BROWSER_ACTION_FAILED");
-            assert_eq!(message, "The requested field does not have focus.");
+            assert_eq!(code, "BROWSER_ACTION_PARTIAL");
+            assert!(message.starts_with("The requested field does not have focus."));
             assert_eq!(
                 current_tab(&fixture.runtime, &tab.tab_id).await.expect("tab").holder,
                 BrowserHolder::Agent
@@ -2681,7 +3742,7 @@ async fn check_reverted_submit(markup: &str, handler: &str, requested: &str) {
                 evaluate(&fixture, &tab, "handled").await,
                 Some("true".into())
             );
-            assert_eq!(result, Err("BROWSER_ACTION_FAILED".into()));
+            assert_eq!(result, Err("BROWSER_ACTION_PARTIAL".into()));
             fixture.runtime.shutdown();
         })
         .await;
@@ -3457,6 +4518,261 @@ async fn denied_data_download_has_bounded_metadata() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn takeover_dismisses_consecutive_select_change_dialogs() {
+    LocalSet::new().run_until(async {
+        let Some(fixture) = start_fixture().await else { return; };
+        let tab = open_forms(&fixture).await;
+        evaluate(&fixture,&tab,"document.querySelector('select').onchange=()=>window.answers=[confirm('first'),confirm('second')];0").await;
+        let action = BrowserAutomationAction::Select {
+            reference: reference_for(&snapshot_text(&fixture,&tab).await,"\"Fruit\""),
+            values: vec!["cherry".into()],
+        };
+        tokio::select! {
+            result = automate(&fixture,&tab,Default::default(),action)=>panic!("{result:?}"),
+            _ = eventually(async || current_tab(&fixture.runtime,&tab.tab_id).await?.dialog)=>{}
+        }
+        let result = fixture.runtime.control(BrowserControlRequest{target:target(&tab),actor:BrowserActor::User,action:BrowserControlAction::Take},None).await.unwrap();
+        assert_eq!(result.tab.holder,BrowserHolder::User);
+        assert!(result.tab.dialog.is_none());
+        release_user(&fixture,&tab).await;
+        assert_eq!(evaluate(&fixture,&tab,"window.answers").await.as_deref(),Some("[false,false]"));
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test]
+async fn takeover_rechecks_late_dialogs_without_granting_input_early() {
+    LocalSet::new().run_until(async {
+        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("late-dialog"));
+        let (connection,mut reader,mut writer) = testing::connected();
+        let tab = super::runtime::testing::install_browser(&runtime,connection.clone(),"target","session");
+        tab.control(&BrowserActor::User,BrowserControlAction::Release,0).unwrap();
+        tab.claim(&agent(Default::default()),0).unwrap();
+        let call = tokio::select! {
+            result = connection.agent_call("session","session","Runtime.callFunctionOn",json!({"objectId":"select"}),Duration::from_secs(5))=>panic!("{result:?}"),
+            call = read_message(&mut reader)=>call,
+        };
+        let take = runtime.control(BrowserControlRequest{target:target(&tab.snapshot()),actor:BrowserActor::User,action:BrowserControlAction::Take},None);
+        let peer = async {
+            eventually(async || tab.handoff.get().is_some().then_some(())).await;
+            for message in ["first","closed concurrently","second"] {
+                reply(&mut writer,json!({"sessionId":"session","method":"Page.javascriptDialogOpening","params":{"frameId":"target","type":"confirm","message":message}})).await;
+                let dismissal = read_message(&mut reader).await;
+                assert_eq!(dismissal["method"],"Page.handleJavaScriptDialog");
+                assert_eq!(dismissal["params"]["accept"],false);
+                assert_eq!(tab.snapshot().dialog.unwrap().message,message);
+                assert_eq!(tab.holder(),BrowserHolder::Agent);
+                if message == "closed concurrently" {
+                    reply(&mut writer, json!({"sessionId":"session","method":"Page.javascriptDialogClosed","params":{}})).await;
+                    reply(&mut writer, json!({"id":dismissal["id"],"error":{"code":-32000,"message":"No dialog is showing"}})).await;
+                } else {
+                    reply(&mut writer,json!({"id":dismissal["id"],"result":{}})).await;
+                }
+            }
+            eventually(async || tab.snapshot().dialog.is_none().then_some(())).await;
+            assert_eq!(tab.holder(),BrowserHolder::Agent);
+            reply(&mut writer,json!({"id":call["id"],"result":{}})).await;
+        };
+        let (result,())=tokio::time::timeout(Duration::from_secs(6),async {tokio::join!(take,peer)}).await.unwrap();
+        assert_eq!(result.unwrap().tab.holder,BrowserHolder::User);
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test]
+async fn takeover_dismisses_confirm_blocking_disconnected_agent() {
+    LocalSet::new().run_until(async {
+        let Some(fixture) = start_fixture().await else { return; };
+        let tab = open_as(&fixture,agent(Default::default()),&fixture.origin).await;
+        tokio::select! {
+            result = automate(&fixture,&tab,Default::default(),BrowserAutomationAction::Evaluate {expression:"window.answer=confirm('take?')".into()})=>panic!("{result:?}"),
+            _ = eventually(async || current_tab(&fixture.runtime,&tab.tab_id).await?.dialog)=>{}
+        }
+        let result = fixture.runtime.control(BrowserControlRequest{target:target(&tab),actor:BrowserActor::User,action:BrowserControlAction::Take},None).await.unwrap();
+        assert_eq!(result.tab.holder,BrowserHolder::User);
+        assert!(result.tab.dialog.is_none());
+        release_user(&fixture,&tab).await;
+        assert_eq!(evaluate(&fixture,&tab,"window.answer").await.as_deref(),Some("false"));
+        fixture.runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn context_loss_retires_only_the_evaluation_when_chromium_never_replies() {
+    LocalSet::new().run_until(async {
+        for numeric in [false, true] {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("context-loss"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab = super::runtime::testing::install_browser(&runtime, connection.clone(), "target", "session");
+            tab.main_context.replace(Some("first".into()));
+            tab.context_number.set(Some(7));
+            let timeout = Duration::from_secs(10);
+            let evaluation = connection.agent_call("session", "session", "Runtime.evaluate", json!({"uniqueContextId":"first"}), timeout);
+            let navigate = connection.agent_call("session", "session", "Page.navigate", json!({}), timeout);
+            let peer = async {
+                let first = read_message(&mut reader).await;
+                let second = read_message(&mut reader).await;
+                let navigation = if first["method"] == "Page.navigate" { first } else { second };
+                assert_eq!(navigation["method"], "Page.navigate");
+                if numeric {
+                    reply(&mut writer, json!({"sessionId":"session","method":"Runtime.executionContextDestroyed","params":{"executionContextId":7}})).await;
+                } else {
+                    reply(&mut writer, json!({"sessionId":"session","method":"Page.frameNavigated","params":{"frame":{"id":"target","url":"about:blank"}}})).await;
+                    reply(&mut writer, json!({"sessionId":"session","method":"Runtime.executionContextsCleared","params":{}})).await;
+                }
+                reply(&mut writer, json!({"id":navigation["id"],"result":{}})).await;
+            };
+            let (evaluated, navigated, ()) = tokio::join!(evaluation, navigate, peer);
+            assert!(matches!(evaluated, Err(CdpError::Protocol { .. })));
+            navigated.unwrap();
+            assert!(!connection.executing("session"));
+            runtime.shutdown();
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn text_wait_reauthorizes_after_context_destruction() {
+    LocalSet::new().run_until(async {
+        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("probe"));
+        let (connection,mut reader,mut writer) = testing::connected();
+        let tab = super::runtime::testing::install_browser(&runtime,connection,"target","session");
+        tab.control(&BrowserActor::User,BrowserControlAction::Release,0).unwrap();
+        tab.main_context.replace(Some("first".into()));
+        let wait = runtime.automate(BrowserAutomationRequest {target:target(&tab.snapshot()),policy:Default::default(),action:BrowserAutomationAction::Wait{text:Some("ready".into()),url_includes:None,timeout_ms:5000}},None);
+        let peer = async {
+            for context in ["first","second"] {
+                let mut checked = false;
+                loop {
+                    let call = read_message(&mut reader).await;
+                    if call["method"]=="Runtime.evaluate" {
+                        assert!(checked);
+                        assert_eq!(call["params"]["uniqueContextId"],context);
+                        if context=="first" {
+                            reply(&mut writer,json!({"sessionId":"session","method":"Runtime.executionContextsCleared","params":{}})).await;
+                            reply(&mut writer,json!({"sessionId":"session","method":"Runtime.executionContextCreated","params":{"context":{"uniqueId":"second","auxData":{"frameId":"target","isDefault":true}}}})).await;
+                        } else {
+                            reply(&mut writer,json!({"id":call["id"],"result":{"result":{"value":true}}})).await;
+                        }
+                        break;
+                    }
+                    assert_eq!(call["method"],"Page.getFrameTree");
+                    checked=true;
+                    reply(&mut writer,json!({"id":call["id"],"result":{"frameTree":{"frame":{"id":"target","url":"about:blank"}}}})).await;
+                }
+            }
+        };
+        let (result,())=tokio::time::timeout(Duration::from_secs(6),async {tokio::join!(wait,peer)}).await.unwrap();
+        result.unwrap();
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test]
+async fn cancelled_dialog_stays_reserved_until_cdp_rejection() {
+    LocalSet::new().run_until(async {
+        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("answer"));
+        let (connection,mut reader,mut writer) = testing::connected();
+        let tab = super::runtime::testing::install_browser(&runtime,connection.clone(),"target","session");
+        reply(&mut writer,json!({"sessionId":"session","method":"Page.javascriptDialogOpening","params":{"frameId":"target","type":"confirm"}})).await;
+        let dialog = eventually(async || tab.snapshot().dialog).await;
+        tab.control(&BrowserActor::User,BrowserControlAction::Release,0).unwrap();
+        let answer = || runtime.dialog(BrowserDialogRequest{target:target(&tab.snapshot()),actor:agent(Default::default()),dialog_id:dialog.dialog_id.clone(),accept:true,prompt_text:None},None);
+        let first = tokio::select! {result=answer()=>panic!("unexpected {result:?}"),request=read_message(&mut reader)=>request};
+        assert_eq!(first["method"],"Page.handleJavaScriptDialog");
+        assert_eq!(code(answer().await.unwrap_err()),"BROWSER_ACTION_FAILED");
+        let take = runtime.control(BrowserControlRequest{target:target(&tab.snapshot()),actor:BrowserActor::User,action:BrowserControlAction::Take},None);
+        assert!(tokio::time::timeout(Duration::from_millis(10),take).await.is_err());
+        assert_eq!(tab.holder(),BrowserHolder::Agent);
+        reply(&mut writer,json!({"id":first["id"],"error":{"code":-32000,"message":"rejected"}})).await;
+        eventually(async || (!connection.answering(&dialog.dialog_id)).then_some(())).await;
+        let peer = async {
+            let retry = read_message(&mut reader).await;
+            reply(&mut writer,json!({"id":retry["id"],"result":{}})).await;
+        };
+        let (result,())=tokio::join!(answer(),peer);
+        assert!(result.unwrap().tab.dialog.is_none());
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test]
+async fn agent_inventory_checks_dialog_origins_without_changing_viewer_inventory() {
+    LocalSet::new().run_until(async {
+        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("inventory"));
+        let (connection,_reader,mut writer) = testing::connected();
+        let tab = super::runtime::testing::install_browser(&runtime,connection,"target","session");
+        reply(&mut writer,json!({"sessionId":"session","method":"Page.javascriptDialogOpening","params":{"frameId":"target","type":"confirm"}})).await;
+        let dialog = eventually(async || tab.snapshot().dialog).await;
+        let check = || Ok(deny_site("denied.example"));
+        let list = async || {
+            let direct = runtime.list(Some(BrowserCall::Controller(&check))).await.unwrap();
+            let cancellable = runtime.list(Some(BrowserCall::CancellableController {
+                check: &check,
+                signal: tokio_util::sync::CancellationToken::new(),
+            })).await.unwrap();
+            assert_eq!(direct.tabs[0].dialog, cancellable.tabs[0].dialog);
+            direct.tabs.into_iter().next().unwrap().dialog
+        };
+        assert!(list().await.is_none());
+        tab.control(&BrowserActor::User,BrowserControlAction::Release,0).unwrap();
+        assert_eq!(list().await,Some(dialog.clone()));
+        for origin in ["https://allowed.example","https://denied.example"] {
+            tab.frames.borrow_mut().insert(tab.target_id.clone(),origin.into());
+            tab.dialog_origin.replace(Some((tab.target_id.clone(),origin.into())));
+            assert_eq!(list().await.is_some(),origin=="https://allowed.example");
+        }
+        assert_eq!(runtime.list(None).await.unwrap().tabs[0].dialog,Some(dialog));
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn downloads_retry_only_the_latest_metadata_and_never_delay_close() {
+    struct Pressure(RefCell<Vec<String>>);
+    impl BrowserEventSink for Pressure {
+        fn connection_id(&self) -> &str {
+            "pressure"
+        }
+        fn send_event(&self, event: &BrowserEvent) {
+            assert!(matches!(event, BrowserEvent::TabClosed { .. }));
+            self.0.borrow_mut().push("close".into());
+        }
+        fn offer_metadata(&self, event: &BrowserEvent) -> bool {
+            let BrowserEvent::TabUpdated { tab, .. } = event else {
+                panic!("metadata")
+            };
+            self.0
+                .borrow_mut()
+                .push(tab.downloads.last().unwrap().id.clone());
+            false
+        }
+    }
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("pressure"));
+            let (connection, _reader, _writer) = testing::connected();
+            let tab =
+                super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            let sink = Rc::new(Pressure(RefCell::default()));
+            runtime.subscribe(sink.clone(), None).await.unwrap();
+            for id in 0..20 {
+                super::downloads::will_begin(
+                    &runtime,
+                    &json!({"frameId":"target","guid":id.to_string(),"url":"https://example.org/"}),
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            assert_eq!(&*sink.0.borrow(), &["19", "19"]);
+            runtime.close_tab_locally(&tab, BrowserCloseReason::Closed);
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            assert_eq!(&*sink.0.borrow(), &["19", "19", "close"]);
+            runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn accepting_a_prompt_without_text_submits_its_default() {
     LocalSet::new()
         .run_until(async {
@@ -3465,6 +4781,11 @@ async fn accepting_a_prompt_without_text_submits_its_default() {
             };
             let tab = open_forms(&fixture).await;
             let answer = |accept: bool, prompt_text: Option<&str>| BrowserDialogRequest {
+                dialog_id: fixture.runtime.tabs()[0]
+                    .snapshot()
+                    .dialog
+                    .expect("prompt")
+                    .dialog_id,
                 target: target(&tab),
                 actor: agent(BrowserAgentPolicy::default()),
                 accept,
@@ -3493,7 +4814,19 @@ async fn accepting_a_prompt_without_text_submits_its_default() {
                 Some("\"dflt\"".into())
             );
 
-            open_dialog("setTimeout(()=>window.answer=prompt('q','x'.repeat(2400)),0);1").await;
+            let replacement =
+                open_dialog("setTimeout(()=>window.answer=prompt('q','x'.repeat(2400)),0);1").await;
+            assert_ne!(dialog.dialog_id, replacement.dialog_id);
+            let stale = BrowserDialogRequest {
+                dialog_id: dialog.dialog_id,
+                ..answer(true, Some("wrong"))
+            };
+            let error = fixture
+                .runtime
+                .dialog(stale, None)
+                .await
+                .expect_err("stale prompt");
+            assert_eq!(code(error), "BROWSER_ACTION_FAILED");
             fixture
                 .runtime
                 .dialog(answer(true, None), None)
@@ -3629,8 +4962,11 @@ async fn a_single_select_refuses_several_values() {
                     Ok(BrowserAutomationResult::Done)
                 );
             }
-            automate_message(&fixture, &tab, BrowserAgentPolicy::default(), select(&colors, &["missing"])).await;
-            automate_message(&fixture, &tab, BrowserAgentPolicy::default(), select(&colors, &["Blue", "missing"])).await;
+            for values in [&["missing"][..], &["Blue", "missing"]] {
+                let (code, message) = automate_message(&fixture, &tab, BrowserAgentPolicy::default(), select(&colors, values)).await;
+                assert_eq!(code, "BROWSER_ACTION_FAILED");
+                assert!(message.contains("Not all values"), "{message}");
+            }
             assert_eq!(
                 evaluate(
                     &fixture,
@@ -3669,21 +5005,31 @@ async fn uploads_say_why_a_path_cannot_be_used() {
                 .expect("release");
             let directory = tempfile::tempdir().expect("temp dir");
             let missing = directory.path().join("nope.txt");
+            let file = tempfile::NamedTempFile::new().expect("file");
+            let fruit = reference_for(&snapshot, "\"Fruit\"");
             let cases = [
                 (
+                    &input,
                     "relative.txt".to_owned(),
                     "relative.txt is not an absolute path.",
                 ),
                 (
+                    &input,
                     missing.to_string_lossy().into_owned(),
                     "does not exist on this executor.",
                 ),
                 (
+                    &input,
                     directory.path().to_string_lossy().into_owned(),
                     "is not a regular file on this executor.",
                 ),
+                (
+                    &fruit,
+                    file.path().display().to_string(),
+                    "is not a file input.",
+                ),
             ];
-            for (path, expected) in cases {
+            for (reference, path, expected) in cases {
                 let (code, message) = automate_message(
                     &fixture,
                     &tab,
@@ -3695,7 +5041,7 @@ async fn uploads_say_why_a_path_cannot_be_used() {
                         sites: Vec::new(),
                     },
                     BrowserAutomationAction::Upload {
-                        reference: input.clone(),
+                        reference: reference.clone(),
                         paths: vec![path.clone()],
                     },
                 )
@@ -3713,4 +5059,71 @@ async fn uploads_say_why_a_path_cannot_be_used() {
             fixture.runtime.shutdown();
         })
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn uploads_distinguish_invalid_targets_from_uncertain_dispatch() {
+    LocalSet::new().run_until(async {
+        let file = tempfile::NamedTempFile::new().expect("file");
+        for (element, rejection, expected) in [
+            ("select", None, "BROWSER_ACTION_FAILED"),
+            ("input", Some("Node is not a file input element"), "BROWSER_ACTION_FAILED"),
+            ("input", Some("Execution context was destroyed"), "BROWSER_ACTION_PARTIAL"),
+            ("input", None, "BROWSER_TIMEOUT"),
+        ] {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("upload"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
+            tab.control(&BrowserActor::User, BrowserControlAction::Release, 0).unwrap();
+            tab.refs.borrow_mut().insert("e1".into(), super::tab::RefTarget {
+                backend_node_id: 7,
+                frame_id: None,
+                frame_url: "about:blank".into(),
+            });
+            let mut policy = BrowserAgentPolicy::default();
+            policy.defaults.uploads = BrowserPermission::Allow;
+            let action = runtime.automate(BrowserAutomationRequest {
+                target: target(&tab.snapshot()),
+                policy,
+                action: BrowserAutomationAction::Upload {
+                    reference: "e1".into(),
+                    paths: vec![file.path().display().to_string()],
+                },
+            }, None);
+            let peer = async {
+                loop {
+                    let call = read_message(&mut reader).await;
+                    let result = match call["method"].as_str().unwrap() {
+                        "Page.getFrameTree" => json!({"frameTree":{"frame":{"id":"target","url":"about:blank"}}}),
+                        "DOM.describeNode" => {
+                            assert_eq!(tab.holder(), BrowserHolder::None);
+                            assert_eq!(call["params"]["backendNodeId"], 7);
+                            json!({"node":{"localName":element,"attributes":["id","file","type","FILE"]}})
+                        }
+                        "DOM.setFileInputFiles" => {
+                            assert_eq!(element, "input");
+                            if let Some(message) = rejection {
+                                reply(&mut writer, json!({"id":call["id"],"error":{"code":-32000,"message":message}})).await;
+                            }
+                            break;
+                        }
+                        method => panic!("unexpected method {method}"),
+                    };
+                    reply(&mut writer, json!({"id":call["id"],"result":result})).await;
+                    if element == "select" && call["method"] == "DOM.describeNode" {
+                        break;
+                    }
+                }
+            };
+            let (result, ()) = tokio::join!(action, peer);
+            let error = result.unwrap_err();
+            let domain = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(domain.code.as_str(), expected);
+            assert_eq!(domain.message.contains("not a file input"), expected == "BROWSER_ACTION_FAILED");
+            if element == "select" {
+                assert_eq!(tab.holder(), BrowserHolder::None);
+            }
+            runtime.shutdown();
+        }
+    }).await;
 }

@@ -12,13 +12,14 @@ import {
 	BrowserTransport,
 	type BrowserTabEventMessage,
 	type BrowserTransportOptions,
+	type ViewerFrame,
+	type ResizeResult,
 } from '$lib/ws/browser-transport.svelte.js';
-import type { PrimaryWsConnectionPort } from '$lib/ws/connection.svelte.js';
+import type { PairedConnectionPort } from '$lib/ws/connection.svelte.js';
 import {
 	BROWSER_MAX_TABS,
 	type BrowserCloseReason,
 	type BrowserControlAction,
-	type BrowserFrameMessage,
 	type BrowserInputEvent,
 	type BrowserList,
 	type BrowserNavigation,
@@ -50,30 +51,39 @@ export interface BrowserTabError {
 	readonly message: string;
 }
 
-export type BrowserFrameSink = (frame: BrowserFrameMessage) => void;
+export type BrowserFrameSink = (frame: ViewerFrame) => void;
+type ResizeListener = (result: ResizeResult | null) => boolean;
+interface Viewer {
+	sink: BrowserFrameSink;
+	release?: () => void;
+	replay?: BrowserTabRef;
+	resized?: ResizeListener;
+	refreshed?: (viewport: BrowserViewport) => void;
+}
+
+class TabViewers extends Set<Viewer> {
+	delivery: 'idle' | 'waiting' | Set<Viewer> = 'idle';
+}
 
 export interface BrowserViewerPort {
 	readonly streamConnected: boolean;
-	attachViewer(ref: BrowserTabRef, sink: BrowserFrameSink): () => void;
-	ackFrame(ref: BrowserTabRef, seq: number): boolean;
+	attachViewer(
+		ref: BrowserTabRef,
+		sink: BrowserFrameSink,
+		resized?: ResizeListener,
+		refreshed?: Viewer['refreshed'],
+	): () => void;
 	sendInput(ref: BrowserTabRef, event: BrowserInputEvent): boolean;
-	resize(ref: BrowserTabRef, viewport: BrowserViewport): boolean;
+	resize(ref: BrowserTabRef, viewport: BrowserViewport, resizeId: string): boolean;
 }
 
 export type BrowserTransportPort = Pick<
 	BrowserTransport,
-	| 'connected'
-	| 'watch'
-	| 'unwatch'
-	| 'forgetWatches'
-	| 'ackFrame'
-	| 'sendInput'
-	| 'resize'
-	| 'destroy'
+	'connected' | 'previewStatus' | 'watch' | 'unwatch' | 'forgetWatches' | 'sendInput' | 'resize' | 'destroy'
 >;
 
 export interface BrowserTabRegistryDeps {
-	connection: PrimaryWsConnectionPort;
+	connection: PairedConnectionPort;
 	executors: Pick<ExecutorsStore, 'executors' | 'label' | 'onChanged'>;
 	api?: BrowserTabsApi;
 	createTransport?(options: BrowserTransportOptions): BrowserTransportPort;
@@ -92,7 +102,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 	readonly #deps: BrowserTabRegistryDeps;
 	readonly #api: BrowserTabsApi;
 	readonly #transport: BrowserTransportPort;
-	readonly #sinks = new Map<string, Set<BrowserFrameSink>>();
+	readonly #sinks = new Map<string, TabViewers>();
 	readonly #listRequests = new Map<string, Promise<void>>();
 	readonly #tabMutations = new Map<string, number>();
 	readonly #pendingVersions = new Map<string, Set<{ version: number }>>();
@@ -109,7 +119,13 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 			connection: deps.connection,
 			onEvent: (message) => this.#handleEvent(message),
 			onFrame: (frame) => this.#handleFrame(frame),
-			onReconnected: () => this.#relistKnownExecutors(),
+			onReconnected: () => {
+				for (const viewers of this.#sinks.values()) {
+					viewers.delivery = 'waiting';
+					for (const viewer of viewers) viewer.resized?.(null);
+				}
+				this.#relistKnownExecutors();
+			},
 		});
 		this.#stopExecutorBinding = deps.executors.onChanged(() => this.#reconcileExecutors());
 	}
@@ -149,6 +165,10 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 
 	get orderedTabs(): readonly BrowserTabEntry[] {
 		return this.#orderedTabs;
+	}
+
+	get previewStatus() {
+		return this.#transport.previewStatus;
 	}
 
 	get streamConnected(): boolean {
@@ -200,6 +220,10 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 	}
 
 	list(executorId: string): Promise<void> {
+		return this.#list(executorId, 'ordinary');
+	}
+
+	#list(executorId: string, origin: 'ordinary' | 'reconnect'): Promise<void> {
 		const pending = this.#listRequests.get(executorId);
 		if (pending) return pending;
 		if (this.#destroyed || !this.#hasHost(executorId)) return Promise.resolve();
@@ -219,7 +243,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 			.then(
 				(list) => {
 					if (this.#isCurrentList(executorId, request))
-						this.#acceptList(executorId, list, startedAt);
+						this.#acceptList(executorId, list, startedAt, origin);
 				},
 				(error: unknown) => {
 					if (!this.#isCurrentList(executorId, request)) return;
@@ -257,10 +281,14 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 
 	async answerDialog(
 		ref: BrowserTabRef,
+		dialogId: string,
 		accept: boolean,
 		promptText: string | null,
 	): Promise<void> {
-		await this.#applyReply(ref.executorId, this.#api.dialog({ ...ref, accept, promptText }));
+		await this.#applyReply(
+			ref.executorId,
+			this.#api.dialog({ ...ref, dialogId, accept, promptText }),
+		);
 	}
 
 	async close(ref: BrowserTabRef): Promise<void> {
@@ -268,21 +296,34 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		this.#removeTab(ref, 'closed');
 	}
 
-	attachViewer(ref: BrowserTabRef, sink: BrowserFrameSink): () => void {
+	attachViewer(
+		ref: BrowserTabRef,
+		sink: BrowserFrameSink,
+		resized?: ResizeListener,
+		refreshed?: Viewer['refreshed'],
+	): () => void {
 		const key = browserTabKey(ref);
+		const viewer: Viewer = { sink, resized, refreshed };
 		let sinks = this.#sinks.get(key);
 		if (!sinks) {
-			sinks = new Set();
+			sinks = new TabViewers();
 			this.#sinks.set(key, sinks);
-			this.#transport.watch(ref);
 		}
-		sinks.add(sink);
+		sinks.add(viewer);
+		if (sinks.delivery === 'idle') {
+			sinks.delivery = 'waiting';
+			this.#transport.watch(ref);
+		} else if (sinks.delivery !== 'waiting') {
+			viewer.replay = ref;
+		}
 		let attached = true;
 		return () => {
 			if (!attached) return;
 			attached = false;
 			const current = this.#sinks.get(key);
-			if (!current?.delete(sink) || current.size > 0) return;
+			if (!current?.delete(viewer)) return;
+			viewer.release?.();
+			if (current.size > 0) return;
 			this.#sinks.delete(key);
 			this.#transport.unwatch(ref.executorId, ref.tabId);
 		};
@@ -297,16 +338,12 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		this.clearTabError(ref);
 	}
 
-	ackFrame(ref: BrowserTabRef, seq: number): boolean {
-		return this.#transport.ackFrame(ref.executorId, ref.tabId, seq);
-	}
-
 	sendInput(ref: BrowserTabRef, event: BrowserInputEvent): boolean {
 		return this.#transport.sendInput(ref, event);
 	}
 
-	resize(ref: BrowserTabRef, viewport: BrowserViewport): boolean {
-		return this.#transport.resize(ref, viewport);
+	resize(ref: BrowserTabRef, viewport: BrowserViewport, resizeId: string): boolean {
+		return this.#transport.resize(ref, viewport, resizeId);
 	}
 
 	destroy(): void {
@@ -314,7 +351,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		this.#destroyed = true;
 		this.#stopExecutorBinding();
 		this.#transport.destroy();
-		this.#sinks.clear();
+		for (const key of this.#sinks.keys()) this.#releaseViewers(key);
 		this.#listRequests.clear();
 		this.#tabMutations.clear();
 		this.#pendingVersions.clear();
@@ -347,7 +384,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		}
 	}
 
-	#acceptList(executorId: string, list: BrowserList, startedAt: number): void {
+	#acceptList(executorId: string, list: BrowserList, startedAt: number, origin: 'ordinary' | 'reconnect'): void {
 		this.#generations.delete(executorId);
 		const previousRuntime = this.#inventories[executorId]?.runtimeId ?? null;
 		if (previousRuntime !== null && previousRuntime !== list.runtimeId)
@@ -369,6 +406,12 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		}
 		const removed = Object.values(this.#tabs).filter((entry) => !next[browserTabKey(entry.ref)]);
 		this.#tabs = next;
+		if (origin === 'reconnect') {
+			for (const [key, entry] of listed) {
+				if (next[key] !== entry) continue;
+				for (const viewer of this.#sinks.get(key) ?? []) viewer.refreshed?.(entry.tab.viewport);
+			}
+		}
 		for (const { ref } of removed) {
 			this.#forgetTabState(browserTabKey(ref));
 			this.#detachViewers(ref);
@@ -413,6 +456,27 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		if (this.#destroyed || message.executorId === null || !this.#hasHost(message.executorId))
 			return;
 		switch (message.type) {
+			case 'browser-resize-result': {
+				if (!message.runtimeId) return;
+				const key = browserTabKey({ ...message, runtimeId: message.runtimeId });
+				for (const viewer of this.#sinks.get(key) ?? []) {
+					if (!viewer.resized?.(message)) continue;
+					if (!message.ok && !message.retryable && message.code && message.message) {
+						this.#handleStreamError(
+							{
+								type: 'browser-error',
+								executorId: message.executorId,
+								tabId: message.tabId,
+								code: message.code,
+								message: message.message,
+							},
+							message.executorId,
+						);
+					}
+					break;
+				}
+				return;
+			}
 			case 'browser-tab-updated': {
 				this.#adoptRuntime(message.executorId, message.runtimeId);
 				this.#upsertTab(
@@ -446,8 +510,10 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		message: Extract<BrowserTabEventMessage, { type: 'browser-error' }>,
 		executorId: string,
 	): void {
-		if (message.code === 'BROWSER_RUNTIME_CHANGED' || message.code === 'BROWSER_TAB_NOT_FOUND')
+		if (message.code === 'BROWSER_RUNTIME_CHANGED' || message.code === 'BROWSER_TAB_NOT_FOUND') {
+			this.#listRequests.delete(executorId);
 			void this.list(executorId).catch(() => undefined);
+		}
 		if (message.tabId === null) return;
 		const entry = Object.values(this.#tabs).find(
 			(candidate) =>
@@ -460,16 +526,45 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		};
 	}
 
-	#handleFrame(frame: BrowserFrameMessage): void {
-		const sinks = this.#sinks.get(
-			browserTabKey({
-				executorId: frame.executorId,
-				runtimeId: frame.runtimeId,
-				tabId: frame.tabId,
-			}),
-		);
-		if (!sinks) return;
-		for (const sink of [...sinks]) sink(frame);
+	#handleFrame(frame: ViewerFrame): void {
+		const key = browserTabKey(frame);
+		const sinks = this.#sinks.get(key);
+		if (!sinks?.size) return frame.consume();
+		const pending = new Set(sinks);
+		sinks.delivery = pending;
+		for (const viewer of pending) {
+			viewer.replay = undefined;
+			viewer.release?.();
+			const consume = () => {
+				if (!pending.delete(viewer)) return;
+				if (viewer.release === consume) viewer.release = undefined;
+				if (pending.size) return;
+				if (sinks.delivery !== pending || this.#sinks.get(key) !== sinks) return frame.consume();
+				sinks.delivery = frame.isCurrent() ? 'idle' : 'waiting';
+				frame.consume();
+				if (sinks.delivery !== 'idle') return;
+				for (const peer of sinks) {
+					if (!peer.replay) continue;
+					sinks.delivery = 'waiting';
+					this.#transport.watch(peer.replay);
+					break;
+				}
+			};
+			if (!sinks.has(viewer)) {
+				consume();
+				continue;
+			}
+			viewer.release = consume;
+			try {
+				viewer.sink({
+					...frame,
+					isCurrent: () => viewer.release === consume && frame.isCurrent(),
+					consume,
+				});
+			} catch {
+				consume();
+			}
+		}
 	}
 
 	#adoptRuntime(executorId: string, runtimeId: string): void {
@@ -527,8 +622,17 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		this.#detachViewers(ref);
 	}
 
+	#releaseViewers(key: string): boolean {
+		const viewers = this.#sinks.get(key);
+		if (!viewers) return false;
+		this.#sinks.delete(key);
+		for (const viewer of viewers) viewer.release?.();
+		viewers.clear();
+		return true;
+	}
+
 	#detachViewers(ref: BrowserTabRef): void {
-		if (!this.#sinks.delete(browserTabKey(ref))) return;
+		if (!this.#releaseViewers(browserTabKey(ref))) return;
 		this.#transport.unwatch(ref.executorId, ref.tabId);
 	}
 
@@ -570,7 +674,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		this.#pendingVersions.clear();
 		this.#tabMutations.clear();
 		for (const executorId of Object.keys(this.#inventories)) {
-			if (this.isHostReady(executorId)) void this.list(executorId).catch(() => undefined);
+			if (this.isHostReady(executorId)) void this.#list(executorId, 'reconnect').catch(() => undefined);
 		}
 	}
 
@@ -605,7 +709,7 @@ export class BrowserTabRegistry implements ExecutorHostChoices, BrowserViewerPor
 		this.#listRequests.delete(executorId);
 		for (const key of [...this.#tabMutations.keys()])
 			if (key.startsWith(prefix)) this.#tabMutations.delete(key);
-		for (const key of [...this.#sinks.keys()]) if (key.startsWith(prefix)) this.#sinks.delete(key);
+		for (const key of [...this.#sinks.keys()]) if (key.startsWith(prefix)) this.#releaseViewers(key);
 		this.#transport.forgetWatches((target) => target.executorId === executorId);
 	}
 }

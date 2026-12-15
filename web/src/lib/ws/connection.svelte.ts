@@ -6,7 +6,7 @@ import {
 	AUTH_REVOKED_CLOSE_CODE,
 	AUTH_UNAVAILABLE_CLOSE_CODE,
 } from '$shared/ws-auth';
-import type { PrimaryWsClientMessage } from '$shared/ws-protocol';
+import { isBrowserPreviewControlType, type PrimaryWsClientMessage } from '$shared/ws-protocol';
 import { createRandomId } from '$lib/utils/random-id';
 import { reconnectDelayMs } from './reconnect-policy';
 import { WsRequestError } from './ws-request-error';
@@ -96,6 +96,16 @@ export interface PrimaryWsConnectionPort {
 	onConnectionChange(listener: WsConnectionListener): () => void;
 }
 
+export interface BrowserPreviewParent {
+	isCurrent(): boolean;
+	probeHeartbeat(): void;
+	open(ticket: string): WebSocket;
+}
+
+export interface PairedConnectionPort extends PrimaryWsConnectionPort {
+	readonly browserPreviewParent: BrowserPreviewParent | null;
+}
+
 export interface WsRequestProgress {
 	readonly type: string;
 	readonly idleTimeoutMs: number;
@@ -137,6 +147,10 @@ function generateRequestId() {
 }
 
 export class WsConnection {
+	#browserPreviewParent: BrowserPreviewParent | null = null;
+	get browserPreviewParent(): BrowserPreviewParent | null {
+		return this.#browserPreviewParent;
+	}
 	#ws: WebSocket | null = null;
 	#activeSocket: WebSocket | null = null;
 	#messageLog: WsMessage[] = [];
@@ -261,9 +275,24 @@ export class WsConnection {
 				const now = Date.now();
 				this.#lastInboundAt = now;
 				this.#connectStartedAt = null;
-				this.#setConnected(true);
 				this.#hasEverConnected = true;
 				this.#ws = websocket;
+				const isCurrent = () =>
+					this.#ws === websocket &&
+					websocket.readyState === WebSocket.OPEN &&
+					isBrowserDataCurrent();
+				this.#browserPreviewParent = {
+					isCurrent,
+					probeHeartbeat: () => {
+						if (isCurrent()) void this.#sendHeartbeat();
+					},
+					open: (ticket) =>
+						new WebSocket(`${wsUrl.split('?')[0]}/browser-preview`, [
+							...webSocketProtocolsForAuth(token),
+							`garcon-browser-preview.${ticket}`,
+						]),
+				};
+				this.#setConnected(true);
 				this.#setConnectionStatus({
 					phase: 'connected',
 					reason: null,
@@ -281,6 +310,10 @@ export class WsConnection {
 				this.#lastInboundAt = Date.now();
 				try {
 					const data = JSON.parse(event.data as string) as Record<string, unknown>;
+					if (isBrowserPreviewControlType(data.type)) {
+						this.#consumeMessage(data, { connectionStartedAt });
+						return;
+					}
 
 					const rid = data.clientRequestId as string | undefined;
 					if (rid && this.#pendingRequests.has(rid)) {
@@ -448,6 +481,7 @@ export class WsConnection {
 	}
 
 	#setConnected(connected: boolean): void {
+		if (!connected) this.#browserPreviewParent = null;
 		if (this.isConnected === connected) return;
 		this.isConnected = connected;
 		for (const listener of [...this.#connectionListeners]) {

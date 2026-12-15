@@ -48,7 +48,7 @@
 		port: browserTabs,
 		ref,
 		get inputEnabled() {
-			return surface.tab !== null && surface.tab.holder !== 'agent';
+			return canResize;
 		},
 		get resizeAllowed() {
 			return canResize;
@@ -57,8 +57,16 @@
 			return surface.tab?.viewport ?? null;
 		},
 	});
+	let visibilityState = $state<typeof document.visibilityState>();
+	const preview = $derived(browserTabs.previewStatus);
 	const open = $derived(surface.view.kind === 'open');
-	const canResize = $derived(visible && open && surface.tab?.holder !== 'agent');
+	const canResize = $derived(
+		visible &&
+			open &&
+			surface.executorReady &&
+			!surface.isPending('control') &&
+			surface.tab?.holder !== 'agent',
+	);
 	const closeView = $derived(
 		presentation === 'mobile' ? () => void workspace.closeSurface(surfaceId) : undefined,
 	);
@@ -66,8 +74,12 @@
 		'mt-3 inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 	$effect(() => {
-		if (!visible || !open) return;
-		return viewer.watch();
+		if (!visible || !open || visibilityState !== 'visible' || viewer.decodePaused) return;
+		return untrack(() => viewer.watch());
+	});
+
+	$effect(() => {
+		if (preview !== 'live' && viewer.hasFrame) viewer.stale = true;
 	});
 
 	$effect(() => {
@@ -81,6 +93,8 @@
 
 	$effect(() => () => viewer.destroy());
 </script>
+
+<svelte:document bind:visibilityState />
 
 <div
 	class="flex h-full min-h-0 flex-col bg-background text-foreground"
@@ -107,7 +121,9 @@
 	{#if surface.view.kind === 'open'}
 		{@const current = surface.view.tab}
 		{#if surface.agentInControl}
-			<div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-info-border bg-status-info px-2 py-1 text-xs text-status-info-foreground">
+			<div
+				class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-status-info-border bg-status-info px-2 py-1 text-xs text-status-info-foreground"
+			>
 				<span role="status">{m.browser_agent_in_control()}</span>
 				<button
 					bind:this={takeControl}
@@ -122,11 +138,14 @@
 			</div>
 		{/if}
 		{#if current.dialog}
-			<BrowserDialogBanner
-				dialog={current.dialog}
-				busy={surface.agentInControl || surface.isPending('dialog') || !surface.executorReady}
-				onanswer={(accept, promptText) => void surface.answerDialog(accept, promptText)}
-			/>
+			{#key current.dialog.dialogId}
+				<BrowserDialogBanner
+					dialog={current.dialog}
+					busy={surface.agentInControl || surface.exclusiveBusy || !surface.executorReady}
+					onanswer={(dialogId, accept, promptText) =>
+						void surface.answerDialog(dialogId, accept, promptText)}
+				/>
+			{/key}
 		{/if}
 		<BrowserViewport
 			watching={surface.agentInControl}
@@ -134,7 +153,7 @@
 			controller={viewer}
 			label={m.browser_viewer_label({ title: browserTabLabel(current) })}
 		>
-			{#if !viewer.hasFrame}
+			{#if !viewer.hasFrame && !viewer.decodePaused && preview === 'live'}
 				<div
 					class="pointer-events-none absolute inset-0 grid place-items-center text-sm text-muted-foreground"
 					role="status"
@@ -142,12 +161,25 @@
 					{m.browser_waiting_for_page()}
 				</div>
 			{/if}
-			{#if !surface.executorReady}
+			{#if !surface.executorReady || preview !== 'live' || viewer.stale || viewer.decodePaused}
 				<div
 					class="absolute inset-x-0 top-0 border-b border-status-warning-border bg-status-warning px-3 py-1.5 text-xs text-status-warning-foreground"
 					role="status"
 				>
-					{m.browser_executor_reconnecting({ executor: surface.executorLabel })}
+					{#if viewer.decodePaused}
+						{m.browser_preview_paused()}
+					{:else if !surface.executorReady}
+						{m.browser_executor_reconnecting({ executor: surface.executorLabel })}
+					{:else if preview === 'unavailable' && browserTabs.streamConnected}
+						{m.browser_preview_unavailable()}
+					{:else if preview === 'reconnecting' || !browserTabs.streamConnected}
+						{m.browser_preview_reconnecting()}
+					{:else if preview !== 'live'}
+						{m.browser_preview_connecting()}
+					{/if}
+					{#if viewer.hasFrame}
+						{m.browser_preview_stale()}
+					{/if}
 				</div>
 			{/if}
 		</BrowserViewport>

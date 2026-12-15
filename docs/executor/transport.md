@@ -577,6 +577,38 @@ lane session, with at most 64 distinct primary installation method/integration
 pairs exempted; setup never bypasses byte budgets. A restarted worker, an expired grace,
 or a disposed executor leaves parked calls with an unknown outcome.
 
+## Web Preview Sockets
+
+The controller pairs each web client's primary `/ws` with at most one
+on-demand `/ws/browser-preview`. Forward both base-prefixed upgrades and
+offered subprotocols through reverse proxies without logging headers.
+Watch, unwatch, input, resize and results, errors and tab events stay on
+`/ws`. The preview socket carries only binary JPEG messages downstream and
+JSON frame acknowledgements upstream. It has no compression, topic
+subscriptions or primary fallback. File and image downloads use HTTP.
+Page-driven metadata on executor primary coalesces under pressure without
+retiring the session or displacing reliable control changes.
+
+The web app sends `browser-preview-ticket-request` on primary and matches
+`browser-preview-ticket` by request ID and primary generation. Each primary
+owns one random single-use ticket valid for ten seconds. Issuing a ticket
+invalidates the prior ticket, pending upgrade and child. At eight requests
+in a second, `browser-preview-ticket-refused` returns `retryAfterMs` and
+preserves the current child. Offer `garcon-v1`, the usual browser
+authentication and `garcon-browser-preview.<ticket>`. Only `garcon-v1`
+is selected. Never put tickets in URLs, logs or storage.
+The controller authenticates independently, checks exact unexpired parent
+claims (both Local if auth is disabled), consumes the ticket and rechecks the
+parent generation after upgrade. A shared login does not identify a parent.
+Logout, revocation, expiry, shutdown and parent retirement fence child delivery
+and cancel pending pairing. Child loss alone never retires primary.
+
+Pending and live children share a separate `max_ws_clients` quota; allow
+headroom for both sockets under the listener and proxy connection ceilings.
+Each child has a 2 MiB output budget including framing and a 4 KiB ACK limit.
+A fair drain and [per-watch credit](./browser.md) bound delivery; the two TCP
+streams isolate flow control but still share the controller event loop.
+
 ## Shutdown And Browser Isolation
 
 Shutdown rejects new HTTP and browser-WebSocket admissions with

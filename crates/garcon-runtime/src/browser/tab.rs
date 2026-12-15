@@ -22,7 +22,7 @@ pub(super) const SCREENCAST_QUALITIES: [u32; 3] = [70, 50, 35];
 pub(super) struct RefTarget {
     pub backend_node_id: i64,
     pub frame_id: Option<String>,
-    pub frame_url: String,
+    pub frame_url: Rc<str>,
 }
 
 pub(super) struct IsolatedFrame {
@@ -30,6 +30,12 @@ pub(super) struct IsolatedFrame {
     pub parent_session: String,
     pub frame_id: String,
     pub ready: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PendingTake {
+    Waiting,
+    DiscardFailedOpen,
 }
 
 pub(super) struct Tab {
@@ -42,6 +48,9 @@ pub(super) struct Tab {
     pub last_agent_activity_ms: Cell<i64>,
     pub watchers: RefCell<IndexMap<String, Rc<dyn BrowserFrameSink>>>,
     pub screencasting: Cell<bool>,
+    pub metrics_uncertain: Cell<bool>,
+    pub resume_requested: Cell<bool>,
+    pub last_frame_timestamp: Cell<Option<f64>>,
     pub frame_seq: Cell<u64>,
     pub last_frame: RefCell<Option<BrowserFrame>>,
     pub frame_retry: RefCell<IndexSet<String>>,
@@ -50,14 +59,23 @@ pub(super) struct Tab {
     pub refs: RefCell<HashMap<String, RefTarget>>,
     pub issued_refs: Cell<usize>,
     pub document_generation: Cell<u64>,
+    pub main_document_generation: Cell<u64>,
+    pub main_context: RefCell<Option<String>>,
+    pub context_number: Cell<Option<i64>>,
     pub isolated_sessions: RefCell<IndexMap<String, IsolatedFrame>>,
     pub dialog_origin: RefCell<Option<(String, String)>>,
     pub dialog_generation: Cell<u64>,
     pub prompt_default: RefCell<Option<String>>,
     pub inherited_origin: RefCell<Option<String>>,
     pub control_epoch: Cell<u64>,
+    pub handoff: Cell<Option<PendingTake>>,
+    pub metadata_dirty: Cell<bool>,
+    pub metadata_armed: Cell<bool>,
+    pub history_armed: Cell<bool>,
+    pub history_revision: Cell<u64>,
     pub screencast_lock: tokio::sync::Mutex<()>,
     pub screencast_quality: Cell<usize>,
+    pub reducing_capture: Cell<bool>,
     pub downloads_lock: tokio::sync::Mutex<()>,
     pub frames: RefCell<HashMap<String, String>>,
     pub input: mpsc::Sender<(u64, BrowserInputEvent)>,
@@ -113,6 +131,9 @@ impl Tab {
             last_agent_activity_ms: Cell::new(0),
             watchers: RefCell::default(),
             screencasting: Cell::new(false),
+            metrics_uncertain: Cell::default(),
+            resume_requested: Cell::default(),
+            last_frame_timestamp: Cell::default(),
             frame_seq: Cell::new(0),
             last_frame: RefCell::default(),
             frame_retry: RefCell::default(),
@@ -121,14 +142,23 @@ impl Tab {
             refs: RefCell::default(),
             issued_refs: Cell::default(),
             document_generation: Cell::default(),
+            main_document_generation: Cell::default(),
+            main_context: RefCell::default(),
+            context_number: Cell::default(),
             isolated_sessions: RefCell::default(),
             dialog_origin: RefCell::default(),
             dialog_generation: Cell::default(),
             prompt_default: RefCell::default(),
             inherited_origin: RefCell::default(),
             control_epoch: Cell::new(0),
+            handoff: Cell::default(),
+            metadata_dirty: Cell::default(),
+            metadata_armed: Cell::default(),
+            history_armed: Cell::default(),
+            history_revision: Cell::default(),
             screencast_lock: tokio::sync::Mutex::new(()),
             screencast_quality: Cell::new(0),
+            reducing_capture: Cell::default(),
             downloads_lock: tokio::sync::Mutex::new(()),
             input,
             automation: tokio::sync::Mutex::new(()),
@@ -152,6 +182,9 @@ impl Tab {
     }
 
     pub(super) fn can_claim(&self, actor: &BrowserActor) -> Result<(), DomainError> {
+        if self.handoff.get().is_some() {
+            return Err(errors::agent_in_control());
+        }
         match (self.holder(), actor) {
             (BrowserHolder::Agent, BrowserActor::User) => Err(errors::agent_in_control()),
             (BrowserHolder::User, BrowserActor::Agent { .. }) => Err(errors::user_in_control()),
@@ -215,6 +248,14 @@ impl Tab {
     }
 
     pub(super) fn agent_may_continue(&self, epoch: u64) -> Result<(), DomainError> {
+        self.check_agent_holder(epoch)?;
+        if self.handoff.get().is_some() {
+            return Err(errors::user_in_control());
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_agent_holder(&self, epoch: u64) -> Result<(), DomainError> {
         if self.closed.get() {
             return Err(errors::tab_not_found(&self.id));
         }
@@ -222,6 +263,12 @@ impl Tab {
             return Err(errors::user_in_control());
         }
         Ok(())
+    }
+
+    pub(super) fn invalidate_main_document(&self) {
+        self.main_document_generation
+            .set(self.main_document_generation.get() + 1);
+        self.main_context.take();
     }
 
     pub(super) fn forget_frame_refs(&self, frame_id: &str) {

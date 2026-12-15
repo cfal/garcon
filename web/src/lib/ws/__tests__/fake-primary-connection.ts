@@ -1,11 +1,50 @@
+import type { BrowserFrameMessage } from '$shared/browser';
 import type { PrimaryWsClientMessage } from '$shared/ws-protocol';
 import type {
-	PrimaryWsConnectionPort,
+	PairedConnectionPort,
+	BrowserPreviewParent,
 	WsConnectionListener,
 	WsMessageConsumer,
 } from '../connection.svelte.js';
 
-export class FakePrimaryConnection implements PrimaryWsConnectionPort {
+class FakeBrowserPreviewSocket {
+	readyState = 1;
+	protocol = 'garcon-v1';
+	onopen: (() => void) | null = null;
+	binaryType = 'blob';
+	onclose: ((event: { code: number }) => void) | null = null;
+	onmessage: ((event: { data: unknown }) => void) | null = null;
+	readonly sent: unknown[] = [];
+	send(value: string) {
+		this.sent.push(JSON.parse(value));
+	}
+	close(code = 1000) {
+		this.readyState = 3;
+		this.onclose?.({ code });
+	}
+	receive({ jpeg, ...frame }: BrowserFrameMessage) {
+		const header = new TextEncoder().encode(JSON.stringify(frame));
+		const bytes = new Uint8Array(4 + header.length + jpeg.length);
+		new DataView(bytes.buffer).setUint32(0, header.length);
+		bytes.set(header, 4);
+		bytes.set(jpeg, 4 + header.length);
+		this.onmessage?.({ data: bytes.buffer });
+	}
+}
+
+export class FakePrimaryConnection implements PairedConnectionPort {
+	browserPreviewParent: BrowserPreviewParent | null = null;
+	readonly probes: BrowserPreviewParent[] = [];
+	readonly children: FakeBrowserPreviewSocket[] = [];
+	attachBrowserPreview() {
+		const request = this.sent
+			.filter((message) => message.type === 'browser-preview-ticket-request')
+			.at(-1)!;
+		this.receive({ type: 'browser-preview-ticket', requestId: request.requestId, ticket: 'test' });
+		const socket = this.children.at(-1)!;
+		socket.onopen?.();
+		return socket;
+	}
 	isConnected = false;
 	readonly sent: PrimaryWsClientMessage[] = [];
 	readonly consumers = new Set<WsMessageConsumer>();
@@ -28,6 +67,16 @@ export class FakePrimaryConnection implements PrimaryWsConnectionPort {
 	}
 
 	setConnected(connected: boolean): void {
+		const parent: BrowserPreviewParent = {
+			isCurrent: () => this.browserPreviewParent === parent,
+			probeHeartbeat: () => this.probes.push(parent),
+			open: () => {
+				const socket = new FakeBrowserPreviewSocket();
+				this.children.push(socket);
+				return socket as unknown as WebSocket;
+			},
+		};
+		this.browserPreviewParent = connected ? parent : null;
 		this.isConnected = connected;
 		for (const listener of [...this.listeners]) listener(connected);
 	}

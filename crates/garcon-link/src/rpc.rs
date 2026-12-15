@@ -422,6 +422,12 @@ impl ExecutorRpc {
             && serialize(frame).is_ok_and(|wire| self.transport.channel.try_send(wire))
     }
 
+    pub fn offer_browser_metadata(&self, frame: &BrowserNotification) -> bool {
+        self.transport.lane == RpcLane::Primary
+            && self.active()
+            && serialize(frame).is_ok_and(|wire| self.transport.channel.try_send(wire))
+    }
+
     pub fn publish_browser_event(&self, frame: &BrowserNotification) {
         if !self.retired()
             && self.transport.connected()

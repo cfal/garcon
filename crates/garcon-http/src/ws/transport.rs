@@ -143,6 +143,7 @@ struct ClientIo<S> {
     socket: S,
     pending: BytesMut,
     hard_limit: usize,
+    strict_limit: bool,
     last_input: Instant,
     read_batch: ReadBatch,
     next_read: Bytes,
@@ -162,7 +163,8 @@ impl<S: AsyncWrite + Unpin> ClientIo<S> {
     }
 
     fn stage(&mut self, cx: &mut Context<'_>, bytes: &[u8]) -> io::Result<usize> {
-        if self.hard_limit != 0 && self.pending.len() > self.hard_limit {
+        let charge = if self.strict_limit { bytes.len() } else { 0 };
+        if self.hard_limit != 0 && self.pending.len().saturating_add(charge) > self.hard_limit {
             return Err(io::Error::other(
                 "WebSocket native send queue exceeded its limit",
             ));
@@ -250,6 +252,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
             socket,
             pending: BytesMut::new(),
             hard_limit: hard_write_limit,
+            strict_limit: false,
             last_input: Instant::now(),
             read_batch: ReadBatch::Ready,
             next_read: Bytes::new(),
@@ -274,6 +277,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
             state: Cell::new(SocketState::Open),
             local_close: Cell::new(None),
         }))
+    }
+
+    pub(super) fn browser_preview(
+        socket: S,
+        inbound: usize,
+        outbound: usize,
+    ) -> yawc::Result<Rc<Self>> {
+        let wire = Self::new(socket, false, inbound, outbound)?;
+        wire.socket.borrow_mut().strict_limit = true;
+        Ok(wire)
     }
 
     pub(crate) fn poll_frame(&self, cx: &mut Context<'_>) -> Poll<yawc::Result<BrowserRead>> {
@@ -402,6 +415,16 @@ fn unexpected_pending() -> WebSocketError {
 
 fn compression_failed() -> WebSocketError {
     io::Error::other("WebSocket broadcast compression failed").into()
+}
+
+pub(crate) trait PreviewTransport: PrimaryTransport {
+    fn send_binary(&self, payload: Bytes) -> SendResult;
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> PreviewTransport for BrowserTransport<S> {
+    fn send_binary(&self, payload: Bytes) -> SendResult {
+        self.deliver(payload.len(), || self.queue_frame(Frame::binary(payload)))
+    }
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> PrimaryTransport for BrowserTransport<S> {

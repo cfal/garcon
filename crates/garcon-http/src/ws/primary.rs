@@ -9,6 +9,7 @@ use garcon_contract::ws_events::{
     ClientRequestErrorCode, ClientRequestErrorMessage, SessionWsMessage, WsFaultMessage,
     WsPongMessage,
 };
+use garcon_contract::ws_protocol::BrowserPreviewControlClientMessage;
 use garcon_contract::ws_requests::{
     ChatReloadCancelRequest, ChatReloadRequest, ChatSubscribeRequest, ClientWsMessage,
     parse_client_ws_message,
@@ -162,6 +163,20 @@ impl PrimaryHandler {
     }
 
     async fn handle_raw(&self, peer: &Rc<PrimaryPeer>, raw: &Value) -> Option<Reply> {
+        if raw["type"] == "browser-preview-ticket-request" {
+            let Ok(BrowserPreviewControlClientMessage::BrowserPreviewTicketRequest { request_id }) =
+                BrowserPreviewControlClientMessage::deserialize(raw)
+            else {
+                return Some(Reply::fault("Invalid browser preview ticket request"));
+            };
+            if !garcon_contract::browser::is_valid_browser_id(&request_id) {
+                return Some(Reply::fault("Invalid browser preview ticket request"));
+            }
+            let message = peer.issue_ticket(&request_id)?;
+            return serde_json::to_vec(&message)
+                .ok()
+                .map(|bytes| Reply::encoded(bytes.into()));
+        }
         match read_browser_terminal_message(raw) {
             Ok(Some(message)) => {
                 self.terminal_streams.message(peer, Some(message)).await;
@@ -247,9 +262,6 @@ impl PrimaryRequests for PrimaryHandler {
 
     fn drained(&self, peer: &Rc<PrimaryPeer>) {
         self.terminal_streams.drained(peer);
-        if let Some(browser) = &self.browser {
-            browser.drained(peer);
-        }
     }
 }
 

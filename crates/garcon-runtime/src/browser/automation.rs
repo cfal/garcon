@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -9,7 +10,7 @@ use garcon_interface::domain_error::DomainError;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use super::cdp::CdpConnection;
+use super::cdp::{CdpConnection, DEFAULT_CALL_TIMEOUT};
 use super::errors;
 use super::keys;
 use super::runtime::{BrowserRuntime, check_agent_access, denies, wait_for_load};
@@ -95,7 +96,7 @@ const SELECT_OPTIONS_FUNCTION: &str = "function (values) {
 }";
 
 struct Page<'a> {
-    phase: AutomationPhase,
+    phase: AutomationPhase<'a>,
     runtime: &'a BrowserRuntime,
     connection: Rc<CdpConnection>,
     tab: &'a Rc<Tab>,
@@ -103,9 +104,9 @@ struct Page<'a> {
     epoch: u64,
 }
 
-enum AutomationPhase {
+enum AutomationPhase<'a> {
     Preflight,
-    Dispatch,
+    Dispatch(&'a Cell<bool>),
 }
 
 impl Page<'_> {
@@ -114,7 +115,7 @@ impl Page<'_> {
     }
 
     async fn call(&self, method: &str, params: Value) -> Result<Value, DomainError> {
-        if matches!(self.phase, AutomationPhase::Dispatch) {
+        if matches!(self.phase, AutomationPhase::Dispatch(_)) {
             self.fence()?;
         }
         self.call_session(&self.tab.session_id, method, params)
@@ -131,8 +132,26 @@ impl Page<'_> {
             return Err(errors::user_in_control());
         }
         self.tab.can_claim(self.actor)?;
+        if let AutomationPhase::Dispatch(dispatched) = self.phase
+            && (method.starts_with("Input.")
+                || matches!(
+                    method,
+                    "DOM.focus"
+                        | "DOM.scrollIntoViewIfNeeded"
+                        | "DOM.setFileInputFiles"
+                        | "Runtime.callFunctionOn"
+                ))
+        {
+            dispatched.set(true);
+        }
         self.connection
-            .call(Some(session), method, params)
+            .agent_call(
+                &self.tab.session_id,
+                session,
+                method,
+                params,
+                DEFAULT_CALL_TIMEOUT,
+            )
             .await
             .map_err(errors::from_cdp)
     }
@@ -397,10 +416,10 @@ pub(super) async fn authorize_focus(
             )
             .await
             .map_err(errors::from_cdp)?;
-        let focused = connection.call(Some(&session),"Runtime.evaluate",json!({
+        let focused = connection.agent_call(&tab.session_id,&session,"Runtime.evaluate",json!({
                 "contextId":world["executionContextId"],
                 "expression":"(() => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el; })()"
-            })).await.map_err(errors::from_cdp)?;
+            }),DEFAULT_CALL_TIMEOUT).await.map_err(errors::from_cdp)?;
         let object = focused["result"]["objectId"].as_str().ok_or_else(unknown)?;
         let description = connection
             .call(
@@ -566,11 +585,13 @@ impl Page<'_> {
     }
 
     async fn scroll_offsets(&self, point: (f64, f64)) -> Result<Value, DomainError> {
+        let context = self.authorized_context().await?;
         let (x, y) = point;
         let offsets = self
             .call(
                 "Runtime.evaluate",
                 json!({
+                    "uniqueContextId": context,
                     "expression": format!(
                         "(() => {{ const offsets = [scrollX, scrollY]; for (let node = document.elementFromPoint({x}, {y}); node; node = node.parentElement) offsets.push(node.scrollLeft, node.scrollTop); return offsets; }})()"
                     ),
@@ -608,14 +629,41 @@ impl Page<'_> {
             .map(|_| ())
     }
 
-    async fn evaluate(&self, expression: &str) -> Result<Value, DomainError> {
+    async fn authorized_context(&self) -> Result<String, DomainError> {
+        let changed =
+            || errors::action_failed("The authorized browser document is no longer available.");
+        let context = self.tab.main_context.borrow().clone().ok_or_else(changed)?;
+        let generation = self.tab.main_document_generation.get();
+        self.runtime
+            .authorized_document(self.tab, self.actor)
+            .await?;
         self.fence()?;
+        if self.tab.main_document_generation.get() != generation
+            || self.tab.main_context.borrow().as_ref() != Some(&context)
+        {
+            return Err(changed());
+        }
+        Ok(context)
+    }
+
+    async fn evaluate(
+        &self,
+        expression: &str,
+        mutation: Option<&Cell<bool>>,
+    ) -> Result<Value, DomainError> {
+        let context = self.authorized_context().await?;
+        let generation = self.tab.main_document_generation.get();
+        if let Some(dispatched) = mutation {
+            dispatched.set(true);
+        }
         let mut result = self
             .connection
-            .call_with_timeout(
-                Some(&self.tab.session_id),
+            .agent_call(
+                &self.tab.session_id,
+                &self.tab.session_id,
                 "Runtime.evaluate",
                 json!({
+                    "uniqueContextId": context,
                     "expression": expression,
                     "returnByValue": true,
                     "awaitPromise": true,
@@ -625,6 +673,14 @@ impl Page<'_> {
             )
             .await
             .map_err(errors::from_cdp)?;
+        self.fence()?;
+        if self.tab.main_document_generation.get() != generation
+            || self.tab.main_context.borrow().as_ref() != Some(&context)
+        {
+            return Err(errors::action_failed(
+                "The browser document changed during evaluation.",
+            ));
+        }
         if let Some(exception) = result.get("exceptionDetails") {
             return Err(errors::action_failed(format!(
                 "Evaluation threw: {}",
@@ -695,7 +751,8 @@ pub(super) async fn preflight(
         }
         BrowserAutomationAction::Upload { reference, paths } => {
             authorize_upload(&page, reference).await?;
-            return validate_upload_paths(paths).await;
+            validate_upload_paths(paths).await?;
+            return validate_upload_target(&page, reference).await;
         }
         BrowserAutomationAction::Scroll {
             reference: None, ..
@@ -721,9 +778,10 @@ pub(super) async fn run(
     actor: &BrowserActor,
     action: &BrowserAutomationAction,
     epoch: u64,
+    dispatched: &Cell<bool>,
 ) -> Result<BrowserAutomationResult, DomainError> {
     let page = Page {
-        phase: AutomationPhase::Dispatch,
+        phase: AutomationPhase::Dispatch(dispatched),
         runtime,
         connection: runtime.connection(tab)?,
         tab,
@@ -778,11 +836,11 @@ pub(super) async fn run(
                 Some("editable") => {
                     let context = page.observe_edit(&target, text).await?;
                     let edit = page.replace_selection(reference, text).await;
-                    let observed = page.connection.call(Some(&tab.session_id), "Runtime.evaluate", json!({
+                    let observed = page.call("Runtime.evaluate", json!({
                         "contextId":context,"expression":"globalThis.finishEdit()","returnByValue":true
                     })).await;
                     edit?;
-                    if observed.map_err(errors::from_cdp)?["result"]["value"] != true {
+                    if observed?["result"]["value"] != true {
                         return Err(rejected_value(reference, text));
                     }
                 }
@@ -827,6 +885,9 @@ pub(super) async fn run(
                     json!([{"value": values}]),
                 )
                 .await?;
+            if matches!(matched.as_i64(), Some(-2..=0)) {
+                dispatched.set(false);
+            }
             match matched.as_i64() {
                 Some(-1) => Err(errors::action_failed(format!(
                     "Element {reference} is not a select element."
@@ -882,7 +943,7 @@ pub(super) async fn run(
                 json!(expression),
                 BROWSER_MAX_EVALUATE_RESULT_BYTES
             );
-            let mut result = page.evaluate(&script).await?;
+            let mut result = page.evaluate(&script, Some(dispatched)).await?;
             page.fence()?;
             let (value_json, truncated) = match result["value"].take() {
                 Value::String(mut text) => {
@@ -911,10 +972,17 @@ pub(super) async fn run(
     }
 }
 
+struct SnapshotFrame {
+    label: Option<String>,
+    id: Option<String>,
+    url: Rc<str>,
+    denied: bool,
+}
+
 async fn snapshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainError> {
     let generation = page.tab.document_generation.get();
     let tree = page.call("Page.getFrameTree", json!({})).await?;
-    let mut frames: Vec<(Option<String>, Option<String>, String, bool)> = Vec::new();
+    let mut frames = Vec::new();
     let mut queue = vec![(&tree["frameTree"], true)];
     let mut omitted = false;
     while let Some((node, main)) = queue.pop() {
@@ -926,7 +994,12 @@ async fn snapshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainErro
         if main {
             let origin = super::runtime::document_origin(page.tab, frame);
             check_agent_access(page.actor, &origin)?;
-            frames.push((None, None, origin, false));
+            frames.push(SnapshotFrame {
+                label: None,
+                id: None,
+                url: origin.into(),
+                denied: false,
+            });
         } else {
             let url = super::runtime::document_origin(page.tab, frame);
             let denied = check_agent_access(page.actor, &url).is_err();
@@ -934,12 +1007,12 @@ async fn snapshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainErro
             if denied {
                 label.push_str(" (not shown: the site policy denies agent access)");
             }
-            frames.push((
-                Some(label),
-                frame["id"].as_str().map(str::to_owned),
-                url,
+            frames.push(SnapshotFrame {
+                label: Some(label),
+                id: frame["id"].as_str().map(str::to_owned),
+                url: url.into(),
                 denied,
-            ));
+            });
         }
         omitted |= node["childFrames"]
             .as_array()
@@ -957,9 +1030,9 @@ async fn snapshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainErro
     }
     let mut trees = Vec::with_capacity(frames.len());
     let mut remaining = snapshot::MAX_NODES;
-    for (label, frame_id, _, denied) in &frames {
-        let mut label = label.clone();
-        let mut result = match (frame_id, denied) {
+    for frame in &frames {
+        let mut label = frame.label.clone();
+        let mut result = match (&frame.id, frame.denied) {
             (_, true) => Value::Null,
             (None, false) => page.call("Accessibility.getFullAXTree", json!({})).await?,
             (Some(id), false) => page
@@ -997,13 +1070,13 @@ async fn snapshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainErro
     let mut refs = page.tab.refs.borrow_mut();
     refs.clear();
     for (reference, backend_node_id, frame_index) in &rendered.refs {
-        let (_, frame_id, frame_url, _) = &frames[*frame_index];
+        let frame = &frames[*frame_index];
         refs.insert(
             reference.clone(),
             RefTarget {
                 backend_node_id: *backend_node_id,
-                frame_id: frame_id.clone(),
-                frame_url: frame_url.clone(),
+                frame_id: frame.id.clone(),
+                frame_url: Rc::clone(&frame.url),
             },
         );
     }
@@ -1023,6 +1096,47 @@ async fn validate_upload_paths(paths: &[String]) -> Result<(), DomainError> {
     Ok(())
 }
 
+fn not_file_input(reference: &str) -> DomainError {
+    errors::action_failed(format!("Element {reference} is not a file input."))
+}
+
+async fn validate_upload_target(page: &Page<'_>, reference: &str) -> Result<(), DomainError> {
+    let target = page.target(reference)?;
+    let description = page
+        .call(
+            "DOM.describeNode",
+            json!({
+                "backendNodeId": target.backend_node_id, "depth": 0
+            }),
+        )
+        .await?;
+    if page.target(reference)?.backend_node_id != target.backend_node_id {
+        return Err(errors::stale_ref(reference));
+    }
+    let node = &description["node"];
+    let name = node["localName"]
+        .as_str()
+        .ok_or_else(|| errors::stale_ref(reference))?;
+    if name == "input"
+        && node["attributes"].as_array().is_some_and(|attributes| {
+            attributes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|[attribute_name, attribute_value]| {
+                    attribute_name == "type"
+                        && attribute_value
+                            .as_str()
+                            .is_some_and(|value| value.eq_ignore_ascii_case("file"))
+                })
+        })
+    {
+        Ok(())
+    } else {
+        Err(not_file_input(reference))
+    }
+}
+
 async fn upload(
     page: &Page<'_>,
     reference: &str,
@@ -1035,9 +1149,16 @@ async fn upload(
         json!({"files": paths, "backendNodeId": target.backend_node_id}),
     )
     .await
-    .map_err(|error| match error.code.as_str() {
-        "BROWSER_USER_IN_CONTROL" | "BROWSER_TAB_NOT_FOUND" => error,
-        _ => errors::action_failed(format!("Element {reference} is not a file input.")),
+    .map_err(|error| {
+        if error.code.as_str() == "BROWSER_ACTION_FAILED"
+            && error.message == "Node is not a file input element"
+        {
+            if let AutomationPhase::Dispatch(dispatched) = page.phase {
+                dispatched.set(false);
+            }
+            return not_file_input(reference);
+        }
+        error
     })?;
     Ok(BrowserAutomationResult::Done)
 }
@@ -1105,12 +1226,13 @@ async fn wait(
                 .await?;
             let url_seen = url_includes.is_none_or(|fragment| url.contains(fragment));
             let text_seen = match &probe {
-                Some(probe) => match page.evaluate(probe).await {
+                Some(probe) => match page.evaluate(probe, None).await {
                     Ok(result) => result["value"] == Value::Bool(true),
                     Err(error)
                         if matches!(
                             error.code.as_str(),
                             "BROWSER_USER_IN_CONTROL"
+                                | "BROWSER_SITE_DENIED"
                                 | "BROWSER_TAB_NOT_FOUND"
                                 | "BROWSER_UNAVAILABLE"
                         ) =>

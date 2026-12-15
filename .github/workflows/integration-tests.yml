@@ -117,6 +117,13 @@ jobs:
           test -x "$antigravity_bin"
           echo "ANTIGRAVITY_BIN=$antigravity_bin" >> "$GITHUB_ENV"
 
+      - name: Locate Chrome for executor browser tests
+        if: ${{ matrix.suite.script }}
+        run: |
+          chrome="$(command -v google-chrome)" || { echo "::error::Missing google-chrome for executor browser tests"; exit 1; }
+          test -x "$chrome"
+          echo "GARCON_TEST_BROWSER_EXECUTABLE=$chrome" >> "$GITHUB_ENV"
+
       - name: Run server integration tests
         working-directory: integration-tests
         env:
@@ -764,6 +771,12 @@ jobs:
         timeout-minutes: 10
         working-directory: integration-tests
         run: bunx playwright install --with-deps webkit
+
+      - name: Locate Chrome for executor browser tests
+        run: |
+          chrome="$(command -v google-chrome)" || { echo "::error::Missing google-chrome for executor browser tests"; exit 1; }
+          test -x "$chrome"
+          echo "GARCON_TEST_BROWSER_EXECUTABLE=$chrome" >> "$GITHUB_ENV"
 
       - name: Run WebKit E2E
         timeout-minutes: 5

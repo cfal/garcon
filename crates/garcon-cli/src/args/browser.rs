@@ -15,8 +15,16 @@ use crate::{
     errors::{CliError, argument_error},
 };
 
-pub const BROWSER_STRING_OPTIONS: &[&str] =
-    &["button", "ref", "dx", "dy", "text", "url", "timeout-ms"];
+pub const BROWSER_STRING_OPTIONS: &[&str] = &[
+    "button",
+    "ref",
+    "dx",
+    "dy",
+    "text",
+    "url",
+    "timeout-ms",
+    "dialog-id",
+];
 pub const BROWSER_BOOLEAN_OPTIONS: &[&str] = &["double", "submit"];
 const BROWSER_ACTIONS: &[&str] = &[
     "tabs",
@@ -66,6 +74,7 @@ pub enum BrowserOperation {
     },
     Dialog {
         tab_id: String,
+        dialog_id: String,
         accept: bool,
         prompt_text: Option<String>,
     },
@@ -111,7 +120,7 @@ pub fn parse_browser_cli_command(
         "scroll" => &["ref", "dx", "dy"],
         "wait" => &["text", "url", "timeout-ms"],
         "screenshot" => &["output", "force"],
-        "dialog" => &["text"],
+        "dialog" => &["dialog-id", "text"],
         action if BROWSER_ACTIONS.contains(&action) => &[],
         _ => {
             return Err(argument_error(format!(
@@ -315,11 +324,20 @@ pub fn parse_browser_cli_command(
             }
             BrowserOperation::Dialog {
                 tab_id: tab(id)?,
+                dialog_id: parsed
+                    .text("dialog-id")
+                    .filter(|id| garcon_contract::browser::is_valid_dialog_id(id))
+                    .ok_or_else(|| argument_error("browser dialog requires --dialog-id <id>"))?
+                    .to_owned(),
                 accept,
                 prompt_text,
             }
         }
-        ("dialog", _) => return Err(usage("<tab-id> accept|dismiss [--text <prompt-text>]")),
+        ("dialog", _) => {
+            return Err(usage(
+                "<tab-id> accept|dismiss --dialog-id <id> [--text <prompt-text>]",
+            ));
+        }
         (_, _) => return Err(usage("<tab-id>")),
     };
     if !reads_stdin {

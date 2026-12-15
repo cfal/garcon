@@ -11,7 +11,7 @@ import {
 } from '$lib/browser/tabs/__tests__/browser-test-fixtures.svelte.js';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
 import { FakePrimaryConnection } from '$lib/ws/__tests__/fake-primary-connection.js';
-import type { BrowserTab } from '$shared/browser';
+import { BROWSER_MAX_TEXT_BYTES, type BrowserTab } from '$shared/browser';
 import BrowserSurface from '../BrowserSurface.svelte';
 import { BrowserSurfaceState } from '../browser-surface-state.svelte.js';
 
@@ -27,6 +27,7 @@ vi.mock('$lib/context', () => ({
 }));
 
 const ref: BrowserTabRef = { executorId: 'local', runtimeId: 'runtime-1', tabId: 'tab-1' };
+const busyNotice = 'The tab was busy. Check the page before retrying.';
 
 let registry: BrowserTabRegistry;
 let api: ReturnType<typeof fakeBrowserApi>;
@@ -50,6 +51,16 @@ async function mount(tab: BrowserTab | null, list = browserList({ tabs: tab ? [t
 	render(BrowserSurface, { tab: ref, presentation: 'window-main', visible: true });
 }
 
+function rejectInput() {
+	connection.receive({
+		type: 'browser-error',
+		executorId: ref.executorId,
+		tabId: ref.tabId,
+		code: 'BROWSER_AGENT_IN_CONTROL',
+		message: 'An agent controls this browser tab. Take control to use it.',
+	});
+}
+
 beforeEach(() => {
 	workspace = {
 		closeBrowserTab: vi.fn(async () => undefined),
@@ -65,10 +76,99 @@ afterEach(() => {
 });
 
 describe('BrowserSurface', () => {
+	it.each([
+		['connecting', 'Connecting to preview...'],
+		['reconnecting', 'Reconnecting to preview...'],
+		['live', 'Waiting for the page...'],
+		['unavailable', /proxy.*ws\/browser-preview/],
+	] as const)('shows the %s preview state', async (status, message) => {
+		const preview = vi.spyOn(BrowserTabRegistry.prototype, 'previewStatus', 'get').mockReturnValue(status);
+		try {
+			await mount(browserTab());
+			expect(screen.getByText(message)).toBeTruthy();
+			if (status !== 'unavailable') expect(screen.queryByText(/proxy/)).toBeNull();
+		} finally {
+			preview.mockRestore();
+		}
+	});
+
+	it.each([6000, null])('recovers after retry timeout with first decode settling at %s ms', async (firstAt) => {
+		const attach = vi.spyOn(BrowserTabRegistry.prototype, 'attachViewer');
+		let resolve!: (image: Pick<ImageBitmap, 'close'>) => void;
+		const decode = vi.fn(() => new Promise<Pick<ImageBitmap, 'close'>>((done) => (resolve = done)));
+		vi.stubGlobal('createImageBitmap', decode);
+		try {
+			await mount(browserTab());
+			vi.useFakeTimers();
+			const consume = vi.fn();
+			attach.mock.calls[0][1]({
+				...ref,
+				type: 'browser-frame',
+				watchId: 'watch',
+				seq: 1,
+				jpeg: new Uint8Array([1]),
+				width: 10,
+				height: 10,
+				viewportWidth: 10,
+				viewportHeight: 10,
+				isCurrent: () => true,
+				consume,
+			});
+			const first = resolve;
+			if (firstAt !== null) {
+				await vi.advanceTimersByTimeAsync(firstAt);
+				const closeFirst = vi.fn();
+				first({ close: closeFirst });
+				await vi.advanceTimersByTimeAsync(0);
+				expect(closeFirst).toHaveBeenCalledOnce();
+				expect(consume).not.toHaveBeenCalled();
+			}
+			await vi.advanceTimersByTimeAsync(10000 - (firstAt ?? 0));
+			expect(screen.getByText(/Preview paused/)).toBeTruthy();
+			await vi.advanceTimersByTimeAsync(30000);
+			expect(decode).toHaveBeenCalledTimes(2);
+			expect(consume).toHaveBeenCalledOnce();
+			expect(attach).toHaveBeenCalledOnce();
+			const close = vi.fn();
+			resolve({ close });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(close).toHaveBeenCalledOnce();
+			expect(screen.queryByText(/Preview paused/)).toBeNull();
+			expect(attach).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+			vi.unstubAllGlobals();
+			attach.mockRestore();
+		}
+	});
+
+	it('releases demand while hidden and returns with a fresh watch', async () => {
+		const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+		try {
+			await mount(browserTab());
+			const watches = () => connection.sent.filter((message) => message.type === 'browser-watch');
+			expect(watches()).toHaveLength(0);
+			for (const next of ['visible', 'hidden', 'visible'] as const) {
+				visibility.mockReturnValue(next);
+				await fireEvent(document, new Event('visibilitychange'));
+				if (next === 'hidden') expect(connection.sent.at(-1)?.type).toBe('browser-unwatch');
+			}
+			expect(watches()).toHaveLength(2);
+			expect(watches()[0].watchId).not.toBe(watches()[1].watchId);
+		} finally {
+			visibility.mockRestore();
+		}
+	});
+
 	it.each([null, ''])('accepts a prompt with response %j', async (promptText) => {
 		await mount(
 			browserTab({
-				dialog: { kind: 'prompt', message: 'Question', defaultPrompt: 'x'.repeat(2000) },
+				dialog: {
+					dialogId: 'd',
+					kind: 'prompt',
+					message: 'Question',
+					defaultPrompt: 'x'.repeat(2000),
+				},
 			}),
 		);
 		if (promptText !== null)
@@ -76,7 +176,7 @@ describe('BrowserSurface', () => {
 				target: { value: promptText },
 			});
 		await fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
-		expect(api.dialog).toHaveBeenCalledWith({ ...ref, accept: true, promptText });
+		expect(api.dialog).toHaveBeenCalledWith({ ...ref, dialogId: 'd', accept: true, promptText });
 	});
 
 	it('forwards input-only text once without duplicating composition or paste', async () => {
@@ -166,9 +266,72 @@ describe('BrowserSurface', () => {
 		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Take control' }));
 	});
 
+	it('asks for a manual retry when an agent close blocks input and later fails', async () => {
+		await mount(browserTab({ holder: 'user' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Let agent continue' }));
+		await waitFor(() => expect(registry.tab(ref)?.holder).toBe('none'));
+		const send = vi.spyOn(registry, 'sendInput');
+		const input = document.querySelector('textarea')!;
+		await fireEvent.paste(input, { clipboardData: { getData: () => 'first' } });
+		expect(send).toHaveBeenCalledWith(ref, { kind: 'text', text: 'first' });
+		rejectInput();
+		expect((await screen.findByRole('alert')).textContent).toContain(busyNotice);
+		api.list.mockResolvedValueOnce(browserList({ tabs: [browserTab({ holder: 'none' })] }));
+		await registry.list(ref.executorId);
+		expect(screen.getByRole('alert').textContent).toContain(busyNotice);
+		await fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(send).toHaveBeenCalledTimes(1);
+		await fireEvent.paste(input, { clipboardData: { getData: () => 'retry' } });
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(send).toHaveBeenLastCalledWith(ref, { kind: 'text', text: 'retry' });
+	});
+
+	it('warns without replaying a paste when only its first chunk was accepted', async () => {
+		await mount(browserTab({ holder: 'none' }));
+		const send = vi.spyOn(registry, 'sendInput').mockReturnValue(true);
+		const first = 'a'.repeat(BROWSER_MAX_TEXT_BYTES);
+		await fireEvent.paste(document.querySelector('textarea')!, {
+			clipboardData: { getData: () => `${first}tail` },
+		});
+		expect(send.mock.calls).toEqual([
+			[ref, { kind: 'text', text: first }],
+			[ref, { kind: 'text', text: 'tail' }],
+		]);
+		connection.receive({
+			type: 'browser-tab-updated',
+			executorId: ref.executorId,
+			runtimeId: ref.runtimeId,
+			tab: browserTab({ holder: 'user' }),
+		});
+		rejectInput();
+		expect((await screen.findByRole('alert')).textContent).toContain(busyNotice);
+		expect(send).toHaveBeenCalledTimes(2);
+	});
+
+	it('shows the busy notice for a rejected resize without any user input', async () => {
+		await mount(browserTab({ holder: 'none' }));
+		const send = vi.spyOn(registry, 'sendInput');
+		const detach = registry.attachViewer(ref, vi.fn(), (result) => result?.resizeId === 'resize');
+		connection.receive({
+			...ref,
+			type: 'browser-resize-result',
+			resizeId: 'resize',
+			ok: false,
+			retryable: false,
+			code: 'BROWSER_AGENT_IN_CONTROL',
+			message: 'Resize failed',
+		});
+		detach();
+		expect((await screen.findByRole('alert')).textContent).toContain(busyNotice);
+		expect(send).not.toHaveBeenCalled();
+	});
+
 	it('moves viewer focus to Take control when an agent claims the tab', async () => {
 		await mount(browserTab({ holder: 'none' }));
 		document.querySelector('textarea')!.focus();
+		rejectInput();
+		await screen.findByRole('alert');
 		connection.receive({
 			type: 'browser-tab-updated',
 			executorId: ref.executorId,
@@ -176,12 +339,15 @@ describe('BrowserSurface', () => {
 			tab: browserTab({ holder: 'agent' }),
 		});
 		const take = await screen.findByRole('button', { name: 'Take control' });
+		expect(screen.queryByRole('alert')).toBeNull();
 		expect(document.activeElement).toBe(take);
 	});
 
 	it('keeps takeover above a scrollable, read-only long agent dialog', async () => {
 		const message = 'line\n'.repeat(400);
-		await mount(browserTab({ holder: 'agent', dialog: { kind: 'confirm', message } }));
+		await mount(
+			browserTab({ holder: 'agent', dialog: { dialogId: 'd', kind: 'confirm', message } }),
+		);
 		const banner = screen.getByRole('form');
 		banner.parentElement!.style.width = '320px';
 		const take = screen.getByRole('button', { name: 'Take control' });
@@ -192,6 +358,40 @@ describe('BrowserSurface', () => {
 		for (const button of banner.querySelectorAll('button')) expect(button.disabled).toBe(true);
 		await fireEvent.submit(banner);
 		expect(api.dialog).not.toHaveBeenCalled();
+	});
+
+	it('suppresses input while Take is pending even after a holder update', async () => {
+		await mount(browserTab({ holder: 'agent' }));
+		const send = vi.spyOn(registry, 'sendInput');
+		let finish!: () => void;
+		const pending = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
+		const tab = browserTab({ holder: 'user' });
+		api.control.mockImplementationOnce(async () => {
+			await pending;
+			return { runtimeId: ref.runtimeId, tab };
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Take control' }));
+		connection.receive({
+			type: 'browser-tab-updated',
+			executorId: ref.executorId,
+			runtimeId: ref.runtimeId,
+			tab,
+		});
+		await waitFor(() => expect(registry.tab(ref)?.holder).toBe('user'));
+		const input = document.querySelector('textarea')!;
+		await fireEvent.keyDown(input, { key: 'a', code: 'KeyA' });
+		expect(send).not.toHaveBeenCalled();
+		finish();
+		await waitFor(() =>
+			expect(screen.getAllByRole('button', { name: 'Let agent continue' })[0]).toHaveProperty(
+				'disabled',
+				false,
+			),
+		);
+		await fireEvent.keyDown(input, { key: 'b', code: 'KeyB' });
+		expect(send).toHaveBeenCalledOnce();
 	});
 
 	it('keeps the stream unobscured and offers keyboard-focusable control above it', async () => {
@@ -209,7 +409,28 @@ describe('BrowserSurface', () => {
 		expect(api.control).toHaveBeenCalledWith({ ...ref, action: 'take' });
 		await waitFor(() => expect(status.isConnected).toBe(false));
 		expect(screen.getAllByRole('button', { name: 'Let agent continue' }).length).toBeGreaterThan(0);
-		expect(connection.sent).toContainEqual({ type: 'browser-watch', ...ref });
+		expect(connection.sent).toContainEqual({
+			type: 'browser-watch',
+			...ref,
+			watchId: expect.any(String),
+		});
+	});
+
+	it('retains a failed address for correction on the same tab', async () => {
+		await mount(browserTab());
+		api.navigate.mockRejectedValueOnce(new Error('Navigation failed'));
+		const address = screen.getByRole<HTMLInputElement>('textbox', { name: 'Address' });
+		await fireEvent.input(address, { target: { value: 'failed.example' } });
+		await fireEvent.submit(address.closest('form')!);
+		await screen.findByText('Navigation failed');
+		expect(address.value).toBe('failed.example');
+		expect(registry.tab(ref)).not.toBeNull();
+		await fireEvent.input(address, { target: { value: 'corrected.example' } });
+		await fireEvent.submit(address.closest('form')!);
+		expect(api.navigate).toHaveBeenLastCalledWith({
+			...ref,
+			navigation: { kind: 'url', url: 'corrected.example' },
+		});
 	});
 
 	it('keeps a newer address draft when navigation completes', async () => {
@@ -252,22 +473,60 @@ describe('BrowserSurface', () => {
 		expect(api.navigate).toHaveBeenLastCalledWith({ ...ref, navigation: { kind: 'reload' } });
 	});
 
+	it('resets a draft even for an identical replacement prompt', async () => {
+		const dialog = {
+			dialogId: 'first',
+			kind: 'prompt' as const,
+			message: 'Question',
+			defaultPrompt: 'default',
+		};
+		await mount(browserTab({ dialog }));
+		const response = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Response' });
+		await fireEvent.input(response(), { target: { value: 'private draft' } });
+		connection.receive({
+			type: 'browser-tab-updated',
+			executorId: ref.executorId,
+			runtimeId: ref.runtimeId,
+			tab: browserTab({ dialog: { ...dialog, dialogId: 'second' } }),
+		});
+		await waitFor(() => expect(response().value).toBe('default'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
+		expect(api.dialog).toHaveBeenCalledWith({
+			...ref,
+			dialogId: 'second',
+			accept: true,
+			promptText: null,
+		});
+	});
+
 	it('answers a prompt dialog with the typed text or dismisses it', async () => {
 		await mount(
-			browserTab({ dialog: { kind: 'prompt', message: 'Your name?', defaultPrompt: 'Ada' } }),
+			browserTab({
+				dialog: { dialogId: 'd', kind: 'prompt', message: 'Your name?', defaultPrompt: 'Ada' },
+			}),
 		);
 		expect(screen.getByText('Your name?')).toBeTruthy();
 		const response = screen.getByRole<HTMLInputElement>('textbox', { name: 'Response' });
 		expect(response.value).toBe('Ada');
 		await fireEvent.input(response, { target: { value: 'Grace' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
-		expect(api.dialog).toHaveBeenCalledWith({ ...ref, accept: true, promptText: 'Grace' });
+		expect(api.dialog).toHaveBeenCalledWith({
+			...ref,
+			dialogId: 'd',
+			accept: true,
+			promptText: 'Grace',
+		});
 	});
 
 	it('dismisses a confirm dialog without prompt text', async () => {
-		await mount(browserTab({ dialog: { kind: 'confirm', message: 'Continue?' } }));
+		await mount(browserTab({ dialog: { dialogId: 'd', kind: 'confirm', message: 'Continue?' } }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-		expect(api.dialog).toHaveBeenCalledWith({ ...ref, accept: false, promptText: null });
+		expect(api.dialog).toHaveBeenCalledWith({
+			...ref,
+			dialogId: 'd',
+			accept: false,
+			promptText: null,
+		});
 	});
 
 	it('explains why a tab ended and why the browser cannot start', async () => {

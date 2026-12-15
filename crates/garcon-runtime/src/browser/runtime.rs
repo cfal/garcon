@@ -8,11 +8,11 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use garcon_contract::browser::{
-    BROWSER_MAX_TABS, BrowserActor, BrowserAutomationAction, BrowserAutomationRequest,
-    BrowserAutomationResponse, BrowserCloseReason, BrowserCloseRequest, BrowserCloseResponse,
-    BrowserControlAction, BrowserControlRequest, BrowserDialog, BrowserDialogKind,
-    BrowserDialogRequest, BrowserEvent, BrowserFrame, BrowserHolder, BrowserInputEvent,
-    BrowserInputRequest, BrowserList, BrowserNavigateRequest, BrowserNavigation,
+    BROWSER_MAX_FRAME_BASE64_BYTES, BROWSER_MAX_TABS, BrowserActor, BrowserAutomationAction,
+    BrowserAutomationRequest, BrowserAutomationResponse, BrowserCloseReason, BrowserCloseRequest,
+    BrowserCloseResponse, BrowserControlAction, BrowserControlRequest, BrowserDialog,
+    BrowserDialogKind, BrowserDialogRequest, BrowserEvent, BrowserFrame, BrowserHolder,
+    BrowserInputEvent, BrowserInputRequest, BrowserList, BrowserNavigateRequest, BrowserNavigation,
     BrowserOpenRequest, BrowserOpener, BrowserResizeRequest, BrowserSitePermissionKind,
     BrowserTabResponse, BrowserTabTarget, BrowserViewport, BrowserWatchRequest,
     normalize_browser_url,
@@ -20,7 +20,7 @@ use garcon_contract::browser::{
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_interface::{
     browser::{BrowserCall, BrowserEventSink, BrowserFrameSink, ExecutionBrowserService},
-    domain_error::DomainError,
+    domain_error::{DomainError, as_domain_error},
 };
 use garcon_js::{Clock, clock::SystemClock};
 use indexmap::IndexMap;
@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::spawn_local;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use super::cdp::{CdpConnection, CdpError, CdpEvent};
@@ -35,7 +36,7 @@ use super::downloads;
 use super::errors;
 use super::keys;
 use super::launch::{self, BrowserProcess, LaunchOptions};
-use super::tab::{IsolatedFrame, SCREENCAST_QUALITIES, Tab};
+use super::tab::{IsolatedFrame, PendingTake, SCREENCAST_QUALITIES, Tab};
 use crate::ChildEnvironment;
 
 const IDLE_SHUTDOWN: Duration = Duration::from_secs(60);
@@ -44,8 +45,7 @@ const AGENT_IDLE_SWEEP: Duration = Duration::from_secs(60);
 const FRAME_ACK_SPACING: Duration = Duration::from_millis(50);
 const FRAME_RETRY_DELAY: Duration = Duration::from_millis(100);
 const AGENT_LOAD_WAIT: Duration = Duration::from_secs(15);
-const FRAME_SOFT_LIMIT: usize = 768 * 1024;
-const FRAME_HARD_LIMIT: usize = 1536 * 1024;
+const SCREENCAST_REDUCTIONS: usize = 4;
 const MAX_UNCLAIMED_SESSIONS: usize = 64;
 const SCREENCAST_MAX_WIDTH: f64 = 1920.0;
 const SCREENCAST_MAX_HEIGHT: f64 = 1200.0;
@@ -105,6 +105,23 @@ struct PopupAuthority {
     policy: Option<garcon_contract::browser::BrowserAgentPolicy>,
 }
 
+struct Attaching<'a> {
+    runtime: &'a BrowserRuntime,
+    session: String,
+}
+
+impl Drop for Attaching<'_> {
+    fn drop(&mut self) {
+        self.runtime.0.attaching.borrow_mut().remove(&self.session);
+    }
+}
+
+struct InitialContext {
+    target: String,
+    unique: Option<String>,
+    number: Option<i64>,
+}
+
 struct PendingOpen {
     runtime: BrowserRuntime,
     browser: Rc<Browser>,
@@ -118,25 +135,38 @@ impl Drop for PendingOpen {
         if self.registered.is_none() {
             pending.set(pending.get() - 1);
         }
-        if self
-            .registered
-            .as_ref()
-            .is_some_and(|(tab, epoch)| tab.control_epoch.get() != *epoch)
-        {
-            return;
-        }
         if let Some(target) = self.target.take() {
+            if let Some((tab, epoch)) = self.registered.take() {
+                if tab.control_epoch.get() == epoch {
+                    if tab.handoff.get().is_some() {
+                        tab.handoff.set(Some(PendingTake::DiscardFailedOpen));
+                    } else {
+                        self.runtime.discard_failed_open(&tab);
+                    }
+                }
+                return;
+            }
             self.browser
                 .connection
                 .notify(None, "Target.closeTarget", json!({"targetId":target}));
-            if let Some((tab, _)) = self.registered.take() {
-                self.runtime
-                    .close_tab_locally(&tab, BrowserCloseReason::Closed);
-                return;
-            }
         }
         if self.runtime.tab_count() == 0 {
             self.runtime.schedule_idle_shutdown();
+        }
+    }
+}
+
+struct TakeGuard<'a> {
+    runtime: &'a BrowserRuntime,
+    tab: &'a Rc<Tab>,
+}
+
+impl Drop for TakeGuard<'_> {
+    fn drop(&mut self) {
+        if self.tab.handoff.take() == Some(PendingTake::DiscardFailedOpen)
+            && self.tab.holder() != BrowserHolder::User
+        {
+            self.runtime.discard_failed_open(self.tab);
         }
     }
 }
@@ -152,6 +182,7 @@ pub(super) struct Inner {
     pending_popups: RefCell<HashSet<String>>,
     pending_opens: Cell<usize>,
     attached_pages: RefCell<HashMap<String, String>>,
+    attaching: RefCell<HashMap<String, InitialContext>>,
     unclaimed_pauses: RefCell<HashMap<String, Vec<Value>>>,
     launching: tokio::sync::Mutex<()>,
     generation: Cell<u64>,
@@ -175,6 +206,7 @@ impl BrowserRuntime {
             pending_popups: RefCell::default(),
             pending_opens: Cell::default(),
             attached_pages: RefCell::default(),
+            attaching: RefCell::default(),
             unclaimed_pauses: RefCell::default(),
             launching: tokio::sync::Mutex::new(()),
             generation: Cell::new(0),
@@ -251,6 +283,11 @@ impl BrowserRuntime {
             .await
             .map_err(errors::from_cdp)?;
         let frame = &tree["frameTree"]["frame"];
+        if frame["id"].as_str() != Some(tab.target_id.as_str()) {
+            return Err(errors::action_failed(
+                "The browser document changed during authorization.",
+            ));
+        }
         check_agent_access(actor, &document_origin(tab, frame))?;
         let mut url = unreachable_url(tab, frame)
             .or_else(|| frame["url"].as_str())
@@ -314,7 +351,44 @@ impl BrowserRuntime {
         }
     }
 
+    pub(super) fn metadata_changed(&self, tab: &Rc<Tab>) {
+        tab.metadata_dirty.set(true);
+        if tab.metadata_armed.replace(true) {
+            return;
+        }
+        let owner = Rc::downgrade(&self.0);
+        let tab = Rc::downgrade(tab);
+        spawn_local(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let (Some(inner), Some(tab)) = (owner.upgrade(), tab.upgrade()) else {
+                    return;
+                };
+                if tab.closed.get() || !tab.metadata_dirty.replace(false) {
+                    tab.metadata_armed.set(false);
+                    return;
+                }
+                let runtime = BrowserRuntime(inner);
+                let event = BrowserEvent::TabUpdated {
+                    runtime_id: runtime.runtime_id().to_owned(),
+                    tab: tab.snapshot(),
+                };
+                let sinks: Vec<_> = runtime.0.sinks.borrow().values().cloned().collect();
+                for sink in sinks {
+                    if !sink.offer_metadata(&event) {
+                        tab.metadata_dirty.set(true);
+                    }
+                }
+                if !tab.metadata_dirty.get() {
+                    tab.metadata_armed.set(false);
+                    return;
+                }
+            }
+        });
+    }
+
     pub(super) fn emit_tab(&self, tab: &Tab) {
+        tab.metadata_dirty.set(false);
         if tab.closed.get() {
             return;
         }
@@ -457,11 +531,27 @@ impl BrowserRuntime {
         remove_dir_later(downloads::staging_dir(&self.0.base_dir, generation));
     }
 
+    fn discard_failed_open(&self, tab: &Rc<Tab>) {
+        if let Ok(connection) = self.connection(tab) {
+            connection.notify(
+                None,
+                "Target.closeTarget",
+                json!({"targetId":tab.target_id}),
+            );
+        }
+        self.close_tab_locally(tab, BrowserCloseReason::Closed);
+    }
+
     pub(super) fn close_tab_locally(&self, tab: &Rc<Tab>, reason: BrowserCloseReason) {
         if tab.closed.replace(true) {
             return;
         }
         self.0.tabs.borrow_mut().shift_remove(&tab.id);
+        if let Some(browser) = self.browser()
+            && browser.generation == tab.browser_generation
+        {
+            browser.connection.retire_session(&tab.session_id);
+        }
         self.0.sessions.borrow_mut().remove(&tab.session_id);
         downloads::forget_tab(self, &tab.id);
         self.emit(&BrowserEvent::TabClosed {
@@ -533,7 +623,7 @@ impl BrowserRuntime {
         browser: &Browser,
         target_id: &str,
         viewport: BrowserViewport,
-    ) -> Result<String, DomainError> {
+    ) -> Result<(String, InitialContext), DomainError> {
         let connection = &browser.connection;
         let session_id = self
             .0
@@ -542,6 +632,18 @@ impl BrowserRuntime {
             .remove(target_id)
             .ok_or_else(|| errors::unavailable("The browser did not attach the tab."))?;
         let session = Some(session_id.as_str());
+        let _attaching = Attaching {
+            runtime: self,
+            session: session_id.clone(),
+        };
+        self.0.attaching.borrow_mut().insert(
+            session_id.clone(),
+            InitialContext {
+                target: target_id.into(),
+                unique: None,
+                number: None,
+            },
+        );
         for (method, params) in [
             ("Page.enable", json!({})),
             ("Target.setAutoAttach", iframe_attachment()),
@@ -566,7 +668,13 @@ impl BrowserRuntime {
                 .await
                 .map_err(errors::from_cdp)?;
         }
-        Ok(session_id)
+        let context = self
+            .0
+            .attaching
+            .borrow_mut()
+            .remove(&session_id)
+            .ok_or_else(errors::cancelled)?;
+        Ok((session_id, context))
     }
 
     fn register_tab(
@@ -614,6 +722,41 @@ impl BrowserRuntime {
                 match tab {
                     Some(tab) => self.on_tab_event(&tab, session_id, &event.method, &event.params),
                     None => {
+                        if let Some(initial) = self.0.attaching.borrow_mut().get_mut(session_id) {
+                            let params = &event.params;
+                            let context = &params["context"];
+                            let aux = &context["auxData"];
+                            match event.method.as_str() {
+                                "Runtime.executionContextCreated"
+                                    if aux["frameId"] == initial.target
+                                        && aux["isDefault"] == true =>
+                                {
+                                    initial.unique = context["uniqueId"]
+                                        .as_str()
+                                        .filter(|id| !id.is_empty())
+                                        .map(str::to_owned);
+                                    initial.number = context["id"].as_i64();
+                                }
+                                "Runtime.executionContextsCleared" => initial.unique = None,
+                                "Runtime.executionContextDestroyed"
+                                    if params["executionContextUniqueId"].as_str().map_or_else(
+                                        || params["executionContextId"].as_i64() == initial.number,
+                                        |id| initial.unique.as_deref() == Some(id),
+                                    ) =>
+                                {
+                                    initial.unique = None
+                                }
+                                "Page.frameNavigated"
+                                    if params["frame"]["id"] == initial.target =>
+                                {
+                                    initial.unique = None
+                                }
+                                "Page.frameDetached" if params["frameId"] == initial.target => {
+                                    initial.unique = None
+                                }
+                                _ => {}
+                            }
+                        }
                         let parent = self
                             .0
                             .tabs
@@ -692,8 +835,9 @@ impl BrowserRuntime {
                     return;
                 };
                 let url = published_url(info["url"].as_str().unwrap_or_default());
-                if !url.is_empty() && tab.update(|state| state.url = url) {
-                    self.emit_tab(&tab);
+                if !url.is_empty() && tab.state.borrow().url != url {
+                    tab.state.borrow_mut().url = url;
+                    self.metadata_changed(&tab);
                 }
             }
             "Target.attachedToTarget" => {
@@ -757,6 +901,49 @@ impl BrowserRuntime {
     fn on_tab_event(&self, tab: &Rc<Tab>, parent_session: &str, method: &str, params: &Value) {
         let main_frame = |frame_id: &Value| frame_id.as_str() == Some(tab.target_id.as_str());
         match method {
+            "Runtime.executionContextCreated" => {
+                let context = &params["context"];
+                let aux = &context["auxData"];
+                if main_frame(&aux["frameId"]) && aux["isDefault"] == true {
+                    tab.context_number.set(context["id"].as_i64());
+                    tab.main_context.replace(
+                        context["uniqueId"]
+                            .as_str()
+                            .filter(|id| !id.is_empty())
+                            .map(str::to_owned),
+                    );
+                }
+            }
+            "Runtime.executionContextDestroyed" => {
+                let unique = params["executionContextUniqueId"].as_str();
+                let current = unique.map_or_else(
+                    || {
+                        tab.context_number
+                            .get()
+                            .is_some_and(|id| params["executionContextId"] == id)
+                    },
+                    |id| tab.main_context.borrow().as_deref() == Some(id),
+                );
+                if unique.is_none() && !current {
+                    return;
+                }
+                let retired = if current {
+                    tab.context_number.take();
+                    tab.main_context.take()
+                } else {
+                    None
+                };
+                if let Ok(connection) = self.connection(tab) {
+                    connection.retire_evaluations(&tab.session_id, unique.or(retired.as_deref()));
+                }
+            }
+            "Runtime.executionContextsCleared" => {
+                tab.context_number.take();
+                tab.main_context.take();
+                if let Ok(connection) = self.connection(tab) {
+                    connection.retire_evaluations(&tab.session_id, None);
+                }
+            }
             "Page.screencastFrame" => self.on_frame(tab, params),
             "Target.attachedToTarget" | "Target.detachedFromTarget" => {
                 if let Some(session) = params["sessionId"].as_str() {
@@ -833,13 +1020,15 @@ impl BrowserRuntime {
             }
             "Fetch.requestPaused" => self.on_request_paused(tab, parent_session, params),
             "Page.frameStartedLoading" if main_frame(&params["frameId"]) => {
-                if tab.update(|state| state.loading = true) {
-                    self.emit_tab(tab);
+                if !tab.state.borrow().loading {
+                    tab.state.borrow_mut().loading = true;
+                    self.metadata_changed(tab);
                 }
             }
             "Page.frameStoppedLoading" if main_frame(&params["frameId"]) => {
-                if tab.update(|state| state.loading = false) {
-                    self.emit_tab(tab);
+                if tab.state.borrow().loading {
+                    tab.state.borrow_mut().loading = false;
+                    self.metadata_changed(tab);
                 }
                 self.resume_screencast(tab);
             }
@@ -851,7 +1040,8 @@ impl BrowserRuntime {
                     let origin = document_origin(tab, frame);
                     tab.frames.borrow_mut().insert(id.into(), origin);
                 }
-                if frame.get("parentId").is_none() {
+                if main_frame(&frame["id"]) {
+                    tab.invalidate_main_document();
                     tab.refs.borrow_mut().clear();
                     let url = frame["url"].as_str().map(published_url);
                     if tab.update(|state| {
@@ -860,7 +1050,7 @@ impl BrowserRuntime {
                         }
                         state.title.clear();
                     }) {
-                        self.emit_tab(tab);
+                        self.metadata_changed(tab);
                     }
                     self.refresh_history(tab);
                     self.resume_screencast(tab);
@@ -870,9 +1060,10 @@ impl BrowserRuntime {
             }
             "Page.navigatedWithinDocument" if main_frame(&params["frameId"]) => {
                 if let Some(url) = params["url"].as_str()
-                    && tab.update(|state| state.url = published_url(url))
+                    && tab.state.borrow().url != published_url(url)
                 {
-                    self.emit_tab(tab);
+                    tab.state.borrow_mut().url = published_url(url);
+                    self.metadata_changed(tab);
                 }
                 self.refresh_history(tab);
             }
@@ -881,8 +1072,9 @@ impl BrowserRuntime {
                     params["payload"].as_str().unwrap_or_default(),
                     MAX_TITLE_CHARS,
                 );
-                if tab.update(|state| state.title = title) {
-                    self.emit_tab(tab);
+                if tab.state.borrow().title != title {
+                    tab.state.borrow_mut().title = title;
+                    self.metadata_changed(tab);
                 }
             }
             "Page.frameAttached" => {
@@ -894,6 +1086,9 @@ impl BrowserRuntime {
                 }
             }
             "Page.frameDetached" => {
+                if main_frame(&params["frameId"]) {
+                    tab.invalidate_main_document();
+                }
                 tab.document_generation
                     .set(tab.document_generation.get() + 1);
                 if let Some(frame_id) = params["frameId"].as_str() {
@@ -919,6 +1114,7 @@ impl BrowserRuntime {
                 tab.prompt_default
                     .replace(params["defaultPrompt"].as_str().map(str::to_owned));
                 let dialog = BrowserDialog {
+                    dialog_id: uuid::Uuid::new_v4().to_string(),
                     kind,
                     message: truncate_chars(params["message"].as_str().unwrap_or_default(), 2000),
                     default_prompt: params["defaultPrompt"]
@@ -926,6 +1122,9 @@ impl BrowserRuntime {
                         .filter(|_| kind == BrowserDialogKind::Prompt)
                         .map(|prompt| truncate_chars(prompt, 2000)),
                 };
+                if let Ok(connection) = self.connection(tab) {
+                    connection.dialog_opened(&tab.session_id, &dialog.dialog_id);
+                }
                 if tab.set_dialog(Some(dialog)) {
                     self.emit_tab(tab);
                 }
@@ -950,12 +1149,27 @@ impl BrowserRuntime {
     }
 
     fn refresh_history(&self, tab: &Rc<Tab>) {
+        tab.history_revision.set(tab.history_revision.get() + 1);
+        if tab.history_armed.replace(true) {
+            return;
+        }
         let runtime = self.clone();
         let tab = Rc::clone(tab);
-        spawn_local(async move { runtime.update_history(&tab).await });
+        spawn_local(async move {
+            while !tab.closed.get() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let revision = tab.history_revision.get();
+                runtime.update_history(&tab).await;
+                if revision == tab.history_revision.get() {
+                    break;
+                }
+            }
+            tab.history_armed.set(false);
+        });
     }
 
     async fn update_history(&self, tab: &Rc<Tab>) {
+        let revision = tab.history_revision.get();
         let Ok(connection) = self.connection(tab) else {
             return;
         };
@@ -969,13 +1183,16 @@ impl BrowserRuntime {
         else {
             return;
         };
+        if revision != tab.history_revision.get() || tab.closed.get() {
+            return;
+        }
         let index = history["currentIndex"].as_i64().unwrap_or_default();
         let count = history["entries"].as_array().map_or(0, Vec::len) as i64;
         if tab.update(|state| {
             state.can_go_back = index > 0;
             state.can_go_forward = index + 1 < count;
         }) {
-            self.emit_tab(tab);
+            self.metadata_changed(tab);
         }
     }
 
@@ -1015,9 +1232,9 @@ impl BrowserRuntime {
             && self
                 .browser()
                 .is_some_and(|current| current.generation == browser.generation);
-        let session_id = match attached {
-            Ok(session_id) if adoptable => session_id,
-            Ok(session_id) => {
+        let (session_id, context) = match attached {
+            Ok(attached) if adoptable => attached,
+            Ok((session_id, _)) => {
                 self.0.unclaimed_pauses.borrow_mut().remove(&session_id);
                 close(&target_id);
                 return;
@@ -1029,6 +1246,8 @@ impl BrowserRuntime {
         };
         let opened_by = opener.snapshot().opened_by;
         let tab = self.register_tab(&browser, target_id, session_id, opened_by, viewport);
+        tab.main_context.replace(context.unique);
+        tab.context_number.set(context.number);
         tab.inherited_origin.replace(Some(authority.origin));
         let holder = authority.holder;
         if let Some(origin) = tab.inherited_origin.borrow().as_ref() {
@@ -1090,13 +1309,22 @@ impl BrowserRuntime {
         if !tab.screencasting.get() {
             return;
         }
-        if data.len() > FRAME_SOFT_LIMIT {
-            self.lower_screencast_quality(tab);
-        }
-        if data.len() > FRAME_HARD_LIMIT {
+        let metadata = &params["metadata"];
+        let timestamp = metadata["timestamp"].as_f64();
+        if let (Some(current), Some(previous)) = (timestamp, tab.last_frame_timestamp.get())
+            && current < previous
+        {
             return;
         }
-        let metadata = &params["metadata"];
+        if data.len() > BROWSER_MAX_FRAME_BASE64_BYTES / 2 {
+            self.lower_screencast_quality(tab);
+        }
+        if !garcon_contract::browser::is_valid_frame_base64(data) {
+            return;
+        }
+        if timestamp.is_some() {
+            tab.last_frame_timestamp.set(timestamp);
+        }
         let viewport = tab.snapshot().viewport;
         let viewport_width = metadata["deviceWidth"]
             .as_f64()
@@ -1191,6 +1419,14 @@ impl BrowserRuntime {
 
     async fn reconcile_screencast(&self, tab: &Rc<Tab>, restart: bool) -> Result<(), DomainError> {
         let _serialized = tab.screencast_lock.lock().await;
+        self.reconcile_screencast_locked(tab, restart).await
+    }
+
+    async fn reconcile_screencast_locked(
+        &self,
+        tab: &Rc<Tab>,
+        restart: bool,
+    ) -> Result<(), DomainError> {
         let wanted = !tab.watchers.borrow().is_empty() && !tab.closed.get();
         let connection = self.connection(tab)?;
         let session = Some(tab.session_id.as_str());
@@ -1203,6 +1439,8 @@ impl BrowserRuntime {
                 .map_err(errors::from_cdp)?;
         }
         if wanted && !tab.screencasting.get() {
+            tab.reducing_capture.set(false);
+            tab.resume_requested.set(false);
             tab.screencasting.set(true);
             let started = connection
                 .call(session, "Page.startScreencast", screencast_params(tab))
@@ -1212,13 +1450,18 @@ impl BrowserRuntime {
                 if !is_detached_page(&error) {
                     return Err(errors::from_cdp(error));
                 }
+                if tab.resume_requested.replace(false) {
+                    self.resume_screencast(tab);
+                }
             }
         }
         Ok(())
     }
 
     fn resume_screencast(&self, tab: &Rc<Tab>) {
-        if !tab.screencasting.get() && !tab.watchers.borrow().is_empty() {
+        if tab.screencasting.get() {
+            tab.resume_requested.set(true);
+        } else if !tab.watchers.borrow().is_empty() {
             self.reconcile_later(tab, false);
         }
     }
@@ -1233,7 +1476,9 @@ impl BrowserRuntime {
 
     fn lower_screencast_quality(&self, tab: &Rc<Tab>) {
         let next = tab.screencast_quality.get() + 1;
-        if next < SCREENCAST_QUALITIES.len() {
+        if next < SCREENCAST_QUALITIES.len() + SCREENCAST_REDUCTIONS
+            && !tab.reducing_capture.replace(true)
+        {
             tab.screencast_quality.set(next);
             self.reconcile_later(tab, true);
         }
@@ -1332,44 +1577,60 @@ impl BrowserRuntime {
         navigation: ResolvedNavigation,
     ) -> Result<(), DomainError> {
         let connection = self.connection(tab)?;
-        let session = Some(tab.session_id.as_str());
         let (method, params, url) = match navigation {
-            ResolvedNavigation::Url(url) => ("Page.navigate", json!({"url": url}), url),
+            ResolvedNavigation::Url(url) => ("Page.navigate", json!({"url": url}), Some(url)),
             ResolvedNavigation::History { entry_id, url } => (
                 "Page.navigateToHistoryEntry",
                 json!({"entryId": entry_id}),
-                url,
+                Some(url),
             ),
-            ResolvedNavigation::Reload(url) => ("Page.reload", json!({}), url),
-            ResolvedNavigation::Stop => {
-                connection
-                    .call(session, "Page.stopLoading", json!({}))
-                    .await
-                    .map_err(errors::from_cdp)?;
-                return Ok(());
-            }
+            ResolvedNavigation::Reload(url) => ("Page.reload", json!({}), Some(url)),
+            ResolvedNavigation::Stop => ("Page.stopLoading", json!({}), None),
         };
         let epoch = tab.control_epoch.get();
-        let result = connection
-            .call(session, method, params)
-            .await
-            .map_err(errors::from_cdp)?;
-        if !actor.is_agent() {
-            return Ok(());
+        let result = if actor.is_agent() {
+            connection
+                .agent_call(
+                    &tab.session_id,
+                    &tab.session_id,
+                    method,
+                    params,
+                    super::cdp::DEFAULT_CALL_TIMEOUT,
+                )
+                .await
+        } else {
+            connection.call(Some(&tab.session_id), method, params).await
         }
-        wait_for_load(tab, epoch).await;
-        tab.agent_may_continue(epoch)?;
-        self.update_history(tab).await;
+        .map_err(errors::from_cdp)?;
+        let Some(url) = url else {
+            return Ok(());
+        };
+        if actor.is_agent() {
+            tab.check_agent_holder(epoch)?;
+            wait_for_load(tab, tab.control_epoch.get()).await;
+            tab.check_agent_holder(epoch)?;
+            self.update_history(tab).await;
+            tab.check_agent_holder(epoch)?;
+        }
         let url = published_url(&url);
-        match result["errorText"].as_str().filter(|text| !text.is_empty()) {
-            Some(text) if text.contains("ERR_BLOCKED_BY_CLIENT") => Err(errors::site_denied(
-                "access",
-                &format!("{url} or a page it redirected to"),
-            )),
+        let error = match result["errorText"].as_str() {
+            Some("net::ERR_ABORTED") if result["isDownload"] == true => None,
+            Some("") => None,
+            error => error,
+        };
+        match error {
+            Some(text) if actor.is_agent() && text.contains("ERR_BLOCKED_BY_CLIENT") => Err(
+                errors::site_denied("access", &format!("{url} or a page it redirected to")),
+            ),
             Some(text) => Err(errors::action_failed(format!(
                 "Navigation to {url} failed: {text}"
             ))),
-            None => check_agent_access(actor, &self.current_url(tab).await?),
+            None if actor.is_agent() => {
+                let current = self.current_url(tab).await?;
+                tab.check_agent_holder(epoch)?;
+                check_agent_access(actor, &current)
+            }
+            None => Ok(()),
         }
     }
 
@@ -1380,7 +1641,62 @@ impl BrowserRuntime {
         }
     }
 
+    async fn wait_for_user_control(
+        &self,
+        tab: &Tab,
+        connection: &CdpConnection,
+    ) -> ExecutorResult<()> {
+        let wait = async {
+            loop {
+                if let Some(dialog) = tab.snapshot().dialog
+                    && connection.blocks_execution(&tab.session_id, &dialog.dialog_id)
+                    && !connection.answering(&dialog.dialog_id)
+                {
+                    let dismissal = connection
+                        .answer_dialog(
+                            &tab.session_id,
+                            &dialog.dialog_id,
+                            json!({"accept": false}),
+                            true,
+                        )
+                        .await;
+                    let current = tab.snapshot().dialog.as_ref() == Some(&dialog);
+                    match dismissal {
+                        Ok(_) if current && tab.set_dialog(None) => self.emit_tab(tab),
+                        Ok(_) => {}
+                        Err(CdpError::Protocol { .. }) if !current => {}
+                        Err(error) => return Err(errors::from_cdp(error).into()),
+                    }
+                    continue;
+                }
+
+                tokio::select! {
+                    () = connection.execution_changed() => {}
+                    _guard = tab.automation.lock(), if !connection.executing(&tab.session_id) => {
+                        if !connection.executing(&tab.session_id) {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), wait)
+            .await
+            .map_err(|_| errors::action_failed(
+                "Browser work is still running. Try taking control again after it finishes or close the tab.",
+            ))?
+    }
+
+    fn can_claim(&self, tab: &Tab, actor: &BrowserActor) -> Result<(), DomainError> {
+        tab.can_claim(actor)?;
+        if !actor.is_agent() && self.connection(tab)?.executing(&tab.session_id) {
+            return Err(errors::agent_in_control());
+        }
+        Ok(())
+    }
+
     pub(super) fn claim(&self, tab: &Rc<Tab>, actor: &BrowserActor) -> Result<(), DomainError> {
+        self.can_claim(tab, actor)?;
         if tab.claim(actor, self.now_ms())? {
             self.emit_tab(tab);
         }
@@ -1480,19 +1796,25 @@ pub(super) fn denies(
     }
 }
 
+fn call_signal<'a>(options: &'a Option<BrowserCall<'_>>) -> Option<&'a CancellationToken> {
+    match options {
+        Some(BrowserCall::Executor(options)) => options.signal.as_ref(),
+        Some(BrowserCall::CancellableController { signal, .. }) => Some(signal),
+        Some(BrowserCall::Controller(_)) | None => None,
+    }
+}
+
 async fn cancellable<T>(
     options: &Option<BrowserCall<'_>>,
     work: impl Future<Output = ExecutorResult<T>>,
 ) -> ExecutorResult<T> {
-    match options {
-        Some(BrowserCall::Executor(ExecutorCallOptions {
-            signal: Some(signal),
-            ..
-        })) => tokio::select! {
-            result = work => result,
-            () = signal.cancelled() => Err(errors::cancelled().into()),
-        },
-        _ => work.await,
+    let Some(signal) = call_signal(options) else {
+        return work.await;
+    };
+    tokio::select! {
+        biased;
+        () = signal.cancelled() => Err(errors::cancelled().into()),
+        result = work => result,
     }
 }
 
@@ -1504,15 +1826,21 @@ fn screencast_params(tab: &Tab) -> Value {
     let viewport = tab.snapshot().viewport;
     let width = f64::from(viewport.width) * viewport.device_scale_factor;
     let height = f64::from(viewport.height) * viewport.device_scale_factor;
+    let reductions = tab
+        .screencast_quality
+        .get()
+        .saturating_sub(SCREENCAST_QUALITIES.len() - 1);
     let scale = (SCREENCAST_MAX_WIDTH / width)
         .min(SCREENCAST_MAX_HEIGHT / height)
-        .min(1.0);
+        .min(1.0)
+        * 0.75_f64.powi(reductions as i32);
     json!({
         "format": "jpeg",
         "quality": SCREENCAST_QUALITIES[tab.screencast_quality.get().min(SCREENCAST_QUALITIES.len() - 1)],
         "maxWidth": (width * scale).round(),
         "maxHeight": (height * scale).round(),
         "everyNthFrame": 1,
+        "sendLastFrame": true,
     })
 }
 
@@ -1570,6 +1898,7 @@ pub(super) async fn wait_for_load(tab: &Tab, epoch: u64) {
     while tab.state.borrow().loading
         && !tab.closed.get()
         && tab.control_epoch.get() == epoch
+        && tab.handoff.get().is_none()
         && Instant::now() < deadline
     {
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1733,8 +2062,27 @@ impl ExecutionBrowserService for BrowserRuntime {
         self.0.sinks.borrow_mut().shift_remove(connection_id);
     }
 
-    async fn list(&self, _: Option<BrowserCall<'_>>) -> ExecutorResult<BrowserList> {
-        Ok(self.current_list().await)
+    async fn list(&self, options: Option<BrowserCall<'_>>) -> ExecutorResult<BrowserList> {
+        let mut list = cancellable(&options, async { Ok(self.current_list().await) }).await?;
+        if let Some(
+            BrowserCall::Controller(check) | BrowserCall::CancellableController { check, .. },
+        ) = options
+        {
+            let policy = check()?;
+            policy.validate().map_err(errors::validation)?;
+            let actor = BrowserActor::Agent { policy };
+            let tabs = self.0.tabs.borrow();
+            for entry in &mut list.tabs {
+                if entry.dialog.is_some()
+                    && tabs
+                        .get(&entry.tab_id)
+                        .is_none_or(|tab| authorize_dialog(tab, &actor).is_err())
+                {
+                    entry.dialog = None;
+                }
+            }
+        }
+        Ok(list)
     }
 
     async fn open(
@@ -1764,18 +2112,42 @@ impl ExecutionBrowserService for BrowserRuntime {
     async fn control(
         &self,
         request: BrowserControlRequest,
-        _: Option<BrowserCall<'_>>,
+        options: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserTabResponse> {
         let tab = self.tab(&request.target)?;
+        if tab.handoff.get().is_some() {
+            return Err(errors::agent_in_control().into());
+        }
+        let connection = self.connection(&tab)?;
+        let mut handoff = None;
+        if request.actor == BrowserActor::User && request.action == BrowserControlAction::Take {
+            if tab.holder() == BrowserHolder::User {
+                return Ok(self.response(&tab));
+            }
+            tab.handoff.set(Some(PendingTake::Waiting));
+            handoff = Some(TakeGuard {
+                runtime: self,
+                tab: &tab,
+            });
+            let epoch = tab.control_epoch.get();
+            cancellable(&options, self.wait_for_user_control(&tab, &connection)).await?;
+            if tab.closed.get() || connection.is_closed() || epoch != tab.control_epoch.get() {
+                return Err(errors::tab_not_found(&tab.id).into());
+            }
+        } else if connection.executing(&tab.session_id) {
+            return Err(errors::agent_in_control().into());
+        }
         if request.actor.is_agent() && request.action == BrowserControlAction::Take {
             tab.can_claim(&request.actor)?;
             self.authorized_document(&tab, &request.actor).await?;
         }
-        if tab.control(&request.actor, request.action, self.now_ms())? {
-            self.emit_tab(&tab);
+        if call_signal(&options).is_some_and(CancellationToken::is_cancelled) {
+            return Err(errors::cancelled().into());
         }
-        if request.actor == BrowserActor::User && request.action == BrowserControlAction::Take {
-            drop(tab.automation.lock().await);
+        let changed = tab.control(&request.actor, request.action, self.now_ms())?;
+        drop(handoff);
+        if changed {
+            self.emit_tab(&tab);
         }
         Ok(self.response(&tab))
     }
@@ -1796,8 +2168,18 @@ impl ExecutionBrowserService for BrowserRuntime {
         let tab = self.tab(&request.target)?;
         let route_id = frames.route_id().to_owned();
         if !request.watching {
-            self.remove_watcher(&tab, &route_id);
+            if tab
+                .watchers
+                .borrow()
+                .get(&route_id)
+                .is_some_and(|current| current.stream_id() == frames.stream_id())
+            {
+                self.remove_watcher(&tab, &route_id);
+            }
             return Ok(());
+        }
+        if tab.watchers.borrow().is_empty() {
+            tab.screencast_quality.set(0);
         }
         tab.watchers
             .borrow_mut()
@@ -1837,14 +2219,13 @@ impl ExecutionBrowserService for BrowserRuntime {
     async fn resize(&self, request: BrowserResizeRequest) -> ExecutorResult<()> {
         let tab = self.tab(&request.target)?;
         request.viewport.validate().map_err(errors::validation)?;
-        let restart = {
-            let _serialized = tab.screencast_lock.lock().await;
-            if tab.holder() == BrowserHolder::Agent {
-                return Err(errors::agent_in_control().into());
-            }
-            if tab.snapshot().viewport == request.viewport {
-                return Ok(());
-            }
+        let _serialized = tab.screencast_lock.lock().await;
+        if tab.handoff.get().is_some() || tab.holder() == BrowserHolder::Agent {
+            return Err(errors::agent_in_control().into());
+        }
+        let changed = tab.metrics_uncertain.get() || tab.snapshot().viewport != request.viewport;
+        if changed {
+            tab.metrics_uncertain.set(true);
             self.connection(&tab)?
                 .call(
                     Some(&tab.session_id),
@@ -1853,14 +2234,29 @@ impl ExecutionBrowserService for BrowserRuntime {
                 )
                 .await
                 .map_err(errors::from_cdp)?;
+            tab.metrics_uncertain.set(false);
             tab.update(|state| state.viewport = request.viewport);
+            tab.screencast_quality.set(0);
             self.emit_tab(&tab);
-            tab.screencasting.get()
-        };
-        if restart {
-            self.reconcile_screencast(&tab, true).await?;
         }
-        Ok(())
+        let result = self.reconcile_screencast_locked(&tab, changed).await;
+        let missing_capture =
+            !tab.closed.get() && !tab.screencasting.get() && !tab.watchers.borrow().is_empty();
+        match result {
+            Ok(()) if missing_capture => Err(errors::unavailable(
+                "The browser preview is waiting for an active page after resizing.",
+            )
+            .into()),
+            Ok(()) => Ok(()),
+            Err(mut error) => {
+                if missing_capture
+                    && error.code == garcon_contract::error_codes::ErrorCode::BROWSER_ACTION_FAILED
+                {
+                    error.retryable = true;
+                }
+                Err(error.into())
+            }
+        }
     }
 
     async fn automate(
@@ -1868,7 +2264,25 @@ impl ExecutionBrowserService for BrowserRuntime {
         request: BrowserAutomationRequest,
         options: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserAutomationResponse> {
-        cancellable(&options, self.run_automation(request)).await
+        let dispatched = Cell::new(false);
+        let result = cancellable(&options, self.run_automation(request, &dispatched)).await;
+        if dispatched.get()
+            && let Err(error) = &result
+            && let Some(domain) = as_domain_error(error.as_ref())
+            && (400..500).contains(&domain.status)
+        {
+            return Err(DomainError::new(
+                garcon_contract::error_codes::ErrorCode::BROWSER_ACTION_PARTIAL,
+                format!(
+                    "{} The action may have partially completed. Inspect the tab before retrying.",
+                    domain.message
+                ),
+                422,
+                false,
+            )
+            .into());
+        }
+        result
     }
 }
 
@@ -1916,13 +2330,15 @@ impl BrowserRuntime {
             .map_err(|_| errors::from_cdp(CdpError::Timeout("Target.createTarget".into())))?
             .map_err(|_| errors::cancelled())??;
         let target_id = pending.target.clone().ok_or_else(errors::cancelled)?;
-        let session_id = self.attach_target(&browser, &target_id, viewport).await?;
+        let (session_id, context) = self.attach_target(&browser, &target_id, viewport).await?;
         let opener = if request.actor.is_agent() {
             BrowserOpener::Agent
         } else {
             BrowserOpener::User
         };
         let tab = self.register_tab(&browser, target_id, session_id, opener, viewport);
+        tab.main_context.replace(context.unique);
+        tab.context_number.set(context.number);
         self.0.pending_opens.set(self.0.pending_opens.get() - 1);
         tab.claim(&request.actor, self.now_ms())?;
         pending.registered = Some((tab.clone(), tab.control_epoch.get()));
@@ -1956,16 +2372,23 @@ impl BrowserRuntime {
             }
             Err(error) => return Err(error.into()),
         };
-        if request.actor.is_agent() && tab.holder() == BrowserHolder::User {
-            return Err(errors::user_in_control().into());
+        if request.actor.is_agent() {
+            tab.can_claim(&request.actor)?;
         }
         if let Some(browser) = self.browser() {
+            let runtime = Rc::downgrade(&self.0);
+            let owner = Rc::downgrade(&tab);
             let result = browser
                 .connection
-                .call(
-                    None,
-                    "Target.closeTarget",
-                    json!({"targetId": tab.target_id}),
+                .close_target(
+                    &tab.target_id,
+                    request.actor.is_agent().then_some(tab.session_id.as_str()),
+                    move || {
+                        if let (Some(inner), Some(tab)) = (runtime.upgrade(), owner.upgrade()) {
+                            BrowserRuntime(inner)
+                                .close_tab_locally(&tab, BrowserCloseReason::Closed);
+                        }
+                    },
                 )
                 .await;
             if !tab.closed.get()
@@ -1973,12 +2396,10 @@ impl BrowserRuntime {
                     .browser()
                     .is_some_and(|live| Rc::ptr_eq(&live, &browser))
             {
-                let reply = result.map_err(errors::from_cdp)?;
-                if reply["success"] != true {
-                    return Err(
-                        errors::action_failed("Chromium did not confirm closing the tab.").into(),
-                    );
-                }
+                result.map_err(errors::from_cdp)?;
+                return Err(
+                    errors::action_failed("Chromium did not confirm closing the tab.").into(),
+                );
             }
         }
         self.close_tab_locally(&tab, BrowserCloseReason::Closed);
@@ -1997,7 +2418,7 @@ impl BrowserRuntime {
         if request.actor.is_agent() && tab.snapshot().dialog.is_some() {
             return Err(errors::dialog_open().into());
         }
-        tab.can_claim(&request.actor)?;
+        self.can_claim(&tab, &request.actor)?;
         let resolved = self
             .resolve_navigation(&tab, &request.actor, &request.navigation)
             .await?;
@@ -2018,6 +2439,14 @@ impl BrowserRuntime {
         let Some(dialog) = tab.snapshot().dialog else {
             return Err(errors::action_failed("No JavaScript dialog is open in this tab.").into());
         };
+        if dialog.dialog_id != request.dialog_id
+            || self.connection(&tab)?.answering(&request.dialog_id)
+        {
+            return Err(errors::action_failed(
+                "The JavaScript dialog has changed. Check the current dialog before answering.",
+            )
+            .into());
+        }
         let prompt_text = match (dialog.kind, request.prompt_text) {
             (BrowserDialogKind::Prompt, Some(text)) => {
                 if text.chars().count() > 64 * 1024 {
@@ -2037,23 +2466,8 @@ impl BrowserRuntime {
             }
             (_, None) => None,
         };
-        tab.can_claim(&request.actor)?;
+        authorize_dialog(&tab, &request.actor)?;
         let generation = tab.dialog_generation.get();
-        if request.actor.is_agent() {
-            let frames = tab.frames.borrow();
-            let dialog_origin = tab.dialog_origin.borrow();
-            let Some((id, origin)) = dialog_origin.as_ref() else {
-                return Err(errors::site_denied("access", "unknown dialog frame").into());
-            };
-            if frames.get(id) != Some(origin) {
-                return Err(errors::site_denied("access", "changed dialog frame").into());
-            }
-            check_agent_access(&request.actor, origin)?;
-            check_agent_access(
-                &request.actor,
-                frames.get(&tab.target_id).map_or("", String::as_str),
-            )?;
-        }
         self.claim(&tab, &request.actor)?;
         let connection = self.connection(&tab)?;
         let mut params = json!({"accept": request.accept});
@@ -2063,7 +2477,12 @@ impl BrowserRuntime {
             params["promptText"] = Value::String(text);
         }
         connection
-            .call(Some(&tab.session_id), "Page.handleJavaScriptDialog", params)
+            .answer_dialog(
+                &tab.session_id,
+                &request.dialog_id,
+                params,
+                request.actor.is_agent(),
+            )
             .await
             .map_err(errors::from_cdp)?;
         if generation == tab.dialog_generation.get() && tab.set_dialog(None) {
@@ -2075,11 +2494,23 @@ impl BrowserRuntime {
     async fn run_automation(
         &self,
         request: BrowserAutomationRequest,
+        dispatched: &Cell<bool>,
     ) -> ExecutorResult<BrowserAutomationResponse> {
         let tab = self.tab(&request.target)?;
         request.action.validate().map_err(errors::validation)?;
         request.policy.validate().map_err(errors::validation)?;
+        let initial_epoch = tab.control_epoch.get();
+        if tab.handoff.get().is_some() {
+            return Err(errors::user_in_control().into());
+        }
         let _serialized = tab.automation.lock().await;
+        if initial_epoch != tab.control_epoch.get()
+            || self.connection(&tab)?.executing(&tab.session_id)
+        {
+            return Err(
+                errors::action_failed("Browser work is still running or control changed.").into(),
+            );
+        }
         let actor = BrowserActor::Agent {
             policy: request.policy,
         };
@@ -2099,13 +2530,31 @@ impl BrowserRuntime {
         }
         self.claim(&tab, &actor)?;
         let epoch = tab.control_epoch.get();
-        let result = super::automation::run(self, &tab, &actor, &request.action, epoch).await?;
+        let result =
+            super::automation::run(self, &tab, &actor, &request.action, epoch, dispatched).await?;
         Ok(BrowserAutomationResponse {
             runtime_id: self.runtime_id().to_owned(),
             tab: tab.snapshot(),
             result,
         })
     }
+}
+
+fn authorize_dialog(tab: &Tab, actor: &BrowserActor) -> Result<(), DomainError> {
+    tab.can_claim(actor)?;
+    if !actor.is_agent() {
+        return Ok(());
+    }
+    let frames = tab.frames.borrow();
+    let dialog_origin = tab.dialog_origin.borrow();
+    let Some((id, origin)) = dialog_origin.as_ref() else {
+        return Err(errors::site_denied("access", "unknown dialog frame"));
+    };
+    if frames.get(id) != Some(origin) {
+        return Err(errors::site_denied("access", "changed dialog frame"));
+    }
+    check_agent_access(actor, origin)?;
+    check_agent_access(actor, frames.get(&tab.target_id).map_or("", String::as_str))
 }
 
 #[cfg(test)]

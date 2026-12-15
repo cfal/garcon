@@ -9,7 +9,7 @@
 	}: {
 		dialog: BrowserDialog;
 		busy: boolean;
-		onanswer: (accept: boolean, promptText: string | null) => void;
+		onanswer: (dialogId: string, accept: boolean, promptText: string | null) => void;
 	} = $props();
 
 	const uid = $props.id();
@@ -35,7 +35,7 @@
 	onsubmit={(event) => {
 		event.preventDefault();
 		if (busy) return;
-		onanswer(true, dialog.kind === 'prompt' ? promptText : null);
+		onanswer(dialog.dialogId, true, dialog.kind === 'prompt' ? promptText : null);
 	}}
 >
 	<div class="min-w-0 flex-1">
@@ -60,7 +60,7 @@
 				type="button"
 				class={BUTTON_CLASS}
 				disabled={busy}
-				onclick={() => onanswer(false, null)}
+				onclick={() => onanswer(dialog.dialogId, false, null)}
 			>
 				{dialog.kind === 'beforeunload' ? m.browser_dialog_stay() : m.browser_dialog_dismiss()}
 			</button>

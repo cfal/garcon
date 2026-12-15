@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakePrimaryConnection } from '$lib/ws/__tests__/fake-primary-connection.js';
+import { BrowserViewerController } from '../../viewer/browser-viewer-controller.svelte.js';
 import { BrowserTabRegistry } from '../browser-tab-registry.svelte.js';
 import {
 	FakeBrowserExecutors,
@@ -15,7 +16,7 @@ const registries: BrowserTabRegistry[] = [];
 
 function setup(options: { lists?: Parameters<typeof fakeBrowserApi>[0] } = {}) {
 	const connection = new FakePrimaryConnection();
-	connection.isConnected = true;
+	connection.setConnected(true);
 	const executors = new FakeBrowserExecutors([browserLocal, browserRemote]);
 	const api = fakeBrowserApi(options.lists);
 	const registry = new BrowserTabRegistry({ connection, executors, api });
@@ -31,11 +32,42 @@ function deferred<T>() {
 
 const localRef = { executorId: 'local', runtimeId: 'runtime-1', tabId: 'tab-1' };
 
+const still = {
+	...localRef,
+	type: 'browser-frame',
+	seq: 7,
+	jpeg: new Uint8Array([1]),
+	width: 10,
+	height: 10,
+	viewportWidth: 10,
+	viewportHeight: 10,
+} as const;
+
 afterEach(() => {
 	for (const registry of registries.splice(0)) registry.destroy();
 });
 
 describe('BrowserTabRegistry', () => {
+	it('does not present a live viewport or an overridden reconnect snapshot as recovery inventory', async () => {
+		const { registry, connection, api } = setup({lists:{local:browserList({tabs:[browserTab()]})}});
+		await registry.list('local');
+		const refreshed = vi.fn();
+		const detach = registry.attachViewer(localRef, vi.fn(), undefined, refreshed);
+		const pending = deferred<ReturnType<typeof browserList>>();
+		api.list.mockImplementationOnce(() => pending.promise);
+		connection.setConnected(false);
+		connection.setConnected(true);
+		connection.receive({type:'browser-tab-updated', executorId:'local', runtimeId:localRef.runtimeId, tab:browserTab()});
+		pending.resolve(browserList({tabs:[browserTab()]}));
+		await registry.list('local');
+		expect(refreshed).not.toHaveBeenCalled();
+		connection.setConnected(false);
+		connection.setConnected(true);
+		await registry.list('local');
+		expect(refreshed).toHaveBeenCalledOnce();
+		detach();
+	});
+
 	it('replaces a delayed inventory on reconnect', async () => {
 		const { registry, connection, api } = setup();
 		const pending = deferred<ReturnType<typeof browserList>>();
@@ -201,7 +233,9 @@ describe('BrowserTabRegistry', () => {
 		});
 		await registry.list('local');
 		const detach = registry.attachViewer(localRef, () => undefined);
-		expect(connection.sent.at(-1)).toMatchObject({ type: 'browser-watch', tabId: 'tab-1' });
+		expect(connection.sent).toContainEqual(
+			expect.objectContaining({ type: 'browser-watch', tabId: 'tab-1' }),
+		);
 
 		connection.receive({
 			type: 'browser-tab-updated',
@@ -214,10 +248,10 @@ describe('BrowserTabRegistry', () => {
 		expect(registry.inventory('local')?.runtimeId).toBe('runtime-2');
 		expect(connection.sent.at(-1)).toEqual({
 			type: 'browser-unwatch',
+			watchId: expect.any(String),
 			executorId: 'local',
 			tabId: 'tab-1',
 		});
-		expect(registry.ackFrame(localRef, 1)).toBe(false);
 		detach();
 	});
 
@@ -229,6 +263,142 @@ describe('BrowserTabRegistry', () => {
 		await vi.waitFor(() => expect(api.list).toHaveBeenCalledWith(REMOTE_ID));
 	});
 
+	it.each(['idle', 'busy', 'detach'] as const)(
+		'coalesces late viewers into one static replay with peer %s',
+		(mode) => {
+			vi.stubGlobal('WebSocket', { OPEN: 1 });
+			try {
+				const { connection, registry } = setup();
+				const watches = () => connection.sent.filter((message) => message.type === 'browser-watch');
+				const peer = vi.fn();
+				const detach = registry.attachViewer(localRef, peer);
+				registry.attachViewer(localRef, (frame) => frame.consume());
+				expect(watches()).toHaveLength(1);
+				const socket = connection.attachBrowserPreview();
+				const original = watches()[0].watchId;
+				socket.receive({ ...still, watchId: original });
+				const first = peer.mock.calls[0][0];
+				if (mode === 'idle') first.consume();
+				const late = vi.fn();
+				registry.attachViewer(localRef, late);
+				registry.attachViewer(localRef, late);
+				if (mode !== 'idle') {
+					expect(watches()).toHaveLength(1);
+					expect(first.isCurrent()).toBe(true);
+					if (mode === 'detach') detach();
+					first.consume();
+				}
+				registry.attachViewer(localRef, late);
+				expect(socket.sent).toHaveLength(1);
+				expect(watches()).toHaveLength(2);
+				const watchId = watches()[1].watchId;
+				expect(watchId).not.toBe(original);
+				socket.receive({ ...still, watchId });
+				expect(late).toHaveBeenCalledTimes(3);
+				peer.mock.calls[1]?.[0].consume();
+				for (const [frame] of late.mock.calls) frame.consume();
+				expect(socket.sent).toHaveLength(2);
+				expect(socket.sent[1]).toMatchObject({ watchId, seq: still.seq });
+				expect(watches()).toHaveLength(2);
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		},
+	);
+
+	it('defers replay through reentrant detach and skips the removed sink', () => {
+		vi.stubGlobal('WebSocket', { OPEN: 1 });
+		try {
+			const { connection, registry } = setup();
+			const watches = () => connection.sent.filter((message) => message.type === 'browser-watch');
+			const late = vi.fn();
+			const skipped = vi.fn();
+			const detach = registry.attachViewer(localRef, (frame) => {
+				frame.consume();
+				registry.attachViewer(localRef, late);
+				detachPeer();
+				detach();
+				frame.consume();
+			});
+			const detachPeer = registry.attachViewer(localRef, skipped);
+			const socket = connection.attachBrowserPreview();
+			socket.receive({ ...still, watchId: watches()[0].watchId });
+			expect(skipped).not.toHaveBeenCalled();
+			expect(late).not.toHaveBeenCalled();
+			expect(socket.sent).toHaveLength(1);
+			expect(watches()).toHaveLength(2);
+			expect(connection.sent.some((message) => message.type === 'browser-unwatch')).toBe(false);
+			socket.receive({ ...still, watchId: watches()[1].watchId });
+			expect(late).toHaveBeenCalledOnce();
+			late.mock.calls[0][0].consume();
+			expect(socket.sent).toHaveLength(2);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it.each([false, true])('replays a static frame after shared decoder recovery with peer busy=%s', async (busy) => {
+		vi.useFakeTimers();
+		vi.stubGlobal('WebSocket', { OPEN: 1 });
+		const { connection, registry } = setup();
+		const peer = vi.fn();
+		const detachPeer = registry.attachViewer(localRef, peer);
+		const bitmap = { width: 10, height: 10, close: vi.fn() };
+		const retry = deferred<typeof bitmap>();
+		const decodeFrame = vi.fn()
+			.mockImplementationOnce(() => new Promise(() => {}))
+			.mockReturnValueOnce(retry.promise)
+			.mockResolvedValue(bitmap);
+		const viewer = new BrowserViewerController({
+			port: registry,
+			ref: localRef,
+			decodeFrame,
+			inputEnabled: false,
+			resizeAllowed: false,
+			tabViewport: null,
+		});
+		const draw = vi.fn();
+		viewer.attachRenderer({ draw });
+		try {
+			viewer.watch();
+			const watches = () => connection.sent.filter((message) => message.type === 'browser-watch');
+			expect(watches()).toHaveLength(1);
+			const socket = connection.attachBrowserPreview();
+			const original = watches()[0].watchId;
+			socket.receive({ ...still, watchId: original });
+			if (!busy) peer.mock.calls[0][0].consume();
+			await vi.advanceTimersByTimeAsync(10000);
+			expect(viewer.decodePaused).toBe(true);
+			retry.resolve(bitmap);
+			await vi.advanceTimersByTimeAsync(0);
+			viewer.watch();
+			if (busy) {
+				expect(watches()).toHaveLength(1);
+				expect(peer.mock.calls[0][0].isCurrent()).toBe(true);
+				peer.mock.calls[0][0].consume();
+			}
+			expect(socket.sent).toHaveLength(1);
+			expect(watches()).toHaveLength(2);
+			const replacement = watches()[1].watchId;
+			expect(replacement).not.toBe(original);
+			expect(connection.children).toHaveLength(1);
+			expect(connection.sent.some((message) => message.type === 'browser-unwatch')).toBe(false);
+			socket.receive({ ...still, watchId: original });
+			socket.receive({ ...still, watchId: replacement });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(draw).toHaveBeenCalledOnce();
+			expect(peer).toHaveBeenCalledTimes(2);
+			peer.mock.calls[1][0].consume();
+			expect(socket.sent).toHaveLength(2);
+			expect(socket.sent[1]).toMatchObject({ watchId: replacement, seq: 7 });
+		} finally {
+			viewer.destroy();
+			detachPeer();
+			vi.unstubAllGlobals();
+			vi.useRealTimers();
+		}
+	});
+
 	it('routes frames to attached viewers and watches each tab once', async () => {
 		const { connection, registry } = setup({
 			lists: { local: browserList({ tabs: [browserTab()] }) },
@@ -236,16 +406,22 @@ describe('BrowserTabRegistry', () => {
 		await registry.list('local');
 		const first = vi.fn();
 		const second = vi.fn();
+		const detachBroken = registry.attachViewer(localRef, () => {
+			throw new Error('Failed sink');
+		});
 		const detachFirst = registry.attachViewer(localRef, first);
 		const detachSecond = registry.attachViewer(localRef, second);
 		expect(connection.sent.filter((message) => message.type === 'browser-watch')).toHaveLength(1);
-		connection.receive({
+		vi.stubGlobal('WebSocket', { OPEN: 1 });
+		const socket = connection.attachBrowserPreview();
+		socket.receive({
 			type: 'browser-frame',
+			watchId: connection.sent.find((message) => message.type === 'browser-watch')!.watchId,
 			executorId: 'local',
 			runtimeId: 'runtime-1',
 			tabId: 'tab-1',
 			seq: 7,
-			dataBase64: 'AAAA',
+			jpeg: new Uint8Array([1]),
 			width: 10,
 			height: 10,
 			viewportWidth: 10,
@@ -253,15 +429,65 @@ describe('BrowserTabRegistry', () => {
 		});
 		expect(first).toHaveBeenCalledOnce();
 		expect(second).toHaveBeenCalledOnce();
+		first.mock.calls[0][0].consume();
+		expect(socket.sent).toHaveLength(0);
+		detachSecond();
+		expect(socket.sent).toHaveLength(1);
+		second.mock.calls[0][0].consume();
+		expect(socket.sent).toHaveLength(1);
+		vi.unstubAllGlobals();
 		detachFirst();
 		expect(connection.sent.some((message) => message.type === 'browser-unwatch')).toBe(false);
-		detachSecond();
+		detachBroken();
 		expect(connection.sent.at(-1)).toEqual({
 			type: 'browser-unwatch',
+			watchId: expect.any(String),
 			executorId: 'local',
 			tabId: 'tab-1',
 		});
 	});
+
+	it.each(['BROWSER_TAB_NOT_FOUND', 'BROWSER_RUNTIME_CHANGED'])(
+		'reports and relists only matching terminal resize errors: %s',
+		async (code) => {
+			const { connection, registry, api } = setup({
+				lists: { local: browserList({ tabs: [browserTab()] }) },
+			});
+			await registry.list('local');
+			api.list.mockClear();
+			const detach = registry.attachViewer(
+				localRef,
+				vi.fn(),
+				(result) => result?.resizeId === 'latest',
+			);
+			const result = {
+				...localRef,
+				type: 'browser-resize-result',
+				resizeId: 'latest',
+				ok: false,
+				code,
+				message: 'Resize failed',
+				retryable: false,
+			};
+			connection.receive({ ...result, resizeId: 'stale' });
+			connection.receive({ ...result, runtimeId: 'stale' });
+			connection.receive({ ...result, retryable: true });
+			expect(api.list).not.toHaveBeenCalled();
+			expect(registry.tabError(localRef)).toBeNull();
+			const stale = deferred<ReturnType<typeof browserList>>();
+			api.list.mockImplementationOnce(() => stale.promise).mockResolvedValueOnce(browserList({ tabs: [] }));
+			const previous = registry.list('local');
+			connection.receive(result);
+			expect(registry.tabError(localRef)).toEqual({ code, message: 'Resize failed' });
+			expect(api.list).toHaveBeenCalledTimes(2);
+			await registry.list('local');
+			expect(registry.tab(localRef)).toBeNull();
+			stale.resolve(browserList({ tabs: [browserTab()] }));
+			await previous;
+			expect(registry.tab(localRef)).toBeNull();
+			detach();
+		},
+	);
 
 	it('records stream errors on the tab and prunes executors that lose the browser service', async () => {
 		const { api, connection, executors, registry } = setup({

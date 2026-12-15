@@ -15,7 +15,11 @@ pub const BROWSER_MAX_PATTERN_BYTES: usize = 256;
 pub const BROWSER_MAX_TAB_DOWNLOADS: usize = 10;
 const MAX_KEY_BYTES: usize = 64;
 const MAX_REF_BYTES: usize = 32;
-const MAX_ID_BYTES: usize = 128;
+pub const BROWSER_MAX_ID_BYTES: usize = 128;
+pub const BROWSER_MAX_FRAME_BASE64_BYTES: usize = 1536 * 1024;
+pub const BROWSER_MAX_JPEG_BYTES: usize = BROWSER_MAX_FRAME_BASE64_BYTES / 4 * 3;
+pub const BROWSER_MAX_FRAME_SEQ: u64 = (1 << 53) - 1;
+const MAX_PREVIEW_HEADER_BYTES: usize = 4096;
 const MAX_PATH_BYTES: usize = 4096;
 const MAX_COORDINATE: f64 = 100_000.0;
 pub const BROWSER_MAX_PHYSICAL_PIXELS: f64 = 3840.0 * 2160.0;
@@ -82,6 +86,8 @@ pub enum BrowserDialogKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserDialog {
+    #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+    pub dialog_id: String,
     pub kind: BrowserDialogKind,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -138,6 +144,40 @@ pub struct BrowserList {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrowserAgentTab {
+    pub tab_id: String,
+    pub holder: BrowserHolder,
+    pub dialog_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrowserAgentList {
+    pub runtime_id: String,
+    pub available: bool,
+    pub unavailable_reason: Option<String>,
+    #[serde(deserialize_with = "integral")]
+    pub max_tabs: u32,
+    pub tabs: Vec<BrowserAgentTab>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrowserAgentTabResponse {
+    pub runtime_id: String,
+    pub tab: BrowserAgentTab,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrowserAgentAutomationResponse {
+    pub runtime_id: String,
+    pub tab: BrowserAgentTab,
+    pub result: BrowserAutomationResult,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum BrowserActor {
     User,
@@ -174,10 +214,10 @@ pub struct BrowserTabTarget {
 
 impl BrowserTabTarget {
     pub fn validate(&self) -> Result<(), BrowserContractError> {
-        let valid_id = |id: &str| !id.is_empty() && id.len() <= MAX_ID_BYTES;
-        (valid_id(&self.tab_id) && self.runtime_id.as_deref().is_none_or(valid_id))
-            .then_some(())
-            .ok_or_else(|| BrowserContractError::new("A valid tabId is required."))
+        (is_valid_browser_id(&self.tab_id)
+            && self.runtime_id.as_deref().is_none_or(is_valid_browser_id))
+        .then_some(())
+        .ok_or_else(|| BrowserContractError::new("A valid tabId is required."))
     }
 }
 
@@ -232,6 +272,8 @@ pub struct BrowserControlRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BrowserDialogRequest {
+    #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+    pub dialog_id: String,
     pub target: BrowserTabTarget,
     pub actor: BrowserActor,
     pub accept: bool,
@@ -936,6 +978,8 @@ pub struct BrowserControlHttpRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BrowserDialogHttpRequest {
+    #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+    pub dialog_id: String,
     pub executor_id: String,
     pub runtime_id: Option<String>,
     pub tab_id: String,
@@ -964,18 +1008,18 @@ pub struct BrowserPolicyDocument {
 pub enum BrowserStreamClientMessage {
     #[serde(rename_all = "camelCase")]
     BrowserWatch {
+        #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+        watch_id: String,
         executor_id: String,
         runtime_id: Option<String>,
         tab_id: String,
     },
     #[serde(rename_all = "camelCase")]
-    BrowserUnwatch { executor_id: String, tab_id: String },
-    #[serde(rename_all = "camelCase")]
-    BrowserFrameAck {
+    BrowserUnwatch {
         executor_id: String,
         tab_id: String,
-        #[serde(deserialize_with = "integral")]
-        seq: u64,
+        #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+        watch_id: String,
     },
     #[serde(rename_all = "camelCase")]
     BrowserInput {
@@ -986,6 +1030,8 @@ pub enum BrowserStreamClientMessage {
     },
     #[serde(rename_all = "camelCase")]
     BrowserResize {
+        #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+        resize_id: String,
         executor_id: String,
         runtime_id: Option<String>,
         tab_id: String,
@@ -996,7 +1042,6 @@ pub enum BrowserStreamClientMessage {
 pub const BROWSER_STREAM_CLIENT_MESSAGE_TYPES: &[&str] = &[
     "browser-watch",
     "browser-unwatch",
-    "browser-frame-ack",
     "browser-input",
     "browser-resize",
 ];
@@ -1008,7 +1053,7 @@ pub fn is_browser_stream_client_message_type(value: &serde_json::Value) -> bool 
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
+#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum BrowserStreamServerMessage {
     #[serde(rename_all = "camelCase")]
     BrowserTabUpdated {
@@ -1024,19 +1069,16 @@ pub enum BrowserStreamServerMessage {
         reason: BrowserCloseReason,
     },
     #[serde(rename_all = "camelCase")]
-    BrowserFrame {
+    BrowserResizeResult {
         executor_id: String,
-        runtime_id: String,
+        runtime_id: Option<String>,
         tab_id: String,
-        #[serde(deserialize_with = "integral")]
-        seq: u64,
-        data_base64: String,
-        #[serde(deserialize_with = "integral")]
-        width: u32,
-        #[serde(deserialize_with = "integral")]
-        height: u32,
-        viewport_width: f64,
-        viewport_height: f64,
+        #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+        resize_id: String,
+        ok: bool,
+        code: Option<String>,
+        message: Option<String>,
+        retryable: bool,
     },
     #[serde(rename_all = "camelCase")]
     BrowserRuntimeChanged { executor_id: String },
@@ -1049,19 +1091,132 @@ pub enum BrowserStreamServerMessage {
     },
 }
 
-impl BrowserStreamServerMessage {
-    pub fn frame(executor_id: &str, frame: &BrowserFrame) -> BrowserStreamServerMessage {
-        BrowserStreamServerMessage::BrowserFrame {
-            executor_id: executor_id.to_owned(),
-            runtime_id: frame.runtime_id.clone(),
-            tab_id: frame.tab_id.clone(),
-            seq: frame.seq,
-            data_base64: frame.data_base64.clone(),
-            width: frame.width,
-            height: frame.height,
-            viewport_width: frame.viewport_width,
-            viewport_height: frame.viewport_height,
+pub fn is_valid_browser_id(value: &str) -> bool {
+    (1..=BROWSER_MAX_ID_BYTES).contains(&value.len())
+}
+
+pub fn is_valid_dialog_id(value: &str) -> bool {
+    is_valid_browser_id(value) && !value.trim().is_empty()
+}
+
+pub fn is_valid_frame_base64(value: &str) -> bool {
+    if value.is_empty()
+        || value.len() > BROWSER_MAX_FRAME_BASE64_BYTES
+        || !value.len().is_multiple_of(4)
+    {
+        return false;
+    }
+    let body = value.trim_end_matches('=');
+    let padding = value.len() - body.len();
+    let tail = body.as_bytes().last().copied().unwrap_or_default();
+    let valid_tail = match padding {
+        0 => true,
+        1 => b"AEIMQUYcgkosw048".contains(&tail),
+        2 => b"AQgw".contains(&tail),
+        _ => false,
+    };
+    valid_tail
+        && body
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/'))
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum BrowserPreviewClientMessage {
+    #[serde(rename_all = "camelCase")]
+    BrowserFrameAck {
+        #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+        executor_id: String,
+        #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+        runtime_id: String,
+        #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+        tab_id: String,
+        #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+        watch_id: String,
+        #[serde(deserialize_with = "frame_seq")]
+        seq: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum BrowserPreviewHeader {
+    #[serde(rename_all = "camelCase")]
+    BrowserFrame {
+        #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+        executor_id: String,
+        #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+        runtime_id: String,
+        #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+        tab_id: String,
+        #[serde(deserialize_with = "crate::ws_protocol::wire_id")]
+        watch_id: String,
+        #[serde(deserialize_with = "frame_seq")]
+        seq: u64,
+        #[serde(deserialize_with = "integral")]
+        width: u32,
+        #[serde(deserialize_with = "integral")]
+        height: u32,
+        viewport_width: f64,
+        viewport_height: f64,
+    },
+}
+
+fn frame_seq<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    let seq = integral(deserializer)?;
+    if seq > BROWSER_MAX_FRAME_SEQ {
+        return Err(serde::de::Error::custom("invalid frame sequence"));
+    }
+    Ok(seq)
+}
+
+impl BrowserPreviewHeader {
+    fn valid(&self) -> bool {
+        let Self::BrowserFrame {
+            executor_id,
+            runtime_id,
+            tab_id,
+            watch_id,
+            seq,
+            viewport_width,
+            viewport_height,
+            ..
+        } = self;
+        [executor_id, runtime_id, tab_id, watch_id]
+            .into_iter()
+            .all(|id| is_valid_browser_id(id))
+            && *seq <= BROWSER_MAX_FRAME_SEQ
+            && [*viewport_width, *viewport_height]
+                .into_iter()
+                .all(|v| v.is_finite() && v >= 0.)
+    }
+    pub fn encode(&self, jpeg: &[u8]) -> Option<Vec<u8>> {
+        if !self.valid() || !(1..=BROWSER_MAX_JPEG_BYTES).contains(&jpeg.len()) {
+            return None;
         }
+        let header = serde_json::to_vec(self).ok()?;
+        if !(1..=MAX_PREVIEW_HEADER_BYTES).contains(&header.len()) {
+            return None;
+        }
+        let mut message = Vec::with_capacity(4 + header.len() + jpeg.len());
+        message.extend_from_slice(&u32::try_from(header.len()).ok()?.to_be_bytes());
+        message.extend_from_slice(&header);
+        message.extend_from_slice(jpeg);
+        Some(message)
+    }
+    pub fn decode(message: &[u8]) -> Option<(Self, &[u8])> {
+        let (prefix, body) = message.split_first_chunk::<4>()?;
+        let size = usize::try_from(u32::from_be_bytes(*prefix)).ok()?;
+        if !(1..=MAX_PREVIEW_HEADER_BYTES).contains(&size) {
+            return None;
+        }
+        let (header, jpeg) = body.split_at_checked(size)?;
+        if !(1..=BROWSER_MAX_JPEG_BYTES).contains(&jpeg.len()) {
+            return None;
+        }
+        let parsed: Self = garcon_js::json::from_slice(header).ok()?;
+        parsed.valid().then_some((parsed, jpeg))
     }
 }
 

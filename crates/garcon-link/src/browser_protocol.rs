@@ -1,7 +1,19 @@
-use garcon_contract::browser::{BrowserEvent, BrowserFrame};
+use garcon_contract::browser::{
+    BROWSER_MAX_FRAME_SEQ, BrowserEvent, BrowserFrame, BrowserWatchRequest, is_valid_browser_id,
+    is_valid_frame_base64,
+};
 use garcon_interface::domain_error::DomainError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "audience", rename_all = "camelCase", deny_unknown_fields)]
+pub enum BrowserInventory {
+    Viewer,
+    Agent {
+        policy: garcon_contract::browser::BrowserAgentPolicy,
+    },
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename = "browser", tag = "type")]
@@ -10,9 +22,17 @@ pub struct BrowserNotification {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename = "browser-frame", tag = "type")]
+#[serde(rename = "browser-frame", tag = "type", rename_all = "camelCase")]
 pub struct BrowserFrameNotification {
+    pub stream_id: String,
     pub frame: BrowserFrame,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrowserWatch {
+    pub stream_id: String,
+    pub request: BrowserWatchRequest,
 }
 
 pub fn parse_browser_notification(value: &Value) -> Result<BrowserNotification, DomainError> {
@@ -23,8 +43,18 @@ pub fn parse_browser_notification(value: &Value) -> Result<BrowserNotification, 
 pub fn parse_browser_frame_notification(
     value: &Value,
 ) -> Result<BrowserFrameNotification, DomainError> {
-    BrowserFrameNotification::deserialize(value)
-        .map_err(|_| DomainError::new_validation("Invalid browser frame notification."))
+    let invalid = || DomainError::new_validation("Invalid browser frame notification.");
+    let notification = BrowserFrameNotification::deserialize(value).map_err(|_| invalid())?;
+    let frame = &notification.frame;
+    if !is_valid_browser_id(&notification.stream_id)
+        || !is_valid_browser_id(&frame.runtime_id)
+        || !is_valid_browser_id(&frame.tab_id)
+        || !is_valid_frame_base64(&frame.data_base64)
+        || frame.seq > BROWSER_MAX_FRAME_SEQ
+    {
+        return Err(invalid());
+    }
+    Ok(notification)
 }
 
 #[cfg(test)]
@@ -61,6 +91,7 @@ mod tests {
     #[test]
     fn frames_have_their_own_kind() {
         let notification = BrowserFrameNotification {
+            stream_id: "stream".into(),
             frame: BrowserFrame {
                 runtime_id: "r".into(),
                 tab_id: "t".into(),

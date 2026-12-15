@@ -309,6 +309,7 @@ pub(crate) async fn call_every_client_method(
         action: BrowserControlAction::Release,
     }) => ["POST /api/v1/browser/tabs/control"]);
     call!(answer_browser_dialog(&BrowserDialogHttpRequest {
+        dialog_id: "Exact-ID".into(),
         executor_id: TARGET.into(),
         runtime_id: None,
         tab_id: "tab".into(),

@@ -1,4 +1,6 @@
-import type { BrowserFrameMessage, BrowserInputEvent, BrowserViewport } from '$shared/browser';
+import type { BrowserInputEvent, BrowserViewport } from '$shared/browser';
+import type { ViewerFrame, ResizeResult } from '$lib/ws/browser-transport.svelte.js';
+import { createRandomId } from '$lib/utils/random-id';
 import type { BrowserViewerPort } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
 import type { BrowserTabRef } from '$lib/browser/tabs/browser-tab-reference.js';
 import {
@@ -45,24 +47,22 @@ export interface BrowserViewerControllerOptions {
 	readonly inputEnabled: boolean;
 	readonly resizeAllowed: boolean;
 	readonly tabViewport: BrowserViewport | null;
-	decodeFrame?(dataBase64: string): Promise<DecodedBrowserFrame>;
+	decodeFrame?(jpeg: Uint8Array<ArrayBuffer>): Promise<DecodedBrowserFrame>;
 	devicePixelRatio?(): number;
 	requestAnimationFrame?(callback: () => void): () => void;
 	resizeDelayMs?: number;
 }
 
 const DEFAULT_RESIZE_DELAY_MS = 150;
+const INITIAL_RESIZE_RETRY_MS = 250;
+const RESIZE_TIMEOUT_MS = 5000;
 const TAP_SLOP_PX = 8;
 
-function base64Bytes(dataBase64: string) {
-	const binary = atob(dataBase64);
-	const bytes = new Uint8Array(binary.length);
-	for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-	return bytes;
-}
+const MAX_UNFINISHED_DECODES = 2;
+const DECODE_TIMEOUT_MS = 5000;
 
-export function decodeJpegFrame(dataBase64: string): Promise<ImageBitmap> {
-	return createImageBitmap(new Blob([base64Bytes(dataBase64)], { type: 'image/jpeg' }));
+export function decodeJpegFrame(jpeg: Uint8Array<ArrayBuffer>): Promise<ImageBitmap> {
+	return createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' }));
 }
 
 export function canvasFrameRenderer(canvas: HTMLCanvasElement): BrowserFrameRenderer {
@@ -83,6 +83,8 @@ function animationFrame(callback: () => void): () => void {
 
 export class BrowserViewerController {
 	hasFrame = $state(false);
+	stale = $state(false);
+	decodePaused = $state(false);
 	page = $state<PageSize | null>(null);
 
 	readonly #options: BrowserViewerControllerOptions;
@@ -90,8 +92,9 @@ export class BrowserViewerController {
 	readonly #pressedKeys = new Map<string, KeyState>();
 	readonly #pressedButtons = new Set<number>();
 	#renderer: BrowserFrameRenderer | null = null;
-	#decoding = false;
-	#pendingFrame: BrowserFrameMessage | null = null;
+	#unfinished = 0;
+	#activeDecode: { frame: ViewerFrame; timer: ReturnType<typeof setTimeout> } | null = null;
+	#stop: (() => void) | null = null;
 	#pendingMove: BrowserInputEvent | null = null;
 	#cancelMoveFlush: (() => void) | null = null;
 	#touch: {
@@ -104,6 +107,12 @@ export class BrowserViewerController {
 	} | null = null;
 	#surfaceSize: { width: number; height: number } | null = null;
 	#resizePending = true;
+	#viewportUncertain = false;
+	#interrupted: BrowserViewport | null = null;
+	#reconnectViewport: BrowserViewport | null = null;
+	#attempt: { id: string; viewport: BrowserViewport } | null = null;
+	#deadline: ReturnType<typeof setTimeout> | null = null;
+	#retryDelay = INITIAL_RESIZE_RETRY_MS;
 	#resizeTimer: ReturnType<typeof setTimeout> | null = null;
 	#watching = false;
 	#destroyed = false;
@@ -120,16 +129,33 @@ export class BrowserViewerController {
 	}
 
 	watch(): () => void {
-		if (this.#destroyed) return () => {};
-		const detach = this.#options.port.attachViewer(this.#options.ref, (frame) =>
-			this.#receiveFrame(frame),
+		if (this.#destroyed || this.decodePaused) return () => {};
+		this.#stop?.();
+		const detach = this.#options.port.attachViewer(
+			this.#options.ref,
+			(frame) => this.#receiveFrame(frame),
+			(result) => this.#resizeResult(result),
+			(viewport) => {
+				const interrupted = this.#reconnectViewport;
+				this.#reconnectViewport = null;
+				if (!interrupted || !sameViewport(interrupted, viewport)) return;
+				this.#resizePending = true;
+				this.syncViewport();
+			},
 		);
 		this.#watching = true;
-		return () => {
+		this.syncViewport();
+		const stop = () => {
+			if (this.#stop !== stop) return;
+			this.#stop = null;
+			this.#releaseFrame();
+			this.stale = this.hasFrame;
 			detach();
 			this.#watching = false;
-			this.#pendingFrame = null;
+			this.#interruptResize();
 		};
+		this.#stop = stop;
+		return stop;
 	}
 
 	observeSurfaceSize(width: number, height: number): void {
@@ -143,19 +169,95 @@ export class BrowserViewerController {
 	}
 
 	syncViewport(): void {
-		if (!this.#options.resizeAllowed) this.#resizePending = true;
-		if (!this.#resizePending) return;
 		const { resizeAllowed, tabViewport } = this.#options;
 		const size = this.#surfaceSize;
-		if (this.#destroyed || !resizeAllowed || !tabViewport || !size) return;
-		const target = viewportForSurface(
-			size.width,
-			size.height,
-			this.#options.devicePixelRatio?.() ?? globalThis.devicePixelRatio ?? 1,
-		);
-		this.#resizePending = false;
-		if (target && !sameViewport(target, tabViewport))
-			this.#resizePending = !this.#options.port.resize(this.#options.ref, target);
+		if (
+			this.#destroyed ||
+			!this.#watching ||
+			!resizeAllowed ||
+			!tabViewport ||
+			!size ||
+			!this.#options.port.streamConnected
+		) {
+			if (!resizeAllowed) this.#resizePending = true;
+			this.#interruptResize();
+			return;
+		}
+		if (!this.#resizePending || this.#deadline) return;
+		const target = this.#desiredViewport(size);
+		if (!target || (!this.#viewportUncertain && sameViewport(target, tabViewport))) {
+			this.#resizePending = false;
+			return;
+		}
+		const id = createRandomId();
+		this.#attempt = { id, viewport: target };
+		if (this.#options.port.resize(this.#options.ref, target, id)) {
+			this.#viewportUncertain = true;
+			this.#deadline = setTimeout(() => this.#retryResize(), RESIZE_TIMEOUT_MS);
+		} else this.#retryResize();
+	}
+
+	#desiredViewport(size: PageSize): BrowserViewport | null {
+		const ratio = this.#options.devicePixelRatio?.() ?? globalThis.devicePixelRatio ?? 1;
+		return viewportForSurface(size.width, size.height, ratio);
+	}
+
+	#interruptResize(): void {
+		if (this.#attempt) this.#interrupted = this.#attempt.viewport;
+		this.#clearAttempt();
+	}
+
+	#clearAttempt(): void {
+		if (this.#deadline) clearTimeout(this.#deadline);
+		this.#deadline = null;
+		this.#attempt = null;
+	}
+
+	#retryResize(): void {
+		this.#interruptResize();
+		this.#deadline = setTimeout(() => {
+			this.#deadline = null;
+			this.syncViewport();
+		}, this.#retryDelay);
+		this.#retryDelay = Math.min(RESIZE_TIMEOUT_MS, this.#retryDelay * 2);
+	}
+
+	#resizeResult(result: ResizeResult | null): boolean {
+		if (this.#destroyed || !this.#watching) return false;
+		if (!result) {
+			this.#interruptResize();
+			this.#reconnectViewport = this.#interrupted;
+			this.#interrupted = null;
+			if (this.#resizePending) this.syncViewport();
+			return false;
+		}
+		if (!this.#resizePending) return false;
+		const { ref } = this.#options;
+		if (
+			result.resizeId !== this.#attempt?.id ||
+			result.executorId !== ref.executorId ||
+			result.tabId !== ref.tabId ||
+			result.runtimeId !== ref.runtimeId
+		)
+			return false;
+		const size = this.#surfaceSize;
+		const desired = size && this.#desiredViewport(size);
+		const { viewport } = this.#attempt;
+		const superseded = desired !== null && !sameViewport(viewport, desired);
+		if (!result.ok || (this.#reconnectViewport && sameViewport(this.#reconnectViewport, viewport))) {
+			this.#reconnectViewport = null;
+		}
+		this.#interrupted = null;
+		this.#clearAttempt();
+		if (!result.ok && result.retryable) {
+			this.#retryResize();
+			return true;
+		}
+		this.#viewportUncertain = superseded;
+		this.#retryDelay = INITIAL_RESIZE_RETRY_MS;
+		this.#resizePending = superseded;
+		if (superseded) this.syncViewport();
+		return !superseded;
 	}
 
 	pointerDown(pointer: BrowserPointerState, box: ViewerBox): void {
@@ -292,11 +394,12 @@ export class BrowserViewerController {
 
 	destroy(): void {
 		this.#destroyed = true;
+		this.#stop?.();
+		this.#interruptResize();
 		this.#cancelMoveFlush?.();
 		this.#cancelMoveFlush = null;
 		if (this.#resizeTimer) clearTimeout(this.#resizeTimer);
 		this.#resizeTimer = null;
-		this.#pendingFrame = null;
 		this.#renderer = null;
 	}
 
@@ -312,46 +415,64 @@ export class BrowserViewerController {
 		return this.#options.port.sendInput(this.#options.ref, input);
 	}
 
-	#receiveFrame(frame: BrowserFrameMessage): void {
-		if (this.#destroyed) return;
+	#receiveFrame(frame: ViewerFrame): void {
+		if (this.#destroyed || !frame.isCurrent()) return frame.consume();
 		if (this.#resizePending && !this.#resizeTimer) this.syncViewport();
-		if (this.#decoding) {
-			this.#pendingFrame = frame;
+		this.#releaseFrame();
+		if (this.#unfinished >= MAX_UNFINISHED_DECODES) {
+			frame.consume();
+			this.#pauseDecoding();
 			return;
 		}
-		void this.#drawFrames(frame);
+		void this.#drawFrame(frame, 'initial');
 	}
 
-	async #drawFrames(first: BrowserFrameMessage): Promise<void> {
-		this.#decoding = true;
-		let frame: BrowserFrameMessage | null = first;
-		try {
-			while (frame && !this.#destroyed) {
-				await this.#drawFrame(frame);
-				frame = this.#pendingFrame;
-				this.#pendingFrame = null;
+	#releaseFrame(): void {
+		const active = this.#activeDecode;
+		if (!active) return;
+		this.#activeDecode = null;
+		clearTimeout(active.timer);
+		active.frame.consume();
+	}
+
+	#pauseDecoding(): void {
+		this.decodePaused = true;
+		this.#stop?.();
+	}
+
+	async #drawFrame(frame: ViewerFrame, attempt: 'initial' | 'retry'): Promise<void> {
+		const timer = setTimeout(() => {
+			if (this.#activeDecode !== active) return;
+			if (!frame.isCurrent()) return this.#releaseFrame();
+			this.stale = this.hasFrame;
+			if (attempt === 'initial' && this.#unfinished < MAX_UNFINISHED_DECODES) {
+				void this.#drawFrame(frame, 'retry');
+			} else {
+				this.#pauseDecoding();
 			}
-		} finally {
-			this.#decoding = false;
-		}
-	}
-
-	async #drawFrame(frame: BrowserFrameMessage): Promise<void> {
+		}, DECODE_TIMEOUT_MS);
+		const active = { frame, timer };
+		this.#activeDecode = active;
+		this.#unfinished++;
 		try {
-			const image = await (this.#options.decodeFrame ?? decodeJpegFrame)(frame.dataBase64);
+			const image = await (this.#options.decodeFrame ?? decodeJpegFrame)(frame.jpeg);
 			try {
-				if (!this.#destroyed && this.#renderer) {
-					this.#renderer.draw(image);
-					this.page = { width: frame.viewportWidth, height: frame.viewportHeight };
-					this.hasFrame = true;
-				}
+				if (this.#activeDecode !== active || !frame.isCurrent() || !this.#renderer) return;
+				this.#renderer.draw(image);
+				this.page = { width: frame.viewportWidth, height: frame.viewportHeight };
+				this.hasFrame = true;
+				this.stale = false;
 			} finally {
 				image.close();
 			}
-		} catch (error) {
-			console.warn('Failed to draw a browser frame', error);
+		} catch {
+			if (this.#activeDecode !== active || !frame.isCurrent()) return;
+			this.stale = this.hasFrame;
+			console.warn('Failed to draw a browser frame');
+		} finally {
+			this.#unfinished--;
+			this.decodePaused = false;
+			if (this.#activeDecode === active) this.#releaseFrame();
 		}
-		if (this.#watching && !this.#destroyed)
-			this.#options.port.ackFrame(this.#options.ref, frame.seq);
 	}
 }

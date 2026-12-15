@@ -9,6 +9,9 @@ streaming, input arbitration between people and agents, agent automation through
 
 ## Decisions
 
+The [browser preview transport decision](./BROWSER_PREVIEW_TRANSPORT.md)
+records the alternatives, measurements and criteria for revisiting socket sharing.
+
 - The executor owns the browser. `localhost`, files, credentials and network
   position belong to the executor, so a tab on a remote executor reaches that
   host's dev servers without tunnels. The controller never runs Chromium.
@@ -25,9 +28,9 @@ streaming, input arbitration between people and agents, agent automation through
   agents and people must see and hand off the same tabs. Eight tabs per
   executor. Agent-held tabs nobody watches close after 30 minutes without an
   agent request.
-- People watch a tab as a JPEG screencast over the primary `/ws`; frames are
-  droppable and the newest frame wins at every hop. Input travels back over
-  the same socket. On the executor link, frames use the bulk lane and tab
+- People watch a tab as a JPEG screencast over `/ws/browser-preview`. The
+  newest unsent frame wins at every hop. Input travels back over
+  the primary `/ws`. On the executor link, frames use the bulk lane and tab
   events and input use primary, so a streaming tab competes with file and Git
   transfers instead of queueing ahead of turns.
 - Agents use `garcon-cli browser`, which works for every provider with a shell
@@ -63,20 +66,21 @@ pages into the viewer's own network, and moving a tab between executors.
 
 ```text
 Browser surface + tab registry                garcon-cli browser (agent)
-          |  /ws watch, frames, input                 |  HTTP or executor gateway
+          |  /ws watch, input                         |  HTTP or executor gateway
+          |  /ws/browser-preview frames, ACKs         |
           +---------------- Controller ---------------+
                      BrowserController (garcon-http)
                      agent site policy (garcon-stores)
                               |
                      ExecutionBrowserService
-                     /                    \
-          Local BrowserRuntime       RemoteBrowserService
-                     |                     |  Noise RPC + browser notifications
-                Chromium (pipe)      Executor BrowserRuntime -> Chromium (pipe)
+                              |  Noise primary + bulk
+                     Local (loopback) or remote worker
+                              |  BrowserRuntime
+                     Chromium (pipe)
 ```
 
-`ExecutionRuntimeApi::get_browser_service()` exposes the typed service. Local
-uses the runtime directly; remote executors adapt the same trait over the link.
+`ExecutionRuntimeApi::get_browser_service()` exposes the typed service. Both
+managed Local and remote workers use the link ([ADR-037](../rust/DECISIONS.md#adr-037-spawned-managed-local-executor-over-loopback-websocketlink)).
 `ExecutorServices.browser` is true where the platform supports it. Whether a
 Chromium executable was found is reported by `list` as `available` with an
 actionable `unavailableReason`, re-probed on each open, so installing Chromium
@@ -132,8 +136,9 @@ the selected chat.
 | `browser.automate` | bulk | session | One agent action; screenshots can be several MiB. |
 
 Tab events travel as `browser` notifications carrying `tab-updated` and
-`tab-closed` on the primary session that subscribed. They are control traffic
-and are always sent. Frames travel as `browser-frame` notifications on the bulk
+`tab-closed` on the primary session that subscribed. Holder, dialog and close changes are reliable
+control traffic. Page-driven title and history changes coalesce to the newest
+snapshot and retry when primary has room; close invalidates pending metadata. Frames travel as `browser-frame` notifications on the bulk
 session that carried the watch; either kind on the other lane retires the
 session. Frames are offered with the terminal output admission check, which
 holds each lane's frame backlog under 2 MiB, and dropped when the session lacks
@@ -146,21 +151,60 @@ pending watch invalidates its attempt even if the viewer immediately rewatches.
 The controller records the tabs it watches and, when a replacement bulk session
 becomes ready, sends each watch again; a tab that closed meanwhile is
 forgotten. While bulk is unavailable, tabs stay controllable over primary and
-the viewer keeps its last frame. Frames never fall back to primary. Local has
-no link; its runtime delivers frames to the controller directly.
+the viewer keeps its last frame. Frames never fall back to primary. A fresh
+executor stream ID distinguishes each watch attempt, even on the same bulk
+session. A late notification cannot populate a replacement watch.
 
 Chromium's screencast is acknowledged no sooner than 50 ms apart, which caps a
 tab near 20 frames per second, and runs only while some connection watches the
 tab. Viewports are limited to 3840 by 2160 physical pixels, frames are scaled
 to fit 1920 by 1200, and a tab whose frames exceed 768 KiB of base64 lowers its
-JPEG quality from 70 to 50 and then 35; a frame over 1.5 MiB is dropped rather
-than queued. Screenshots stay under 6 MiB of base64, scaling down when needed,
+JPEG quality from 70 to 50 and then 35; at the quality floor oversize images trigger
+geometrically smaller capture dimensions and a screencast restart, without
+changing CSS layout. The executor link admits at most 1,572,864 bytes of valid
+base64 per frame. Screenshots stay under 6 MiB of base64, scaling down when needed,
 so they fit the executor CLI's 8 MiB reply. Starting, stopping and resizing
 the screencast are serialized per tab. A page committing a navigation into
 another renderer refuses to start a screencast; the watch stays registered and
-the main frame's next navigation or stop of loading starts it. The controller keeps one in-flight frame per socket and tab and replaces
-any newer pending frame until the browser acknowledges it with
-`browser-frame-ack`. Input is applied in arrival order through one queue per
+the main frame's next navigation or stop of loading starts it.
+
+The executor requests `sendLastFrame` on every
+[`Page.startScreencast`](https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-startScreencast).
+When the frame window fills, supporting browsers keep the newest pending
+paint for the next acknowledgement. This matters when an animation stops
+and no further repaint is coming. Preview delivery remains best effort.
+
+On the web leg, primary owns up to eight watches including pending attempts.
+Each `browser-watch` uses a fresh `watchId`. A stale `browser-unwatch` is inert.
+All watches share one [paired preview socket](./transport.md#web-preview-sockets).
+The controller decodes base64 once per accepted frame and retains the latest
+JPEG per executor, runtime and tab. A binary message contains a four-byte
+big-endian header length, a UTF-8 JSON header (1–4,096 bytes) and a nonempty
+JPEG of at most 1,179,648 bytes. The `browser-frame` header carries
+`executorId`, `runtimeId`, `tabId`, `watchId`, `seq`, `width`, `height`,
+`viewportWidth` and `viewportHeight`.
+
+Each watch has one frame in flight. Only a JSON `browser-frame-ack` from
+the current socket matching executor, runtime, tab, watch and sequence
+restores credit. The client acknowledges after the attached surfaces draw
+or discard the image. A viewer gives each decode five seconds. It retries
+a timed-out current frame once if fewer than two native decodes are still
+pending. On exhaustion, it releases its credit and pauses until a decode
+settles. It closes late bitmaps without painting. A blocked write or missing
+ACK for 15 seconds closes only the preview socket (1013). A static image with no
+outstanding ACK has no frame inactivity timeout.
+
+When the current child ends, the controller sends `browser-preview-retired`
+with the original pairing `requestId` over its live primary. This covers a
+proxy dropping only the controller-facing leg. A matching retirement or
+socket failure triggers a shared retry with jittered backoff capped at
+30 seconds while needed. A socket resets the backoff only after ten seconds
+open and delivery of a current frame. Reattachment offers the retained image
+even on a static page without another executor watch. A stale retirement has no effect.
+Tab close, runtime replacement and last unwatch retire demand. Logout clears
+previews.
+
+Input is applied in arrival order through one queue per
 tab. Viewer input and resize each use the active primary session once. An
 unavailable or retired primary reports an error rather than replaying the
 event on a replacement session.
@@ -182,6 +226,9 @@ Tabs opened from the UI start held by the user; tabs opened by an agent start
 held by the agent. Take control sets the user as holder; Let agent continue and
 `garcon-cli browser release` clear the holder.
 
+Take gates input while outstanding agent work settles or is terminated in
+Chromium. The previous holder stays visible until then: losing the caller or
+timing out a protocol waiter is not evidence that JavaScript stopped.
 Every holder change advances the tab's control epoch. An agent action records
 the epoch when it claims the tab and checks it before each page step, so Take
 control stops an action in progress at its next step, and the call returns
@@ -197,6 +244,17 @@ page under an agent's coordinates; the viewer letterboxes instead.
 Every automation request can claim control. The CLI treats even a snapshot,
 wait or screenshot as a mutation on reply loss, without retrying. Screenshot
 output checks precede submission.
+
+The controller returns only `tabId`, `holder` and `dialogId` for tab metadata
+on both private CLI paths, including release and automation. User-held tabs
+always have a null dialog ID. Web inventories retain full metadata. Each
+opening has a new dialog ID; answers must match it (`browser dialog <tab-id>
+accept --dialog-id <id>`). Replacement resets the draft, and stale answers
+fail without dismissing the new prompt. After possible page mutation,
+`BROWSER_ACTION_PARTIAL` (422) means inspect before retrying, never replay.
+Evaluation is bound to the authorized document context, not whichever page
+occupies the tab at dispatch. Snapshot references share bounded document
+metadata rather than copying full URLs into each reference.
 
 A snapshot walks the accessibility tree of the main frame and its in-process
 frames and renders it as indented lines such as
@@ -266,12 +324,20 @@ Initial navigation
 failure closes that target unless control has changed hands. Explicit close
 retains the tab until Chromium confirms closure or the target is lost.
 Queued viewer input expires on control hand-off.
-On an existing tab, a failed navigation can commit Chromium's main-frame
+Navigation errors return `BROWSER_ACTION_FAILED` (422) without closing an
+existing tab or replacing the viewer’s address draft. A failed navigation can commit Chromium's main-frame
 error document. Agents can inspect it, take control and navigate away, but
 cannot upload or download from it. Reload checks the attempted URL and
 history navigation checks the selected entry. Child errors remain restricted.
 
 ## Viewer
+
+Only open, visible panes in a visible document watch a tab. Surfaces showing
+the same tab share a watch. An ordinary pane switch can reuse an open preview
+socket for one second. Hiding the document or losing primary cancels this
+grace period. The viewer marks a retained image as stale while reconnecting
+and suggests checking the proxy route after sustained preview failures with
+a healthy primary.
 
 To watch beside a chat, keep the chat on the left and use the right pane's
 **Browser tab actions** (globe) → **Open browser tabs** → the agent's tab.
@@ -290,7 +356,8 @@ tab's viewport to the surface while the user or nobody holds the tab, and
 letterboxes instead while an agent holds it, so the page does not reflow
 under the agent. Scale rounds down to stay within 3840×2160 physical pixels.
 Viewers resize on local size changes and gaining resize authority, not on
-another viewer's resize. Only the reported tab viewport confirms a resize.
+another viewer's resize. Only a successful `browser-resize-result` for the
+current target and latest `resizeId` confirms the viewer's request.
 Closing the surface only stops watching; the toolbar's Close
 closes the tab on the executor. Browser surfaces are not saved in the
 workspace layout. Every `/ws` socket receives tab events; a
@@ -308,7 +375,10 @@ Frame and browser topic delivery stop at the claims deadline.
 Shift+Escape returns focus to the address bar without sending Escape to the
 page. Tab, Shift+Tab and plain Escape still go to the page.
 On blur the viewer releases each held key using the original keyboard event.
-Unsent surface resizes retry when frames resume. Touch gestures must start
+`browser-resize-result` confirms executor completion or reports admission or
+execution failure on primary. Only the latest matching target and `resizeId`
+can confirm the viewport. Reconnect, timeout or retryable failure resends the
+latest eligible size with a fresh ID, independently of frames; input never retries. Touch gestures must start
 inside the page, not in the letterbox margins.
 The viewer forwards committed soft-keyboard text from input events unless a
 key, composition or paste already supplied it. Accepting an untouched prompt
@@ -426,6 +496,14 @@ off-loop and visits at most 8192 accessibility nodes across 20 frames. The CDP
 transport retains headroom for screenshots before scale retries.
 
 ## Verification
+
+- `integration-tests/tests/server/browser-web-preview.test.ts` holds one web
+  child while a second viewer, primary control and an active turn progress.
+- `integration-tests/tests/chromium/browser-web-preview.test.ts` checks real
+  canvas paint, automatic static-page repaint after a split proxy connection
+  without replacing primary, visibility changes and logout.
+- `integration-tests/tests/webkit/browser-web-preview.test.ts` checks that a
+  tap in the mobile viewer changes the pixels painted by the preview.
 
 - Runtime unit tests drive a real headless Chromium when
   `GARCON_TEST_BROWSER_EXECUTABLE` is set and otherwise cover discovery,
