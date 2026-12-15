@@ -1,6 +1,3 @@
-use std::cell::Cell;
-use std::sync::{Mutex, PoisonError};
-
 #[must_use = "dropping the guard unsubscribes immediately"]
 pub struct Subscription {
     _unsubscribe: Unsubscribe<Box<dyn FnOnce()>>,
@@ -11,11 +8,6 @@ impl Subscription {
         Self {
             _unsubscribe: Unsubscribe(Some(Box::new(unsubscribe))),
         }
-    }
-
-    pub fn into_unsubscribe(self) -> Box<dyn Fn()> {
-        let subscription = Cell::new(Some(self));
-        Box::new(move || drop(subscription.take()))
     }
 }
 
@@ -29,17 +21,6 @@ impl SendSubscription {
         Self {
             _unsubscribe: Unsubscribe(Some(Box::new(unsubscribe))),
         }
-    }
-
-    pub fn into_unsubscribe(self) -> Box<dyn Fn() + Send + Sync> {
-        let subscription = Mutex::new(Some(self));
-        Box::new(move || {
-            let removed = subscription
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
-            drop(removed);
-        })
     }
 }
 
@@ -57,35 +38,41 @@ impl<F: FnOnce()> Drop for Unsubscribe<F> {
 mod tests {
     use super::*;
     use std::{
+        cell::Cell,
+        rc::Rc,
         sync::{
-            Arc, Barrier,
+            Arc,
             atomic::{AtomicUsize, Ordering},
         },
         thread,
     };
 
     #[test]
-    fn send_unsubscribe_runs_once_when_two_threads_call_it() {
+    fn subscription_unsubscribes_once_when_dropped() {
+        let count = Rc::new(Cell::new(0));
+        let subscription = Subscription::new({
+            let count = count.clone();
+            move || count.set(count.get() + 1)
+        });
+        assert_eq!(count.get(), 0);
+        drop(subscription);
+        assert_eq!(count.get(), 1);
+    }
+
+    #[test]
+    fn send_subscription_is_send_and_unsubscribes_once_when_dropped_on_another_thread() {
         fn assert_send<T: Send>() {}
         assert_send::<SendSubscription>();
         let count = Arc::new(AtomicUsize::new(0));
-        let once = SendSubscription::new({
+        let subscription = SendSubscription::new({
             let count = count.clone();
             move || {
                 count.fetch_add(1, Ordering::Relaxed);
             }
-        })
-        .into_unsubscribe();
-        let start = Barrier::new(2);
-        thread::scope(|scope| {
-            for _ in 0..2 {
-                scope.spawn(|| {
-                    start.wait();
-                    once();
-                });
-            }
         });
-        drop(once);
+        thread::scope(|scope| {
+            scope.spawn(move || drop(subscription));
+        });
         assert_eq!(count.load(Ordering::Relaxed), 1);
     }
 }

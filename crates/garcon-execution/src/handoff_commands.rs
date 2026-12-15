@@ -237,13 +237,6 @@ impl HandoffCommands {
         result
     }
 
-    pub async fn submit_run(
-        self: &Rc<Self>,
-        input: AgentRunCommandRequest,
-    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
-        self.submit_run_with_authority(input, None).await
-    }
-
     pub async fn submit_run_with_authority(
         self: &Rc<Self>,
         input: AgentRunCommandRequest,

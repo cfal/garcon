@@ -3,26 +3,29 @@ use std::{error::Error, fmt, ops::Deref};
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::{
     error_codes::ErrorCode,
+    public_refusal::{ErrorStatus, PublicRefusal},
     ticket_validation::TicketValidationError,
     tickets::{Ticket, TicketComment, TicketErrorCode},
 };
 
 use crate::domain_error::DomainError;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TicketErrorPolicy {
-    pub status: u16,
+    pub status: ErrorStatus,
     pub retryable: bool,
 }
 
 pub fn ticket_error_policy(code: TicketErrorCode) -> TicketErrorPolicy {
     let (status, retryable) = match ErrorCode::from(code) {
-        ErrorCode::TICKET_VALIDATION_FAILED => (400, false),
-        ErrorCode::TICKET_UNAUTHORIZED => (401, false),
-        ErrorCode::TICKET_FORBIDDEN | ErrorCode::TICKET_COMMANDS_DISABLED => (403, false),
+        ErrorCode::TICKET_VALIDATION_FAILED => (ErrorStatus::BAD_REQUEST, false),
+        ErrorCode::TICKET_UNAUTHORIZED => (ErrorStatus::UNAUTHORIZED, false),
+        ErrorCode::TICKET_FORBIDDEN | ErrorCode::TICKET_COMMANDS_DISABLED => {
+            (ErrorStatus::FORBIDDEN, false)
+        }
         ErrorCode::TICKET_NOT_FOUND
         | ErrorCode::TICKET_COMMENT_NOT_FOUND
-        | ErrorCode::TICKET_CHAT_NOT_FOUND => (404, false),
+        | ErrorCode::TICKET_CHAT_NOT_FOUND => (ErrorStatus::NOT_FOUND, false),
         ErrorCode::TICKET_STORE_CHANGED
         | ErrorCode::TICKET_REVISION_CONFLICT
         | ErrorCode::TICKET_COMMENT_REVISION_CONFLICT
@@ -31,12 +34,14 @@ pub fn ticket_error_policy(code: TicketErrorCode) -> TicketErrorPolicy {
         | ErrorCode::TICKET_RELATIONSHIP_CYCLE
         | ErrorCode::TICKET_INVALID_TRANSITION
         | ErrorCode::TICKET_LIMIT_REACHED
-        | ErrorCode::TICKET_SOURCE_UNAVAILABLE => (409, false),
-        ErrorCode::TICKET_COLLECTION_CHANGED => (409, true),
-        ErrorCode::TICKET_REQUEST_TOO_LARGE | ErrorCode::TICKET_RESULT_TOO_LARGE => (413, false),
-        ErrorCode::TICKET_PROJECT_UNAVAILABLE => (503, true),
-        ErrorCode::TICKET_STORAGE_UNAVAILABLE => (503, false),
-        ErrorCode::TICKET_INTERNAL_ERROR => (500, false),
+        | ErrorCode::TICKET_SOURCE_UNAVAILABLE => (ErrorStatus::CONFLICT, false),
+        ErrorCode::TICKET_COLLECTION_CHANGED => (ErrorStatus::CONFLICT, true),
+        ErrorCode::TICKET_REQUEST_TOO_LARGE | ErrorCode::TICKET_RESULT_TOO_LARGE => {
+            (ErrorStatus::PAYLOAD_TOO_LARGE, false)
+        }
+        ErrorCode::TICKET_PROJECT_UNAVAILABLE => (ErrorStatus::SERVICE_UNAVAILABLE, true),
+        ErrorCode::TICKET_STORAGE_UNAVAILABLE => (ErrorStatus::SERVICE_UNAVAILABLE, false),
+        ErrorCode::TICKET_INTERNAL_ERROR => (ErrorStatus::INTERNAL_SERVER_ERROR, false),
         _ => unreachable!("registered ticket code has no error policy"),
     };
     TicketErrorPolicy { status, retryable }
@@ -61,7 +66,12 @@ impl TicketDomainError {
     ) -> Self {
         let policy = ticket_error_policy(code);
         Self {
-            domain: DomainError::new(code.into(), message, policy.status, policy.retryable),
+            domain: DomainError::new(
+                code.into(),
+                message,
+                policy.status.as_u16(),
+                policy.retryable,
+            ),
             code,
             current_ticket,
             current_comment,
@@ -108,3 +118,23 @@ impl DiagnosticError for TicketDomainError {
         ErrorMetadata::coded(Self::NAME, self.domain.code.as_str())
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TicketRefusal<'a> {
+    pub refusal: PublicRefusal<'a>,
+    pub current_ticket: Option<&'a Ticket>,
+    pub current_comment: Option<&'a TicketComment>,
+}
+
+pub fn ticket_refusal<'a>(error: &'a (dyn Error + 'static)) -> Option<TicketRefusal<'a>> {
+    let domain = crate::domain_error::as_domain_error(error)?;
+    let conflict = error.downcast_ref::<TicketDomainError>();
+    Some(TicketRefusal {
+        refusal: domain.public_refusal(),
+        current_ticket: conflict.and_then(|error| error.current_ticket.as_ref()),
+        current_comment: conflict.and_then(|error| error.current_comment.as_ref()),
+    })
+}
+
+#[cfg(test)]
+mod tests;

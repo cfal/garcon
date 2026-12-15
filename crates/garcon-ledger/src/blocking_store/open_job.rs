@@ -183,13 +183,6 @@ impl ProbeFailure {
     pub fn kind(&self) -> io::ErrorKind {
         self.0.kind()
     }
-
-    pub fn to_io_error(&self) -> io::Error {
-        self.0.raw_os_error().map_or_else(
-            || io::Error::new(self.kind(), self.0.clone()),
-            io::Error::from_raw_os_error,
-        )
-    }
 }
 
 impl fmt::Display for ProbeFailure {

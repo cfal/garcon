@@ -1,12 +1,15 @@
 use std::{future::poll_fn, task::Poll};
 
 use garcon_contract::{
-    error_codes::ERROR_CODES,
+    error_codes::{ERROR_CODES, ErrorCode},
     ticket_commands::{parse_markup_ticket_mutation_payload, parse_ticket_mutation_payload},
     ticket_responses::parse_ticket_page,
-    tickets::{TICKET_LIMITS, TicketErrorCode, TicketSource},
+    tickets::{TICKET_LIMITS, Ticket, TicketComment, TicketErrorCode, TicketSource},
 };
-use garcon_interface::{domain_error::DomainError, ticket_error::ticket_error_policy};
+use garcon_interface::{
+    domain_error::DomainError,
+    ticket_error::{TicketDomainError, ticket_error_policy},
+};
 use garcon_stores::tickets::contracts::markup_ticket_context;
 
 use crate::route_error::RouteError;
@@ -388,6 +391,37 @@ async fn returns_conflict_snapshots_and_typed_policies_without_raw_storage_error
             let (status, conflict) = f.send(&request, ServerPrincipal::Local).await;
             assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
             assert_eq!(conflict["currentTicket"], created["ticket"]);
+            let ticket: Ticket = serde_json::from_value(created["ticket"].clone()).unwrap();
+            let comment = TicketComment {
+                id: "comment-synthetic".to_owned(),
+                ticket_id: ticket.id.clone(),
+                sequence: 1,
+                revision: 1,
+                body: Some("Synthetic comment".to_owned()),
+                deleted_at: None,
+                author: ticket.created_by.clone(),
+                created_at: ticket.created_at.clone(),
+                updated_at: ticket.updated_at.clone(),
+            };
+            let snapshots = ticket_error_response(Box::new(TicketDomainError::new(
+                TicketErrorCode::try_from(ErrorCode::TICKET_COMMENT_REVISION_CONFLICT).unwrap(),
+                "Synthetic conflict",
+                Some(ticket.clone()),
+                Some(comment.clone()),
+            )))
+            .unwrap();
+            assert_eq!(snapshots.status(), StatusCode::CONFLICT);
+            assert_eq!(snapshots.headers().len(), 2);
+            assert_eq!(snapshots.headers()[CONTENT_TYPE], "application/json");
+            assert_eq!(snapshots.headers()[CACHE_CONTROL], "no-store");
+            assert_eq!(
+                str::from_utf8(snapshots.body().as_deref().unwrap()).unwrap(),
+                format!(
+                    r#"{{"success":false,"error":"Synthetic conflict","errorCode":"TICKET_COMMENT_REVISION_CONFLICT","retryable":false,"currentTicket":{},"currentComment":{}}}"#,
+                    garcon_js::json::to_string(&ticket).unwrap(),
+                    garcon_js::json::to_string(&comment).unwrap(),
+                )
+            );
             for (registered, code) in ERROR_CODES.iter().filter_map(|&error| {
                 TicketErrorCode::try_from(error)
                     .ok()
@@ -395,17 +429,26 @@ async fn returns_conflict_snapshots_and_typed_policies_without_raw_storage_error
             }) {
                 let policy = ticket_error_policy(code);
                 let failure = || ticket_error(registered, "Synthetic domain error");
-                for reply in [
-                    ticket_error_response(failure().into()),
-                    RouteError::reported(Box::new(failure())).into_response(),
-                ] {
-                    let reply = reply.unwrap();
-                    assert_eq!(reply.status().as_u16(), policy.status, "{registered}");
-                    let bytes = reply.body().as_ref().expect("error JSON");
-                    let body: Value = garcon_js::json::from_slice(bytes).unwrap();
-                    assert_eq!(body["errorCode"], registered.as_str());
-                    assert_eq!(body["retryable"], policy.retryable);
-                }
+                let reply = ticket_error_response(failure().into()).unwrap();
+                assert_eq!(reply.status().as_u16(), policy.status.as_u16(), "{registered}");
+                assert_eq!(reply.headers().len(), 2, "{registered}");
+                assert_eq!(
+                    str::from_utf8(reply.body().as_deref().unwrap()).unwrap(),
+                    format!(
+                        r#"{{"success":false,"error":"Synthetic domain error","errorCode":"{}","retryable":{}}}"#,
+                        registered.as_str(),
+                        policy.retryable,
+                    ),
+                    "{registered}"
+                );
+                let reply = RouteError::reported(Box::new(failure()))
+                    .into_response()
+                    .unwrap();
+                assert_eq!(reply.status().as_u16(), policy.status.as_u16(), "{registered}");
+                let bytes = reply.body().as_ref().expect("error JSON");
+                let body: Value = garcon_js::json::from_slice(bytes).unwrap();
+                assert_eq!(body["errorCode"], registered.as_str());
+                assert_eq!(body["retryable"], policy.retryable);
             }
             let error = std::io::Error::other("PRIVATE DATABASE PATH");
             let reply = ticket_error_response(Box::new(error)).unwrap();
@@ -414,6 +457,91 @@ async fn returns_conflict_snapshots_and_typed_policies_without_raw_storage_error
             assert!(!str::from_utf8(bytes).unwrap().contains("PRIVATE"));
         })
         .await;
+}
+
+#[test]
+fn answers_every_ticket_error_code_with_its_policy_status_and_exact_bytes() {
+    let table = [
+        (ErrorCode::TICKET_VALIDATION_FAILED, 400, false),
+        (ErrorCode::TICKET_UNAUTHORIZED, 401, false),
+        (ErrorCode::TICKET_FORBIDDEN, 403, false),
+        (ErrorCode::TICKET_COMMANDS_DISABLED, 403, false),
+        (ErrorCode::TICKET_NOT_FOUND, 404, false),
+        (ErrorCode::TICKET_COMMENT_NOT_FOUND, 404, false),
+        (ErrorCode::TICKET_CHAT_NOT_FOUND, 404, false),
+        (ErrorCode::TICKET_STORE_CHANGED, 409, false),
+        (ErrorCode::TICKET_REVISION_CONFLICT, 409, false),
+        (ErrorCode::TICKET_COMMENT_REVISION_CONFLICT, 409, false),
+        (ErrorCode::TICKET_ALREADY_CLAIMED, 409, false),
+        (ErrorCode::TICKET_REQUEST_CONFLICT, 409, false),
+        (ErrorCode::TICKET_RELATIONSHIP_CYCLE, 409, false),
+        (ErrorCode::TICKET_INVALID_TRANSITION, 409, false),
+        (ErrorCode::TICKET_LIMIT_REACHED, 409, false),
+        (ErrorCode::TICKET_SOURCE_UNAVAILABLE, 409, false),
+        (ErrorCode::TICKET_COLLECTION_CHANGED, 409, true),
+        (ErrorCode::TICKET_REQUEST_TOO_LARGE, 413, false),
+        (ErrorCode::TICKET_RESULT_TOO_LARGE, 413, false),
+        (ErrorCode::TICKET_PROJECT_UNAVAILABLE, 503, true),
+        (ErrorCode::TICKET_STORAGE_UNAVAILABLE, 503, false),
+        (ErrorCode::TICKET_INTERNAL_ERROR, 500, false),
+    ];
+    let mut tabled: Vec<_> = table.iter().map(|&(code, _, _)| code.as_str()).collect();
+    tabled.sort_unstable();
+    let mut registered: Vec<_> = ERROR_CODES
+        .iter()
+        .filter(|&&code| TicketErrorCode::try_from(code).is_ok())
+        .map(|code| code.as_str())
+        .collect();
+    registered.sort_unstable();
+    assert_eq!(tabled, registered);
+    for (code, status, retryable) in table {
+        let reply = ticket_error_response(ticket_error(code, "Synthetic refusal").into()).unwrap();
+        assert_eq!(reply.status().as_u16(), status, "{code}");
+        assert_eq!(reply.headers().len(), 2, "{code}");
+        assert_eq!(reply.headers()[CONTENT_TYPE], "application/json", "{code}");
+        assert_eq!(reply.headers()[CACHE_CONTROL], "no-store", "{code}");
+        assert_eq!(
+            str::from_utf8(reply.body().as_deref().unwrap()).unwrap(),
+            format!(
+                r#"{{"success":false,"error":"Synthetic refusal","errorCode":"{}","retryable":{retryable}}}"#,
+                code.as_str(),
+            ),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn answers_a_plain_domain_error_outside_the_error_statuses_as_an_internal_error_with_its_code() {
+    for (status, retryable) in [
+        (0, false),
+        (200, true),
+        (399, false),
+        (600, true),
+        (999, false),
+        (u16::MAX, true),
+    ] {
+        let reply = ticket_error_response(Box::new(DomainError::new(
+            ErrorCode::VALIDATION_FAILED,
+            "Synthetic out-of-range refusal",
+            status,
+            retryable,
+        )))
+        .unwrap();
+        assert_eq!(
+            reply.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{status}"
+        );
+        assert_eq!(reply.headers().len(), 2, "{status}");
+        assert_eq!(
+            str::from_utf8(reply.body().as_deref().unwrap()).unwrap(),
+            format!(
+                r#"{{"success":false,"error":"Synthetic out-of-range refusal","errorCode":"VALIDATION_FAILED","retryable":{retryable}}}"#
+            ),
+            "{status}"
+        );
+    }
 }
 
 #[tokio::test]

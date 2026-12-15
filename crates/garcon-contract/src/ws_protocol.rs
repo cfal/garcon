@@ -82,15 +82,6 @@ pub enum PrimaryWsServerMessage {
     BrowserPreviewControl(BrowserPreviewControlServerMessage),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum TerminalStreamClientMessageType {
-    TerminalAttach,
-    TerminalInput,
-    TerminalResize,
-    TerminalDetach,
-}
-
 pub fn is_terminal_stream_client_message_type(value: &Value) -> bool {
     matches!(
         value.as_str(),

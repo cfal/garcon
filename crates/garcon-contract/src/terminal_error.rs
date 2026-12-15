@@ -1,3 +1,5 @@
+use std::error::Error;
+
 use crate::terminal::TerminalErrorCode;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -26,6 +28,10 @@ impl TerminalError {
     }
 }
 
+pub fn as_terminal_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a TerminalError> {
+    error.downcast_ref::<TerminalError>()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -46,5 +52,15 @@ mod tests {
         );
         assert_eq!(limited.status, 429);
         assert_eq!(limited.code.to_string(), "terminal-backpressure");
+    }
+
+    #[test]
+    fn only_a_terminal_error_resolves_through_an_erased_error() {
+        let limit =
+            TerminalError::with_status(TerminalErrorCode::TERMINAL_LIMIT, "Synthetic limit", 409);
+        let erased: Box<dyn Error> = Box::new(limit.clone());
+        assert_eq!(as_terminal_error(erased.as_ref()), Some(&limit));
+        let other: Box<dyn Error> = "Synthetic unrelated failure".into();
+        assert_eq!(as_terminal_error(other.as_ref()), None);
     }
 }

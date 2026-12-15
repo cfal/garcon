@@ -73,6 +73,7 @@ fn link(real: &Path, launcher: &Path) {
 }
 
 struct Fixture {
+    installer_locks: Rc<garcon_base::keyed_lock::KeyedLock>,
     root: TempDir,
     launcher: PathBuf,
     real: PathBuf,
@@ -102,6 +103,7 @@ impl Fixture {
             ("HOME".into(), pathstr(root.path()).into()),
         ]);
         Self {
+            installer_locks: Rc::default(),
             root,
             launcher,
             real,
@@ -193,6 +195,7 @@ impl Fixture {
         let env = self.env.clone();
         let updated = self.updated.clone();
         CliUpdateServiceOptions {
+            installer_locks: self.installer_locks.clone(),
             label: "Synthetic CLI".into(),
             definition: definition(),
             target: Rc::new(move || {

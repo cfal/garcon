@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use garcon_base::event_loop::spawn_started;
+use garcon_base::subscription::Subscription;
 use garcon_interface::errors::executor_disconnect::{
     EXECUTOR_DISCONNECTED_BEFORE_START, ExecutorSessionLostError,
 };
@@ -76,7 +77,7 @@ impl Default for ProducerRelayOptions {
 #[derive(Default)]
 struct State {
     bindings: IndexMap<String, Binding>,
-    subscriptions: Vec<(RelayIntegration, Box<dyn Fn()>)>,
+    subscriptions: Vec<(RelayIntegration, Subscription)>,
     retained_bytes: usize,
     published: u64,
     generation: u64,
@@ -192,7 +193,7 @@ impl ProducerRelay {
         let relay = Rc::downgrade(self);
         let producers = Rc::downgrade(&integration.producers);
         let execution = Rc::downgrade(&integration.execution);
-        let off = integration
+        let subscription = integration
             .producers
             .subscribe(Rc::new(move |notification| {
                 if let Some(((relay, producers), execution)) = relay
@@ -213,7 +214,7 @@ impl ProducerRelay {
         self.state
             .borrow_mut()
             .subscriptions
-            .push((integration.clone(), off));
+            .push((integration.clone(), subscription));
     }
 
     pub(crate) fn bind(
@@ -503,9 +504,7 @@ impl ProducerRelay {
             std::mem::take(&mut state.subscriptions)
         };
         self.retry.take();
-        for (_, off) in subscriptions {
-            off();
-        }
+        drop(subscriptions);
     }
 
     fn publish(

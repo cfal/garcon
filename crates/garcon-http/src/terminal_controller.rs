@@ -11,7 +11,7 @@ use garcon_contract::{
         TerminalStreamServerMessage, TerminalStreamServerPayload, TerminalTerminateRequest,
         TerminalTerminateResponse,
     },
-    terminal_error::TerminalError,
+    terminal_error::{TerminalError, as_terminal_error},
     terminal_identity::parse_terminal_reference,
 };
 use garcon_interface::errors::executor_disconnect::as_agent_call_error;
@@ -402,7 +402,7 @@ fn unavailable() -> TerminalError {
 }
 
 fn operation_error(error: Box<dyn std::error::Error>) -> TerminalError {
-    if let Some(error) = error.downcast_ref::<TerminalError>() {
+    if let Some(error) = as_terminal_error(error.as_ref()) {
         return error.clone();
     }
     if let Some(error) = as_agent_call_error(error.as_ref()) {

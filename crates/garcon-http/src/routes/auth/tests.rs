@@ -21,6 +21,7 @@ use crate::{
     http_route::invoke_raw_route,
     http_route_types::{AuthenticateHttpRequest, RouteBody, RouteResponse},
     listener::{RequestBody, panic_child},
+    rate_limit::RateLimited,
 };
 
 use super::*;

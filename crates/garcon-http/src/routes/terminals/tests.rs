@@ -41,9 +41,9 @@ fn recorded<T: DeserializeOwned, R: Serialize>(
 #[test]
 fn typed_terminal_http_exhaustively_matches_recorded_worker_requests() {
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../garcon-contract/tests/cases/common/terminal/cases.jsonl");
+        .join("../garcon-contract/tests/cases/common/terminal");
     let mut totals = [[0, 0]; 3];
-    for line in std::fs::read_to_string(corpus).unwrap().lines() {
+    for line in garcon_cases::read_case_text(&corpus).unwrap().lines() {
         let mut row: Value = garcon_js::json::from_str(line).unwrap();
         let index = match row["fn"].as_str() {
             Some("parseTerminalCreateRequest") => 0,

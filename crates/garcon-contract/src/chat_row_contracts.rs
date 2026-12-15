@@ -5,11 +5,9 @@ use serde_json::Value;
 use crate::chat_id::ChatId;
 use crate::cli_presentation::{
     CliBodyDisclosure, CliPresentation, CliRowFormat, deserialize_row_presentation,
-    is_cli_body_disclosure, is_cli_presentation, is_cli_row_format,
 };
 use crate::command_request_validation::{
-    CommandRequestValidationError, request_record, required_chat_id,
-    required_command_correlation_id, required_string,
+    CommandRequestValidationError, validate_chat_id, validate_content, validate_correlation_id,
 };
 use crate::js_safe_u64::JsSafeU64;
 
@@ -90,8 +88,11 @@ pub enum AddChatRowStatus {
 }
 
 pub fn parse_chat_row_content(value: &Value) -> Result<&str, CommandRequestValidationError> {
+    validate_row_content(value.as_str())
+}
+
+fn validate_row_content(value: Option<&str>) -> Result<&str, CommandRequestValidationError> {
     let content = value
-        .as_str()
         .filter(|value| !trim(value).is_empty())
         .ok_or_else(|| CommandRequestValidationError::new("content is required"))?;
     if content.len() > CHAT_ROW_CONTENT_MAX_BYTES {
@@ -106,11 +107,14 @@ pub fn parse_chat_row_title(value: &Value) -> Result<Option<&str>, CommandReques
     if value.is_null() {
         return Ok(None);
     }
-    let title = trim(
-        value
-            .as_str()
-            .ok_or_else(|| CommandRequestValidationError::new("title must be a string"))?,
-    );
+    let text = value
+        .as_str()
+        .ok_or_else(|| CommandRequestValidationError::new("title must be a string"))?;
+    validate_row_title(text).map(Some)
+}
+
+fn validate_row_title(text: &str) -> Result<&str, CommandRequestValidationError> {
+    let title = trim(text);
     if title.is_empty() {
         return Err(CommandRequestValidationError::new(
             "title must not be empty",
@@ -129,39 +133,95 @@ pub fn parse_chat_row_title(value: &Value) -> Result<Option<&str>, CommandReques
             "title must be at most {CHAT_ROW_TITLE_MAX_CODE_POINTS} characters"
         )));
     }
-    Ok(Some(title))
+    Ok(title)
 }
 
-pub fn parse_add_chat_row_request(
-    value: &Value,
-) -> Result<AddChatRowRequest, CommandRequestValidationError> {
-    let body = request_record(value)?;
-    let presentation = body
-        .get("presentation")
-        .and_then(is_cli_presentation)
-        .ok_or_else(|| CommandRequestValidationError::new("presentation is invalid"))?;
-    let format = body
-        .get("format")
-        .and_then(is_cli_row_format)
-        .ok_or_else(|| CommandRequestValidationError::new("format must be plain or markdown"))?;
-    let disclosure = body
-        .get("disclosure")
-        .and_then(is_cli_body_disclosure)
-        .ok_or_else(|| {
-            CommandRequestValidationError::new("disclosure must be expanded or collapsed")
-        })?;
-    let title = parse_chat_row_title(body.get("title").unwrap_or(&Value::Null))?;
-    Ok(AddChatRowRequest {
-        client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
-        client_message_id: required_command_correlation_id(body, "clientMessageId")?.to_owned(),
-        chat_id: required_chat_id(body, "chatId")?,
-        transcript_view_id: required_string(body, "transcriptViewId")?.to_owned(),
-        presentation,
-        format,
-        disclosure,
-        title: title.map(str::to_owned),
-        content: parse_chat_row_content(body.get("content").unwrap_or(&Value::Null))?.to_owned(),
-    })
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct Presentation(#[serde(deserialize_with = "deserialize_row_presentation")] CliPresentation);
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RowInput {
+    #[serde(deserialize_with = "read_field")]
+    presentation: Option<Presentation>,
+    #[serde(deserialize_with = "read_field")]
+    format: Option<CliRowFormat>,
+    #[serde(deserialize_with = "read_field")]
+    disclosure: Option<CliBodyDisclosure>,
+    #[serde(deserialize_with = "read_title")]
+    title: Option<Result<String, CommandRequestValidationError>>,
+    #[serde(deserialize_with = "read_field")]
+    client_request_id: Option<String>,
+    #[serde(deserialize_with = "read_field")]
+    client_message_id: Option<String>,
+    #[serde(deserialize_with = "read_field")]
+    chat_id: Option<String>,
+    #[serde(deserialize_with = "read_field")]
+    transcript_view_id: Option<String>,
+    #[serde(deserialize_with = "read_field")]
+    content: Option<String>,
+}
+
+fn read_field<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    Ok(T::deserialize(deserializer).ok())
+}
+
+fn read_title<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Result<String, CommandRequestValidationError>>, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)
+        .map_err(|_| CommandRequestValidationError::new("title must be a string"))
+        .transpose())
+}
+
+impl AddChatRowRequest {
+    pub fn decode(value: &Value) -> Result<Self, CommandRequestValidationError> {
+        use CommandRequestValidationError as Error;
+        let input = crate::strict_json::decode::<RowInput>(value)
+            .map_err(|_| Error::new("request body must be an object"))?;
+        let presentation = input
+            .presentation
+            .ok_or_else(|| Error::new("presentation is invalid"))?
+            .0;
+        let format = input
+            .format
+            .ok_or_else(|| Error::new("format must be plain or markdown"))?;
+        let disclosure = input
+            .disclosure
+            .ok_or_else(|| Error::new("disclosure must be expanded or collapsed"))?;
+        let title = input
+            .title
+            .transpose()?
+            .as_deref()
+            .map(validate_row_title)
+            .transpose()?
+            .map(str::to_owned);
+        let correlation = |raw: Option<String>, key| {
+            validate_correlation_id(trim(validate_content(raw.as_deref(), key)?), key)
+                .map(str::to_owned)
+        };
+        Ok(Self {
+            client_request_id: correlation(input.client_request_id, "clientRequestId")?,
+            client_message_id: correlation(input.client_message_id, "clientMessageId")?,
+            chat_id: validate_chat_id(
+                trim(validate_content(input.chat_id.as_deref(), "chatId")?),
+                "chatId",
+            )?,
+            transcript_view_id: trim(validate_content(
+                input.transcript_view_id.as_deref(),
+                "transcriptViewId",
+            )?)
+            .to_owned(),
+            presentation,
+            format,
+            disclosure,
+            title,
+            content: validate_row_content(input.content.as_deref())?.to_owned(),
+        })
+    }
 }
 
 fn nonempty_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
@@ -203,7 +263,7 @@ mod tests {
             json!({"style":"custom","customStyle":{"lightAccent":"#7c3aed","darkAccent":"#c4b5fd"}}),
         ] {
             input["presentation"] = presentation;
-            assert_eq!(json!(parse_add_chat_row_request(&input).unwrap()), input);
+            assert_eq!(json!(AddChatRowRequest::decode(&input).unwrap()), input);
         }
     }
 
@@ -211,14 +271,11 @@ mod tests {
     fn canonicalizes_optional_titles_without_changing_row_content() {
         let mut input = request();
         input["title"] = json!("  Release   validation  ");
-        let parsed = parse_add_chat_row_request(&input).unwrap();
+        let parsed = AddChatRowRequest::decode(&input).unwrap();
         assert_eq!(parsed.title.as_deref(), Some("Release   validation"));
         assert_eq!(parsed.content, "  retained exactly\n");
         input["title"] = Value::Null;
-        assert_eq!(
-            json!(parse_add_chat_row_request(&input).unwrap()),
-            request()
-        );
+        assert_eq!(json!(AddChatRowRequest::decode(&input).unwrap()), request());
         assert_eq!(
             parse_chat_row_title(&json!("Deployment")),
             Ok(Some("Deployment"))
@@ -311,12 +368,12 @@ mod tests {
             ("title", Value::Null, "title must be a string"),
         ] {
             assert_eq!(
-                parse_add_chat_row_request(&input),
+                AddChatRowRequest::decode(&input),
                 Err(CommandRequestValidationError::new(message))
             );
             input[key] = valid;
         }
-        assert!(parse_add_chat_row_request(&input).is_ok());
+        assert!(AddChatRowRequest::decode(&input).is_ok());
     }
 
     #[test]

@@ -1,13 +1,15 @@
 use std::rc::Rc;
 
 use garcon_contract::generation_test_contracts::{
-    GenerationModelTestRequest, is_generation_test_target,
+    GenerationModelTestRequest, GenerationTestTarget,
 };
+use garcon_contract::strict_json;
 use garcon_execution::{
     generation_model_test::test_generation_model, generation_services::GenerationServices,
 };
 use garcon_js::utf16;
 use http::{Method, StatusCode};
+use serde::{Deserialize, Deserializer};
 
 use crate::{
     compose_routes::RouteMap,
@@ -16,13 +18,29 @@ use crate::{
     route_error::RouteError,
 };
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelTestInput {
+    target: GenerationTestTarget,
+    #[serde(default, deserialize_with = "configuration_key")]
+    configuration_key: Option<String>,
+}
+
+fn configuration_key<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(String::deserialize(deserializer)
+        .ok()
+        .filter(|key| utf16::len(key) <= 2048))
+}
+
 pub fn create_generation_model_test_routes(services: Rc<GenerationServices>) -> RouteMap<Route> {
     let route = Route::new(Default::default(), move |request, _, _| {
         let services = services.clone();
         async move {
             let signal = request.body().cancellation().clone();
             let body = read_json_body(request).await?;
-            let Some(target) = is_generation_test_target(&body["target"]) else {
+            let Ok(request) = strict_json::decode::<ModelTestInput>(&body) else {
                 return RouteError::envelope(
                     StatusCode::BAD_REQUEST,
                     "GENERATION_TEST_INVALID_TARGET",
@@ -31,10 +49,7 @@ pub fn create_generation_model_test_routes(services: Rc<GenerationServices>) -> 
                 )
                 .into_response();
             };
-            let Some(key) = body["configurationKey"]
-                .as_str()
-                .filter(|key| utf16::len(key) <= 2048)
-            else {
+            let Some(configuration_key) = request.configuration_key else {
                 return RouteError::envelope(
                     StatusCode::BAD_REQUEST,
                     "GENERATION_TEST_INVALID_CONFIGURATION",
@@ -44,8 +59,8 @@ pub fn create_generation_model_test_routes(services: Rc<GenerationServices>) -> 
                 .into_response();
             };
             let input = GenerationModelTestRequest {
-                target,
-                configuration_key: key.into(),
+                target: request.target,
+                configuration_key,
             };
             match test_generation_model(&input, &services, Some(&signal)).await {
                 Ok(result) => Ok(json_response(StatusCode::OK, &result)?),

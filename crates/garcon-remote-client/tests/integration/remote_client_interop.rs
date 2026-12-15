@@ -154,7 +154,7 @@ fn controller(secret: String) -> (Rc<dyn ManagedRemoteExecutor>, Rc<WebSocketLin
 
 async fn wait_ready(client: &dyn ManagedRemoteExecutor) {
     let changed = Rc::new(Notify::new());
-    let _off_available = client.on_availability_changed(Rc::new({
+    let availability_subscription = client.on_availability_changed(Rc::new({
         let changed = changed.clone();
         move |_| changed.notify_one()
     }));
@@ -177,7 +177,7 @@ async fn wait_ready(client: &dyn ManagedRemoteExecutor) {
             client.bulk_status()
         )
     });
-    _off_available();
+    drop(availability_subscription);
     drop(_off_bulk);
 }
 
@@ -396,7 +396,7 @@ async fn real_worker(worker: &Path, controller_dials: bool) {
     assert_eq!(client.availability(), ExecutorAvailability::Ready);
 
     let changed = Rc::new(Notify::new());
-    let off = client.on_availability_changed(Rc::new({
+    let availability_subscription = client.on_availability_changed(Rc::new({
         let changed = changed.clone();
         move |_| changed.notify_one()
     }));
@@ -415,7 +415,7 @@ async fn real_worker(worker: &Path, controller_dials: bool) {
     })
     .await
     .unwrap();
-    off();
+    drop(availability_subscription);
     assert_eq!(
         client.get_info(None).await.unwrap().instance_id,
         info.instance_id

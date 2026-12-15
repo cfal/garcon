@@ -12,7 +12,7 @@ use http::{Method, StatusCode};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{InvalidRequestBody, json_response},
+    json_route::json_response,
     route_error::RouteError,
 };
 
@@ -24,13 +24,9 @@ pub fn create_session_name_routes(
     let route = Route::shared(Default::default(), move |mut request, context| {
         let (settings, registry) = (settings.clone(), registry.clone());
         async move {
-            let parsed = match request
-                .read_json_request::<UpdateChatTitleRequest>(ErrorCode::VALIDATION_FAILED.as_str())
-                .await
-            {
-                Err(error) if !error.is::<InvalidRequestBody>() => return Err(error),
-                parsed => parsed,
-            };
+            let parsed = request
+                .read_json_input::<UpdateChatTitleRequest>(ErrorCode::VALIDATION_FAILED.as_str())
+                .await?;
             let authority = context.executor_authority();
             context
                 .workspace_write(async move {

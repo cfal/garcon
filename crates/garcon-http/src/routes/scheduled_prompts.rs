@@ -1,6 +1,5 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::http_error::status_code;
 use garcon_contract::{
     error_codes::ErrorCode,
     js_safe_u64::JsSafeU64,
@@ -20,7 +19,7 @@ use garcon_execution::scheduled_prompts::scheduler::{
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_js::Clock;
-use garcon_stores::scheduled_prompts::store::ScheduledPromptDomainError;
+use garcon_stores::scheduled_prompts::store::scheduled_prompt_refusal;
 use http::{Method, StatusCode};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Map, Value};
@@ -64,18 +63,10 @@ async fn read_workflow_schedule<T: DeserializeOwned>(
 }
 
 fn route_failure(error: Box<dyn Error>) -> RouteError {
-    match error.downcast::<ScheduledPromptDomainError>() {
-        Ok(error) => {
-            let error = *error;
-            RouteError::envelope(
-                status_code(error.status),
-                error.code,
-                error.message,
-                error.retryable,
-            )
-        }
-        Err(error) => RouteError::reported(error),
+    if let Some(refusal) = scheduled_prompt_refusal(error.as_ref()) {
+        return RouteError::refusal(refusal);
     }
+    RouteError::reported(error)
 }
 
 fn render_prompt(input: RenderScheduledPromptRequest, clock: &dyn Clock) -> RouteResult {

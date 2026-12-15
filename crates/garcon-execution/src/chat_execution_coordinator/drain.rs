@@ -188,30 +188,6 @@ impl ChatExecutionCoordinator {
             .await
     }
 
-    pub async fn replace_chat_queue_entry(
-        &self,
-        chat_id: &str,
-        input: &ReplaceQueueEntryInput,
-    ) -> ExecutionOperationResult<QueueEntryMutationResult> {
-        self.controls.replace(chat_id, input).await
-    }
-
-    pub async fn delete_chat_queue_entry(
-        &self,
-        chat_id: &str,
-        input: &DeleteQueueEntryInput,
-    ) -> ExecutionOperationResult<QueueCommandMutationResult> {
-        self.controls.delete(chat_id, input).await
-    }
-
-    pub async fn move_chat_queue_entry(
-        &self,
-        chat_id: &str,
-        input: &MoveQueueEntryInput,
-    ) -> ExecutionOperationResult<QueueMoveResult> {
-        self.controls.move_entry(chat_id, input).await
-    }
-
     pub async fn deliver_control_input(
         &self,
         chat_id: ChatId,
@@ -473,17 +449,6 @@ impl ChatExecutionCoordinator {
             Ok(ServerControlDisposition::Queued)
         }))
         .await
-    }
-
-    pub async fn requeue_and_pause_chat(
-        &self,
-        chat_id: &str,
-        entry_id: &str,
-        kind: AutomaticQueuePauseKind,
-    ) -> ExecutionOperationResult<StoredChatExecutionControlState> {
-        self.controls
-            .requeue_and_pause(chat_id, entry_id, kind)
-            .await
     }
 
     pub(super) fn invalidate_processing(&self, chat_id: &str) -> ExecutionOperationResult<()> {

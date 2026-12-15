@@ -11,6 +11,7 @@ mod replay;
 pub mod shutdown_process;
 
 pub use arguments::{bigint, javascript_number, round_tripped, text, unknown};
+pub use corpus::read_case_text;
 pub use replay::{CaseError, Stats, replay, replay_with_expected_wildcards};
 
 pub fn evaluation_host() -> std::path::PathBuf {

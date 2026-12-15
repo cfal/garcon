@@ -21,50 +21,29 @@ use garcon_agents_common::native_session::path_native_session::{
     PathNativeSessionCodec, PathNativeSessionValue,
 };
 use garcon_contract::chat_types::ChatMessage;
-use garcon_interface::{
-    host::AgentEnvironmentReader,
-    native_history::{AgentNativeActivity, AgentNativeActivityProbe, AgentNativeActivityResult},
-    resources::ExecutorResult,
+use garcon_interface::native_history::{
+    AgentNativeActivity, AgentNativeActivityProbe, AgentNativeActivityResult,
 };
 use garcon_js::path::native;
-use garcon_test_doubles::conformance_host;
+use garcon_test_doubles::{TestEnvironment, conformance_host};
 use serde_json::json;
-
-struct Environment {
-    key: Option<&'static str>,
-    home: String,
-    binary: Option<String>,
-}
-
-impl AgentEnvironmentReader for Environment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok(match name {
-            "FACTORY_API_KEY" => self.key.map(str::to_owned),
-            "FACTORY_HOME_OVERRIDE" => Some(self.home.clone()),
-            "FACTORY_BINARY" => self.binary.clone(),
-            _ => None,
-        })
-    }
-}
 
 #[tokio::test]
 async fn treats_factory_api_key_as_authenticated() {
-    let config = create_factory_config(Rc::new(Environment {
-        key: Some("  synthetic-key  "),
-        home: "/synthetic".into(),
-        binary: None,
-    }));
+    let config = create_factory_config(Rc::new(TestEnvironment::new([
+        ("FACTORY_API_KEY", "  synthetic-key  "),
+        ("FACTORY_HOME_OVERRIDE", "/synthetic"),
+    ])));
     assert!(is_factory_authenticated(&config).await.unwrap());
 }
 
 #[tokio::test]
 async fn checks_auth_artifacts_under_factory_home_override() {
     let root = tempfile::tempdir().unwrap();
-    let config = create_factory_config(Rc::new(Environment {
-        key: None,
-        home: root.path().to_str().unwrap().into(),
-        binary: None,
-    }));
+    let config = create_factory_config(Rc::new(TestEnvironment::new([(
+        "FACTORY_HOME_OVERRIDE",
+        root.path().to_str().unwrap(),
+    )])));
     assert!(!is_factory_authenticated(&config).await.unwrap());
     let factory = root.path().join(".factory");
     tokio::fs::create_dir(&factory).await.unwrap();
@@ -182,11 +161,10 @@ fn identifies_factory_system_reminders() {
 }
 
 fn transcript_reader(home: &std::path::Path) -> FactoryTranscriptReader {
-    let config = create_factory_config(Rc::new(Environment {
-        key: None,
-        home: home.to_str().unwrap().into(),
-        binary: None,
-    }));
+    let config = create_factory_config(Rc::new(TestEnvironment::new([(
+        "FACTORY_HOME_OVERRIDE",
+        home.to_str().unwrap(),
+    )])));
     FactoryTranscriptReader::new(
         Rc::new(config),
         conformance_host("factory", home).unwrap().logger,
@@ -301,11 +279,10 @@ async fn catalog_for_script(script: &[u8]) -> FactoryModelCatalog {
             let dir = tempfile::tempdir().unwrap();
             let binary = dir.path().join("droid");
             garcon_cases::fixtures::write_executable(&binary, script, 0o700).unwrap();
-            let config = Rc::new(create_factory_config(Rc::new(Environment {
-                key: None,
-                home: dir.path().to_str().unwrap().into(),
-                binary: Some(binary.to_str().unwrap().into()),
-            })));
+            let config = Rc::new(create_factory_config(Rc::new(TestEnvironment::new([
+                ("FACTORY_HOME_OVERRIDE", dir.path().to_str().unwrap()),
+                ("FACTORY_BINARY", binary.to_str().unwrap()),
+            ]))));
             FactoryModelCatalogService::new(config, Rc::new(garcon_js::ManualClock::new(0)))
                 .get_catalog(true)
                 .await
@@ -382,11 +359,11 @@ async fn retries_catalog_discovery_after_a_missing_binary_fallback_expires() {
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
             let binary = dir.path().join("missing-droid");
-            let config = Rc::new(create_factory_config(Rc::new(Environment {
-                key: None,
-                home: dir.path().to_str().unwrap().into(),
-                binary: Some(binary.to_str().unwrap().into()),
-            })));
+            let environment = TestEnvironment::new([
+                ("FACTORY_HOME_OVERRIDE", dir.path().to_str().unwrap()),
+                ("FACTORY_BINARY", binary.to_str().unwrap()),
+            ]);
+            let config = Rc::new(create_factory_config(Rc::new(environment)));
             let clock = Rc::new(garcon_js::ManualClock::new(0));
             let catalog = FactoryModelCatalogService::new(config, clock.clone());
             let defaults = garcon_contract::models::FACTORY_MODELS.default;

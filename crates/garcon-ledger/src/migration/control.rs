@@ -64,10 +64,6 @@ impl BuildControl {
         self.unpaced.store(true, Ordering::Release);
     }
 
-    pub fn is_hurried(&self) -> bool {
-        self.unpaced.load(Ordering::Acquire)
-    }
-
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Release);
     }

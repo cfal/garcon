@@ -7,7 +7,7 @@ use futures::{
     poll,
     stream::{FuturesUnordered, StreamExt},
 };
-use garcon_base::{errors::abort_error, subscription::Subscription};
+use garcon_base::errors::abort_error;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
@@ -358,11 +358,9 @@ async fn a_restarted_worker_leaves_a_parked_call_unknown_and_a_held_call_not_dis
         probe.wait_for(&probe.entered, 1).await;
         let old = fixture.controller.current().unwrap().id.clone();
         let (did_change, mut changes) = tokio::sync::mpsc::unbounded_channel();
-        let _sub = Subscription::new(
-            fixture
+        let _sub = fixture
                 .client
-                .on_availability_changed(Rc::new(move |state| did_change.send(state).unwrap())),
-        );
+                .on_availability_changed(Rc::new(move |state| did_change.send(state).unwrap()));
         fixture.stop_worker_for_restart().await;
         assert_eq!(
             changes.recv().await.unwrap(),

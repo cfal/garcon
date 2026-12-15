@@ -921,3 +921,19 @@ async fn reports_an_unknown_durability_commit_without_reverting_memory() {
         })
         .await;
 }
+
+#[test]
+fn only_a_partial_selection_failure_resolves_to_its_body() {
+    let body = PreambleSelectionPartialErrorBody {
+        success: false,
+        error_code: PreambleSelectionPartialErrorCode::SaveUnknown,
+        message: "Synthetic save outcome unknown".to_owned(),
+        retryable: false,
+        selection_committed: PreambleSelectionCommittedState::Unknown,
+        selection: None,
+    };
+    let partial = ChatPreambleSelectionPartialError(body.clone());
+    assert_eq!(preamble_selection_partial(&partial), Some(&body));
+    let unrelated = std::io::Error::other("Synthetic unrelated failure");
+    assert_eq!(preamble_selection_partial(&unrelated), None);
+}

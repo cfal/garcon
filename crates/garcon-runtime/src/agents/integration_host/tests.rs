@@ -16,6 +16,15 @@ fn options(workspace: &Path) -> IntegrationHostFactoryOptions {
     }
 }
 
+#[test]
+fn installer_locks_are_shared_by_providers_in_one_executor() {
+    let workspace = tempfile::tempdir().unwrap();
+    let factory = IntegrationHostFactory::new(options(workspace.path()));
+    let alpha = factory.for_agent("alpha").unwrap();
+    let beta = factory.for_agent("beta").unwrap();
+    assert!(Rc::ptr_eq(&alpha.installer_locks, &beta.installer_locks));
+}
+
 fn storage(workspace: &Path) -> Rc<dyn AgentScopedStorage> {
     IntegrationHostFactory::new(options(workspace))
         .for_agent("alpha")

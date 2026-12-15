@@ -1,4 +1,4 @@
-use garcon_js::{Number, is_integer, is_safe_integer, json::as_number, trim};
+use garcon_js::{Number, is_integer, is_safe_integer, json::as_number};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -6,7 +6,6 @@ use crate::async_user_questions::InvalidAsyncQuestionReply;
 use crate::chat_types::{ChatMessage, ErrorMessage, parse_chat_message};
 
 pub const CHAT_MESSAGES_MAX_LIMIT: u64 = 200;
-pub(crate) const CHAT_MESSAGES_DEFAULT_LIMIT: u64 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -129,47 +128,10 @@ pub enum ChatHistoryState {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CompleteChatHistoryResponse {
-    pub history_state: ChatHistoryState,
-    pub chat_id: String,
-    pub messages: Vec<TranscriptMessage>,
-    pub resend_candidates: Vec<ResendCandidate>,
-    pub transcript_view_id: String,
-    pub last_ordinal: u64,
-    pub page_oldest_ordinal: u64,
-    pub page_newest_ordinal: u64,
-    pub next_before_ordinal: Option<u64>,
-    pub has_more: bool,
-    pub limit: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct UnavailableChatHistoryResponse {
     pub history_state: ChatHistoryState,
     pub chat_id: String,
     pub messages: [TranscriptMessage; 0],
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum ChatHistoryResponse {
-    Complete(CompleteChatHistoryResponse),
-    Unavailable(UnavailableChatHistoryResponse),
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatMessagesRequest {
-    pub chat_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub limit: Option<Number>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub before_ordinal: Option<Number>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub transcript_view_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub purpose: Option<TranscriptReadPurpose>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -186,170 +148,6 @@ impl InvalidHistoryPage {
             Self::Field(_) => "Error",
             Self::Message(_) => "TypeError",
         }
-    }
-}
-
-pub fn parse_chat_history_response(
-    request: &ChatMessagesRequest,
-    value: &Value,
-) -> Result<ChatHistoryResponse, InvalidHistoryPage> {
-    let history_state =
-        parse_chat_history_state(&value["historyState"]).ok_or_else(|| invalid("historyState"))?;
-    let chat_id = required_string(&value["chatId"], "chatId")?;
-    if chat_id != request.chat_id {
-        return Err(invalid("chatId does not match request"));
-    }
-    if history_state != ChatHistoryState::Complete {
-        if !value["messages"].as_array().is_some_and(Vec::is_empty) {
-            return Err(invalid("unavailable messages"));
-        }
-        for field in [
-            "transcriptViewId",
-            "lastOrdinal",
-            "pageOldestOrdinal",
-            "pageNewestOrdinal",
-            "nextBeforeOrdinal",
-            "hasMore",
-            "limit",
-        ] {
-            if value.get(field).is_some() {
-                return Err(invalid(format!("unavailable {field}")));
-            }
-        }
-        return Ok(ChatHistoryResponse::Unavailable(
-            UnavailableChatHistoryResponse {
-                history_state,
-                chat_id,
-                messages: [],
-            },
-        ));
-    }
-    let messages =
-        parse_transcript_messages(&value["messages"])?.ok_or_else(|| invalid("messages"))?;
-    let resend_candidates = parse_resend_candidates(&value["resendCandidates"])
-        .ok_or_else(|| invalid("resendCandidates"))?;
-    let has_more = value["hasMore"]
-        .as_bool()
-        .ok_or_else(|| invalid("hasMore"))?;
-    let page = CompleteChatHistoryResponse {
-        history_state,
-        chat_id,
-        messages,
-        resend_candidates,
-        transcript_view_id: required_string(&value["transcriptViewId"], "transcriptViewId")?,
-        last_ordinal: required_integer(&value["lastOrdinal"], "lastOrdinal", 0.0)?,
-        page_oldest_ordinal: required_integer(
-            &value["pageOldestOrdinal"],
-            "pageOldestOrdinal",
-            0.0,
-        )?,
-        page_newest_ordinal: required_integer(
-            &value["pageNewestOrdinal"],
-            "pageNewestOrdinal",
-            0.0,
-        )?,
-        next_before_ordinal: match value.get("nextBeforeOrdinal") {
-            Some(Value::Null) => None,
-            Some(value) => Some(required_integer(value, "nextBeforeOrdinal", 1.0)?),
-            None => return Err(invalid("nextBeforeOrdinal")),
-        },
-        has_more,
-        limit: required_integer(&value["limit"], "limit", 1.0)?,
-    };
-    validate_chat_history_page(request, &page)?;
-    Ok(ChatHistoryResponse::Complete(page))
-}
-
-fn validate_chat_history_page(
-    request: &ChatMessagesRequest,
-    page: &CompleteChatHistoryResponse,
-) -> Result<(), InvalidHistoryPage> {
-    let requested_limit = request
-        .limit
-        .map_or(CHAT_MESSAGES_DEFAULT_LIMIT as f64, |n| n.0);
-    let limit = js_min(requested_limit, CHAT_MESSAGES_MAX_LIMIT as f64);
-    if page.limit as f64 != limit {
-        return Err(invalid("limit does not match request"));
-    }
-    if request
-        .transcript_view_id
-        .as_ref()
-        .is_some_and(|view| *view != page.transcript_view_id)
-    {
-        return Err(invalid("transcriptViewId does not match request"));
-    }
-    let end = page.last_ordinal as f64 + 1.0;
-    let before = js_min(request.before_ordinal.map_or(end, |n| n.0), end);
-    if page.page_newest_ordinal as f64 != before - 1.0 {
-        return Err(invalid(
-            "pageNewestOrdinal does not match the effective request boundary",
-        ));
-    }
-    if page.messages.len() as u64 > page.limit {
-        return Err(invalid("messages exceed limit"));
-    }
-    let relations = TranscriptPageRelations {
-        messages: &page.messages,
-        last_ordinal: page.last_ordinal as f64,
-        page_oldest_ordinal: page.page_oldest_ordinal as f64,
-        page_newest_ordinal: page.page_newest_ordinal as f64,
-        next_before_ordinal: page.next_before_ordinal.map(|n| n as f64),
-        has_more: page.has_more,
-    };
-    if !is_relationally_valid_transcript_page(relations) {
-        return Err(invalid("ordinal relations"));
-    }
-    if !is_relationally_valid_bounded_transcript_page(relations, page.limit as f64) {
-        return Err(invalid("raw continuation"));
-    }
-    Ok(())
-}
-
-fn js_min(left: f64, right: f64) -> f64 {
-    if left.is_nan() { left } else { left.min(right) }
-}
-
-fn invalid(reason: impl Into<String>) -> InvalidHistoryPage {
-    InvalidHistoryPage::Field(reason.into())
-}
-
-fn required_string(value: &Value, field: &str) -> Result<String, InvalidHistoryPage> {
-    value
-        .as_str()
-        .filter(|s| !trim(s).is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| invalid(field))
-}
-
-fn required_integer(value: &Value, field: &str, minimum: f64) -> Result<u64, InvalidHistoryPage> {
-    as_number(value)
-        .filter(|&n| is_safe_integer(n) && n >= minimum)
-        .map(|n| n as u64)
-        .ok_or_else(|| invalid(field))
-}
-
-pub fn parse_chat_history_state(value: &Value) -> Option<ChatHistoryState> {
-    let raw = value.as_object()?;
-    match value["kind"].as_str()? {
-        "complete" if raw.len() == 1 => Some(ChatHistoryState::Complete),
-        "degraded" => {
-            let code = value["errorCode"]
-                .as_str()
-                .filter(|code| valid_history_error_code(code))?;
-            let message = match raw.get("message") {
-                None => None,
-                Some(message) => Some(message.as_str()?.to_owned()),
-            };
-            if raw.len() != 3 + usize::from(message.is_some()) {
-                return None;
-            }
-            Some(ChatHistoryState::Degraded {
-                error_code: code.to_owned(),
-                retryable: value["retryable"].as_bool()?,
-                message,
-            })
-        }
-        _ => None,
     }
 }
 

@@ -20,7 +20,7 @@ use garcon_execution::scheduled_prompts::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::OptionalNullable;
 use garcon_js::{clock::ManualClock, date_parse::date_parse};
-use garcon_stores::scheduled_prompts::store::ScheduledPromptStore;
+use garcon_stores::scheduled_prompts::store::{ScheduledPromptDomainError, ScheduledPromptStore};
 use http::{Request, Response};
 use serde_json::json;
 use tokio::{sync::Notify, task::LocalSet};
@@ -62,14 +62,17 @@ fn scheduled_prompt_errors_answer_with_their_status_code_and_own_retryability() 
         domain.retryable = retryable;
         let response = route_failure(Box::new(domain)).into_response().unwrap();
         assert_eq!(response.status(), status, "{code}");
+        assert_eq!(response.headers().len(), 1, "{code}");
         assert_eq!(
-            body(&response),
-            json!({
-                "success": false,
-                "error": "Synthetic refusal",
-                "errorCode": code,
-                "retryable": retryable,
-            }),
+            response.headers()[http::header::CONTENT_TYPE],
+            "application/json;charset=utf-8",
+            "{code}"
+        );
+        assert_eq!(
+            std::str::from_utf8(response.body().as_deref().unwrap()).unwrap(),
+            format!(
+                r#"{{"success":false,"error":"Synthetic refusal","errorCode":"{code}","retryable":{retryable}}}"#
+            ),
             "{code}"
         );
     }

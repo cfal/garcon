@@ -211,6 +211,7 @@ impl AgentIntegrationClass for ClaudeAgentIntegration {
             clock: None,
         });
         let updates = create_claude_cli_updates(
+            host.installer_locks.clone(),
             config.clone(),
             runtime.version_probe.clone(),
             logger.clone(),

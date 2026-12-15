@@ -26,7 +26,6 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_stop::{ChatStopIntent, ChatStopOutcome, is_stop_satisfied},
     error_codes::ErrorCode,
-    queue_state::AutomaticQueuePauseKind,
 };
 use garcon_interface::{diagnostics::error_metadata, domain_error::DomainError};
 use garcon_interface::{execution::AgentExecutionAdmission, producer::AgentRunFailureDetail};
@@ -48,8 +47,7 @@ use crate::{
     },
     chat_execution_control_repository::ChatExecutionControlRepository,
     chat_execution_control_transitions::{
-        DeleteQueueEntryInput, FailurePauseCause, MoveQueueEntryInput, QueueCommandIdentity,
-        QueueEntryInput, ReplaceQueueEntryInput,
+        FailurePauseCause, QueueCommandIdentity, QueueEntryInput,
     },
     control_input_delivery::{
         ControlInputDelivery, ControlInputDeliveryOptions, ControlInputSignal, ControlRunReserved,

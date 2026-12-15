@@ -4,7 +4,6 @@ use std::rc::Rc;
 
 use futures::poll;
 use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
-use garcon_base::subscription::Subscription;
 use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::{AgentDeliveryOutcome, AgentIntegrationErrorCode},
@@ -79,7 +78,7 @@ async fn completed_chats_release_execution_capacity_without_evicting_late_row_bi
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
         let (rows, mut received) = mpsc::unbounded_channel::<AgentProducerNotification>();
-        let _listen = Subscription::new(integration.producers.subscribe(Rc::new(move |event| {
+        let _listen = integration.producers.subscribe(Rc::new(move |event| {
             if matches!(
                 event.event,
                 AgentProducerNotificationEvent::Provider(AgentProducerEvent::Rows { .. })
@@ -87,7 +86,7 @@ async fn completed_chats_release_execution_capacity_without_evicting_late_row_bi
                 rows.send(event).unwrap();
             }
             Ok(())
-        })));
+        }));
         let mut first = None;
         for index in 0..4097 {
             let chat = format!("{}", 1783725900000000_u64 + index as u64);

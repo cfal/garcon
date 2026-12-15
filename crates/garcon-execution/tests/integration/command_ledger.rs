@@ -676,6 +676,37 @@ async fn cancelled_chat_deletion_suspends_between_ready_receipt_publications() {
 }
 
 #[tokio::test]
+async fn fractional_limits_count_utf8_bytes_across_turns() {
+    let ledger = ledger(CommandLedgerOptions {
+        turn_result_byte_limit: Some(2.75),
+        total_turn_result_byte_limit: Some(3.75),
+        ..Default::default()
+    });
+    for (turn, text, reason) in [
+        ("large", "éx", Some(UnavailableTurnResultReason::TooLarge)),
+        ("first", "é", None),
+        ("second", "x", None),
+        (
+            "full",
+            "y",
+            Some(UnavailableTurnResultReason::RetentionPressure),
+        ),
+    ] {
+        accept(&ledger, turn).await;
+        set_text(&ledger, turn, text).await;
+        let expected = match reason {
+            Some(reason) => CommandTurnResult::Unavailable { reason },
+            None => CommandTurnResult::Available {
+                text: text.into(),
+                bytes: text.len(),
+            },
+        };
+        let record = ledger.get_turn_record("chat", turn).await.unwrap();
+        assert_eq!(record.turn_result(), Some(&expected));
+    }
+}
+
+#[tokio::test]
 async fn captures_output_before_later_result_retention_pressure_expires_it() {
     let ledger = ledger(CommandLedgerOptions {
         total_turn_result_byte_limit: Some(4.0),

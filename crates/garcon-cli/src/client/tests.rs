@@ -1,7 +1,7 @@
 use garcon_contract::{
     chat_order_contracts::SetChatPinnedRequest,
     chat_parent_contracts::SetChatParentRequest,
-    chat_row_contracts::{AddChatRowRequest, AddChatRowResponse, parse_add_chat_row_request},
+    chat_row_contracts::{AddChatRowRequest, AddChatRowResponse},
     chat_search::ChatSearchRequest,
     chat_tags_contracts::SetChatTagsRequest,
     cli_presentation::CliPresentation,
@@ -639,7 +639,7 @@ async fn strict_response_methods_reject_array_and_object_forms_without_retry() {
 }
 
 fn add_row_request() -> AddChatRowRequest {
-    parse_add_chat_row_request(&json!({
+    AddChatRowRequest::decode(&json!({
         "clientRequestId": "request-1",
         "clientMessageId": "message-1",
         "chatId": "1787000000000000",

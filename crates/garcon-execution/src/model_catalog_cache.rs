@@ -115,10 +115,12 @@ impl CatalogSnapshotError {
     pub fn as_error(&self) -> &(dyn Error + 'static) {
         self.0.as_ref().as_ref()
     }
+}
 
-    pub fn into_shared(self) -> Rc<Box<dyn Error>> {
-        self.0
-    }
+pub fn shared_catalog_failure(error: Box<dyn Error>) -> Result<Rc<Box<dyn Error>>, Box<dyn Error>> {
+    error
+        .downcast::<CatalogSnapshotError>()
+        .map(|snapshot| snapshot.0)
 }
 
 impl fmt::Display for CatalogSnapshotError {
@@ -285,6 +287,23 @@ mod tests {
     };
     use std::cell::Cell;
     use tokio::task::LocalSet;
+
+    #[test]
+    fn only_a_snapshot_failure_unwraps_to_its_shared_cause() {
+        let shared: Rc<Box<dyn Error>> =
+            Rc::new(std::io::Error::other("synthetic catalog failure").into());
+        let snapshot: Box<dyn Error> = Box::new(CatalogSnapshotError(shared.clone()));
+        let Ok(unwrapped) = shared_catalog_failure(snapshot) else {
+            panic!("a snapshot failure unwraps to its shared cause");
+        };
+        assert!(Rc::ptr_eq(&unwrapped, &shared));
+        let other: Box<dyn Error> = std::io::Error::other("synthetic read failure").into();
+        let Err(kept) = shared_catalog_failure(other) else {
+            panic!("any other error comes back unchanged");
+        };
+        assert!(kept.is::<std::io::Error>());
+        assert_eq!(kept.to_string(), "synthetic read failure");
+    }
 
     struct HeldCatalog(Cell<usize>);
 

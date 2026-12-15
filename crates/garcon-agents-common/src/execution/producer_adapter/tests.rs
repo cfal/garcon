@@ -1,7 +1,7 @@
 use std::{io, pin::pin, time::Duration};
 
 use futures::future::LocalBoxFuture;
-use garcon_base::{errors::NamedError, panic_containment::test_fault};
+use garcon_base::{errors::NamedError, panic_containment::test_fault, subscription::Subscription};
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage, parse_tool_use_message};
 use garcon_interface::{
     native_message_source::NativeSourced,
@@ -72,7 +72,7 @@ pub(in crate::execution) struct Fixture {
     events: Rc<RefCell<Vec<AgentProducerNotification>>>,
     abortions: Rc<RefCell<Vec<String>>>,
     closed_sink: Rc<Cell<bool>>,
-    _subscription: Box<dyn Fn()>,
+    _subscription: Subscription,
 }
 
 impl Fixture {
@@ -1101,7 +1101,7 @@ async fn a_panicking_listener_rejects_the_start_notification() {
 async fn synchronous_delivery_observes_added_and_removed_subscriptions() {
     let fixture = Fixture::new().await;
     let calls = Rc::new(RefCell::new(Vec::new()));
-    let second_off = Rc::new(RefCell::new(None::<Box<dyn Fn()>>));
+    let second_off = Rc::new(RefCell::new(None::<Subscription>));
     let added = Rc::new(RefCell::new(None));
     let new: Rc<Listener> = Rc::new({
         let calls = calls.clone();
@@ -1117,9 +1117,7 @@ async fn synchronous_delivery_observes_added_and_removed_subscriptions() {
         let added = added.clone();
         move |_| {
             calls.borrow_mut().push("first");
-            if let Some(remove) = second_off.take() {
-                remove();
-            }
+            drop(second_off.take());
             added.replace(Some(adapter.upgrade().unwrap().subscribe(new.clone())));
             Ok(())
         }

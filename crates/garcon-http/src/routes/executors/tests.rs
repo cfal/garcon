@@ -552,8 +552,8 @@ const URL: &str = "wss://worker.test/executor#secret=synthetic";
 
 fn corpus_bodies(function: &str) -> Vec<Value> {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../garcon-contract/tests/cases/common/executors/cases.jsonl");
-    std::fs::read_to_string(corpus)
+        .join("../garcon-contract/tests/cases/common/executors");
+    garcon_cases::read_case_text(&corpus)
         .unwrap()
         .lines()
         .map(|line| garcon_js::json::from_str::<Value>(line).unwrap())

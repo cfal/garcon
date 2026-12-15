@@ -3,7 +3,7 @@ use serde_json::json;
 
 use crate::{
     chat_id::ChatId,
-    chat_row_contracts::{AddChatRowRequest, parse_add_chat_row_request},
+    chat_row_contracts::AddChatRowRequest,
     cli_presentation::{CliCustomStyle, CliPresentation, normalize_cli_hex_color},
     garcon_agent_request::is_agent_reference,
 };
@@ -106,7 +106,7 @@ impl ScriptAddRow {
         {
             return None;
         }
-        parse_add_chat_row_request(&json!({
+        AddChatRowRequest::decode(&json!({
             "chatId": chat,
             "transcriptViewId": view,
             "clientRequestId": request_id,

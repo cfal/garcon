@@ -85,22 +85,6 @@ fn has_only_keys(value: &Map<String, Value>, keys: &[&str]) -> bool {
     value.keys().all(|key| keys.contains(&key.as_str()))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ChatTagConflictCode {
-    #[serde(rename = "CHAT_TAG_REVISION_CONFLICT")]
-    ChatTagRevisionConflict,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatTagConflictResponse {
-    pub success: bool,
-    pub error: String,
-    pub error_code: ChatTagConflictCode,
-    pub retryable: bool,
-    pub current_tags: Vec<String>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChatTagErrorCodes {
     pub validation_failed: &'static str,

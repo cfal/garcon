@@ -1,6 +1,5 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::json_file_store::{CorruptStateFileError, ReadJsonStateError};
 use garcon_contract::{
     api_providers::is_api_provider_id, error_codes::ErrorCode, executors::effective_executor_id,
 };
@@ -217,15 +216,7 @@ pub(super) fn provider_storage_error(error: Box<dyn Error>) -> RouteResult {
 }
 
 pub(super) fn provider_error(error: Box<dyn Error>) -> RouteResult {
-    let corrupt = error.is::<CorruptStateFileError>()
-        || matches!(
-            error.downcast_ref::<ReadJsonStateError>(),
-            Some(ReadJsonStateError::Corrupt(_))
-        );
-    if corrupt {
-        return RouteError::reported(error).into_response();
-    }
-    RouteError::reported_with_status(error, StatusCode::BAD_REQUEST).into_response()
+    RouteError::bad_request_unless_corrupt_state(error).into_response()
 }
 
 #[cfg(test)]

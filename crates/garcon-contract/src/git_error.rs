@@ -1,7 +1,9 @@
-use std::fmt;
+use std::{error::Error, fmt};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+
+use crate::public_refusal::PublicRefusal;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GitServiceErrorCode(&'static str);
@@ -145,10 +147,37 @@ impl GitServiceError {
     }
 }
 
+pub fn git_refusal<'a>(error: &'a (dyn Error + 'static)) -> Option<PublicRefusal<'a>> {
+    let git = error.downcast_ref::<GitServiceError>()?;
+    Some(PublicRefusal {
+        status: git.status,
+        code: git.code.as_str(),
+        message: &git.message,
+        retryable: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_git_error_resolves_to_its_public_refusal_without_retry_and_no_other_error_does() {
+        let conflict =
+            GitServiceError::new(GitServiceErrorCode::GIT_CONFLICT, "Synthetic conflict");
+        assert_eq!(
+            git_refusal(&conflict),
+            Some(PublicRefusal {
+                status: GitServiceErrorCode::GIT_CONFLICT.status(),
+                code: "GIT_CONFLICT",
+                message: "Synthetic conflict",
+                retryable: false,
+            })
+        );
+        let unrelated = std::io::Error::other("Synthetic unrelated failure");
+        assert_eq!(git_refusal(&unrelated), None);
+    }
 
     #[test]
     fn every_code_is_listed_once() {

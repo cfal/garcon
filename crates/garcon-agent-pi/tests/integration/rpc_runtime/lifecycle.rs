@@ -18,7 +18,7 @@ use tokio::{
 
 use super::harness::{
     ExecutionOptions, Fake, Harness, IdlePurgeTiming, SESSION_ID, WAIT, assert_contains,
-    assert_flag, assert_matches, joined, launch, settle_io, settled, spawn_start, spawn_turn,
+    assert_flag, assert_matches, joined, settle_io, settled, spawn_start, spawn_turn,
 };
 
 #[tokio::test]
@@ -560,15 +560,11 @@ async fn awaits_a_session_retirement_already_requested_by_stop() {
             fake.wait_killed().await;
             assert!(!fake.disconnected());
 
-            let release = launch({
-                let runtime = runtime.clone();
-                async move { runtime.release_session("chat-1", SESSION_ID).await }
-            });
-            settle_io().await;
-            assert!(!release.is_finished());
+            let mut release = std::pin::pin!(runtime.release_session("chat-1", SESSION_ID));
+            assert!(futures::poll!(&mut release).is_pending());
 
             fake.close(143).await;
-            joined(release).await.unwrap();
+            timeout(WAIT, release).await.unwrap().unwrap();
             fake.wait_disconnected().await;
             assert_eq!(fake.signals(), ["SIGTERM"]);
             runtime.shutdown().await.unwrap();
@@ -580,7 +576,18 @@ async fn awaits_a_session_retirement_already_requested_by_stop() {
 async fn keeps_active_sessions_through_purge_ticks_and_awaits_an_idle_purge_tombstone() {
     LocalSet::new()
         .run_until(async {
+            struct PurgeClock(tokio::sync::Notify);
+
+            impl garcon_js::Clock for PurgeClock {
+                fn now_ms(&self) -> i64 {
+                    self.0.notify_waiters();
+                    0
+                }
+            }
+
+            let clock = Rc::new(PurgeClock(tokio::sync::Notify::new()));
             let harness = Harness::new(Some(IdlePurgeTiming {
+                clock: clock.clone(),
                 interval_ms: 1,
                 max_idle_ms: 0,
             }))
@@ -597,8 +604,10 @@ async fn keeps_active_sessions_through_purge_ticks_and_awaits_an_idle_purge_tomb
             );
             let first = spawn_turn(runtime.clone(), request);
             harness.wait_for_active(SESSION_ID).await;
+            let tick = clock.0.notified();
             runtime.start_purge_timer();
-            sleep(Duration::from_millis(20)).await;
+            timeout(WAIT, tick).await.expect("active purge tick");
+            assert!(runtime.is_running(SESSION_ID));
             let fake = harness.fake(0).await;
             assert!(!fake.killed());
 
@@ -607,8 +616,10 @@ async fn keeps_active_sessions_through_purge_ticks_and_awaits_an_idle_purge_tomb
             fake.wait_killed().await;
 
             let (request, _next) = harness.resume(ExecutionOptions::default(), SESSION_ID, None);
-            let next = spawn_turn(runtime.clone(), request);
-            sleep(Duration::from_millis(20)).await;
+            let owner = runtime.clone();
+            let mut next = Box::pin(async move { owner.run_turn(request).await });
+            assert!(futures::poll!(&mut next).is_pending());
+            let next = tokio::task::spawn_local(next);
             assert_eq!(harness.spawn_count(), 1);
             fake.close(143).await;
             harness.wait_for_active(SESSION_ID).await;

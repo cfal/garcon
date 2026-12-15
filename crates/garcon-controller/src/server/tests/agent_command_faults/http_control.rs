@@ -6,7 +6,6 @@ use super::{
 #[tokio::test]
 async fn tlv5_l06_04_idle_interrupt_does_not_commit_and_a_delayed_terminal_cannot_stop_the_successor()
  {
-    use garcon_base::subscription::Subscription;
     use garcon_interface::producer::{AgentProducerNotificationEvent, AgentProducers};
 
     LocalSet::new()
@@ -69,21 +68,21 @@ async fn tlv5_l06_04_idle_interrupt_does_not_commit_and_a_delayed_terminal_canno
                 let before_late = f.rows(CHAT).unwrap();
                 let (seen, late_delivered) = oneshot::channel();
                 let seen = Cell::new(Some(seen));
-                let _observed =
-                    Subscription::new(f.provider.subscribe(Rc::new(move |notification| {
-                        let AgentProducerNotificationEvent::Provider(
-                            AgentProducerEvent::RunEnded { run_id, .. },
-                        ) = notification.event
-                        else {
-                            return Ok(());
-                        };
-                        if run_id == prior
-                            && let Some(seen) = seen.take()
-                        {
-                            seen.send(()).unwrap();
-                        }
-                        Ok(())
-                    })));
+                let _observed = f.provider.subscribe(Rc::new(move |notification| {
+                    let AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded {
+                        run_id,
+                        ..
+                    }) = notification.event
+                    else {
+                        return Ok(());
+                    };
+                    if run_id == prior
+                        && let Some(seen) = seen.take()
+                    {
+                        seen.send(()).unwrap();
+                    }
+                    Ok(())
+                }));
                 release_prior.send(()).unwrap();
                 late_delivered.await.unwrap();
                 assert_eq!(f.rows(CHAT).unwrap(), before_late);

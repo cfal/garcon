@@ -56,10 +56,10 @@ fn row(native: &NativeProvider, content: &str) {
 fn collect(integration: &AgentIntegration) -> (Rc<RefCell<Vec<Notification>>>, Subscription) {
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = events.clone();
-    let subscription = Subscription::new(integration.producers.subscribe(Rc::new(move |event| {
+    let subscription = integration.producers.subscribe(Rc::new(move |event| {
         received.borrow_mut().push(event.event);
         Ok(())
-    })));
+    }));
     (events, subscription)
 }
 
@@ -168,7 +168,7 @@ async fn ack_and_resume_do_not_release_an_admitted_but_unsettled_suffix() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
         let consumer = Rc::new(HeldReceipts::default());
-        let _installed = Subscription::new(integration.producers.install_remote_consumer(consumer.clone()).unwrap());
+        let _installed = integration.producers.install_remote_consumer(consumer.clone()).unwrap();
         let (events, _tap) = collect(&integration);
         start_running(fixture, &integration).await;
 
@@ -249,7 +249,7 @@ async fn remote_budget_refusal_keeps_other_bindings_and_the_authenticated_link_l
         in_both_directions_with_logger(log.clone(), NativeProvider::install, async |fixture, native| {
             let integration = fixture.integration().await;
             let consumer = Rc::new(BoundedReceipts::default());
-            let _installed = Subscription::new(integration.producers.install_remote_consumer(consumer.clone()).unwrap());
+            let _installed = integration.producers.install_remote_consumer(consumer.clone()).unwrap();
             start_running(fixture, &integration).await;
             fixture.round_trip().await;
             let session = fixture.controller.current().unwrap();
@@ -333,7 +333,7 @@ async fn closed_producer_admission_drains_the_prefix_without_reporting_binding_l
     in_both_directions_with_logger(log.clone(), NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
         let consumer = Rc::new(BoundedReceipts::default());
-        let installed = Subscription::new(integration.producers.install_remote_consumer(consumer.clone()).unwrap());
+        let installed = integration.producers.install_remote_consumer(consumer.clone()).unwrap();
         let (events, _tap) = collect(&integration);
         start_running(fixture, &integration).await;
         fixture.round_trip().await;
@@ -506,7 +506,7 @@ async fn a_replaced_worker_revokes_a_pending_receipt_even_when_the_binding_id_is
     remote_faults::in_both_directions_with_restarts(NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
         let consumer = Rc::new(HeldReceipts::default());
-        let _installed = Subscription::new(integration.producers.install_remote_consumer(consumer.clone()).unwrap());
+        let _installed = integration.producers.install_remote_consumer(consumer.clone()).unwrap();
         start_running(fixture, &integration).await;
         let mut rows = fixture.from_worker.observe("producer", "rows");
         row(&native, "old pending row");
@@ -750,7 +750,7 @@ async fn failed_and_owner_closed_bindings_close_through_the_installing_session()
             let (closed, result) = oneshot::channel();
             let closed = RefCell::new(Some(closed));
             let handler = integration.clone();
-            let _sub = Subscription::new(integration.producers.subscribe(Rc::new(move |note| {
+            let _sub = integration.producers.subscribe(Rc::new(move |note| {
                 if (matches!(note.event, ControlEvent(Control::PublicationFailed { .. }))
                     && unreadable
                     || matches!(note.event, Provider(Event::Rows { .. })) && !unreadable)
@@ -764,7 +764,7 @@ async fn failed_and_owner_closed_bindings_close_through_the_installing_session()
                     });
                 }
                 Ok(())
-            })));
+            }));
             prior.close(None);
             let description = suspended.recv().await.unwrap();
             row(&native, "during the gap");
@@ -801,7 +801,7 @@ async fn a_listener_error_neither_retires_the_session_nor_starves_later_listener
     in_both_directions_with_logger(log.clone(), NativeProvider::install, async |fixture, native| {
         let integration = running(fixture).await;
         let (sessions, _sessions) = watch_sessions(fixture);
-        let _broken = Subscription::new(integration.producers.subscribe(Rc::new(|_| Err("Synthetic listener failure".into()))));
+        let _broken = integration.producers.subscribe(Rc::new(|_| Err("Synthetic listener failure".into())));
         let (events, _sub) = collect(&integration);
         log.clear(LogLevel::Error);
         row(&native, "one");
@@ -827,11 +827,9 @@ async fn a_listener_error_while_installing_does_not_retire_the_replacement_sessi
         let prior = fixture.controller.current().unwrap();
         prior.close(None);
         let description = suspended.recv().await.unwrap();
-        let _broken = Subscription::new(
-            integration
+        let _broken = integration
                 .producers
-                .subscribe(Rc::new(|_| Err("Synthetic listener failure".into()))),
-        );
+                .subscribe(Rc::new(|_| Err("Synthetic listener failure".into())));
         for content in ["gap-0", "gap-1", "gap-2"] {
             row(&native, content);
         }

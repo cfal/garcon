@@ -4,7 +4,6 @@ use async_trait::async_trait;
 use garcon_base::{
     errors::{ErrorInput, error_message},
     event_loop::spawn_started,
-    json_file_store::{CorruptStateFileError, ReadJsonStateError},
     tracked_tasks::TrackedTasks,
 };
 use garcon_contract::error_codes::ErrorCode;
@@ -25,9 +24,7 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use super::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
 use crate::{
     compose_routes::RouteMap,
-    http_route_types::{
-        LoggedRouteFailure, Route, RouteMetadata, RouteResponse, RouteResult, own_detached_route,
-    },
+    http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult, own_detached_route},
     json_route::{json_response, read_json_body},
     route_error::{RouteError, shutting_down},
 };
@@ -470,18 +467,7 @@ fn reply_to_test(result: ExecutorResult<RouteResponse>) -> RouteResult {
 fn reply_or_corrupt(result: ExecutorResult<RouteResponse>) -> RouteResult {
     match result {
         Ok(response) => Ok(response),
-        Err(error) if error.is::<LoggedRouteFailure>() => reported(error),
-        Err(error) => {
-            let corrupt = error.is::<CorruptStateFileError>()
-                || matches!(
-                    error.downcast_ref::<ReadJsonStateError>(),
-                    Some(ReadJsonStateError::Corrupt(_))
-                );
-            if corrupt {
-                return reported(error);
-            }
-            RouteError::reported_with_status(error, StatusCode::BAD_REQUEST).into_response()
-        }
+        Err(error) => RouteError::bad_request_unless_corrupt_state(error).into_response(),
     }
 }
 

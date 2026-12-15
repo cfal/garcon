@@ -15,8 +15,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    execution_planning::to_agent_endpoint_selection,
-    session_loss_retry::{SessionLossRetrySignal, retry_after_session_loss},
+    execution_planning::to_agent_endpoint_selection, session_loss_retry::SessionLossRetrySignal,
     types::ExecutionOperationResult,
 };
 use garcon_remote_client::directory::AgentDirectory;
@@ -117,14 +116,6 @@ impl SingleQueryService {
                 signal: AbortSignal::from_token(options.signal.cloned().unwrap_or_default()),
             })
             .await
-    }
-
-    pub async fn run_with_session_loss_retry(
-        &self,
-        prompt: &str,
-        options: &SingleQueryOptions<'_>,
-    ) -> ExecutionOperationResult<String> {
-        retry_after_session_loss(|| self.run(prompt, options), query_signal(options.signal)).await
     }
 }
 

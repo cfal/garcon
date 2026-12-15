@@ -1017,10 +1017,8 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
         Ok(self.browser.clone())
     }
 
-    fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
-        self.availability_listeners
-            .subscribe_unique(listener)
-            .into_unsubscribe()
+    fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Subscription {
+        self.availability_listeners.subscribe_unique(listener)
     }
 
     async fn dispose(&self) -> ExecutorResult<()> {

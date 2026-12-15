@@ -115,24 +115,6 @@ impl TranscriptLedgerStore {
         })
     }
 
-    pub fn seal_for_test(&self, chat_id: &str) -> LedgerResult<usize> {
-        self.write(chat_id, |entry| {
-            let view = require_current(entry)?.view_id.clone();
-            let mut encoder = crate::blocks::BlockEncoder::new()?;
-            let db = &entry.db;
-            let sealed = run_transaction(db, || {
-                crate::ledger_v4::seal_complete_blocks(
-                    db,
-                    crate::ledger_v4::require_view_seq(db, view.as_str())?,
-                    &mut encoder,
-                    usize::MAX,
-                )
-            })?;
-            Ok(sealed.rows)
-        })
-        .map_err(Into::into)
-    }
-
     pub async fn pin_chat_for_test(self: &Rc<Self>, chat_id: &str) -> LedgerResult<LedgerPin> {
         let key = self.register_chat_key(chat_id)?;
         Ok(self.ensure_open_pinned(&key).await?)

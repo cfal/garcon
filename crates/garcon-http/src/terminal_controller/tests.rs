@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 
 use async_trait::async_trait;
 use garcon_base::log::create_logger;
+use garcon_base::subscription::Subscription;
 use garcon_contract::{
     api_providers::ApiProviderModelDiscoveryResponse,
     executors::LOCAL_EXECUTOR_ID,
@@ -11,7 +12,7 @@ use garcon_contract::{
     },
 };
 use garcon_interface::{
-    errors::executor_disconnect::ExecutorSessionLostError,
+    errors::{AgentCallError, executor_disconnect::ExecutorSessionLostError},
     execution_runtime::{
         ApiProviderDiscoveryRequest, ExecutionProjectService, ExecutionRuntimeApi,
         ExecutorAvailability, ExecutorInfo, ExecutorServices,
@@ -385,8 +386,8 @@ impl ExecutionRuntimeApi for Runtime {
         Ok(self.service.clone())
     }
 
-    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
-        Box::new(|| {})
+    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Subscription {
+        Subscription::new(|| {})
     }
 
     async fn dispose(&self) -> ExecutorResult<()> {
@@ -448,6 +449,60 @@ fn attach_request(terminal_id: &str, attachment: &str) -> TerminalAttachRequest 
         after_sequence: Number(0.0),
         intent: TerminalAttachIntent::Restore,
         attachment_id: Some(attachment.into()),
+    }
+}
+
+#[test]
+fn an_operation_failure_keeps_a_terminal_error_and_reads_any_other_by_its_delivery_outcome() {
+    let outcome_unknown = TerminalError::with_status(
+        Code::TERMINAL_OUTCOME_UNKNOWN,
+        "Terminal operation may have completed. Reconcile the terminal list before retrying.",
+        503,
+    );
+    let unavailable = TerminalError::with_status(
+        Code::TERMINAL_UNAVAILABLE,
+        "Terminal executor is unavailable.",
+        503,
+    );
+    let limit = TerminalError::with_status(Code::TERMINAL_LIMIT, "Synthetic limit", 409);
+    let cases: [(Box<dyn std::error::Error>, TerminalError); 6] = [
+        (Box::new(limit.clone()), limit),
+        (
+            Box::new(AgentCallError::new(
+                AgentDeliveryOutcome::Unknown,
+                "Synthetic reply lost",
+            )),
+            outcome_unknown.clone(),
+        ),
+        (
+            Box::new(ExecutorSessionLostError::new(
+                AgentDeliveryOutcome::Unknown,
+                "Synthetic session lost",
+            )),
+            outcome_unknown,
+        ),
+        (
+            Box::new(AgentCallError::new(
+                AgentDeliveryOutcome::NotDispatched,
+                "Synthetic executor offline",
+            )),
+            unavailable.clone(),
+        ),
+        (
+            Box::new(AgentCallError::new(
+                AgentDeliveryOutcome::Rejected,
+                "Synthetic rejection",
+            )),
+            unavailable,
+        ),
+        (
+            "Synthetic unexpected failure".into(),
+            TerminalError::with_status(Code::TERMINAL_INTERNAL, "Terminal operation failed.", 500),
+        ),
+    ];
+    for (error, expected) in cases {
+        let description = error.to_string();
+        assert_eq!(operation_error(error), expected, "{description}");
     }
 }
 

@@ -151,7 +151,10 @@ fn utc_day(epoch_ms: i64) -> Result<String, InvalidTimeValue> {
 }
 
 fn usage_day_text(value: &Value) -> Option<&str> {
-    let text = value.as_str()?;
+    valid_day(value.as_str()?)
+}
+
+fn valid_day(text: &str) -> Option<&str> {
     if !USAGE_DAY_PATTERN.is_match(text) {
         return None;
     }
@@ -162,8 +165,7 @@ pub fn is_usage_day(value: &Value) -> bool {
     usage_day_text(value).is_some()
 }
 
-fn usage_time_zone_text(value: &Value) -> Option<&str> {
-    let zone = value.as_str()?;
+fn valid_zone(zone: &str) -> Option<&str> {
     if zone.is_empty() || utf16::len(zone) > 64 {
         return None;
     }
@@ -172,7 +174,7 @@ fn usage_time_zone_text(value: &Value) -> Option<&str> {
 }
 
 pub fn is_usage_time_zone(value: &Value) -> bool {
-    usage_time_zone_text(value).is_some()
+    value.as_str().and_then(valid_zone).is_some()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -226,20 +228,16 @@ pub fn enumerate_usage_days(
     Ok(days)
 }
 
-pub fn parse_usage_read_request(value: &Value) -> Option<UsageReadRequest> {
-    let raw = value.as_object()?;
-    let since_day = usage_day_text(raw.get("sinceDay")?)?;
-    let until_day = usage_day_text(raw.get("untilDay")?)?;
-    let time_zone = usage_time_zone_text(raw.get("timeZone")?)?;
-    let length = usage_window_length(since_day, until_day);
-    if !(1.0..=MAX_USAGE_WINDOW_DAYS as f64).contains(&length) {
-        return None;
+impl UsageReadRequest {
+    pub fn validated(self) -> Option<Self> {
+        valid_day(&self.since_day)?;
+        valid_day(&self.until_day)?;
+        valid_zone(&self.time_zone)?;
+        let length = usage_window_length(&self.since_day, &self.until_day);
+        (1.0..=MAX_USAGE_WINDOW_DAYS as f64)
+            .contains(&length)
+            .then_some(self)
     }
-    Some(UsageReadRequest {
-        since_day: since_day.to_owned(),
-        until_day: until_day.to_owned(),
-        time_zone: time_zone.to_owned(),
-    })
 }
 
 fn count(value: &Value) -> Option<u64> {
@@ -419,12 +417,17 @@ mod tests {
 
     #[test]
     fn parses_only_inclusive_windows_that_fit_the_cap() {
+        let read = |body: &serde_json::Value| {
+            crate::strict_json::decode::<UsageReadRequest>(body)
+                .ok()
+                .and_then(UsageReadRequest::validated)
+        };
         let mut raw = json!({"sinceDay":"2026-07-30", "untilDay":"2026-10-27", "timeZone":"Pacific/Kiritimati"});
-        assert!(parse_usage_read_request(&raw).is_some());
+        assert!(read(&raw).is_some());
         raw["sinceDay"] = json!("2026-07-29");
-        assert!(parse_usage_read_request(&raw).is_none());
+        assert!(read(&raw).is_none());
         raw["sinceDay"] = json!("2026-10-27");
         raw["timeZone"] = json!("UTC ");
-        assert!(parse_usage_read_request(&raw).is_none());
+        assert!(read(&raw).is_none());
     }
 }

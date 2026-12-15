@@ -113,7 +113,7 @@ impl ExecutionRuntimeApi for ObserveUnsubscribe {
         self.inner.get_browser_service(options).await
     }
 
-    fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
+    fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Subscription {
         self.inner.on_availability_changed(listener)
     }
 

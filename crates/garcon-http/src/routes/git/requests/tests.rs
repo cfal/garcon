@@ -574,13 +574,13 @@ fn recorded_expected_http_refusal(
 
 #[test]
 fn typed_git_bodies_match_the_recorded_worker_corpus_under_http_normalization() {
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../garcon-contract/tests/cases/common/git-request-validation/cases.jsonl");
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../garcon-contract/tests/cases/common/git-request-validation");
     let mut worker_accepted = 0;
     let mut worker_refused = 0;
     let mut normalized_acceptance = 0;
     let mut edge_validation = 0;
-    for line in std::fs::read_to_string(file).unwrap().lines() {
+    for line in garcon_cases::read_case_text(&corpus).unwrap().lines() {
         let mut row: Value = garcon_js::json::from_str(line).unwrap();
         if row["fn"] != "validateGitRequest" {
             continue;

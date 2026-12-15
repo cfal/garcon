@@ -61,6 +61,16 @@ pub enum ReadJsonStateError {
     Clock(#[from] InvalidTimeValue),
 }
 
+pub fn as_corrupt_state_file_error<'a>(
+    error: &'a (dyn Error + 'static),
+) -> Option<&'a CorruptStateFileError> {
+    match error.downcast_ref::<ReadJsonStateError>() {
+        Some(ReadJsonStateError::Corrupt(corrupt)) => Some(corrupt),
+        Some(ReadJsonStateError::Io(_) | ReadJsonStateError::Clock(_)) => None,
+        None => error.downcast_ref::<CorruptStateFileError>(),
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct AtomicJsonWriteError {

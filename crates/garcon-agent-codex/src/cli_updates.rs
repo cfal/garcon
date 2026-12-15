@@ -39,10 +39,12 @@ pub fn parse_codex_channel_release(body: &str) -> Option<String> {
 }
 
 pub(crate) fn create_codex_cli_updates(
+    installer_locks: Rc<garcon_base::keyed_lock::KeyedLock>,
     config: CodexConfig,
     logger: Rc<dyn AgentLogger>,
 ) -> CliUpdateService {
     CliUpdateService::new(CliUpdateServiceOptions {
+        installer_locks,
         label: "Codex CLI".into(),
         definition: CliInstallDefinition {
             package_name: "@openai/codex".into(),

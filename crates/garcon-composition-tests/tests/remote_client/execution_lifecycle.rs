@@ -13,7 +13,7 @@ use garcon_agents_common::execution::{
         AgentRuntimeStartRequest, ProviderRunOutcome,
     },
 };
-use garcon_base::{log::create_agent_logger, subscription::Subscription};
+use garcon_base::log::create_agent_logger;
 use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::ChatMessage,
@@ -133,10 +133,10 @@ async fn verify(
     };
     let events = Rc::new(RefCell::new(Vec::new()));
     let delivered = events.clone();
-    let _sub = Subscription::new(producers.subscribe(Rc::new(move |note| {
+    let _sub = producers.subscribe(Rc::new(move |note| {
         delivered.borrow_mut().push(note);
         Ok(())
-    })));
+    }));
     let first = execution.start(start(ctx.clone()), None).await.unwrap();
     ctx.run_id = "second".into();
     let second = execution.resume(resume(ctx), None).await.unwrap();

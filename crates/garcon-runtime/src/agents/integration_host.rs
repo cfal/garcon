@@ -122,6 +122,7 @@ struct HostRecord {
 }
 
 pub struct IntegrationHostFactory {
+    installer_locks: Rc<garcon_base::keyed_lock::KeyedLock>,
     options: IntegrationHostFactoryOptions,
     instance_id: String,
     hosts: RefCell<HashMap<String, Rc<HostRecord>>>,
@@ -136,6 +137,7 @@ impl IntegrationHostFactory {
         Self {
             options,
             instance_id,
+            installer_locks: Rc::default(),
             hosts: RefCell::default(),
         }
     }
@@ -165,6 +167,7 @@ impl IntegrationHostFactory {
             names: RefCell::default(),
         });
         let host = AgentHost {
+            installer_locks: self.installer_locks.clone(),
             agent_id: agent_id.into(),
             storage: Rc::new(ScopedStorage::new(workspace_dir, agent_id)),
             logger: options.logger_factory.as_ref().map_or_else(

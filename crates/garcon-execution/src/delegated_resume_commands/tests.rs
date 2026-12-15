@@ -3,7 +3,7 @@ use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 use futures::future::LocalBoxFuture;
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_chats::store::{ChatRegistry, NewChatRegistryEntry};
-use garcon_contract::preambles::ChatPreambleSelection;
+use garcon_contract::{chat_id::ChatId, preambles::ChatPreambleSelection};
 use garcon_interface::domain_error::DomainError;
 use garcon_ledger::{
     contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id},
@@ -155,6 +155,34 @@ async fn rejects_unauthorized_or_stale_resume_before_adoption() {
             assert!(transcripts.probe_current_view_for_test(CHILD).await.unwrap().is_none());
         }
     }).await;
+}
+
+#[tokio::test]
+async fn unknown_child_is_refused_before_view_validation_or_adoption() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (support, transcripts, adoption, _, _pin) =
+                fixture(root.path(), true, Adoption::Current).await;
+            let stale = transcript_view_id(CHILD_VIEW).unwrap();
+            let mut input = request(&stale);
+            input.chat_id = "invalid";
+            let error = prepare_resume(
+                &support,
+                &transcripts,
+                input,
+                &CancellationToken::new(),
+                |_| panic!("unexpected preflight"),
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(
+                resume_failure(error).kind,
+                AgentResumeFailureKind::DomainOrValidation(ErrorCode::AGENT_RESUME_NOT_DELEGATED)
+            ));
+            assert_eq!(adoption.calls.get(), 0);
+        })
+        .await;
 }
 
 #[tokio::test]

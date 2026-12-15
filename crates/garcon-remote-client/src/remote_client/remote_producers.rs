@@ -7,7 +7,7 @@ use std::{
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::{event_loop::spawn_started, log::Logger};
+use garcon_base::{event_loop::spawn_started, log::Logger, subscription::Subscription};
 use garcon_interface::errors::executor_disconnect::{
     EXECUTOR_DISCONNECTED_BEFORE_START, EXECUTOR_DISCONNECTED_MID_TURN, as_agent_call_error,
 };
@@ -147,7 +147,7 @@ impl ConsumerSlot {
     }
 
     #[cfg(not(any(test, feature = "test-support")))]
-    fn subscribe_fixture(_: &RemoteProducers, _: Rc<ProducerListener>) -> Box<dyn Fn()> {
+    fn subscribe_fixture(_: &RemoteProducers, _: Rc<ProducerListener>) -> Subscription {
         unreachable!("remote producers require a settlement consumer")
     }
 }
@@ -900,29 +900,22 @@ impl AgentProducers for RemoteProducers {
     fn install_remote_consumer(
         &self,
         consumer: Rc<dyn RemoteProducerConsumer>,
-    ) -> Option<Box<dyn Fn()>> {
+    ) -> Option<Subscription> {
         let mut installed = self.consumer.installed.borrow_mut();
         assert!(
             installed.is_none(),
             "executor integration has two producer consumers"
         );
-        let current = Rc::downgrade(&consumer);
         *installed = Some(consumer);
         let producers = self.weak.clone();
-        Some(Box::new(move || {
+        Some(Subscription::new(move || {
             if let Some(producers) = producers.upgrade() {
-                let mut installed = producers.consumer.installed.borrow_mut();
-                if installed
-                    .as_ref()
-                    .is_some_and(|consumer| Rc::downgrade(consumer).ptr_eq(&current))
-                {
-                    installed.take();
-                }
+                producers.consumer.installed.borrow_mut().take();
             }
         }))
     }
 
-    fn subscribe(&self, listener: Rc<ProducerListener>) -> Box<dyn Fn()> {
+    fn subscribe(&self, listener: Rc<ProducerListener>) -> Subscription {
         ConsumerSlot::subscribe_fixture(self, listener)
     }
 }

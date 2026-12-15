@@ -89,6 +89,7 @@ pub(crate) fn host(root: &Path) -> (AgentHost, Rc<Host>) {
     });
     (
         AgentHost {
+            installer_locks: Default::default(),
             agent_id: "shell".into(),
             scope: garcon_interface::resources::AgentResourceScope {
                 executor_id: "local".into(),

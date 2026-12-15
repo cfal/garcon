@@ -15,6 +15,7 @@ use crate::{
 use futures::{FutureExt, TryStreamExt};
 use garcon_base::errors::abort_error;
 use garcon_base::panic_containment::test_fault;
+use garcon_base::subscription::Subscription;
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentAttachmentKind},
     chat_message_coercion::{ChatContentMode, ChatMessageMetadata},
@@ -65,7 +66,7 @@ struct Fixture {
     events: Rc<RefCell<Vec<AgentProducerNotificationEvent>>>,
     request: AgentStartRequestV5,
     producer_binding: AgentProducerBinding,
-    _unsubscribe: Box<dyn Fn()>,
+    _unsubscribe: Subscription,
 }
 
 impl Fixture {
@@ -1039,6 +1040,50 @@ shell_test!(
             Some(ChatMessage::CommandResult(result))
                 if result.result.outcome == CommandOutcomeKind::Interrupted
         ));
+    }
+);
+
+shell_test!(
+    settlement_preserves_a_binding_replaced_by_the_terminal_listener,
+    |f| {
+        let producers = f.integration.producers.clone();
+        let replaced = Rc::new(Cell::new(false));
+        let unsubscribe = producers.subscribe({
+            let producers = producers.clone();
+            let replaced = replaced.clone();
+            Rc::new(move |notice: AgentProducerNotification| {
+                if matches!(
+                    notice.event,
+                    AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded { .. })
+                ) {
+                    producers.detach(notice.binding.clone());
+                    producers
+                        .bind(
+                            AgentProducerBindRequest {
+                                binding: notice.binding,
+                                chat_id: CHAT_ID.to_owned(),
+                            },
+                            None,
+                        )
+                        .now_or_never()
+                        .expect("binding is synchronous")?;
+                    replaced.set(true);
+                }
+                Ok(())
+            })
+        });
+        f.integration
+            .execution
+            .start(f.request.clone(), None)
+            .await
+            .unwrap();
+        assert!(is_finished(&f.terminal("run-1").await.0));
+        drop(unsubscribe);
+        assert!(replaced.get());
+        producers
+            .close(f.producer_binding.clone(), None)
+            .await
+            .expect("settlement must not retire the replacement binding");
     }
 );
 

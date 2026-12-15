@@ -346,18 +346,29 @@ enum WriteCommand {
     End,
 }
 
+#[derive(Default)]
+enum TransportPhase {
+    #[default]
+    Running,
+    Retiring(Retirement),
+}
+
+#[derive(Default)]
+struct TransportState {
+    phase: TransportPhase,
+    killed: bool,
+    failure_reported: bool,
+}
+
 struct Inner {
     writer: mpsc::UnboundedSender<WriteCommand>,
     exited: ClaudeExitStatus,
     kill: Rc<KillProcess>,
     pid: Option<u32>,
-    killed: Cell<bool>,
+    state: RefCell<TransportState>,
     logger: Rc<dyn AgentLogger>,
     session_id: String,
     on_failure: Rc<dyn Fn(ClaudeTransportFailure)>,
-    retirement: RefCell<Option<Retirement>>,
-    retiring: Cell<bool>,
-    failure_reported: Cell<bool>,
     stdout_noise_count: Cell<usize>,
     stderr: RefCell<StderrTail>,
 }
@@ -382,13 +393,10 @@ impl ClaudeProcessTransport {
             exited: exit.clone(),
             kill,
             pid,
-            killed: Cell::default(),
+            state: RefCell::default(),
             logger: options.logger,
             session_id: options.session_id,
             on_failure: options.on_failure,
-            retirement: RefCell::default(),
-            retiring: Cell::default(),
-            failure_reported: Cell::default(),
             stdout_noise_count: Cell::default(),
             stderr: RefCell::default(),
         });
@@ -417,12 +425,12 @@ impl ClaudeProcessTransport {
                     .await;
                     match result {
                         Ok(())
-                            if !inner.retiring.get()
+                            if !inner.is_retiring()
                                 && !wait_for_exit(inner.exited.clone(), Duration::ZERO).await =>
                         {
                             (options.on_eof)()
                         }
-                        Err(error) if !inner.retiring.get() => inner
+                        Err(error) if !inner.is_retiring() => inner
                             .report_failure(ClaudeTransportFailureKind::Stdout, error.to_string()),
                         _ => {}
                     }
@@ -437,7 +445,7 @@ impl ClaudeProcessTransport {
             tokio::task::spawn_local(async move {
                 let reader = drain_stderr(stderr, |text| inner.stderr.borrow_mut().record(text));
                 match contain_future("claude.transport.stderr", reader).await {
-                    Ok(Err(error)) if !inner.retiring.get() => {
+                    Ok(Err(error)) if !inner.is_retiring() => {
                         inner.report_failure(ClaudeTransportFailureKind::Stderr, error.to_string());
                     }
                     Err(report) => {
@@ -493,7 +501,7 @@ impl ClaudeProcessTransport {
         self.0.exited.clone()
     }
     pub(crate) fn killed(&self) -> bool {
-        self.0.killed.get()
+        self.0.was_killed()
     }
     pub(crate) fn kill(&self, signal: ClaudeProcessSignal) -> io::Result<()> {
         self.0.kill(signal)
@@ -536,11 +544,9 @@ impl ClaudeProcessTransport {
     }
 
     fn retire_with_shutdown(&self, shutdown: Option<CancellationToken>) -> Retirement {
-        if let Some(retirement) = self.0.retirement.borrow().as_ref() {
+        if let TransportPhase::Retiring(retirement) = &self.0.state.borrow().phase {
             return retirement.clone();
         }
-        self.0.retiring.set(true);
-        let _ = self.0.writer.send(WriteCommand::End);
         let process = self.0.clone();
         let retirement = async move {
             match contain_future("claude.transport.retire", process.retire(shutdown)).await {
@@ -553,7 +559,8 @@ impl ClaudeProcessTransport {
         }
         .boxed_local()
         .shared();
-        self.0.retirement.replace(Some(retirement.clone()));
+        self.0.state.borrow_mut().phase = TransportPhase::Retiring(retirement.clone());
+        let _ = self.0.writer.send(WriteCommand::End);
         let retirement_task = retirement.clone();
         tokio::task::spawn_local(async move {
             let _ = retirement_task.await;
@@ -563,6 +570,14 @@ impl ClaudeProcessTransport {
 }
 
 impl Inner {
+    fn was_killed(&self) -> bool {
+        self.state.borrow().killed
+    }
+
+    fn is_retiring(&self) -> bool {
+        matches!(self.state.borrow().phase, TransportPhase::Retiring(_))
+    }
+
     fn driver_panicked(&self, kind: ClaudeTransportFailureKind, report: &PanicReport) {
         let signal_error = self.kill(ClaudeProcessSignal::Sigkill).err();
         report.log_agent(
@@ -573,23 +588,24 @@ impl Inner {
                 json!(signal_error.map(|error| error.to_string())),
             )],
         );
-        if !self.retiring.get() {
+        if !self.is_retiring() {
             self.report_failure(kind, "Claude CLI transport task panicked".to_owned());
         }
     }
 
     fn kill(&self, signal: ClaudeProcessSignal) -> io::Result<()> {
         (self.kill)(signal)?;
-        self.killed.set(true);
+        self.state.borrow_mut().killed = true;
         Ok(())
     }
 
     fn report_failure(&self, kind: ClaudeTransportFailureKind, message: String) {
-        if !self.failure_reported.replace(true)
-            && let Err(report) = contain_sync("claude.transport.failure_callback", || {
-                (self.on_failure)(ClaudeTransportFailure { kind, message });
-            })
-        {
+        if std::mem::replace(&mut self.state.borrow_mut().failure_reported, true) {
+            return;
+        }
+        if let Err(report) = contain_sync("claude.transport.failure_callback", || {
+            (self.on_failure)(ClaudeTransportFailure { kind, message });
+        }) {
             report.log_agent(self.logger.as_ref(), "Claude failure callback failed", &[]);
         }
     }
@@ -635,7 +651,7 @@ impl Inner {
             PROCESS_EXIT_TERM,
             PROCESS_EXIT_KILL,
             |signal| {
-                if signal == ClaudeProcessSignal::Sigterm && self.killed.get() {
+                if signal == ClaudeProcessSignal::Sigterm && self.was_killed() {
                     return Ok(());
                 }
                 self.kill(signal).map_err(|error| error.to_string())
@@ -687,7 +703,7 @@ async fn run_writer(
                 let mut attempt_began = false;
                 let kill_after_failure = options.kill_process_after_attempt_failure;
                 let written: ExecutorResult<()> = async {
-                    if process.retiring.get() || process.killed.get() {
+                    if process.is_retiring() || process.was_killed() {
                         return Err("Claude CLI process is not writable".into());
                     }
                     let input = stdin
@@ -714,7 +730,7 @@ async fn run_writer(
                 if let Err(error) = &written {
                     if kill_after_failure
                         && attempt_began
-                        && !process.killed.get()
+                        && !process.was_killed()
                         && let Err(error) = process.kill(ClaudeProcessSignal::Sigterm)
                     {
                         let _ = result.send(Err(error.into()));
