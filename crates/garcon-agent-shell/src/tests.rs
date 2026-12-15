@@ -1043,6 +1043,50 @@ shell_test!(
     }
 );
 
+shell_test!(
+    settlement_preserves_a_binding_replaced_by_the_terminal_listener,
+    |f| {
+        let producers = f.integration.producers.clone();
+        let replaced = Rc::new(Cell::new(false));
+        let unsubscribe = producers.subscribe({
+            let producers = producers.clone();
+            let replaced = replaced.clone();
+            Rc::new(move |notice: AgentProducerNotification| {
+                if matches!(
+                    notice.event,
+                    AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded { .. })
+                ) {
+                    producers.detach(notice.binding.clone());
+                    producers
+                        .bind(
+                            AgentProducerBindRequest {
+                                binding: notice.binding,
+                                chat_id: CHAT_ID.to_owned(),
+                            },
+                            None,
+                        )
+                        .now_or_never()
+                        .expect("binding is synchronous")?;
+                    replaced.set(true);
+                }
+                Ok(())
+            })
+        });
+        f.integration
+            .execution
+            .start(f.request.clone(), None)
+            .await
+            .unwrap();
+        assert!(is_finished(&f.terminal("run-1").await.0));
+        drop(unsubscribe);
+        assert!(replaced.get());
+        producers
+            .close(f.producer_binding.clone(), None)
+            .await
+            .expect("settlement must not retire the replacement binding");
+    }
+);
+
 shell_test!(continues_native_logging_when_publication_is_detached, |f| {
     f.integration
         .execution

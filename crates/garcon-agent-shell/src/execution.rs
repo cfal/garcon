@@ -67,11 +67,31 @@ use crate::{
     source::{Submission, parse_submission},
 };
 
+enum BindingState {
+    Attached,
+    DetachOnSettlement,
+    Retired,
+}
+
 struct Binding {
     reference: AgentProducerBinding,
     chat_id: String,
-    closed: Cell<bool>,
-    detached: Cell<bool>,
+    state: RefCell<BindingState>,
+}
+
+impl Binding {
+    fn is_attached(&self) -> bool {
+        matches!(*self.state.borrow(), BindingState::Attached)
+    }
+
+    fn finish_detach(&self) -> bool {
+        let mut state = self.state.borrow_mut();
+        if !matches!(*state, BindingState::DetachOnSettlement) {
+            return false;
+        }
+        *state = BindingState::Retired;
+        true
+    }
 }
 
 struct Invocation {
@@ -205,7 +225,7 @@ impl ShellExecution {
         }
         assert_open()?;
         let binding = self.0.bindings.get(&request.context.producer_binding)?;
-        if binding.closed.get() || binding.detached.get() || binding.chat_id != *chat {
+        if !binding.is_attached() || binding.chat_id != *chat {
             return Err(stale("Producer binding is unavailable").into());
         }
         self.0.assert_available(chat)?;
@@ -222,7 +242,7 @@ impl ShellExecution {
             })
         };
         assert_open()?;
-        if binding.closed.get() || binding.detached.get() {
+        if !binding.is_attached() {
             return Err(stale("Producer binding is unavailable").into());
         }
         self.0.assert_available(chat)?;
@@ -252,7 +272,7 @@ impl ShellExecution {
         let settle = defer({
             let (state, invocation) = (state.clone(), invocation.clone());
             move || {
-                if invocation.binding.detached.get() {
+                if invocation.binding.finish_detach() {
                     let _ = state.bindings.delete(&invocation.binding.reference);
                 }
                 invocation.settled.cancel();
@@ -408,7 +428,7 @@ impl State {
     }
 
     fn emit(&self, binding: &Binding, event: AgentProducerNotificationEvent) -> bool {
-        if binding.closed.get() || binding.detached.get() {
+        if !binding.is_attached() {
             return false;
         }
         let notice = AgentProducerNotification {
@@ -861,8 +881,7 @@ impl AgentProducers for ShellExecution {
             Rc::new(Binding {
                 reference: binding.clone(),
                 chat_id,
-                closed: Cell::default(),
-                detached: Cell::default(),
+                state: RefCell::new(BindingState::Attached),
             }),
         )
     }
@@ -873,7 +892,7 @@ impl AgentProducers for ShellExecution {
         _options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
         let binding = self.0.bindings.get(&reference)?;
-        binding.closed.set(true);
+        binding.state.replace(BindingState::Retired);
         self.0.bindings.delete(&reference)?;
         if let Some(active) = self
             .0
@@ -890,12 +909,14 @@ impl AgentProducers for ShellExecution {
         let Ok(binding) = self.0.bindings.get(&reference) else {
             return;
         };
-        binding.detached.set(true);
-        if !self
+        if self
             .0
             .active(&binding.chat_id)
             .is_some_and(|active| Rc::ptr_eq(&active.binding, &binding))
         {
+            binding.state.replace(BindingState::DetachOnSettlement);
+        } else {
+            binding.state.replace(BindingState::Retired);
             let _ = self.0.bindings.delete(&reference);
         }
     }
