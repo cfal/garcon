@@ -505,25 +505,35 @@ fn share_refusal_cases() -> Vec<ShareRefusal> {
         &[("content-type", JSON), ("cache-control", NO_STORE_HEADER)];
     let required = r#"{"success":false,"error":"chatId query parameter is required","errorCode":"VALIDATION_FAILED","retryable":false}"#;
     let missing_share = r#"{"success":false,"error":"Share not found","errorCode":"SHARE_NOT_FOUND","retryable":false}"#;
-    vec![
+    let missing_id = |id: Value| {
         refusal(
             SHARE_PATH,
             SHARE_PATH.into(),
             Method::POST,
-            json!({"chatId": " "}).to_string(),
+            json!({"chatId":id}).to_string(),
             StatusCode::BAD_REQUEST,
             plain,
             r#"{"success":false,"error":"chatId is required","errorCode":"VALIDATION_FAILED","retryable":false}"#,
-        ),
+        )
+    };
+    let unknown_id = |id: Value| {
         refusal(
             SHARE_PATH,
             SHARE_PATH.into(),
             Method::POST,
-            json!({"chatId": SHARE_UNKNOWN_CHAT}).to_string(),
+            json!({"chatId":id}).to_string(),
             StatusCode::NOT_FOUND,
             plain,
             r#"{"success":false,"error":"Session not found","errorCode":"SESSION_NOT_FOUND","retryable":false}"#,
-        ),
+        )
+    };
+    vec![
+        missing_id(json!(" ")),
+        missing_id(json!(0)),
+        missing_id(json!(false)),
+        unknown_id(json!(SHARE_UNKNOWN_CHAT)),
+        unknown_id(json!(42)),
+        unknown_id(json!([SHARE_UNKNOWN_CHAT])),
         refusal(
             SHARE_PATH,
             SHARE_PATH.into(),

@@ -14,10 +14,13 @@ use garcon_chats::{metadata_store::MetadataIndex, shares::render_share_rows, sto
 use garcon_contract::{
     chat_id::ChatId,
     error_codes::ErrorCode,
+    request_json::RequestJson,
     share_types::{
         RevokeShareResponse, ShareChatResponse, ShareStatusResponse, SharedChatMessagePage,
         SharedChatOrigin,
     },
+    strict_json,
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::domain_error::{DomainError, as_domain_error};
 use garcon_js::{
@@ -35,7 +38,7 @@ use http::{
     HeaderMap, HeaderValue, Method, StatusCode,
     header::{CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER},
 };
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -177,6 +180,25 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
     ])
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShareRequest {
+    #[serde(deserialize_with = "share_chat_id")]
+    chat_id: NonEmptyTrimmedString,
+}
+
+fn share_chat_id<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<NonEmptyTrimmedString, D::Error> {
+    let value = RequestJson::deserialize(deserializer)?;
+    let raw = value.as_value();
+    let missing = || D::Error::custom("chatId is required");
+    if raw.is_null() || raw == false || as_number(raw) == Some(0.0) {
+        return Err(missing());
+    }
+    NonEmptyTrimmedString::new(js_string(ErrorInput::Json(raw)).into_owned()).ok_or_else(missing)
+}
+
 async fn post_share(
     deps: &ShareApiRoutes,
     body: &Value,
@@ -185,14 +207,7 @@ async fn post_share(
     if body.is_null() {
         return Err(DomainError::new_validation("Request body must not be null").into());
     }
-    let raw = &body["chatId"];
-    let chat = if raw.is_null() || raw == false || as_number(raw) == Some(0.0) {
-        Cow::Borrowed("")
-    } else {
-        js_string(ErrorInput::Json(raw))
-    };
-    let chat = trim(&chat);
-    if chat.is_empty() {
+    let Ok(input) = strict_json::decode::<ShareRequest>(body) else {
         return RouteError::envelope(
             StatusCode::BAD_REQUEST,
             ErrorCode::VALIDATION_FAILED.as_str(),
@@ -200,7 +215,8 @@ async fn post_share(
             false,
         )
         .into_response();
-    }
+    };
+    let chat = input.chat_id.as_str();
     let Some(session) = deps.registry.get_chat(chat) else {
         return RouteError::envelope(
             StatusCode::NOT_FOUND,
