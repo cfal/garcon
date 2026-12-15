@@ -1,6 +1,7 @@
 use std::{error::Error, rc::Rc};
 
 use garcon_chats::store::ChatRegistry;
+use garcon_contract::request_json::RequestJson;
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     chat_command_contracts::ProjectPathPatchRequest,
@@ -9,6 +10,7 @@ use garcon_contract::{
         normalize_permission_mode, normalize_thinking_mode,
     },
     error_codes::ErrorCode,
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_execution::{
     agent_registry::AgentRegistry, session_commands::SessionCommands,
@@ -25,14 +27,15 @@ use garcon_interface::{
 use garcon_js::{OptionalNullable, json::Opaque, trim};
 use garcon_remote_client::executor_manager::ExecutorManager;
 use http::{Method, StatusCode};
-use serde::Serialize;
+use indexmap::IndexMap;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteResult},
-    json_route::{json_response, read_json_body, read_json_request},
+    json_route::{deserialize_request, json_response, read_json_body, read_json_request},
     route_error::RouteError,
 };
 
@@ -122,14 +125,12 @@ async fn update(
     body: &Value,
     signal: CancellationToken,
 ) -> RouteResult {
-    let chat_id = required_string(body, "chatId")?;
-    let epoch = body
-        .get("expectedAgentOwnershipEpoch")
-        .map(|_| required_string(body, "expectedAgentOwnershipEpoch"))
-        .transpose()?;
+    let input = SettingsInput::read(body)?;
+    let chat_id = input.chat_id.as_str();
+    let epoch = input.expected_agent_ownership_epoch.as_deref();
     let model = match kind {
         Patch::Execution => None,
-        Patch::Model => Some(required_string(body, "model")?),
+        Patch::Model => Some(required_string(input.model.as_deref(), "model")?),
     };
     let Some(original) = registry.get_chat(chat_id) else {
         return RouteError::envelope(
@@ -141,9 +142,9 @@ async fn update(
         .into_response();
     };
     if let Some(model) = model {
-        let provider = optional_string(body, "apiProviderId");
-        let endpoint = optional_string(body, "modelEndpointId");
-        let protocol = optional_string(body, "modelProtocol");
+        let provider = input.api_provider_id;
+        let endpoint = input.model_endpoint_id;
+        let protocol = input.model_protocol;
         context.assert_current()?;
         settings
             .update_session_settings(
@@ -155,8 +156,11 @@ async fn update(
                     model_protocol: if protocol.is_absent() {
                         OptionalNullable::ABSENT
                     } else {
-                        body.get("modelProtocol")
-                            .and_then(|value| serde_json::from_value(value.clone()).ok())
+                        protocol
+                            .as_option()
+                            .and_then(|value| {
+                                serde_json::from_value(Value::String(value.clone())).ok()
+                            })
                             .into()
                     },
                     ..Default::default()
@@ -191,15 +195,10 @@ async fn update(
         )?);
     }
 
-    let agent_settings_patch = match body.get("agentSettingsPatch") {
+    let agent_settings_patch = match input.agent_settings_patch {
+        Some(Ok(patch)) => Some(patch),
         None => None,
-        Some(Value::Object(object)) => Some(
-            object
-                .iter()
-                .map(|(key, value)| (key.clone(), Opaque::from_value(value.clone())))
-                .collect(),
-        ),
-        Some(_) => {
+        Some(Err(())) => {
             return RouteError::envelope(
                 StatusCode::BAD_REQUEST,
                 ErrorCode::VALIDATION_FAILED.as_str(),
@@ -210,12 +209,8 @@ async fn update(
         }
     };
     let patch = AgentSessionSettingsPatch {
-        permission_mode: body
-            .get("permissionMode")
-            .map(|mode| normalize_permission_mode(mode, DEFAULT_PERMISSION_MODE)),
-        thinking_mode: body
-            .get("thinkingMode")
-            .map(|mode| normalize_thinking_mode(mode, DEFAULT_THINKING_MODE)),
+        permission_mode: input.permission_mode,
+        thinking_mode: input.thinking_mode,
         agent_settings_patch,
         ..Default::default()
     };
@@ -258,18 +253,85 @@ async fn update(
     )?)
 }
 
-fn required_string<'a>(body: &'a Value, field: &str) -> Result<&'a str, DomainError> {
-    body[field]
-        .as_str()
+type AgentPatchInput = Option<Result<IndexMap<String, Opaque>, ()>>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsInput {
+    chat_id: NonEmptyTrimmedString,
+    #[serde(default, deserialize_with = "override_value")]
+    expected_agent_ownership_epoch: OptionalNullable<String>,
+    #[serde(default, deserialize_with = "override_value")]
+    model: OptionalNullable<String>,
+    #[serde(default, deserialize_with = "override_value")]
+    api_provider_id: OptionalNullable<String>,
+    #[serde(default, deserialize_with = "override_value")]
+    model_endpoint_id: OptionalNullable<String>,
+    #[serde(default, deserialize_with = "override_value")]
+    model_protocol: OptionalNullable<String>,
+    #[serde(default, deserialize_with = "permission")]
+    permission_mode: Option<PermissionMode>,
+    #[serde(default, deserialize_with = "thinking")]
+    thinking_mode: Option<ThinkingMode>,
+    #[serde(default, deserialize_with = "agent_patch")]
+    agent_settings_patch: AgentPatchInput,
+}
+
+impl SettingsInput {
+    fn read(body: &Value) -> Result<Self, DomainError> {
+        let mut input = deserialize_request::<Self>(body, ErrorCode::VALIDATION_FAILED.as_str())
+            .map_err(|_| DomainError::new_validation("chatId is required"))?;
+        if !input.expected_agent_ownership_epoch.is_absent() {
+            input.expected_agent_ownership_epoch = OptionalNullable::some(
+                required_string(
+                    input.expected_agent_ownership_epoch.as_deref(),
+                    "expectedAgentOwnershipEpoch",
+                )?
+                .to_owned(),
+            );
+        }
+        Ok(input)
+    }
+}
+
+fn override_value<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<OptionalNullable<String>, D::Error> {
+    Ok(String::deserialize(input).ok().into())
+}
+
+fn permission<'de, D: Deserializer<'de>>(input: D) -> Result<Option<PermissionMode>, D::Error> {
+    Ok(Some(normalize_permission_mode(
+        RequestJson::deserialize(input)?.as_value(),
+        DEFAULT_PERMISSION_MODE,
+    )))
+}
+
+fn thinking<'de, D: Deserializer<'de>>(input: D) -> Result<Option<ThinkingMode>, D::Error> {
+    Ok(Some(normalize_thinking_mode(
+        RequestJson::deserialize(input)?.as_value(),
+        DEFAULT_THINKING_MODE,
+    )))
+}
+
+fn agent_patch<'de, D: Deserializer<'de>>(input: D) -> Result<AgentPatchInput, D::Error> {
+    Ok(Some(
+        IndexMap::<String, RequestJson>::deserialize(input)
+            .map(|values| {
+                values
+                    .into_iter()
+                    .map(|(key, value)| (key, Opaque::from_value(value.into_value())))
+                    .collect()
+            })
+            .map_err(|_| ()),
+    ))
+}
+
+fn required_string<'a>(value: Option<&'a str>, field: &str) -> Result<&'a str, DomainError> {
+    value
         .map(trim)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| DomainError::new_validation(format!("{field} is required")))
-}
-
-fn optional_string(body: &Value, field: &str) -> OptionalNullable<String> {
-    body.get(field)
-        .map(|value| OptionalNullable::from(value.as_str().map(str::to_owned)))
-        .unwrap_or(OptionalNullable::ABSENT)
 }
 
 pub(super) fn settings_error(error: Box<dyn Error>) -> RouteResult {
@@ -285,4 +347,67 @@ pub(super) fn settings_error(error: Box<dyn Error>) -> RouteResult {
         .into_response();
     }
     command_error(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn settings_validate_identity_before_epoch_and_defer_patch_errors() {
+        for (body, message) in [
+            (json!(["chat"]), "chatId is required"),
+            (
+                json!({"expectedAgentOwnershipEpoch":false,"chatId":" "}),
+                "chatId is required",
+            ),
+            (
+                json!({"chatId":"c","expectedAgentOwnershipEpoch":null}),
+                "expectedAgentOwnershipEpoch is required",
+            ),
+            (
+                json!({"agentSettingsPatch":[], "expectedAgentOwnershipEpoch":" ", "chatId":"c"}),
+                "expectedAgentOwnershipEpoch is required",
+            ),
+        ] {
+            let error = SettingsInput::read(&body).err().unwrap();
+            assert_eq!(error.status, 400);
+            assert_eq!(error.code, ErrorCode::VALIDATION_FAILED);
+            assert_eq!(error.message, message);
+        }
+        let input =
+            SettingsInput::read(&json!({"chatId":" c ", "agentSettingsPatch":null})).unwrap();
+        assert_eq!(input.chat_id.as_str(), "c");
+        assert!(input.expected_agent_ownership_epoch.is_absent());
+        assert!(matches!(input.agent_settings_patch, Some(Err(()))));
+        assert!(input.permission_mode.is_none());
+    }
+
+    #[test]
+    fn settings_preserve_override_presence_and_mode_defaults() {
+        let input = SettingsInput::read(&json!({
+            "chatId":"c", "expectedAgentOwnershipEpoch":" e ", "model":" m ",
+            "apiProviderId":false, "modelProtocol":"unknown", "permissionMode":null,
+            "thinkingMode":"think-hard", "agentSettingsPatch":{"field":null}
+        }))
+        .unwrap();
+        assert_eq!(input.expected_agent_ownership_epoch.as_deref(), Some("e"));
+        assert_eq!(
+            required_string(input.model.as_deref(), "model").unwrap(),
+            "m"
+        );
+        assert!(input.api_provider_id.is_null());
+        assert!(input.model_endpoint_id.is_absent());
+        assert_eq!(input.model_protocol.as_deref(), Some("unknown"));
+        assert_eq!(input.permission_mode, Some(DEFAULT_PERMISSION_MODE));
+        assert_eq!(input.thinking_mode, Some(ThinkingMode::Medium));
+        assert!(
+            input
+                .agent_settings_patch
+                .unwrap()
+                .unwrap()
+                .contains_key("field")
+        );
+    }
 }
