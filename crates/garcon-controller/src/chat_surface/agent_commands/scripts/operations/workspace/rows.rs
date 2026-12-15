@@ -61,70 +61,25 @@ impl Operations {
         let (chat, permission) =
             select_target(source, input.chat_id.as_ref()).ok_or_else(refused)?;
         self.preflight(request, &[permission])?;
-        if !input.is_valid() || self.scope.ownership.has_pending(&chat) {
+        if !input.is_valid() {
             return Err(refused());
         }
-        let scope = self.scope.clone();
-        let owner = ReturnedChat::capture(&scope.chats, &chat, None).map_err(|_| refused())?;
-        let revision = scope
-            .chats
-            .script_policy(&chat)
-            .ok_or_else(refused)?
-            .revision;
-        let key = scope.store.capture_chat_key(&chat).map_err(|_| refused())?;
-        let deadline = request.budget.deadline();
-        let view = {
-            let pin = tokio::select! {
-                biased;
-                () = request.signal.cancelled() => None,
-                result = tokio::time::timeout_at(deadline, scope.store.probe_existing_pinned(&key)) => {
-                    result.ok().and_then(Result::ok).flatten()
-                }
-            }.ok_or_else(refused)?;
-            scope
-                .store
-                .current_view_for_pin(&key, &pin)
-                .ok()
-                .flatten()
-                .ok_or_else(refused)?
-                .view_id
-        };
+        let target = read_chat::TranscriptTarget::for_request(&self.scope, request, &chat)
+            .await
+            .ok_or_else(refused)?;
         self.check_request(request)?;
-        let exact = digest(&(
-            &chat,
-            key.epoch,
-            key.incarnation_id(),
-            view.as_str(),
-            &owner.executor_id,
-            &owner.epoch,
-            revision,
-            input,
-        ))
-        .map_err(|_| refused())?;
+        let exact = target.binding(input).map_err(|_| refused())?;
         let id = message_id(source, &chat, input.r#ref.as_deref());
         let row = input
-            .row_request(&chat, view.as_str(), &uuid::Uuid::new_v4().to_string(), &id)
+            .row_request(
+                &chat,
+                target.view.as_str(),
+                &uuid::Uuid::new_v4().to_string(),
+                &id,
+            )
             .ok_or_else(refused)?;
-        let details = row_details(&row, &owner.executor_id, input.r#ref.as_deref());
-        let current = move || {
-            !scope.ownership.has_pending(&chat)
-                && owner.is_current(&scope.chats)
-                && scope
-                    .chats
-                    .script_policy(&chat)
-                    .is_some_and(|policy| policy.revision == revision)
-                && scope
-                    .store
-                    .capture_chat_key(&chat)
-                    .is_ok_and(|now| now == key)
-                && scope
-                    .store
-                    .existing_current_view(&chat)
-                    .is_ok_and(|now| now.is_some_and(|entry| entry.view_id == view))
-        };
-        if !current() {
-            return Err(refused());
-        }
+        let details = row_details(&row, target.executor_id(), input.r#ref.as_deref());
+        let current = target.into_guard(self.scope.clone());
         let authority = self
             .authorize_workspace(request, permission, ROW_SUMMARY, details, exact)
             .await?;
@@ -132,6 +87,7 @@ impl Operations {
             return Err(refused());
         }
         authority.admit().map_err(|_| refused())?;
+        let deadline = authority.deadline;
         let proof = authority.proof.take().ok_or_else(refused)?;
         let disclosure: ScriptDisclosureGuard =
             Rc::new(move || (authority.check)() && proof() && current());

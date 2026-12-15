@@ -165,66 +165,17 @@ impl Operations {
             Some(id) => id.clone(),
             None => ChatId::parse_str(origin.ledger_key.chat_id()).map_err(|_| refused())?,
         };
-        let scope = self.scope.clone();
-        if scope.ownership.has_pending(&chat) {
-            return Err(refused());
-        }
-        let owner = ReturnedChat::capture(&scope.chats, &chat, None).map_err(|_| refused())?;
-        let revision = scope
-            .chats
-            .script_policy(&chat)
-            .ok_or_else(refused)?
-            .revision;
-        let key = scope.store.capture_chat_key(&chat).map_err(|_| refused())?;
-        let pin = tokio::select! {
-            biased;
-            () = request.signal.cancelled() => return Err(refused()),
-            result = tokio::time::timeout_at(
-                request.budget.deadline(),
-                scope.store.probe_existing_pinned(&key),
-            ) => result.ok().and_then(Result::ok).flatten(),
-        }
-        .ok_or_else(refused)?;
-        let view = scope
-            .store
-            .current_view_for_pin(&key, &pin)
-            .ok()
-            .flatten()
-            .ok_or_else(refused)?
-            .view_id;
-        drop(pin);
-        let exact = digest(&(
-            &chat,
-            key.epoch,
-            key.incarnation_id(),
-            view.as_str(),
-            &owner.executor_id,
-            &owner.epoch,
-            revision,
-            scope.chats.ownership_revision(),
-        ))
-        .map_err(|_| refused())?;
+        let captured = read_chat::TranscriptTarget::for_request(&self.scope, request, &chat)
+            .await
+            .ok_or_else(refused)?;
+        let exact = captured
+            .binding(&self.scope.chats.ownership_revision())
+            .map_err(|_| refused())?;
         let details = vec![
-            format!("Chat {chat} on {}", owner.executor_id),
+            format!("Chat {chat} on {}", captured.executor_id()),
             approval_preview(serde_json::to_string(&request.call).map_err(|_| refused())?),
         ];
-        let current: ScriptDisclosureGuard = Rc::new(move || {
-            let id = &owner.id;
-            !scope.ownership.has_pending(id)
-                && owner.is_current(&scope.chats)
-                && scope
-                    .chats
-                    .script_policy(id)
-                    .is_some_and(|policy| policy.revision == revision)
-                && scope.store.capture_chat_key(id).is_ok_and(|now| now == key)
-                && scope
-                    .store
-                    .existing_current_view(id)
-                    .is_ok_and(|now| now.is_some_and(|now| now.view_id == view))
-        });
-        if !current() {
-            return Err(refused());
-        }
+        let current = captured.into_guard(self.scope.clone());
         let authority = self
             .authorize_workspace(request, rule, function.qualified_name(), details, exact)
             .await?;

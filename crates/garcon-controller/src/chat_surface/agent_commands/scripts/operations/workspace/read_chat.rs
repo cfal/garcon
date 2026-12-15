@@ -16,8 +16,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     Authorized, ChatId, ChatListAccess, ExecutorResult, Instant, LedgerKey, LockAborted,
-    Operations, Rc, ScriptCallResult, ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest,
-    ScriptPermissionKey, ScriptResultError, digest, read_error, workspace_reads,
+    Operations, Rc, Scope, ScriptCallResult, ScriptDisclosureGuard, ScriptHostOutcome,
+    ScriptHostRequest, ScriptPermissionKey, ScriptResultError, digest, read_error, workspace_reads,
 };
 
 #[cfg(test)]
@@ -43,15 +43,43 @@ impl ReadOwner {
     }
 }
 
-pub(super) struct TranscriptReadCustody {
+pub(super) struct TranscriptTarget {
     chat: ChatId,
     key: LedgerKey,
     pub(super) view: TranscriptViewId,
     owner: ReadOwner,
 }
 
-impl TranscriptReadCustody {
-    pub(super) async fn capture(
+impl TranscriptTarget {
+    pub(super) async fn for_request(
+        scope: &Scope,
+        request: &ScriptHostRequest<'_>,
+        chat: &ChatId,
+    ) -> Option<Self> {
+        let deadline = request.budget.deadline();
+        let allowed = || {
+            !request.signal.is_cancelled()
+                && Instant::now() < deadline
+                && (request.prior_disclosure)()
+                && scope.is_current(&request.invocation.origin)
+                && !scope.ownership.has_pending(chat)
+        };
+        tokio::select! {
+            biased;
+            () = request.signal.cancelled() => None,
+            result = tokio::time::timeout_at(deadline, Self::capture(
+                &scope.chats, &scope.store, chat, allowed,
+            )) => result.ok().flatten(),
+        }
+    }
+
+    pub(super) fn into_guard(self, scope: Rc<Scope>) -> ScriptDisclosureGuard {
+        Rc::new(move || {
+            !scope.ownership.has_pending(&self.chat) && self.is_current(&scope.chats, &scope.store)
+        })
+    }
+
+    async fn capture(
         registry: &ChatRegistry,
         store: &Rc<TranscriptLedgerStore>,
         chat: &ChatId,
@@ -87,7 +115,25 @@ impl TranscriptReadCustody {
                 .is_ok_and(|view| view.is_some_and(|view| view.view_id == self.view))
     }
 
-    pub(super) async fn pin(
+    pub(super) async fn pin_authorized(
+        &self,
+        registry: &ChatRegistry,
+        store: &Rc<TranscriptLedgerStore>,
+        authority: &Authorized,
+        target_current: impl Fn() -> bool,
+        signal: &CancellationToken,
+    ) -> Option<LedgerPin> {
+        let allowed = || target_current() && authority.check().is_ok();
+        let pin = tokio::select! {
+            biased;
+            () = signal.cancelled() => None,
+            result = tokio::time::timeout_at(authority.deadline, self.pin(registry, store, &allowed)) => result.ok().flatten(),
+        }?;
+        authority.admit().ok()?;
+        Some(pin)
+    }
+
+    async fn pin(
         &self,
         registry: &ChatRegistry,
         store: &Rc<TranscriptLedgerStore>,
@@ -105,10 +151,7 @@ impl TranscriptReadCustody {
         .then_some(pin)
     }
 
-    pub(super) fn projection_binding(
-        &self,
-        options: &impl serde::Serialize,
-    ) -> ExecutorResult<[u8; 32]> {
+    pub(super) fn binding(&self, options: &impl serde::Serialize) -> ExecutorResult<[u8; 32]> {
         digest(&(
             &self.chat,
             self.key.epoch,
@@ -144,7 +187,7 @@ impl TranscriptReadCustody {
 }
 
 struct PinnedScriptPages<'a> {
-    target: &'a TranscriptReadCustody,
+    target: &'a TranscriptTarget,
     store: &'a TranscriptLedgerStore,
     pin: &'a LedgerPin,
     allowed: &'a dyn Fn() -> bool,
@@ -190,29 +233,15 @@ impl Operations {
         input: &ReadChatRequest,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let scope = &self.scope;
-        let origin = &request.invocation.origin;
         let target_id = &input.chat_id;
         let mut rules = vec![ScriptPermissionKey::ReadChat];
         if !input.included_categories.is_empty() {
             rules.push(ScriptPermissionKey::ReadChatDetails);
         }
         self.preflight(request, &rules)?;
-        let deadline = request.budget.deadline();
-        let allowed = || {
-            !request.signal.is_cancelled()
-                && Instant::now() < deadline
-                && (request.prior_disclosure)()
-                && scope.is_current(origin)
-                && !scope.ownership.has_pending(target_id)
-        };
-        let captured = tokio::select! {
-            biased;
-            () = request.signal.cancelled() => None,
-            result = tokio::time::timeout_at(deadline, TranscriptReadCustody::capture(
-                &scope.chats, &scope.store, target_id, allowed,
-            )) => result.ok().flatten(),
-        }
-        .ok_or_else(|| read_error(request.index))?;
+        let captured = TranscriptTarget::for_request(scope, request, target_id)
+            .await
+            .ok_or_else(|| read_error(request.index))?;
         let mut input = input.clone();
         input
             .transcript_view_id
@@ -251,7 +280,7 @@ impl Operations {
     }
 }
 
-impl TranscriptReadCustody {
+impl TranscriptTarget {
     async fn read(
         self,
         (registry, store): (&Rc<ChatRegistry>, &Rc<TranscriptLedgerStore>),
@@ -261,13 +290,10 @@ impl TranscriptReadCustody {
         signal: &CancellationToken,
         index: u32,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        let allowed = || target_scope() && authority.check().is_ok();
-        let pin = tokio::select! {
-            biased;
-            () = signal.cancelled() => None,
-            result = tokio::time::timeout_at(authority.deadline, self.pin(registry, store, &allowed)) => result.ok().flatten(),
-        }.ok_or_else(|| read_error(index))?;
-        authority.admit().map_err(|_| read_error(index))?;
+        let pin = self
+            .pin_authorized(registry, store, authority, || target_scope(), signal)
+            .await
+            .ok_or_else(|| read_error(index))?;
         let target = Rc::new(self);
         let target_current = {
             let registry = registry.clone();

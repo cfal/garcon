@@ -120,9 +120,12 @@ struct Scope {
 
 impl Scope {
     fn policy(&self, legacy: bool) -> Option<WorkspaceScriptPolicySnapshot> {
-        self.settings
-            .script_policy()
-            .filter(|policy| policy.master_enabled && (policy.scripts_enabled || legacy))
+        let mut policy = self.settings.script_policy()?;
+        if !policy.master_enabled || !(policy.scripts_enabled || legacy) {
+            return None;
+        }
+        policy.policy_revision = self.settings.script_authority_generation()?;
+        Some(policy)
     }
 
     fn allows(&self, origin: &ScriptInvocationOrigin, key: ScriptPermissionKey) -> bool {
@@ -146,11 +149,8 @@ impl Scope {
 
     fn is_current(&self, origin: &ScriptInvocationOrigin) -> bool {
         let chat = origin.ledger_key.chat_id();
-        self.policy(origin.legacy).is_some()
-            && self
-                .settings
-                .script_authority_generation()
-                .is_some_and(|generation| generation == origin.policy_revision)
+        self.policy(origin.legacy)
+            .is_some_and(|policy| policy.policy_revision == origin.policy_revision)
             && !origin.lifetime.is_cancelled()
             && !origin.reply_chain.lifetime().is_cancelled()
             && !self.ownership.has_pending(chat)
@@ -201,7 +201,7 @@ impl Ports {
         garcon_execution::runtime_router::session_lifecycle::ScriptProducerOrigin,
     )> {
         let run = run?;
-        self.scope.policy(legacy)?;
+        let policy = self.scope.policy(legacy)?;
         let authority = self.scope.chats.script_policy(chat)?;
         if authority.script_permissions.mode() == ScriptPermissionMode::Off {
             return None;
@@ -226,7 +226,7 @@ impl Ports {
             } else {
                 producer.profile
             },
-            policy_revision: self.scope.settings.script_authority_generation()?,
+            policy_revision: policy.policy_revision,
             permissions: authority.script_permissions,
         };
         Some((origin, producer))

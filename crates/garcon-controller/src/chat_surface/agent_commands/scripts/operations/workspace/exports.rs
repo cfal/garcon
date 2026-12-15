@@ -8,7 +8,7 @@ use garcon_contract::{
     script::{SCRIPT_DOCUMENT_PAGE_BYTES, ScriptExportChat, ScriptExportHandoff},
 };
 
-use super::read_chat::TranscriptReadCustody;
+use super::read_chat::TranscriptTarget;
 use super::*;
 
 enum Projection {
@@ -62,7 +62,6 @@ impl Operations {
         limit: Option<u32>,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let scope = &self.scope;
-        let origin = &request.invocation.origin;
         let key = ScriptPermissionKey::ExportChat;
         self.preflight(request, &[key])?;
         let (chat, summary) = match &projection {
@@ -71,27 +70,15 @@ impl Operations {
                 (&input.chat_id, "Render a handoff from the selected chat")
             }
         };
-        let deadline = request.budget.deadline();
-        let allowed = || {
-            !request.signal.is_cancelled()
-                && Instant::now() < deadline
-                && (request.prior_disclosure)()
-                && scope.is_current(origin)
-                && !scope.ownership.has_pending(chat)
-        };
         let refused = || read_error(request.index);
-        let target = tokio::select! {
-            biased;
-            () = request.signal.cancelled() => None,
-            result = tokio::time::timeout_at(deadline, TranscriptReadCustody::capture(&scope.chats, &scope.store, chat, allowed)) => result.ok().flatten(),
-        }.ok_or_else(refused)?;
+        let target = TranscriptTarget::for_request(scope, request, chat)
+            .await
+            .ok_or_else(refused)?;
         let binding = match &projection {
             Projection::Export(input) => {
-                target.projection_binding(&("export", input.format, &input.exclusions))
+                target.binding(&("export", input.format, &input.exclusions))
             }
-            Projection::Handoff(input) => {
-                target.projection_binding(&("handoff", input.context_window_tokens))
-            }
+            Projection::Handoff(input) => target.binding(&("handoff", input.context_window_tokens)),
         }
         .map_err(|_| refused())?;
         let page = DocumentPageRequest {
@@ -118,19 +105,17 @@ impl Operations {
                 approval,
             )
             .await?;
-        let _pin = tokio::select! {
-            biased;
-            () = request.signal.cancelled() => None,
-            result = tokio::time::timeout_at(deadline, target.pin(&scope.chats, &scope.store, &allowed)) => result.ok().flatten(),
-        }.ok_or_else(refused)?;
-        authority.admit().map_err(|_| refused())?;
-        let current: ScriptDisclosureGuard = {
-            let scope = scope.clone();
-            let chat = chat.clone();
-            Rc::new(move || {
-                !scope.ownership.has_pending(&chat) && target.is_current(&scope.chats, &scope.store)
-            })
-        };
+        let _pin = target
+            .pin_authorized(
+                &scope.chats,
+                &scope.store,
+                &authority,
+                || !scope.ownership.has_pending(chat),
+                request.signal,
+            )
+            .await
+            .ok_or_else(refused)?;
+        let current = target.into_guard(scope.clone());
         let signal = request.signal.child_token();
         let _cancel = signal.clone().drop_guard();
         let signal = &signal;

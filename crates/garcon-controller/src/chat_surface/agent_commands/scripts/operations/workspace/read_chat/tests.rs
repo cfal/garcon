@@ -100,9 +100,8 @@ impl Fixture {
         }
     }
 
-    async fn capture(&self) -> Option<TranscriptReadCustody> {
-        TranscriptReadCustody::capture(&self.registry, &self.store, &self.input.chat_id, || true)
-            .await
+    async fn capture(&self) -> Option<TranscriptTarget> {
+        TranscriptTarget::capture(&self.registry, &self.store, &self.input.chat_id, || true).await
     }
 
     async fn move_to(&self, executor: &str) {
@@ -202,7 +201,7 @@ impl Approval {
     async fn approve(
         &self,
         fixture: &Fixture,
-        captured: &TranscriptReadCustody,
+        captured: &TranscriptTarget,
         drift: impl Future<Output = ()>,
     ) -> Authorized {
         let exact_digest = captured
@@ -297,6 +296,49 @@ async fn reads_seeded_offline_target_from_a_cold_controller_ledger() {
 }
 
 #[tokio::test]
+async fn repinning_uses_the_remaining_budget_after_approval() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new(Some(BODY)).await;
+            let target = fixture.capture().await.unwrap();
+            let approval = Approval::new();
+            let mut authority = approval
+                .approve(&fixture, &target, std::future::ready(()))
+                .await;
+            tokio::time::pause();
+            let wait = std::time::Duration::from_secs(21);
+            tokio::time::advance(wait).await;
+            assert!(
+                target
+                    .pin_authorized(
+                        &fixture.registry,
+                        &fixture.store,
+                        &authority,
+                        || true,
+                        &approval.signal
+                    )
+                    .await
+                    .is_none()
+            );
+            authority.deadline += wait;
+            tokio::time::resume();
+            let pin = target
+                .pin_authorized(
+                    &fixture.registry,
+                    &fixture.store,
+                    &authority,
+                    || true,
+                    &approval.signal,
+                )
+                .await
+                .unwrap();
+            drop(pin);
+            fixture.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn unavailable_history_leaves_no_ledger_to_approve() {
     LocalSet::new()
         .run_until(async {
@@ -343,7 +385,7 @@ async fn ownership_aba_and_view_or_ledger_replacement_during_approval_refuse_dis
                         }
                     })
                     .await;
-                let current = TranscriptReadCustody::capture(
+                let current = TranscriptTarget::capture(
                     &fixture.registry,
                     &fixture.store,
                     &fixture.input.chat_id,
