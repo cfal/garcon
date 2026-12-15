@@ -1,9 +1,10 @@
 use std::{
     collections::HashSet,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
+use flate2::read::MultiGzDecoder;
 use serde_json::Value;
 
 use crate::markers;
@@ -51,9 +52,37 @@ fn parse_case(line: &str) -> Result<Case, String> {
     })
 }
 
+fn source(directory: &Path) -> Result<(PathBuf, String), String> {
+    let plain = directory.join("cases.jsonl");
+    let gzip = directory.join("cases.jsonl.gz");
+    let exists = |path: &Path| {
+        path.try_exists()
+            .map_err(|error| format!("{}: {error}", path.display()))
+    };
+    let (path, text) = if exists(&gzip)? {
+        if exists(&plain)? {
+            return Err(format!(
+                "{}: both cases.jsonl and cases.jsonl.gz exist",
+                directory.display()
+            ));
+        }
+        let text =
+            fs::File::open(&gzip).and_then(|file| io::read_to_string(MultiGzDecoder::new(file)));
+        (gzip, text)
+    } else {
+        let text = fs::read_to_string(&plain);
+        (plain, text)
+    };
+    let text = text.map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok((path, text))
+}
+
+pub fn read_case_text(directory: &Path) -> Result<String, String> {
+    source(directory).map(|(_, text)| text)
+}
+
 pub(crate) fn read(directory: &Path) -> Result<Corpus, String> {
-    let path = directory.join("cases.jsonl");
-    let text = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let (path, text) = source(directory)?;
     let mut ids = HashSet::new();
     let mut cases = Vec::new();
     for (index, line) in text.lines().enumerate() {
@@ -84,9 +113,52 @@ pub(crate) fn read(directory: &Path) -> Result<Corpus, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
+    use flate2::{Compression, write::GzEncoder};
+
     use super::*;
 
     const CASE: &str = r#"{"id":"parse#0","fn":"parse","args":[],"result":true}"#;
+
+    fn compressed(text: &str) -> Vec<u8> {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(text.as_bytes()).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn compressed_cases_keep_line_numbers_across_members() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cases.jsonl.gz");
+        let first = compressed(&format!("{CASE}\r\n"));
+        fs::write(&path, &first).unwrap();
+        let corpus = read(directory.path()).unwrap();
+        assert_eq!(corpus.path, path);
+        assert_eq!(corpus.cases[0].id, "parse#0");
+        fs::write(&path, [first, compressed(CASE)].concat()).unwrap();
+        let error = read(directory.path()).err().unwrap();
+        assert!(error.ends_with("cases.jsonl.gz:2: duplicate case ID parse#0"));
+    }
+
+    #[test]
+    fn truncated_compressed_cases_fail_even_after_a_complete_record() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut bytes = compressed(CASE);
+        bytes.pop();
+        fs::write(directory.path().join("cases.jsonl.gz"), bytes).unwrap();
+        let error = read_case_text(directory.path()).unwrap_err();
+        assert!(error.contains("cases.jsonl.gz:"));
+    }
+
+    #[test]
+    fn competing_case_sources_are_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(directory.path().join("cases.jsonl"), CASE).unwrap();
+        fs::write(directory.path().join("cases.jsonl.gz"), compressed(CASE)).unwrap();
+        let error = read_case_text(directory.path()).unwrap_err();
+        assert!(error.contains("both cases.jsonl and cases.jsonl.gz exist"));
+    }
 
     fn read_error(text: &str) -> String {
         let directory = tempfile::tempdir().unwrap();

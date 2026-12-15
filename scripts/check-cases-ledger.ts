@@ -29,7 +29,7 @@ export function readLedger(directory: string): string[] {
 }
 
 export function trackedCorpora(root: string): string[] {
-  const listed = Bun.spawnSync(['git', 'ls-files', '-z', '--', 'crates/**/cases.jsonl'], { cwd: root });
+  const listed = Bun.spawnSync(['git', 'ls-files', '-z', '--', 'crates/**/cases.jsonl', 'crates/**/cases.jsonl.gz'], { cwd: root });
   if (listed.exitCode !== 0) throw new Error(`git ls-files failed: ${listed.stderr.toString()}`);
   return listed.stdout.toString().split('\0').filter(Boolean).map(file => file.slice(0, file.lastIndexOf('/')));
 }

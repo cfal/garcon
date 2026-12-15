@@ -50,8 +50,8 @@ const EDIT: &str = r#"{"content":"must not write","expectedRevision":"v1:synthet
 
 fn file_request_cases(function: &str) -> Vec<Value> {
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../garcon-contract/tests/cases/common/file-contracts/cases.jsonl");
-    std::fs::read_to_string(corpus)
+        .join("../garcon-contract/tests/cases/common/file-contracts");
+    garcon_cases::read_case_text(&corpus)
         .unwrap()
         .lines()
         .map(|line| garcon_js::json::from_str::<Value>(line).unwrap())
