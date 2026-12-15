@@ -125,7 +125,7 @@ pub struct AgentHandoffService {
     deps: AgentHandoffOptions,
     recoveries: RefCell<HashMap<String, Rc<Recovery>>>,
     attempts: RefCell<HashMap<String, Attempt>>,
-    preparations: RefCell<HashMap<String, Rc<PlanningCancellation>>>,
+    preparations: RefCell<HashMap<ChatId, Rc<PlanningCancellation>>>,
     shutdown: CancellationToken,
     tasks: TaskTracker,
 }

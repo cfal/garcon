@@ -441,6 +441,32 @@ fn target() -> ResolvedAgentHandoffTarget {
     }
 }
 
+#[tokio::test]
+async fn planning_guard_retires_only_its_own_chat_and_generation() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (service, _runtime) = service(root.path()).await;
+            let chat = ChatId::parse_str(CHAT).unwrap();
+            let other = ChatId::parse_str("1795810498301001").unwrap();
+            let old = service.begin_planning(&chat);
+            let current = service.begin_planning(&chat);
+            let unrelated = service.begin_planning(&other);
+            drop(old);
+            service.cancel_preparation(CHAT);
+            {
+                let active = service.preparations.borrow();
+                assert!(active[&chat].token.is_cancelled());
+                assert!(!active[&other].token.is_cancelled());
+            }
+            drop(current);
+            assert!(!service.preparations.borrow().contains_key(&chat));
+            drop(unrelated);
+            assert!(service.preparations.borrow().is_empty());
+        })
+        .await;
+}
+
 fn managed_preparation(service: &Rc<AgentHandoffService>) -> HandoffPreparation {
     let request: AgentHandoffCommandRequest = serde_json::from_value(json!({
         "chatId": CHAT, "clientRequestId": "fixture",

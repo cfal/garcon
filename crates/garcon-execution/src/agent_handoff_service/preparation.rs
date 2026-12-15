@@ -163,19 +163,8 @@ impl HandoffPreparation {
             return Err("Transcript changed while the handoff checkpoint was captured".into());
         }
         let outcome = if let Some(command) = input.command.as_deref() {
-            let planning = Rc::new(PlanningCancellation {
-                token: self.service.shutdown.child_token(),
-                reason: Cell::new(None),
-            });
-            self.service
-                .preparations
-                .borrow_mut()
-                .insert(chat.to_owned(), planning.clone());
-            let _retire = PlanningGuard {
-                service: &self.service,
-                chat,
-                planning: &planning,
-            };
+            let guard = self.service.begin_planning(&input.chat_id);
+            let planning = &guard.planning;
             let plan = async {
                 let messages = deps
                     .ledger
@@ -305,10 +294,27 @@ impl HandoffPreparation {
     }
 }
 
-struct PlanningGuard<'a> {
+pub(super) struct PlanningGuard<'a> {
     service: &'a AgentHandoffService,
-    chat: &'a str,
-    planning: &'a Rc<PlanningCancellation>,
+    chat: &'a ChatId,
+    planning: Rc<PlanningCancellation>,
+}
+
+impl AgentHandoffService {
+    pub(super) fn begin_planning<'a>(&'a self, chat: &'a ChatId) -> PlanningGuard<'a> {
+        let planning = Rc::new(PlanningCancellation {
+            token: self.shutdown.child_token(),
+            reason: Cell::new(None),
+        });
+        self.preparations
+            .borrow_mut()
+            .insert(chat.clone(), planning.clone());
+        PlanningGuard {
+            service: self,
+            chat,
+            planning,
+        }
+    }
 }
 
 impl Drop for PlanningGuard<'_> {
@@ -316,7 +322,7 @@ impl Drop for PlanningGuard<'_> {
         let mut active = self.service.preparations.borrow_mut();
         if active
             .get(self.chat)
-            .is_some_and(|value| Rc::ptr_eq(value, self.planning))
+            .is_some_and(|value| Rc::ptr_eq(value, &self.planning))
         {
             active.remove(self.chat);
         }
