@@ -71,6 +71,7 @@ pub use bulk::{ManagedStagedView, SeedError, StageViewInput};
 #[cfg(any(test, feature = "test-support"))]
 pub use close_fault::HeldWriterStatement;
 pub use legacy_upgrade::{LegacyLedgerUpgrade, LegacyUpgradeRefusal};
+pub use maintenance::MaintenanceError;
 pub(crate) use migration_custody::MigrationCustodyEffect;
 pub use residency::{
     CurrentViewError, LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinAcquireError,

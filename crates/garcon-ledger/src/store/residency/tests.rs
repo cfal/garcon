@@ -82,15 +82,15 @@ async fn sidecar_directory_requires_the_matching_installed_live_pin() {
             store.directory_for_pin(&key, &pin).unwrap(),
             root.join("one")
         );
-        assert_eq!(
-            error(store.directory_for_pin(&key, &other_pin)).downcast_ref(),
-            Some(&Admission::Retired)
-        );
+        assert!(matches!(
+            store.directory_for_pin(&key, &other_pin),
+            Err(StoreAccessError::Admission(Admission::Retired))
+        ));
         let deleting = store.begin_checkout(&key, CheckoutReason::Delete).unwrap();
-        assert_eq!(
-            error(store.directory_for_pin(&key, &pin)).downcast_ref(),
-            Some(&Admission::Retired)
-        );
+        assert!(matches!(
+            store.directory_for_pin(&key, &pin),
+            Err(StoreAccessError::Admission(Admission::Retired))
+        ));
         store.cancel_checkout(deleting).unwrap();
     })
     .await;
@@ -796,6 +796,11 @@ async fn an_open_fence_refuses_pinned_reads_and_writes_with_its_shared_cause() {
             "target".into(),
             SharedLedgerFailure::new("synthetic open failure".into()),
         );
+        assert!(matches!(
+            store.directory_for_pin(&key, &pin),
+            Err(StoreAccessError::Fenced { chat_id, cause })
+                if chat_id == "target" && cause.to_string() == "synthetic open failure"
+        ));
         let refusals = [
             error(store.read("target", |_| Ok(()))),
             error(store.write("target", |_| Ok(()))),

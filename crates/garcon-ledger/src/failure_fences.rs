@@ -56,6 +56,19 @@ pub enum StoreAccessError<E> {
     Work(E),
 }
 
+impl<E: fmt::Display> fmt::Display for StoreAccessError<E> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Closed => StoreClosed.fmt(formatter),
+            Self::Admission(error) => error.fmt(formatter),
+            Self::Fenced { chat_id, .. } => {
+                write!(formatter, "Transcript ledger is fenced for chat {chat_id}")
+            }
+            Self::Work(error) => error.fmt(formatter),
+        }
+    }
+}
+
 impl<E> StoreAccessError<E> {
     pub(crate) fn fenced(chat_id: &str, failure: &SharedLedgerFailure) -> Self {
         Self::Fenced {

@@ -13,7 +13,7 @@ use crate::{
     contracts::TranscriptView,
     directories::LedgerFormat,
     errors::LedgerCodecError,
-    failure_fences::SharedLedgerFailure,
+    failure_fences::{SharedLedgerFailure, StoreAccessError},
     sqlite_operations::LedgerResult,
     staging_views::StagingViews,
 };
@@ -918,7 +918,11 @@ impl TranscriptLedgerStore {
         slot.existing_view().map_err(CurrentViewError::Admission)
     }
 
-    pub fn directory_for_pin(&self, key: &LedgerKey, pin: &LedgerPin) -> LedgerResult<PathBuf> {
+    pub fn directory_for_pin(
+        &self,
+        key: &LedgerKey,
+        pin: &LedgerPin,
+    ) -> Result<PathBuf, StoreAccessError<std::convert::Infallible>> {
         self.require_open()?;
         let state = self.state.borrow();
         let cache = &state.connections;
@@ -936,12 +940,10 @@ impl TranscriptLedgerStore {
         }
         if let Some(failure) = state
             .fences
-            .read_fence(chat_id)
-            .map(|failure| failure.fenced(chat_id))
-            .or_else(|| state.fences.write_failure(chat_id))
-            .or_else(|| cache.open_failure(chat_id))
+            .write_fence(chat_id)
+            .or_else(|| cache.open_fence(chat_id))
         {
-            return Err(failure);
+            return Err(StoreAccessError::fenced(chat_id, failure));
         }
         let entry = cache.entries.get(chat_id).ok_or(Admission::NotInstalled)?;
         Ok(PathBuf::from(&entry.directory))

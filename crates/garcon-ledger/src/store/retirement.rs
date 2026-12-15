@@ -7,7 +7,7 @@ use crate::{
     blocking_store::{DrainOutcome, LedgerOpener},
     connection_entry::ConnectionEntry,
     connection_setup::CloseStaging,
-    failure_fences::SharedLedgerFailure,
+    failure_fences::{SharedLedgerFailure, StoreAccessError},
     sqlite_operations::LedgerResult,
 };
 
@@ -121,10 +121,11 @@ impl TranscriptLedgerStore {
     pub(super) async fn take_reserved_writer(
         &self,
         ticket: CheckoutTicket,
-    ) -> LedgerResult<(CheckoutTicket, Option<ConnectionEntry>)> {
+    ) -> Result<(CheckoutTicket, Option<ConnectionEntry>), StoreAccessError<std::convert::Infallible>>
+    {
         self.take_reserved_writer_classified(ticket)
             .await
-            .map_err(CheckoutTakeFailure::into_error)
+            .map_err(CheckoutTakeFailure::into_access)
     }
 
     pub(super) async fn take_reserved_writer_classified(
