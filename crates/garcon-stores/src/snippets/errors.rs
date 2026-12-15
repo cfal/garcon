@@ -1,5 +1,7 @@
+use std::error::Error;
+
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
-use garcon_contract::snippets::SnippetErrorCode;
+use garcon_contract::{public_refusal::PublicRefusal, snippets::SnippetErrorCode};
 
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
@@ -21,6 +23,16 @@ impl SnippetDomainError {
     }
 }
 
+pub fn snippet_refusal<'a>(error: &'a (dyn Error + 'static)) -> Option<PublicRefusal<'a>> {
+    let domain = error.downcast_ref::<SnippetDomainError>()?;
+    Some(PublicRefusal {
+        status: domain.status,
+        code: domain.code.as_str(),
+        message: &domain.message,
+        retryable: domain.retryable,
+    })
+}
+
 impl DiagnosticError for SnippetDomainError {
     fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
         ErrorMetadata {
@@ -29,3 +41,6 @@ impl DiagnosticError for SnippetDomainError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
