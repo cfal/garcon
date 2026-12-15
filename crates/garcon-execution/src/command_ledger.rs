@@ -138,7 +138,7 @@ struct LedgerState {
     next_waiter: u64,
     pending_chat_deletions: IndexSet<String>,
     captured_chat_deletion_receipts: IndexMap<String, Rc<()>>,
-    result_bytes: f64,
+    result_bytes: i128,
     next_terminal_retention_ordinal: u64,
 }
 
@@ -225,10 +225,10 @@ impl CommandLedger {
                     drop(record);
                     state.expire_terminal_results(bytes, self.total_turn_result_byte_limit);
                     let result =
-                        if state.result_bytes + bytes as f64 > self.total_turn_result_byte_limit {
+                        if state.exceeds_result_limit(bytes, self.total_turn_result_byte_limit) {
                             CommandTurnResult::unavailable(RetentionPressure)
                         } else {
-                            state.result_bytes += bytes as f64;
+                            state.result_bytes += bytes as i128;
                             CommandTurnResult::Available {
                                 text: text.clone(),
                                 bytes,
@@ -667,7 +667,7 @@ impl LedgerState {
 
     fn discard_result(&mut self, record: &mut CommandLedgerRecord) {
         if let Some(CommandTurnResult::Available { bytes, .. }) = record.turn_result() {
-            self.result_bytes -= *bytes as f64;
+            self.result_bytes -= *bytes as i128;
         }
         record.set_detail(CommandLedgerDetail::TurnResult(None));
     }
@@ -722,8 +722,12 @@ impl LedgerState {
         }
     }
 
+    fn exceeds_result_limit(&self, required_bytes: usize, byte_limit: f64) -> bool {
+        (self.result_bytes + required_bytes as i128) as f64 > byte_limit
+    }
+
     fn expire_terminal_results(&mut self, required_bytes: usize, byte_limit: f64) {
-        while self.result_bytes + required_bytes as f64 > byte_limit {
+        while self.exceeds_result_limit(required_bytes, byte_limit) {
             let oldest = self
                 .records
                 .values()
