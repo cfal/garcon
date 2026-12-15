@@ -42,13 +42,7 @@ pub fn render_script_preamble(
     let mut examples = String::new();
     for function in Call::all() {
         let primary = function.permission();
-        let additional = match function {
-            Call::ForkChat => Some(Key::CopyHistory),
-            Call::CreateSchedule | Call::UpdateSchedule | Call::EnableSchedule => {
-                Some(Key::Schedule)
-            }
-            _ => None,
-        };
+        let additional = function.additional_permission();
         if !available(primary) || !additional.is_none_or(available) {
             continue;
         }

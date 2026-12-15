@@ -141,6 +141,16 @@ impl ScriptFunction {
         }
     }
 
+    pub const fn additional_permission(self) -> Option<ScriptPermissionKey> {
+        match self {
+            Self::ForkChat => Some(ScriptPermissionKey::CopyHistory),
+            Self::CreateSchedule | Self::UpdateSchedule | Self::EnableSchedule => {
+                Some(ScriptPermissionKey::Schedule)
+            }
+            _ => None,
+        }
+    }
+
     pub const fn permission(self) -> ScriptPermissionKey {
         use ScriptPermissionKey as Key;
         match self {

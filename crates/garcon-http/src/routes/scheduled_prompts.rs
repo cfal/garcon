@@ -380,7 +380,7 @@ async fn mutate(
             return created(
                 scheduler
                     .create_checked(
-                        body.expected_revision.get(),
+                        Some(body.expected_revision.get()),
                         body.scheduled_prompt.as_value(),
                         check,
                     )

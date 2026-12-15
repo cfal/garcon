@@ -28,11 +28,12 @@ use garcon_contract::{
         RecurringScheduledPromptSchedule, RemoveScheduledPromptRequest,
         ReorderScheduledPromptsRequest, ScheduleForChatFirstRun, ScheduleForChatRequest,
         ScheduledPrompt, ScheduledPromptDefinitionInput, ScheduledPromptExecutionSelection,
-        ScheduledPromptRunOutcome, ScheduledPromptSchedule, ScheduledPromptScheduleInput,
-        ScheduledPromptTarget, ScheduledPromptsInvalidationReason, ScheduledPromptsSnapshot,
-        SetScheduledPromptEnabledRequest, has_leading_slash_command, is_minute_aligned_iso,
-        is_scheduled_prompt_interval_minutes, normalize_scheduled_prompt_definition_input,
-        scheduled_prompt_fits_rendered_limit, scheduled_prompt_selection_matches,
+        ScheduledPromptRunLogEntry, ScheduledPromptRunOutcome, ScheduledPromptSchedule,
+        ScheduledPromptScheduleInput, ScheduledPromptTarget, ScheduledPromptsInvalidationReason,
+        ScheduledPromptsSnapshot, SetScheduledPromptEnabledRequest, has_leading_slash_command,
+        is_minute_aligned_iso, is_scheduled_prompt_interval_minutes,
+        normalize_scheduled_prompt_definition_input, scheduled_prompt_fits_rendered_limit,
+        scheduled_prompt_selection_matches,
     },
 };
 use garcon_interface::{domain_error::as_domain_error, resources::ExecutorResult};
@@ -78,6 +79,12 @@ use validation::{
     assert_valid_schedule_for_chat_request, invalid_definition, prompt_not_found, run_source,
     schedule_duration_domain_error, validation_error,
 };
+
+pub struct ChatScheduleIndex {
+    pub revision: u64,
+    pub ids: Vec<String>,
+    pub run_log: Vec<ScheduledPromptRunLogEntry>,
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -303,11 +310,33 @@ impl ScheduledPromptScheduler {
         self: &Rc<Self>,
         check: impl Fn() -> ExecutorResult<()>,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
+        self.read_after_reconciliation_checked(check, || self.snapshot())
+            .await
+    }
+
+    pub async fn chat_index_after_reconciliation_checked(
+        self: &Rc<Self>,
+        chat_id: &str,
+        check: impl Fn() -> ExecutorResult<()>,
+    ) -> ExecutorResult<ChatScheduleIndex> {
+        self.read_after_reconciliation_checked(check, || ChatScheduleIndex {
+            revision: self.deps.store.revision(),
+            ids: self.deps.store.ids_for_chat(chat_id),
+            run_log: self.deps.run_log.list(),
+        })
+        .await
+    }
+
+    pub async fn read_after_reconciliation_checked<T>(
+        self: &Rc<Self>,
+        check: impl Fn() -> ExecutorResult<()>,
+        read: impl FnOnce() -> T,
+    ) -> ExecutorResult<T> {
         self.with_schedule_lock(|| async {
             self.reconcile_missed_checked(self.deps.clock.now_ms(), false, &check)
                 .await?;
             check()?;
-            Ok(self.snapshot())
+            Ok(read())
         })
         .await
     }
@@ -317,12 +346,13 @@ impl ScheduledPromptScheduler {
         expected_revision: u64,
         raw: &Value,
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
-        self.create_checked(expected_revision, raw, || Ok(())).await
+        self.create_checked(Some(expected_revision), raw, || Ok(()))
+            .await
     }
 
     pub async fn create_checked(
         self: &Rc<Self>,
-        expected_revision: u64,
+        expected_revision: Option<u64>,
         raw: &Value,
         check: impl Fn() -> ExecutorResult<()>,
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
@@ -336,7 +366,8 @@ impl ScheduledPromptScheduler {
                 .await?;
             let now = self.deps.clock.now_ms();
             let validated = self.validate_normalized_definition(definition, now)?;
-            self.create_definition(validated, now, expected_revision, check)
+            let revision = expected_revision.unwrap_or_else(|| self.deps.store.revision());
+            self.create_definition(validated, now, revision, check)
                 .await
         })
         .await

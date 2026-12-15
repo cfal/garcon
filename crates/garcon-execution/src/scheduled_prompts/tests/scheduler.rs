@@ -26,6 +26,78 @@ mod definitions;
 mod workflows;
 
 #[tokio::test]
+async fn checked_reads_select_one_chat_in_a_full_collection_of_future_prompts() {
+    let f = Fixture::unstarted(date_parse("2030-01-01T08:00:00.000Z").unwrap());
+    let prompts: Vec<_> = (0..SCHEDULED_PROMPT_MAX_COUNT)
+        .map(|i| {
+            let mut prompt = stored_prompt(
+                &format!("future-{i}"),
+                json!({"type":"once","nextRunAt":FIRST}),
+            );
+            prompt.prompt = "x".repeat(60 * 1024);
+            if i % 2 == 1
+                && let ScheduledPromptTarget::ExistingChat(chat) = &mut prompt.target
+            {
+                chat.chat_id = "456".into();
+            }
+            prompt
+        })
+        .collect();
+    let encoded =
+        serde_json::to_vec(&json!({"version":4, "revision":7,"prompts": prompts})).unwrap();
+    drop(prompts);
+    tokio::fs::write(f.workspace.path().join("scheduled-prompts.json"), encoded)
+        .await
+        .unwrap();
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    let index = f
+        .scheduler
+        .chat_index_after_reconciliation_checked("123", || Ok(()))
+        .await
+        .unwrap();
+    assert_eq!(index.revision, 7);
+    assert!(index.run_log.is_empty());
+    assert_eq!(index.ids.len(), SCHEDULED_PROMPT_MAX_COUNT / 2);
+    assert_eq!(index.ids[0], "future-0");
+    assert_eq!(index.ids[1], "future-2");
+    let last = index.ids.last().unwrap();
+    let found = f
+        .scheduler
+        .read_after_reconciliation_checked(|| Ok(()), || f.store.get(last))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&found.id, last);
+    assert_eq!(found.prompt.len(), 60 * 1024);
+    assert_eq!(f.store.revision(), 7);
+}
+
+#[tokio::test]
+async fn creation_without_a_revision_uses_the_collection_after_reconciliation() {
+    LocalSet::new()
+        .run_until(async {
+            for expected in [None, Some(1)] {
+                let f = Fixture::new().await;
+                f.scheduler.create(0, &definition(FIRST)).await.unwrap();
+                f.time("2030-01-01T09:30:00.000Z");
+                let result = f
+                    .scheduler
+                    .create_checked(expected, &definition(SECOND), || Ok(()))
+                    .await;
+                if expected.is_some() {
+                    assert!(result.is_err());
+                    assert_eq!(f.store.revision(), 2);
+                } else {
+                    let snapshot = result.unwrap().snapshot;
+                    assert_eq!(snapshot.revision, 3);
+                    assert_eq!(snapshot.prompts.len(), 2);
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn checked_schedule_mutations_refuse_revoked_authority_before_persisting() {
     let f = Fixture::new().await;
     let definition = json!({
@@ -50,7 +122,7 @@ async fn checked_schedule_mutations_refuse_revoked_authority_before_persisting()
     };
     assert_eq!(
         f.scheduler
-            .create_checked(0, &definition, revoke_before_write)
+            .create_checked(Some(0), &definition, revoke_before_write)
             .await
             .unwrap_err()
             .downcast_ref::<DomainError>()

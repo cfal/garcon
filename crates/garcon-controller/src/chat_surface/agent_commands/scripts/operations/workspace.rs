@@ -15,7 +15,7 @@ use garcon_contract::{
     chat_search::ChatSearchResponse,
     error_codes::ErrorCode,
     garcon_command_results::{AgentScheduleFailureReason, AgentScheduleOutcome},
-    script::ScriptSchedule,
+    script::{ScriptFunction, ScriptSchedule},
     ticket_commands::{MarkupTicketMutationPayload, TicketMutationPayload, TicketReadPayload},
     workspace_reads::{ListChatsPage, ListChatsRequest, SearchTranscriptsRequest},
 };
@@ -24,13 +24,19 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 
+fn workspace_rules(function: ScriptFunction) -> Vec<ScriptPermissionKey> {
+    let mut rules = vec![function.permission()];
+    rules.extend(function.additional_permission());
+    rules
+}
+
 mod discovery;
 mod exports;
 mod forks;
 mod metadata;
 mod read_chat;
 mod rows;
-mod schedules;
+pub(super) mod schedules;
 #[cfg(test)]
 mod tests;
 
@@ -46,7 +52,7 @@ fn approval_preview(mut text: String) -> String {
 
 fn workspace_effect(
     call_index: u32,
-    operation: garcon_contract::script::ScriptFunction,
+    operation: ScriptFunction,
     status: ScriptEffectStatus,
 ) -> ScriptEffect {
     ScriptEffect::Workspace {

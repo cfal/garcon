@@ -92,10 +92,7 @@ impl Operations {
                 "The selected chat could not be forked.",
             )
         };
-        let rules = vec![
-            ScriptPermissionKey::ForkChat,
-            ScriptPermissionKey::CopyHistory,
-        ];
+        let rules = workspace_rules(ScriptFunction::ForkChat);
         self.preflight(request, &rules)?;
         let origin = &request.invocation.origin;
         if origin.legacy

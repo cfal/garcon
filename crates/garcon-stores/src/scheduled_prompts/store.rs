@@ -681,6 +681,13 @@ impl ScheduledPromptStore {
         self.file.borrow().prompts.clone()
     }
 
+    pub fn ids_for_chat(&self, chat_id: &str) -> Vec<String> {
+        self.file.borrow().prompts.iter()
+            .filter(|prompt| matches!(&prompt.target, ScheduledPromptTarget::ExistingChat(target) if target.chat_id == chat_id))
+            .map(|prompt| prompt.id.clone())
+            .collect()
+    }
+
     pub fn references_api_provider(&self, id: &str) -> bool {
         self.confirmed_providers
             .borrow()
@@ -1030,28 +1037,52 @@ impl ScheduledPromptStore {
     ) -> Result<ReconciliationResult> {
         let minute_ms = MINUTE.as_millis() as i64;
         let minute = now_ms.div_euclid(minute_ms) * minute_ms;
-        self.mutate(None, &[], &[], |draft| {
+        enum Action {
+            Keep,
+            DisablePending,
+            Missed,
+        }
+        let action = |prompt: &ScheduledPrompt| {
+            if !prompt.enabled {
+                return Action::Keep;
+            }
+            if self.has_pending_workflow_start(&prompt.id) {
+                return if include_current_minute {
+                    Action::DisablePending
+                } else {
+                    Action::Keep
+                };
+            }
+            if parse_iso_timestamp(next_run_at(&prompt.schedule)).is_some_and(|run_ms| {
+                run_ms < minute || (include_current_minute && run_ms == minute)
+            }) {
+                Action::Missed
+            } else {
+                Action::Keep
+            }
+        };
+        self.mutate_with_preflight(None, &[], &[], || {
             admit()?;
+            let unchanged = self.file.borrow().prompts.iter().all(|prompt| matches!(action(prompt), Action::Keep));
+            Ok(unchanged.then_some(ReconciliationResult { changed: false, events: Vec::new() }))
+        }, |draft| {
             let mut events = Vec::new();
             let mut disabled_pending = false;
             let mut next_prompts = Vec::with_capacity(draft.prompts.len());
             for mut prompt in std::mem::take(&mut draft.prompts) {
-                if draft.workflow_grants.get(&prompt.id).is_some_and(|grant| grant.pending_slot.is_some()) {
-                    if include_current_minute && prompt.enabled {
+                match action(&prompt) {
+                    Action::Keep => {
+                        next_prompts.push(prompt);
+                        continue;
+                    }
+                    Action::DisablePending => {
                         prompt.enabled = false;
                         prompt.updated_at = to_iso_string(now_ms)?;
                         disabled_pending = true;
+                        next_prompts.push(prompt);
+                        continue;
                     }
-                    next_prompts.push(prompt);
-                    continue;
-                }
-                let run_at = next_run_at(&prompt.schedule);
-                let missed = parse_iso_timestamp(run_at).is_some_and(|run_ms| {
-                    run_ms < minute || (include_current_minute && run_ms == minute)
-                });
-                if !prompt.enabled || !missed {
-                    next_prompts.push(prompt);
-                    continue;
+                    Action::Missed => {}
                 }
                 let (keep, message) = match &mut prompt.schedule {
                     ScheduledPromptSchedule::Once(schedule) => (false, format!(
@@ -1104,6 +1135,24 @@ impl ScheduledPromptStore {
         inherited_providers: &[String],
         change: impl FnOnce(&mut writer::ScheduledPromptsFile) -> Result<(bool, T)>,
     ) -> Result<T> {
+        self.mutate_with_preflight(
+            expected_revision,
+            inherited_executors,
+            inherited_providers,
+            || Ok(None),
+            change,
+        )
+        .await
+    }
+
+    async fn mutate_with_preflight<T>(
+        &self,
+        expected_revision: Option<u64>,
+        inherited_executors: &[String],
+        inherited_providers: &[String],
+        preflight: impl FnOnce() -> Result<Option<T>>,
+        change: impl FnOnce(&mut writer::ScheduledPromptsFile) -> Result<(bool, T)>,
+    ) -> Result<T> {
         self.persistence.run_exclusive(&self.lock, WRITE_LOCK, || async {
             if self.durability_unknown.get() {
                 return Err(ScheduledPromptDomainError::new(
@@ -1111,6 +1160,9 @@ impl ScheduledPromptStore {
                     "Scheduled prompt durability is unknown. Restart the controller before changing or dispatching schedules.",
                     503,
                 ).into());
+            }
+            if let Some(result) = preflight()? {
+                return Ok(result);
             }
             let mut draft = self.file.borrow().clone();
             if expected_revision.is_some_and(|expected| expected != draft.revision) {

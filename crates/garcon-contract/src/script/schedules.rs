@@ -1,6 +1,9 @@
 use super::{SCRIPT_MAX_VALUE_BYTES, ScriptSchedule, script_fits_encoded};
 use crate::{
-    garcon_schedule::{garcon_schedule_body_is_valid, parse_garcon_schedule_instant},
+    garcon_schedule::{
+        garcon_schedule_action_content, garcon_schedule_body_is_valid,
+        parse_garcon_schedule_action, parse_garcon_schedule_instant,
+    },
     schedule_duration::{SCHEDULE_IN_MAX_DELAY_MINUTES, SCHEDULE_IN_MIN_DELAY_MINUTES},
     scheduled_prompts::{
         SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX, SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN,
@@ -81,11 +84,32 @@ fn valid_recurrence(interval: Option<u64>, end: Option<&str>) -> bool {
     }) && end.is_none_or(|at| interval.is_some() && canonical_instant(at))
 }
 
+fn action_round_trips(body: &str) -> bool {
+    let content = garcon_schedule_action_content(body);
+    parse_garcon_schedule_action(&content)
+        .is_some_and(|action| garcon_schedule_action_content(&action.body) == content)
+}
+
+const SCHEDULE_MAX_BYTES: usize = SCRIPT_MAX_VALUE_BYTES - 1024;
+
 impl ScriptSchedule {
+    fn fits_absolute_projection(&self) -> bool {
+        if matches!(self.first_run, ScheduleForChatFirstRun::At { .. }) {
+            return script_fits_encoded(self, SCHEDULE_MAX_BYTES);
+        }
+        let absolute = Self {
+            first_run: ScheduleForChatFirstRun::At {
+                at_utc: "1970-01-01T00:00:00.000Z".into(),
+            },
+            ..self.clone()
+        };
+        script_fits_encoded(&absolute, SCHEDULE_MAX_BYTES)
+    }
+
     pub fn is_valid(&self) -> bool {
         let first_run_valid = match &self.first_run {
             ScheduleForChatFirstRun::After { minutes } => {
-                minutes.0.fract() == 0.0
+                garcon_js::is_safe_integer(minutes.0)
                     && (SCHEDULE_IN_MIN_DELAY_MINUTES as f64..=SCHEDULE_IN_MAX_DELAY_MINUTES as f64)
                         .contains(&minutes.0)
             }
@@ -96,8 +120,9 @@ impl ScriptSchedule {
         };
         first_run_valid
             && valid_recurrence(self.interval_minutes, self.end_at.as_deref())
-            && script_fits_encoded(self, SCRIPT_MAX_VALUE_BYTES - 1024)
+            && self.fits_absolute_projection()
             && garcon_schedule_body_is_valid(&self.body)
+            && action_round_trips(&self.body)
     }
 }
 
@@ -268,6 +293,51 @@ mod tests {
             .is_valid()
         );
     }
+    #[test]
+    fn relative_schedules_must_fit_at_their_absolute_first_run() {
+        let mut definition = ScriptSchedule {
+            first_run: ScheduleForChatFirstRun::AfterInterval,
+            interval_minutes: Some(60),
+            end_at: None,
+            busy: ScheduledPromptBusyBehavior::Queue,
+            body: "x".repeat(64_420),
+        };
+        assert!(script_fits_encoded(&definition, SCHEDULE_MAX_BYTES));
+        assert!(!definition.is_valid());
+        definition.first_run = ScheduleForChatFirstRun::At {
+            at_utc: "2030-01-01T00:00:00.000Z".into(),
+        };
+        let size = serde_json::to_vec(&definition).unwrap().len();
+        definition
+            .body
+            .truncate(definition.body.len() - (size - SCHEDULE_MAX_BYTES));
+        assert!(definition.is_valid());
+        definition.first_run = ScheduleForChatFirstRun::AfterInterval;
+        assert!(definition.is_valid());
+        definition.body.push('x');
+        assert!(!definition.is_valid());
+    }
+
+    #[test]
+    fn requires_round_trippable_schedule_actions() {
+        let valid = |body: &str| {
+            ScriptSchedule {
+                first_run: ScheduleForChatFirstRun::AfterInterval,
+                interval_minutes: Some(60),
+                end_at: None,
+                busy: ScheduledPromptBusyBehavior::Queue,
+                body: body.into(),
+            }
+            .is_valid()
+        };
+        for body in ["", " \t\r\n", "Résumé <東京> & more", "one\r\ntwo"] {
+            assert!(valid(body));
+        }
+        for body in ["end\r", "invalid\u{1}control"] {
+            assert!(!valid(body));
+        }
+    }
+
     #[test]
     fn rejects_target_overrides_and_invalid_recurrences() {
         let mut data = json!({"definition":{"busy":"skip","body":"test","first_run":{"type":"at","atUtc":"2030-01-01T00:00:00.000Z"},"interval_minutes":5}});

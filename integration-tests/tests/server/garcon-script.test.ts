@@ -270,6 +270,47 @@ test('Python ticket comment deletion requires a one-time approval even after a s
   }, { prepareControllerWorkspace: dirs => enableScripts(dirs, { write_tickets: 'ask' }) });
 }, 60_000);
 
+test('create_schedule without expected_revision survives concurrent writes and reuses session approval', async () => {
+  await withIntegrationFixture('script-schedule-session', async fixture => {
+    const { client } = fixture;
+    await allowRemoteWorkspaceReads(client);
+    const chatId = fixture.newChatId();
+    const run = directScripts(fixture, chatId);
+    const route = '/api/v1/chats/script-permissions';
+    const policy = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
+    const at = '2099-01-01T09:00:00.000Z';
+    const source = `return create_schedule({"at":"${at}","body":"Synthetic reminder"})`;
+    const first = await run(source, async () => {
+      const pending = await waitForApproval(policy);
+      expect(pending).toMatchObject({ allowsSession: true, operation: { summary: 'create_schedule' } });
+      const { snapshot } = await client.createScheduledPrompt({
+        expectedRevision: 0,
+        scheduledPrompt: {
+          schedule: { type: 'once', runAtUtc: at },
+          target: { type: 'existing-chat', chatId, busyBehavior: 'queue' },
+          prompt: 'Synthetic concurrent reminder',
+        },
+      });
+      expect(snapshot.revision).toBe(1);
+      expect((await policy()).approval?.approvalId).toBe(pending.approvalId);
+      await client.post(`${route}/decision`, { chatId, approvalId: pending.approvalId, decision: 'allow-session' });
+    });
+    const accepted = (revision: number) => ({
+      status: 'ok', value: { revision, schedule_id: expect.any(String), next_run_at: at },
+      effects: [{ kind: 'workspace', operation: 'create_schedule', callIndex: 0, status: 'accepted' }],
+    });
+    expect(first).toMatchObject(accepted(2));
+    const { sessionGrants } = await policy();
+    expect(sessionGrants).toHaveLength(1);
+    expect(await run(source)).toMatchObject(accepted(3));
+    expect(await policy()).toMatchObject({ approval: null, sessionGrants });
+    const { revision, prompts } = await client.getScheduledPrompts();
+    expect(revision).toBe(3);
+    expect(new Set(prompts.map(prompt => prompt.id)).size).toBe(3);
+    expect(prompts.map(prompt => prompt.prompt)).toContain('Synthetic concurrent reminder');
+  }, { prepareControllerWorkspace: dirs => enableScripts(dirs, scheduleRules) });
+}, 60_000);
+
 test('Stop cancels an unanswered script approval after its provider turn finishes', async () => {
   await withIntegrationFixture('script-stop-after-terminal', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;

@@ -36,6 +36,7 @@ use crate::script_permissions::broker::{
 };
 
 use super::Scope;
+use workspace::schedules::Change as ScheduleChange;
 
 pub(super) struct Operations {
     pub usage: Rc<ScriptUsage>,
@@ -188,11 +189,26 @@ impl Operations {
             ScriptCall::ListSchedules(input) => self.list_schedules(&request, input).await,
             ScriptCall::GetSchedule(input) => self.get_schedule(&request, input).await,
             ScriptCall::ScheduleHistory(input) => self.schedule_history(&request, input).await,
-            ScriptCall::CreateSchedule(input) => self.create_schedule(&request, input).await,
-            ScriptCall::UpdateSchedule(input) => self.update_schedule(&request, input).await,
-            ScriptCall::EnableSchedule(input) => self.enable_schedule(&request, input).await,
-            ScriptCall::DisableSchedule(input) => self.disable_schedule(&request, input).await,
-            ScriptCall::DeleteSchedule(input) => self.delete_schedule(&request, input).await,
+            ScriptCall::CreateSchedule(input) => {
+                self.change_schedule(&request, ScheduleChange::Create(input))
+                    .await
+            }
+            ScriptCall::UpdateSchedule(input) => {
+                self.change_schedule(&request, ScheduleChange::Update(input))
+                    .await
+            }
+            ScriptCall::EnableSchedule(input) => {
+                self.change_schedule(&request, ScheduleChange::Enable(input))
+                    .await
+            }
+            ScriptCall::DisableSchedule(input) => {
+                self.change_schedule(&request, ScheduleChange::Disable(input))
+                    .await
+            }
+            ScriptCall::DeleteSchedule(input) => {
+                self.change_schedule(&request, ScheduleChange::Delete(input))
+                    .await
+            }
             ScriptCall::ExportChat(input) => self.export_chat(&request, input).await,
             ScriptCall::ExportHandoff(input) => self.export_handoff(&request, input).await,
             ScriptCall::ForkChat(input) => self.fork_chat(&request, input).await,
