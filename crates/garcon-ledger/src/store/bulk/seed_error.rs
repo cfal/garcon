@@ -16,7 +16,7 @@ use crate::{
 };
 
 #[derive(Debug)]
-pub(crate) enum SeedError<E> {
+pub enum SeedError<E = Infallible> {
     Caller(E),
     Aborted(Box<dyn Error>),
     Closed,
@@ -25,7 +25,9 @@ pub(crate) enum SeedError<E> {
         chat_id: String,
         cause: Box<dyn Error>,
     },
-    Abandoned(StagingAbandoned),
+    Abandoned {
+        chat_id: String,
+    },
     NotInitialized {
         chat_id: String,
     },
@@ -51,7 +53,7 @@ impl SeedError<Infallible> {
             Self::Closed => SeedError::Closed,
             Self::Admission(error) => SeedError::Admission(error),
             Self::Fenced { chat_id, cause } => SeedError::Fenced { chat_id, cause },
-            Self::Abandoned(abandoned) => SeedError::Abandoned(abandoned),
+            Self::Abandoned { chat_id } => SeedError::Abandoned { chat_id },
             Self::NotInitialized { chat_id } => SeedError::NotInitialized { chat_id },
             Self::StaleView {
                 chat_id,
@@ -99,7 +101,9 @@ impl<E> From<LedgerAdmissionError> for SeedError<E> {
 
 impl<E> From<StagingAbandoned> for SeedError<E> {
     fn from(abandoned: StagingAbandoned) -> Self {
-        Self::Abandoned(abandoned)
+        Self::Abandoned {
+            chat_id: abandoned.chat_id,
+        }
     }
 }
 
@@ -157,7 +161,7 @@ impl<E: Into<Box<dyn Error>>> From<SeedError<E>> for Box<dyn Error> {
             SeedError::Fenced { chat_id, cause } => {
                 Box::new(LedgerError::Fenced { chat_id, cause })
             }
-            SeedError::Abandoned(abandoned) => abandoned.into(),
+            SeedError::Abandoned { chat_id } => StagingAbandoned { chat_id }.into(),
             SeedError::NotInitialized { chat_id } => {
                 LedgerError::ViewNotInitialized { chat_id }.into()
             }

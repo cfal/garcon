@@ -85,7 +85,7 @@ impl AgentHandoffService {
             Ok(view) => view,
             Err(error) => {
                 self.discard_continuation_ledger(target, ledgers).await;
-                return Err(error);
+                return Err(error.into());
             }
         };
         Ok((watermark, view.view_id))

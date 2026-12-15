@@ -67,7 +67,7 @@ mod storage_gate_support;
 mod test_fixtures;
 pub(crate) use activity::run_outcome_before;
 pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
-pub use bulk::{ManagedStagedView, StageViewInput};
+pub use bulk::{ManagedStagedView, SeedError, StageViewInput};
 #[cfg(any(test, feature = "test-support"))]
 pub use close_fault::HeldWriterStatement;
 pub use legacy_upgrade::{LegacyLedgerUpgrade, LegacyUpgradeRefusal};

@@ -21,6 +21,7 @@ use super::{
 mod managed;
 mod seed_error;
 pub use managed::ManagedStagedView;
+pub use seed_error::SeedError;
 
 pub struct StageViewInput<'a> {
     pub view_id: TranscriptViewId,
@@ -45,7 +46,7 @@ impl TranscriptLedgerStore {
         self: &Rc<Self>,
         key: &LedgerKey,
         input: InitializeViewInput<'_>,
-    ) -> LedgerResult<TranscriptView> {
+    ) -> Result<TranscriptView, SeedError> {
         self.seed_managed_with(
             key,
             input,
@@ -54,7 +55,6 @@ impl TranscriptLedgerStore {
             |_, _, _| Ok(()),
         )
         .await
-        .map_err(Into::into)
     }
 
     fn promote_replacement(
