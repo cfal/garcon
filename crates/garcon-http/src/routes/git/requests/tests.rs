@@ -507,10 +507,10 @@ fn recorded_expected_http_refusal(
 ) -> (u16, Value) {
     let status = worker_error["status"].as_u64().unwrap() as u16;
     let code = &worker_error["code"];
-    let Ok(fields) = allowed_fields(method, body, &[]) else {
+    let Ok(_) = allowed_fields(method, body, &[]) else {
         return (status, code.clone());
     };
-    if validate_field_shapes(fields).is_err() || code != "GIT_INVALID_INPUT" {
+    if read_header(body).is_err() || code != "GIT_INVALID_INPUT" {
         return (status, code.clone());
     }
     let nonempty = |key: &str| body[key].as_str().is_some_and(|text| !text.is_empty());
@@ -1335,4 +1335,24 @@ async fn git_input_refusals_keep_their_reply_bytes_status_headers_and_executor()
             }
         })
         .await;
+}
+
+#[test]
+fn git_target_precedes_flag_and_ref_kind_validation() {
+    let input = json!({"refKind":null, "detach":1,"force":null,"executorId":"invalid"});
+    assert!(matches!(
+        read_header(&input),
+        Err(GitInputError::Failure(_))
+    ));
+    for input in [
+        json!({"force": null}),
+        json!({"refKind":{"tag":null}}),
+        json!({"includeUntracked":"false"}),
+    ] {
+        assert!(read_header(&input).is_err());
+    }
+    assert_eq!(
+        read_header(&json!({"executorId":null, "refKind":"tag", "force":false})).unwrap(),
+        "local"
+    );
 }

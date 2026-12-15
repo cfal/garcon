@@ -26,8 +26,7 @@ use serde_json::Value;
 use url::Url;
 
 use super::request_fields::{
-    GitInputError, allowed_fields, number_in_range, read_executor_id, validate_field_shapes,
-    validate_fields,
+    GitInputError, allowed_fields, number_in_range, read_header, validate_fields,
 };
 use crate::{
     json_route::{InvalidRequestBody, deserialize_request, read_json_body},
@@ -127,10 +126,8 @@ fn typed_input(
             )
             .into());
         }
-        let fields = allowed_fields(method, body, &[])?;
-        let executor_id = read_executor_id(fields)?;
-        validate_field_shapes(fields)?;
-        executor_id
+        allowed_fields(method, body, &[])?;
+        read_header(body)?
     };
     let call = read(body)?;
     let payload =
