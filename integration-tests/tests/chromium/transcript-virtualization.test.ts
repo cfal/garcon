@@ -5130,7 +5130,6 @@ async function verifyReusedPermissionOccurrence(
       command: scenario.firstCommand,
     }),
   ]);
-  environment.model.scriptTurn([claudeText(scenario.finalReply)]);
 
   const chatId = fixture.integration.newChatId();
   const eventCursor = fixture.integration.client.markEvents();
@@ -5319,7 +5318,19 @@ async function verifyReusedPermissionOccurrence(
   await secondAllow.waitFor({ state: 'visible' });
   expect(await secondAllow.isEnabled()).toBe(true);
 
-  await secondAllow.click();
+  const processing = fixture.page.locator('[data-slot="chat-processing-status"]');
+  const waiting = 'Waiting for permission...';
+  await browserExpect(processing.getByText(waiting, { exact: true })).toBeVisible();
+
+  const finalReply = environment.model.scriptHeldTurn([claudeText(scenario.finalReply)]);
+  try {
+    await secondAllow.click();
+    await withDiagnosticTimeout('the model request after approval', finalReply.requested, 30_000);
+    await browserExpect(secondAllow).toBeHidden();
+    await browserExpect(processing.filter({ hasNotText: waiting })).toBeVisible();
+  } finally {
+    finalReply.release();
+  }
   const callbacks = await waitForJsonLineLog(
     paths.callbackLog,
     'the second permission provider callback',
