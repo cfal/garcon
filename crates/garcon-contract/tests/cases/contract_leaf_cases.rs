@@ -147,7 +147,7 @@ fn chat_tags_cases_match() {
 #[test]
 fn native_session_lookup_cases_match() {
     use native_session_lookup::*;
-    run("native-session-lookup", |function, args| {
+    run_with_refusal_wildcards("native-session-lookup", 63, |function, args| {
         let value = unknown(function, args.first())?;
         let error = |error: NativeSessionLookupValidationError| {
             CaseError::new("NativeSessionLookupValidationError", error.to_string())

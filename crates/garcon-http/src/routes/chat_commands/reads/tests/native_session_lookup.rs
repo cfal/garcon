@@ -397,3 +397,28 @@ async fn lookup_keeps_explicit_local_distinct_from_an_omitted_executor() {
         assert_eq!(post(&route, input).await.0, StatusCode::NOT_FOUND);
     }
 }
+
+#[tokio::test]
+async fn recorded_lookup_refusals_preserve_status_and_code_before_dispatch() {
+    let route = native_session_lookup_route(
+        |_, _| panic!("invalid input checked availability"),
+        |_, _, _| panic!("invalid input attempted lookup"),
+    );
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../garcon-contract/tests/cases/common/native-session-lookup");
+    let mut count = 0;
+    for line in garcon_cases::read_case_text(&corpus).unwrap().lines() {
+        let row: Value = garcon_js::json::from_str(line).unwrap();
+        if row["fn"] != "parseNativeSessionLookupRequest" || row["result"]["$"] != "error" {
+            continue;
+        }
+        let input =
+            garcon_cases::unknown("parseNativeSessionLookupRequest", row["args"].get(0)).unwrap();
+        let (status, body) = post(&route, input.into_owned()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{}", row["id"]);
+        assert_eq!(body["errorCode"], "VALIDATION_FAILED", "{}", row["id"]);
+        assert_eq!(body["success"], false);
+        count += 1;
+    }
+    assert_eq!(count, 63);
+}
