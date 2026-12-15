@@ -1078,3 +1078,12 @@ fn a_turn_dropped_with_its_local_set_during_shutdown_publishes_no_terminal() {
     }
     drop(runtime);
 }
+
+#[test]
+fn cancel_delay_preserves_default_truncation_and_immediate_values() {
+    assert_eq!(cancel_settle_timeout(None), Duration::from_secs(10));
+    assert_eq!(cancel_settle_timeout(Some(12.9)), Duration::from_millis(12));
+    for ms in [0.0, -1.0, 0.9, f64::NAN, f64::INFINITY] {
+        assert_eq!(cancel_settle_timeout(Some(ms)), Duration::ZERO);
+    }
+}

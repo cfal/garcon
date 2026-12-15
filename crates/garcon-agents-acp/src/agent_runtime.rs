@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
@@ -37,7 +38,7 @@ use super::policy::{
 };
 use super::protocol::garcon_initialize_params;
 use super::reconnect_policy::reconnect_acp_session;
-use super::runtime_helpers::{await_microtask, humanize_error, unless_settled};
+use super::runtime_helpers::{await_microtask, humanize_error, unless_settled_after};
 use super::runtime_session::{
     AcpAgentRuntimeSession, AcpRuntimeSessionIdentity, PendingPermissionRequest,
     RuntimeSessionState, SessionRef, TurnRef, TurnSettled, new_runtime_session,
@@ -57,7 +58,10 @@ mod steering;
 mod tests;
 mod turn;
 
-const DEFAULT_CANCEL_SETTLE_TIMEOUT_MS: f64 = 10_000.0;
+fn cancel_settle_timeout(ms: Option<f64>) -> Duration {
+    ms.map_or(Duration::from_secs(10), super::timers::delay)
+}
+
 const DEFAULT_STEER_DECISION_TIMEOUT_MS: f64 = 15_000.0;
 
 pub struct AcpAgentRuntimeOptions {
@@ -96,7 +100,7 @@ struct RuntimeInner {
     converter: Rc<dyn AcpEventConverter>,
     create_transport: Rc<dyn Fn() -> AcpTransport>,
     logger: Option<Rc<dyn AgentLogger>>,
-    cancel_settle_timeout_ms: f64,
+    cancel_settle_timeout: Duration,
     steer_decision_timeout_ms: f64,
     clock: Rc<dyn Clock>,
     new_permission_id: Rc<dyn Fn() -> String>,
@@ -117,9 +121,7 @@ impl AcpAgentRuntime {
                 .create_transport
                 .unwrap_or_else(|| Rc::new(|| AcpTransport::new(AcpTransportOptions::default()))),
             logger: options.logger,
-            cancel_settle_timeout_ms: options
-                .cancel_settle_timeout_ms
-                .unwrap_or(DEFAULT_CANCEL_SETTLE_TIMEOUT_MS),
+            cancel_settle_timeout: cancel_settle_timeout(options.cancel_settle_timeout_ms),
             steer_decision_timeout_ms: options
                 .steer_decision_timeout_ms
                 .unwrap_or(DEFAULT_STEER_DECISION_TIMEOUT_MS),
@@ -356,9 +358,9 @@ impl AcpAgentRuntime {
             let turn = Rc::downgrade(&turn);
             let session = Rc::downgrade(&session);
             let runtime = Rc::downgrade(&self.0);
-            current.cancel_timer = Some(unless_settled(
+            current.cancel_timer = Some(unless_settled_after(
                 settled,
-                self.0.cancel_settle_timeout_ms,
+                self.0.cancel_settle_timeout,
                 move || {
                     if let (Some(runtime), Some(session), Some(turn)) =
                         (runtime.upgrade(), session.upgrade(), turn.upgrade())

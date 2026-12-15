@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::future::{Future, poll_fn};
+use std::time::Duration;
 
 use garcon_base::event_loop::microtask_hop;
 use garcon_contract::chat_modes::PermissionMode;
@@ -204,7 +205,15 @@ pub fn unless_settled(
     ms: f64,
     on_timeout: impl FnOnce() + 'static,
 ) -> JoinHandle<()> {
-    let deadline = tokio::time::sleep(delay(ms));
+    unless_settled_after(settled, delay(ms), on_timeout)
+}
+
+pub(super) fn unless_settled_after(
+    settled: impl Future<Output = ()> + 'static,
+    timeout: Duration,
+    on_timeout: impl FnOnce() + 'static,
+) -> JoinHandle<()> {
+    let deadline = tokio::time::sleep(timeout);
     spawn_local(async move {
         tokio::select! {
             biased;
