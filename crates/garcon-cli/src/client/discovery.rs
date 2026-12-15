@@ -6,7 +6,7 @@ use http::{HeaderMap, Method};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    client::ipc_http,
+    client::{ErrorReply, ipc_http},
     errors::{CliError, CliErrorPhase, CliExitCode},
 };
 
@@ -128,9 +128,8 @@ async fn connect_runtime(
         let status = response.head.status();
         let text = response.text().await?;
         let value: serde_json::Value = garcon_js::json::from_str(&text).unwrap_or_default();
-        let detail = value
-            .get("error")
-            .and_then(serde_json::Value::as_str)
+        let detail = ErrorReply::decode(&value)
+            .error
             .map(|message| format!(": {message}"))
             .unwrap_or_default();
         return Err(format!("CLI context unavailable (HTTP {}){detail}", status.as_u16()).into());

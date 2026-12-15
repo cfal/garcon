@@ -29,7 +29,7 @@ use garcon_contract::{server_runtime::CLI_SERVER_INSTANCE_HEADER, strict_json};
 use garcon_ipc::{Endpoint, Error as IpcError, Generation};
 use garcon_js::{Clock, SystemClock, date_parse::date_parse, json, string_to_number};
 use http::{Method, header};
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -149,6 +149,31 @@ async fn one_shot_mutation<T>(
                 .with_cause(error).into()
         }
     })
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ErrorReply {
+    #[serde(default, deserialize_with = "tolerant_scalar")]
+    error: Option<String>,
+    #[serde(default, deserialize_with = "tolerant_scalar")]
+    error_code: Option<String>,
+    #[serde(default, deserialize_with = "tolerant_scalar")]
+    retryable: Option<bool>,
+}
+
+fn tolerant_scalar<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(T::deserialize(deserializer).ok())
+}
+
+impl ErrorReply {
+    fn decode(value: &Value) -> Self {
+        strict_json::decode(value).unwrap_or_default()
+    }
 }
 
 fn http_exit_code(phase: CliErrorPhase, status: u16, code: Option<&str>) -> CliExitCode {
@@ -486,8 +511,9 @@ impl GarconClient {
         };
         if !(200..300).contains(&status) {
             let value: Value = json::from_str_in_transcript_envelope(&text).unwrap_or(Value::Null);
-            let error_code = value.get("errorCode").and_then(Value::as_str);
-            let response_error = value.get("error").and_then(Value::as_str);
+            let reply = ErrorReply::decode(&value);
+            let error_code = reply.error_code.as_deref();
+            let response_error = reply.error.as_deref();
             let message = response_error
                 .filter(|value| !value.is_empty())
                 .map_or_else(
@@ -513,13 +539,10 @@ impl GarconClient {
                     http_exit_code(phase, status, error_code),
                 ),
                 status,
-                error_code: error_code.map(str::to_owned),
-                retryable: value
-                    .get("retryable")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(status >= 500),
+                error_code: reply.error_code,
+                retryable: reply.retryable.unwrap_or(status >= 500),
                 retry_after_ms,
-                response_error: response_error.map(str::to_owned),
+                response_error: reply.error,
             })
             .into());
         }
