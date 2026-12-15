@@ -52,7 +52,9 @@ test('protocol integration typechecks on exactly one required matrix leg after b
     if: protocol.steps[typecheck].if,
     run: "bun install --frozen-lockfile --filter '!garcon-native'",
   });
-  expect(protocol.steps.filter(step => step.run === 'bun run typecheck')).toEqual([
+  const typechecks = Object.values(workflow.jobs).flatMap(job => job.steps)
+    .filter(step => step.run === 'bun run typecheck');
+  expect(typechecks).toEqual([
     {
       name: 'Type-check integration tests',
       if: "${{ matrix.execution_backend == 'local' && matrix.suite.name == 'server-1-of-4' }}",
@@ -208,8 +210,8 @@ test('Chromium matrix covers the entire inventory once with serial file isolatio
   const step = lane.steps.find(step => step.name === 'Run Chromium E2E');
   const shards = lane.strategy.matrix.shard;
   expect(step.env.CHROMIUM_SHARD).toBe('${{ matrix.shard }}/' + shards.length);
-  expect(shards).toEqual(Array.from({ length: shards.length }, (_, index) => index + 1));
-  expect(shards.length).toBeGreaterThan(1);
+  expect(shards).toEqual([1, 2, 3]);
+  expect(lane.name).toBe('Chromium E2E / ${{ matrix.shard }} of 3');
   expect(step.run).toBe('bun run test:integration:chromium --shard="$CHROMIUM_SHARD"');
   expect(lane['continue-on-error']).toBeUndefined();
   expect(step['continue-on-error']).toBeUndefined();
@@ -229,7 +231,7 @@ test('Chromium matrix covers the entire inventory once with serial file isolatio
 test('Chromium diagnostics remain separate for each failing shard', () => {
   const upload = lane.steps.find(step => step.name === 'Upload Chromium diagnostics');
   expect(upload.if).toBe('${{ failure() }}');
-  expect(upload.with.name).toBe('chromium-e2e-diagnostics-${{ matrix.shard }}-of-2');
+  expect(upload.with.name).toBe('chromium-e2e-diagnostics-${{ matrix.shard }}-of-3');
   expect(upload.with.path).toBe('integration-tests/artifacts/chromium/');
 });
 
