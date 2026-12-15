@@ -273,14 +273,13 @@ export class WorkspaceShortcutDispatcher {
 			}
 		}
 		if (owner.kind === 'chat-list' || ownerDescriptor?.type === 'chat') {
-			if (matches('navigate-chat-above')) {
+			const navigateAbove = matches('navigate-chat-above');
+			if (navigateAbove || matches('navigate-chat-below')) {
+				if (owner.kind !== 'chat-list' && this.deps.transients.makesMainInert) return;
 				event.preventDefault();
-				this.deps.navigation.requestNavigateChatAbove();
-				return;
-			}
-			if (matches('navigate-chat-below')) {
-				event.preventDefault();
-				this.deps.navigation.requestNavigateChatBelow();
+				event.stopPropagation();
+				if (navigateAbove) this.deps.navigation.requestNavigateChatAbove();
+				else this.deps.navigation.requestNavigateChatBelow();
 				return;
 			}
 			if (matches('open-sidebar-search')) {

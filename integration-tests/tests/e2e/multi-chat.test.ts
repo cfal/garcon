@@ -21,10 +21,11 @@ describe('Lightpanda multi-chat isolation', () => {
       await app.openChat(above);
       await fixture.waitForSpaWebSocket();
       await app.waitForSidebarChatIds('normal', [above, below]);
-      await fixture.page.waitForSelector('textarea[placeholder="Reply..."]:enabled');
+      const composer = 'textarea[placeholder="Reply..."]:enabled';
+      await fixture.page.waitForSelector(composer);
+      await fixture.page.focus(composer);
       for (const [key, target] of [['N', below], ['P', above]] as const) {
-        const consumed = await fixture.page.$eval('textarea[placeholder="Reply..."]', (input, key) => {
-          (input as HTMLTextAreaElement).focus();
+        const consumed = await fixture.page.$eval(composer, (input, key) => {
           const event = new KeyboardEvent('keydown', {
             key, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
           });
@@ -33,6 +34,9 @@ describe('Lightpanda multi-chat isolation', () => {
         }, key);
         expect(consumed).toBe(true);
         await app.waitForSelectedChat(target);
+        await fixture.page.waitForFunction(
+          selector => document.activeElement?.matches(selector), {}, composer,
+        );
       }
       fixture.assertNoBrowserErrors();
     });

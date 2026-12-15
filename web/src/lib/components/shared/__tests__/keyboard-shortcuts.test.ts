@@ -965,6 +965,55 @@ describe('KeyboardShortcuts', () => {
 		},
 	);
 
+	it('leaves remapped navigation keys to a modal owned by the chat', () => {
+		const navigation = createMockNavigation();
+		render(KeyboardShortcutsHost, {
+			appShell: createMockAppShell(),
+			navigation,
+			focusOwner: 'chat',
+			transientKind: 'application-dialog',
+			transientSurfaceId: CHAT_SURFACE_ID,
+			globalShortcuts: { 'navigate-chat-above': { key: 'arrowup', alt: true } },
+		});
+		const input = screen.getByRole('textbox', { name: 'Transient input' });
+		const event = new KeyboardEvent('keydown', {
+			key: 'ArrowUp',
+			altKey: true,
+			bubbles: true,
+			cancelable: true,
+		});
+
+		input.dispatchEvent(event);
+
+		expect(event.defaultPrevented).toBe(false);
+		expect(navigation.requestNavigateChatAbove).not.toHaveBeenCalled();
+	});
+
+	it('prevents composer submission when Ctrl-Enter navigates chats', () => {
+		const navigation = createMockNavigation();
+		render(KeyboardShortcutsHost, {
+			appShell: createMockAppShell(),
+			navigation,
+			focusOwner: 'chat',
+			globalShortcuts: { 'navigate-chat-below': { key: 'enter', ctrl: true } },
+		});
+		const input = screen.getByRole('textbox', { name: 'Chat input' });
+		const composerKeydown = vi.fn();
+		input.addEventListener('keydown', composerKeydown);
+		const event = new KeyboardEvent('keydown', {
+			key: 'Enter',
+			ctrlKey: true,
+			bubbles: true,
+			cancelable: true,
+		});
+
+		input.dispatchEvent(event);
+
+		expect(event.defaultPrevented).toBe(true);
+		expect(navigation.requestNavigateChatBelow).toHaveBeenCalledOnce();
+		expect(composerKeydown).not.toHaveBeenCalled();
+	});
+
 	it.each(['file', 'terminal', 'browser'] as const)(
 		'leaves chat navigation keys to the %s surface',
 		(focusOwner) => {
