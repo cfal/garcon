@@ -100,10 +100,6 @@ function depsFor(selectedChat: ChatSessionRecord | null): ConversationRouterStor
 		chatState,
 		agentState: new AgentState(),
 		lifecycle,
-		lifecycles: {
-			forChat: lifecycleForChat,
-			get: (chatId) => lifecycleByChatId.get(chatId) ?? null,
-		},
 		conversationUi: new ConversationUiState(),
 		startupCoordinator: new StartupCoordinator(),
 		readReceiptOutbox: { enqueue: vi.fn() },
@@ -153,21 +149,6 @@ describe('buildRouterStores', () => {
 
 		expect(deps.sessions.patchChat).toHaveBeenCalledWith('chat-2', { permissionMode: 'plan' });
 		expect(deps.agentState.permissionMode).toBe('default');
-	});
-
-	it('routes loading status entries to the addressed chat lifecycle', () => {
-		const deps = depsFor(chatRecord());
-		const stores = buildRouterStores(deps);
-
-		stores.lifecycle.pushLoadingStatus('chat-2', {
-			id: 'permission',
-			text: 'Waiting',
-			tokens: 0,
-			can_interrupt: true,
-		});
-
-		expect(deps.lifecycles.get('chat-2')?.loadingStatus?.text).toBe('Waiting');
-		expect(deps.lifecycles.get('chat-1')?.loadingStatus).toBeNull();
 	});
 
 	it('applies background transcripts through the shared transcript cache', () => {

@@ -70,12 +70,14 @@ function makeExitPlanRequest(id: string): PendingPermissionRequest {
 	};
 }
 
-function makeTransientFeed(chatId: string): ChatTransientFeedSnapshot {
-	const requestedTool = new BashToolUseMessage(
+function makeTransientFeed(
+	chatId: string,
+	requestedTool: PendingPermissionRequest['requestedTool'] = new BashToolUseMessage(
 		'2026-07-15T00:00:00.000Z',
 		'tool-live',
 		'echo live',
-	);
+	),
+): ChatTransientFeedSnapshot {
 	return {
 		serverInstanceId: 'server-instance-test',
 		chatId,
@@ -237,6 +239,44 @@ describe('ConversationUiState', () => {
 		expect(store.pendingPermissionRequests.map((request) => request.permissionOccurrenceId)).toEqual([
 			'plan-exit-confirmation',
 		]);
+	});
+
+	function pendingPlanExits() {
+		const store = new ConversationUiState();
+		const local = makeExitPlanRequest('local');
+		const feed = makeTransientFeed('chat', makeExitPlanRequest('live').requestedTool);
+		store.confirmExecutionControlSocketInstance(feed.serverInstanceId);
+		store.updatePendingPermissionsForChat('chat', [local]);
+		store.setTransientFeedFromSnapshot(feed);
+		const pending = store.pendingPermissionsFor('chat');
+		expect(pending).toMatchObject([local, { control: { permissionOccurrenceId: 'permission-live' } }]);
+
+		return { store, local, feed, pending };
+	}
+
+	it.each([
+		{ kind: 'remove', permissionOccurrenceId: 'permission-live' },
+		{ kind: 'clear-run', runId: 'run-live' },
+	] as const)('keeps only local plan exits after $kind', (mutation) => {
+		const { store, local, feed } = pendingPlanExits();
+		store.applyTransientFeedMutation({ ...feed, transientRevision: 2, mutation });
+		expect(store.pendingPermissionsFor('chat')).toEqual([local]);
+	});
+
+	it('keeps only local plan exits after an empty snapshot', () => {
+		const { store, local, feed } = pendingPlanExits();
+		store.setTransientFeedFromSnapshot({ ...feed, transientRevision: 2, rows: [] });
+		expect(store.pendingPermissionsFor('chat')).toEqual([local]);
+	});
+
+	it('keeps only local plan exits after turn cleanup', () => {
+		const { store, local, pending } = pendingPlanExits();
+		store.clearTurnPermissionRequestsForChat('chat');
+		expect(store.pendingPermissionsFor('chat')).toEqual([local]);
+
+		store.setPendingPermissionRequests([...pending]);
+		store.clearTurnPermissionRequests();
+		expect(store.pendingPermissionRequests).toEqual([local]);
 	});
 
 	it('keeps permission projections independent by chat', () => {

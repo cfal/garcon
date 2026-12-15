@@ -7,6 +7,7 @@
 	import AgentsButton from './AgentsButton.svelte';
 	import ConversationFeed from './transcript/ConversationFeed.svelte';
 	import ConversationPanelScrollControls from './ConversationPanelScrollControls.svelte';
+	import { composerLoadingStatus } from '$lib/chat/conversation/composer-loading-status.js';
 	import ComposerStatusBar from './composer/ComposerStatusBar.svelte';
 	import ComposerAvailabilityNotice from './composer/ComposerAvailabilityNotice.svelte';
 	import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
@@ -126,6 +127,7 @@
 	);
 	const queue = $derived(conversationUi.getExecutionControl(chatId)?.queue ?? null);
 	const pendingPermissions = $derived(conversationUi.pendingPermissionsFor(chatId));
+	const loadingStatus = $derived(composerLoadingStatus(chatId, panel.lifecycle, pendingPermissions));
 	const scriptPolicyTarget = $derived(
 		isVisible && chat.status === 'running' && chat.agentOwnershipEpoch &&
 		panel.transcript.transcriptViewId &&
@@ -447,7 +449,7 @@
 		processing={isProcessing
 			? {
 					isVisible,
-					status: panel.lifecycle.loadingStatus,
+					status: loadingStatus,
 					spinnerSelectionKey: `${surfaceId}:${chatId}`,
 					onAbort: () => void actions?.stop(surfaceId, chatId),
 				}

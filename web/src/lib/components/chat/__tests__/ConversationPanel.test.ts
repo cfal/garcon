@@ -1,7 +1,8 @@
 import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import { tick } from 'svelte';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
@@ -14,17 +15,24 @@ import type {
 import type { ConversationPanelRestoreTarget } from '$lib/chat/transcript/conversation-panel-restore-target.js';
 import type { ConversationPanelActions } from '../conversation-panel-actions.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types.js';
-import type { ChatQueueState } from '$lib/types/chat.js';
+import type { ChatQueueState, PendingPermissionRequest } from '$lib/types/chat.js';
 import type { GitQuickSummaryReady } from '$lib/api/git.js';
 import type { GitRepositoryClassification } from '$lib/git/surface/git-quick-summary.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 import { HIDEABLE_TOOL_GROUPS } from '$lib/stores/local-settings.svelte.js';
-import { AssistantMessage, CodexSubagentToolUseMessage, UserMessage } from '$shared/chat-types';
+import {
+	AssistantMessage,
+	BashToolUseMessage,
+	CodexSubagentToolUseMessage,
+	ExitPlanModeToolUseMessage,
+	UserMessage,
+} from '$shared/chat-types';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { localExecutor } from '$lib/executors/__tests__/fixtures.js';
 import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
 
+let permissions: ConversationUiState;
 const executors = new ExecutorsStore();
 const asyncQuestions = new AsyncQuestionController();
 
@@ -64,7 +72,7 @@ vi.mock('$lib/context', () => ({
 	}),
 	getConversationUi: () => ({
 		getExecutionControl: () => (runtime.queue ? { queue: runtime.queue } : null),
-		pendingPermissionsFor: () => [],
+		pendingPermissionsFor: (id: string) => permissions.pendingPermissionsFor(id),
 	}),
 	getGitBranchActions: () => ({
 		currentProjectPath: '/project',
@@ -254,7 +262,41 @@ function makeActions(): ConversationPanelActions {
 	};
 }
 
+function permission(permissionOccurrenceId: string, chatId = 'chat-1') {
+	return {
+		chatId,
+		permissionOccurrenceId,
+		requestedTool: new BashToolUseMessage('', permissionOccurrenceId, 'true'),
+		control: { serverInstanceId: 'server', chatId, runId: 'run', permissionOccurrenceId },
+	};
+}
+
+function renderProcessingPanel() {
+	const { panel } = makePanel();
+	render(ConversationPanel, {
+		surfaceId: panel.surfaceId,
+		chat: chat(),
+		panel,
+		isCommandOwner: true,
+		ownsComposer: true,
+		actions: makeActions(),
+	});
+	return panel.lifecycle;
+}
+
+async function expectProcessing(label: string, interruptible = true) {
+	await tick();
+	expect(screen.getByText(label + '...')).toBeTruthy();
+	const stop = screen.queryByRole<HTMLButtonElement>('button', { name: m.chat_loading_stop() });
+	if (interruptible) expect(stop?.disabled).toBe(false);
+	else expect(stop).toBeNull();
+}
+
 describe('ConversationPanel', () => {
+	beforeEach(() => {
+		permissions = new ConversationUiState();
+	});
+
 	afterEach(() => {
 		cleanup();
 		runtime.autoScrollToBottom = false;
@@ -270,6 +312,61 @@ describe('ConversationPanel', () => {
 		runtime.summary = null;
 		executors.applySnapshot([localExecutor]);
 		vi.clearAllMocks();
+	});
+
+	it('waits until the last matching permission control leaves this chat', async () => {
+		const lifecycle = renderProcessingPanel();
+		const other = permission('other', 'chat-2');
+		permissions.updatePendingPermissionsForChat('chat-2', [other]);
+		const unrelated: PendingPermissionRequest[] = [
+			{ permissionOccurrenceId: 'plan', requestedTool: new ExitPlanModeToolUseMessage('', 'plan', 'Plan') },
+			{ ...other, chatId: 'chat-1' },
+			{ ...permission('stale'), permissionOccurrenceId: 'new' },
+		];
+		permissions.updatePendingPermissionsForChat('chat-1', unrelated);
+		await expectProcessing(m.chat_loading_processing());
+		const second = permission('second');
+		permissions.updatePendingPermissionsForChat('chat-1', [permission('first'), second]);
+		await expectProcessing(m.chat_loading_waiting_for_permission());
+		permissions.clearPendingPermissionsForChat('chat-2');
+		await expectProcessing(m.chat_loading_waiting_for_permission());
+		permissions.updatePendingPermissionsForChat('chat-1', [second]);
+		await expectProcessing(m.chat_loading_waiting_for_permission());
+		permissions.clearPendingPermissionsForChat('chat-1');
+		await expectProcessing(m.chat_loading_processing());
+		lifecycle.setLoadingStatus(null);
+		await expectProcessing(m.chat_loading_thinking());
+		permissions.updatePendingPermissionsForChat('chat-1', [permission('third')]);
+		await expectProcessing(m.chat_loading_waiting_for_permission());
+		permissions.clearPendingPermissionsForChat('chat-1');
+		await expectProcessing(m.chat_loading_thinking());
+	});
+
+	it('keeps Stop unavailable for a late request and restores waiting after rollback', async () => {
+		const lifecycle = renderProcessingPanel();
+		const snapshot = lifecycle.beginStopping('chat-1', 'stop');
+		await expectProcessing(m.chat_loading_stopping(), false);
+		lifecycle.markTurnRunning('chat-1');
+		permissions.updatePendingPermissionsForChat('chat-1', [permission('late')]);
+		await expectProcessing(m.chat_loading_stopping(), false);
+		lifecycle.restoreStopping('chat-1', 'stop', snapshot);
+		await expectProcessing(m.chat_loading_waiting_for_permission());
+		lifecycle.applyProcessingPhase('chat-1', 'stopping');
+		await expectProcessing(m.chat_loading_stopping(), false);
+	});
+
+	it('resumes waiting after reconnect only while a control remains', async () => {
+		const lifecycle = renderProcessingPanel();
+		permissions.updatePendingPermissionsForChat('chat-1', [permission('request')]);
+		lifecycle.applyProcessingPhase('chat-1', 'reconnecting');
+		await expectProcessing(m.chat_loading_reconnecting());
+		lifecycle.applyProcessingPhase('chat-1', 'running');
+		await expectProcessing(m.chat_loading_waiting_for_permission());
+		lifecycle.applyProcessingPhase('chat-1', 'reconnecting');
+		permissions.clearPendingPermissionsForChat('chat-1');
+		await expectProcessing(m.chat_loading_reconnecting());
+		lifecycle.applyProcessingPhase('chat-1', 'running');
+		await expectProcessing(m.chat_loading_processing());
 	});
 
 	it('shows only the path for a non-Git project', () => {

@@ -222,7 +222,6 @@
 		chatState,
 		agentState,
 		lifecycle,
-		lifecycles: conversationLifecycles,
 		conversationUi,
 		startupCoordinator,
 		readReceiptOutbox,

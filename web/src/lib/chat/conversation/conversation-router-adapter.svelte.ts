@@ -17,7 +17,6 @@ import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract
 import type { ResendCandidate } from '$shared/chat-view';
 import type { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 import type { ConversationPanelRegistry } from './conversation-panel-registry.svelte.js';
-import type { ConversationLifecyclePort } from './conversation-lifecycle-registry.svelte.js';
 
 export interface ConversationRouterStoreDeps {
 	sessions: EventRouterSessionsStore & Pick<ChatSessionsPort, 'selectedChatId' | 'order'>;
@@ -29,12 +28,8 @@ export interface ConversationRouterStoreDeps {
 		| 'setCurrentChatId'
 		| 'markTurnRunning'
 		| 'clearTurnStatus'
-		| 'setLoadingStatus'
-		| 'pushLoadingStatus'
-		| 'popLoadingStatus'
 		| 'setIsSystemChatChange'
 	>;
-	lifecycles: Pick<ConversationLifecyclePort, 'forChat' | 'get'>;
 	conversationUi: ConversationUiPort;
 	startupCoordinator: StartupCoordinator;
 	readReceiptOutbox: { enqueue: (chatId: string, readAt: string) => void };
@@ -128,10 +123,6 @@ export function buildRouterStores(deps: ConversationRouterStoreDeps): EventRoute
 			setCurrentChatId: (id) => deps.lifecycle.setCurrentChatId(id),
 			markTurnRunning: (chatId) => deps.lifecycle.markTurnRunning(chatId),
 			clearTurnStatus: (chatId) => deps.lifecycle.clearTurnStatus(chatId),
-			setLoadingStatus: (s) => deps.lifecycle.setLoadingStatus(s),
-			pushLoadingStatus: (chatId, entry) =>
-				deps.lifecycles.forChat(chatId).pushLoadingStatus(entry),
-			popLoadingStatus: (chatId, id) => deps.lifecycles.get(chatId)?.popLoadingStatus(id),
 			setIsSystemChatChange: (v) => deps.lifecycle.setIsSystemChatChange(v),
 		},
 		conversationUi: deps.conversationUi,

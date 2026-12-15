@@ -112,14 +112,6 @@ export interface EventRouterLifecycleStore {
 	setCurrentChatId: (id: string | null) => void;
 	markTurnRunning: (chatId?: string | null) => void;
 	clearTurnStatus: (chatId: string) => void;
-	setLoadingStatus: (
-		status: { text: string; tokens: number; can_interrupt: boolean } | null,
-	) => void;
-	pushLoadingStatus: (
-		chatId: string,
-		entry: import('$lib/chat/conversation/conversation-lifecycle-state.svelte.js').LoadingStatusEntry,
-	) => void;
-	popLoadingStatus: (chatId: string, id: string) => void;
 	setIsSystemChatChange: (v: boolean) => void;
 }
 
@@ -208,24 +200,20 @@ export function createChatMessagesAccumulator(
 }
 
 function createHelpers(stores: EventRouterStores) {
-	const markTurnRunning = (chatId?: string | null) => {
-		stores.lifecycle.markTurnRunning(chatId);
-	};
-
 	const clearTurnStatus = (chatId?: string | null) => {
 		if (chatId) stores.lifecycle.clearTurnStatus(chatId);
 	};
 	const isChatProcessing = (chatId?: string | null) =>
 		Boolean(chatId && stores.sessions.isChatProcessing(chatId));
 
-	return { markTurnRunning, clearTurnStatus, isChatProcessing };
+	return { clearTurnStatus, isChatProcessing };
 }
 
 function buildDispatch(
 	stores: EventRouterStores,
 	messagesAccumulator: ReturnType<typeof createChatMessagesAccumulator>,
 ): Partial<Record<EventKey, (msg: ServerWsMessage) => void>> {
-	const { markTurnRunning, clearTurnStatus, isChatProcessing } = createHelpers(stores);
+	const { clearTurnStatus, isChatProcessing } = createHelpers(stores);
 
 	const onNavigateToChat = (chatId: string) => stores.navigation.navigateToChat(chatId);
 	const lifecycleCtx: LifecycleContext = {
@@ -257,9 +245,7 @@ function buildDispatch(
 
 	const permLifecycleCtx: PermissionLifecycleContext = {
 		conversationUi: stores.conversationUi,
-		markTurnRunning,
-		pushLoadingStatus: stores.lifecycle.pushLoadingStatus,
-		popLoadingStatus: stores.lifecycle.popLoadingStatus,
+		markTurnRunning: stores.lifecycle.markTurnRunning,
 	};
 
 	const queueCtx: QueueContext = {

@@ -5,18 +5,12 @@ import {
 	PermissionExpiredMessage,
 	type ChatMessage,
 } from '$shared/chat-types';
-import type { LoadingStatusEntry } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 import type { ConversationUiPort } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
-import * as m from '$lib/paraglide/messages.js';
 
 export interface PermissionLifecycleContext {
 	conversationUi: Pick<ConversationUiPort, 'updatePendingPermissionsForChat'>;
 	markTurnRunning: (chatId: string) => void;
-	pushLoadingStatus: (chatId: string, entry: LoadingStatusEntry) => void;
-	popLoadingStatus: (chatId: string, id: string) => void;
 }
-
-const WAITING_FOR_PERMISSION_ID = 'WAITING_FOR_PERMISSION';
 
 export function handlePermissionLifecycleFromBatch(
 	msg: { chatId?: string | null; messages: ChatMessage[] },
@@ -47,16 +41,7 @@ export function handlePermissionLifecycleFromBatch(
 					},
 				];
 			});
-
-			if (requestAdded) {
-				ctx.markTurnRunning(chatId);
-				ctx.pushLoadingStatus(chatId, {
-					id: WAITING_FOR_PERMISSION_ID,
-					text: m.chat_loading_waiting_for_permission(),
-					tokens: 0,
-					can_interrupt: true,
-				});
-			}
+			if (requestAdded) ctx.markTurnRunning(chatId);
 		}
 
 		if (
@@ -64,15 +49,12 @@ export function handlePermissionLifecycleFromBatch(
 			entry instanceof PermissionCancelledMessage ||
 			entry instanceof PermissionExpiredMessage
 		) {
-			let occurrenceRemoved = false;
 			ctx.conversationUi.updatePendingPermissionsForChat(chatId, (previous) => {
 				const remaining = previous.filter(
 					(request) => request.permissionOccurrenceId !== entry.permissionOccurrenceId,
 				);
-				occurrenceRemoved = remaining.length !== previous.length;
-				return occurrenceRemoved ? remaining : previous;
+				return remaining.length === previous.length ? previous : remaining;
 			});
-			if (occurrenceRemoved) ctx.popLoadingStatus(chatId, WAITING_FOR_PERMISSION_ID);
 		}
 	}
 }
