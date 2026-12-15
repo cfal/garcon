@@ -284,30 +284,24 @@ const MUSL_ALLOCATOR: &str = concat!(
 );
 
 fn assert_thin_main(path: &str, main: &str) {
-    let host = matches!(
-        path,
-        "garcon-executor/src/main.rs" | "garcon-controller/src/main.rs"
-    );
-    let main = if host {
-        main.strip_prefix(
-            "fn main() -> std::process::ExitCode {\n    garcon_monty_worker::dispatch();",
-        )
-        .unwrap_or_else(|| panic!("{path} must dispatch script workers before host startup"))
-    } else {
-        main
+    let (startup, limit) = match path {
+        "garcon-executor/src/main.rs" | "garcon-controller/src/main.rs" => {
+            assert!(
+                main.starts_with(
+                    "fn main() -> std::process::ExitCode {\n    garcon_monty_worker::dispatch();\n"
+                ),
+                "{path} must dispatch script workers before host startup"
+            );
+            (main, 6)
+        }
+        _ => (main.strip_prefix(MUSL_ALLOCATOR).unwrap_or(main), 5),
     };
-    let (before, after) = main
-        .split_once(MUSL_ALLOCATOR)
-        .filter(|(before, _)| before.is_empty() || before.ends_with('\n'))
-        .unwrap_or((main, ""));
-    let code_lines = usize::from(host)
-        + before
-            .lines()
-            .chain(after.lines())
-            .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with("//"))
-            .count();
+    let code_lines = startup
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with("//"))
+        .count();
     assert!(
-        code_lines <= 5,
+        code_lines <= limit,
         "{path} has {code_lines} lines of code; startup belongs in the library"
     );
 }
@@ -319,6 +313,15 @@ fn single_role_binaries_stay_thin_mains() {
             .unwrap_or_else(|error| panic!("{path} must exist: {error}"));
         assert_thin_main(path, &main);
     }
+}
+
+#[test]
+#[should_panic(expected = "must dispatch script workers before host startup")]
+fn worker_dispatch_must_be_the_first_standalone_statement() {
+    assert_thin_main(
+        "garcon-controller/src/main.rs",
+        "fn main() -> std::process::ExitCode {\n    garcon_monty_worker::dispatch(); init();\n    run()\n}\n",
+    );
 }
 
 #[test]
