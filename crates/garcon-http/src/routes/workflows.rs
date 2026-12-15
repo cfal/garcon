@@ -373,13 +373,6 @@ pub fn create_workflow_authoring_routes(authoring: Rc<dyn WorkflowAuthoring>) ->
     routes
 }
 
-pub fn create_workflow_run_routes(
-    runs: Option<Rc<dyn WorkflowRuns>>,
-    codec: Rc<JsonCodec>,
-) -> RouteMap<Route> {
-    create_workflow_run_routes_with_error(runs, codec, ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE)
-}
-
 pub fn create_workflow_run_routes_with_error(
     runs: Option<Rc<dyn WorkflowRuns>>,
     codec: Rc<JsonCodec>,

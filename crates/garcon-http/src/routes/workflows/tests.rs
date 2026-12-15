@@ -121,6 +121,13 @@ impl WorkflowAuthoring for Recorder {
     }
 }
 
+fn create_workflow_run_routes(
+    runs: Option<Rc<dyn WorkflowRuns>>,
+    codec: Rc<JsonCodec>,
+) -> RouteMap<Route> {
+    create_workflow_run_routes_with_error(runs, codec, ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE)
+}
+
 fn run_routes(runs: Rc<dyn WorkflowRuns>) -> RouteMap<Route> {
     create_workflow_run_routes(Some(runs), Rc::new(JsonCodec::new()))
 }
