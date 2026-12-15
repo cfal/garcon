@@ -210,7 +210,7 @@ fn recorded_login_parsers_match() {
         |function, args| {
             let raw = text(function, args.first())?.expect("recorded string");
             let parsed = match function {
-                "parseBrowserAuth" => parse_browser_auth(raw),
+                "parseBrowserAuth" => browser_auth_from_stripped(&strip_ansi(raw)),
                 "parseDeviceAuth" => parse_device_auth(raw),
                 "new CliLoginSessionError" => {
                     let error = CliLoginSessionError::new(raw);

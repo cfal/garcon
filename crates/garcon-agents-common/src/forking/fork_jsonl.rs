@@ -103,20 +103,6 @@ pub(super) async fn fork_jsonl_transcript_stepped(
     .await
 }
 
-pub async fn fork_jsonl_transcript_with(
-    request: ForkJsonlRequest,
-    clock: &dyn Clock,
-    new_session_id: impl FnOnce() -> String,
-) -> ExecutorResult<ForkJsonlOutcome> {
-    fork_jsonl_transcript_inner(
-        request,
-        clock,
-        new_session_id,
-        &mut EventLoopSteps::new("fork-jsonl"),
-    )
-    .await
-}
-
 async fn fork_jsonl_transcript_inner(
     request: ForkJsonlRequest,
     clock: &dyn Clock,
