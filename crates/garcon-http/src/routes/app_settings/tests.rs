@@ -302,3 +302,35 @@ async fn settings_reject_array_shaped_features_after_title_validation() {
     assert_eq!(host.validation_calls.get(), 0);
     assert!(!fixture.root.path().join("project-settings.json").exists());
 }
+
+#[tokio::test]
+async fn settings_prioritize_path_then_prompt_then_identity_refusals() {
+    let fixture = Fixture::new().await;
+    let host = Rc::new(Host::default());
+    let routes = create_app_settings_routes(fixture.store.clone(), host.clone());
+    for (patch, code) in [
+        (
+            json!({"paths":{"byExecutor":false},"ui":{"appIdentity":{"title":null}}}),
+            "INVALID_REMOTE_SETTINGS",
+        ),
+        (
+            json!({"ui":{"commitMessage":{"customPrompt":null},"appIdentity":{"title":null}}}),
+            "INVALID_REMOTE_SETTINGS",
+        ),
+        (
+            json!({"ui":{"commitMessage":[null],"appIdentity":{"title":null}}}),
+            "title_invalid",
+        ),
+    ] {
+        let (status, body) = call(
+            &routes,
+            Method::PUT,
+            "/api/v1/app/settings",
+            patch.to_string().into(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["errorCode"], code);
+    }
+    assert_eq!(host.validation_calls.get(), 0);
+}
