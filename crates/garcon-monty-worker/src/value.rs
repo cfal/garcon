@@ -226,10 +226,9 @@ fn valid_call(method: &Method, has_receiver: bool, arity: usize) -> bool {
 fn valid_script_arity(name: &str, arity: usize) -> bool {
     match name {
         "chat_id" => arity == 0,
-        "start_chat" | "stop_chat" | "delete_chat" => arity == 1,
-        "resume_chat" | "send_message" => (2..=3).contains(&arity),
+        "send_message" => (2..=3).contains(&arity),
         "search_transcripts" | "read_chat" => (1..=2).contains(&arity),
-        "list_children" | "list_chats" | "tickets.list" => arity <= 1,
+        "list_chats" | "tickets.list" => arity <= 1,
         _ if name.starts_with("tickets.") => arity == 1,
         _ => workspace_arity(name).is_some_and(|range| range.contains(&arity)),
     }
@@ -237,12 +236,13 @@ fn valid_script_arity(name: &str, arity: usize) -> bool {
 
 pub(super) fn workspace_arity(name: &str) -> Option<std::ops::RangeInclusive<usize>> {
     match name {
-        "chat_status" | "list_agents" | "archive_chat" | "unarchive_chat" | "pin_chat"
-        | "unpin_chat" | "list_schedules" | "schedule_history" | "export_chat"
+        "resume_chat" => Some(2..=3),
+        "list_children" | "chat_status" | "list_agents" | "archive_chat" | "unarchive_chat"
+        | "pin_chat" | "unpin_chat" | "list_schedules" | "schedule_history" | "export_chat"
         | "export_handoff" => Some(0..=1),
-        "add_row" | "list_models" | "rename_chat" | "set_chat_tags" | "get_schedule"
-        | "create_schedule" | "update_schedule" | "enable_schedule" | "disable_schedule"
-        | "delete_schedule" | "fork_chat" => Some(1..=1),
+        "start_chat" | "stop_chat" | "delete_chat" | "add_row" | "list_models" | "rename_chat"
+        | "set_chat_tags" | "get_schedule" | "create_schedule" | "update_schedule"
+        | "enable_schedule" | "disable_schedule" | "delete_schedule" | "fork_chat" => Some(1..=1),
         _ => None,
     }
 }

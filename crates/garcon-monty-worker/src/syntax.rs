@@ -5,7 +5,7 @@ use ruff_python_ast::{
 };
 use ruff_text_size::Ranged;
 use std::collections::BTreeSet;
-const SCRIPT: &str = "chat_id start_chat resume_chat stop_chat delete_chat send_message list_children list_chats search_transcripts read_chat";
+const SCRIPT: &str = "chat_id send_message list_chats search_transcripts read_chat";
 const TICKETS: &str =
     "list read history create update claim release close reopen comment link unlink";
 const DECLARE: &str = "agent shell user_decision workflow bundled_text";

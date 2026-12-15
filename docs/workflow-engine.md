@@ -100,7 +100,12 @@ control rules. When idle it returns an idle receipt. An uncertain control
 is retained for inspection and is not reissued. Workflows cannot
 delete chats.
 
-Use `await wf.tickets.list(options)` or any [ticket method](garcon-script.md) with one options dictionary. Use `wf.tickets.clear` for supported patch clears. Calls
+Every workflow ticket call takes one options dictionary, including
+`await wf.tickets.list({})`. Use `await wf.tickets.comment_edit(options)`
+and `await wf.tickets.comment_delete(options)` to change a comment. The
+[ticket reference](garcon-script-reference.md#tickets) lists the fields for
+these operations under `edit_comment` and `delete_comment`.
+Use `wf.tickets.clear` for supported patch clears. Calls
 use the browser principal who approved the run and the ticket store pinned
 at Start. Ticket creation needs an explicit `project`. The operation ID
 is derived from the workflow attempt; no script-supplied retry key is needed.

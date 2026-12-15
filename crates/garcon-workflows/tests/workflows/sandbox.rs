@@ -109,6 +109,12 @@ fn failure_of(body: &str, limits: Limits) -> (EvaluationStatus, String, String) 
 }
 
 #[test]
+fn interactive_chat_names_are_valid_workflow_locals() {
+    let body = "delete_chat = False\nlist_children = 3\nreturn [delete_chat, list_children]";
+    assert_eq!(result_of(body), json!([false, 3]));
+}
+
+#[test]
 fn workflow_chat_control_rejects_legacy_names_and_deletion() {
     for body in [
         "return await wf.start_agent(writer)",
