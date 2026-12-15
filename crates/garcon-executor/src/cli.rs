@@ -541,30 +541,7 @@ fn prepare(arguments: Vec<String>, mut environment: Environment) -> ExecutorResu
     Ok(WorkerCommand::Serve(options, environment))
 }
 
-pub struct WorkerStartup {
-    command: Result<WorkerCommand, String>,
-}
-
-fn matching_cli_files(cli: &Path, target: &Path) -> std::io::Result<bool> {
-    use std::io::Read;
-    let mut original = std::fs::File::open(cli)?;
-    let mut packaged = std::fs::File::open(target)?;
-    if original.metadata()?.len() != packaged.metadata()?.len() {
-        return Ok(false);
-    }
-    let mut left = [0; 8192];
-    let mut right = [0; 8192];
-    loop {
-        let size = original.read(&mut left)?;
-        if size == 0 {
-            return Ok(packaged.read(&mut right)? == 0);
-        }
-        packaged.read_exact(&mut right[..size])?;
-        if left[..size] != right[..size] {
-            return Ok(false);
-        }
-    }
-}
+pub struct WorkerStartup(Result<WorkerCommand, String>);
 
 fn bundled_cli_path(
     executor: &Path,
@@ -577,31 +554,19 @@ fn bundled_cli_path(
     let directory = executor.parent()?;
     directory.to_str()?;
     let cli = directory.join(format!("garcon-cli{}", std::env::consts::EXE_SUFFIX));
-    let bin = directory.join("garcon-cli-only");
-    if !bin.symlink_metadata().ok()?.is_dir() || !cli.symlink_metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut entries = bin.read_dir().ok()?;
-    let entry = entries.next()?.ok()?;
-    if entries.next().is_some() || entry.file_name() != cli.file_name()? {
-        return None;
-    }
-    let target = entry.path();
-    let metadata = target.symlink_metadata().ok()?;
+    let metadata = cli.metadata().ok()?;
     if !metadata.is_file() {
         return None;
     }
     #[cfg(unix)]
     rustix::fs::access(&cli, rustix::fs::Access::EXEC_OK).ok()?;
     #[cfg(unix)]
-    rustix::fs::access(&target, rustix::fs::Access::EXEC_OK).ok()?;
-    if metadata.len() == 0 || !matching_cli_files(&cli, &target).ok()? {
-        return None;
-    }
-    #[cfg(unix)]
     let inherited = inherited.or(Some(OsStr::new("/bin:/usr/bin")));
-    let rest = inherited.into_iter().flat_map(std::env::split_paths);
-    std::env::join_paths(std::iter::once(bin).chain(rest)).ok()
+    let rest = inherited
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|entry| entry != directory);
+    std::env::join_paths(std::iter::once(directory.to_owned()).chain(rest)).ok()
 }
 
 /// # Safety
@@ -636,9 +601,7 @@ pub unsafe fn install_runtime_environment(arguments: Vec<String>) -> WorkerStart
             std::env::set_var("GARCON_RUNTIME", runtime);
         }
     }
-    WorkerStartup {
-        command: command.map_err(|error| error.to_string()),
-    }
+    WorkerStartup(command.map_err(|error| error.to_string()))
 }
 
 pub fn run(startup: WorkerStartup) -> ExitCode {
@@ -647,7 +610,7 @@ pub fn run(startup: WorkerStartup) -> ExitCode {
 
 fn run_worker(startup: WorkerStartup) -> ExitCode {
     let result = startup
-        .command
+        .0
         .map_err(Box::<dyn std::error::Error>::from)
         .and_then(run_command);
     match result {
@@ -1541,46 +1504,12 @@ Footer prose names --no-tls.
         let root = tempfile::tempdir().unwrap();
         let directory = root.path().join(OsStr::from_bytes(b"bundle\xff"));
         std::fs::create_dir(&directory).unwrap();
-        let bin = directory.join("garcon-cli-only");
-        std::fs::create_dir(&bin).unwrap();
-        for parent in [&directory, &bin] {
-            std::fs::copy("/bin/sh", parent.join("garcon-cli")).unwrap();
-        }
+        std::os::unix::fs::symlink("/bin/sh", directory.join("garcon-cli")).unwrap();
         let executor = directory.join("garcon-executor");
-        assert!(bundled_cli_path(&executor, Some(OsStr::new("/bin")), None).is_none());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn bundled_cli_windows_child_uses_operator_git() {
-        let root = tempfile::tempdir().unwrap();
-        let bin = root.path().join("bin");
-        let isolated = bin.join("garcon-cli-only");
-        std::fs::create_dir_all(&isolated).unwrap();
-        let system = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32");
-        let good = system.join("hostname.exe");
-        let bad = system.join("where.exe");
-        for directory in [&bin, &isolated] {
-            std::fs::copy(&good, directory.join("garcon-cli.exe")).unwrap();
-        }
-        let inherited = root.path().join("operator");
-        std::fs::create_dir(&inherited).unwrap();
-        std::fs::copy(&bad, inherited.join("garcon-cli.exe")).unwrap();
-        std::fs::copy(&bad, bin.join("git.exe")).unwrap();
-        std::fs::copy(&good, inherited.join("git.exe")).unwrap();
-        let path = bundled_cli_path(
-            &bin.join("garcon-executor.exe"),
-            Some(inherited.as_os_str()),
-            None,
-        )
-        .unwrap();
-        let status = std::process::Command::new(system.join("cmd.exe"))
-            .args(["/d", "/c", "garcon-cli && git"])
-            .current_dir(root.path())
-            .env("PATH", path)
-            .status()
-            .unwrap();
-        assert!(status.success());
+        assert_eq!(
+            bundled_cli_path(&executor, Some(OsStr::new("/bin")), None),
+            None
+        );
     }
 
     #[test]
@@ -1588,52 +1517,40 @@ Footer prose names --no-tls.
         let root = tempfile::tempdir().unwrap();
         let executor = root.path().join("garcon-executor");
         let inherited = OsStr::new("custom");
-        assert!(bundled_cli_path(&executor, Some(inherited), None).is_none());
+        assert_eq!(bundled_cli_path(&executor, Some(inherited), None), None);
         let cli = root
             .path()
             .join(format!("garcon-cli{}", std::env::consts::EXE_SUFFIX));
-        std::fs::write(&cli, b"cli").unwrap();
-        assert!(bundled_cli_path(&executor, Some(inherited), None).is_none());
-        let bin = root.path().join("garcon-cli-only");
-        std::fs::create_dir(&bin).unwrap();
-        let isolated = bin.join(cli.file_name().unwrap());
-        std::fs::copy(&cli, &isolated).unwrap();
+        std::fs::write(&cli, []).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert!(bundled_cli_path(&executor, Some(inherited), None).is_none());
+            assert_eq!(bundled_cli_path(&executor, Some(inherited), None), None);
             if !rustix::process::getuid().is_root() {
                 std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o601)).unwrap();
-                assert!(bundled_cli_path(&executor, Some(inherited), None).is_none());
+                assert_eq!(bundled_cli_path(&executor, Some(inherited), None), None);
             }
             std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
-            assert!(bundled_cli_path(&executor, Some(inherited), None).is_none());
-            std::fs::copy(&cli, &isolated).unwrap();
-            let path = bundled_cli_path(&executor, None, None).unwrap();
             assert_eq!(
-                path,
-                std::env::join_paths([bin.as_path(), Path::new("/bin"), Path::new("/usr/bin")])
+                bundled_cli_path(&executor, None, None).unwrap(),
+                std::env::join_paths([root.path(), Path::new("/bin"), Path::new("/usr/bin")])
                     .unwrap()
             );
-            let path = bundled_cli_path(&executor, Some(OsStr::new("")), None).unwrap();
             assert_eq!(
-                path,
-                std::env::join_paths([bin.as_path(), Path::new("")]).unwrap()
+                bundled_cli_path(&executor, Some(OsStr::new("")), None).unwrap(),
+                std::env::join_paths([root.path(), Path::new("")]).unwrap()
             );
         }
-        assert!(bundled_cli_path(&executor, Some(inherited), Some(OsStr::new("1"))).is_none());
-        let inherited = std::env::join_paths([Path::new(inherited), root.path()]).unwrap();
-        let path = bundled_cli_path(&executor, Some(&inherited), None).unwrap();
+        assert_eq!(
+            bundled_cli_path(&executor, Some(inherited), Some(OsStr::new("1"))),
+            None
+        );
+        let path = bundled_cli_path(&executor, Some(inherited), None).unwrap();
         assert_eq!(
             std::env::split_paths(&path).collect::<Vec<_>>(),
-            [bin.as_path(), Path::new("custom"), root.path()]
+            [root.path(), Path::new(inherited)]
         );
-        let extra = bin.join("git");
-        std::fs::write(&extra, []).unwrap();
-        assert!(bundled_cli_path(&executor, Some(&inherited), None).is_none());
-        std::fs::remove_file(extra).unwrap();
-        std::fs::write(isolated, b"old").unwrap();
-        assert!(bundled_cli_path(&executor, Some(&inherited), None).is_none());
+        assert_eq!(bundled_cli_path(&executor, Some(&path), None), Some(path));
     }
 
     #[test]

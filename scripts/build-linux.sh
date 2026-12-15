@@ -53,7 +53,6 @@ if [[ ${2:-} == --executor-only ]]; then exit 0; fi
 
 bundle=$stage/bundle
 for name in "${bins[@]}"; do install -Dm755 "$bin/$name" "$bundle/bin/$name"; done
-install -Dm755 "$bin/garcon-cli" "$bundle/bin/garcon-cli-only/garcon-cli"
 install -Dm644 garcon-web.tar "$bundle/bin/garcon-web.tar"
 (cd "$bundle" && find bin -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
 rm -rf dist/rust

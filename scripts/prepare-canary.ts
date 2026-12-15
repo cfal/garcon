@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { canaryArchive, canaryArchives, canaryBinaryChecksum, canaryChecksums, canaryRoleBinaries, canaryRoleFiles, canaryRoles, checksumName, verifyCanaryAssets } from './canary-assets.js';
 import { bundleFiles } from './release-assets.js';
 import { linuxLibcs, sha256File } from './rust-packaging.js';
@@ -40,10 +40,10 @@ export async function packageCanaryRole({ role, commit, bundle, libc, archive, s
 }) {
   const stage = join(scratch, `${libc}-${role}-stage`);
   const extracted = join(scratch, `${libc}-${role}-extracted`);
-  await mkdir(join(stage, 'bin/garcon-cli-only'), { recursive: true });
+  await mkdir(join(stage, 'bin'), { recursive: true });
   const manifest = roleManifest(role, commit, libc);
   for (const path of manifest.binaries) {
-    const source = join(bundle, 'bin', basename(path));
+    const source = join(bundle, path);
     const info = await lstat(source);
     if (!info.isFile() || info.size === 0) throw new Error(`Invalid ${libc} binary: ${source}`);
     const binary = join(stage, path);

@@ -81,7 +81,7 @@ function relativeFiles(directory, files) {
 }
 
 const webArchive = 'bin/garcon-web.tar';
-const bundleExecutables = [...rustBundleBinaries.map(name => `bin/${name}`), 'bin/garcon-cli-only/garcon-cli'];
+const bundleExecutables = rustBundleBinaries.map(name => `bin/${name}`);
 
 export async function bundleFiles(directory) {
   const files = relativeFiles(directory, await filesUnder(directory));
@@ -103,9 +103,6 @@ export async function bundleFiles(directory) {
     throw new Error('Invalid Rust bundle layout');
   }
   for (const file of payload) await regularFileInfo(join(directory, file));
-  if (listed.get('bin/garcon-cli') !== listed.get('bin/garcon-cli-only/garcon-cli')) {
-    throw new Error('Mismatched bundled CLI');
-  }
   return files;
 }
 

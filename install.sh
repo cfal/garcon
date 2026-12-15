@@ -81,7 +81,7 @@ install_garcon() {
     bundle=$stage/bundle
     if [ "$channel" = stable ]; then bundle=$bundle/${archive%.tar.gz}; fi
   fi
-  for name in $commands garcon-cli-only/garcon-cli; do
+  for name in $commands; do
     [ -f "$bundle/bin/$name" ] && [ -x "$bundle/bin/$name" ] || die "Missing executable bin/$name"
   done
   [ -f "$bundle/bin/garcon-web.tar" ] && [ -s "$bundle/bin/garcon-web.tar" ] && [ ! -e "$bundle/web" ] || die 'Missing web app'

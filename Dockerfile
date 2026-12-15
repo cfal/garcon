@@ -77,9 +77,8 @@ RUN set -eu; \
     fi; \
     cargo build --locked --profile dist --bin garcon-controller --bin garcon-executor --bin garcon-cli --bin garcon-monty-worker; \
     bin=target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}dist; \
-    mkdir -p dist/rust/bin/garcon-cli-only; \
+    mkdir -p dist/rust/bin; \
     install "$bin/garcon-controller" "$bin/garcon-executor" "$bin/garcon-cli" "$bin/garcon-monty-worker" dist/rust/bin/; \
-    install "$bin/garcon-cli" dist/rust/bin/garcon-cli-only/; \
     rm -rf target
 
 FROM base AS runtime

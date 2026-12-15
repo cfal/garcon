@@ -114,7 +114,6 @@ describe('Docker contract', () => {
     expect(rustBuild).toContain('CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc');
     expect(rustBuild).toContain('cargo build --locked --profile dist --bin garcon-controller --bin garcon-executor --bin garcon-cli --bin garcon-monty-worker');
     expect(rustBuild).toContain('install "$bin/garcon-controller" "$bin/garcon-executor" "$bin/garcon-cli" "$bin/garcon-monty-worker" dist/rust/bin/');
-    expect(rustBuild).toContain('install "$bin/garcon-cli" dist/rust/bin/garcon-cli-only/');
   });
 
   test('provides a standalone worker with independent persistent state and no public listener', () => {
