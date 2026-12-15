@@ -9,10 +9,9 @@ Keep **one on-demand preview WebSocket per primary web connection**, shared by
 up to eight watches. Call it `/ws/browser-preview`. Deliver JPEG bytes in
 binary messages. Keep reliable downloads and uploads on HTTP.
 
-Bound a stuck image decode **in the viewer at 5 seconds**. Keep the server's
-**15-second timeout for an unacknowledged frame or blocked write**. Only the
-preview connection restarts on that timeout. Chat, terminals and browser
-control stay available on primary.
+A preview is best effort. Each watch has one frame in flight and keeps only
+the newest unsent frame. Chat, terminals and browser control stay available
+on primary when a preview stalls.
 
 | Hop | Transport | Traffic |
 | --- | --- | --- |
@@ -59,7 +58,7 @@ One large write can still delay another preview. Keep frames off primary
 so chat and terminal output never queue behind those bytes on the same
 socket. Both sockets still share network capacity and controller CPU.
 
-### What would change the decision?
+### Cost of sharing
 
 In a synthetic loopback test, the sender queued a 32 KiB binary update 5 ms
 after a 476,926-byte frame. A proxy limited **total** downstream throughput
@@ -75,45 +74,28 @@ These timings cover send to receipt on already open sockets. They exclude
 pairing, executor transport, decoding and paint. Separate sockets helped the
 small update only when the proxy interleaved the writes.
 
-After binary delivery and capture pacing, compare one active preview with
-two to four visible tabs at 5–20 Mbps and 50–150 ms round-trip time. Include
-both same-executor and cross-executor tabs. If p95 or p99 input-to-paint
-latency repeatedly increases by roughly 150–250 ms or more, isolate web
-socket queueing from executor congestion and decoding. If web queueing
-accounts for the delay, trial a **two-socket pool** with one shared client
-budget. Measure tab switching and reconnects as well as steady-state latency.
+A second socket would be worth testing if measurements with several visible
+tabs show that waiting for another preview write dominates input-to-paint
+latency. Check the executor link and decoder separately before changing the
+socket count or increasing the number of outstanding frames.
 
 ## Recovery
 
-Rewatching alone cannot free a stuck decoder. In a focused reproduction,
-the viewer started a decode, detached, rewatched and received a fresh frame.
-The new frame stayed pending behind `#decoding` until the first promise
-settled. Changing the watch ID or socket leaves that promise untouched.
+Each stage recovers only the work it owns.
 
-**Why there is no per-watch stall message.** An ACK from tab B can arrive
-after the server sends tab A's frame, then the proxy can lose its connection
-before A's ACK arrives. B's earlier progress says nothing about socket health
-15 seconds later. Retrying A alone on the dead socket could cost another
-15 seconds. Keep decoder recovery local and transport recovery shared.
-
-## Follow-up work
-
-- [ ] In `crates/garcon-runtime/src/browser/runtime.rs`, slow capture when every
-  executor-link offer fails. Bound the delay, retry the latest frame and
-  release pending CDP acknowledgements on recovery or teardown. A slow web
-  viewer must never throttle a healthy one. Reduce the delivery rate for
-  unfocused previews when bandwidth is tight. Restore quality one step at a
-  time after sustained small frames or navigation. Preserve CSS layout.
-- [ ] Move strict decoding to the executor's off-loop CDP processing and carry
-  JPEG bytes over the existing Noise bulk lane. Its [session queue](../../crates/garcon-link/src/message_session.rs)
-  currently takes strings even though the [socket](../../crates/garcon-link/src/session_socket.rs)
-  fragments them into binary records. Add typed binary frame admission and
-  reassembly with the same limits, stream IDs and session fences. Bump
-  `EXECUTOR_PROTOCOL_REVISION` for that wire change and test both dial directions.
-- [ ] Measure one versus two outstanding frames per watch at 1, 50 and 150 ms
-  RTT. Keep one unless two improve smoothness without increasing stale frames
-  or input-to-paint latency. Evaluate [socket contention](#what-would-change-the-decision)
-  separately. Defer worker rendering and video codecs until profiling identifies a need.
+- **Executor.** The executor asks Chromium to retain the newest paint
+  while screencast acknowledgements are pending. Chromium can then send
+  the final image of an animation when credit returns. Idle pages need no
+  polling, screenshots or capture restarts.
+- **Controller.** A new socket or a refreshed watch receives the latest
+  retained image, even for a static page. A blocked write or missing ACK for
+  15 seconds retires the preview socket. An ACK on another watch cannot show
+  whether the connection still works.
+- **Viewer.** A replacement frame supersedes the active decode. The viewer
+  closes late bitmaps and retries a timed-out current frame once if a decoder
+  slot is free. It pauses a stuck surface until a slot becomes available.
+  Surfaces sharing the tab finish consuming the current frame before a
+  returning viewer requests a replay.
 
 ## Local measurements
 

@@ -168,6 +168,12 @@ the screencast are serialized per tab. A page committing a navigation into
 another renderer refuses to start a screencast; the watch stays registered and
 the main frame's next navigation or stop of loading starts it.
 
+The executor requests `sendLastFrame` on every
+[`Page.startScreencast`](https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-startScreencast).
+When the frame window fills, supporting browsers keep the newest pending
+paint for the next acknowledgement. This matters when an animation stops
+and no further repaint is coming. Preview delivery remains best effort.
+
 On the web leg, primary owns up to eight watches including pending attempts.
 Each `browser-watch` uses a fresh `watchId`. A stale `browser-unwatch` is inert.
 All watches share one [paired preview socket](./transport.md#web-preview-sockets).
@@ -181,17 +187,20 @@ JPEG of at most 1,179,648 bytes. The `browser-frame` header carries
 Each watch has one frame in flight. Only a JSON `browser-frame-ack` from
 the current socket matching executor, runtime, tab, watch and sequence
 restores credit. The client acknowledges after the attached surfaces draw
-or discard the image. A five-second decode deadline releases a stuck viewer.
-Late bitmaps are closed without painting. A blocked write or missing ACK for
-15 seconds closes only the preview socket (1013). A static image with no
+or discard the image. A viewer gives each decode five seconds. It retries
+a timed-out current frame once if fewer than two native decodes are still
+pending. On exhaustion, it releases its credit and pauses until a decode
+settles. It closes late bitmaps without painting. A blocked write or missing
+ACK for 15 seconds closes only the preview socket (1013). A static image with no
 outstanding ACK has no frame inactivity timeout.
 
 When the current child ends, the controller sends `browser-preview-retired`
 with the original pairing `requestId` over its live primary. This covers a
 proxy dropping only the controller-facing leg. A matching retirement or
 socket failure triggers a shared retry with jittered backoff capped at
-30 seconds while needed. Reattachment offers the retained image even on a
-static page without another executor watch. A stale retirement has no effect.
+30 seconds while needed. A socket resets the backoff only after ten seconds
+open and delivery of a current frame. Reattachment offers the retained image
+even on a static page without another executor watch. A stale retirement has no effect.
 Tab close, runtime replacement and last unwatch retire demand. Logout clears
 previews.
 
