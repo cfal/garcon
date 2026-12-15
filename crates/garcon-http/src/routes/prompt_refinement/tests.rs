@@ -171,6 +171,11 @@ async fn route_failure_reports_the_domain_error_without_its_cause() {
                 let error = refine_prompt(&request, &services, None).await.unwrap_err();
                 let reply = route_failure(error).into_response().unwrap();
                 assert_eq!(reply.status(), status);
+                assert_eq!(reply.headers().len(), 1);
+                assert_eq!(
+                    reply.headers()[http::header::CONTENT_TYPE],
+                    "application/json;charset=utf-8"
+                );
                 assert_eq!(reply.body().as_deref(), Some(expected.as_bytes()));
             }
         })

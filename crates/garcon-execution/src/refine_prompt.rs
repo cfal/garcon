@@ -16,6 +16,7 @@ use garcon_contract::{
         normalize_refine_prompt_request, normalize_refine_prompt_response,
         prompt_refinement_target_max_length,
     },
+    public_refusal::PublicRefusal,
     snippets::has_same_snippet_template_token_signature,
 };
 use garcon_interface::errors::executor_disconnect::as_agent_integration_error;
@@ -63,6 +64,14 @@ impl PromptRefinementError {
     fn new(code: ErrorCode, message: impl Into<String>, status: u16, retryable: bool) -> Self {
         Self(DomainError::new(code, message, status, retryable))
     }
+}
+
+pub fn prompt_refinement_refusal<'a>(
+    error: &'a (dyn Error + 'static),
+) -> Option<PublicRefusal<'a>> {
+    error
+        .downcast_ref::<PromptRefinementError>()
+        .map(|error| error.0.public_refusal())
 }
 
 fn invalid_template(message: impl Into<String>) -> PromptRefinementError {
@@ -352,3 +361,6 @@ pub async fn refine_prompt_with_logger(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
