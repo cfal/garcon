@@ -63,7 +63,7 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::http_body::MalformedJsonError;
 use garcon_contract::error_codes::ErrorCode;
-use garcon_interface::domain_error::DomainError;
+use garcon_interface::domain_error::as_domain_error;
 
 use super::compose_routes::{DuplicateRoute, RouteMap, compose_routes};
 use super::http_route_types::{Route, RouteResult};
@@ -73,8 +73,7 @@ use super::route_error::RouteError;
 fn browser_error_response(error: Box<dyn Error>) -> RouteResult {
     if error.is::<InvalidRequestBody>()
         || error.is::<MalformedJsonError>()
-        || error
-            .downcast_ref::<DomainError>()
+        || as_domain_error(error.as_ref())
             .is_some_and(|error| error.code == ErrorCode::SERVER_SHUTTING_DOWN)
     {
         return Err(error);
@@ -93,4 +92,23 @@ pub fn create_edge_routes(
         )),
         &r#static::create_static_routes(static_routes),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_interface::domain_error::DomainError;
+
+    #[test]
+    fn browser_propagates_shutdown_but_reports_validation_failures() {
+        let shutdown = DomainError::new(ErrorCode::SERVER_SHUTTING_DOWN, "closing", 503, true);
+        let Err(error) = browser_error_response(shutdown.into()) else {
+            panic!("shutdown must reach the browser transport");
+        };
+        assert_eq!(
+            as_domain_error(error.as_ref()).unwrap().code,
+            ErrorCode::SERVER_SHUTTING_DOWN
+        );
+        assert!(browser_error_response(DomainError::new_validation("invalid").into()).is_ok());
+    }
 }
