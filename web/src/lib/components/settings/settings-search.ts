@@ -5,6 +5,8 @@ import {
 } from '$lib/components/shared/typography-labels.js';
 import { TYPOGRAPHY_SURFACES } from '$lib/theme/typography.js';
 import { HIDEABLE_TOOL_GROUPS } from '$lib/stores/local-settings.svelte.js';
+import { MOBILE_NAVIGATION_EXTRA_VALUES } from '$lib/layout/mobile-navigation.js';
+import { MOBILE_NAVIGATION_EXTRA_LABELS } from '$lib/components/workspace/mobile-workspace-tabs.js';
 import { CONFIGURABLE_SHORTCUTS, SLASH_COMMANDS } from './keyboard-shortcut-entries';
 import { hideableToolGroupLabel } from './hidden-tool-group-labels';
 import type { SettingsTab } from '$lib/stores/app-shell.svelte';
@@ -50,6 +52,8 @@ export function settingsSearchEntries(): SettingsSearchEntry[] {
 			m.settings_composer_status_bar_project_path(),
 			m.settings_composer_status_bar_git_branch(),
 			m.settings_composer_status_bar_commit(),
+			m.settings_mobile_navigation(),
+			...MOBILE_NAVIGATION_EXTRA_VALUES.map((extra) => MOBILE_NAVIGATION_EXTRA_LABELS[extra]()),
 			...TYPOGRAPHY_SURFACES.flatMap(({ id }) => [fontControlLabel(id), fontSizeControlLabel(id)]),
 		].map((label) => ({ tab: 'appearance' as const, label, section: m.settings_tab_appearance() })),
 		...[

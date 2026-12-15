@@ -305,6 +305,22 @@ describe('LocalSettingsStore', () => {
 		restored.destroy();
 	});
 
+	it('normalizes and toggles mobile navigation extras', () => {
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ mobileNavigationExtras: ['browser', 'chat', 'terminal'] }),
+		);
+		const store = createLocalSettingsStore();
+		expect(store.mobileNavigationExtras).toEqual(['terminal', 'browser']);
+		store.setMobileNavigationExtraShown('workflows', true);
+		store.setMobileNavigationExtraShown('terminal', false);
+		expect(store.mobileNavigationExtras).toEqual(['workflows', 'browser']);
+		expect(
+			JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings)!).mobileNavigationExtras,
+		).toEqual(['workflows', 'browser']);
+		store.destroy();
+	});
+
 	it('defaults the item preferences independently of obsolete settings', () => {
 		localStorage.setItem(
 			LOCAL_STORAGE_KEYS.localSettings,
@@ -481,6 +497,7 @@ describe('LocalSettingsStore', () => {
 		expect(store.forkOpenPlacement).toBe('split-auto');
 		expect(store.terminalFontSize).toBe('default');
 		expect(store.hiddenToolTypes).toEqual([]);
+		expect(store.mobileNavigationExtras).toEqual([]);
 		expect(store.steerWithCtrlEnter).toBe(true);
 		expect(store.codeEditorVimMode).toBe(false);
 

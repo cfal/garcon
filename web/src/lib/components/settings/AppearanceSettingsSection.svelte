@@ -17,6 +17,8 @@
 		type UserMessageAlignment,
 	} from '$lib/stores/local-settings.svelte.js';
 	import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout';
+	import { MOBILE_NAVIGATION_EXTRA_VALUES } from '$lib/layout/mobile-navigation';
+	import { MOBILE_NAVIGATION_EXTRA_LABELS } from '$lib/components/workspace/mobile-workspace-tabs';
 	import { hidesIdleDelegatedChats } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import * as m from '$lib/paraglide/messages.js';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -286,6 +288,18 @@
 			{@render settingRow(m.settings_composer_status_bar_commit(), ls.composerStatusBarCommit, () =>
 				ls.toggle('composerStatusBarCommit'),
 			)}
+		</section>
+		<section class="mt-4 border-t border-border pt-3" aria-label={m.settings_mobile_navigation()}>
+			<h3 class="text-sm font-semibold">{m.settings_mobile_navigation()}</h3>
+			<p class="mt-0.5 pb-1 text-xs text-muted-foreground">
+				{m.settings_mobile_navigation_description()}
+			</p>
+			{#each MOBILE_NAVIGATION_EXTRA_VALUES as extra (extra)}
+				{@const shown = ls.mobileNavigationExtras.includes(extra)}
+				{@render settingRow(MOBILE_NAVIGATION_EXTRA_LABELS[extra](), shown, () =>
+					ls.setMobileNavigationExtraShown(extra, !shown),
+				)}
+			{/each}
 		</section>
 	</div>
 </div>

@@ -3,15 +3,18 @@
 	import MobileBrowserMenu from './MobileBrowserMenu.svelte';
 	import { cn } from '$lib/utils/cn';
 	import * as m from '$lib/paraglide/messages.js';
-	import { MOBILE_WORKSPACE_TABS, type MobileWorkspaceTabId } from './mobile-workspace-tabs';
+	import type { MobileNavigationExtra } from '$lib/layout/mobile-navigation.js';
+	import { visibleMobileWorkspaceTabs, type MobileWorkspaceTabId } from './mobile-workspace-tabs';
 
 	interface BottomTabBarProps {
 		activeItem: MobileWorkspaceTabId;
+		extras: readonly MobileNavigationExtra[];
 		onTabChange: (tab: MobileWorkspaceTabId) => void;
 		onMenuClick: () => void;
 	}
 
-	let { activeItem, onTabChange, onMenuClick }: BottomTabBarProps = $props();
+	let { activeItem, extras, onTabChange, onMenuClick }: BottomTabBarProps = $props();
+	const tabs = $derived(visibleMobileWorkspaceTabs(extras));
 </script>
 
 <nav
@@ -28,7 +31,7 @@
 			<span class="text-[10px] font-medium">{m.mobile_menu()}</span>
 		</button>
 
-		{#each MOBILE_WORKSPACE_TABS as tab (tab.id)}
+		{#each tabs as tab (tab.id)}
 			<button
 				type="button"
 				class={cn(
@@ -42,6 +45,8 @@
 				<span class="text-[10px] font-medium">{tab.label()}</span>
 			</button>
 		{/each}
-		<MobileBrowserMenu />
+		{#if extras.includes('browser')}
+			<MobileBrowserMenu />
+		{/if}
 	</div>
 </nav>

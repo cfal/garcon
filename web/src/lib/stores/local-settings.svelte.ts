@@ -40,6 +40,11 @@ import {
 	type ChatListDock,
 } from '$lib/layout/desktop-layout.js';
 import {
+	normalizeMobileNavigationExtras,
+	withMobileNavigationExtra,
+	type MobileNavigationExtra,
+} from '$lib/layout/mobile-navigation.js';
+import {
 	sanitizeGlobalShortcutOverrides,
 	type GlobalShortcutOverrides,
 } from '$lib/workspace/global-shortcuts.js';
@@ -198,6 +203,7 @@ export interface LocalSettingsSnapshot
 	fullscreenCoversSidebar: boolean;
 	chatListAutohide: boolean;
 	chatListDock: ChatListDock;
+	mobileNavigationExtras: MobileNavigationExtra[];
 	sidebarVisible: boolean;
 	sidebarWidth: number;
 	selectedChatBoardId: string | null;
@@ -258,6 +264,7 @@ const DEFAULTS: LocalSettingsSnapshot = {
 	fullscreenCoversSidebar: true,
 	chatListAutohide: false,
 	chatListDock: DEFAULT_CHAT_LIST_DOCK,
+	mobileNavigationExtras: [],
 	sidebarVisible: true,
 	sidebarWidth: 320,
 	...defaultSidebarDisplayPreferences(),
@@ -435,6 +442,7 @@ const parsers: SettingParsers = {
 		isInlineMermaidThumbnailSize(value) ? value : DEFAULTS.inlineMermaidThumbnailSize,
 	workspaceWindowTitlebarHeightDeltaPx: parseWorkspaceWindowTitlebarHeightDeltaPx,
 	chatListDock: normalizeChatListDock,
+	mobileNavigationExtras: normalizeMobileNavigationExtras,
 	sidebarWidth: parseSidebarWidth,
 	sidebarGroupingFields: normalizeSidebarGroupingFields,
 	sidebarInactivityDuration: parseSidebarInactivityDuration,
@@ -595,6 +603,7 @@ export class LocalSettingsStore implements LocalSettingsSnapshot {
 	fullscreenCoversSidebar = $state(DEFAULTS.fullscreenCoversSidebar);
 	chatListAutohide = $state(DEFAULTS.chatListAutohide);
 	chatListDock = $state<ChatListDock>(DEFAULTS.chatListDock);
+	mobileNavigationExtras = $state.raw<MobileNavigationExtra[]>([]);
 	sidebarVisible = $state(DEFAULTS.sidebarVisible);
 	sidebarWidth = $state(DEFAULTS.sidebarWidth);
 	sidebarGroupingFields = $state.raw<SidebarGroupingSelection[]>(defaultSidebarGroupingFields());
@@ -700,6 +709,13 @@ export class LocalSettingsStore implements LocalSettingsSnapshot {
 		this.set('hiddenToolTypes', hiddenToolTypes);
 	}
 
+	setMobileNavigationExtraShown(extra: MobileNavigationExtra, shown: boolean): void {
+		this.set(
+			'mobileNavigationExtras',
+			withMobileNavigationExtra(this.mobileNavigationExtras, extra, shown),
+		);
+	}
+
 	pruneChatBoardActiveColumns(boards: readonly ChatBoard[]): void {
 		const columnsByBoardId = new Map(
 			boards.map((board) => [board.id, new Set(board.columns.map((column) => column.id))]),
@@ -723,6 +739,7 @@ export class LocalSettingsStore implements LocalSettingsSnapshot {
 			sidebarGroupingFields: snapshot.sidebarGroupingFields.map((entry) => ({ ...entry })),
 			chatBoardActiveColumnByBoardId: { ...snapshot.chatBoardActiveColumnByBoardId },
 			hiddenToolTypes: [...snapshot.hiddenToolTypes],
+			mobileNavigationExtras: [...snapshot.mobileNavigationExtras],
 			globalShortcuts: { ...snapshot.globalShortcuts },
 		};
 	}

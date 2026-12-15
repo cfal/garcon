@@ -17,6 +17,7 @@ import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-po
 import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures';
 import { collectWindowNodes, windowNodeById } from '$lib/workspace/window-tree';
 import type { ChatListDock } from '$lib/layout/desktop-layout.js';
+import type { MobileNavigationExtra } from '$lib/layout/mobile-navigation.js';
 import type {
 	LocalSettingsStore,
 	SidebarInactivityDuration,
@@ -31,6 +32,7 @@ export class AppShellLocalSettingsState implements Pick<
 	| 'chatListDock'
 	| 'sidebarWidth'
 	| 'reduceMotion'
+	| 'mobileNavigationExtras'
 	| 'sidebarGroupingFields'
 	| 'sidebarInactivityDuration'
 	| 'sidebarGroupNestedProjectPaths'
@@ -46,6 +48,7 @@ export class AppShellLocalSettingsState implements Pick<
 	chatListDock = $state<ChatListDock>('left');
 	sidebarWidth = $state(320);
 	reduceMotion = $state(false);
+	mobileNavigationExtras = $state.raw<MobileNavigationExtra[]>([]);
 	sidebarGroupingFields = $state<SidebarGroupingSelection[]>([]);
 	sidebarInactivityDuration = $state<SidebarInactivityDuration>('3-days');
 	sidebarGroupNestedProjectPaths = $state(false);

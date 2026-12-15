@@ -2007,6 +2007,8 @@
 	"settings_composer_status_bar_project_path": "Project path",
 	"settings_composer_status_bar_git_branch": "Git branch",
 	"settings_composer_status_bar_commit": "Commit button with diff",
+	"settings_mobile_navigation": "Mobile navigation bar",
+	"settings_mobile_navigation_description": "Chat, Git, and Files are always shown. Turn on more destinations to add them to the bar.",
 	"settings_file_opening": "File opening",
 	"settings_text_editor_open_placement": "Text editors",
 	"settings_image_viewer_open_placement": "Image viewers",

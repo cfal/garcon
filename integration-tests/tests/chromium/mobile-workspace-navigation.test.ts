@@ -95,8 +95,29 @@ test('keeps primary mobile tabs compact and opens secondary views from the chat 
     await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`, { waitUntil: 'domcontentloaded' });
     const navigation = page.getByRole('navigation', { name: 'Workspace navigation' });
     await navigation.getByRole('button', { name: 'Chat', exact: true }).waitFor();
+    const tabLabels = async () =>
+      (await navigation.getByRole('button').allTextContents()).map((label) => label.trim());
+    expect(await tabLabels()).toEqual(['Menu', 'Chat', 'Git', 'Files']);
+
+    markPhase('adding extra destinations from Appearance settings');
+    await navigation.getByRole('button', { name: 'Menu', exact: true }).click();
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+    await settings.getByRole('tab', { name: 'Appearance', exact: true }).click();
+    const extras = settings.getByRole('region', { name: 'Mobile navigation bar' });
+    for (const name of ['Terminal', 'Workflows', 'Browser']) {
+      await extras.getByRole('switch', { name, exact: true }).click();
+    }
+    await page.keyboard.press('Escape');
+    await settings.waitFor({ state: 'detached' });
+    const drawer = page.getByRole('dialog', { name: 'Chats', exact: true });
+    await drawer.waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached' });
     const expectedTabs = ['Menu', 'Chat', 'Git', 'Files', 'Terminal', 'Workflows', 'Browser'];
-    expect((await navigation.getByRole('button').allTextContents()).map((label) => label.trim())).toEqual(expectedTabs);
+    await navigation.getByRole('button', { name: 'Terminal', exact: true }).waitFor();
+    expect(await tabLabels()).toEqual(expectedTabs);
 
     for (const width of [320, 390]) {
       markPhase(`checking navigation containment at ${width}px`);
