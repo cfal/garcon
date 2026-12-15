@@ -5,6 +5,7 @@ use garcon_contract::{
         AgentInterruptAndSendCommandRequest, AgentStopCommandRequest, CommandAcceptedResponse,
         CommandStatus,
     },
+    chat_id::ChatId,
     chat_stop::{ChatStopOutcome, is_stop_satisfied},
 };
 use garcon_interface::domain_error::AssertAuthority;
@@ -49,7 +50,7 @@ impl StopKind {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StopCommandPayload<'a> {
-    chat_id: &'a str,
+    chat_id: &'a ChatId,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_id: Option<&'a str>,
 }
@@ -208,3 +209,6 @@ impl SessionCommands {
         result
     }
 }
+
+#[cfg(test)]
+mod tests;
