@@ -148,7 +148,7 @@ impl WorkflowDriver {
     ) -> PassEnd {
         let cancel = Rc::new(self.cancel.child_token());
         {
-            let mut calls = self.workspace_calls.borrow_mut();
+            let calls = &mut self.state.borrow_mut().workspace_calls;
             calls.retain(|_, current| current.strong_count() != 0);
             calls.insert((run_id.into(), operation_id.into()), Rc::downgrade(&cancel));
         }
@@ -195,7 +195,7 @@ impl WorkflowDriver {
                 () = cancel.cancelled() => return None,
                 permit = self.workspace_gate.acquire() => permit.ok()?,
             };
-            if !self.is_fenced(run_id) && !self.sealed.get() && !cancel.is_cancelled() {
+            if !self.is_fenced(run_id) && !self.sealed() && !cancel.is_cancelled() {
                 return Some(permit);
             }
         }
@@ -240,7 +240,7 @@ impl WorkflowDriver {
                 !cancel.is_cancelled()
                     && driver
                         .upgrade()
-                        .is_some_and(|driver| !driver.sealed.get() && !driver.is_fenced(&run_id))
+                        .is_some_and(|driver| !driver.sealed() && !driver.is_fenced(&run_id))
             }
         });
         let evidence = self
@@ -372,7 +372,7 @@ impl WorkflowDriver {
         tokio::select! {
             biased;
             () = cancel.cancelled() => false,
-            unfenced = self.wait_unfenced(run_id) => unfenced && !cancel.is_cancelled() && !self.sealed.get(),
+            unfenced = self.wait_unfenced(run_id) => unfenced && !cancel.is_cancelled() && !self.sealed(),
         }
     }
 
@@ -385,8 +385,7 @@ impl WorkflowDriver {
             let driver = self.this.clone();
             let cancel = cancel.clone();
             move || {
-                !cancel.is_cancelled()
-                    && driver.upgrade().is_some_and(|driver| !driver.sealed.get())
+                !cancel.is_cancelled() && driver.upgrade().is_some_and(|driver| !driver.sealed())
             }
         });
         let fence_wait = Rc::new({
@@ -394,13 +393,19 @@ impl WorkflowDriver {
             let run_id = run_id.to_owned();
             let cancel = cancel.clone();
             move || -> Option<LocalBoxFuture<'static, ()>> {
-                let fence = driver.upgrade()?.fences.borrow().get(&run_id).cloned()?;
+                let fence = driver
+                    .upgrade()?
+                    .state
+                    .borrow()
+                    .fences
+                    .get(&run_id)
+                    .cloned()?;
                 let driver = driver.clone();
                 let cancel = cancel.clone();
                 Some(Box::pin(async move {
                     let released = fence.released.notified();
                     if fence.holders.get() == 0
-                        || driver.upgrade().is_none_or(|driver| driver.sealed.get())
+                        || driver.upgrade().is_none_or(|driver| driver.sealed())
                     {
                         return;
                     }

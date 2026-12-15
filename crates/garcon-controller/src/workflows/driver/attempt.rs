@@ -76,10 +76,15 @@ impl WorkflowDriver {
         };
         let key = (run.run_id.clone(), prepared.operation_id.clone());
         let live = Rc::new(LiveAttempt::default());
-        self.attempts.borrow_mut().insert(key.clone(), live.clone());
+        let previous = self
+            .state
+            .borrow_mut()
+            .attempts
+            .insert(key.clone(), live.clone());
+        drop(previous);
         self.tasks.spawn_local(async move {
             driver.drive_attempt(run, prepared, &live).await;
-            let mut attempts = driver.attempts.borrow_mut();
+            let attempts = &mut driver.state.borrow_mut().attempts;
             if attempts
                 .get(&key)
                 .is_some_and(|current| Rc::ptr_eq(current, &live))
@@ -96,7 +101,7 @@ impl WorkflowDriver {
     ) -> PassEnd {
         let has_more = operations.len() > MAX_PREPARED_PER_PASS;
         for operation_id in operations.take(MAX_PREPARED_PER_PASS) {
-            if self.sealed.get() {
+            if self.sealed() {
                 return PassEnd::Done;
             }
             match self
@@ -154,7 +159,7 @@ impl WorkflowDriver {
     }
 
     async fn drive_attempt(&self, run: Rc<RunContext>, prepared: Prepared, live: &Rc<LiveAttempt>) {
-        if self.sealed.get() || live.cancelling.is_cancelled() {
+        if self.sealed() || live.cancelling.is_cancelled() {
             return;
         }
         let chat_id = match (self.deps.allocate_chat_id)() {
@@ -376,12 +381,13 @@ impl WorkflowDriver {
     pub(super) fn dispatch_barrier(&self, watched: &Watched) -> Option<&'static str> {
         let live = &watched.live;
         let current = self
-            .attempts
+            .state
             .borrow()
+            .attempts
             .get(&(watched.run_id.clone(), watched.operation_id.clone()))
             .is_some_and(|registered| Rc::ptr_eq(registered, live))
             && live.number.get() == Some(watched.number);
-        if self.sealed.get() {
+        if self.sealed() {
             Some(SHUT_DOWN)
         } else if live.fence.is_closed() {
             Some("The run stopped before this attempt was dispatched.")

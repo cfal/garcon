@@ -35,14 +35,14 @@ fn script_loss_during_a_decision_defers_the_unclaimed_producer_until_recovery() 
         let harness = Harness::open().await;
         answer_after_loss(&harness, "yes").await;
         until("deferred producer", || {
-            harness.driver.deferred.borrow().contains_key(RUN)
+            harness.driver.state.borrow().deferred.contains_key(RUN)
         })
         .await;
         for _ in 0..5 {
             harness.driver.wake(RUN);
         }
         until("coalesced wakes", || {
-            harness.driver.passes.borrow().is_empty()
+            harness.driver.state.borrow().passes.is_empty()
         })
         .await;
         let run = harness.run().await;
@@ -70,7 +70,7 @@ fn script_loss_during_a_decision_defers_the_unclaimed_producer_until_recovery() 
             .await;
         assert_eq!(run.summary.budget.launches_used, 1);
         assert_eq!(harness.managed.count(), 1);
-        assert!(!harness.driver.deferred.borrow().contains_key(RUN));
+        assert!(!harness.driver.state.borrow().deferred.contains_key(RUN));
         harness.close().await;
     });
 }

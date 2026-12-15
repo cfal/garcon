@@ -126,7 +126,7 @@ impl WorkflowDriver {
     }
 
     pub(super) async fn pass(&self, run_id: &str) -> PassEnd {
-        if self.sealed.get() {
+        if self.sealed() {
             return PassEnd::Done;
         }
         let Some(permit) = self.admit_evaluation().await else {
@@ -143,8 +143,9 @@ impl WorkflowDriver {
         } = loaded;
         let version = detail.summary.journal_version;
         if self
-            .deferred
+            .state
             .borrow()
+            .deferred
             .get(run_id)
             .is_some_and(|d| d.version == version && d.retry != Retry::Ready)
         {
@@ -176,12 +177,13 @@ impl WorkflowDriver {
             };
         }
         let cancellation = self.cancel.child_token();
-        self.evaluating
+        self.state
             .borrow_mut()
+            .evaluating
             .insert(run_id.to_owned(), cancellation.clone());
         let reply = self.worker.run_live(job, &cancellation).await;
-        self.evaluating.borrow_mut().remove(run_id);
-        if cancellation.is_cancelled() || self.sealed.get() {
+        self.state.borrow_mut().evaluating.remove(run_id);
+        if cancellation.is_cancelled() || self.sealed() {
             return PassEnd::Done;
         }
         drop(permit);
@@ -253,7 +255,7 @@ impl WorkflowDriver {
         if self.close_intakes(run_id, closable).await {
             return PassEnd::Again;
         }
-        if self.sealed.get() {
+        if self.sealed() {
             return PassEnd::Done;
         }
         let workspace = pending
@@ -286,8 +288,9 @@ impl WorkflowDriver {
             .chain(admitted.into_iter().filter_map(Candidate::from_admitted))
             .filter(|candidate| {
                 !self
-                    .attempts
+                    .state
                     .borrow()
+                    .attempts
                     .contains_key(&(run.run_id.clone(), candidate.operation_id.clone()))
             })
             .collect();
@@ -426,7 +429,7 @@ impl WorkflowDriver {
                 }
             }
         }
-        if self.sealed.get() {
+        if self.sealed() {
             return PassEnd::Done;
         }
         if plan_unavailable || !waiting.is_empty() {

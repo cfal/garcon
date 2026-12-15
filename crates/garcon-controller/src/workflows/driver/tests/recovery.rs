@@ -62,7 +62,7 @@ fn a_restart_after_dispatch_leaves_the_attempt_unknown_and_never_redispatches() 
         harness.driver.recover(&opened).await;
         settle_quietly().await;
         until("recovery passes", || {
-            harness.driver.passes.borrow().is_empty()
+            harness.driver.state.borrow().passes.is_empty()
         })
         .await;
         assert_eq!(harness.managed.count(), 0);
@@ -120,7 +120,7 @@ fn recovery_does_not_evaluate_a_run_stopped_after_open() {
 
         harness.driver.recover(&opened).await;
         until("the fenced recovery pass", || {
-            harness.driver.passes.borrow().is_empty()
+            harness.driver.state.borrow().passes.is_empty()
         })
         .await;
         assert_eq!(harness.run().await.summary, stopped);
@@ -142,7 +142,7 @@ fn recovery_dispatches_a_committed_intent_that_was_never_claimed() {
             .until_operations("the committed intent", |ops| ops.len() == 1)
             .await;
         until("the idle driver", || {
-            harness.driver.passes.borrow().is_empty()
+            harness.driver.state.borrow().passes.is_empty()
         })
         .await;
         settle_quietly().await;
@@ -175,10 +175,10 @@ fn drain_joins_observers_and_leaves_the_claim_for_restart_recovery() {
         tokio::time::timeout(Duration::from_secs(5), harness.driver.drain())
             .await
             .expect("drain joins the observer promptly");
-        assert!(harness.driver.attempts.borrow().is_empty());
+        assert!(harness.driver.state.borrow().attempts.is_empty());
         harness.driver.wake(RUN);
         settle_quietly().await;
-        assert!(harness.driver.passes.borrow().is_empty());
+        assert!(harness.driver.state.borrow().passes.is_empty());
         assert_eq!(harness.attempts().await[0].status, AttemptStatus::Claimed);
         harness.journal.close().await;
     });
@@ -223,14 +223,14 @@ fn two_restarts_keep_the_branch_fenced_without_waiting_subscribers_or_redispatch
         assert_eq!(opened.recovered.len(), 1);
         harness.driver.recover(&opened).await;
         until("recovery passes", || {
-            harness.driver.passes.borrow().is_empty()
+            harness.driver.state.borrow().passes.is_empty()
         })
         .await;
         let (harness, opened) = harness.restart().await;
         assert!(opened.recovered.is_empty());
         harness.driver.recover(&opened).await;
         until("recovery passes", || {
-            harness.driver.passes.borrow().is_empty()
+            harness.driver.state.borrow().passes.is_empty()
         })
         .await;
         settle_quietly().await;
@@ -321,6 +321,41 @@ fn a_run_only_operation_dispatches_like_a_declared_call_and_holds_completion_unt
             })
         );
         assert_eq!(harness.managed.count(), 2);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn executor_readiness_can_replace_a_deferred_run_during_recovery() {
+    use crate::workflows::driver::recovery::Retry;
+
+    on_local(async {
+        let harness = Harness::open().await;
+        let driver = Rc::downgrade(&harness.driver);
+        let observed = Rc::new(Cell::new(None));
+        let outcome = observed.clone();
+        harness.admission.on_ready.replace(Some(Box::new(move || {
+            let driver = driver.upgrade().unwrap();
+            let available = driver.state.try_borrow_mut().is_ok();
+            outcome.set(Some(available));
+            if available {
+                driver.defer(RUN, 2, Retry::DeadlineExceeded);
+            }
+        })));
+        harness
+            .driver
+            .defer(RUN, 1, Retry::Plan(BTreeSet::from([EXECUTOR.into()])));
+        until("executor readiness callback", || observed.get().is_some()).await;
+        assert_eq!(
+            observed.get(),
+            Some(true),
+            "executor readiness retained the driver borrow"
+        );
+        assert_eq!(
+            harness.driver.deferred_diagnostic(RUN, 2).unwrap().code,
+            "workflow-evaluation-deadline"
+        );
+        assert!(!harness.driver.state.borrow().passes.contains_key(RUN));
         harness.close().await;
     });
 }

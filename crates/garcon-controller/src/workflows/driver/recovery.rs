@@ -20,7 +20,7 @@ pub(super) struct Deferred {
     pub(super) retry: Retry,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum Retry {
     Plan(BTreeSet<String>),
     Scripts(BTreeSet<String>),
@@ -68,7 +68,7 @@ impl WorkflowDriver {
         }
         let mut steps = EventLoopSteps::new("workflow recovery wakes");
         for run_id in &opened.active_run_ids {
-            if self.sealed.get() {
+            if self.sealed() {
                 return;
             }
             self.wake(run_id);
@@ -83,22 +83,24 @@ impl WorkflowDriver {
         id: &str,
         version: u64,
     ) -> Option<WorkflowDiagnostic> {
-        self.deferred
+        self.state
             .borrow()
+            .deferred
             .get(id)
             .filter(|d| d.version == version)
             .map(|d| d.retry.diagnostic())
     }
 
     pub(super) fn clear_deferred(&self, id: &str) {
-        self.deferred.borrow_mut().remove(id);
+        self.state.borrow_mut().deferred.remove(id);
     }
 
     pub(super) fn defer(&self, id: &str, version: u64, retry: Retry) -> PassEnd {
         let retry = if retry == Retry::Evaluator
             && self
-                .deferred
+                .state
                 .borrow()
+                .deferred
                 .get(id)
                 .is_some_and(|d| d.version == version && d.retry == Retry::Ready)
         {
@@ -110,22 +112,27 @@ impl WorkflowDriver {
             return PassEnd::Done;
         };
         match &retry {
-            Retry::Evaluator if !self.probing_evaluator.replace(true) => {
+            Retry::Evaluator
+                if !std::mem::replace(&mut self.state.borrow_mut().probing_evaluator, true) =>
+            {
                 self.tasks.spawn_local(async move {
                     driver.wait_for_evaluator().await;
-                    driver.probing_evaluator.set(false);
+                    driver.state.borrow_mut().probing_evaluator = false;
                 });
             }
-            Retry::Plan(_) | Retry::Scripts(_) if !self.probing_executors.replace(true) => {
+            Retry::Plan(_) | Retry::Scripts(_)
+                if !std::mem::replace(&mut self.state.borrow_mut().probing_executors, true) =>
+            {
                 self.tasks.spawn_local(async move {
                     driver.wait_for_executors().await;
-                    driver.probing_executors.set(false);
+                    driver.state.borrow_mut().probing_executors = false;
                 });
             }
             _ => {}
         }
-        self.deferred
+        self.state
             .borrow_mut()
+            .deferred
             .insert(id.to_owned(), Deferred { version, retry });
         PassEnd::Deferred
     }
@@ -141,10 +148,11 @@ impl WorkflowDriver {
     }
 
     async fn wait_for_evaluator(&self) {
-        while !self.sealed.get()
+        while !self.sealed()
             && self
-                .deferred
+                .state
                 .borrow()
+                .deferred
                 .values()
                 .any(|d| d.retry == Retry::Evaluator)
         {
@@ -157,8 +165,9 @@ impl WorkflowDriver {
                 break;
             }
             let pending: Vec<_> = self
-                .deferred
+                .state
                 .borrow()
+                .deferred
                 .iter()
                 .filter(|(_, d)| d.retry == Retry::Evaluator)
                 .map(|(id, d)| (id.clone(), d.version))
@@ -176,13 +185,17 @@ impl WorkflowDriver {
                 break;
             }
             for (id, version) in pending {
-                if let Some(d) = self.deferred.borrow_mut().get_mut(&id)
-                    && d.version == version
-                    && d.retry == Retry::Evaluator
                 {
+                    let mut state = self.state.borrow_mut();
+                    let Some(d) = state.deferred.get_mut(&id) else {
+                        continue;
+                    };
+                    if d.version != version || d.retry != Retry::Evaluator {
+                        continue;
+                    }
                     d.retry = Retry::Ready;
-                    self.wake(&id);
                 }
+                self.wake(&id);
             }
         }
     }
@@ -215,14 +228,14 @@ impl WorkflowDriver {
     }
 
     async fn wait_for_executors(&self) {
-        while !self.sealed.get() {
+        while !self.sealed() {
             tokio::select! {
                 () = self.cancel.cancelled() => return,
                 () = tokio::time::sleep(PROBE_INTERVAL) => {}
             }
             let mut pending = BTreeMap::new();
             let mut targets = BTreeSet::new();
-            for (id, deferred) in self.deferred.borrow().iter() {
+            for (id, deferred) in self.state.borrow().deferred.iter() {
                 match &deferred.retry {
                     Retry::Scripts(waiting) => targets.extend(waiting.iter().cloned()),
                     Retry::Plan(_) => {}
@@ -235,17 +248,29 @@ impl WorkflowDriver {
             }
             let ready = self.probe_executors(targets).await;
             for (id, version) in pending {
-                let resume = self.deferred.borrow().get(&id).is_some_and(|d| {
-                    d.version == version
-                        && match &d.retry {
-                            Retry::Scripts(waiting) => !waiting.is_disjoint(&ready),
-                            Retry::Plan(executors) => executors
-                                .iter()
-                                .all(|executor| self.deps.admission.executor_ready(executor)),
-                            _ => false,
-                        }
-                });
-                if resume {
+                let retry = self
+                    .state
+                    .borrow()
+                    .deferred
+                    .get(&id)
+                    .filter(|d| d.version == version)
+                    .map(|d| d.retry.clone());
+                let Some(retry) = retry else { continue };
+                let resume = match &retry {
+                    Retry::Scripts(waiting) => !waiting.is_disjoint(&ready),
+                    Retry::Plan(executors) => executors
+                        .iter()
+                        .all(|executor| self.deps.admission.executor_ready(executor)),
+                    _ => false,
+                };
+                if resume
+                    && self
+                        .state
+                        .borrow()
+                        .deferred
+                        .get(&id)
+                        .is_some_and(|d| d.version == version && d.retry == retry)
+                {
                     self.clear_deferred(&id);
                     self.wake(&id);
                 }
