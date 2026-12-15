@@ -245,6 +245,10 @@ export class ExecutionBackendFixture {
     };
     let controller: GarconProcess | null = null;
     try {
+      if (this.backend === 'remote-controller-dials' && this.#executorId && !this.#worker
+        && !this.interceptConnection && workerConnection?.kind === 'listen') {
+        await launchWorker(workerConnection);
+      }
       controller = await GarconProcess.start({ ...options, port });
       options.onListenerReady?.(controller.baseUrl);
       this.#controllerUrl = controller.baseUrl;

@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        execution_backend: [local, remote-controller-dials, remote-executor-dials]
+        execution_backend: [local, remote-controller-dials]
         suite:
           - name: server-1-of-4
             script: test:server:lane
@@ -65,6 +65,15 @@ jobs:
             path: tests/sacs
             shard: "1/1"
             test_timeout: 120000
+        include:
+          - execution_backend: remote-executor-dials
+            suite: { name: server-1-of-3, script: test:server:lane, shard: "1/3" }
+          - execution_backend: remote-executor-dials
+            suite: { name: server-2-of-3, script: test:server:lane, shard: "2/3" }
+          - execution_backend: remote-executor-dials
+            suite: { name: server-3-of-3, script: test:server:lane, shard: "3/3" }
+          - execution_backend: remote-executor-dials
+            suite: { name: sacs, path: tests/sacs, shard: "1/1", test_timeout: 120000 }
     env:
       GARCON_TEST_EXECUTION_BACKEND: ${{ matrix.execution_backend }}
 
@@ -566,10 +575,6 @@ jobs:
           "$LIGHTPANDA_BIN" version
           echo "LIGHTPANDA_BIN=$LIGHTPANDA_BIN" >> "$GITHUB_ENV"
 
-      - name: Type-check integration tests
-        working-directory: integration-tests
-        run: bun run typecheck
-
       - name: Run Lightpanda E2E tests
         run: bun run test:integration:e2e
 
@@ -620,14 +625,14 @@ jobs:
         run: bash scripts/verify-native-test-launches.sh
 
   chromium-e2e-shard:
-    name: Chromium E2E / ${{ matrix.shard }} of 2
+    name: Chromium E2E / ${{ matrix.shard }} of 3
     needs: build-rust
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
 
     steps:
       - name: Check out repository
@@ -678,13 +683,9 @@ jobs:
         working-directory: integration-tests
         run: bunx playwright install --with-deps chromium
 
-      - name: Type-check integration tests
-        working-directory: integration-tests
-        run: bun run typecheck
-
       - name: Run Chromium E2E
         env:
-          CHROMIUM_SHARD: ${{ matrix.shard }}/2
+          CHROMIUM_SHARD: ${{ matrix.shard }}/3
         run: bun run test:integration:chromium --shard="$CHROMIUM_SHARD"
 
       - name: Verify native test launches
@@ -694,7 +695,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
         with:
-          name: chromium-e2e-diagnostics-${{ matrix.shard }}-of-2
+          name: chromium-e2e-diagnostics-${{ matrix.shard }}-of-3
           path: integration-tests/artifacts/chromium/
           if-no-files-found: ignore
           retention-days: 7

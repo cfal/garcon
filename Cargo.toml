@@ -160,9 +160,8 @@ panic = "unwind"
 # debug and strip stay at the release defaults: no debug info, but the symbol
 # table is kept, so contained-panic backtraces still name their functions.
 
-# Runs the CI workspace tests optimized, as release does, but with the debug
-# assertions and integer overflow checks that release compiles out.
 [profile.ci-test]
 inherits = "release"
+opt-level = 1
 debug-assertions = true
 overflow-checks = true
