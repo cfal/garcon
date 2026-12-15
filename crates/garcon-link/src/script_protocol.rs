@@ -342,7 +342,7 @@ mod tests {
             .map(|index| (1_700_000_000_000_001_u64 + index as u64).to_string())
             .collect::<Vec<_>>();
         let schedule = json!({
-            "kind":"schedule", "first_run":{"type":"after","minutes":1},
+            "first_run":{"type":"after","minutes":1},
             "busy":"queue", "body":"Sample"
         });
         let cases = [
@@ -357,6 +357,7 @@ mod tests {
                     ("provider_id", json!("x".repeat(257))),
                     ("reasoning_effort", json!("\ninvalid")),
                     ("ref", json!("not a ref")),
+                    ("fork", json!(true)),
                     (
                         "prompt",
                         json!("x".repeat(GARCON_START_PROMPT_MAX_BYTES + 1)),
@@ -393,7 +394,7 @@ mod tests {
                 ],
             ),
             (
-                schedule,
+                json!({"kind":"create_schedule", "definition":schedule}),
                 vec![
                     ("first_run", json!({"type":"after","minutes":0.5})),
                     ("first_run", json!({"type":"after-interval"})),
@@ -407,7 +408,7 @@ mod tests {
                 ],
             ),
             (
-                json!({"kind":"schedule", "first_run":{"type":"after-interval"}, "busy":"skip", "interval_minutes":5, "body":""}),
+                json!({"kind":"create_schedule", "definition":{"first_run":{"type":"after-interval"}, "busy":"skip", "interval_minutes":5, "body":""}}),
                 vec![(
                     "first_run",
                     json!({"type":"after-interval", "origin":"forged"}),
@@ -457,11 +458,18 @@ mod tests {
                 json!({"kind":"need","index":0,"call":call}).to_string()
             ))
         };
+        let mut retired = schedule;
+        retired["kind"] = json!("schedule");
+        assert!(shape.decode(&need(&retired)).is_err());
         for (call, invalid_fields) in cases {
             assert!(shape.decode(&need(&call)).is_ok(), "{}", call["kind"]);
             for (name, invalid) in invalid_fields {
                 let mut forged = call.clone();
-                forged[name] = invalid;
+                if call["kind"] == "create_schedule" {
+                    forged["definition"][name] = invalid;
+                } else {
+                    forged[name] = invalid;
+                }
                 assert!(
                     shape.decode(&need(&forged)).is_err(),
                     "{}.{name}",

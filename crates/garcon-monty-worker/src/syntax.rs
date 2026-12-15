@@ -5,8 +5,9 @@ use ruff_python_ast::{
 };
 use ruff_text_size::Ranged;
 use std::collections::BTreeSet;
-const SCRIPT: &str = "chat_id start_chat resume_chat stop_chat delete_chat send_message schedule list_children list_chats search_transcripts read_chat";
-const TICKETS: &str = "list read history create update claim release close reopen comment comment_edit comment_delete link unlink";
+const SCRIPT: &str = "chat_id start_chat resume_chat stop_chat delete_chat send_message list_children list_chats search_transcripts read_chat";
+const TICKETS: &str =
+    "list read history create update claim release close reopen comment link unlink";
 const DECLARE: &str = "agent shell user_decision workflow bundled_text";
 const OPS: &str = "run fork ask start_chat resume_chat stop_chat checkpoint list_chats search_transcripts read_chat send_message schedule sleep_until parallel each each_signal collect_signals";
 const PURE: &str = "len range enumerate sorted sum min max abs all any zip reversed round int float bool list dict tuple";
@@ -197,13 +198,25 @@ impl Gate<'_> {
         }
         let ticket = name
             .strip_prefix("tickets.")
-            .is_some_and(|x| has(TICKETS, x));
+            .is_some_and(|x| has(TICKETS, x) || matches!(x, "edit_comment" | "delete_comment"));
         let script = self.profile == Profile::Interactive
             && (has(SCRIPT, &name) || ticket || self.interactive_workspace_call(&name));
         let emit = self.profile == Profile::EmitOnly && name == "emit_signal";
         if script || emit {
             if !c.arguments.keywords.is_empty() {
                 self.fail(c)
+            }
+            if matches!(name.as_str(), "create_schedule" | "update_schedule")
+                && let Some(Expr::Dict(options)) = c.arguments.args.first()
+            {
+                let mut keys = BTreeSet::new();
+                for item in &options.items {
+                    if let Some(Expr::StringLiteral(key)) = &item.key
+                        && !keys.insert(key.value.to_str())
+                    {
+                        self.fail(c);
+                    }
+                }
             }
             let kind = if script { "script" } else { "emit" };
             self.edits.push((
@@ -219,7 +232,10 @@ impl Gate<'_> {
         let declaration = has(DECLARE, &name) && self.outer.is_empty();
         let op = name.split_once('.').is_some_and(|(r, m)| {
             self.receiver(r)
-                && (has(OPS, m) || m.strip_prefix("tickets.").is_some_and(|x| has(TICKETS, x)))
+                && (has(OPS, m)
+                    || m.strip_prefix("tickets.").is_some_and(|x| {
+                        has(TICKETS, x) || matches!(x, "comment_edit" | "comment_delete")
+                    }))
         }) && self.awaited == Some(c.start().to_usize());
         if declaration || op {
             if !self.callbacks(&name, &c.arguments) {

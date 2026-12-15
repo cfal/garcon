@@ -27,7 +27,7 @@ pub struct ScriptExportChat {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptHandoff {
+pub struct ScriptExportHandoff {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<ChatId>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -68,7 +68,7 @@ impl ScriptExportChat {
     }
 }
 
-impl ScriptHandoff {
+impl ScriptExportHandoff {
     pub fn is_valid(&self) -> bool {
         valid_page(self.cursor.as_deref(), self.limit_bytes)
             && self.context_window_size.is_none_or(|size| {
@@ -88,7 +88,7 @@ pub struct ScriptExportChatResult {
     pub next_cursor: Option<String>,
 }
 
-pub type ScriptHandoffResult = ScriptExportChatResult;
+pub type ScriptExportHandoffResult = ScriptExportChatResult;
 
 #[cfg(test)]
 mod tests {
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn projection_options_are_bounded_after_decode() {
         assert!(ScriptExportChat::default().is_valid());
-        assert!(ScriptHandoff::default().is_valid());
+        assert!(ScriptExportHandoff::default().is_valid());
         assert!(garcon_js::json::from_str::<ScriptExportChat>(r#"{"path":"out"}"#).is_err());
         for input in [
             r#"{"context_window_size":1023}"#,
@@ -120,7 +120,7 @@ mod tests {
             r#"{"cursor":"bad"}"#,
         ] {
             assert!(
-                !garcon_js::json::from_str::<ScriptHandoff>(input)
+                !garcon_js::json::from_str::<ScriptExportHandoff>(input)
                     .unwrap()
                     .is_valid()
             );

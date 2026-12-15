@@ -60,14 +60,6 @@ pub enum ScriptEffect {
         status: ScriptEffectStatus,
         recipients: Vec<ScriptMessageEffect>,
     },
-    Schedule {
-        call_index: u32,
-        status: ScriptEffectStatus,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        schedule_id: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        next_run_at: Option<String>,
-    },
     Workspace {
         call_index: u32,
         status: ScriptEffectStatus,
@@ -139,7 +131,6 @@ impl ScriptEffect {
             | Self::StopChat { status, .. }
             | Self::DeleteChat { status, .. }
             | Self::SendMessage { status, .. }
-            | Self::Schedule { status, .. }
             | Self::Workspace { status, .. }
             | Self::TicketWrite { status, .. } => *status,
         }
@@ -152,7 +143,6 @@ impl ScriptEffect {
             | Self::StopChat { call_index, .. }
             | Self::DeleteChat { call_index, .. }
             | Self::SendMessage { call_index, .. }
-            | Self::Schedule { call_index, .. }
             | Self::Workspace { call_index, .. }
             | Self::TicketWrite { call_index, .. } => *call_index,
         }
@@ -250,18 +240,6 @@ impl ScriptEffect {
                     } else {
                         Partial
                     }
-            }
-            Self::Schedule {
-                schedule_id,
-                next_run_at,
-                ..
-            } => {
-                matches!(status, Accepted | Rejected | Unknown)
-                    && schedule_id.as_deref().is_none_or(is_command_uuid)
-                    && next_run_at.as_ref().is_none_or(|value| {
-                        value.len() <= 32 && garcon_js::date_parse::date_parse(value).is_some()
-                    })
-                    && (status != Accepted || schedule_id.is_some() && next_run_at.is_some())
             }
             Self::TicketWrite {
                 reference, receipt, ..

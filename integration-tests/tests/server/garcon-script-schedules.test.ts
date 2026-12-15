@@ -9,9 +9,9 @@ import { withTimeout } from '../../support/deferred.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 const future = '2099-01-01T09:00:00.000Z';
-const once = { schedule: { type: 'once', run_at_utc: future }, busy: 'queue', body: 'Synthetic private reminder' };
+const once = { at: future, busy: 'queue', body: 'Synthetic private reminder' };
 const recurring = {
-  schedule: { type: 'recurring', first_run_at_utc: future, interval_minutes: 60, end_at_utc: '2099-02-01T09:00:00.000Z' },
+  at: future, every: '1h', end_at: '2099-02-01T09:00:00.000Z',
   busy: 'skip', body: 'Synthetic recurring reminder',
 };
 
@@ -64,7 +64,10 @@ function scheduleChat(fixture: IntegrationFixture) {
   async function write(operation: string, options: object, revision: number, scheduleId?: string) {
     const result = await call(operation, options);
     expect(result.status).toBe('ok');
-    expect(result.value).toEqual({ revision, schedule_id: scheduleId ?? expect.any(String) });
+    expect(result.value).toEqual({
+      revision, schedule_id: scheduleId ?? expect.any(String),
+      ...(operation === 'create_schedule' ? { next_run_at: future } : {}),
+    });
     expect(result.effects).toEqual([{ kind: 'workspace', operation, callIndex: 0, status: 'accepted' }]);
     return (result.value as { schedule_id: string }).schedule_id;
   }
@@ -88,7 +91,7 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
   await withIntegrationFixture('script-schedules', async fixture => {
     const { client } = fixture;
     const owner = scheduleChat(fixture);
-    const create = { definition: once, expected_revision: 0 };
+    const create = { ...once, expected_revision: 0 };
     await owner.denied('list_schedules');
     await owner.denied('create_schedule', create);
     expect(await client.getScheduledPrompts()).toEqual({ revision: 0, prompts: [], runLog: [] });
@@ -105,7 +108,8 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
     } }]);
     await owner.denied('get_schedule', id);
     await owner.rules({ read_schedules: 'allow', manage_schedules: 'deny' });
-    await owner.read('get_schedule', id, { ...id, revision: 1, enabled: true, definition: once });
+    await owner.read('get_schedule', id, { ...id, revision: 1, enabled: true, body: once.body, busy: once.busy, next_run_at: future });
+    await owner.denied('create_schedule', { every: '1h' });
     await owner.denied('delete_schedule', { ...id, expected_revision: 1 });
 
     const other = scheduleChat(fixture);
@@ -135,7 +139,7 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
     expect(disabled.prompts[0]?.enabled).toBe(false);
     for (const [operation, options] of [
       ['create_schedule', create],
-      ['update_schedule', { ...id, expected_revision: 1, definition: recurring }],
+      ['update_schedule', { ...id, expected_revision: 1, ...recurring }],
       ['enable_schedule', { ...id, expected_revision: 1 }],
       ['delete_schedule', { ...id, expected_revision: 1 }],
     ] as const) {
@@ -146,15 +150,38 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
     }
     await owner.rules({ schedule: 'deny', manage_schedules: 'allow' });
     await owner.denied('enable_schedule', { ...id, expected_revision: 2 });
-    await owner.denied('update_schedule', { ...id, expected_revision: 2, definition: recurring });
+    await owner.denied('update_schedule', { ...id, expected_revision: 2, ...recurring });
     expect(await client.getScheduledPrompts()).toEqual(disabled);
     await owner.rules({ schedule: 'allow', manage_schedules: 'allow' });
-    await owner.write('update_schedule', { ...id, expected_revision: 2, definition: recurring }, 3, schedule_id);
-    await owner.read('get_schedule', id, { ...id, revision: 3, enabled: false, definition: recurring });
+    await owner.write('update_schedule', { ...id, expected_revision: 2, ...recurring }, 3, schedule_id);
+    const updated = {
+      ...id, body: recurring.body, busy: recurring.busy, next_run_at: future,
+      interval_minutes: 60, end_at: recurring.end_at,
+    };
+    await owner.read('get_schedule', id, { ...updated, revision: 3, enabled: false });
     await owner.write('enable_schedule', { ...id, expected_revision: 3 }, 4, schedule_id);
-    await owner.read('get_schedule', id, { ...id, revision: 4, enabled: true, definition: recurring });
+    await owner.read('get_schedule', id, { ...updated, revision: 4, enabled: true });
     await owner.write('delete_schedule', { ...id, expected_revision: 4 }, 5, schedule_id);
     expect(await client.getScheduledPrompts()).toEqual({ revision: 5, prompts: [], runLog: [] });
+
+    const relative = await owner.call('create_schedule', { every: '1h' });
+    expect(relative.status).toBe('ok');
+    expect(relative.effects).toEqual([{ kind: 'workspace', operation: 'create_schedule', callIndex: 0, status: 'accepted' }]);
+    const receipt = relative.value as { schedule_id: string, next_run_at: string, revision: number };
+    expect(receipt.revision).toBe(6);
+    expect(typeof receipt.schedule_id).toBe('string');
+    expect(typeof receipt.next_run_at).toBe('string');
+    const relativeId = { schedule_id: receipt.schedule_id };
+    await owner.read('list_schedules', undefined, {
+      revision: 6, total: 1, items: [{ ...relativeId, enabled: true, next_run_at: receipt.next_run_at }],
+    });
+    await owner.read('get_schedule', relativeId, {
+      ...receipt, enabled: true, body: '', busy: 'queue', interval_minutes: 60,
+    });
+    await owner.write('update_schedule', { ...relativeId, expected_revision: 6, ...once }, 7, receipt.schedule_id);
+    await owner.read('get_schedule', relativeId, {
+      ...relativeId, revision: 7, enabled: true, body: once.body, busy: once.busy, next_run_at: future,
+    });
   }, {
     prepareControllerWorkspace: async ({ workspace }) => {
       await seedCurrentWorkspace(workspace);

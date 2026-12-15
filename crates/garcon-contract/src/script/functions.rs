@@ -14,7 +14,6 @@ pub enum ScriptFunction {
     StopChat,
     DeleteChat,
     SendMessage,
-    Schedule,
     ListChildren,
     ListChats,
     SearchTranscripts,
@@ -38,13 +37,13 @@ pub enum ScriptFunction {
     DisableSchedule,
     DeleteSchedule,
     ExportChat,
-    Handoff,
+    ExportHandoff,
     ForkChat,
     Ticket(TicketAction),
 }
 
 impl ScriptFunction {
-    pub const TOP_LEVEL: [Self; 32] = [
+    pub const TOP_LEVEL: [Self; 31] = [
         Self::ChatId,
         Self::SendMessage,
         Self::ListChildren,
@@ -52,7 +51,6 @@ impl ScriptFunction {
         Self::ResumeChat,
         Self::StopChat,
         Self::DeleteChat,
-        Self::Schedule,
         Self::ListChats,
         Self::SearchTranscripts,
         Self::ReadChat,
@@ -75,7 +73,7 @@ impl ScriptFunction {
         Self::DisableSchedule,
         Self::DeleteSchedule,
         Self::ExportChat,
-        Self::Handoff,
+        Self::ExportHandoff,
         Self::ForkChat,
     ];
 
@@ -101,7 +99,6 @@ impl ScriptFunction {
             Self::StopChat => "stop_chat",
             Self::DeleteChat => "delete_chat",
             Self::SendMessage => "send_message",
-            Self::Schedule => "schedule",
             Self::ListChildren => "list_children",
             Self::ListChats => "list_chats",
             Self::SearchTranscripts => "search_transcripts",
@@ -125,7 +122,7 @@ impl ScriptFunction {
             Self::DisableSchedule => "disable_schedule",
             Self::DeleteSchedule => "delete_schedule",
             Self::ExportChat => "export_chat",
-            Self::Handoff => "handoff",
+            Self::ExportHandoff => "export_handoff",
             Self::ForkChat => "fork_chat",
             Self::Ticket(Ticket::Create) => "tickets.create",
             Self::Ticket(Ticket::Update) => "tickets.update",
@@ -134,8 +131,8 @@ impl ScriptFunction {
             Self::Ticket(Ticket::Reopen) => "tickets.reopen",
             Self::Ticket(Ticket::Close) => "tickets.close",
             Self::Ticket(Ticket::Comment) => "tickets.comment",
-            Self::Ticket(Ticket::CommentEdit) => "tickets.comment_edit",
-            Self::Ticket(Ticket::CommentDelete) => "tickets.comment_delete",
+            Self::Ticket(Ticket::CommentEdit) => "tickets.edit_comment",
+            Self::Ticket(Ticket::CommentDelete) => "tickets.delete_comment",
             Self::Ticket(Ticket::Link) => "tickets.link",
             Self::Ticket(Ticket::Unlink) => "tickets.unlink",
             Self::Ticket(Ticket::List) => "tickets.list",
@@ -153,7 +150,6 @@ impl ScriptFunction {
             Self::StopChat => Key::StopChat,
             Self::DeleteChat => Key::DeleteChat,
             Self::SendMessage => Key::SendMessage,
-            Self::Schedule => Key::Schedule,
             Self::ListChildren => Key::ListChildren,
             Self::ListChats => Key::ListChats,
             Self::SearchTranscripts => Key::SearchTranscripts,
@@ -173,7 +169,7 @@ impl ScriptFunction {
             | Self::EnableSchedule
             | Self::DisableSchedule
             | Self::DeleteSchedule => Key::ManageSchedules,
-            Self::ExportChat | Self::Handoff => Key::ExportChat,
+            Self::ExportChat | Self::ExportHandoff => Key::ExportChat,
             Self::ForkChat => Key::ForkChat,
             Self::Ticket(TicketAction::List | TicketAction::Read | TicketAction::History) => {
                 Key::ReadTickets
@@ -195,7 +191,6 @@ impl ScriptCall {
             Self::StopChat(_) => Function::StopChat,
             Self::DeleteChat(_) => Function::DeleteChat,
             Self::SendMessage(_) => Function::SendMessage,
-            Self::Schedule(_) => Function::Schedule,
             Self::ListChildren { .. } => Function::ListChildren,
             Self::ListChats(_) => Function::ListChats,
             Self::SearchTranscripts(_) => Function::SearchTranscripts,
@@ -219,7 +214,7 @@ impl ScriptCall {
             Self::DisableSchedule(_) => Function::DisableSchedule,
             Self::DeleteSchedule(_) => Function::DeleteSchedule,
             Self::ExportChat(_) => Function::ExportChat,
-            Self::Handoff(_) => Function::Handoff,
+            Self::ExportHandoff(_) => Function::ExportHandoff,
             Self::ForkChat(_) => Function::ForkChat,
             Self::TicketRead { payload, .. } => Function::Ticket(match payload {
                 TicketReadPayload::List { .. } => Ticket::List,

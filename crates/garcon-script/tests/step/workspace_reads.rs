@@ -225,7 +225,7 @@ fn workspace_calls_require_a_single_typed_dictionary_unless_optional() {
         "list_schedules",
         "schedule_history",
         "export_chat",
-        "handoff",
+        "export_handoff",
     ] {
         let call = next(&request(&format!("return {name}()")));
         assert_eq!(call.function().qualified_name(), name);
@@ -265,7 +265,6 @@ fn replay_checks_the_exact_operation_and_target_before_returning_plain_data() {
 
 #[test]
 fn required_workspace_options_round_trip_as_typed_calls() {
-    let definition = json!({"busy":"queue","body":"sample","schedule":{"type":"once","run_at_utc":"2030-01-01T00:00:00.000Z"}});
     let change = json!({"schedule_id":"job","expected_revision":2});
     for (name, options) in [
         ("add_row", json!({"body":"sample"})),
@@ -273,10 +272,10 @@ fn required_workspace_options_round_trip_as_typed_calls() {
         ("rename_chat", json!({"title":"sample"})),
         ("set_chat_tags", json!({"tags":[]})),
         ("get_schedule", json!({"schedule_id":"job"})),
-        ("create_schedule", json!({"definition":definition})),
+        ("create_schedule", json!({"after":"10m"})),
         (
             "update_schedule",
-            json!({"definition":definition,"schedule_id":"job","expected_revision":2}),
+            json!({"every":"1h","schedule_id":"job","expected_revision":2}),
         ),
         ("enable_schedule", change.clone()),
         ("disable_schedule", change.clone()),
@@ -305,4 +304,87 @@ fn stop_and_delete_require_matching_chat_receipts() {
         remember(&mut script, &call, answer);
         fails(&script, ScriptErrorCode::HistoryMismatch);
     }
+}
+
+#[test]
+fn interactive_ticket_and_history_options_use_the_new_spelling() {
+    assert_eq!(
+        next(&request("return tickets.list()")),
+        next(&request("return tickets.list({})"))
+    );
+    let ScriptCall::StartChat(start) = next(&request(
+        "return start_chat({'prompt':'hello','copy_history':True})",
+    )) else {
+        panic!()
+    };
+    assert!(start.copy_history);
+    let mut options = json!({"ticket_id":"G-1","expected_revision":3,"comment_id":"00000000-0000-4000-8000-000000000001"});
+    for name in ["tickets.delete_comment", "tickets.edit_comment"] {
+        if name == "tickets.edit_comment" {
+            options["body"] = json!("Synthetic edit.");
+        }
+        let call = next(&request(&format!("return {name}({options})")));
+        assert_eq!(call.function().qualified_name(), name);
+    }
+}
+
+#[test]
+fn interactive_calls_reject_retired_names_and_invalid_options() {
+    for source in [
+        "return tickets.comment_edit({})",
+        "return tickets.comment_delete({})",
+        "return handoff()",
+        "return schedule({'after':'5m'})",
+        "return create_schedule({'after':'5m','after':'10m'})",
+    ] {
+        fails(&request(source), ScriptErrorCode::Syntax);
+    }
+    for source in [
+        "return tickets.list({}, {})",
+        "return tickets.read()",
+        "return start_chat({'prompt':'hello','fork':True})",
+        "return create_schedule()",
+        "return create_schedule({})",
+        "return create_schedule({'after':'5m','definition':{}})",
+        "return create_schedule({'after':'5m','schedule_id':'job'})",
+        "return update_schedule({'schedule_id':'job','expected_revision':1,'definition':{}})",
+        "return update_schedule({'schedule_id':'job','every':'1h'})",
+        "return update_schedule({'expected_revision':1,'every':'1h'})",
+        "return update_schedule({'schedule_id':'job','expected_revision':1,'every':'1h','extra':0})",
+    ] {
+        fails(&request(source), ScriptErrorCode::InvalidArgument);
+    }
+}
+
+#[test]
+fn recurring_schedule_uses_duration_defaults_and_replays_flat_results() {
+    let mut script = request("return create_schedule({'every':'1h','expected_revision':2})");
+    let call = next(&script);
+    let ScriptCall::CreateSchedule(input) = &call else {
+        panic!()
+    };
+    assert_eq!(input.expected_revision, Some(2));
+    assert_eq!(input.definition.interval_minutes, Some(60));
+    assert!(input.definition.body.is_empty());
+    assert_eq!(json!(input.definition.busy), json!("queue"));
+    let mut result =
+        json!({"schedule_id":"job","revision":3,"next_run_at":"2030-01-01T00:00:00.000Z"});
+    let mut answer = result.clone();
+    answer["kind"] = json!("create_schedule");
+    remember(&mut script, &call, answer);
+    done(&script, result.clone());
+
+    let mut script = request("return get_schedule({'schedule_id':'job'})");
+    let call = next(&script);
+    result["enabled"] = json!(true);
+    result["busy"] = json!("queue");
+    result["body"] = json!("");
+    result["interval_minutes"] = json!(60);
+    let mut answer = result.clone();
+    answer["kind"] = json!("get_schedule");
+    remember(&mut script, &call, answer.clone());
+    done(&script, result);
+    answer["schedule_id"] = json!("other");
+    remember(&mut script, &call, answer);
+    fails(&script, ScriptErrorCode::HistoryMismatch);
 }

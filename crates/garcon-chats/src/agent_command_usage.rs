@@ -103,7 +103,6 @@ enum ScriptOperationFamily {
     Stop,
     Delete,
     Send,
-    Schedule,
     ListChildren,
     List,
     Search,
@@ -129,7 +128,6 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             ScriptCall::DeleteChat(_) => Self::Delete,
             ScriptCall::StopChat(_) => Self::Stop,
             ScriptCall::SendMessage(_) => Self::Send,
-            ScriptCall::Schedule(_) => Self::Schedule,
             ScriptCall::ListChildren { .. } => Self::ListChildren,
             ScriptCall::ListChats(_) => Self::List,
             ScriptCall::SearchTranscripts(_) => Self::Search,
@@ -151,7 +149,7 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             | ScriptCall::EnableSchedule(_)
             | ScriptCall::DisableSchedule(_)
             | ScriptCall::DeleteSchedule(_) => Self::ManageSchedules,
-            ScriptCall::ExportChat(_) | ScriptCall::Handoff(_) => Self::ExportChat,
+            ScriptCall::ExportChat(_) | ScriptCall::ExportHandoff(_) => Self::ExportChat,
             ScriptCall::ForkChat(_) => Self::ForkChat,
             ScriptCall::TicketRead { .. } => Self::ReadTickets,
             ScriptCall::TicketWrite { .. } => Self::WriteTickets,

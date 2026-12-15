@@ -34,7 +34,7 @@ fn recipes() -> Vec<Recipe> {
         Recipe {
             xml: r#"<garcon-start-agent ref="start-1" fork="true" agent="claude" model="synthetic">Check A & B.</garcon-start-agent>"#.into(),
             python: "return start_chat(args)",
-            args: json!({"prompt":"Check A & B.","ref":"start-1","notify":true,"fork":true,"agent_id":"claude","model":"synthetic"}),
+            args: json!({"prompt":"Check A & B.","ref":"start-1","notify":true,"copy_history":true,"agent_id":"claude","model":"synthetic"}),
         },
         Recipe {
             xml: format!(r#"<garcon-resume-agent ref="resume-1" async="true" chat-id="{CHAT}">Continue.</garcon-resume-agent>"#),
@@ -48,7 +48,7 @@ fn recipes() -> Vec<Recipe> {
         },
         Recipe {
             xml: r#"<garcon-schedule in="5m" every="10m" until="2035-01-01T00:00:00Z" busy="skip">Check again.</garcon-schedule>"#.into(),
-            python: "return schedule(args)",
+            python: "return create_schedule(args)",
             args: json!({"after":"5m","every":"10m","end_at":"2035-01-01T00:00:00Z","busy":"skip","body":"Check again."}),
         },
         ticket("create", "return tickets.create(args)", "", r#"{"title":"Synthetic ticket","labels":["sample"]}"#, json!({"title":"Synthetic ticket","labels":["sample"]})),
@@ -58,8 +58,8 @@ fn recipes() -> Vec<Recipe> {
         ticket("reopen", "return tickets.reopen(args)", r#" ticket-id="G-1" expected-revision="3""#, "", json!({"ticket_id":"G-1","expected_revision":3})),
         ticket("close", "return tickets.close(args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"resolution":"done","comment":"Synthetic resolution."}"#, json!({"ticket_id":"G-1","expected_revision":3,"resolution":"done","comment":"Synthetic resolution."})),
         ticket("comment", "return tickets.comment(args)", r#" ticket-id="G-1""#, "Synthetic note.", json!({"ticket_id":"G-1","body":"Synthetic note."})),
-        ticket("comment-edit", "return tickets.comment_edit(args)", &format!(r#" ticket-id="G-1" comment-id="{COMMENT}" expected-revision="3""#), "Synthetic edit.", json!({"ticket_id":"G-1","comment_id":COMMENT,"expected_revision":3,"body":"Synthetic edit."})),
-        ticket("comment-delete", "return tickets.comment_delete(args)", &format!(r#" ticket-id="G-1" comment-id="{COMMENT}" expected-revision="3""#), "", json!({"ticket_id":"G-1","comment_id":COMMENT,"expected_revision":3})),
+        ticket("comment-edit", "return tickets.edit_comment(args)", &format!(r#" ticket-id="G-1" comment-id="{COMMENT}" expected-revision="3""#), "Synthetic edit.", json!({"ticket_id":"G-1","comment_id":COMMENT,"expected_revision":3,"body":"Synthetic edit."})),
+        ticket("comment-delete", "return tickets.delete_comment(args)", &format!(r#" ticket-id="G-1" comment-id="{COMMENT}" expected-revision="3""#), "", json!({"ticket_id":"G-1","comment_id":COMMENT,"expected_revision":3})),
         ticket("link", "return tickets.link(args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"targetId":"G-2","targetRevision":4,"kind":"related"}"#, json!({"ticket_id":"G-1","expected_revision":3,"target_id":"G-2","target_revision":4,"kind":"related"})),
         ticket("unlink", "return tickets.unlink(args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"targetId":"G-2","targetRevision":4,"kind":"related"}"#, json!({"ticket_id":"G-1","expected_revision":3,"target_id":"G-2","target_revision":4,"kind":"related"})),
         ticket("list", "return tickets.list(args)", "", r#"{"limit":5,"includeClosed":false}"#, json!({"limit":5,"include_closed":false})),
@@ -101,7 +101,8 @@ fn legacy(xml: &str) -> GarconEdgeCommand {
 
 fn expected_call(command: GarconEdgeCommand) -> ScriptCall {
     use garcon_contract::script::{
-        ScriptChildTarget, ScriptResumeChat, ScriptSchedule, ScriptSendMessage, ScriptStartChat,
+        ScriptChildTarget, ScriptCreateSchedule, ScriptResumeChat, ScriptSchedule,
+        ScriptSendMessage, ScriptStartChat,
     };
     match command {
         GarconEdgeCommand::GetChatId => ScriptCall::ChatId,
@@ -117,7 +118,7 @@ fn expected_call(command: GarconEdgeCommand) -> ScriptCall {
         GarconEdgeCommand::StartAgent(c) => ScriptCall::StartChat(Box::new(ScriptStartChat {
             prompt: c.prompt,
             title: c.title,
-            fork: c.fork,
+            copy_history: c.fork,
             agent_id: c.agent_id,
             executor_id: c.executor_id,
             provider_id: c.provider_id,
@@ -142,12 +143,15 @@ fn expected_call(command: GarconEdgeCommand) -> ScriptCall {
                 ScriptCall::StopChat(target)
             }
         }
-        GarconEdgeCommand::Schedule(c) => ScriptCall::Schedule(ScriptSchedule {
-            first_run: c.first_run,
-            interval_minutes: c.interval_minutes,
-            end_at: c.end_at_utc,
-            busy: c.busy_behavior,
-            body: c.body,
+        GarconEdgeCommand::Schedule(c) => ScriptCall::CreateSchedule(ScriptCreateSchedule {
+            expected_revision: None,
+            definition: ScriptSchedule {
+                first_run: c.first_run,
+                interval_minutes: c.interval_minutes,
+                end_at: c.end_at_utc,
+                busy: c.busy_behavior,
+                body: c.body,
+            },
         }),
         GarconEdgeCommand::Ticket(c) => match *c {
             GarconTicketCommand::Mutation(c) => ScriptCall::TicketWrite {
@@ -165,7 +169,6 @@ fn expected_call(command: GarconEdgeCommand) -> ScriptCall {
 fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
     use garcon_contract::script::{
         ScriptChatReceipt, ScriptChatTurn, ScriptMessageReceipt, ScriptMessageStatus,
-        ScriptScheduledPrompt,
     };
     use garcon_contract::ticket_commands::TicketReadPayload;
     use garcon_contract::tickets::{TicketCollectionVersion, TicketPage, TicketSequencePage};
@@ -232,25 +235,6 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
             Value::Array(request.recipients.iter().map(|chat_id| {
                 json!({"chat_id":chat_id,"status":"queued"})
             }).collect()),
-        ),
-        ScriptCall::Schedule(c) => (
-            ScriptCallResult::Schedule(ScriptScheduledPrompt {
-                schedule_id: "synthetic-schedule".into(),
-                next_run_at: "2034-01-01T00:05:00.000Z".into(),
-                interval_minutes: c.interval_minutes,
-                end_at: c.end_at.clone(),
-                busy: c.busy,
-            }),
-            {
-                let mut fields = json!({"schedule_id":"synthetic-schedule","next_run_at":"2034-01-01T00:05:00.000Z","busy":c.busy});
-                if let Some(interval) = c.interval_minutes {
-                    fields["interval_minutes"] = json!(interval);
-                }
-                if let Some(end_at) = &c.end_at {
-                    fields["end_at"] = json!(end_at);
-                }
-                fields
-            },
         ),
         ScriptCall::TicketWrite { .. } => {
             let receipt = serde_json::from_value(json!({
@@ -357,7 +341,7 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         ),
         ScriptCall::GetSchedule(_) => workspace_answer(
             ScriptCallResult::GetSchedule,
-            json!({"revision":1,"schedule_id":"schedule-1","enabled":true,"definition":{"schedule":{"type":"once","run_at_utc":"2030-01-01T09:00:00.000Z"},"busy":"skip","body":"Check progress"}}),
+            json!({"revision":1,"schedule_id":"schedule-1","enabled":true,"next_run_at":"2030-01-01T09:00:00.000Z","busy":"skip","body":"Check progress","interval_minutes":60,"end_at":"2030-01-02T09:00:00.000Z"}),
         ),
         ScriptCall::ScheduleHistory(_) => workspace_answer(
             ScriptCallResult::ScheduleHistory,
@@ -373,13 +357,13 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         ScriptCall::PinChat(_) => metadata(ScriptCallResult::PinChat),
         ScriptCall::UnpinChat(_) => metadata(ScriptCallResult::UnpinChat),
         ScriptCall::SetChatTags(_) => metadata(ScriptCallResult::SetChatTags),
-        ScriptCall::CreateSchedule(_) => schedule_write(ScriptCallResult::CreateSchedule),
+        ScriptCall::CreateSchedule(_) => workspace_answer(ScriptCallResult::CreateSchedule, json!({"schedule_id":"schedule-1","revision":2,"next_run_at":"2034-01-01T00:05:00.000Z"})),
         ScriptCall::UpdateSchedule(_) => schedule_write(ScriptCallResult::UpdateSchedule),
         ScriptCall::EnableSchedule(_) => schedule_write(ScriptCallResult::EnableSchedule),
         ScriptCall::DisableSchedule(_) => schedule_write(ScriptCallResult::DisableSchedule),
         ScriptCall::DeleteSchedule(_) => schedule_write(ScriptCallResult::DeleteSchedule),
         ScriptCall::ExportChat(_) => document(ScriptCallResult::ExportChat),
-        ScriptCall::Handoff(_) => document(ScriptCallResult::Handoff),
+        ScriptCall::ExportHandoff(_) => document(ScriptCallResult::ExportHandoff),
         ScriptCall::ReadChat(request) => (
             ScriptCallResult::ReadChat(serde_json::from_value(json!({
                 "chatId":request.chat_id,"transcriptViewId":"synthetic-view","messages":[],"truncated":false
@@ -536,6 +520,7 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         .skip(1)
         .map(|fence| fence.split_once("\n~~~").unwrap().0)
         .collect();
+    assert_eq!(ScriptFunction::all().count(), 45);
     assert_eq!(examples.len(), ScriptFunction::all().count() + 4);
     for function in ScriptFunction::all() {
         let prefix = format!("return {}(", function.qualified_name());
@@ -546,6 +531,34 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
     }
     assert!(text.contains("'include': ['tool-calls']"));
     run_examples(examples);
+}
+
+#[test]
+fn tickets_list_without_options_matches_an_empty_dictionary() {
+    let first = |source: &str| {
+        step(
+            &ScriptStepRequest {
+                version: SCRIPT_VERSION,
+                source: source.to_owned(),
+                profile: ScriptProfile::Interactive {
+                    persist: None,
+                    args: None,
+                },
+                answers: vec![],
+            },
+            &Interrupt::new(),
+        )
+    };
+    let implicit = first("return tickets.list()");
+    assert!(matches!(
+        implicit,
+        ScriptStepReply::Need {
+            call: ScriptCall::TicketRead { .. },
+            ..
+        }
+    ));
+    assert_eq!(implicit, first("return tickets.list({})"));
+    run_examples(["return tickets.list()"]);
 }
 
 #[test]
@@ -603,9 +616,9 @@ fn companion_script_examples_cover_correlated_results_and_explicit_removal() {
         "return resume_chat('1700000000000001', 'Continue the example review.', { 'notify': True, 'ref': 'sample-follow-up' })",
         "return stop_chat('1700000000000001')",
         "return delete_chat('1700000000000001')",
-        "return schedule({ 'after': '15m', 'body': 'Check the sample build.' })",
-        "return schedule({ 'every': '1h', 'busy': 'skip' })",
-        "return schedule({ 'at': '2034-01-01T09:00:00Z', 'every': '1d', 'end_at': '2034-01-05T09:00:00Z', 'body': 'Check the sample status for {{chat_id}}.' })",
+        "return create_schedule({ 'after': '15m', 'body': 'Check the sample build.' })",
+        "return create_schedule({ 'every': '1h', 'busy': 'skip' })",
+        "return create_schedule({ 'at': '2034-01-01T09:00:00Z', 'every': '1d', 'end_at': '2034-01-05T09:00:00Z', 'body': 'Check the sample status for {{chat_id}}.' })",
         "return tickets.list({ 'ready': True, 'limit': 10 })",
         "return tickets.create({ 'title': 'Preserve example drafts', 'priority': 1, 'ref': 'sample-create' })",
         "return tickets.update({ 'ticket_id': 'G-1', 'expected_revision': 2, 'patch': { 'assignee': tickets.clear }, 'ref': 'sample-unassign' })",

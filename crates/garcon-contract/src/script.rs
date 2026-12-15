@@ -248,7 +248,6 @@ pub enum ScriptCall {
     StopChat(ScriptChildTarget),
     DeleteChat(ScriptChildTarget),
     SendMessage(ScriptSendMessage),
-    Schedule(ScriptSchedule),
     ListChildren {
         limit: u32,
         offset: u64,
@@ -278,7 +277,7 @@ pub enum ScriptCall {
     DisableSchedule(ScriptDisableSchedule),
     DeleteSchedule(ScriptDeleteSchedule),
     ExportChat(ScriptExportChat),
-    Handoff(ScriptHandoff),
+    ExportHandoff(ScriptExportHandoff),
     ForkChat(ScriptForkChat),
     TicketWrite {
         #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
@@ -409,7 +408,6 @@ pub enum ScriptCallResult {
     SendMessage {
         recipients: Vec<ScriptMessageReceipt>,
     },
-    Schedule(ScriptScheduledPrompt),
     ListChildren(crate::workspace_reads::ListChatsPage),
     ListChats(crate::workspace_reads::ListChatsPage),
     SearchTranscripts(
@@ -436,7 +434,7 @@ pub enum ScriptCallResult {
     DisableSchedule(ScriptDisableScheduleResult),
     DeleteSchedule(ScriptDeleteScheduleResult),
     ExportChat(ScriptExportChatResult),
-    Handoff(ScriptHandoffResult),
+    ExportHandoff(ScriptExportHandoffResult),
     ForkChat(ScriptForkChatResult),
     TicketWrite(crate::garcon_ticket_result::TicketMutationReceipt),
     TicketList(crate::tickets::TicketPage),

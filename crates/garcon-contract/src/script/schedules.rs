@@ -1,9 +1,11 @@
-use super::{SCRIPT_MAX_VALUE_BYTES, script_fits_encoded};
+use super::{SCRIPT_MAX_VALUE_BYTES, ScriptSchedule, script_fits_encoded};
 use crate::{
     garcon_schedule::{garcon_schedule_body_is_valid, parse_garcon_schedule_instant},
+    schedule_duration::{SCHEDULE_IN_MAX_DELAY_MINUTES, SCHEDULE_IN_MIN_DELAY_MINUTES},
     scheduled_prompts::{
         SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX, SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN,
-        SCHEDULED_PROMPT_MAX_COUNT, ScheduledPromptBusyBehavior, ScheduledPromptRunOutcome,
+        SCHEDULED_PROMPT_MAX_COUNT, ScheduleForChatFirstRun, ScheduledPromptBusyBehavior,
+        ScheduledPromptRunOutcome,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -68,48 +70,32 @@ impl ScriptScheduleHistory {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ScriptScheduleDefinition {
-    pub schedule: ScriptScheduleTiming,
-    pub busy: ScheduledPromptBusyBehavior,
-    pub body: String,
+fn canonical_instant(text: &str) -> bool {
+    parse_garcon_schedule_instant(text).as_deref() == Some(text)
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, tag = "type", rename_all = "snake_case")]
-pub enum ScriptScheduleTiming {
-    Once {
-        run_at_utc: String,
-    },
-    Recurring {
-        first_run_at_utc: String,
-        interval_minutes: u64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        end_at_utc: Option<String>,
-    },
+fn valid_recurrence(interval: Option<u64>, end: Option<&str>) -> bool {
+    interval.is_none_or(|minutes| {
+        (SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN..=SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX)
+            .contains(&minutes)
+    }) && end.is_none_or(|at| interval.is_some() && canonical_instant(at))
 }
 
-impl ScriptScheduleDefinition {
+impl ScriptSchedule {
     pub fn is_valid(&self) -> bool {
-        let instant = |s: &str| parse_garcon_schedule_instant(s).as_deref() == Some(s);
-        let timing = match &self.schedule {
-            ScriptScheduleTiming::Once { run_at_utc } => instant(run_at_utc),
-            ScriptScheduleTiming::Recurring {
-                first_run_at_utc,
-                interval_minutes,
-                end_at_utc,
-            } => {
-                instant(first_run_at_utc)
-                    && (SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN
-                        ..=SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX)
-                        .contains(interval_minutes)
-                    && end_at_utc
-                        .as_ref()
-                        .is_none_or(|end| instant(end) && end >= first_run_at_utc)
+        let first_run_valid = match &self.first_run {
+            ScheduleForChatFirstRun::After { minutes } => {
+                minutes.0.fract() == 0.0
+                    && (SCHEDULE_IN_MIN_DELAY_MINUTES as f64..=SCHEDULE_IN_MAX_DELAY_MINUTES as f64)
+                        .contains(&minutes.0)
+            }
+            ScheduleForChatFirstRun::AfterInterval => self.interval_minutes.is_some(),
+            ScheduleForChatFirstRun::At { at_utc } => {
+                canonical_instant(at_utc) && self.end_at.as_ref().is_none_or(|end| end >= at_utc)
             }
         };
-        timing
+        first_run_valid
+            && valid_recurrence(self.interval_minutes, self.end_at.as_deref())
             && script_fits_encoded(self, SCRIPT_MAX_VALUE_BYTES - 1024)
             && garcon_schedule_body_is_valid(&self.body)
     }
@@ -118,7 +104,7 @@ impl ScriptScheduleDefinition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptCreateSchedule {
-    pub definition: ScriptScheduleDefinition,
+    pub definition: ScriptSchedule,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<u64>,
 }
@@ -133,7 +119,7 @@ impl ScriptCreateSchedule {
 #[serde(deny_unknown_fields)]
 pub struct ScriptUpdateSchedule {
     pub schedule_id: String,
-    pub definition: ScriptScheduleDefinition,
+    pub definition: ScriptSchedule,
     pub expected_revision: u64,
 }
 
@@ -183,7 +169,27 @@ pub struct ScriptGetScheduleResult {
     pub revision: u64,
     pub schedule_id: String,
     pub enabled: bool,
-    pub definition: ScriptScheduleDefinition,
+    pub next_run_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interval_minutes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_at: Option<String>,
+    pub busy: ScheduledPromptBusyBehavior,
+    pub body: String,
+}
+
+impl ScriptGetScheduleResult {
+    pub fn is_valid(&self) -> bool {
+        valid_id(&self.schedule_id)
+            && valid_revision(self.revision)
+            && canonical_instant(&self.next_run_at)
+            && valid_recurrence(self.interval_minutes, self.end_at.as_deref())
+            && self
+                .end_at
+                .as_ref()
+                .is_none_or(|end| end >= &self.next_run_at)
+            && garcon_schedule_body_is_valid(&self.body)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -205,12 +211,27 @@ pub struct ScriptScheduleHistoryResult {
 pub struct ScriptCreateScheduleResult {
     pub revision: u64,
     pub schedule_id: String,
+    pub next_run_at: String,
 }
 
-pub type ScriptUpdateScheduleResult = ScriptCreateScheduleResult;
-pub type ScriptEnableScheduleResult = ScriptCreateScheduleResult;
-pub type ScriptDisableScheduleResult = ScriptCreateScheduleResult;
-pub type ScriptDeleteScheduleResult = ScriptCreateScheduleResult;
+impl ScriptCreateScheduleResult {
+    pub fn is_valid(&self) -> bool {
+        valid_id(&self.schedule_id)
+            && valid_revision(self.revision)
+            && canonical_instant(&self.next_run_at)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptUpdateScheduleResult {
+    pub revision: u64,
+    pub schedule_id: String,
+}
+
+pub type ScriptEnableScheduleResult = ScriptUpdateScheduleResult;
+pub type ScriptDisableScheduleResult = ScriptUpdateScheduleResult;
+pub type ScriptDeleteScheduleResult = ScriptUpdateScheduleResult;
 
 #[cfg(test)]
 mod tests {
@@ -249,10 +270,10 @@ mod tests {
     }
     #[test]
     fn rejects_target_overrides_and_invalid_recurrences() {
-        let mut data = json!({"definition":{"busy":"skip","body":"test","schedule":{"type":"recurring","first_run_at_utc":"2030-01-01T00:00:00.000Z","interval_minutes":5}}});
+        let mut data = json!({"definition":{"busy":"skip","body":"test","first_run":{"type":"at","atUtc":"2030-01-01T00:00:00.000Z"},"interval_minutes":5}});
         let parse = |value| serde_json::from_value::<ScriptCreateSchedule>(value);
         assert!(parse(data.clone()).unwrap().is_valid());
-        data["definition"]["schedule"]["interval_minutes"] = json!(0);
+        data["definition"]["interval_minutes"] = json!(0);
         assert!(!parse(data.clone()).unwrap().is_valid());
         data["definition"]["target"] = json!({"type":"new-chat"});
         assert!(parse(data).is_err());

@@ -1,6 +1,7 @@
 use super::*;
 use garcon_contract::{
     garcon_schedule::{garcon_schedule_action_content, parse_garcon_schedule_action},
+    schedule_duration::schedule_in_run_at,
     scheduled_prompts::*,
     script::*,
 };
@@ -33,24 +34,35 @@ impl Target {
         Self::capture(chats, &self.chat).is_some_and(|now| now.selection == self.selection)
     }
 
-    fn definition(&self, input: &ScriptScheduleDefinition) -> ScheduledPromptDefinitionInput {
-        let schedule = match &input.schedule {
-            ScriptScheduleTiming::Once { run_at_utc } => {
-                ScheduledPromptScheduleInput::Once(OneOffScheduleInput {
-                    run_at_utc: run_at_utc.clone(),
+    fn definition(
+        &self,
+        input: &ScriptSchedule,
+        now_ms: i64,
+    ) -> ExecutorResult<ScheduledPromptDefinitionInput> {
+        if !input.is_valid() {
+            return Err(LockAborted.into());
+        }
+        let first = match &input.first_run {
+            ScheduleForChatFirstRun::At { at_utc } => at_utc.clone(),
+            ScheduleForChatFirstRun::After { minutes } => schedule_in_run_at(now_ms, minutes.0)?,
+            ScheduleForChatFirstRun::AfterInterval => {
+                schedule_in_run_at(now_ms, input.interval_minutes.ok_or(LockAborted)? as f64)?
+            }
+        };
+        if input.end_at.as_ref().is_some_and(|end| end < &first) {
+            return Err(LockAborted.into());
+        }
+        let schedule = match input.interval_minutes {
+            None => ScheduledPromptScheduleInput::Once(OneOffScheduleInput { run_at_utc: first }),
+            Some(interval_minutes) => {
+                ScheduledPromptScheduleInput::Recurring(RecurringScheduleInput {
+                    first_run_at_utc: first,
+                    interval_minutes,
+                    end_at_utc: input.end_at.clone(),
                 })
             }
-            ScriptScheduleTiming::Recurring {
-                first_run_at_utc,
-                interval_minutes,
-                end_at_utc,
-            } => ScheduledPromptScheduleInput::Recurring(RecurringScheduleInput {
-                first_run_at_utc: first_run_at_utc.clone(),
-                interval_minutes: *interval_minutes,
-                end_at_utc: end_at_utc.clone(),
-            }),
         };
-        ScheduledPromptDefinitionInput {
+        Ok(ScheduledPromptDefinitionInput {
             schedule,
             target: ScheduledPromptTarget::ExistingChat(ExistingChatScheduledPromptTarget {
                 chat_id: self.chat.clone(),
@@ -59,10 +71,10 @@ impl Target {
             }),
             prompt: garcon_schedule_action_content(&input.body),
             name: None,
-        }
+        })
     }
 
-    fn project(&self, prompt: &ScheduledPrompt) -> Option<ScriptScheduleDefinition> {
+    fn project(&self, prompt: &ScheduledPrompt) -> Option<ScriptSchedule> {
         let ScheduledPromptTarget::ExistingChat(target) = &prompt.target else {
             return None;
         };
@@ -80,18 +92,16 @@ impl Target {
         if garcon_schedule_action_content(&action.body) != prompt.prompt {
             return None;
         }
-        let schedule = match &prompt.schedule {
-            ScheduledPromptSchedule::Once(s) => ScriptScheduleTiming::Once {
-                run_at_utc: s.next_run_at.clone(),
-            },
-            ScheduledPromptSchedule::Recurring(s) => ScriptScheduleTiming::Recurring {
-                first_run_at_utc: s.next_run_at.clone(),
-                interval_minutes: s.interval_minutes,
-                end_at_utc: s.end_at.clone(),
-            },
+        let (interval_minutes, end_at) = match &prompt.schedule {
+            ScheduledPromptSchedule::Once(_) => (None, None),
+            ScheduledPromptSchedule::Recurring(s) => (Some(s.interval_minutes), s.end_at.clone()),
         };
-        let definition = ScriptScheduleDefinition {
-            schedule,
+        let definition = ScriptSchedule {
+            first_run: ScheduleForChatFirstRun::At {
+                at_utc: next_run_at(&prompt.schedule).into(),
+            },
+            interval_minutes,
+            end_at,
             busy: target.busy_behavior,
             body: action.body,
         };
@@ -259,11 +269,16 @@ impl Operations {
                 .prompts
                 .iter()
                 .find(|p| p.id == input.schedule_id)?;
+            let definition = target.project(prompt)?;
             Some(ScriptCallResult::GetSchedule(ScriptGetScheduleResult {
                 revision: snapshot.revision,
                 schedule_id: prompt.id.clone(),
                 enabled: prompt.enabled,
-                definition: target.project(prompt)?,
+                next_run_at: next_run_at(&prompt.schedule).into(),
+                body: definition.body,
+                busy: definition.busy,
+                interval_minutes: definition.interval_minutes,
+                end_at: definition.end_at,
             }))
         })
         .await
@@ -409,7 +424,13 @@ impl Operations {
         };
         check().map_err(|_| error())?;
         let result = change
-            .apply(self.scheduled.script_scheduler(), &target, revision, check)
+            .apply(
+                self.scheduled.script_scheduler(),
+                &target,
+                revision,
+                self.scheduled.script_now_ms(),
+                check,
+            )
             .await;
         let (answer, status) = match result {
             Ok(answer) => (Ok(answer), ScriptEffectStatus::Accepted),
@@ -461,7 +482,7 @@ impl Change<'_> {
         self,
         target: &Target,
         revision: u64,
-        previous: Option<&ScriptScheduleDefinition>,
+        previous: Option<&ScriptSchedule>,
         enabled: bool,
     ) -> ExecutorResult<Vec<String>> {
         let status = if enabled { "enabled" } else { "disabled" };
@@ -491,7 +512,12 @@ impl Change<'_> {
         let mut details = vec![
             format!("Chat {}", target.chat),
             format!("Schedule {id}, revision {revision}, {transition}"),
-            serde_json::to_string(&definition.schedule)?,
+            format!(
+                "First run {}, interval minutes {}, end at {}",
+                serde_json::to_string(&definition.first_run)?,
+                serde_json::to_string(&definition.interval_minutes)?,
+                serde_json::to_string(&definition.end_at)?
+            ),
             format!("Busy behavior {}", serde_json::to_string(&definition.busy)?),
             approval_preview(serde_json::to_string(&target.selection)?),
         ];
@@ -506,23 +532,25 @@ impl Change<'_> {
         scheduler: &Rc<ScheduledPromptScheduler>,
         target: &Target,
         revision: u64,
+        now_ms: i64,
         check: impl Fn() -> ExecutorResult<()>,
     ) -> ExecutorResult<ScriptCallResult> {
-        let receipt = |schedule_id: String, revision| ScriptCreateScheduleResult {
+        let receipt = |schedule_id: String, revision| ScriptUpdateScheduleResult {
             schedule_id,
             revision,
         };
         Ok(match self {
             Self::Create(input) => {
-                let raw = serde_json::to_value(target.definition(&input.definition))?;
+                let raw = serde_json::to_value(target.definition(&input.definition, now_ms)?)?;
                 let created = scheduler.create_checked(revision, &raw, check).await?;
-                ScriptCallResult::CreateSchedule(receipt(
-                    created.scheduled_prompt.id,
-                    created.snapshot.revision,
-                ))
+                ScriptCallResult::CreateSchedule(ScriptCreateScheduleResult {
+                    schedule_id: created.scheduled_prompt.id,
+                    revision: created.snapshot.revision,
+                    next_run_at: next_run_at(&created.scheduled_prompt.schedule).into(),
+                })
             }
             Self::Update(input) => {
-                let raw = serde_json::to_value(target.definition(&input.definition))?;
+                let raw = serde_json::to_value(target.definition(&input.definition, now_ms)?)?;
                 let snapshot = scheduler
                     .update_checked(&input.schedule_id, revision, &raw, check)
                     .await?;
@@ -583,14 +611,16 @@ mod tests {
         }
     }
     fn prompt() -> ScheduledPrompt {
-        let input = ScriptScheduleDefinition {
-            schedule: ScriptScheduleTiming::Once {
-                run_at_utc: "2030-01-01T00:00:00.000Z".into(),
+        let input = ScriptSchedule {
+            interval_minutes: None,
+            end_at: None,
+            first_run: ScheduleForChatFirstRun::At {
+                at_utc: "2030-01-01T00:00:00.000Z".into(),
             },
             busy: ScheduledPromptBusyBehavior::Queue,
             body: "<test>".into(),
         };
-        let raw = serde_json::to_value(target().definition(&input)).unwrap();
+        let raw = serde_json::to_value(target().definition(&input, 0).unwrap()).unwrap();
         let definition = normalize_scheduled_prompt_definition_input(&raw).unwrap();
         ScheduledPrompt {
             id: "safe".into(),
@@ -606,6 +636,58 @@ mod tests {
             from_definition: true,
         }
     }
+    #[test]
+    fn relative_timing_rounds_from_admission_and_keeps_the_selection() {
+        let target = target();
+        let mut input = ScriptSchedule {
+            first_run: ScheduleForChatFirstRun::After {
+                minutes: garcon_js::Number(5.0),
+            },
+            interval_minutes: None,
+            end_at: None,
+            busy: ScheduledPromptBusyBehavior::Queue,
+            body: String::new(),
+        };
+        let once = target.definition(&input, 1).unwrap();
+        assert_eq!(
+            once.schedule,
+            ScheduledPromptScheduleInput::Once(OneOffScheduleInput {
+                run_at_utc: "1970-01-01T00:06:00.000Z".into(),
+            })
+        );
+        assert_eq!(once.target, prompt().target);
+        assert_eq!(once.prompt, garcon_schedule_action_content(""));
+        assert!(target.definition(&input, i64::MAX).is_err());
+
+        input.first_run = ScheduleForChatFirstRun::AfterInterval;
+        assert!(target.definition(&input, 1).is_err());
+        input.interval_minutes = Some(15);
+        input.end_at = Some("2030-01-01T00:16:00.000Z".into());
+        let now = 1_893_456_000_001;
+        let recurring = target.definition(&input, now).unwrap();
+        assert_eq!(
+            recurring.schedule,
+            ScheduledPromptScheduleInput::Recurring(RecurringScheduleInput {
+                first_run_at_utc: input.end_at.clone().unwrap(),
+                interval_minutes: 15,
+                end_at_utc: input.end_at.clone(),
+            })
+        );
+        assert!(target.definition(&input, now + 60_000).is_err());
+        let create = ScriptCreateSchedule {
+            definition: input,
+            expected_revision: Some(3),
+        };
+        let details = Change::Create(&create)
+            .approval_details(&target, 3, None, true)
+            .unwrap()
+            .join("\n");
+        assert!(details.contains("after-interval"));
+        assert!(details.contains("interval minutes 15"));
+        assert!(details.contains("2030-01-01T00:16:00.000Z"));
+        assert!(details.contains("epoch"));
+    }
+
     #[test]
     fn only_projects_wrapped_actions_pinned_to_current_chat_and_selection() {
         let mut entry = prompt();

@@ -36,14 +36,6 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(recipients)
         }
-        (Call::Schedule(request), Answer::Schedule(result))
-            if valid_id(&result.schedule_id)
-                && request.interval_minutes == result.interval_minutes
-                && request.end_at == result.end_at
-                && request.busy == result.busy =>
-        {
-            direct(result)
-        }
         (Call::ListChildren { limit, offset }, Answer::ListChildren(page))
             if valid_page(page, *limit, *offset) =>
         {
@@ -124,7 +116,7 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
             direct(result)
         }
         (Call::GetSchedule(input), Answer::GetSchedule(result))
-            if input.schedule_id == result.schedule_id && result.definition.is_valid() =>
+            if input.schedule_id == result.schedule_id && result.is_valid() =>
         {
             direct(result)
         }
@@ -139,9 +131,7 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(result)
         }
-        (Call::CreateSchedule(_), Answer::CreateSchedule(result))
-            if valid_id(&result.schedule_id) =>
-        {
+        (Call::CreateSchedule(_), Answer::CreateSchedule(result)) if result.is_valid() => {
             direct(result)
         }
         (Call::UpdateSchedule(input), Answer::UpdateSchedule(result))
@@ -165,7 +155,7 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(result)
         }
-        (Call::Handoff(input), Answer::Handoff(result))
+        (Call::ExportHandoff(input), Answer::ExportHandoff(result))
             if matches_chat(input.chat_id.as_ref(), &result.chat_id)
                 && input
                     .limit_bytes

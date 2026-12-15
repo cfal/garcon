@@ -96,7 +96,7 @@ pub fn render_script_preamble(
         result.push_str(PERSIST);
     }
     if available(Key::StartChat) && available(Key::CopyHistory) {
-        result.push_str("Set 'fork': True in start_chat only to copy the parent's transcript through this request. Copying history is separately checked.\n");
+        result.push_str("Set 'copy_history': True in start_chat only to copy the parent's transcript through this request. Copying history is separately checked.\n");
     }
     if (available(Key::StartChat) || available(Key::ResumeChat)) && available(Key::ChangeTarget) {
         result.push_str("Changes of target or escalation when resuming a child are separately checked; do not guess a target or broaden the user's authority.\n");
@@ -141,10 +141,6 @@ fn example(function: Call) -> Example {
         Call::DeleteChat => (
             "('1700000000000001')",
             "Delete a direct child chat, its transcript and queued work only on explicit request.",
-        ),
-        Call::Schedule => (
-            "({ 'after': '5m', 'body': 'Check the example result' })",
-            "Save a future prompt for this chat. It does not run now.",
         ),
         Call::ListChats => (
             "({ 'filter': 'title:example', 'limit': 5 })",
@@ -196,12 +192,12 @@ fn example(function: Call) -> Example {
             "Read recent schedule outcomes for this chat.",
         ),
         Call::CreateSchedule => (
-            "({'definition': {'schedule': {'type': 'once', 'run_at_utc': '2030-01-01T09:00:00.000Z'}, 'busy': 'skip', 'body': 'Check progress'}})",
-            "Create a timed prompt for this chat. Use a future UTC time.",
+            "({ 'after': '5m', 'body': 'Check progress' })",
+            "Save a future prompt for this chat. Use after or at for the first run, or every alone for a recurring prompt. Supply expected_revision to check the collection revision.",
         ),
         Call::UpdateSchedule => (
-            "({'schedule_id': 'schedule-1', 'expected_revision': 1, 'definition': {'schedule': {'type': 'once', 'run_at_utc': '2030-01-01T09:00:00.000Z'}, 'busy': 'skip', 'body': 'Check progress'}})",
-            "Replace the full definition at the current revision.",
+            "({ 'schedule_id': 'schedule-1', 'expected_revision': 1, 'every': '1h', 'busy': 'skip', 'body': 'Check progress' })",
+            "Replace the full schedule at the current revision.",
         ),
         Call::EnableSchedule => (
             "({'schedule_id': 'schedule-1', 'expected_revision': 1})",
@@ -219,7 +215,7 @@ fn example(function: Call) -> Example {
             "({'limit_bytes': 4096})",
             "Read a transcript export page. Continue with next_cursor as cursor.",
         ),
-        Call::Handoff => (
+        Call::ExportHandoff => (
             "({'limit_bytes': 4096})",
             "Read a handoff page. Continue with next_cursor as cursor.",
         ),
@@ -273,7 +269,7 @@ fn example(function: Call) -> Example {
         ),
         Call::Ticket(Ticket::List) => (
             "({ 'ready': True, 'limit': 5 })",
-            "List tickets. Keep the returned collection_revision for a continuation.",
+            "Use tickets.list() for default filters. Keep the returned collection_revision for a continuation.",
         ),
         Call::Ticket(Ticket::Read) => (
             "({ 'ticket_id': 'G-1', 'include_description': False })",
@@ -297,18 +293,35 @@ mod tests {
 
     #[test]
     fn preamble_only_advertises_supported_policy_operations() {
-        let supported = [Key::ChatId, Key::ReadChat, Key::Schedule];
+        let supported = [
+            Key::ChatId,
+            Key::ReadChat,
+            Key::Schedule,
+            Key::ManageSchedules,
+        ];
+        let defaults = ScriptDefaults::try_from(std::collections::BTreeMap::from([(
+            Key::ManageSchedules,
+            ScriptPermissionValue::Allow,
+        )]))
+        .unwrap();
         let profile = ScriptTurnProfile::Interactive;
         let policy = resolve_script_policy(
             true,
-            &ScriptDefaults::default(),
+            &defaults,
             &ScriptPermissions::default(),
-            ExecutorScriptLimits::default(),
+            ExecutorScriptLimits {
+                allow_workspace_reads: true,
+            },
             profile,
         );
         let text = render_script_preamble(&policy, profile, &supported).unwrap();
         assert!(text.contains("return chat_id()"));
-        assert!(text.contains("return schedule"));
+        assert!(text.contains("return create_schedule({ 'after':"));
+        assert!(!text.contains("return schedule("));
+        let limited =
+            render_script_preamble(&policy, profile, &[Key::ChatId, Key::Schedule]).unwrap();
+        assert!(!limited.contains("return create_schedule("));
+        assert!(!limited.contains("return update_schedule("));
         assert!(text.contains("asks for approval first"));
         for absent in [
             "send_message",
@@ -321,7 +334,7 @@ mod tests {
         }
         let text =
             render_script_preamble(&policy, ScriptTurnProfile::Unattended, &supported).unwrap();
-        assert!(!text.contains("return schedule"));
+        assert!(!text.contains("return create_schedule("));
         assert!(render_script_preamble(&policy, ScriptTurnProfile::EmitOnly, &supported).is_none());
         let policy = resolve_script_policy(
             false,

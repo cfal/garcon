@@ -158,7 +158,6 @@ impl Operations {
         let result = match &request.call {
             ScriptCall::SendMessage(message) => self.send_message(&request, message).await,
             ScriptCall::StartChat(start) => self.start_chat(&request, start).await,
-            ScriptCall::Schedule(schedule) => self.schedule_prompt(&request, schedule).await,
             ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
             ScriptCall::ListChildren { limit, offset } => {
                 self.list_chats(
@@ -195,7 +194,7 @@ impl Operations {
             ScriptCall::DisableSchedule(input) => self.disable_schedule(&request, input).await,
             ScriptCall::DeleteSchedule(input) => self.delete_schedule(&request, input).await,
             ScriptCall::ExportChat(input) => self.export_chat(&request, input).await,
-            ScriptCall::Handoff(input) => self.handoff(&request, input).await,
+            ScriptCall::ExportHandoff(input) => self.export_handoff(&request, input).await,
             ScriptCall::ForkChat(input) => self.fork_chat(&request, input).await,
             ScriptCall::TicketRead { payload, .. } => self.read_ticket(&request, payload).await,
             ScriptCall::TicketWrite { reference, payload } => {

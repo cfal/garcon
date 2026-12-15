@@ -36,7 +36,7 @@ impl Operations {
         };
         let origin = &request.invocation.origin;
         let mut keys = vec![ScriptPermissionKey::StartChat];
-        if start.fork {
+        if start.copy_history {
             keys.push(ScriptPermissionKey::CopyHistory);
         }
         let source = self.preflight(request, &keys)?;
@@ -195,7 +195,7 @@ impl Operations {
         if change_target && let Some((provider, endpoint, _)) = &provider_route {
             details.push(format!("Provider {provider}, endpoint {endpoint}"));
         }
-        details.push(if start.fork {
+        details.push(if start.copy_history {
             format!(
                 "Copy this chat through message {}",
                 request.invocation.ordinal
@@ -227,7 +227,7 @@ impl Operations {
                     &child,
                     &project,
                     &instance,
-                    start.fork.then_some(request.invocation.ordinal),
+                    start.copy_history.then_some(request.invocation.ordinal),
                     &target_ceiling,
                     &provider_route,
                 ))
@@ -369,7 +369,7 @@ impl Operations {
                             command: &start.prompt,
                             project_path: &project,
                             title: start.title.as_deref(),
-                            transcript_snapshot: start.fork.then_some(AgentStartSnapshot {
+                            transcript_snapshot: start.copy_history.then_some(AgentStartSnapshot {
                                 source_chat_id: &source.chat_id,
                                 view_id: &origin.view_id,
                                 ordinal: request.invocation.ordinal,

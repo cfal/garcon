@@ -22,8 +22,8 @@ use garcon_contract::{
         ticket_command_outcome,
     },
     script::{
-        ScriptCall, ScriptCallResult, ScriptChildTarget, ScriptResumeChat, ScriptSchedule,
-        ScriptSendMessage, ScriptStartChat,
+        ScriptCall, ScriptCallResult, ScriptChildTarget, ScriptCreateSchedule, ScriptResumeChat,
+        ScriptSchedule, ScriptSendMessage, ScriptStartChat,
     },
     script_result::{ScriptChildKind, ScriptChildResult, ScriptEffect, ScriptEffectStatus},
     ticket_command_notice::ticket_command_notice_text,
@@ -140,7 +140,7 @@ impl Ports {
                 ScriptCall::StartChat(Box::new(ScriptStartChat {
                     prompt: command.prompt,
                     title: command.title,
-                    fork: command.fork,
+                    copy_history: command.fork,
                     agent_id: command.agent_id,
                     executor_id: command.executor_id,
                     provider_id: command.provider_id,
@@ -179,12 +179,15 @@ impl Ports {
                 None,
             ),
             GarconEdgeCommand::Schedule(command) => (
-                ScriptCall::Schedule(ScriptSchedule {
-                    first_run: command.first_run,
-                    interval_minutes: command.interval_minutes,
-                    end_at: command.end_at_utc,
-                    busy: command.busy_behavior,
-                    body: command.body,
+                ScriptCall::CreateSchedule(ScriptCreateSchedule {
+                    expected_revision: None,
+                    definition: ScriptSchedule {
+                        first_run: command.first_run,
+                        interval_minutes: command.interval_minutes,
+                        end_at: command.end_at_utc,
+                        busy: command.busy_behavior,
+                        body: command.body,
+                    },
                 }),
                 None,
                 None,
@@ -195,7 +198,6 @@ impl Ports {
                     .await;
             }
         };
-        let schedule = matches!(&call, ScriptCall::Schedule(_));
         let request = ScriptHostRequest {
             invocation,
             call,
@@ -205,11 +207,48 @@ impl Ports {
             prior_disclosure: Rc::new(|| true),
             legacy_child: legacy_child.as_ref(),
         };
-        let mut result = self.operations.call(request).await;
         let correlation = AgentCommandCorrelation {
             request_view_id: invocation.origin.view_id.to_string(),
             request_ordinal: invocation.ordinal,
         };
+        if let ScriptCall::CreateSchedule(input) = &request.call {
+            let (outcome, disclosure) = match self
+                .operations
+                .legacy_schedule(&request, &input.definition)
+                .await
+            {
+                Ok((outcome, status, proof)) => {
+                    self.operations.usage.operation(
+                        ScriptUsageKind::Legacy,
+                        &request.call,
+                        Some(status),
+                        false,
+                    );
+                    (outcome, proof)
+                }
+                Err(error) => {
+                    self.operations.usage.operation(
+                        ScriptUsageKind::Legacy,
+                        &request.call,
+                        None,
+                        ScriptUsage::is_denial(&error),
+                    );
+                    (
+                        AgentScheduleOutcome::Failed {
+                            reason: AgentScheduleFailureReason::Disabled,
+                        },
+                        None,
+                    )
+                }
+            };
+            let detail = AgentCommandOutcomeNoticeDetail::Schedule(
+                AgentScheduleOutcomeNoticeDetail::new(correlation, outcome),
+            );
+            return self
+                .legacy_reply(invocation, signal, disclosure, formatted(detail)?)
+                .await;
+        }
+        let mut result = self.operations.call(request).await;
         let detail = if let Some((kind, legacy)) = kind.zip(legacy_child) {
             let outcome = match result.answer {
                 Ok(
@@ -247,37 +286,6 @@ impl Ports {
                     correlation,
                     outcome: AgentChildOutcome::Admission(outcome),
                 },
-            ))
-        } else if let Ok(ScriptCallResult::Schedule(schedule)) = result.answer {
-            Some(AgentCommandOutcomeNoticeDetail::Schedule(
-                AgentScheduleOutcomeNoticeDetail::new(
-                    correlation,
-                    AgentScheduleOutcome::Created {
-                        schedule_id: schedule.schedule_id,
-                        next_run_at: schedule.next_run_at,
-                        interval_minutes: schedule.interval_minutes,
-                        end_at_utc: schedule.end_at,
-                        busy_behavior: schedule.busy,
-                    },
-                ),
-            ))
-        } else if schedule {
-            let outcome = match result.effect {
-                Some(ScriptEffect::Schedule {
-                    status: ScriptEffectStatus::Unknown,
-                    schedule_id,
-                    ..
-                }) => AgentScheduleOutcome::OutcomeUnknown { schedule_id },
-                effect => AgentScheduleOutcome::Failed {
-                    reason: if effect.is_none() {
-                        AgentScheduleFailureReason::Disabled
-                    } else {
-                        AgentScheduleFailureReason::ActionFailed
-                    },
-                },
-            };
-            Some(AgentCommandOutcomeNoticeDetail::Schedule(
-                AgentScheduleOutcomeNoticeDetail::new(correlation, outcome),
             ))
         } else {
             None

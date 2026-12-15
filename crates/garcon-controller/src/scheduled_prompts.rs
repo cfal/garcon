@@ -253,6 +253,10 @@ impl ScheduledPrompts {
         &self.scheduler
     }
 
+    pub(crate) fn script_now_ms(&self) -> i64 {
+        self.clock.now_ms()
+    }
+
     pub(crate) fn script_revision(&self) -> u64 {
         self.store.revision()
     }

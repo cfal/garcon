@@ -14,6 +14,7 @@ use garcon_chats::{
 use garcon_contract::{
     chat_search::ChatSearchResponse,
     error_codes::ErrorCode,
+    garcon_command_results::{AgentScheduleFailureReason, AgentScheduleOutcome},
     script::ScriptSchedule,
     ticket_commands::{MarkupTicketMutationPayload, TicketMutationPayload, TicketReadPayload},
     workspace_reads::{ListChatsPage, ListChatsRequest, SearchTranscriptsRequest},
@@ -466,11 +467,18 @@ impl Operations {
         })
     }
 
-    pub(super) async fn schedule_prompt(
+    pub(in crate::chat_surface::agent_commands::scripts) async fn legacy_schedule(
         &self,
         request: &ScriptHostRequest<'_>,
         schedule: &ScriptSchedule,
-    ) -> Result<ScriptHostOutcome, ScriptResultError> {
+    ) -> Result<
+        (
+            AgentScheduleOutcome,
+            ScriptEffectStatus,
+            Option<ScriptDisclosureGuard>,
+        ),
+        ScriptResultError,
+    > {
         let chat = request.invocation.origin.ledger_key.chat_id();
         let authority = self
             .authorize_workspace(
@@ -491,41 +499,31 @@ impl Operations {
             async |target, guard| self.scheduled.schedule_script_prompt(target, guard).await,
         )
         .await;
-        let (answer, status, schedule_id, next_run_at) = match scheduled {
+        let (outcome, status) = match scheduled {
             Ok(scheduled) => (
-                Ok(ScriptCallResult::Schedule(scheduled.clone())),
+                AgentScheduleOutcome::Created {
+                    schedule_id: scheduled.schedule_id,
+                    next_run_at: scheduled.next_run_at,
+                    interval_minutes: scheduled.interval_minutes,
+                    end_at_utc: scheduled.end_at,
+                    busy_behavior: scheduled.busy,
+                },
                 ScriptEffectStatus::Accepted,
-                Some(scheduled.schedule_id),
-                Some(scheduled.next_run_at),
             ),
             Err(AgentScheduleError::OutcomeUnknown { schedule_id, .. }) => (
-                Err(workspace_error(
-                    request.index,
-                    "SCHEDULE_UNKNOWN",
-                    "The schedule may have been created.",
-                )),
+                AgentScheduleOutcome::OutcomeUnknown {
+                    schedule_id: Some(schedule_id),
+                },
                 ScriptEffectStatus::Unknown,
-                Some(schedule_id),
-                None,
             ),
             Err(_) => (
-                Err(schedule_error(request.index)),
+                AgentScheduleOutcome::Failed {
+                    reason: AgentScheduleFailureReason::ActionFailed,
+                },
                 ScriptEffectStatus::Rejected,
-                None,
-                None,
             ),
         };
-        Ok(ScriptHostOutcome {
-            answer,
-            disclosure: authority.proof.take(),
-            after_result: None,
-            effect: Some(ScriptEffect::Schedule {
-                call_index: request.index,
-                status,
-                schedule_id,
-                next_run_at,
-            }),
-        })
+        Ok((outcome, status, authority.proof.take()))
     }
 
     pub(super) async fn read_ticket(

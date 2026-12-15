@@ -142,7 +142,7 @@ test('Python transcript filters, search order and paged projections', async () =
     expect(plain).not.toContainEqual(row);
     expect(included).toContainEqual(row);
 
-    for (const operation of ['export_chat', 'handoff']) {
+    for (const operation of ['export_chat', 'export_handoff']) {
       const options = operation === 'export_chat'
         ? `"chat_id":"${source}", "format":"markdown", "exclude":["diagnostics"]`
         : `"chat_id":"${source}", "context_window_size":8192`;
@@ -163,7 +163,7 @@ test('Python transcript filters, search order and paged projections', async () =
       expect(whole).toEqual({ chat_id: source, total_bytes: total, document: first.document + last.document });
     }
     await setRules(fixture, emitter, { export_chat: 'deny' });
-    for (const name of ['export_chat', 'handoff']) {
+    for (const name of ['export_chat', 'export_handoff']) {
       expect(await run(`return ${name}({"chat_id":"${source}"})`)).toMatchObject(denied);
     }
   }, { prepareControllerWorkspace });
@@ -172,7 +172,7 @@ test('Python transcript filters, search order and paged projections', async () =
 test('Python self-chat cursors preserve the original document across turns', async () => {
   await withIntegrationFixture('script-self-pages', async fixture => {
     await allowWorkspaceReads(fixture);
-    for (const operation of ['export_chat', 'handoff']) {
+    for (const operation of ['export_chat', 'export_handoff']) {
       const chatId = fixture.newChatId();
       const run = scriptRunner(fixture, chatId);
       const snapshot = await run([
@@ -205,6 +205,40 @@ test('Python self-chat cursors preserve the original document across turns', asy
     }
   }, { prepareControllerWorkspace });
 }, 120_000);
+
+test('Python start_chat copies prior history and keeps child work out of the parent', async () => {
+  await withIntegrationFixture('script-copy-history', async fixture => {
+    const { client } = fixture;
+    await allowWorkspaceReads(fixture);
+    const parent = fixture.newChatId();
+    const run = scriptRunner(fixture, parent);
+    expect(await run('return chat_id()')).toMatchObject({ status: 'ok', value: parent });
+    await setRules(fixture, parent, { add_row: 'allow' });
+    expect(await run('return add_row({"body":"Synthetic display only"})')).toMatchObject({ status: 'ok' });
+    const cursor = client.markEvents();
+    const prompt = 'Synthetic child-only work';
+    const result = await run(`return start_chat({"prompt":"${prompt}", "copy_history":True})`);
+    expect(result.status).toBe('ok');
+    const { chat_id: child, turn_id: turn } = result.value as { chat_id: string, turn_id: string };
+    expect(typeof child).toBe('string');
+    expect(typeof turn).toBe('string');
+    expect(child).not.toBe(parent);
+    expect((await client.waitForTurnTerminal(child, turn, { afterIndex: cursor })).type).toBe('agent-run-finished');
+    expect(await run('return chat_id()')).toMatchObject({ status: 'ok', value: parent });
+    const source = (await client.getMessages(parent)).messages.map(entry => entry.message);
+    const copied = (await client.getMessages(child)).messages.map(entry => entry.message);
+    const display = expect.objectContaining({ type: 'cli-row', content: 'Synthetic display only' });
+    const childPrompt = expect.objectContaining({ type: 'user-message', content: prompt });
+    const later = expect.objectContaining({ type: 'user-message', content: 'Synthetic transcript request 4' });
+    expect(source).toContainEqual(display);
+    expect(source).toContainEqual(later);
+    expect(source).not.toContainEqual(childPrompt);
+    expect(copied).toContainEqual(expect.objectContaining({ type: 'user-message', content: 'Synthetic transcript request 1' }));
+    expect(copied).toContainEqual(childPrompt);
+    expect(copied).not.toContainEqual(display);
+    expect(copied).not.toContainEqual(later);
+  }, { prepareControllerWorkspace });
+}, 60_000);
 
 test('Python fork requires workspace access, both grants and a safe source', async () => {
   await withIntegrationFixture('script-fork', async fixture => {

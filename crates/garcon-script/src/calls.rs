@@ -7,8 +7,8 @@ use garcon_contract::garcon_commands::GARCON_MESSAGE_BODY_MAX_BYTES;
 use garcon_contract::garcon_schedule::parse_garcon_schedule_fields;
 use garcon_contract::garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES;
 use garcon_contract::script::{
-    ScriptCall, ScriptChildTarget, ScriptFunction, ScriptResumeChat, ScriptSchedule,
-    ScriptSendMessage, ScriptStartChat,
+    ScriptCall, ScriptChildTarget, ScriptCreateSchedule, ScriptFunction, ScriptResumeChat,
+    ScriptSchedule, ScriptSendMessage, ScriptStartChat, ScriptUpdateSchedule,
 };
 use garcon_contract::ticket_commands::{
     TicketAction, TicketReadPayload, parse_markup_ticket_mutation_payload,
@@ -31,11 +31,22 @@ fn argument_count(function: ScriptFunction) -> std::ops::RangeInclusive<usize> {
     use ScriptFunction::*;
     match function {
         ChatId => 0..=0,
-        ListChildren | ListChats | ChatStatus | ListAgents | ArchiveChat | UnarchiveChat
-        | PinChat | UnpinChat | ListSchedules | ScheduleHistory | ExportChat | Handoff => 0..=1,
-        StartChat | StopChat | DeleteChat | Schedule | AddRow | ListModels | RenameChat
-        | SetChatTags | GetSchedule | CreateSchedule | UpdateSchedule | EnableSchedule
-        | DisableSchedule | DeleteSchedule | ForkChat | Ticket(_) => 1..=1,
+        ListChildren
+        | ListChats
+        | ChatStatus
+        | ListAgents
+        | ArchiveChat
+        | UnarchiveChat
+        | PinChat
+        | UnpinChat
+        | ListSchedules
+        | ScheduleHistory
+        | ExportChat
+        | ExportHandoff
+        | Ticket(TicketAction::List) => 0..=1,
+        StartChat | StopChat | DeleteChat | AddRow | ListModels | RenameChat | SetChatTags
+        | GetSchedule | CreateSchedule | UpdateSchedule | EnableSchedule | DisableSchedule
+        | DeleteSchedule | ForkChat | Ticket(_) => 1..=1,
         SearchTranscripts | ReadChat => 1..=2,
         ResumeChat | SendMessage => 2..=3,
     }
@@ -91,25 +102,6 @@ pub(crate) fn parse_call(function: ScriptFunction, mut args: VecDeque<Json>) -> 
                 hide_sender: opts.hide_sender,
             })
         }
-        Function::Schedule => {
-            let config: ScheduleOptions =
-                serde_json::from_value(Json::Object(record(args.pop_front()?)?)).ok()?;
-            let schedule = parse_garcon_schedule_fields(
-                config.after.as_deref(),
-                config.at.as_deref(),
-                config.every.as_deref(),
-                config.end_at.as_deref(),
-                config.busy.as_deref(),
-                &config.body,
-            )?;
-            ScriptCall::Schedule(ScriptSchedule {
-                first_run: schedule.first_run,
-                interval_minutes: schedule.interval_minutes,
-                end_at: schedule.end_at_utc,
-                busy: schedule.busy_behavior,
-                body: schedule.body,
-            })
-        }
         Function::ListChildren => {
             let page: PageOptions = options(args.pop_front())?;
             ScriptCall::ListChildren {
@@ -151,19 +143,36 @@ pub(crate) fn parse_call(function: ScriptFunction, mut args: VecDeque<Json>) -> 
         Function::ListSchedules => ScriptCall::ListSchedules(options(args.pop_front())?),
         Function::ScheduleHistory => ScriptCall::ScheduleHistory(options(args.pop_front())?),
         Function::ExportChat => ScriptCall::ExportChat(options(args.pop_front())?),
-        Function::Handoff => ScriptCall::Handoff(options(args.pop_front())?),
+        Function::ExportHandoff => ScriptCall::ExportHandoff(options(args.pop_front())?),
         Function::AddRow => ScriptCall::AddRow(options(args.pop_front())?),
         Function::ListModels => ScriptCall::ListModels(options(args.pop_front())?),
         Function::RenameChat => ScriptCall::RenameChat(options(args.pop_front())?),
         Function::SetChatTags => ScriptCall::SetChatTags(options(args.pop_front())?),
         Function::GetSchedule => ScriptCall::GetSchedule(options(args.pop_front())?),
-        Function::CreateSchedule => ScriptCall::CreateSchedule(options(args.pop_front())?),
-        Function::UpdateSchedule => ScriptCall::UpdateSchedule(options(args.pop_front())?),
+        Function::CreateSchedule => {
+            let config: ScheduleOptions = options(args.pop_front())?;
+            ScriptCall::CreateSchedule(ScriptCreateSchedule {
+                expected_revision: config.expected_revision,
+                definition: config.definition()?,
+            })
+        }
+        Function::UpdateSchedule => {
+            let mut fields = record(args.pop_front()?)?;
+            let schedule_id = serde_json::from_value(fields.remove("schedule_id")?).ok()?;
+            let config: ScheduleOptions = options(Some(Json::Object(fields)))?;
+            ScriptCall::UpdateSchedule(ScriptUpdateSchedule {
+                schedule_id,
+                expected_revision: config.expected_revision?,
+                definition: config.definition()?,
+            })
+        }
         Function::EnableSchedule => ScriptCall::EnableSchedule(options(args.pop_front())?),
         Function::DisableSchedule => ScriptCall::DisableSchedule(options(args.pop_front())?),
         Function::DeleteSchedule => ScriptCall::DeleteSchedule(options(args.pop_front())?),
         Function::ForkChat => ScriptCall::ForkChat(options(args.pop_front())?),
-        Function::Ticket(action) => ticket_call(action, args.pop_front()?)?,
+        Function::Ticket(action) => {
+            ticket_call(action, args.pop_front().unwrap_or_else(|| json!({})))?
+        }
     };
     call.is_valid().then_some(call)
 }
@@ -214,6 +223,7 @@ struct SendOptions {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScheduleOptions {
+    expected_revision: Option<u64>,
     after: Option<String>,
     at: Option<String>,
     every: Option<String>,
@@ -221,6 +231,26 @@ struct ScheduleOptions {
     busy: Option<String>,
     #[serde(default)]
     body: String,
+}
+
+impl ScheduleOptions {
+    fn definition(&self) -> Option<ScriptSchedule> {
+        let schedule = parse_garcon_schedule_fields(
+            self.after.as_deref(),
+            self.at.as_deref(),
+            self.every.as_deref(),
+            self.end_at.as_deref(),
+            self.busy.as_deref(),
+            &self.body,
+        )?;
+        Some(ScriptSchedule {
+            first_run: schedule.first_run,
+            interval_minutes: schedule.interval_minutes,
+            end_at: schedule.end_at_utc,
+            busy: schedule.busy_behavior,
+            body: schedule.body,
+        })
+    }
 }
 
 #[derive(Deserialize)]

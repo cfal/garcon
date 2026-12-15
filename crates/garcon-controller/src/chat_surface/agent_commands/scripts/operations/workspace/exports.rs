@@ -5,7 +5,7 @@ use garcon_contract::{
     chat_export_contracts::{TranscriptExportFormat, canonical_transcript_export_categories},
     chat_handoff_artifact_contracts::ChatHandoffArtifactRequest,
     handoff_sizing::DEFAULT_HANDOFF_CONTEXT_WINDOW_TOKENS,
-    script::{SCRIPT_DOCUMENT_PAGE_BYTES, ScriptExportChat, ScriptHandoff},
+    script::{SCRIPT_DOCUMENT_PAGE_BYTES, ScriptExportChat, ScriptExportHandoff},
 };
 
 use super::read_chat::TranscriptReadCustody;
@@ -35,10 +35,10 @@ impl Operations {
             .await
     }
 
-    pub(in crate::chat_surface::agent_commands::scripts::operations) async fn handoff(
+    pub(in crate::chat_surface::agent_commands::scripts::operations) async fn export_handoff(
         &self,
         request: &ScriptHostRequest<'_>,
-        input: &ScriptHandoff,
+        input: &ScriptExportHandoff,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         if !input.is_valid() {
             return Err(read_error(request.index));
@@ -154,7 +154,9 @@ impl Operations {
                         .handoff_service
                         .create_for_page(input, Some(&page), signal)
                         .await?;
-                    extract(page, bytes).await.map(ScriptCallResult::Handoff)
+                    extract(page, bytes)
+                        .await
+                        .map(ScriptCallResult::ExportHandoff)
                 }
             }
         });

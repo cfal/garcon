@@ -2,10 +2,9 @@
 
 [Writing a block](garcon-script.md) · [Permission matrix](script-permissions.md#script-rules-and-defaults) · [Complete Python types](garcon_script.pyi)
 
-The interactive API has 46 functions. Use direct positional calls.
+The interactive API has 45 functions. Use direct positional calls.
 In the signatures below, braces describe one dictionary with quoted keys. A trailing `?` marks an optional field. Omit
-an all-optional options dictionary or pass `{}` except for `tickets.list`,
-which requires a dictionary. Optional `chat_id` defaults
+an all-optional options dictionary or pass `{}`. Optional `chat_id` defaults
 to the emitting chat. Use verified string IDs. Offsets start at zero and
 page limits are 1–100 unless specified. Check for optional result keys
 before indexing them.
@@ -103,7 +102,7 @@ requires both `read_chat` and `read_chat_details`.
 - `export_chat({chat_id?, format?, exclude?, cursor?, limit_bytes?})` renders
   `markdown` (default) or `xml`. Exclusions default to empty. List distinct
   category names from above, spelling out both tool categories.
-- `handoff({chat_id?, context_window_size?, cursor?, limit_bytes?})` renders
+- `export_handoff({chat_id?, context_window_size?, cursor?, limit_bytes?})` renders
   handoff text for a context window of 1,024–10,000,000 tokens (default 500,000).
 
 Both return `{chat_id, document, total_bytes, next_cursor?}`. Each document
@@ -125,13 +124,18 @@ query the originating executor. Both return `{executor_id, items, next_offset?}`
 with up to 25 items by default. Agent items contain `agent_id, label`.
 Model items contain `model, label, provider_id?, endpoint_id?`.
 
-- `start_chat({prompt, title?, fork?, agent_id?, executor_id?, provider_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, notify?, ref?})`
+- `start_chat({prompt, title?, copy_history?, agent_id?, executor_id?, provider_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, notify?, ref?})`
   starts a direct child with inherited settings by default. A single-line
   title can contain up to 120 Unicode code points. Start and resume prompts
   accept up to 48 KiB of UTF-8 text. Supply `model`
   when selecting an agent or provider. Target changes require `change_target`.
   Child [permissions](script-permissions.md) may narrow authority.
-  Set `fork` to True to copy history through this request with `copy_history`.
+  By default, the child starts with a fresh conversation. Set `"copy_history": True`
+  to copy the parent's conversation through the request that starts the child.
+  This requires the `copy_history` rule. The snapshot excludes display-only
+  rows such as `add_row()`. Later messages stay in their respective chats.
+  The child starts work on `prompt` immediately. Use `fork_chat` to copy an
+  explicit source chat and leave the new chat idle.
 - `resume_chat(chat_id, prompt, {notify?, ref?})` requests another turn
   in a direct child. Start and resume return `{chat_id, turn_id}` on admission.
   Set `notify` to True for a separate `garcon-child-result`. Match request
@@ -152,58 +156,61 @@ return child
 
 ## Schedule prompts
 
-`schedule({after?, at?, every?, end_at?, busy?, body?})` saves a future
-action in this chat. Choose a delay (`after`, up to 365 days) or an absolute
+Schedule calls require an interactive turn in an existing conversation and
+**Allow workspace reads** on the originating executor. Reads require
+`read_schedules`. All writes require `manage_schedules`. Creating, updating
+and enabling also require `schedule`.
+
+- `create_schedule({after?, at?, every?, end_at?, busy?, body?, expected_revision?})`
+  returns `{schedule_id, revision, next_run_at}`.
+- `update_schedule({schedule_id, expected_revision, after?, at?, every?, end_at?, busy?, body?})`
+  replaces the entire schedule. Omitted options take their defaults.
+- `enable_schedule({schedule_id, expected_revision})`
+- `disable_schedule({schedule_id, expected_revision})`
+- `delete_schedule({schedule_id, expected_revision})`
+
+All writes except create return `{schedule_id, revision}`. Pass the collection
+revision as `expected_revision` to guard against concurrent changes. Only
+create can omit this check. Read the revision again after a conflict.
+
+For create and update, choose a delay (`after`, up to 365 days) or an absolute
 time (`at`). For recurrence, set `every` and optionally `end_at`. With only
 `every`, the first run follows one interval. Use whole-minute durations
 such as `1h30m`. Busy behavior defaults to `queue` and also accepts `skip`.
 For `at` and `end_at`, use minute-aligned times with zero seconds and
 optional `.000`. Acceptable forms include `2030-01-01T09:00:00Z` and
 `2030-01-01T10:00:00.000+01:00`.
-Returns `{schedule_id, next_run_at, interval_minutes?, end_at?, busy}`.
+The body defaults to an empty string.
 
 Management covers unnamed Garcon schedule actions targeting this chat with
-the current agent, ownership epoch and model. Read the collection revision
-again after conflicts. List and history limits default to 20.
-The maximum `list_schedules` offset is 500. For recurring schedules,
-`get_schedule` reports the next run in `first_run_at_utc`.
+the current agent, ownership epoch and model. List and history limits default to 20.
+The maximum `list_schedules` offset is 500.
 `schedule_history` excludes workflow runs and lists recent outcomes
 only for schedules that still exist and remain eligible in this chat.
 
 | Call | Result |
 | --- | --- |
 | `list_schedules({limit?, offset?})` | `{revision, items, total}` with `{schedule_id, enabled, next_run_at}` items |
-| `get_schedule({schedule_id})` | `{revision, schedule_id, enabled, definition}` |
+| `get_schedule({schedule_id})` | `{revision, schedule_id, enabled, body, busy, next_run_at, interval_minutes?, end_at?}` |
 | `schedule_history({schedule_id?, limit?})` | `{items}` with `{schedule_id, at, outcome}` items |
 
-These writes return `{revision, schedule_id}`. All require `manage_schedules`.
-Create, update and enable additionally require `schedule`.
-
-- `create_schedule({definition, expected_revision?})`
-- `update_schedule({schedule_id, definition, expected_revision})` replaces the entire definition.
-- `enable_schedule({schedule_id, expected_revision})`
-- `disable_schedule({schedule_id, expected_revision})`
-- `delete_schedule({schedule_id, expected_revision})`
-
-Supply a future UTC time, explicit `busy` and body. Managed definitions
-require the exact format `YYYY-MM-DDTHH:MM:00.000Z` for every timestamp.
-An optional `end_at_utc` must be at or after `first_run_at_utc`.
+To check the review queue every two hours, starting two hours from now,
+use the current revision to guard creation.
 
 ```python
-return create_schedule({"definition": {
-    "schedule": {"type": "once", "run_at_utc": "2030-01-01T09:00:00.000Z"},
+return create_schedule({
+    "every": "2h",
     "busy": "skip",
-    "body": "Check the review queue"
-}})
+    "body": "Check the review queue",
+    "expected_revision": list_schedules()["revision"]
+})
 ```
-
-For recurrence use `{type, first_run_at_utc, interval_minutes, end_at_utc?}`
-as the nested schedule, with type `recurring` and interval 1–5,256,000 minutes.
 
 ## Tickets
 
-Each `tickets` method takes one options dictionary and accepts an optional
-`ref`. Reads include `store_id` and `collection_revision`. Page sizes
+Each `tickets` method accepts an options dictionary with an optional
+`ref`. Only `tickets.list` lets you omit the dictionary. Calling `tickets.list()`
+is equivalent to `tickets.list({})`. Reads include `store_id` and `collection_revision`. Page sizes
 default to 50 and cap at 100. Supply `expected_collection_revision` from the
 previous page when continuing a list or comment page.
 
@@ -229,8 +236,8 @@ is necessary after inspection, preserve the original chat, ref and arguments.
   `{ticket_id, expected_revision}`. `tickets.close` also requires `resolution`
   (`done` or `canceled`) and accepts `comment`.
 - `tickets.comment({ticket_id, body})` appends a comment.
-  `tickets.comment_edit({ticket_id, comment_id, expected_revision, body})`
-  and `tickets.comment_delete({ticket_id, comment_id, expected_revision})`
+  `tickets.edit_comment({ticket_id, comment_id, expected_revision, body})`
+  and `tickets.delete_comment({ticket_id, comment_id, expected_revision})`
   use your comment's revision.
 - `tickets.link` and `tickets.unlink` take
   `{ticket_id, expected_revision, target_id, target_revision, kind}`.

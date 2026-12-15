@@ -36,10 +36,10 @@ See the [API reference](garcon-script-reference.md) for arguments and results.
 | --- | --- | --- |
 | `chat_id`, `persist`, `list_children` | Allow | Identity, private state, direct child listing |
 | `start_chat`, `resume_chat`, `stop_chat`, `send_message` | Allow | Corresponding operation |
-| `copy_history` | Allow | Additional check for a child with `fork` and for `fork_chat` |
+| `copy_history` | Allow | Required for `start_chat` with `"copy_history": True` and for `fork_chat` |
 | `change_target` | Ask | Change target |
 | `delete_chat` | Ask | Delete a direct child without requiring `stop_chat`. No session grant. |
-| `schedule` | Ask | Quick scheduling and additional check for create, update and enable |
+| `schedule` | Ask | Schedule commands. Python create, update and enable also require `manage_schedules`. |
 | `read_tickets`, `write_tickets` | Allow | Ticket queries and mutations respectively |
 | `list_chats`, `search_transcripts`, `read_chat` | Deny | Corresponding workspace query |
 
@@ -56,7 +56,7 @@ Unattended turns cannot use them even with Allow.
 | `read_chat_details` | Nonempty `include` also requires `read_chat` |
 | `read_schedules` | List, get and history |
 | `manage_schedules` | Disable and delete. Create, update and enable also require `schedule`. |
-| `export_chat` | Export and handoff documents |
+| `export_chat` | `export_chat` and `export_handoff` |
 | `fork_chat` | Fork a chat. Also requires `copy_history`. |
 
 Enable **Allow workspace reads** on the originating executor, including Local,
