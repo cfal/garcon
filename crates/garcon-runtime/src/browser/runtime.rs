@@ -1441,7 +1441,6 @@ impl BrowserRuntime {
         if wanted && !tab.screencasting.get() {
             tab.reducing_capture.set(false);
             tab.resume_requested.set(false);
-            tab.last_frame_timestamp.set(None);
             tab.screencasting.set(true);
             let started = connection
                 .call(session, "Page.startScreencast", screencast_params(tab))

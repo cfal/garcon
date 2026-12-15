@@ -1286,7 +1286,24 @@ async fn older_paints_are_acknowledged_without_replacing_the_preview() {
             (3, json!({}), "Ag==", "Ag==", 2),
             (4, json!({"timestamp":2.3}), "Aw==", "Ag==", 2),
             (5, json!({"timestamp":2.5}), "BA==", "BA==", 3),
+            (6, json!({"timestamp":2.4}), "BQ==", "BA==", 3),
+            (7, json!({"timestamp":2.6}), "Bg==", "Bg==", 4),
         ] {
+            if id == 6 {
+                let restart = async {
+                    for method in [
+                        "Emulation.setDeviceMetricsOverride",
+                        "Page.stopScreencast",
+                        "Page.startScreencast",
+                    ] {
+                        let call = read_message(&mut reader).await;
+                        assert_eq!(call["method"], method);
+                        reply(&mut writer, json!({"id":call["id"],"result":{}})).await;
+                    }
+                };
+                let (resized, ()) = tokio::join!(runtime.resize(resize_request(&tab)), restart);
+                resized.unwrap();
+            }
             reply(&mut writer, json!({"sessionId":"session","method":"Page.screencastFrame","params":{"sessionId":id,"metadata":metadata,"data":data}})).await;
             let ack = tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader)).await.unwrap();
             assert_eq!(ack["method"], "Page.screencastFrameAck");
