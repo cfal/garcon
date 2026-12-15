@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_base::{
     listener_set::ListenerSet,
+    log::AgentLogger,
     panic_containment::{contain_sync, defer, test_fault},
 };
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
@@ -22,7 +23,6 @@ use garcon_interface::{
         AgentExecutionContextV5, AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5,
         AgentResumeRequestV5, AgentStartRequestV5,
     },
-    host::AgentLogger,
     producer::{
         AgentEstablishedSession, AgentPermissionRespondRequest, AgentPermissionResponseCapability,
         AgentPermissions, AgentProducerBindRequest, AgentProducerControlEvent, AgentProducerEvent,

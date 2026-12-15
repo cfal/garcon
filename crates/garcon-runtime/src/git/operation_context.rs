@@ -3,11 +3,14 @@ use std::future::Future;
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_base::errors::{is_abort_error, is_timeout_error};
 use garcon_base::path_boundary::resolve_real_within_base;
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
 use garcon_contract::git_execution::GIT_OPERATION_TIMEOUT_MS;
-use garcon_interface::{abort_signal::AbortSignal, resources::ExecutorResult};
+use garcon_interface::{
+    abort_signal::AbortSignal,
+    diagnostics::{is_abort_error, is_timeout_error},
+    resources::ExecutorResult,
+};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
@@ -319,9 +322,9 @@ pub fn git_output_truncated() -> bool {
 mod tests {
     use std::time::Duration;
 
-    use garcon_base::errors::{ErrorInput, SharedDiagnosticError, diagnostic_error_code};
+    use garcon_base::errors::{ErrorInput, SharedDiagnosticError, abort_error_with_message};
     use garcon_base::keyed_lock::KeyedLock;
-    use garcon_interface::diagnostics::abort_error_with_message;
+    use garcon_interface::diagnostics::diagnostic_error_code;
     use tokio::sync::oneshot;
     use tokio::task::LocalSet;
     use tokio::time::timeout;

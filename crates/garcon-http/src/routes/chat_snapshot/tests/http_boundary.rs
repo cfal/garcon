@@ -12,7 +12,10 @@ use garcon_execution::{
     },
     types::ExecutionOperationResult,
 };
-use garcon_interface::domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE;
+use garcon_interface::{
+    domain_error::{TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE, TRANSCRIPT_UNAVAILABLE_MESSAGE},
+    errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationError},
+};
 use http::Request;
 use serde_json::{Value, json};
 
@@ -372,6 +375,25 @@ async fn returns_partial_status_when_the_transcript_is_unavailable() {
         body["transcript"],
         json!({"availability":"unavailable","errorCode":"TRANSCRIPT_UNAVAILABLE","retryable":true,
         "message":TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE})
+    );
+    assert!(f.errors.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn returns_partial_status_when_the_executor_call_reports_the_transcript_unavailable() {
+    let f = Fixture::new(Some(Err(AgentCallError::with_code(
+        AgentDeliveryOutcome::NotDispatched,
+        "private executor path",
+        AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
+    )
+    .into())))
+    .await;
+    let (status, body) = f.get(&format!("chatId={CHAT}")).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["transcript"],
+        json!({"availability":"unavailable","errorCode":"TRANSCRIPT_UNAVAILABLE","retryable":false,
+        "message":TRANSCRIPT_UNAVAILABLE_MESSAGE})
     );
     assert!(f.errors.borrow().is_empty());
 }

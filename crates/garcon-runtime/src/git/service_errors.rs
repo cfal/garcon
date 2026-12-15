@@ -1,10 +1,12 @@
 use std::error::Error;
 use std::sync::LazyLock;
 
-use garcon_base::errors::{ErrorInput, has_node_error_code};
+use garcon_base::errors::ErrorInput;
 use garcon_base::path_boundary::is_project_boundary_error;
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode, is_git_service_error_code};
-use garcon_interface::errors::executor_disconnect::as_agent_call_error;
+use garcon_interface::{
+    diagnostics::has_node_error_code, errors::executor_disconnect::as_agent_call_error,
+};
 use garcon_js::utf16;
 use regex::Regex;
 use serde_json::Value;
@@ -270,8 +272,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn bun_missing_executable_errors_remain_distinct_from_missing_paths() {
-        use garcon_base::errors::{NamedError, diagnostic_error_code};
+        use garcon_base::errors::NamedError;
         use garcon_cases::fixtures::write_executable;
+        use garcon_interface::diagnostics::diagnostic_error_code;
         use std::io;
 
         LocalSet::new()

@@ -10,15 +10,13 @@ use crate::{
     sqlite_operations::bind_ordinal,
     staging_views::{encode_drafts, insert_encoded_rows},
 };
-use garcon_base::{
-    errors::{DiagnosticError, error_metadata},
-    event_loop::EventLoopSteps,
-};
+use garcon_base::{errors::DiagnosticError, event_loop::EventLoopSteps};
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage},
     transcript_anchor_page::TranscriptAnchorDirection,
 };
+use garcon_interface::diagnostics::error_metadata;
 use garcon_js::json::from_slice;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};

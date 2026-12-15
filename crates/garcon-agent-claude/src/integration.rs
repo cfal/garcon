@@ -34,7 +34,7 @@ use garcon_agents_common::{
         transcript_usage_scanner::TranscriptUsageScannerOptions,
     },
 };
-use garcon_base::event_loop::microtask_hop;
+use garcon_base::{event_loop::microtask_hop, log::AgentLogger};
 use garcon_contract::{
     agent_auth::{AgentAuthLoginCompleteResult, AgentAuthLoginLaunchResult, AgentAuthLoginStatus},
     agent_execution::{AgentAuthSource, AgentAuthStatus, AgentEndpointSelection},
@@ -46,7 +46,7 @@ use garcon_interface::errors::executor_disconnect::as_agent_integration_error;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::{AgentConfigurationValidation, AgentSessionConfiguration},
-    host::{AgentApiProviderReader, AgentHost, AgentLogger},
+    host::{AgentApiProviderReader, AgentHost},
     integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
     native_history::{
         AgentNativeSessionAccess, AgentNativeSessionReleaseRequest, NativeSessionAvailability,

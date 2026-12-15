@@ -1498,6 +1498,11 @@ async fn preserves_the_authorized_child_after_busy_or_preamble_rejection() {
                     "busy",
                 ),
                 (
+                    AgentResumeFailureKind::DomainOrValidation(ErrorCode::MODEL_SELECTION_ERROR),
+                    "rejected",
+                    "invalid-configuration",
+                ),
+                (
                     AgentResumeFailureKind::Preamble(
                         AgentPreambleRejectionReason::SlashCommandBlocked,
                     ),

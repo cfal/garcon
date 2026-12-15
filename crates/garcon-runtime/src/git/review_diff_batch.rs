@@ -1,14 +1,14 @@
 use std::cell::RefCell;
 
 use garcon_base::concurrency::{ConcurrencyError, map_with_concurrency_result};
-use garcon_base::errors::{ErrorInput, NamedError, diagnostic_error_code};
+use garcon_base::errors::{ErrorInput, NamedError};
 use garcon_contract::git::{
     GIT_REVIEW_DOCUMENT_LIMITS, GitReviewBodyState, GitReviewFilePatchBody, GitReviewLimitReason,
     GitReviewMode,
 };
 use garcon_contract::git_diagnostics::{GitReviewRouteMetrics, GitReviewRoutePhaseName as Phase};
 use garcon_contract::js_safe_u64::JsSafeU64;
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{diagnostics::diagnostic_error_code, resources::ExecutorResult};
 use garcon_js::{Number, number_to_string, path::native};
 use indexmap::IndexMap;
 use serde::Serialize;

@@ -2,12 +2,12 @@ use std::{io, rc::Rc};
 
 use futures::future::LocalBoxFuture;
 use garcon_base::{
-    errors::{ErrorInput, NamedError, has_node_error_code},
+    errors::{ErrorInput, NamedError},
     event_loop::EventLoopSteps,
     file_stat::FileIdentity,
     private_file,
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{diagnostics::has_node_error_code, resources::ExecutorResult};
 use garcon_js::{Clock, SystemClock, json::Opaque, path::native as path, utf16};
 use indexmap::IndexMap;
 use sha2::{Digest, Sha256};

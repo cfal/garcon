@@ -66,8 +66,8 @@ async fn workspace_lease_child() {
 fn options() -> WorkspaceLeaseOptions {
     WorkspaceLeaseOptions {
         retries: Some(0),
-        stale_ms: Some(2_000),
-        update_ms: Some(1_000),
+        stale_after: Some(Duration::from_secs(2)),
+        update_interval: Some(Duration::from_secs(1)),
         ..Default::default()
     }
 }

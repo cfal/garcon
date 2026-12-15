@@ -188,14 +188,35 @@ pub enum MetadataError {
     Transcript(BoxError),
 }
 
+pub struct ValidatedMetadata {
+    entries: Rc<IndexMap<String, ChatMetadata>>,
+    validated: Rc<HashSet<String>>,
+}
+
+impl ValidatedMetadata {
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &ChatMetadata)> {
+        self.entries
+            .iter()
+            .filter(|(id, _)| self.validated.contains(*id))
+            .map(|(id, entry)| (id.as_str(), entry))
+    }
+
+    pub fn get(&self, id: &str) -> Option<&ChatMetadata> {
+        if !self.validated.contains(id) {
+            return None;
+        }
+        self.entries.get(id)
+    }
+}
+
 pub struct MetadataIndex {
     _registry_subscription: Subscription,
     registry: Rc<ChatRegistry>,
     transcripts: Rc<dyn MetadataTranscriptSource>,
     options: MetadataIndexOptions,
     outcomes: ChatActivityOutcomes,
-    entries: RefCell<IndexMap<String, ChatMetadata>>,
-    validated: RefCell<HashSet<String>>,
+    entries: RefCell<Rc<IndexMap<String, ChatMetadata>>>,
+    validated: RefCell<Rc<HashSet<String>>>,
     closed: Cell<bool>,
     repair_waiters: RefCell<Option<Vec<oneshot::Sender<()>>>>,
     save_timer: DebouncedSave,
@@ -228,8 +249,8 @@ impl MetadataIndex {
                 if let RegistryEvent::ChatRemoved(id, _) = event
                     && let Some(index) = weak.upgrade()
                 {
-                    index.entries.borrow_mut().shift_remove(id.as_str());
-                    index.validated.borrow_mut().remove(id.as_str());
+                    Rc::make_mut(&mut index.entries.borrow_mut()).shift_remove(id.as_str());
+                    Rc::make_mut(&mut index.validated.borrow_mut()).remove(id.as_str());
                     index.outcomes.delete(id);
                     index.schedule_save();
                 }
@@ -241,8 +262,8 @@ impl MetadataIndex {
                 transcripts,
                 options,
                 outcomes,
-                entries: RefCell::new(entries),
-                validated: RefCell::new(HashSet::new()),
+                entries: RefCell::new(Rc::new(entries)),
+                validated: RefCell::default(),
                 closed: Cell::new(false),
                 repair_waiters: RefCell::new(None),
                 save_timer: DebouncedSave::default(),
@@ -256,24 +277,18 @@ impl MetadataIndex {
     }
 
     pub fn get_chat_metadata(&self, chat_id: &ChatId) -> Option<ChatMetadata> {
-        if !self.validated.borrow().contains(chat_id.as_str()) {
-            return None;
-        }
-        self.entries.borrow().get(chat_id.as_str()).cloned()
+        self.validated_metadata().get(chat_id).cloned()
     }
 
-    pub fn list_all_chat_metadata(&self) -> IndexMap<String, ChatMetadata> {
-        let entries = self.entries.borrow();
-        let validated = self.validated.borrow();
-        entries
-            .iter()
-            .filter(|(id, _)| validated.contains(*id))
-            .map(|(id, entry)| (id.clone(), entry.clone()))
-            .collect()
+    pub fn validated_metadata(&self) -> ValidatedMetadata {
+        ValidatedMetadata {
+            entries: self.entries.borrow().clone(),
+            validated: self.validated.borrow().clone(),
+        }
     }
 
     pub fn invalidate_transcript_view(&self, chat_id: &ChatId) {
-        self.validated.borrow_mut().remove(chat_id.as_str());
+        Rc::make_mut(&mut self.validated.borrow_mut()).remove(chat_id.as_str());
         self.outcomes.invalidate_view(chat_id);
     }
 
@@ -505,7 +520,7 @@ impl MetadataIndex {
                         && identity.carry_over_revision == revision(session)
                 })
             {
-                self.validated.borrow_mut().insert(chat_id.to_string());
+                Rc::make_mut(&mut self.validated.borrow_mut()).insert(chat_id.to_string());
                 return Ok(Some(existing));
             }
         }
@@ -704,8 +719,8 @@ impl MetadataIndex {
     }
 
     fn publish(self: &Rc<Self>, chat_id: &ChatId, entry: ChatMetadata) {
-        self.entries.borrow_mut().insert(chat_id.to_string(), entry);
-        self.validated.borrow_mut().insert(chat_id.to_string());
+        Rc::make_mut(&mut self.entries.borrow_mut()).insert(chat_id.to_string(), entry);
+        Rc::make_mut(&mut self.validated.borrow_mut()).insert(chat_id.to_string());
         self.schedule_save();
     }
 
@@ -783,7 +798,7 @@ impl MetadataIndex {
         };
         let snapshot = MetadataSnapshot {
             version: METADATA_VERSION,
-            chats: self.entries.borrow().clone(),
+            chats: self.entries.borrow().as_ref().clone(),
         };
         match shutdown {
             Some(progress) => {

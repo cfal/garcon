@@ -31,6 +31,14 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         prompt: 'Synthetic scheduled input',
       };
       expect(await invoke(['list'])).toEqual({ revision: 0, prompts: [] });
+      const refused = await runCli(fixture, ['schedule', 'create', '--definition', JSON.stringify({ ...definition, target: {
+        ...definition.target, agentId: 'codex', model: 'model-not-exposed-by-endpoint', thinkingMode: 'persistent', agentSettingsById: {},
+      } }), '--json']);
+      expect(refused).toMatchObject({ exitCode: 3, stdout: '' });
+      expect(refused.stderr).toContain(
+        `Model is not exposed by endpoint ${agent.provider.endpointId}: model-not-exposed-by-endpoint (HTTP 422, MODEL_SELECTION_ERROR)`);
+      expect(refused.stderr).not.toContain('outcome is unknown');
+      expect(await invoke(['list'])).toEqual({ revision: 0, prompts: [] });
       const created = await invoke<ScheduleResult>(['create', '--definition', JSON.stringify(definition)]);
       const id = created.scheduledPrompt.id;
       expect(created).toMatchObject({ revision: 1, scheduledPrompt: { enabled: true, target: { projectPath: fixture.executionDirs.project } } });

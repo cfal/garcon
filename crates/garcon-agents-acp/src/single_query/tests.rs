@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
-use garcon_base::errors::error_metadata;
+use garcon_interface::diagnostics::error_metadata;
 use tokio::task::LocalSet;
 use tokio::time::timeout;
 

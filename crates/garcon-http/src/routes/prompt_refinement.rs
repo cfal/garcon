@@ -30,14 +30,8 @@ pub fn create_prompt_refinement_routes(
         let services = services.clone();
         let limiter = limiter.clone();
         async move {
-            if let Err(error) = limiter.check(request.headers(), context.peer_ip()) {
-                return RouteError::envelope(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "RATE_LIMITED",
-                    error.to_string(),
-                    true,
-                )
-                .into_response();
+            if let Err(limited) = limiter.check(request.headers(), context.peer_ip()) {
+                return limited.refusal().into_response();
             }
             let signal = AbortSignal::from_token(request.body().cancellation().clone());
             let body = read_json_body(request).await?;

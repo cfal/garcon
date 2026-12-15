@@ -3,17 +3,16 @@ use std::future::Future;
 use std::rc::Rc;
 use std::task::Poll;
 
-use garcon_base::errors::error_metadata;
 use garcon_base::log::create_logger;
 use garcon_base::panic_containment::{contain_future, defer, test_fault};
 use garcon_contract::agent_execution::AgentAttachment;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_contract::provider_proxy::ProviderProxyPolicy;
-use garcon_interface::execution::AgentRunningSession;
 use garcon_interface::native_message_source::NativeSourced;
 use garcon_interface::producer::{AgentFinalResponse, AgentRunFailureDetail};
 use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{diagnostics::error_metadata, execution::AgentRunningSession};
 use garcon_js::clock::{Clock, SystemClock};
 use garcon_js::{to_iso_string, trim};
 use indexmap::IndexMap;

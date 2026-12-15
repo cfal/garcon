@@ -6,13 +6,13 @@ use garcon_agent_antigravity::{
     config::{AntigravityConfig, child_environment},
     models::{AntigravityCliResult, create_antigravity_catalog, run_antigravity_models},
 };
-use garcon_base::errors::error_metadata;
+use garcon_base::log::AgentLogger;
 #[cfg(target_os = "linux")]
 use garcon_contract::agent_auth::AgentAuthLoginStatus;
 use garcon_contract::agent_execution::AgentAuthSource;
 use garcon_interface::{
+    diagnostics::error_metadata,
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
-    host::AgentLogger,
     services::{AgentCatalogRequest, RequireNativeDiscovery},
 };
 use garcon_test_doubles::conformance_host;

@@ -1,5 +1,6 @@
-use garcon_base::errors::{SharedDiagnosticError, abort_error_with_message, error_metadata};
+use garcon_base::errors::{SharedDiagnosticError, abort_error_with_message};
 use garcon_contract::agent_execution::AgentAttachmentKind;
+use garcon_interface::diagnostics::error_metadata;
 use serde_json::{Value, json};
 use std::{cell::RefCell, rc::Rc};
 use tokio::{sync::oneshot, task::LocalSet};

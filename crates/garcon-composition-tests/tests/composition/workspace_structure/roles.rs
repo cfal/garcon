@@ -72,8 +72,8 @@ const SHARED_ORDER: [&str; 13] = [
     "garcon-cases",
     "garcon-contract",
     "garcon-eval-protocol",
-    "garcon-interface",
     "garcon-base",
+    "garcon-interface",
     "garcon-eval-client",
     "garcon-script",
     "garcon-test-doubles",
@@ -133,7 +133,7 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
                     | ("garcon-execution", "garcon-link")
                     | (
                         "garcon-base",
-                        "rustls" | "rustls-pki-types" | "webpki-roots"
+                        "garcon-contract" | "rustls" | "rustls-pki-types" | "webpki-roots"
                     )
             ) {
                 violations.push(format!("{name} depends directly on {dependency}"));

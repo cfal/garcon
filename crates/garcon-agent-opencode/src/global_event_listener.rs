@@ -9,13 +9,13 @@ use futures::{
     FutureExt, StreamExt,
     future::{LocalBoxFuture, Shared, pending},
 };
-use garcon_base::errors::SharedDiagnosticError as SharedError;
+use garcon_base::{errors::SharedDiagnosticError as SharedError, log::AgentLogger};
 use garcon_base::{
     event_loop::microtask_hop,
     panic_containment::{contain_future, contain_sync, test_fault},
 };
 use garcon_interface::abort_signal::AbortSignal;
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::resources::ExecutorResult;
 use indexmap::IndexMap;
 use serde_json::json;
 use tokio::{
@@ -98,13 +98,20 @@ impl Drop for RemoveWaiter {
     }
 }
 
+enum Readiness {
+    Waiting {
+        resolve: oneshot::Sender<ReadyResult>,
+        timer: Option<JoinHandle<()>>,
+    },
+    Ready,
+    Failed,
+}
+
 struct Attempt {
     generation: u64,
     signal: AbortSignal,
     ready: Ready,
-    resolve_ready: RefCell<Option<oneshot::Sender<ReadyResult>>>,
-    ready_observed: Cell<bool>,
-    ready_timer: RefCell<Option<JoinHandle<()>>>,
+    readiness: RefCell<Readiness>,
     heartbeat_timer: RefCell<Option<JoinHandle<()>>>,
 }
 
@@ -121,23 +128,63 @@ impl Attempt {
             }
             .boxed_local()
             .shared(),
-            resolve_ready: RefCell::new(Some(resolve)),
-            ready_observed: Cell::new(false),
-            ready_timer: RefCell::default(),
+            readiness: RefCell::new(Readiness::Waiting {
+                resolve,
+                timer: None,
+            }),
             heartbeat_timer: RefCell::default(),
         })
     }
 
+    fn arm_readiness_timeout(self: &Rc<Self>, timeout: Duration) {
+        let mut readiness = self.readiness.borrow_mut();
+        let Readiness::Waiting { timer, .. } = &mut *readiness else {
+            return;
+        };
+        let waiting = sleep(deadline_delay(timeout));
+        let weak_attempt = Rc::downgrade(self);
+        *timer = Some(spawn_local(async move {
+            waiting.await;
+            if let Some(attempt) = weak_attempt.upgrade() {
+                let failure = SharedError::from_diagnostic(OpenCodeTimeoutError::new(
+                    "OpenCode event stream readiness",
+                    timeout,
+                ));
+                attempt.signal.abort(failure.clone());
+                attempt.settle(Err(failure));
+            }
+        }));
+    }
+
     fn settle(&self, result: ReadyResult) {
-        if let Some(resolve) = self.resolve_ready.take() {
-            self.ready_observed.set(result.is_ok());
-            abort_timer(self.ready_timer.take());
+        let pending = {
+            let mut readiness = self.readiness.borrow_mut();
+            if !matches!(*readiness, Readiness::Waiting { .. }) {
+                return;
+            }
+            let settled = if result.is_ok() {
+                Readiness::Ready
+            } else {
+                Readiness::Failed
+            };
+            std::mem::replace(&mut *readiness, settled)
+        };
+        if let Readiness::Waiting { resolve, timer } = pending {
+            abort_timer(timer);
             let _ = resolve.send(result);
         }
     }
 
+    fn was_ready(&self) -> bool {
+        matches!(*self.readiness.borrow(), Readiness::Ready)
+    }
+
     fn clear_timers(&self) {
-        abort_timer(self.ready_timer.take());
+        let timer = match &mut *self.readiness.borrow_mut() {
+            Readiness::Waiting { timer, .. } => timer.take(),
+            _ => None,
+        };
+        abort_timer(timer);
         abort_timer(self.heartbeat_timer.take());
     }
 }
@@ -323,20 +370,7 @@ impl OpenCodeGlobalEventListener {
             armed: Cell::new(true),
         };
 
-        let timeout = self.options.request_timeout;
-        let waiting = sleep(deadline_delay(timeout));
-        let weak_attempt = Rc::downgrade(&attempt);
-        attempt.ready_timer.replace(Some(spawn_local(async move {
-            waiting.await;
-            if let Some(attempt) = weak_attempt.upgrade() {
-                let failure = SharedError::from_diagnostic(OpenCodeTimeoutError::new(
-                    "OpenCode event stream readiness",
-                    timeout,
-                ));
-                attempt.signal.abort(failure.clone());
-                attempt.settle(Err(failure));
-            }
-        })));
+        attempt.arm_readiness_timeout(self.options.request_timeout);
         spawn_local({
             let listener = self.clone();
             async move {
@@ -356,14 +390,14 @@ impl OpenCodeGlobalEventListener {
         match read {
             Ok(Ok(())) => reader.disarm(),
             Ok(Err(failure)) if failure.is::<OpenCodeSseFrameTooLarge>() => {
-                let failure = garcon_base::errors::share_error(failure);
+                let failure = garcon_interface::diagnostics::share_error(failure);
                 self.reject_generation(attempt.generation, failure.clone());
                 reader.failure.replace(Some(failure));
             }
             Ok(Err(failure)) => {
                 self.stream_failed(
                     &attempt,
-                    garcon_base::errors::share_error(failure),
+                    garcon_interface::diagnostics::share_error(failure),
                     reader.instance_generation.get(),
                 );
                 reader.disarm();
@@ -478,7 +512,7 @@ impl OpenCodeGlobalEventListener {
             match confirmation.await {
                 Ok(()) if listener.is_current(attempt.generation) => attempt.settle(Ok(())),
                 Err(failure) => {
-                    let failure = garcon_base::errors::share_error(failure);
+                    let failure = garcon_interface::diagnostics::share_error(failure);
                     attempt.settle(Err(failure.clone()));
                     attempt.signal.abort(failure);
                 }
@@ -525,7 +559,7 @@ impl OpenCodeGlobalEventListener {
         if !self.is_current(attempt.generation) {
             return;
         }
-        if !attempt.ready_observed.get() || error_of::<OpenCodeTimeoutError>(&failure).is_some() {
+        if !attempt.was_ready() || error_of::<OpenCodeTimeoutError>(&failure).is_some() {
             let reason = failure.to_string();
             if self.host().is_some_and(|host| {
                 host.mark_temporarily_unavailable(reason.clone(), instance_generation)

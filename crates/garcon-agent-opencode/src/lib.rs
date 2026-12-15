@@ -9,6 +9,8 @@ pub mod history_loader;
 pub mod idle_lifecycle;
 pub mod instance_lifecycle;
 pub mod jsonc;
+#[cfg(test)]
+mod jsonc_properties;
 pub mod model_catalog;
 pub mod model_discovery;
 pub mod native_activity;

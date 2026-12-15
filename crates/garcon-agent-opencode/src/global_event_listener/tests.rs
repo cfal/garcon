@@ -312,6 +312,51 @@ async fn does_not_reject_replacement_generation_waiters_when_the_old_stream_reti
 }
 
 #[tokio::test(start_paused = true)]
+async fn dispatch_failure_after_readiness_does_not_trigger_startup_cooldown() {
+    LocalSet::new()
+        .run_until(async {
+            let (client, provider) = stream();
+            let first = Cell::new(true);
+            let (availability, mut marked) = mpsc::unbounded_channel();
+            let (failures, mut failed) = mpsc::unbounded_channel();
+            let host = Rc::new(Host {
+                mark_temporarily_unavailable: Box::new(move |reason, _| {
+                    availability.send(reason).unwrap();
+                    true
+                }),
+                fail_running_turns: Box::new(move |failure| {
+                    failures.send(failure.to_string()).unwrap();
+                }),
+                handle_event: Box::new(|_, _| Err(error("Error", "dispatch failed"))),
+                ..Host::new(Box::new(move || {
+                    if first.replace(false) {
+                        return async { Err(error("Error", "startup failed")) }.boxed_local();
+                    }
+                    let client = client.clone();
+                    async move { Ok(client) }.boxed_local()
+                }))
+            });
+            let listener = OpenCodeGlobalEventListener::new(options(&host));
+            let failure = listener.start(None).await.unwrap_err();
+            assert_eq!(failure.to_string(), "startup failed");
+            assert_eq!(marked.recv().await.as_deref(), Some("startup failed"));
+            assert_eq!(failed.recv().await.as_deref(), Some("startup failed"));
+
+            let starting = listener.start(None);
+            provider.send(event("server.connected")).unwrap();
+            starting.await.expect("ready");
+            provider.send(event("test.dispatch")).unwrap();
+            assert_eq!(failed.recv().await.as_deref(), Some("dispatch failed"));
+            assert!(
+                marked.try_recv().is_err(),
+                "dispatch failure entered cooldown"
+            );
+            listener.close();
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn heartbeat_timeout_fails_turns_once_against_the_connected_instance_generation() {
     LocalSet::new()
         .run_until(async {

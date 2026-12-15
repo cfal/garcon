@@ -16,6 +16,7 @@ use super::{
     projection::select_handoff_artifact_entries,
 };
 use crate::{
+    diagnostics::task_failure,
     token_fitting::budget::{
         TokenDocumentBudget, estimate_handoff_tokens, fit_estimated_token_document,
     },
@@ -178,8 +179,7 @@ fn render(
                 doc.push_str("  <fixed-fold-excluded");
                 excluding = true;
             }
-            let category =
-                serde_json::to_value(category).map_err(|error| TaskFailure::from_error(&error))?;
+            let category = serde_json::to_value(category).map_err(|error| task_failure(&error))?;
             let _ = write!(
                 doc,
                 " {}=\"{}\"",

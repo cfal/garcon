@@ -5,9 +5,10 @@ use std::{
 };
 
 use garcon_base::{
-    errors::{ErrorInput, has_node_error_code},
+    errors::ErrorInput,
     private_file::{self, OwnerOnly},
 };
+use garcon_interface::diagnostics::has_node_error_code;
 use garcon_js::path::native;
 
 use crate::file_stat::{

@@ -8,8 +8,9 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    errors::{NamedError, abort_error_with_message, error_metadata, is_abort_error},
+    errors::{NamedError, abort_error_with_message},
     event_loop_stalls::ActivityTracker,
+    log::AgentLogger,
     subscription::Subscription,
 };
 use garcon_contract::{
@@ -24,7 +25,11 @@ use garcon_contract::{
     chat_types::ChatMessage,
     error_codes::ErrorCode,
 };
-use garcon_interface::{domain_error::DomainError, host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::{
+    diagnostics::{error_metadata, is_abort_error},
+    domain_error::DomainError,
+    resources::ExecutorResult,
+};
 use garcon_js::{Number, is_integer, json::Opaque};
 use garcon_ledger::{
     adoption::TranscriptAdoptionService,

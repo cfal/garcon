@@ -151,7 +151,7 @@ async fn missing_cli_handler_returns_the_original_retryable_service_error() {
         async |fixture| {
             let endpoint = fixture.start_cli_gateway().await;
             let (status, headers, body) =
-                request_json(&endpoint, Method::GET, "/api/v1/chats", Bytes::new()).await;
+                request_json(&endpoint, Method::GET, "/api/v1/preambles", Bytes::new()).await;
             assert_eq!(status, 503);
             assert_eq!(headers[header::CONTENT_TYPE], "application/json;charset=utf-8");
             assert_eq!(headers[header::CACHE_CONTROL], "no-store");
@@ -174,7 +174,7 @@ remote_fault_test! {
 async fn a_forwarded_route_panic_answers_the_unhandled_route_error() {
     let route = Route::shared(RouteMetadata::default(), |_, _| panicking_route());
     let adapter = HttpControllerCliRoutes::new(&RouteMap::from([(
-        "/api/v1/chats".into(),
+        "/api/v1/preambles".into(),
         [(Method::GET, route)].into(),
     )]));
     remote_faults::in_both_directions_with_reverse_requests(
@@ -183,7 +183,7 @@ async fn a_forwarded_route_panic_answers_the_unhandled_route_error() {
             let endpoint = fixture.start_cli_gateway().await;
             for _ in 0..2 {
                 let (status, headers, body) =
-                    request_json(&endpoint, Method::GET, "/api/v1/chats", Bytes::new()).await;
+                    request_json(&endpoint, Method::GET, "/api/v1/preambles", Bytes::new()).await;
                 assert_eq!(status, 500);
                 assert_eq!(headers[header::CONTENT_TYPE], "application/json;charset=utf-8");
                 assert_eq!(body, json!({

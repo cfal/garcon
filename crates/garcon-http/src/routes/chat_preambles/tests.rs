@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use garcon_base::http_error::json_error;
 use garcon_contract::chat_preamble_selection_contracts::{
     PreambleSelectionCommittedState, PreambleSelectionPartialErrorBody,
 };
@@ -16,6 +15,7 @@ use crate::{
     file_response::buffered_body,
     http_route_types::RouteResponse,
     listener::{Listener, RequestBody},
+    route_error::json_error,
 };
 
 use super::*;
@@ -174,9 +174,10 @@ async fn rejects_malformed_utf_8_as_malformed_json() {
             .any(|line| line.eq_ignore_ascii_case("cache-control: no-store")),
         "{headers}"
     );
-    let body: Value = garcon_js::json::from_str(body).unwrap();
-    assert_eq!(body["success"], false);
-    assert_eq!(body["error"], "Malformed JSON");
+    assert_eq!(
+        body,
+        r#"{"success":false,"error":"Malformed JSON","errorCode":"VALIDATION_FAILED","retryable":false}"#
+    );
 }
 
 #[tokio::test]
@@ -190,7 +191,12 @@ async fn the_body_limit_refuses_one_byte_over_it_and_accepts_a_body_at_it() {
             let error = limited_json(buffered(padded_json(limit + 1)))
                 .await
                 .unwrap_err();
-            assert!(error.is::<BodyTooLarge>());
+            assert_eq!(
+                error
+                    .downcast_ref::<DomainError>()
+                    .map(|refusal| refusal.status),
+                Some(413)
+            );
             assert_payload_too_large_reply(&no_store(Err(error)).unwrap());
         })
         .await;
@@ -310,7 +316,7 @@ fn every_reply_of_the_route_is_never_stored_and_is_otherwise_unchanged() {
     let replies: [(RouteResult, RouteResponse); 5] = [
         (Ok(ok.clone()), ok),
         (
-            Err(Box::new(BodyTooLarge)),
+            Err(Box::new(body_too_large())),
             json_error(
                 format!("Request body exceeds {CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES} bytes"),
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -322,7 +328,7 @@ fn every_reply_of_the_route_is_never_stored_and_is_otherwise_unchanged() {
         ),
         (
             Err(Box::new(MalformedJsonError::Syntax)),
-            malformed_json_response(MalformedJsonError::Syntax),
+            body_read_refusal(&MalformedJsonError::Syntax).unwrap(),
         ),
         (
             Err(partial_failure()),

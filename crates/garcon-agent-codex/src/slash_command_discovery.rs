@@ -5,7 +5,7 @@ use futures::{
     future::{LocalBoxFuture, Shared, join_all},
 };
 use garcon_contract::slash_commands::{SlashCommand, SlashCommandSource};
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::{collation::Collation, json::Opaque};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,7 @@ use tokio::time::Instant;
 use garcon_agents_common::lifecycle::process_exit_fence::UnconfirmedProcessExit;
 use garcon_base::{
     errors::NamedError,
+    log::AgentLogger,
     panic_containment::{contain_future, defer, test_fault},
 };
 

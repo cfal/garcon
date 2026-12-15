@@ -4,6 +4,55 @@ use std::cell::RefCell;
 use std::sync::Barrier;
 
 #[test]
+fn lease_timing_preserves_whole_millisecond_limits() {
+    for (stale, update, expected_stale, expected_update) in [
+        (None, None, 30_000, 5_000),
+        (Some(0), Some(0), 2_000, 1_000),
+        (Some(3_001), None, 3_001, 1_500),
+        (Some(20_000), Some(3_456), 20_000, 3_456),
+        (Some(u64::MAX), Some(u64::MAX), u64::MAX, u64::MAX / 2),
+    ] {
+        let timing = WorkspaceLeaseOptions {
+            stale_after: stale.map(Duration::from_millis),
+            update_interval: update.map(Duration::from_millis),
+            ..Default::default()
+        }
+        .timing();
+        assert_eq!(timing.stale_after, Duration::from_millis(expected_stale));
+        assert_eq!(
+            timing.update_interval,
+            Duration::from_millis(expected_update)
+        );
+    }
+}
+
+#[test]
+fn lease_options_normalize_to_the_millisecond_clock_range() {
+    let timing = WorkspaceLeaseOptions {
+        stale_after: Some(Duration::MAX),
+        update_interval: Some(Duration::from_micros(1_234_999)),
+        ..Default::default()
+    }
+    .timing();
+    assert_eq!(timing.stale_after, Duration::from_millis(u64::MAX));
+    assert_eq!(timing.update_interval, Duration::from_millis(1_234));
+}
+
+#[test]
+fn staleness_requires_forward_time_strictly_beyond_the_threshold() {
+    let threshold = Duration::from_secs(2);
+    assert!(!older_than(3_000, 0, threshold));
+    assert!(!older_than(-1_000, 1_000, threshold));
+    assert!(older_than(-1_000, 1_001, threshold));
+    assert!(!older_than(
+        i64::MIN,
+        i64::MAX,
+        Duration::from_millis(u64::MAX)
+    ));
+    assert!(older_than(i64::MIN, i64::MAX, threshold));
+}
+
+#[test]
 fn two_threads_can_claim_only_one_lease_cleanup() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<WorkspaceLease>();
@@ -115,7 +164,7 @@ async fn heartbeat_panic_reports_compromise_without_releasing_the_lock() {
             let lease = acquire_workspace_lease(
                 root.path(),
                 WorkspaceLeaseOptions {
-                    update_ms: Some(1_000),
+                    update_interval: Some(Duration::from_secs(1)),
                     retries: Some(0),
                     on_compromised: Some(Box::new(move |error| {
                         let _ = report.send(error.to_string());
@@ -183,7 +232,7 @@ async fn heartbeat_panic_without_a_handler_logs_the_report_then_exits_non_zero()
             let _lease = acquire_workspace_lease(
                 Path::new(&root),
                 WorkspaceLeaseOptions {
-                    update_ms: Some(1_000),
+                    update_interval: Some(Duration::from_secs(1)),
                     retries: Some(0),
                     ..Default::default()
                 },
@@ -205,8 +254,7 @@ async fn a_heartbeat_that_ends_without_a_stop_request_reports_compromise() {
         Heartbeat {
             path: root.path().join(WORKSPACE_LOCK_NAME),
             ownership: ownership.clone(),
-            stale: 30_000,
-            update: 5_000,
+            timing: WorkspaceLeaseOptions::default().timing(),
             mtime: 0,
             precision: MtimePrecision::Milliseconds,
             last_update: 0,
@@ -333,7 +381,7 @@ async fn dropping_a_compromised_lease_leaves_the_directory_alone() {
                 root.path(),
                 WorkspaceLeaseOptions {
                     retries: Some(0),
-                    update_ms: Some(1_000),
+                    update_interval: Some(Duration::from_secs(1)),
                     on_compromised: Some(Box::new(move |_| report.send(()).unwrap())),
                     ..Default::default()
                 },
@@ -360,16 +408,22 @@ async fn retries_stale_lock_creation_but_leaves_nonempty_directories_alone() {
     let clock = ManualClock::new(5_000);
     fs::create_dir(&lock).await.unwrap();
     set_times(&lock, 3_000).await.unwrap();
-    let error = acquire_lock(&lock, 2_000, &clock).await.unwrap_err();
+    let error = acquire_lock(&lock, Duration::from_secs(2), &clock)
+        .await
+        .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
     clock.advance(1);
-    acquire_lock(&lock, 2_000, &clock).await.unwrap();
+    acquire_lock(&lock, Duration::from_secs(2), &clock)
+        .await
+        .unwrap();
 
     fs::write(lock.join("synthetic"), b"untouched")
         .await
         .unwrap();
     set_times(&lock, 3_000).await.unwrap();
-    let error = acquire_lock(&lock, 2_000, &clock).await.unwrap_err();
+    let error = acquire_lock(&lock, Duration::from_secs(2), &clock)
+        .await
+        .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::DirectoryNotEmpty);
     assert_eq!(
         fs::read(lock.join("synthetic")).await.unwrap(),
@@ -388,7 +442,7 @@ async fn a_changed_mtime_compromises_the_lease_without_removing_it() {
                 root.path(),
                 WorkspaceLeaseOptions {
                     retries: Some(0),
-                    update_ms: Some(1_000),
+                    update_interval: Some(Duration::from_secs(1)),
                     on_compromised: Some(Box::new(move |error| {
                         report.send(error.to_string()).unwrap()
                     })),

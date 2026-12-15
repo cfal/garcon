@@ -4,12 +4,7 @@ use garcon_contract::{
         TranscriptExportCategory, TranscriptExportFormat, TranscriptExportResponse,
     },
     chat_handoff_artifact_contracts::ChatHandoffArtifactResponse,
-    chat_list::{ChatListResponse, parse_chat_list_response},
     chat_snapshot::ChatSnapshotResponse,
-    chat_view::{
-        ChatHistoryResponse, ChatMessagesRequest, TranscriptReadPurpose,
-        parse_chat_history_response,
-    },
 };
 use garcon_js::json;
 use http::Method;
@@ -145,49 +140,6 @@ impl GarconClient {
         Ok(snapshot)
     }
 
-    pub async fn get_chat_messages(
-        &self,
-        request: &ChatMessagesRequest,
-        signal: Option<&CancellationToken>,
-    ) -> Result<ChatHistoryResponse, GarconClientError> {
-        let phase = CliErrorPhase::ChatRead;
-        let mut query = url::form_urlencoded::Serializer::new(String::new());
-        query.append_pair("chatId", &request.chat_id).append_pair(
-            "limit",
-            &garcon_js::number_to_string(request.limit.map_or(50.0, |limit| limit.0)),
-        );
-        if let Some(before) = request.before_ordinal {
-            query.append_pair("beforeOrdinal", &garcon_js::number_to_string(before.0));
-        }
-        if let Some(view) = &request.transcript_view_id {
-            query.append_pair("transcriptViewId", view);
-        }
-        if let Some(TranscriptReadPurpose::Activation) = request.purpose {
-            query.append_pair("purpose", "activation");
-        }
-        let route = format!("/api/v1/chats/messages?{}", query.finish());
-        let value = self
-            .request(
-                phase,
-                Method::GET,
-                &route,
-                None,
-                signal,
-                Some(REQUEST_TIMEOUT),
-            )
-            .await?;
-        let history = parse_chat_history_response(request, &value);
-        json::drop_value(value);
-        Ok(history.map_err(|error| {
-            CliError::new(
-                phase,
-                "server returned an invalid transcript page",
-                CliExitCode::ConnectionFailure,
-            )
-            .with_cause(error)
-        })?)
-    }
-
     pub async fn get_transcript_export(
         &self,
         chat_id: &str,
@@ -268,32 +220,6 @@ impl GarconClient {
             .into());
         }
         Ok(response)
-    }
-
-    pub async fn list_chats(
-        &self,
-        signal: Option<&CancellationToken>,
-    ) -> Result<ChatListResponse, GarconClientError> {
-        let phase = CliErrorPhase::ChatDiscovery;
-        let value = self
-            .request(
-                phase,
-                Method::GET,
-                "/api/v1/chats",
-                None,
-                signal,
-                Some(REQUEST_TIMEOUT),
-            )
-            .await?;
-        parse_chat_list_response(&value).map_err(|error| {
-            CliError::new(
-                phase,
-                "server returned an invalid chat list",
-                CliExitCode::ConnectionFailure,
-            )
-            .with_cause(error)
-            .into()
-        })
     }
 
     pub async fn get_turn_receipt(

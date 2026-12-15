@@ -1,10 +1,8 @@
 use std::{cell::OnceCell, collections::BTreeMap, rc::Rc};
 
-use garcon_base::{
-    errors::diagnostic_error_code,
-    log::{Logger, create_logger},
-};
+use garcon_base::log::{Logger, create_logger};
 use garcon_contract::{chat_id::ChatId, transcript_notice_details::InterAgentMessageResult};
+use garcon_interface::diagnostics::diagnostic_error_code;
 use garcon_ledger::sqlite_operations::LedgerResult;
 use tokio_util::sync::CancellationToken;
 

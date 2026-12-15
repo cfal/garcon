@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use garcon_base::errors::{DiagnosticError, ErrorInput, diagnostic_error_code};
+use garcon_base::errors::{DiagnosticError, ErrorInput};
 use garcon_contract::chat_command_contracts::{CommandErrorCode, SteerDeliveryOutcome};
 use garcon_contract::chat_execution_control::{
     ChatExecutionControlState, parse_chat_execution_control_state,
@@ -16,6 +16,7 @@ use garcon_execution::chat_execution_control_repository::{
 };
 use garcon_execution::chat_execution_control_transitions::*;
 use garcon_execution::control_state::*;
+use garcon_interface::diagnostics::diagnostic_error_code;
 use serde_json::{Value, json};
 
 const NOW: &str = "2026-08-12T00:00:00.000Z";

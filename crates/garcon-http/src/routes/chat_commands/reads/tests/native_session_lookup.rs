@@ -3,7 +3,6 @@ use std::{
     rc::Rc,
 };
 
-use garcon_base::http_error::json_error;
 use garcon_contract::chat_id::ChatId;
 use http::{HeaderMap, Request, header::CONTENT_TYPE};
 use http_body_util::BodyExt;
@@ -15,6 +14,7 @@ use crate::{
         ServerPrincipal,
     },
     listener::{HttpRequest, RequestBody},
+    route_error::json_error,
 };
 
 use super::*;

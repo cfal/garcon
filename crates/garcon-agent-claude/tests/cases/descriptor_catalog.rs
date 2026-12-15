@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use garcon_agent_claude::{claude_catalog, claude_descriptor, claude_settings};
+use garcon_base::log::AgentLogger;
 use garcon_interface::{
     errors::AgentIntegrationError,
-    host::AgentLogger,
     services::{AgentCatalog, AgentCatalogRequest, AgentSettings},
 };
 use garcon_js::json::Opaque;

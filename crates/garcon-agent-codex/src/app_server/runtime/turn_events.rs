@@ -1,6 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
-use garcon_interface::{host::AgentLogger, producer::AgentFinalResponse};
+use garcon_base::log::AgentLogger;
+use garcon_interface::producer::AgentFinalResponse;
 
 use crate::app_server::{
     client::CodexAppServerClient,

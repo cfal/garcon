@@ -8,6 +8,7 @@ use std::{
 };
 
 use super::*;
+use crate::errors::base_error_metadata;
 
 const LIMIT: Duration = Duration::from_secs(5);
 type Worker = TaskWorker<Request, String, (ThreadId, Vec<String>)>;
@@ -167,7 +168,7 @@ async fn a_task_error_preserves_its_code_and_does_not_restart_the_thread() {
     let (id, _) = worker.run(Request::Echo, vec![], None).await.unwrap();
     let error = worker.run(Request::Fail, vec![], None).await.unwrap_err();
     assert_eq!(error.to_string(), "synthetic task failure");
-    assert_eq!(error_metadata(error.as_ref()).code, Some("SYNTHETIC"));
+    assert_eq!(base_error_metadata(error.as_ref()).code, Some("SYNTHETIC"));
     assert_eq!(worker.run(Request::Echo, vec![], None).await.unwrap().0, id);
 }
 

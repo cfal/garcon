@@ -3,11 +3,9 @@ use std::rc::Rc;
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, ProviderRunOutcome, runtime_rows,
 };
-use garcon_base::panic_containment::contain_sync;
+use garcon_base::{log::AgentLogger, panic_containment::contain_sync};
 use garcon_contract::chat_types::ChatMessage;
-use garcon_interface::{
-    host::AgentLogger, native_message_source::NativeSourced, producer::AgentRunFailureDetail,
-};
+use garcon_interface::{native_message_source::NativeSourced, producer::AgentRunFailureDetail};
 use serde_json::json;
 
 use crate::active_turn::ClaudeActiveTurn;

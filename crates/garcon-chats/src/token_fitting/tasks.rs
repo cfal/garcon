@@ -5,6 +5,7 @@ use garcon_contract::{chat_types::ChatMessage, transcript_seed::CarriedContext};
 use garcon_ledger::codec::StoredLedgerRow;
 use tokio_util::sync::CancellationToken;
 
+use crate::diagnostics::task_failure;
 use crate::handoff_artifact::{
     HandoffRenderRequest, RenderedHandoffArtifact, render_stored_handoff,
 };
@@ -57,7 +58,7 @@ pub(super) fn run_token_fitting_task(
     };
     let result = match task {
         TokenFittingTask::AssessCarryover => TokenFittingResult::Assessment(
-            assess_carryover(&messages).map_err(|error| TaskFailure::from_error(&error))?,
+            assess_carryover(&messages).map_err(|error| task_failure(&error))?,
         ),
         TokenFittingTask::FitCompactionPrompt {
             destination,
@@ -70,11 +71,11 @@ pub(super) fn run_token_fitting_task(
                 context_window_tokens,
                 maximum_entry_budget_tokens,
             })
-            .map_err(|error| TaskFailure::from_error(&error))?,
+            .map_err(|error| task_failure(&error))?,
         ),
         TokenFittingTask::ProjectCompactedCarryover { summary } => TokenFittingResult::Context(
             project_compacted_carryover(&messages, &summary)
-                .map_err(|error| TaskFailure::from_error(&error))?,
+                .map_err(|error| task_failure(&error))?,
         ),
     };
     check_signal(stop)?;
@@ -83,9 +84,7 @@ pub(super) fn run_token_fitting_task(
 
 fn check_signal(stop: &CancellationToken) -> Result<(), TaskFailure> {
     if stop.is_cancelled() {
-        Err(TaskFailure::from_error(
-            &garcon_base::keyed_lock::LockAborted,
-        ))
+        Err(task_failure(&garcon_base::keyed_lock::LockAborted))
     } else {
         Ok(())
     }

@@ -30,12 +30,9 @@ use garcon_execution::{
     types::ExecutionOperationResult,
 };
 use garcon_interface::{
-    domain_error::DomainError, errors::executor_disconnect::as_agent_call_error,
+    domain_error::DomainError, errors::executor_disconnect::as_agent_integration_error,
 };
-use garcon_interface::{
-    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
-    resources::ExecutorCallOptions,
-};
+use garcon_interface::{errors::AgentIntegrationErrorCode, resources::ExecutorCallOptions};
 use garcon_js::trim;
 use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::settings::SettingsStore;
@@ -410,13 +407,7 @@ async fn generate_commit(
 }
 
 fn generation_failure(error: &(dyn Error + 'static)) -> (StatusCode, &'static str) {
-    let code = as_agent_call_error(error)
-        .map(|error| error.code)
-        .or_else(|| {
-            error
-                .downcast_ref::<AgentIntegrationError>()
-                .map(|error| error.code)
-        });
+    let code = as_agent_integration_error(error).map(|error| error.code);
     match code {
         Some(AgentIntegrationErrorCode::AUTH_REQUIRED) => (
             StatusCode::UNAUTHORIZED,

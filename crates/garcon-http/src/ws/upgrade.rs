@@ -7,7 +7,6 @@ use base64::engine::{
 use bytes::Bytes;
 use garcon_base::errors::ErrorInput;
 use garcon_base::http_body::fetch_header_value;
-use garcon_base::http_error::json_error_from_unknown;
 use garcon_js::trim;
 use garcon_link::{
     noise_ws::{NoiseServer, NoiseServerOptions, TypeError, create_noise_server},
@@ -26,7 +25,7 @@ use crate::file_response::buffered_body;
 use crate::http_route::text_response;
 use crate::http_route_types::{RouteResponse, RouteResult};
 use crate::listener::{HttpRequest, HttpResponse};
-use crate::route_error::shutting_down;
+use crate::route_error::{json_error_from_unknown, shutting_down};
 use crate::websocket_auth::select_web_socket_protocol;
 
 use super::server_sockets::BrowserSockets;

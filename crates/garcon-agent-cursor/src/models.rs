@@ -1,7 +1,8 @@
 use std::{collections::HashSet, sync::LazyLock, time::Duration};
 
+use garcon_base::log::AgentLogger;
 use garcon_contract::agents::AgentModelOption;
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::trim;
 use indexmap::IndexMap;
 use regex::Regex;

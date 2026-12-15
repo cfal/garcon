@@ -1,15 +1,12 @@
 use std::cell::Cell;
 
-use garcon_base::{
-    errors::{DiagnosticError, error_metadata},
-    event_loop::EventLoopSteps,
-};
+use garcon_base::{errors::DiagnosticError, event_loop::EventLoopSteps};
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     preamble_prefix::PreamblePrefixReceipt, preambles::PendingPreambleBoundary,
     transcript_notice_details::AppliedPreambleReference,
 };
-use garcon_interface::native_history::AgentImportedTranscriptRow;
+use garcon_interface::{diagnostics::error_metadata, native_history::AgentImportedTranscriptRow};
 use garcon_js::json::from_slice;
 use garcon_ledger::{
     codec::{EncodedLedgerDraft, encode_ledger_draft},

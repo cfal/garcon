@@ -1,8 +1,7 @@
 use std::{cell::OnceCell, error::Error, rc::Rc};
 
+use garcon_base::errors::{SharedDiagnosticError, default_abort_error};
 use tokio_util::sync::CancellationToken;
-
-use crate::diagnostics::{SharedDiagnosticError, default_abort_error};
 
 #[derive(Debug, Clone, Default)]
 pub struct AbortSignal {
@@ -57,7 +56,7 @@ impl AbortSignal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diagnostics::{DiagnosticError, abort_error_with_message};
+    use garcon_base::errors::{DiagnosticError, abort_error_with_message};
 
     #[test]
     fn clones_observe_the_first_abort_reason() {

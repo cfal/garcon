@@ -17,8 +17,8 @@ use std::{
     time::Duration,
 };
 
+use garcon_base::log::AgentLogger;
 use garcon_contract::chat_search::{TranscriptSearchPhase, TranscriptSearchQueryStatsV1};
-use garcon_interface::host::AgentLogger;
 use garcon_js::{Clock, SystemClock, json::Opaque};
 use indexmap::IndexMap;
 use serde_json::Value;

@@ -1,9 +1,6 @@
 use std::error::Error;
 
-use garcon_base::{
-    errors::{ErrorInput, js_string},
-    http_body::MalformedJsonError,
-};
+use garcon_base::errors::{ErrorInput, js_string};
 use garcon_contract::{
     error_codes::ErrorCode,
     executors::parse_executor_id,
@@ -23,7 +20,7 @@ use crate::{
     http_route_types::RouteResult,
     json_route::read_json_body,
     listener::HttpRequest,
-    route_error::{RouteError, malformed_json_response},
+    route_error::{RouteError, body_read_refusal},
 };
 
 pub(super) struct GitInput {
@@ -48,12 +45,7 @@ impl From<GitServiceError> for GitInputError {
 impl GitInputError {
     pub(super) fn response(self) -> RouteResult {
         let message = match self {
-            Self::BodyRead(error) => {
-                return match error.downcast_ref::<MalformedJsonError>() {
-                    Some(&malformed) => Ok(malformed_json_response(malformed)),
-                    None => Err(error),
-                };
-            }
+            Self::BodyRead(error) => return body_read_refusal(error.as_ref()).ok_or(error),
             Self::Failure(error) => return super::route_failure(error).into_response(),
             Self::Validation(message) => message.to_owned(),
             Self::Message(message) => message,

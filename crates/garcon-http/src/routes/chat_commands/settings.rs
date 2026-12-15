@@ -17,7 +17,10 @@ use garcon_execution::{
 };
 use garcon_interface::{
     domain_error::DomainError,
-    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+    errors::{
+        AgentIntegrationErrorCode,
+        executor_disconnect::{AgentFailure, agent_failure},
+    },
 };
 use garcon_js::{OptionalNullable, json::Opaque, trim};
 use garcon_remote_client::executor_manager::ExecutorManager;
@@ -270,7 +273,7 @@ fn optional_string(body: &Value, field: &str) -> OptionalNullable<String> {
 }
 
 pub(super) fn settings_error(error: Box<dyn Error>) -> RouteResult {
-    if let Some(error) = error.downcast_ref::<AgentIntegrationError>()
+    if let Some(AgentFailure::Integration(error)) = agent_failure(error.as_ref())
         && error.code == AgentIntegrationErrorCode::INVALID_SETTINGS
     {
         return RouteError::envelope(

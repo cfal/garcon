@@ -317,11 +317,31 @@ async fn returns_400_when_project_or_commit_is_missing() {
 
 #[tokio::test]
 async fn returns_400_with_typed_error_when_body_is_not_valid_json() {
-    let (status, body) = send(&invalid(), "commit-index", Method::POST, b"{".to_vec()).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"], "Malformed JSON");
-    assert_eq!(body["errorCode"], "VALIDATION_FAILED");
-    assert_eq!(body["retryable"], false);
+    for (payload, message) in [
+        ("{", "Malformed JSON"),
+        (
+            r#"{"project":"\ud800"}"#,
+            "Request body is not well-formed Unicode.",
+        ),
+    ] {
+        let (status, body) = send(
+            &invalid(),
+            "commit-index",
+            Method::POST,
+            payload.as_bytes().to_vec(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{message}");
+        assert_eq!(
+            body,
+            json!({
+                "success": false,
+                "error": message,
+                "errorCode": "VALIDATION_FAILED",
+                "retryable": false,
+            })
+        );
+    }
 }
 
 #[tokio::test]

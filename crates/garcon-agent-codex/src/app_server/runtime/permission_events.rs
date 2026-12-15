@@ -4,12 +4,13 @@ use std::{
 };
 
 use garcon_agents_common::execution::runtime_events::RuntimePermissionResponse;
+use garcon_base::log::AgentLogger;
 use garcon_contract::{
     chat_command_contracts::PermissionDecisionPayload,
     chat_modes::PermissionMode,
     chat_types::{PermissionExpiredMessage, ToolUseChatMessage},
 };
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::{
     Number,
     clock::{Clock, to_iso_string},

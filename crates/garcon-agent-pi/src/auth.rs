@@ -1,7 +1,6 @@
 use garcon_agents_common::execution::admission::check_signal;
-use garcon_base::errors::is_abort_error;
 use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{diagnostics::is_abort_error, resources::ExecutorResult};
 use tokio_util::sync::CancellationToken;
 
 use crate::models::PiModelCatalogService;

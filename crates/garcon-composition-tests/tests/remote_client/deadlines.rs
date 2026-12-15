@@ -11,9 +11,8 @@ use futures::poll;
 use garcon_agents_common::shared::single_query_control::{
     SingleQueryControlOptions, with_single_query_control,
 };
-use garcon_base::errors::{SharedDiagnosticError, abort_error_with_message, error_metadata};
+use garcon_base::errors::{SharedDiagnosticError, abort_error_with_message};
 use garcon_contract::chat_modes::ThinkingMode;
-use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     abort_signal::AbortSignal,
     errors::{AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode},
@@ -22,6 +21,9 @@ use garcon_interface::{
     },
     resources::ExecutorResult,
     services::{AgentSingleQuery, AgentSingleQueryRequest},
+};
+use garcon_interface::{
+    diagnostics::error_metadata, errors::executor_disconnect::as_agent_call_error,
 };
 use garcon_js::Number;
 use garcon_link::rpc::{ExecutorRpc, RpcTimeout};

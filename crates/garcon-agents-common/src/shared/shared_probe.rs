@@ -10,13 +10,15 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_base::errors::{SharedDiagnosticError, error_metadata};
+use garcon_base::errors::SharedDiagnosticError;
 use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::log::create_logger;
 use garcon_base::panic_containment::{contain_future, defer, test_fault};
-use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
 use garcon_interface::errors::{AgentCallError, AgentIntegrationError};
 use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{
+    diagnostics::error_metadata, errors::executor_disconnect::ExecutorSessionLostError,
+};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 

@@ -32,7 +32,8 @@ use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    chat_list_projector::ChatListProjector, transcript_rendering::TranscriptRenderingWorker,
+    chat_list_projector::ChatListProjector, diagnostics::task_failure,
+    transcript_rendering::TranscriptRenderingWorker,
 };
 
 pub use data_url_redaction::redact_data_url;
@@ -88,7 +89,7 @@ pub(super) fn render_stored_export(
     }
     let response = build_response(request, entries, token)?;
     check_cancelled(token)?;
-    serde_json::to_vec(&response).map_err(|err| TaskFailure::from_error(&err))
+    serde_json::to_vec(&response).map_err(|err| task_failure(&err))
 }
 
 fn build_response(

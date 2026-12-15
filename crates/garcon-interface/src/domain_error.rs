@@ -2,12 +2,11 @@ use std::error::Error;
 use std::fmt;
 use std::rc::Rc;
 
+use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::{
     chat_view::ChatHistoryState, error_codes::ErrorCode,
     project_resolution::ProjectUnavailableReason,
 };
-
-use crate::diagnostics::{DiagnosticError, ErrorMetadata};
 
 pub type AssertAuthority = Rc<dyn Fn() -> Result<(), DomainError>>;
 

@@ -16,10 +16,12 @@ use garcon_agents_common::{
     shared::shared_probe::{InFlightProbes, shared_probe, wait_unless_aborted},
     spawn_failure::spawn_failure_async,
 };
-use garcon_base::errors::{ErrorInput, abort_error, has_node_error_code, is_timeout_error};
+use garcon_base::errors::{ErrorInput, abort_error};
 use garcon_contract::agents::AgentModelOption;
 use garcon_interface::{
-    model_discovery_error::ModelDiscoveryUnavailableError, resources::ExecutorResult,
+    diagnostics::{has_node_error_code, is_timeout_error},
+    model_discovery_error::ModelDiscoveryUnavailableError,
+    resources::ExecutorResult,
 };
 use garcon_js::{Clock, SystemClock, trim, trim_end, utf16};
 use indexmap::IndexMap;

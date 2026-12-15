@@ -17,6 +17,7 @@ use garcon_contract::{
 };
 use garcon_js::{OptionalNullable, trim};
 use garcon_ledger::store::{TranscriptLedgerStore, TranscriptReadSignal};
+use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -185,6 +186,8 @@ fn resume_failure(cause: Box<dyn Error>) -> AgentResumeFailure {
         AgentResumeFailureKind::DomainOrValidation(validation.code)
     } else if let Some(error) = cause.downcast_ref::<CommandExecutionControlError>() {
         AgentResumeFailureKind::DomainOrValidation(error.validation.code)
+    } else if cause.is::<ModelSelectionError>() {
+        AgentResumeFailureKind::DomainOrValidation(ErrorCode::MODEL_SELECTION_ERROR)
     } else {
         AgentResumeFailureKind::Unknown
     };

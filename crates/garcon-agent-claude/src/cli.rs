@@ -15,7 +15,7 @@ use garcon_agents_common::{
         DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS, IdleSessionPurger,
     },
 };
-use garcon_base::panic_containment::contain_sync;
+use garcon_base::{log::AgentLogger, panic_containment::contain_sync};
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{ClaudeThinkingMode, PermissionMode, ThinkingMode},
@@ -24,7 +24,6 @@ use garcon_contract::{
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::AgentRunningSession,
-    host::AgentLogger,
     native_message_source::{
         NativeMessageSourceInput, NativeSourced, attach_native_message_source,
     },

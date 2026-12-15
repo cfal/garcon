@@ -1,15 +1,23 @@
 use std::{borrow::Cow, error::Error, rc::Rc};
 
+use bytes::Bytes;
 use garcon_base::{
-    errors::ErrorInput,
+    errors::{ErrorInput, js_string},
     http_body::MalformedJsonError,
-    http_error::{json_error, json_error_from_unknown},
+    http_error::status_code,
+    log::{Logger, create_logger},
 };
 use garcon_contract::{error_codes::ErrorCode, http_error::HttpErrorResponse};
-use garcon_interface::domain_error::DomainError;
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error, transcript_unavailable_message},
+    errors::{
+        AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+        executor_disconnect::as_agent_call_error,
+    },
+};
 use garcon_js::json::Opaque;
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;
-use http::StatusCode;
+use http::{HeaderValue, Response, StatusCode, header};
 use indexmap::IndexMap;
 use serde::Serialize;
 
@@ -17,6 +25,8 @@ use crate::{
     http_route_types::{LoggedRouteFailure, RouteResponse, RouteResult},
     json_route::{InvalidRequestBody, json_response},
 };
+
+const DEFAULT_INTERNAL_ERROR_MESSAGE: &str = "Internal server error";
 
 pub(crate) enum RouteError {
     Envelope(Envelope),
@@ -148,6 +158,100 @@ fn model_selection_refusal(error: &(dyn Error + 'static)) -> Option<RouteRespons
     )
 }
 
+pub(crate) fn json_error(
+    error: impl Into<String>,
+    status: StatusCode,
+    error_code: Option<&str>,
+    retryable: Option<bool>,
+    details: Option<String>,
+) -> Response<Bytes> {
+    let payload =
+        HttpErrorResponse::for_status(error, status.as_u16(), error_code, retryable, details);
+    let mut response = Response::new(Bytes::from(payload.to_json()));
+    *response.status_mut() = status;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json;charset=utf-8"),
+    );
+    response
+}
+
+pub(crate) fn json_error_from_unknown(
+    error: ErrorInput<'_>,
+    status: Option<StatusCode>,
+    error_code: Option<&str>,
+    retryable: Option<bool>,
+) -> Response<Bytes> {
+    if let Some(error) = error.as_error() {
+        if let Some(error) = as_agent_call_error(error) {
+            let (status, retryable) = match (error.outcome, error.code) {
+                (AgentDeliveryOutcome::NotDispatched, AgentIntegrationErrorCode::EXECUTOR_BUSY) => {
+                    (StatusCode::TOO_MANY_REQUESTS, true)
+                }
+                (_, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED) => {
+                    (StatusCode::NOT_IMPLEMENTED, false)
+                }
+                _ => (StatusCode::SERVICE_UNAVAILABLE, false),
+            };
+            return json_error(
+                &error.message,
+                status,
+                Some(error.code.as_str()),
+                Some(retryable),
+                None,
+            );
+        }
+        if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
+            let policy = match error.code {
+                AgentIntegrationErrorCode::BINARY_NOT_FOUND => Some((
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    false,
+                    error.message.as_str(),
+                )),
+                AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE => Some((
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    error.retryable,
+                    transcript_unavailable_message(error.retryable),
+                )),
+                AgentIntegrationErrorCode::INVALID_SETTINGS
+                | AgentIntegrationErrorCode::INVALID_ENDPOINT
+                | AgentIntegrationErrorCode::OPERATION_UNSUPPORTED => Some((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    false,
+                    error.message.as_str(),
+                )),
+                _ => None,
+            };
+            if let Some((status, retryable, message)) = policy {
+                return json_error(
+                    message,
+                    status,
+                    Some(error.code.as_str()),
+                    Some(retryable),
+                    None,
+                );
+            }
+        }
+        if let Some(error) = as_domain_error(error) {
+            return json_error(
+                &error.message,
+                status_code(error.status),
+                Some(error.code.as_str()),
+                Some(error.retryable),
+                None,
+            );
+        }
+    }
+    let status = status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let message = if status.as_u16() >= 500 {
+        create_logger("http:error").error(&format!("Unhandled route error: {}", js_string(error)));
+        DEFAULT_INTERNAL_ERROR_MESSAGE.into()
+    } else {
+        js_string(error)
+    };
+    json_error(message, status, error_code, retryable, None)
+}
+
 pub(crate) fn shutting_down() -> RouteResponse {
     fixed_reply(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -182,6 +286,11 @@ pub fn malformed_json_response(error: MalformedJsonError) -> RouteResponse {
         error.message(),
         false,
     )
+}
+
+pub(crate) fn body_read_refusal(error: &(dyn Error + 'static)) -> Option<RouteResponse> {
+    let malformed = error.downcast_ref::<MalformedJsonError>()?;
+    Some(malformed_json_response(*malformed))
 }
 
 pub(crate) fn internal_server_error() -> RouteResponse {
@@ -297,8 +406,8 @@ fn propagated_response(error: Box<dyn Error>) -> RouteResult {
     {
         return Ok(shutting_down());
     }
-    if let Some(malformed) = error.downcast_ref::<MalformedJsonError>() {
-        return Ok(malformed_json_response(*malformed));
+    if let Some(refusal) = body_read_refusal(error.as_ref()) {
+        return Ok(refusal);
     }
     if let Some(refusal) = model_selection_refusal(error.as_ref()) {
         return Ok(refusal);
@@ -309,5 +418,7 @@ fn propagated_response(error: Box<dyn Error>) -> RouteResult {
     }
 }
 
+#[cfg(test)]
+mod recorded_case_tests;
 #[cfg(test)]
 mod tests;

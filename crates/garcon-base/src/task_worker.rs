@@ -12,7 +12,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    errors::{NamedError, error_metadata},
+    errors::NamedError,
     keyed_lock::LockAborted,
     panic_containment::{contain_sync, panic_logger, test_fault},
     runtime_thread::SERVER_STACK_BYTES,
@@ -35,10 +35,10 @@ impl TaskFailure {
         }
     }
 
-    pub fn from_error(error: &(dyn Error + 'static)) -> Self {
+    pub fn with_code(message: impl Into<String>, code: Option<&str>) -> Self {
         Self {
-            message: error.to_string(),
-            code: error_metadata(error).code.map(str::to_owned),
+            message: message.into(),
+            code: code.map(str::to_owned),
         }
     }
 

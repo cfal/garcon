@@ -20,7 +20,6 @@ use garcon_contract::{
     chat_tags_contracts::SetChatTagsRequest,
     chat_title_contracts::UpdateChatTitleRequest,
     chat_transient_feed::ChatTransientControlAction,
-    chat_view::ChatMessagesRequest,
     cli_presentation::{CliBodyDisclosure, CliPresentation, CliRowFormat},
     executors::{CreateExecutorRequest, ExecutorConnectionTarget, UpdateExecutorRequest},
     ticket_commands::{HttpTicketMutationRequest, TicketMutationPayload},
@@ -165,13 +164,6 @@ pub(crate) async fn call_every_client_method(
         model: None,
         routing,
     }) => ["POST /api/v1/chats/fork-run"]);
-    call!(get_chat_messages(&ChatMessagesRequest {
-        chat_id: CHAT.into(),
-        limit: None,
-        before_ordinal: None,
-        transcript_view_id: None,
-        purpose: None,
-    }) => ["GET /api/v1/chats/messages"]);
     call!(read_chat(&ReadChatRequest {
         chat_id: chat.clone(),
         ordinal: Some(1),
@@ -187,7 +179,6 @@ pub(crate) async fn call_every_client_method(
         &[]
     ) => ["GET /api/v1/chats/export"]);
     call!(get_chat_handoff_artifact(CHAT, 1000) => ["GET /api/v1/chats/handoff-artifact"]);
-    call!(list_chats() => ["GET /api/v1/chats"]);
     call!(chat_catalog(&ListChatsRequest {
         filter: None,
         limit: 3,

@@ -29,8 +29,8 @@ they own, not by the binary that happens to link them.
 | `garcon-agents-common` | Shared provider-side facilities, including provider HTTP, subprocess support and common history utilities. |
 | `garcon-agents-acp` | The provider-neutral ACP client and runtime used by the Antigravity and Cursor integrations. |
 | `garcon-link` | Secure, paired primary/bulk transport, RPC protocol, connection lifecycle and continuity primitives. Does not select execution targets. |
-| `garcon-contract` | Shared DTOs, protocol payloads, parsers and projections. No provider or storage ownership. |
-| `garcon-interface` | Runtime capability, provider integration and producer traits. Keep provider-specific code behind these ports. |
+| `garcon-contract` | Shared DTOs, protocol payloads, parsers and projections, including executor connection URL parsing. No provider or storage ownership. |
+| `garcon-interface` | Runtime capability, provider integration and producer traits, the domain error vocabulary and the composed erased-error metadata. Keep provider-specific code behind these ports. |
 | `garcon-ipc` | Account-private local streams, endpoint addresses and generation verification shared by the CLI client and both server roles. |
 | `garcon-base` | Shared logging, process, concurrency, persistence and diagnostic primitives. |
 | `garcon-js` | JavaScript-compatible JSON, numbers, strings, dates and paths where existing contracts require them. |

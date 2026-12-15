@@ -274,6 +274,23 @@ async fn review_connect_and_target_update_reject_invalid_persistent_without_savi
             );
             assert_eq!(read().await, before);
 
+            target["model"] = json!("unexposed-model");
+            let (status, _, body) = request_response_at(
+                &controller,
+                "PUT",
+                &format!("/fixture/api/v1{route}"),
+                &update(&target).to_string(),
+            )
+            .await;
+            assert_eq!(
+                (status, body.as_str()),
+                (
+                    422,
+                    r#"{"success":false,"error":"Model is not exposed by endpoint fixture_endpoint: unexposed-model","errorCode":"MODEL_SELECTION_ERROR","retryable":false}"#
+                )
+            );
+            assert_eq!(read().await, before);
+
             target["model"] = json!(http_settings::ASTRA);
             let (status, reply) = review_http(&controller, "PUT", route, &update(&target)).await;
             assert_eq!(status, 200, "{reply}");

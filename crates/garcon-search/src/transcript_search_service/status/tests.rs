@@ -7,8 +7,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::event_loop::spawn_started;
-use garcon_interface::host::AgentLogger;
+use garcon_base::{event_loop::spawn_started, log::AgentLogger};
 use garcon_js::{clock::ManualClock, json::Opaque};
 use indexmap::IndexMap;
 use tokio::{

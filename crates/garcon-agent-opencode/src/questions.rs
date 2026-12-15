@@ -5,13 +5,13 @@ use futures::{FutureExt, future::LocalBoxFuture};
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeOperation, RuntimePermissionResponse,
 };
+use garcon_base::log::AgentLogger;
 use garcon_contract::chat_command_contracts::{
     PermissionDecisionPayload, PermissionDecisionResponse,
 };
 use garcon_contract::chat_message_coercion::AskUserQuestionPrompt;
 use garcon_contract::chat_types::ToolUseChatMessage;
 use garcon_interface::{
-    host::AgentLogger,
     producer::{
         AgentProviderPermissionLifecycle, AgentRequestedPermission, AgentTerminalPermission,
     },

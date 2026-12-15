@@ -1,10 +1,17 @@
-use garcon_contract::{error_codes::ErrorCode, project_resolution::ProjectUnavailableReason};
+use garcon_base::http_body::MalformedJsonError;
+use garcon_contract::{
+    chat_command_contracts::{CommandErrorCode, SteerDeliveryOutcome},
+    error_codes::ErrorCode,
+    project_resolution::ProjectUnavailableReason,
+};
 use garcon_execution::{
     command_project_path::StartProjectUnavailableError,
     command_validation_error::CommandValidationError,
     control_projection::ClientChatExecutionControlState,
     control_state::{empty_stored_chat_execution_control, to_client_chat_execution_control_state},
+    queue_steer_error::QueueEntrySteerError,
     session_commands::CommandExecutionControlError,
+    steering_errors::{SteerDeliveryError, SteerDeliveryFailureOutcome},
     types::{QueueEntryMutationCode, QueueEntryMutationError, QueuePauseChangedError},
 };
 use garcon_interface::{
@@ -20,7 +27,10 @@ use http::{StatusCode, header::CONTENT_TYPE};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{command_error, command_error_with_control, queue_error, settings::settings_error};
+use super::{
+    command_error, command_error_with_control, queue_error, settings::settings_error,
+    start::start_failure,
+};
 use crate::{http_route_types::RouteResult, json_route::json_response};
 
 type Case = (
@@ -146,7 +156,7 @@ fn command_failures_keep_their_validation_and_agent_rows() {
 
 #[test]
 fn settings_failures_keep_their_two_422_replies_and_fall_back_to_command_errors() {
-    let cases: [Case; 3] = [
+    let cases: [Case; 4] = [
         (
             || {
                 Box::new(ModelSelectionError::new(
@@ -172,6 +182,19 @@ fn settings_failures_keep_their_two_422_replies_and_fall_back_to_command_errors(
             "INVALID_SETTINGS",
             "Synthetic invalid settings",
             true,
+        ),
+        (
+            || {
+                Box::new(AgentCallError::with_code(
+                    AgentDeliveryOutcome::NotDispatched,
+                    "Synthetic executor invalid settings",
+                    AgentIntegrationErrorCode::INVALID_SETTINGS,
+                ))
+            },
+            StatusCode::SERVICE_UNAVAILABLE,
+            "INVALID_SETTINGS",
+            "Synthetic executor invalid settings",
+            false,
         ),
         (
             || {
@@ -295,6 +318,8 @@ const CALL_BUSY_REPLY: &str = r#"{"success":false,"error":"Synthetic busy call",
 const CALL_TIMEOUT_REPLY: &str = r#"{"success":false,"error":"Synthetic timed out call","errorCode":"TIMEOUT","retryable":false}"#;
 const MISSING_CHAT_REPLY: &str = r#"{"success":false,"error":"Synthetic missing chat","errorCode":"SESSION_NOT_FOUND","retryable":false}"#;
 const INTERNAL_ERROR_REPLY: &str = r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#;
+const MALFORMED_JSON_REPLY: &str = r#"{"success":false,"error":"Malformed JSON","errorCode":"VALIDATION_FAILED","retryable":false}"#;
+const LONE_SURROGATE_REPLY: &str = r#"{"success":false,"error":"Request body is not well-formed Unicode.","errorCode":"VALIDATION_FAILED","retryable":false}"#;
 
 type Refusal = (
     &'static str,
@@ -360,6 +385,24 @@ fn pause_changed_refusal() -> Box<dyn std::error::Error> {
     ))
 }
 
+fn queue_entry_steer_refusal() -> Box<dyn std::error::Error> {
+    Box::new(QueueEntrySteerError::new(
+        CommandErrorCode::try_from(ErrorCode::STEER_TURN_CHANGED).unwrap(),
+        "Synthetic steer turn changed",
+        409,
+        SteerDeliveryOutcome::NotSent,
+        Some(&empty_stored_chat_execution_control("fixture-instance")),
+        None,
+    ))
+}
+
+fn steer_delivery_refusal() -> Box<dyn std::error::Error> {
+    Box::new(SteerDeliveryError::new(
+        Box::new(std::io::Error::other("Synthetic private steer cause")),
+        SteerDeliveryFailureOutcome::NotSent,
+    ))
+}
+
 fn agent_refusal(
     code: AgentIntegrationErrorCode,
     message: &str,
@@ -389,7 +432,7 @@ fn unexpected_failure() -> Box<dyn std::error::Error> {
     Box::new(std::io::Error::other("Synthetic private command cause"))
 }
 
-fn command_error_refusals() -> [Refusal; 14] {
+fn command_error_refusals() -> [Refusal; 16] {
     [
         (
             "validation",
@@ -418,6 +461,18 @@ fn command_error_refusals() -> [Refusal; 14] {
         (
             "queue pause changed",
             pause_changed_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "queue entry steer",
+            queue_entry_steer_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "steer delivery",
+            steer_delivery_refusal,
             StatusCode::INTERNAL_SERVER_ERROR,
             INTERNAL_ERROR_REPLY,
         ),
@@ -520,7 +575,7 @@ fn command_error_refusals() -> [Refusal; 14] {
     ]
 }
 
-fn control_refusals() -> [Refusal; 6] {
+fn control_refusals() -> [Refusal; 8] {
     [
         (
             "execution control",
@@ -547,6 +602,18 @@ fn control_refusals() -> [Refusal; 6] {
             INTERNAL_ERROR_REPLY,
         ),
         (
+            "queue entry steer",
+            queue_entry_steer_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "steer delivery",
+            steer_delivery_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
             "agent session busy",
             || {
                 agent_refusal(
@@ -567,7 +634,7 @@ fn control_refusals() -> [Refusal; 6] {
     ]
 }
 
-fn queue_refusals() -> [Refusal; 7] {
+fn queue_refusals() -> [Refusal; 9] {
     [
         (
             "queue entry missing",
@@ -600,6 +667,18 @@ fn queue_refusals() -> [Refusal; 7] {
             VALIDATION_REPLY,
         ),
         (
+            "queue entry steer",
+            queue_entry_steer_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
+            "steer delivery",
+            steer_delivery_refusal,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+        (
             "agent timeout",
             || {
                 agent_refusal(
@@ -620,12 +699,50 @@ fn queue_refusals() -> [Refusal; 7] {
     ]
 }
 
+fn malformed_body() -> Box<dyn std::error::Error> {
+    Box::new(MalformedJsonError::Syntax)
+}
+
+fn lone_surrogate_body() -> Box<dyn std::error::Error> {
+    Box::new(MalformedJsonError::LoneSurrogate)
+}
+
+fn start_refusals() -> [Refusal; 4] {
+    [
+        (
+            "malformed body",
+            malformed_body,
+            StatusCode::BAD_REQUEST,
+            MALFORMED_JSON_REPLY,
+        ),
+        (
+            "lone surrogate body",
+            lone_surrogate_body,
+            StatusCode::BAD_REQUEST,
+            LONE_SURROGATE_REPLY,
+        ),
+        (
+            "validation",
+            validation_refusal,
+            StatusCode::CONFLICT,
+            VALIDATION_REPLY,
+        ),
+        (
+            "unexpected",
+            unexpected_failure,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_REPLY,
+        ),
+    ]
+}
+
 #[test]
 fn chat_command_refusals_keep_their_bytes_status_and_headers() {
-    let policies: [(&str, Policy, &[Refusal]); 3] = [
+    let policies: [(&str, Policy, &[Refusal]); 4] = [
         ("command", command_error, &command_error_refusals()),
         ("control", command_error_with_control, &control_refusals()),
         ("queue", queue_error, &queue_refusals()),
+        ("start", start_failure, &start_refusals()),
     ];
     for (policy, render, refusals) in policies {
         for (shape, refusal, status, expected) in refusals {

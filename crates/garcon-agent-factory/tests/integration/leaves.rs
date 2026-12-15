@@ -390,17 +390,17 @@ async fn retries_catalog_discovery_after_a_missing_binary_fallback_expires() {
             let clock = Rc::new(garcon_js::ManualClock::new(0));
             let catalog = FactoryModelCatalogService::new(config, clock.clone());
             let defaults = garcon_contract::models::FACTORY_MODELS.default;
-            assert_eq!(catalog.get_default_model(false).await.unwrap(), defaults);
+            assert_eq!(catalog.get_catalog(false).await.unwrap().default_model, defaults);
             garcon_cases::fixtures::write_executable(
                 &binary,
                 b"#!/bin/sh\ntest \"$1:$2\" = exec:--help || exit 2\nprintf '%s\\n' 'Available Models:' '  synthetic-model              Synthetic model (default)'\n",
                 0o700,
             )
             .unwrap();
-            assert_eq!(catalog.get_default_model(false).await.unwrap(), defaults);
+            assert_eq!(catalog.get_catalog(false).await.unwrap().default_model, defaults);
             clock.set(5 * 60 * 1000 + 1);
             assert_eq!(
-                catalog.get_default_model(false).await.unwrap(),
+                catalog.get_catalog(false).await.unwrap().default_model,
                 "synthetic-model",
                 "an expired fallback must not reuse a settled in-flight probe"
             );

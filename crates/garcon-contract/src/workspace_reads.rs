@@ -242,17 +242,27 @@ impl<Id> TryFrom<ReadChatWindowInput<Id>> for ReadChatWindow<Id> {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadChatWindowHeader {
+    chat_id: ChatId,
+    transcript_view_id: String,
+    truncated: bool,
+}
+
 pub fn parse_read_chat_window(
     request: &ReadChatRequest,
     value: &serde_json::Value,
 ) -> Result<ReadChatWindow, InvalidHistoryPage> {
     let invalid = || InvalidHistoryPage::Field("window".into());
-    let chat_id = serde_json::from_value(value["chatId"].clone()).map_err(|_| invalid())?;
-    let view = value["transcriptViewId"]
-        .as_str()
-        .filter(|view| !view.is_empty())
-        .ok_or_else(invalid)?;
-    let truncated = value["truncated"].as_bool().ok_or_else(invalid)?;
+    let ReadChatWindowHeader {
+        chat_id,
+        transcript_view_id,
+        truncated,
+    } = crate::strict_json::decode(value).map_err(|_| invalid())?;
+    if transcript_view_id.is_empty() {
+        return Err(invalid());
+    }
     let messages = parse_transcript_messages(&value["messages"])?.ok_or_else(invalid)?;
     let max = request.ordinal.map_or_else(
         || request.limit.unwrap_or(20) as usize,
@@ -262,7 +272,7 @@ pub fn parse_read_chat_window(
         || request
             .transcript_view_id
             .as_deref()
-            .is_some_and(|expected| expected != view)
+            .is_some_and(|expected| expected != transcript_view_id.as_str())
         || messages.len() > max
         || request.ordinal.is_some_and(|target| {
             !messages
@@ -274,7 +284,7 @@ pub fn parse_read_chat_window(
     }
     Ok(ReadChatWindow {
         chat_id,
-        transcript_view_id: view.into(),
+        transcript_view_id,
         messages,
         truncated,
     })
@@ -284,6 +294,32 @@ pub fn parse_read_chat_window(
 mod tests {
     use super::*;
     use serde_json::{from_value, json, to_value};
+
+    #[test]
+    fn cli_window_checks_chat_and_view_but_accepts_extensions_and_long_view_ids() {
+        let view = "v".repeat(513);
+        let request: ReadChatRequest = from_value(json!({
+            "chatId":"1700000000000000", "transcriptViewId":view
+        }))
+        .unwrap();
+        let reply = json!({
+            "chatId":request.chat_id, "transcriptViewId":view,
+            "truncated":true, "messages":[], "extra":42
+        });
+        let window = parse_read_chat_window(&request, &reply).unwrap();
+        assert!(window.truncated);
+        assert_eq!(window.transcript_view_id, view);
+        for (key, bad) in [
+            ("chatId", json!("1700000000000001")),
+            ("transcriptViewId", json!("stale")),
+            ("truncated", json!(1)),
+            ("messages", json!(null)),
+        ] {
+            let mut invalid = reply.clone();
+            invalid[key] = bad;
+            assert!(parse_read_chat_window(&request, &invalid).is_err(), "{key}");
+        }
+    }
 
     #[test]
     fn list_chats_arguments_do_not_accept_a_scope_override() {

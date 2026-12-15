@@ -299,10 +299,10 @@ fn handlers_match_the_original() {
 
 #[test]
 fn a_settings_refusal_answers_its_envelope_and_every_other_rebuild_failure_is_reported() {
-    let response = route_failure(Box::new(SearchRebuildError::Settings {
+    let response = rebuild_failure(SearchRebuildError::Settings {
         code: ErrorCode::TRANSCRIPT_SEARCH_DISABLED.as_str(),
         message: "Transcript search must be enabled before rebuilding the index".into(),
-    }))
+    })
     .unwrap();
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(
@@ -313,13 +313,13 @@ fn a_settings_refusal_answers_its_envelope_and_every_other_rebuild_failure_is_re
         )
     );
 
-    let response = route_failure(Box::new(SearchRebuildError::Settings {
+    let response = rebuild_failure(SearchRebuildError::Settings {
         code: "SYNTHETIC_SETTING",
         message: "Synthetic settings refusal".into(),
-    }))
+    })
     .unwrap();
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    let hand_built = garcon_base::http_error::json_error(
+    let hand_built = crate::route_error::json_error(
         "Synthetic settings refusal",
         StatusCode::INTERNAL_SERVER_ERROR,
         Some("SYNTHETIC_SETTING"),
@@ -338,8 +338,8 @@ fn a_settings_refusal_answers_its_envelope_and_every_other_rebuild_failure_is_re
     assert_eq!(response.body(), policy.body());
     assert_eq!(response.headers(), policy.headers());
 
-    let response = route_failure(Box::new(SearchRebuildError::Other(Box::new(
-        std::io::Error::other("Synthetic rebuild failure"),
+    let response = rebuild_failure(SearchRebuildError::Other(Box::new(std::io::Error::other(
+        "Synthetic rebuild failure",
     ))))
     .unwrap();
     let policy = crate::route_error::RouteError::reported(Box::new(std::io::Error::other(

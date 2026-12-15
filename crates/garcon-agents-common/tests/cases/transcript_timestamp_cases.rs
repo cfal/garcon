@@ -1,6 +1,6 @@
 use garcon_agents_common::shared::transcript_timestamp::deterministic_transcript_timestamp;
-use garcon_base::errors::error_metadata;
 use garcon_cases::{CaseError, javascript_number, markers, replay};
+use garcon_interface::diagnostics::error_metadata;
 use serde_json::{Value, json};
 
 #[test]

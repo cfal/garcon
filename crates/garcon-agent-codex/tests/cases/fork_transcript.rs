@@ -5,9 +5,8 @@ use garcon_agent_codex::{
 use garcon_agents_common::forking::fork_jsonl::{
     ForkEntryRewrite, ForkJsonlTargetPathInput, ForkTranscriptEntryContext,
 };
-use garcon_base::errors::error_metadata;
 use garcon_cases::{CaseError, replay, text, unknown};
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{diagnostics::error_metadata, resources::ExecutorResult};
 use garcon_js::{
     date_parse::date_parse,
     json::{Opaque, as_number},

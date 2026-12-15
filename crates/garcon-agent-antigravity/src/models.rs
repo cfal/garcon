@@ -5,10 +5,10 @@ use garcon_agents_acp::{shutdown::AcpShutdown, transport::AcpCommand};
 use garcon_agents_common::{
     catalog::model_catalog::ModelCatalog, shared::shared_probe::wait_unless_aborted,
 };
+use garcon_base::log::AgentLogger;
 use garcon_contract::agents::AgentModelOption;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
-    host::AgentLogger,
     resources::ExecutorResult,
 };
 use garcon_js::{trim, trim_start};

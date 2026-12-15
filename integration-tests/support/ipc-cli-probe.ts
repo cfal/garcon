@@ -13,7 +13,7 @@ type ProbeEvent = Pinned | { event: 'result'; outcome: Outcome };
 type SharedOperation = 'handoff' | 'export' | 'receipt' | 'steer' | 'stop' | 'fork' | 'ticket-bootstrap' | 'ticket-mutate'
   | 'browser-list'
   | 'stale-schedule-delete' | 'malformed-ticket' | 'invalid-executor-create' | 'unlisted-password-change'
-  | 'unlisted-effective-generation' | 'raw-fork' | 'raw-fork-run';
+  | 'unlisted-effective-generation' | 'raw-fork' | 'raw-fork-run' | 'retired-chat-list' | 'retired-chat-messages';
 
 export async function invokeCliProbe<T>(configDir: string, role: Role, operation: SharedOperation, input: unknown, timeoutMs = 60_000): Promise<T> {
   if (!probeBinary) throw new Error('Build ipc-restart-probe and set GARCON_TEST_RUST_CLI_PROBE');

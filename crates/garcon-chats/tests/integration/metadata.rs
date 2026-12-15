@@ -215,14 +215,21 @@ async fn metadata_and_list_projection_match_bun_bytes_in_both_directions() {
                 },
             )
             .await;
-            assert!(read.list_all_chat_metadata().is_empty());
+            assert!(read.validated_metadata().iter().next().is_none());
+            assert!(read.validated_metadata().get(LOCAL).is_none());
             read.repair().await;
             assert!(
                 source.previews.borrow().is_empty(),
                 "matching cold previews need no reread"
             );
             assert_eq!(
-                serde_json::to_string(&read.list_all_chat_metadata()).unwrap(),
+                serde_json::to_string(
+                    &read
+                        .validated_metadata()
+                        .iter()
+                        .collect::<indexmap::IndexMap<_, _>>()
+                )
+                .unwrap(),
                 original["all"].as_str().unwrap()
             );
 
@@ -251,7 +258,13 @@ async fn metadata_and_list_projection_match_bun_bytes_in_both_directions() {
                 .unwrap();
             assert_eq!(rust_bytes, original["file"].as_str().unwrap());
             assert_eq!(
-                serde_json::to_string(&native.list_all_chat_metadata()).unwrap(),
+                serde_json::to_string(
+                    &native
+                        .validated_metadata()
+                        .iter()
+                        .collect::<indexmap::IndexMap<_, _>>()
+                )
+                .unwrap(),
                 original["all"].as_str().unwrap()
             );
             assert_eq!(*source.previews.borrow(), [id(REMOTE)]);
@@ -271,13 +284,19 @@ async fn metadata_and_list_projection_match_bun_bytes_in_both_directions() {
                 serde_json::to_string(&summary).unwrap(),
                 original["summary"].as_str().unwrap()
             );
-            let list = projector.build_many(&registry.list_all_chats()).unwrap();
+            let sessions = registry.snapshot();
+            let list = projector.build_many(sessions.iter()).unwrap();
+            for (chat_id, _) in sessions.iter() {
+                let (key, entry) = list.get_key_value(chat_id.as_str()).unwrap();
+                assert!(std::ptr::eq(*key, chat_id.as_str()));
+                assert_eq!(&entry.id, chat_id);
+            }
             assert_eq!(
                 serde_json::to_string(&list).unwrap(),
                 original["list"].as_str().unwrap()
             );
             let single = projector.build_one(&id(LOCAL)).unwrap().unwrap();
-            assert_eq!(&single, &list[&id(LOCAL)]);
+            assert_eq!(&single, &list[LOCAL]);
             assert_eq!(single.title, "New Session");
             assert_eq!(single.order_group, ChatOrderGroup::Pinned);
             assert!(single.is_unread);
@@ -285,7 +304,7 @@ async fn metadata_and_list_projection_match_bun_bytes_in_both_directions() {
                 single.activity_status,
                 Some(ChatActivityStatus::PendingUserAction)
             );
-            assert_eq!(list[&id(REMOTE)].parent_chat_id.as_ref(), Some(&id(LOCAL)));
+            assert_eq!(list[REMOTE].parent_chat_id.as_ref(), Some(&id(LOCAL)));
             assert!(projector.build_summary(&id(MISSING)).unwrap().is_none());
         })
         .await;
@@ -1193,4 +1212,114 @@ fn replacement_retires_runs_and_late_publication_cannot_replace_the_successor() 
     outcomes.delete(&chat);
     assert!(!outcomes.commit(Some(&successor), ChatRunOutcome::Finished));
     assert!(outcomes.fail(outcomes.capture_failure(&chat, Some("new")).as_ref()));
+}
+
+struct ReentrantNames(Rc<dyn Fn()>);
+
+impl ChatListSettings for ReentrantNames {
+    fn pinned_chat_ids(&self) -> Vec<String> {
+        vec![]
+    }
+    fn normal_chat_ids(&self) -> Vec<String> {
+        vec![]
+    }
+    fn archived_chat_ids(&self) -> Vec<String> {
+        vec![]
+    }
+    fn chat_name(&self, _: &ChatId) -> Option<String> {
+        (self.0)();
+        None
+    }
+}
+
+#[tokio::test]
+async fn projection_keeps_one_capture_through_reentrant_writes_from_each_callback() {
+    LocalSet::new()
+        .run_until(async {
+            for hook in ["name", "phase", "pending", "capability"] {
+                let dir = workspace();
+                let registry = registry(dir.path()).await;
+                let metadata = MetadataIndex::open(
+                    registry.clone(),
+                    Rc::new(Transcript::default()),
+                    MetadataIndexOptions::default(),
+                )
+                .await;
+                let remote = id(REMOTE);
+                metadata.add_new_chat_metadata(&remote, "original").unwrap();
+                let fired = Rc::new(Cell::new(false));
+                let callback = |name| {
+                    let fired = fired.clone();
+                    let registry = registry.clone();
+                    let metadata = metadata.clone();
+                    let remote = remote.clone();
+                    Rc::new(move || {
+                        if name != hook || fired.replace(true) {
+                            return;
+                        }
+                        registry
+                            .update_chat(
+                                REMOTE,
+                                ChatRegistryPatch {
+                                    tags: Some(vec!["changed".into()]),
+                                    ..Default::default()
+                                },
+                            )
+                            .unwrap()
+                            .unwrap();
+                        metadata.invalidate_transcript_view(&remote);
+                        assert!(metadata.get_chat_metadata(&remote).is_none());
+                        assert!(metadata.validated_metadata().get(REMOTE).is_none());
+                        let current = registry.snapshot();
+                        let nested = ChatListProjector::new(ChatListProjectorDeps {
+                            registry: registry.clone(),
+                            metadata: metadata.clone(),
+                            settings: Rc::new(Settings),
+                            processing_phase: Rc::new(|_| None),
+                            has_pending_user_action: Rc::new(|_| false),
+                            can_reload_from_native_history: Rc::new(|_, _| false),
+                        })
+                        .build_many(current.iter())
+                        .unwrap();
+                        assert_eq!(nested[REMOTE].tags, ["changed"]);
+                        assert_ne!(
+                            nested[REMOTE].preview.first_message.as_deref(),
+                            Some("original")
+                        );
+                    })
+                };
+                let phase = callback("phase");
+                let pending = callback("pending");
+                let capability = callback("capability");
+                let projector = ChatListProjector::new(ChatListProjectorDeps {
+                    registry: registry.clone(),
+                    metadata: metadata.clone(),
+                    settings: Rc::new(ReentrantNames(callback("name"))),
+                    processing_phase: Rc::new(move |_| {
+                        phase();
+                        None
+                    }),
+                    has_pending_user_action: Rc::new(move |_| {
+                        pending();
+                        false
+                    }),
+                    can_reload_from_native_history: Rc::new(move |_, _| {
+                        capability();
+                        false
+                    }),
+                });
+                let initial = registry.snapshot();
+                let outer = projector.build_many(initial.iter()).unwrap();
+                assert!(fired.get(), "{hook}");
+                assert_eq!(outer[REMOTE].tags, ["review", "work"]);
+                assert_eq!(
+                    outer[REMOTE].preview.first_message.as_deref(),
+                    Some("original")
+                );
+                let next = projector.build_one(&remote).unwrap().unwrap();
+                assert_eq!(next.tags, ["changed"]);
+                assert_ne!(next.preview.first_message.as_deref(), Some("original"));
+            }
+        })
+        .await;
 }

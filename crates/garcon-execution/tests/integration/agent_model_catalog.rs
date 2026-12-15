@@ -5,9 +5,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::{
-    detached_failures::DetachedFailures, errors::error_metadata, log::create_logger,
-};
+use garcon_base::{detached_failures::DetachedFailures, log::create_logger};
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
     agent_integration::{AgentDescriptor, AgentSettingDescriptor, AgentSettingsEnvelope},
@@ -28,6 +26,7 @@ use garcon_execution::{
     types::ExecutionOperationResult,
 };
 use garcon_interface::{
+    diagnostics::error_metadata,
     domain_error::{DomainError, as_domain_error},
     errors::executor_disconnect::ExecutorSessionLostError,
 };

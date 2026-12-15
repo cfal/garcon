@@ -8,7 +8,7 @@ use garcon_contract::{
     chat_list::{ChatListActivity, ChatListEntry, ChatListPreview, ChatOrderGroup},
     chat_snapshot::{ChatSnapshotActivity, ChatSnapshotChat},
     chat_types::ChatProcessingPhase,
-    tags::normalize_tags,
+    tags::normalize_tag_strings,
 };
 use garcon_js::{InvalidTimeValue, OptionalNullable, json::Opaque, to_iso_string, utf16};
 use indexmap::IndexMap;
@@ -103,11 +103,13 @@ impl ChatListProjector {
         &self,
         chat_id: &ChatId,
     ) -> Result<Option<ChatSummaryProjection>, ChatListProjectionError> {
-        let Some(session) = self.0.registry.get_chat(chat_id) else {
+        let registry = self.0.registry.snapshot();
+        let Some((_, session)) = registry.lookup(chat_id) else {
             return Ok(None);
         };
-        let metadata = self.0.metadata.get_chat_metadata(chat_id);
-        self.summary(chat_id, &session, metadata.as_ref()).map(Some)
+        let previews = self.0.metadata.validated_metadata();
+        let metadata = previews.get(chat_id);
+        self.summary(chat_id, session, metadata).map(Some)
     }
 
     pub fn build_one(
@@ -152,17 +154,14 @@ impl ChatListProjector {
         chat_id: &ChatId,
         group: ChatOrderGroup,
     ) -> Result<Option<ProjectedChatListEntry>, ChatListProjectionError> {
-        let Some(session) = self.0.registry.get_chat(chat_id) else {
+        let registry = self.0.registry.snapshot();
+        let Some((_, session)) = registry.lookup(chat_id) else {
             return Ok(None);
         };
-        let metadata = self.0.metadata.get_chat_metadata(chat_id);
-        let summary = self.summary(chat_id, &session, metadata.as_ref())?;
-        Ok(Some(list_entry(
-            summary,
-            &session,
-            metadata.as_ref(),
-            group,
-        )))
+        let previews = self.0.metadata.validated_metadata();
+        let metadata = previews.get(chat_id);
+        let summary = self.summary(chat_id, session, metadata)?;
+        Ok(Some(list_entry(summary, session, metadata, group)))
     }
 
     pub(crate) fn metadata_only_title(&self, chat_id: &ChatId) -> String {
@@ -173,7 +172,7 @@ impl ChatListProjector {
     pub fn build_many<'a>(
         &self,
         sessions: impl IntoIterator<Item = (&'a ChatId, &'a ChatRegistryEntry)>,
-    ) -> Result<IndexMap<ChatId, ProjectedChatListEntry>, ChatListProjectionError> {
+    ) -> Result<IndexMap<&'a str, ProjectedChatListEntry>, ChatListProjectionError> {
         self.build_many_with_order(
             sessions,
             &ChatListMembershipSnapshot::capture(self.0.settings.as_ref()),
@@ -184,8 +183,8 @@ impl ChatListProjector {
         &self,
         sessions: impl IntoIterator<Item = (&'a ChatId, &'a ChatRegistryEntry)>,
         order: &ChatListMembershipSnapshot,
-    ) -> Result<IndexMap<ChatId, ProjectedChatListEntry>, ChatListProjectionError> {
-        let metadata = self.0.metadata.list_all_chat_metadata();
+    ) -> Result<IndexMap<&'a str, ProjectedChatListEntry>, ChatListProjectionError> {
+        let metadata = self.0.metadata.validated_metadata();
         let mut membership =
             HashMap::with_capacity(order.pinned.len() + order.normal.len() + order.archived.len());
         for (id, group) in order.groups() {
@@ -197,7 +196,7 @@ impl ChatListProjector {
                 let metadata = metadata.get(id.as_str());
                 let summary = self.summary(id, session, metadata)?;
                 Ok((
-                    id.clone(),
+                    id.as_str(),
                     list_entry(
                         summary,
                         session,
@@ -252,14 +251,7 @@ impl ChatListProjector {
                 permission_mode: session.permission_mode,
                 thinking_mode: session.thinking_mode,
                 project_path: session.project_path.clone(),
-                tags: normalize_tags(
-                    &session
-                        .tags
-                        .iter()
-                        .cloned()
-                        .map(Value::String)
-                        .collect::<Vec<_>>(),
-                ),
+                tags: normalize_tag_strings(session.tags.iter().map(String::as_str)),
                 can_reload_from_native_history: (self.0.can_reload_from_native_history)(
                     chat_id, session,
                 ),

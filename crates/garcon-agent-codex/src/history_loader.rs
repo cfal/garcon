@@ -5,10 +5,9 @@ use garcon_agents_common::{
     jsonl::{JsonlLineResult, parse_first_jsonl_value},
     shared::history_loader_utils::{JsonlLineReadOptions, read_jsonl_line_entries},
 };
-use garcon_base::event_loop::EventLoopSteps;
+use garcon_base::{event_loop::EventLoopSteps, log::AgentLogger};
 use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::{
-    host::AgentLogger,
     native_message_source::{
         NativeMessageSourceInput, NativeSourced, attach_native_message_source,
         get_native_message_revision_source,

@@ -206,6 +206,21 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
         expect(missing).toMatchObject({ exitCode: 2, stdout: '' });
         expect(missing.stderr).toContain('Session not found (HTTP 404, SESSION_NOT_FOUND)');
         const agent = fixture.directAgents.openAi;
+        const refusedSchedule = await runCli(fixture, ['schedule', 'create', '--definition', JSON.stringify({
+          name: 'Synthetic refused schedule',
+          schedule: { type: 'once', runAtUtc: '2099-01-01T09:00:00.000Z' },
+          target: {
+            type: 'new-chat', executorId, agentId: 'codex', projectPath: fixture.executionDirs.project,
+            model: 'model-not-exposed-by-endpoint', apiProviderId: agent.provider.providerId,
+            modelEndpointId: agent.provider.endpointId, modelProtocol: agent.provider.protocol,
+            permissionMode: 'default', thinkingMode: 'persistent', agentSettingsById: {}, tags: [],
+            preambleChoice: { mode: 'defaults' },
+          },
+          prompt: 'Synthetic refused schedule',
+        }), '--json']);
+        expect(refusedSchedule).toMatchObject({ exitCode: 3, stdout: '' });
+        expect(refusedSchedule.stderr).toContain(
+          `Model is not exposed by endpoint ${agent.provider.endpointId}: model-not-exposed-by-endpoint (HTTP 422, MODEL_SELECTION_ERROR)`);
         const started = await runCli(fixture, ['start', '--cwd', fixture.executionDirs.project, '--agent', agent.agentId,
           '--provider', agent.provider.providerId, '--endpoint', agent.provider.endpointId, '--model', agent.provider.model, 'Synthetic remote CLI task.']);
         expect(started).toMatchObject({ exitCode: 0, stderr: '' });

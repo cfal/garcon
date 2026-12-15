@@ -9,6 +9,7 @@ use super::{
     Document, check_cancelled,
     values::{Entry, text_safe},
 };
+use crate::diagnostics::task_failure;
 
 pub(super) fn render(
     model: Document<'_>,
@@ -32,8 +33,8 @@ pub(super) fn render(
         .enumerate()
     {
         output.push_str(if index == 0 { "\n> Omitted: " } else { ", " });
-        let category = serde_json::to_value(omitted.category)
-            .map_err(|error| TaskFailure::from_error(&error))?;
+        let category =
+            serde_json::to_value(omitted.category).map_err(|error| task_failure(&error))?;
         let _ = write!(
             output,
             "{} {}",

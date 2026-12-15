@@ -259,7 +259,7 @@ mod grants_tests {
     }
 
     #[test]
-    fn scoped_metadata_cannot_read_transcripts_or_use_legacy_unbounded_reads() {
+    fn scoped_metadata_cannot_read_transcripts() {
         let permissions: CliPermissions = serde_json::from_value(json!({
             "mode":"custom", "rules":{"chat_metadata":"allow"}, "scope":"this-executor"
         }))
@@ -273,7 +273,6 @@ mod grants_tests {
             .is_ok()
         );
         for operation in [
-            "GET /api/v1/chats",
             "GET /api/v1/chats/snapshot",
             "POST /api/v1/chats/search-page",
             "POST /api/v1/chats/read-window",
@@ -342,8 +341,21 @@ mod grants_tests {
         let full = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), false);
         let start = "POST /api/v1/chats/start";
         let run = "POST /api/v1/chats/run";
+        for body in [
+            json!({"executorId":"local"}),
+            json!({"executorId":"local","origin":"interactive"}),
+        ] {
+            let error = assert_cli_grants(&request(start, body), &full).unwrap_err();
+            assert_eq!(
+                (error.status, error.code, error.message.as_str()),
+                (
+                    403,
+                    ErrorCode::CLI_ACCESS_DENIED,
+                    "Forwarded chat starts must have CLI origin"
+                )
+            );
+        }
         for (operation, body) in [
-            (start, json!({"executorId":"local","origin":"interactive"})),
             (
                 run,
                 json!({"permissionFallbackPolicy":"require-explicit-bypass","questionReply":{}}),
@@ -488,9 +500,7 @@ pub const CLI_OPERATIONS: &[CliOperation] = {
         route("GET /api/v1/models", READ, Targeted, &[ChatMetadata]),
         route("GET /api/v1/app/settings", READ, Unscoped, &[ChatMetadata]),
         route("GET /api/v1/preambles", READ, Workspace, &[ChatMetadata, WorkspaceRead]),
-        route("GET /api/v1/chats", READ, Workspace, &[ChatMetadata, Transcripts, WorkspaceRead]),
         route("POST /api/v1/chats/catalog", READ, ScopedPage, &[ChatMetadata]),
-        route("GET /api/v1/chats/messages", READ, Targeted, &[Transcripts]),
         route("POST /api/v1/chats/read-window", READ, Targeted, &[Transcripts]),
         route("GET /api/v1/chats/snapshot", READ, Targeted, &[ChatMetadata, Transcripts]),
         route("GET /api/v1/chats/turn-receipt", READ_PRIMARY, Targeted, &[Control]),

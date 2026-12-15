@@ -1,10 +1,8 @@
 use std::error::Error;
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use garcon_base::{
-    errors::{
-        NamedError, SharedDiagnosticError, abort_error, error_metadata, share_error, timeout_error,
-    },
+    errors::{NamedError, SharedDiagnosticError, abort_error, base_error_metadata, timeout_error},
     http_body::MalformedJsonError,
     json_file_store::{
         AtomicJsonWriteError, CorruptStateFileError, JsonFileStore, JsonWriteOptions,
@@ -17,28 +15,6 @@ use garcon_base::{
         AcquireWorkspaceLeaseError, LockHeldError, WorkspaceInUseError, WorkspaceLeaseCompromised,
         WorkspaceLeaseOptions, acquire_workspace_lease,
     },
-};
-use garcon_contract::{
-    chat_id::{InvalidChatIdError, parse_chat_id},
-    error_codes::ErrorCode,
-    git_error::{GitServiceError, GitServiceErrorCode},
-    project_resolution::ProjectUnavailableReason,
-    server_runtime::ServerRuntimeContractError,
-    terminal::TerminalErrorCode,
-    terminal_error::TerminalError,
-    ticket_validation::TicketValidationError,
-    tickets::TicketErrorCode,
-};
-use garcon_interface::{
-    domain_error::{DomainError, TranscriptHistoryUnavailableError},
-    errors::executor_disconnect::ExecutorSessionLostError,
-    ticket_error::TicketDomainError,
-};
-use garcon_interface::{
-    errors::{
-        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
-    },
-    model_discovery_error::ModelDiscoveryUnavailableError,
 };
 use garcon_js::InvalidTimeValue;
 use serde_json::json;
@@ -56,10 +32,8 @@ fn missing_file() -> std::io::Error {
 }
 
 fn constructed() -> Vec<Case> {
-    let ticket_not_found = TicketErrorCode::try_from(ErrorCode::TICKET_NOT_FOUND).unwrap();
-    let shared: SharedDiagnosticError = share_error(Box::new(LockHeldError));
+    let shared: SharedDiagnosticError = SharedDiagnosticError::from_diagnostic(LockHeldError);
     let malformed: MalformedStoredJsonError = parse_stored_json("{", "fixture.json").unwrap_err();
-    let invalid_chat: InvalidChatIdError = parse_chat_id(&json!(1)).unwrap_err();
     let serialize =
         serde_json::to_vec(&std::collections::HashMap::from([(vec![0u8], 0)])).unwrap_err();
     vec![
@@ -70,78 +44,10 @@ fn constructed() -> Vec<Case> {
             None,
         ),
         (
-            "InvalidChatIdError",
-            Box::new(invalid_chat),
-            "InvalidChatIdError",
-            None,
-        ),
-        (
             "WriteFileError::Json",
             Box::new(WriteFileError::from(serialize)),
             "TypeError",
             None,
-        ),
-        (
-            "DomainError",
-            Box::new(DomainError::new(
-                ErrorCode::SESSION_NOT_FOUND,
-                "Missing",
-                404,
-                false,
-            )),
-            "DomainError",
-            Some("SESSION_NOT_FOUND"),
-        ),
-        (
-            "DomainError validation",
-            Box::new(DomainError::new_validation("Invalid")),
-            "ValidationDomainError",
-            Some("VALIDATION_FAILED"),
-        ),
-        (
-            "DomainError project unavailable",
-            Box::new(DomainError::new_project_unavailable(
-                "/project",
-                ProjectUnavailableReason::NotFound,
-            )),
-            "ProjectUnavailableError",
-            Some("PROJECT_UNAVAILABLE"),
-        ),
-        (
-            "DomainError ownership transfer pending",
-            Box::new(DomainError::new_ownership_transfer_pending()),
-            "OwnershipTransferPendingError",
-            Some("OWNERSHIP_TRANSFER_PENDING"),
-        ),
-        (
-            "TicketDomainError",
-            Box::new(TicketDomainError::new(
-                ticket_not_found,
-                "Missing",
-                None,
-                None,
-            )),
-            "TicketDomainError",
-            Some("TICKET_NOT_FOUND"),
-        ),
-        (
-            "TranscriptHistoryUnavailableError",
-            Box::new(TranscriptHistoryUnavailableError::new(
-                "SYNTHETIC",
-                true,
-                None,
-            )),
-            "DomainError",
-            Some("TRANSCRIPT_UNAVAILABLE"),
-        ),
-        (
-            "ExecutorSessionLostError",
-            Box::new(ExecutorSessionLostError::new(
-                AgentDeliveryOutcome::Unknown,
-                "Lost",
-            )),
-            "AgentCallError",
-            Some("OUTCOME_UNKNOWN"),
         ),
         (
             "LockHeldError",
@@ -207,75 +113,6 @@ fn constructed() -> Vec<Case> {
             Some("ELOCKED"),
         ),
         (
-            "AgentCallError",
-            Box::new(AgentCallError::with_code(
-                AgentDeliveryOutcome::NotDispatched,
-                "Busy",
-                AgentIntegrationErrorCode::EXECUTOR_BUSY,
-            )),
-            "AgentCallError",
-            Some("EXECUTOR_BUSY"),
-        ),
-        (
-            "AgentIntegrationError",
-            Box::new(AgentIntegrationError::new(
-                AgentIntegrationErrorCode::PROVIDER_FAILURE,
-                "Failed",
-                false,
-                None,
-            )),
-            "AgentIntegrationError",
-            Some("PROVIDER_FAILURE"),
-        ),
-        (
-            "ModelDiscoveryUnavailableError",
-            Box::new(ModelDiscoveryUnavailableError::new(
-                "Unavailable",
-                Vec::new(),
-            )),
-            "ModelDiscoveryUnavailableError",
-            None,
-        ),
-        (
-            "ModelDiscoveryUnavailableError with diagnostic",
-            Box::new(
-                ModelDiscoveryUnavailableError::new("Unavailable", Vec::new())
-                    .with_diagnostic("TimeoutError", "DISCOVERY_TIMEOUT"),
-            ),
-            "TimeoutError",
-            Some("DISCOVERY_TIMEOUT"),
-        ),
-        (
-            "GitServiceError",
-            Box::new(GitServiceError::new(
-                GitServiceErrorCode::GIT_NOT_REPO,
-                "Not a repository",
-            )),
-            "GitServiceError",
-            Some("GIT_NOT_REPO"),
-        ),
-        (
-            "TerminalError",
-            Box::new(TerminalError::new(
-                TerminalErrorCode::TERMINAL_NOT_FOUND,
-                "Missing",
-            )),
-            "TerminalError",
-            Some("terminal-not-found"),
-        ),
-        (
-            "ServerRuntimeContractError",
-            Box::new(ServerRuntimeContractError::new("Invalid")),
-            "ServerRuntimeContractError",
-            None,
-        ),
-        (
-            "TicketValidationError",
-            Box::new(TicketValidationError::new("Invalid")),
-            "TicketValidationError",
-            None,
-        ),
-        (
             "InvalidTimeValue",
             Box::new(InvalidTimeValue),
             "RangeError",
@@ -292,7 +129,7 @@ fn constructed() -> Vec<Case> {
 
 fn assert_resolves(cases: &[Case]) {
     for (label, error, name, code) in cases {
-        let metadata = error_metadata(error.as_ref());
+        let metadata = base_error_metadata(error.as_ref());
         assert_eq!((metadata.name, metadata.code), (*name, *code), "{label}");
     }
 }
@@ -300,8 +137,8 @@ fn assert_resolves(cases: &[Case]) {
 fn lease_options() -> WorkspaceLeaseOptions {
     WorkspaceLeaseOptions {
         retries: Some(0),
-        stale_ms: Some(2_000),
-        update_ms: Some(1_000),
+        stale_after: Some(Duration::from_secs(2)),
+        update_interval: Some(Duration::from_secs(1)),
         ..Default::default()
     }
 }

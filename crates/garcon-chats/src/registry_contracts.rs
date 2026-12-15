@@ -226,6 +226,16 @@ pub struct ChatRegistrySnapshot {
 }
 
 impl ChatRegistrySnapshot {
+    pub fn iter(&self) -> impl Iterator<Item = (&ChatId, &ChatRegistryEntry)> {
+        self.sessions.iter().map(|(id, stored)| (id, &stored.entry))
+    }
+
+    pub fn lookup(&self, id: &str) -> Option<(&ChatId, &ChatRegistryEntry)> {
+        self.sessions
+            .get_key_value(id)
+            .map(|(id, stored)| (id, &stored.entry))
+    }
+
     pub fn empty() -> Self {
         Self {
             version: CHAT_REGISTRY_VERSION,

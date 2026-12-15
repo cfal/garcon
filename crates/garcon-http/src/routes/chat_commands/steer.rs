@@ -1,13 +1,14 @@
 use std::{error::Error, rc::Rc};
 
+use garcon_base::http_error::status_code;
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::chat_command_contracts::{
     PartialChatRelationships, QueueEntrySteerCommandRequest, SteerCommandRequest,
 };
 use garcon_contract::{chat_id::ChatId, error_codes::ErrorCode};
 use garcon_execution::{
+    command_refusal::{CommandRefusal, command_refusal},
     control_state::to_client_chat_execution_control_state,
-    queue_steer_error::QueueEntrySteerError,
     steer_commands::{QueueEntrySteerResponse, QueuedSteerResponse, SteerCommands, SteerResponse},
     steering_errors::SteerDeliveryError,
     types::{ChatExecutionQueries, ExecutionOperationResult},
@@ -113,25 +114,33 @@ fn queue_entry_steer_route(
             match submit(input).await {
                 Ok(response) => Ok(json_response(StatusCode::ACCEPTED, &response)?),
                 Err(error) => {
-                    let error = match error.downcast::<QueueEntrySteerError>() {
-                        Ok(error) => error,
-                        Err(error) => return command_error(error),
+                    let refusal = match command_refusal(error.as_ref()) {
+                        Some(CommandRefusal::QueueEntrySteer(refusal)) => refusal,
+                        Some(
+                            CommandRefusal::Validation(_)
+                            | CommandRefusal::StartProjectUnavailable(_)
+                            | CommandRefusal::ExecutionControl(_)
+                            | CommandRefusal::QueueEntryMutation(_)
+                            | CommandRefusal::QueuePauseChanged(_)
+                            | CommandRefusal::SteerDelivery(_),
+                        )
+                        | None => return command_error(error),
                     };
-                    let server_instance_id = match &error.control {
+                    let server_instance_id = match &refusal.control {
                         Some(control) => control.server_instance_id.clone(),
                         None => instance(chat_id).await?,
                     };
-                    let control = error
+                    let control = refusal
                         .control
                         .as_deref()
                         .map(to_client_chat_execution_control_state);
                     let envelope = Envelope::new(
-                        StatusCode::from_u16(error.domain.status)?,
-                        error.domain.code.as_str(),
-                        error.domain.message.clone(),
-                        error.domain.retryable,
+                        StatusCode::from_u16(refusal.domain.status)?,
+                        refusal.domain.code.as_str(),
+                        refusal.domain.message.clone(),
+                        refusal.domain.retryable,
                     )
-                    .with_field("deliveryOutcome", Some(&error.delivery_outcome))?
+                    .with_field("deliveryOutcome", Some(&refusal.delivery_outcome))?
                     .with_field("serverInstanceId", Some(&server_instance_id))?
                     .with_field("control", control.as_ref())?;
                     RouteError::from(envelope).into_response()
@@ -143,9 +152,25 @@ fn queue_entry_steer_route(
 }
 
 fn inline_steer_error(error: Box<dyn Error>) -> RouteResult {
-    match error.downcast::<SteerDeliveryError>() {
-        Ok(error) => command_error(Box::new(error.domain)),
-        Err(error) => command_error(error),
+    match command_refusal(error.as_ref()) {
+        Some(CommandRefusal::SteerDelivery(SteerDeliveryError { domain, .. })) => {
+            RouteError::envelope(
+                status_code(domain.status),
+                domain.code.as_str(),
+                domain.message.clone(),
+                domain.retryable,
+            )
+            .into_response()
+        }
+        Some(
+            CommandRefusal::Validation(_)
+            | CommandRefusal::StartProjectUnavailable(_)
+            | CommandRefusal::ExecutionControl(_)
+            | CommandRefusal::QueueEntryMutation(_)
+            | CommandRefusal::QueuePauseChanged(_)
+            | CommandRefusal::QueueEntrySteer(_),
+        )
+        | None => command_error(error),
     }
 }
 
@@ -154,6 +179,7 @@ mod tests {
     use garcon_contract::chat_command_contracts::SteerDeliveryOutcome;
     use garcon_execution::{
         control_projection::ClientChatExecutionControlState,
+        queue_steer_error::QueueEntrySteerError,
         steering_errors::{
             STEER_NOT_DELIVERED_MESSAGE, STEER_OUTCOME_UNKNOWN_MESSAGE, SteerDeliveryFailureOutcome,
         },
@@ -433,9 +459,18 @@ mod tests {
             let error = SteerDeliveryError::new(std::io::Error::other(cause).into(), outcome);
             let response = inline_steer_error(Box::new(error)).unwrap();
             assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(response.headers().len(), 1, "{code}");
             assert_eq!(
-                garcon_js::json::from_slice::<Value>(response.body().as_ref().unwrap()).unwrap(),
-                json!({"success":false, "error":public_message, "errorCode":code, "retryable":false})
+                response.headers()[http::header::CONTENT_TYPE],
+                "application/json;charset=utf-8",
+                "{code}"
+            );
+            assert_eq!(
+                std::str::from_utf8(response.body().as_deref().unwrap()).unwrap(),
+                format!(
+                    r#"{{"success":false,"error":"{public_message}","errorCode":"{code}","retryable":false}}"#
+                ),
+                "{code}"
             );
         }
     }

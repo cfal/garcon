@@ -247,8 +247,8 @@ async fn current_registries_interoperate_through_both_real_writers() {
             );
             let reloaded_rust = ChatRegistry::open(rust_directory.path()).await.unwrap();
             assert_eq!(
-                reloaded_rust.list_all_chats(),
-                bun_registry.list_all_chats()
+                reloaded_rust.snapshot().iter().collect::<Vec<_>>(),
+                bun_registry.snapshot().iter().collect::<Vec<_>>()
             );
 
             bun_registry

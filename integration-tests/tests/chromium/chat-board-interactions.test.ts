@@ -470,7 +470,7 @@ describe('Chromium Chat Board interactions', () => {
         row.style.flex = '0 0 auto';
       });
       await fixture.page.waitForFunction(
-        () => new Promise((resolve) => requestAnimationFrame(resolve)),
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
       );
       const tagGeometry = await agentTags.evaluate((element) => {
         const row = element as HTMLElement;

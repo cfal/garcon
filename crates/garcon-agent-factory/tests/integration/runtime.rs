@@ -22,14 +22,15 @@ use garcon_agents_common::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, runtime_event_type,
     },
 };
-use garcon_base::errors::{ErrorInput, error_metadata, has_node_error_code};
+use garcon_base::{errors::ErrorInput, log::AgentLogger};
 use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::{ChatMessage, ToolUseChatMessage},
 };
 use garcon_interface::{
+    diagnostics::{error_metadata, has_node_error_code},
     execution::AgentExecutionAdmission,
-    host::{AgentEnvironmentReader, AgentLogger},
+    host::AgentEnvironmentReader,
     integration::AgentIntegrationClass,
     producer::AgentFinalResponse,
     resources::ExecutorResult,
@@ -1431,7 +1432,7 @@ struct PanicsOnError {
 }
 
 #[cfg(target_os = "linux")]
-impl garcon_interface::host::AgentLogger for PanicsOnError {
+impl garcon_base::log::AgentLogger for PanicsOnError {
     fn debug(
         &self,
         message: &str,

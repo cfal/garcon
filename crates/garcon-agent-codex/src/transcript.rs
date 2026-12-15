@@ -7,9 +7,9 @@ use garcon_agents_common::native_session::{
     },
     path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
 };
+use garcon_base::log::AgentLogger;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
-    host::AgentLogger,
     native_history::{
         AgentNativeSessionAccess, AgentNativeSessionReleaseRequest, NativeSessionAvailability,
         NativeSessionProbe,

@@ -6,11 +6,12 @@ use syn::visit::Visit;
 use super::crates_root;
 use super::panic_sites::{crate_panic_sites, item_attrs, shipping_crate_roots, test_code};
 
-const RESOLVERS: [(&str, &str, &[&str]); 6] = [
+const RESOLVERS: [(&str, &str, &[&str]); 7] = [
+    ("garcon-base", "base_error_metadata", &["garcon-base"]),
     (
-        "garcon-base",
-        "error_metadata",
-        &["garcon-base", "garcon-interface"],
+        "garcon-interface",
+        "interface_error_metadata",
+        &["garcon-interface"],
     ),
     ("garcon-chats", "chat_diagnostic", &["garcon-chats"]),
     (
@@ -23,7 +24,12 @@ const RESOLVERS: [(&str, &str, &[&str]); 6] = [
     ("garcon-stores", "store_diagnostic", &["garcon-stores"]),
 ];
 
-const COMPOSITIONS: [(&str, &str, &[&str]); 4] = [
+const COMPOSITIONS: [(&str, &str, &[&str]); 5] = [
+    (
+        "garcon-interface",
+        "error_metadata",
+        &["interface_error_metadata", "base_error_metadata"],
+    ),
     (
         "garcon-chats",
         "chat_error_input",
@@ -42,20 +48,52 @@ const COMPOSITIONS: [(&str, &str, &[&str]); 4] = [
     ),
 ];
 
+type PartialResolver = (&'static str, &'static str, &'static str, &'static str);
+
+const PARTIAL_RESOLVERS: [PartialResolver; 2] = [
+    (
+        "garcon-base",
+        "base_error_metadata",
+        "garcon-interface",
+        "error_metadata",
+    ),
+    (
+        "garcon-interface",
+        "interface_error_metadata",
+        "garcon-interface",
+        "error_metadata",
+    ),
+];
+
 type ResolverTable = (
     &'static str,
     &'static str,
     &'static [(&'static str, Option<&'static str>)],
 );
 
-const RESOLVER_TABLES: [ResolverTable; 6] = [
+const BASE_ERASED_METADATA_TABLES: &[(&str, Option<&str>)] = &[
+    ("garcon-base/tests/integration/erased_metadata.rs", None),
+    ("garcon-http/src/json_route.rs", Some("envelope_status")),
+];
+
+const INTERFACE_ERASED_METADATA_TABLES: &[(&str, Option<&str>)] = &[
+    (
+        "garcon-interface/tests/integration/erased_metadata.rs",
+        None,
+    ),
+    ("garcon-http/src/json_route.rs", Some("envelope_status")),
+];
+
+const RESOLVER_TABLES: [ResolverTable; 7] = [
     (
         "garcon-base",
-        "error_metadata",
-        &[
-            ("garcon-base/tests/integration/erased_metadata.rs", None),
-            ("garcon-http/src/json_route.rs", Some("envelope_status")),
-        ],
+        "base_error_metadata",
+        BASE_ERASED_METADATA_TABLES,
+    ),
+    (
+        "garcon-interface",
+        "interface_error_metadata",
+        INTERFACE_ERASED_METADATA_TABLES,
     ),
     (
         "garcon-chats",
@@ -352,11 +390,147 @@ fn table_idents(file: &syn::File, module: Option<&str>) -> BTreeSet<String> {
 }
 
 fn production_files(roots: &[PathBuf]) -> Vec<syn::File> {
+    production_sources(roots)
+        .into_iter()
+        .map(|(_, file)| file)
+        .collect()
+}
+
+fn production_sources(roots: &[PathBuf]) -> Vec<(String, syn::File)> {
     crate_panic_sites(roots)
         .0
         .into_keys()
-        .map(|path| parse(&path))
+        .map(|path| {
+            let shown = path.strip_prefix(crates_root()).unwrap_or(path.as_path());
+            (shown.display().to_string(), parse(&path))
+        })
         .collect()
+}
+
+#[derive(Clone, Copy)]
+enum Mention {
+    Definition,
+    Import,
+    Path,
+    MacroToken,
+    Identifier,
+}
+
+impl Mention {
+    fn describe(self) -> &'static str {
+        match self {
+            Self::Definition => "definition",
+            Self::Import => "import",
+            Self::Path => "path",
+            Self::MacroToken => "macro token",
+            Self::Identifier => "identifier",
+        }
+    }
+}
+
+struct ResolverMentions<'a> {
+    rows: &'a [PartialResolver],
+    enclosing: Vec<String>,
+    found: Vec<(usize, Mention, Option<String>)>,
+}
+
+impl ResolverMentions<'_> {
+    fn record(&mut self, name: &str, mention: Mention) {
+        if let Some(row) = self.rows.iter().position(|row| row.1 == name) {
+            let enclosing = self.enclosing.first().cloned();
+            self.found.push((row, mention, enclosing));
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for ResolverMentions<'_> {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        if !test_code(item_attrs(item)) {
+            syn::visit::visit_item(self, item);
+        }
+    }
+
+    fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
+        self.enclosing.push(function.sig.ident.to_string());
+        syn::visit::visit_item_fn(self, function);
+        self.enclosing.pop();
+    }
+
+    fn visit_signature(&mut self, signature: &'ast syn::Signature) {
+        self.record(&signature.ident.to_string(), Mention::Definition);
+        self.visit_generics(&signature.generics);
+        for input in &signature.inputs {
+            self.visit_fn_arg(input);
+        }
+        if let Some(variadic) = &signature.variadic {
+            self.visit_variadic(variadic);
+        }
+        self.visit_return_type(&signature.output);
+    }
+
+    fn visit_use_name(&mut self, name: &'ast syn::UseName) {
+        self.record(&name.ident.to_string(), Mention::Import);
+    }
+
+    fn visit_use_rename(&mut self, rename: &'ast syn::UseRename) {
+        self.record(&rename.ident.to_string(), Mention::Import);
+        self.record(&rename.rename.to_string(), Mention::Import);
+    }
+
+    fn visit_path_segment(&mut self, segment: &'ast syn::PathSegment) {
+        self.record(&segment.ident.to_string(), Mention::Path);
+        self.visit_path_arguments(&segment.arguments);
+    }
+
+    fn visit_macro(&mut self, item: &'ast syn::Macro) {
+        for ident in idents_of(item.tokens.clone()) {
+            self.record(&ident, Mention::MacroToken);
+        }
+        syn::visit::visit_macro(self, item);
+    }
+
+    fn visit_ident(&mut self, ident: &'ast proc_macro2::Ident) {
+        self.record(&ident.to_string(), Mention::Identifier);
+    }
+}
+
+fn partial_resolver_problems(
+    crates: &[(String, Vec<(String, syn::File)>)],
+    rows: &[PartialResolver],
+) -> Vec<String> {
+    let mut definitions = vec![0_usize; rows.len()];
+    let mut problems = Vec::new();
+    for (crate_name, files) in crates {
+        for (file, source) in files {
+            let mut mentions = ResolverMentions {
+                rows,
+                enclosing: Vec::new(),
+                found: Vec::new(),
+            };
+            mentions.visit_file(source);
+            for (row, mention, enclosing) in mentions.found {
+                let (resolver_crate, resolver, composer_crate, composer) = rows[row];
+                match mention {
+                    Mention::Definition if crate_name == resolver_crate => definitions[row] += 1,
+                    Mention::Path
+                        if crate_name == composer_crate
+                            && enclosing.as_deref() == Some(composer) => {}
+                    _ => problems.push(format!(
+                        "{crate_name}: {file}: {} of {resolver} outside its definition and the body of {composer_crate}::{composer}",
+                        mention.describe()
+                    )),
+                }
+            }
+        }
+    }
+    for ((resolver_crate, resolver, ..), found) in rows.iter().zip(definitions) {
+        if found != 1 {
+            problems.push(format!(
+                "{resolver_crate}: {resolver} must be defined once in its crate, found {found}"
+            ));
+        }
+    }
+    problems
 }
 
 fn parse(path: &std::path::Path) -> syn::File {
@@ -458,8 +632,128 @@ fn every_diagnostic_error_is_resolved_by_its_crate_or_explicitly_listed() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+#[test]
+fn partial_resolvers_are_named_only_by_their_definition_and_their_composer() {
+    let crates: Vec<(String, Vec<(String, syn::File)>)> = shipping_crate_roots()
+        .into_iter()
+        .map(|(name, roots)| (name, production_sources(&roots)))
+        .collect();
+    let mut problems = partial_resolver_problems(&crates, &PARTIAL_RESOLVERS);
+    for (_, resolver, composer_crate, composer) in PARTIAL_RESOLVERS {
+        let composed = COMPOSITIONS.iter().any(|(name, function, resolvers)| {
+            *name == composer_crate && *function == composer && resolvers.contains(&resolver)
+        });
+        if !composed {
+            problems.push(format!(
+                "{composer_crate}: {composer} is not listed in COMPOSITIONS as calling {resolver}"
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 fn parse_source(source: &str) -> syn::File {
     syn::parse_file(source).unwrap()
+}
+
+const PARTIAL_FIXTURE: [PartialResolver; 1] = [("base", "resolve_base", "base", "compose")];
+
+const PARTIAL_BASELINE: &str = r#"
+    fn resolve_base(error: &E) -> Metadata {
+        Metadata::named("Error")
+    }
+    pub fn compose(error: &E) -> Metadata {
+        resolve_other(error).unwrap_or_else(|| resolve_base(error))
+    }
+"#;
+
+fn partial_problems(crates: &[(&str, &[&str])]) -> Vec<String> {
+    let crates: Vec<(String, Vec<(String, syn::File)>)> = crates
+        .iter()
+        .map(|(name, sources)| {
+            let files = sources
+                .iter()
+                .enumerate()
+                .map(|(index, source)| (format!("src/file{index}.rs"), parse_source(source)))
+                .collect();
+            ((*name).to_owned(), files)
+        })
+        .collect();
+    partial_resolver_problems(&crates, &PARTIAL_FIXTURE)
+}
+
+#[test]
+fn the_partial_resolver_rule_allows_the_definition_and_the_composer_call() {
+    assert_eq!(
+        partial_problems(&[("base", &[PARTIAL_BASELINE])]),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn the_partial_resolver_rule_refuses_every_other_mention() {
+    let cases: [(&str, &str, &str, &str); 7] = [
+        (
+            "an alias import",
+            "base",
+            "use crate::errors::resolve_base as metadata;",
+            "import",
+        ),
+        (
+            "a glob import and a call",
+            "other",
+            "use base::errors::*; fn f(error: &E) -> Metadata { resolve_base(error) }",
+            "path",
+        ),
+        (
+            "a function pointer",
+            "base",
+            "fn codes(errors: &[E]) { errors.iter().map(resolve_base); }",
+            "path",
+        ),
+        (
+            "a macro token",
+            "base",
+            "fn f(error: &E) { trace!(resolve_base(error)); }",
+            "macro token",
+        ),
+        (
+            "a public wrapper",
+            "base",
+            "pub fn code_of(error: &(dyn Error + 'static)) -> Option<&str> { resolve_base(error).code }",
+            "path",
+        ),
+        (
+            "a composer of the same name in another crate",
+            "other",
+            "pub fn compose(error: &E) -> Metadata { resolve_base(error) }",
+            "path",
+        ),
+        (
+            "a definition in another crate",
+            "other",
+            "fn resolve_base(error: &E) -> Metadata { Metadata::named(\"Error\") }",
+            "definition",
+        ),
+    ];
+    for (case, crate_name, source, mention) in cases {
+        let problems = if crate_name == "base" {
+            partial_problems(&[("base", &[PARTIAL_BASELINE, source])])
+        } else {
+            partial_problems(&[("base", &[PARTIAL_BASELINE]), (crate_name, &[source])])
+        };
+        assert_eq!(problems.len(), 1, "{case}: {problems:?}");
+        assert!(
+            problems[0].starts_with(&format!("{crate_name}: src/file"))
+                && problems[0].contains(&format!(": {mention} of resolve_base ")),
+            "{case}: {problems:?}"
+        );
+    }
+    let undefined = "pub fn compose(error: &E) -> Metadata { resolve_base(error) }";
+    assert_eq!(
+        partial_problems(&[("base", &[undefined])]),
+        ["base: resolve_base must be defined once in its crate, found 0"]
+    );
 }
 
 #[test]

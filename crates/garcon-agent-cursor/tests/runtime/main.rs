@@ -30,15 +30,13 @@ use garcon_contract::{
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     execution::AgentExecutionAdmission,
-    host::AgentEnvironmentReader,
     integration::AgentIntegrationClass,
     producer::{AgentProviderPermissionLifecycle, AgentRequestedPermission},
     resources::ExecutorResult,
     services::{AgentCatalogRequest, AgentSingleQueryRequest},
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
 };
-use garcon_test_doubles::RecordingLogger;
-use garcon_test_doubles::conformance_host;
+use garcon_test_doubles::{RecordingLogger, TestEnvironment, conformance_host};
 use serde_json::{Value, json};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -46,21 +44,6 @@ use tokio::{
     time::{sleep, timeout},
 };
 use tokio_util::sync::CancellationToken;
-
-struct Environment {
-    path: String,
-    key: Option<String>,
-}
-
-impl AgentEnvironmentReader for Environment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok(match name {
-            "GARCON_CURSOR_BINARY" => Some(self.path.clone()),
-            "CURSOR_API_KEY" => self.key.clone(),
-            _ => None,
-        })
-    }
-}
 
 struct Peer {
     root: tempfile::TempDir,
@@ -84,11 +67,13 @@ impl Peer {
         self.root.path().to_string_lossy().into_owned()
     }
 
-    fn environment(&self, key: Option<&str>) -> Rc<Environment> {
-        Rc::new(Environment {
-            path: self.binary.to_string_lossy().into_owned(),
-            key: key.map(str::to_owned),
-        })
+    fn environment(&self, key: Option<&str>) -> Rc<TestEnvironment> {
+        let path = self.binary.to_string_lossy();
+        let mut variables = vec![("GARCON_CURSOR_BINARY", path.as_ref())];
+        if let Some(key) = key {
+            variables.push(("CURSOR_API_KEY", key));
+        }
+        Rc::new(TestEnvironment::new(variables))
     }
 
     fn frames(&self) -> Vec<Value> {

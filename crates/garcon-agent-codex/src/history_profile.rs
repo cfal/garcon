@@ -5,8 +5,9 @@ use garcon_agents_common::{
     jsonl::{JsonlLineResult, parse_first_jsonl_value},
     shared::history_loader_utils::{JsonlLineReadOptions, read_jsonl_line_entries},
 };
-use garcon_base::errors::{abort_error, error_metadata};
+use garcon_base::errors::abort_error;
 use garcon_interface::{
+    diagnostics::error_metadata,
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     resources::ExecutorResult,
 };

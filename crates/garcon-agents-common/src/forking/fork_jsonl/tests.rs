@@ -699,7 +699,8 @@ async fn streams_a_long_whole_session_fork_byte_for_byte_while_yielding_to_the_e
 
 #[tokio::test]
 async fn an_existing_exclusive_target_survives_the_create_failure() {
-    use garcon_base::errors::{ErrorInput, has_node_error_code};
+    use garcon_base::errors::ErrorInput;
+    use garcon_interface::diagnostics::has_node_error_code;
 
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.jsonl");

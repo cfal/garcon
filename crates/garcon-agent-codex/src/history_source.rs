@@ -1,9 +1,8 @@
 use std::rc::Rc;
 
+use garcon_base::log::AgentLogger;
 use garcon_contract::chat_types::ChatMessage;
-use garcon_interface::{
-    host::AgentLogger, native_message_source::NativeSourced, resources::ExecutorResult,
-};
+use garcon_interface::{native_message_source::NativeSourced, resources::ExecutorResult};
 use tokio_util::sync::CancellationToken;
 
 use crate::{

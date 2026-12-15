@@ -1,6 +1,6 @@
+use garcon_base::log::AgentLogger;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
-    host::AgentLogger,
     resources::ExecutorResult,
 };
 use garcon_js::json::Opaque;

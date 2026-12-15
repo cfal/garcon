@@ -19,7 +19,7 @@ env:
 jobs:
   windows-smoke:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 105
     env:
       CARGO_BUILD_JOBS: 1
       CARGO_INCREMENTAL: 0
@@ -290,7 +290,7 @@ jobs:
       - name: Test Win32 error code mapping
         shell: bash
         run: |
-          cargo test --locked -p garcon-base --test integration \
+          cargo test --locked -p garcon-interface --test integration \
             errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names -- --exact | tee "$RUNNER_TEMP/win32-codes.log"
           grep -q '^test result: ok\. 1 passed' "$RUNNER_TEMP/win32-codes.log"
 

@@ -4,12 +4,14 @@ use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimePublisher, ProviderRunOutcome, RuntimePermissionResponse,
     runtime_rows,
 };
-use garcon_base::panic_containment::{contain_sync, test_fault};
+use garcon_base::{
+    log::AgentLogger,
+    panic_containment::{contain_sync, test_fault},
+};
 use garcon_contract::chat_types::{
     ChatMessage, PermissionCancelledMessage, PermissionExpiredMessage, PermissionRequestMessage,
 };
 use garcon_interface::{
-    host::AgentLogger,
     native_message_source::NativeSourced,
     producer::{
         AgentFinalResponse, AgentProviderPermissionLifecycle, AgentRequestedPermission,
@@ -375,7 +377,7 @@ mod tests {
             "Permission response capability does not match its request occurrence"
         );
         assert_eq!(
-            garcon_base::errors::error_metadata(err.as_ref()).name,
+            garcon_interface::diagnostics::error_metadata(err.as_ref()).name,
             "Error"
         );
     }

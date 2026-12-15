@@ -3,7 +3,9 @@ use std::error::Error;
 use crate::{
     command_project_path::StartProjectUnavailableError,
     command_validation_error::CommandValidationError,
+    queue_steer_error::QueueEntrySteerError,
     session_commands::CommandExecutionControlError,
+    steering_errors::SteerDeliveryError,
     types::{QueueEntryMutationError, QueuePauseChangedError},
 };
 
@@ -14,6 +16,8 @@ pub enum CommandRefusal<'a> {
     ExecutionControl(&'a CommandExecutionControlError),
     QueueEntryMutation(&'a QueueEntryMutationError),
     QueuePauseChanged(&'a QueuePauseChangedError),
+    QueueEntrySteer(&'a QueueEntrySteerError),
+    SteerDelivery(&'a SteerDeliveryError),
 }
 
 pub fn command_refusal<'a>(error: &'a (dyn Error + 'static)) -> Option<CommandRefusal<'a>> {
@@ -39,6 +43,16 @@ pub fn command_refusal<'a>(error: &'a (dyn Error + 'static)) -> Option<CommandRe
             error
                 .downcast_ref::<QueuePauseChangedError>()
                 .map(CommandRefusal::QueuePauseChanged)
+        })
+        .or_else(|| {
+            error
+                .downcast_ref::<QueueEntrySteerError>()
+                .map(CommandRefusal::QueueEntrySteer)
+        })
+        .or_else(|| {
+            error
+                .downcast_ref::<SteerDeliveryError>()
+                .map(CommandRefusal::SteerDelivery)
         })
 }
 

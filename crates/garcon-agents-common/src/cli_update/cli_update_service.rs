@@ -13,9 +13,10 @@ use futures::{
     future::{LocalBoxFuture, Shared},
 };
 use garcon_base::{
-    errors::{ErrorMetadata, SharedDiagnosticError, error_metadata},
+    errors::{ErrorMetadata, SharedDiagnosticError},
     event_loop::spawn_started,
     keyed_lock::LockAborted,
+    log::AgentLogger,
     panic_containment::{PanicReport, contain_future, contain_sync, defer, test_fault},
 };
 use garcon_contract::agent_cli_update::{
@@ -25,8 +26,8 @@ use garcon_contract::agent_cli_update::{
 };
 use garcon_interface::{
     cli_updates::{AgentCliUpdateStatusRequest, AgentCliUpdates},
+    diagnostics::error_metadata,
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
-    host::AgentLogger,
     resources::ExecutorResult,
 };
 use garcon_js::{

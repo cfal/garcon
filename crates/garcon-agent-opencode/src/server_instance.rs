@@ -498,9 +498,9 @@ async fn observe_process<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
             code: exit.code(),
             signal: exit_signal_name(exit).map(str::to_owned),
         },
-        Err(failure) => OpenCodeServerTermination::Error(garcon_base::errors::share_error(
-            Box::new(failure) as Box<dyn Error>,
-        )),
+        Err(failure) => OpenCodeServerTermination::Error(
+            garcon_interface::diagnostics::share_error(Box::new(failure) as Box<dyn Error>),
+        ),
     }
 }
 

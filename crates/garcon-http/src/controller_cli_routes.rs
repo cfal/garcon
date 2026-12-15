@@ -603,7 +603,7 @@ pub(crate) mod tests {
                 "/api/v1/executors/:executorId/connection".into(),
                 [(Method::GET, connection)].into(),
             ),
-            ("/api/v1/chats".into(), [(Method::GET, query)].into()),
+            ("/api/v1/preambles".into(), [(Method::GET, query)].into()),
             (
                 "/api/v1/chats/steer".into(),
                 [(Method::POST, http_only)].into(),
@@ -628,7 +628,7 @@ pub(crate) mod tests {
         let response = router
             .dispatch(
                 request(
-                    "GET /api/v1/chats",
+                    "GET /api/v1/preambles",
                     json!([["tag", "a b"], ["tag", "+"]]),
                     Value::Null,
                     None,
@@ -680,6 +680,40 @@ pub(crate) mod tests {
                 .is_none()
         );
         assert!(!http_called.get());
+    }
+
+    #[test]
+    fn the_private_listener_does_not_serve_the_retired_chat_reads() {
+        let handler = || {
+            Route::shared(RouteMetadata::default(), |_, _| async {
+                Ok(http::Response::new(None))
+            })
+        };
+        let router = HttpControllerCliRoutes::new(&RouteMap::from([
+            ("/api/v1/chats".into(), [(Method::GET, handler())].into()),
+            (
+                "/api/v1/chats/messages".into(),
+                [(Method::GET, handler())].into(),
+            ),
+            (
+                "/api/v1/preambles".into(),
+                [(Method::GET, handler())].into(),
+            ),
+        ]));
+        let local = |uri: &str| {
+            Request::builder()
+                .method(Method::GET)
+                .uri(uri)
+                .body(RequestBody::new(
+                    Full::new(Bytes::new()),
+                    CancellationToken::new(),
+                ))
+                .unwrap()
+        };
+        for retired in ["/api/v1/chats", "/api/v1/chats/messages"] {
+            assert!(router.local_route(&local(retired)).is_none(), "{retired}");
+        }
+        assert!(router.local_route(&local("/api/v1/preambles")).is_some());
     }
 
     #[tokio::test]
@@ -754,7 +788,7 @@ pub(crate) mod tests {
         let RouteBody::Buffered(Some(body)) = body else {
             panic!("expected a buffered refusal");
         };
-        let refusal = garcon_base::http_error::json_error(
+        let refusal = crate::route_error::json_error(
             MalformedJsonError::LoneSurrogate.message(),
             StatusCode::BAD_REQUEST,
             None,
@@ -1182,7 +1216,7 @@ pub(crate) mod tests {
                 "/api/v1/executors/:executorId/connection".into(),
                 [(Method::GET, probe())].into(),
             ),
-            ("/api/v1/chats".into(), [(Method::GET, probe())].into()),
+            ("/api/v1/preambles".into(), [(Method::GET, probe())].into()),
         ]));
         let web_origin = Url::parse("http://127.0.0.1:4100").unwrap();
         let activities = Rc::new(ActivityTracker::new(|| 0.0));
@@ -1200,8 +1234,8 @@ pub(crate) mod tests {
                 Value::Null,
             ),
             (
-                "GET /api/v1/chats",
-                "/api/v1/chats?tag=a+b&tag=%2B&q=x%26y%3Dz".into(),
+                "GET /api/v1/preambles",
+                "/api/v1/preambles?tag=a+b&tag=%2B&q=x%26y%3Dz".into(),
                 json!([["tag", "a b"], ["tag", "+"], ["q", "x&y=z"]]),
                 Value::Null,
             ),

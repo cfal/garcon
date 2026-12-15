@@ -126,7 +126,7 @@ impl AcpJsonRpcMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use garcon_base::errors::error_metadata;
+    use garcon_interface::diagnostics::error_metadata;
     use serde_json::json;
 
     #[test]

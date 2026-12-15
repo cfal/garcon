@@ -2,8 +2,7 @@ use std::{
     cell::RefCell, error::Error, future::poll_fn, pin::Pin, rc::Rc, task::Poll, time::Duration,
 };
 
-use garcon_base::errors::is_abort_error;
-use garcon_interface::domain_error::as_domain_error;
+use garcon_interface::{diagnostics::is_abort_error, domain_error::as_domain_error};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 
 use super::*;

@@ -219,12 +219,12 @@ impl ChatOrderRoutes {
         let Ok(request) = strict_json::decode::<SortChatOrderRequest>(body) else {
             return validation("Invalid chat order sort request").into_response();
         };
-        let metadata = self.metadata.list_all_chat_metadata();
+        let metadata = self.metadata.validated_metadata();
         let reverse_pinned = request.sort_key == ChatOrderSortKey::Activity
             && self.settings.snapshot().ui["pinnedInsertPosition"].as_str() == Some("bottom");
         let pending = self.pending.clone();
         let sort = async move {
-            let compare = build_chat_order_comparator(request.sort_key, &metadata);
+            let compare = build_chat_order_comparator(request.sort_key, |id| metadata.get(id));
             let compare_pinned = |left: &str, right: &str| compare(right, left);
             let changed = self
                 .settings

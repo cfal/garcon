@@ -19,6 +19,7 @@ use garcon_agents_common::{
         path_native_session::PathNativeSessionCodec,
     },
 };
+use garcon_base::log::AgentLogger;
 use garcon_contract::{
     agent_execution::AgentAuthStatus,
     agent_integration::{AgentDescriptor, AgentSettingsEnvelope},
@@ -34,7 +35,7 @@ use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::AgentExecutionAdmission,
     execution_v5::{AgentExecutionHandle, AgentResumeRequestV5},
-    host::{AgentHost, AgentLogger},
+    host::AgentHost,
     integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
     native_history::{
         AgentHistoryImportRequest, AgentNativeSessionAccess, AgentNativeSessionReleaseRequest,

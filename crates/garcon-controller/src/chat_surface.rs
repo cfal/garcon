@@ -17,8 +17,8 @@ pub(crate) use startup::{
 use std::{collections::HashSet, path::Path, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::subscription::Subscription;
 use garcon_base::{KeyedLock, event_loop_stalls::ActivityTracker, log::Logger};
+use garcon_base::{log::AgentLogger, subscription::Subscription};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
@@ -66,8 +66,7 @@ use garcon_http::{
     ws::{BrowserSockets, CHAT_TOPIC, ChatSessionStateHandler, ChatSubscribeHandler},
 };
 use garcon_interface::{
-    domain_error::DomainError, host::AgentLogger, resources::ExecutorResult,
-    transcript::AgentTranscriptSourceLocation,
+    domain_error::DomainError, resources::ExecutorResult, transcript::AgentTranscriptSourceLocation,
 };
 use garcon_js::{Clock, Number};
 use garcon_ledger::{

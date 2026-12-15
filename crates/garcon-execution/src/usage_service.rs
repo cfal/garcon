@@ -1,13 +1,13 @@
 use std::{error::Error, future::pending, rc::Rc, time::Duration};
 
 use futures::future::try_join_all;
-use garcon_base::errors::{share_error, timeout_error};
+use garcon_base::errors::timeout_error;
 use garcon_contract::usage::{
     AgentUsageReport, AgentUsageReportStatus, UsageAgentSummary, UsageReadRequest,
     UsageSourceCounts, UsageSourceStatus, UsageSummary, parse_agent_usage_report,
 };
-use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::usage_history::{AgentUsageHistory, AgentUsageReadRequest};
+use garcon_interface::{abort_signal::AbortSignal, diagnostics::share_error};
 use garcon_js::{Clock, json, to_iso_string, utf16};
 use tokio::{task::spawn_local, time::sleep};
 

@@ -2,13 +2,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_base::errors::{ErrorInput, diagnostic_error_code};
+use garcon_base::errors::ErrorInput;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::file_contracts::{
     FileSaveConflictResolution, FileTreeEntryType, MAX_FILE_REVISION_LENGTH, MAX_FILE_SAVE_BYTES,
     SaveTextRequest,
 };
-use garcon_interface::resources::ExecutorCallOptions;
+use garcon_interface::{diagnostics::diagnostic_error_code, resources::ExecutorCallOptions};
 use garcon_interface::{
     domain_error::as_domain_error,
     files::{

@@ -1,6 +1,11 @@
 use bytes::Bytes;
-use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
-use garcon_js::Number;
+use garcon_contract::ticket_validation::ticket_string;
+use garcon_interface::{
+    domain_error::is_domain_error,
+    errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
+    ticket_error::validate_ticket_input,
+};
+use garcon_js::{Number, json::from_slice};
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionErrorCode;
 use http::{Request, StatusCode, header::CONTENT_TYPE};
 use serde::Serialize;
@@ -488,6 +493,18 @@ fn named_fixed_replies_keep_their_bytes_status_and_headers() {
             LONE_SURROGATE_REPLY,
         ),
         (
+            "malformed JSON body read",
+            body_read_refusal(&MalformedJsonError::Syntax).unwrap(),
+            StatusCode::BAD_REQUEST,
+            MALFORMED_JSON_REPLY,
+        ),
+        (
+            "lone surrogate body read",
+            body_read_refusal(&MalformedJsonError::LoneSurrogate).unwrap(),
+            StatusCode::BAD_REQUEST,
+            LONE_SURROGATE_REPLY,
+        ),
+        (
             "internal server error",
             internal_server_error(),
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -527,6 +544,23 @@ fn named_fixed_replies_keep_their_bytes_status_and_headers() {
             expected,
             "{name}"
         );
+    }
+}
+
+#[test]
+fn only_a_malformed_body_is_a_body_read_refusal() {
+    let others: [Box<dyn Error>; 3] = [
+        Box::new(DomainError::new(
+            ErrorCode::SERVER_SHUTTING_DOWN,
+            "The server is shutting down",
+            503,
+            true,
+        )),
+        Box::new(LoggedRouteFailure),
+        "synthetic unexpected failure".into(),
+    ];
+    for error in others {
+        assert!(body_read_refusal(error.as_ref()).is_none(), "{error}");
     }
 }
 
@@ -748,4 +782,115 @@ fn a_model_selection_refusal_answers_one_reply_on_every_reported_and_propagated_
             "{path}"
         );
     }
+}
+
+#[test]
+fn emits_the_shared_http_error_envelope() {
+    let response = json_error(
+        "Rate limited",
+        StatusCode::TOO_MANY_REQUESTS,
+        Some("RATE_LIMITED"),
+        Some(true),
+        Some("Retry after the current window.".into()),
+    );
+    assert_eq!(response.status(), 429);
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "application/json;charset=utf-8"
+    );
+    assert_eq!(
+        from_slice::<Value>(response.body()).unwrap(),
+        json!({
+            "success":false, "error":"Rate limited", "errorCode":"RATE_LIMITED", "retryable":true,
+            "details":"Retry after the current window.",
+        })
+    );
+}
+
+#[test]
+fn reports_rejected_s_input_as_non_retryable_validation_rather_than_a_server_error() {
+    for code in [
+        AgentIntegrationErrorCode::INVALID_SETTINGS,
+        AgentIntegrationErrorCode::INVALID_ENDPOINT,
+        AgentIntegrationErrorCode::OPERATION_UNSUPPORTED,
+    ] {
+        let error = AgentIntegrationError::new(code, "Invalid submitted source", false, None);
+        let response = json_error_from_unknown(ErrorInput::Error(&error), None, None, None);
+        assert_eq!(response.status(), 422);
+        assert_eq!(
+            from_slice::<Value>(response.body()).unwrap(),
+            json!({
+                "success":false, "error":"Invalid submitted source", "errorCode":code.as_str(), "retryable":false,
+            })
+        );
+    }
+}
+
+#[test]
+fn does_not_expose_unexpected_500_error_details() {
+    let untyped = std::io::Error::other("/private/fixture failed");
+    let response = json_error_from_unknown(ErrorInput::Error(&untyped), None, None, None);
+    assert_eq!(response.status(), 500);
+    let body = from_slice::<Value>(response.body()).unwrap();
+    assert_eq!(body["error"], "Internal server error");
+    assert_eq!(body["errorCode"], "INTERNAL_ERROR");
+}
+
+#[test]
+fn keeps_explicit_non_500_validation_messages() {
+    let error = std::io::Error::other("name is required");
+    let response = json_error_from_unknown(
+        ErrorInput::Error(&error),
+        Some(StatusCode::BAD_REQUEST),
+        None,
+        None,
+    );
+    assert_eq!(response.status(), 400);
+    let body = from_slice::<Value>(response.body()).unwrap();
+    assert_eq!(body["error"], "name is required");
+    assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+}
+
+#[test]
+fn answers_500_for_a_domain_status_outside_the_error_range() {
+    let domain = DomainError::new(ErrorCode::INTERNAL_ERROR, "Operation failed.", 204, false);
+    let response = json_error_from_unknown(ErrorInput::Error(&domain), None, None, None);
+    assert_eq!(response.status(), 500);
+    assert_eq!(
+        from_slice::<Value>(response.body()).unwrap(),
+        json!({
+            "success":false, "error":"Operation failed.", "errorCode":"INTERNAL_ERROR", "retryable":false,
+        })
+    );
+}
+
+#[test]
+fn preserves_explicit_domain_policy_without_exposing_its_cause() {
+    let domain = DomainError::new(ErrorCode::INTERNAL_ERROR, "Operation failed.", 500, false)
+        .with_cause(std::io::Error::other("/secret/internal failure").into());
+    let response = json_error_from_unknown(ErrorInput::Error(&domain), None, None, None);
+    assert_eq!(response.status(), 500);
+    assert_eq!(
+        from_slice::<Value>(response.body()).unwrap(),
+        json!({
+            "success":false, "error":"Operation failed.", "errorCode":"INTERNAL_ERROR", "retryable":false,
+        })
+    );
+}
+
+#[test]
+fn ticket_domain_errors_keep_their_status_and_code_at_the_http_boundary() {
+    let error = validate_ticket_input(|| ticket_string(&Value::Null, "directory")).unwrap_err();
+    assert!(is_domain_error(error.as_ref()));
+    let response = json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None);
+    assert_eq!(response.status(), 400);
+    assert_eq!(
+        garcon_js::json::from_slice::<Value>(response.body()).unwrap(),
+        json!({
+            "success": false,
+            "error": "directory must be well-formed Unicode text.",
+            "errorCode": "TICKET_VALIDATION_FAILED",
+            "retryable": false,
+        }),
+    );
 }

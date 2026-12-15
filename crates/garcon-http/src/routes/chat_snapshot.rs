@@ -1,4 +1,4 @@
-use std::{error::Error, ops::Deref, rc::Rc};
+use std::{error::Error, rc::Rc};
 
 use garcon_base::log::{Logger, create_logger};
 use garcon_chats::{
@@ -19,10 +19,10 @@ use garcon_contract::{
 use garcon_execution::{
     control_state::to_client_chat_execution_control_state, types::ChatExecutionQueries,
 };
-use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::errors::AgentIntegrationErrorCode;
 use garcon_interface::{
     domain_error::{DomainError, transcript_unavailable_message},
-    errors::executor_disconnect::as_agent_call_error,
+    errors::executor_disconnect::as_agent_integration_error,
 };
 use garcon_js::{Clock, to_iso_string};
 use garcon_ledger::view_reader::TranscriptHistoryUnavailableError;
@@ -188,9 +188,7 @@ async fn read_snapshot_transcript(
                     message: history.to_string(),
                 }));
             }
-            if let Some(integration) = error
-                .downcast_ref::<AgentIntegrationError>()
-                .or_else(|| as_agent_call_error(error.as_ref()).map(Deref::deref))
+            if let Some(integration) = as_agent_integration_error(error.as_ref())
                 && integration.code == AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
             {
                 return Ok(Unavailable(UnavailableChatSnapshotTranscript {

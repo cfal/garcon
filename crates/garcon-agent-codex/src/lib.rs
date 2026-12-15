@@ -3,6 +3,8 @@ pub mod async_questions;
 mod auth;
 pub mod build;
 pub mod cli_updates;
+#[cfg(test)]
+mod code_mode_batch_properties;
 mod code_mode_command_expressions;
 pub mod code_mode_command_parser;
 pub mod code_mode_command_projection;

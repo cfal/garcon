@@ -323,7 +323,7 @@ export async function closeDraft(page: Page, surfaceId: string): Promise<void> {
   await expect(tab).toHaveCount(0);
 }
 
-export async function openWorkspace(page: Page, integration: IntegrationFixture, width = 1400): Promise<string> {
+async function openReplacementChat(page: Page, integration: IntegrationFixture, width: number): Promise<void> {
   const chatId = integration.newChatId();
   const turn = await integration.client.startDirectChat({
     chatId, content: 'Synthetic replacement chat', projectPath: integration.dirs.project,
@@ -332,6 +332,16 @@ export async function openWorkspace(page: Page, integration: IntegrationFixture,
   await integration.client.waitForTurnTerminal(chatId, turn.turnId);
   await page.setViewportSize({ width, height: 900 });
   await page.goto(`${integration.garcon.baseUrl}/chat/${encodeURIComponent(chatId)}`);
+}
+
+export async function openWorkspaceWithFilesWindow(page: Page, integration: IntegrationFixture, width = 1400): Promise<void> {
+  await openReplacementChat(page, integration, width);
+  await expect(chatComposer(page)).toBeVisible();
+  await expect(page.locator('[data-file-tree-breadcrumbs]:visible')).toHaveCount(1);
+}
+
+export async function openWorkspace(page: Page, integration: IntegrationFixture, width = 1400): Promise<string> {
+  await openReplacementChat(page, integration, width);
   await collapseCanonicalFilesWindow(page);
   await expect(chatComposer(page)).toBeVisible();
   const chatSurface = await page.locator('[data-workspace-window-current="true"]').getAttribute('data-workspace-window-active-surface');

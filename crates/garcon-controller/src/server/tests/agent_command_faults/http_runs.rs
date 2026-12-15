@@ -195,7 +195,7 @@ async fn persistent_resume_keeps_endpoint_resolution_errors_typed() {
                 (
                     http_settings::PROFILE,
                     422,
-                    "VALIDATION_FAILED",
+                    "MODEL_SELECTION_ERROR",
                     "Model is not exposed by endpoint fixture_endpoint: unexposed-model",
                 ),
                 (
@@ -270,6 +270,95 @@ async fn persistent_run_on_an_unreported_executor_answers_executor_unavailable()
                     .is_none()
             );
             assert_eq!(f.rows(CHAT).unwrap(), before);
+            assert!(f.provider.resumed.borrow().is_empty());
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn script_resume_refuses_an_unexposed_child_selection_as_a_definitive_rejection() {
+    use std::cell::Cell;
+
+    use garcon_chats::agent_resume_controller::{AgentResumeFailureKind, AgentResumeRequest};
+    use garcon_contract::{
+        chat_modes::ThinkingMode, error_codes::ErrorCode, trimmed_string::NonEmptyTrimmedString,
+    };
+    use garcon_execution::{command_ledger::command_ledger_key, control_state::ScriptControlCheck};
+    use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;
+
+    LocalSet::new()
+        .run_until(async {
+            const CHILD: &str = "1111111111111112";
+            let f = Fixture::open_using(true, http_settings::persistent_provider()).await;
+            let commands = &f.controller.chats().execution.session_commands;
+            let mut child = NewChatRegistryEntry::new(
+                ChatId::parse_str(CHILD).unwrap(),
+                AGENT.into(),
+                "unexposed-model".into(),
+                f._root.path().to_str().unwrap().into(),
+                ChatPreambleSelection {
+                    revision: 0,
+                    ordered_preamble_ids: vec![],
+                },
+            );
+            child.entry.parent_chat_id = Some(ChatId::parse_str(CHAT).unwrap());
+            child.entry.executor_id = commands.support.chats.get_chat(CHAT).unwrap().executor_id;
+            child.entry.thinking_mode = ThinkingMode::Persistent;
+            child.entry.api_provider_id = NonEmptyTrimmedString::new(http_settings::PROFILE);
+            child.entry.model_endpoint_id = NonEmptyTrimmedString::new(http_settings::ENDPOINT);
+            child
+                .entry
+                .agent_settings_by_id
+                .insert(AGENT.into(), settings());
+            commands.support.chats.add_chat(child).unwrap();
+            let dispatched = Cell::new(false);
+            let signal = CancellationToken::new();
+            let result = commands
+                .support
+                .chat_mutation_lock
+                .run_exclusive_many(&[&format!("chat:{CHAT}"), &format!("chat:{CHILD}")], || {
+                    commands.submit_script_resume_locked(
+                        AgentResumeRequest {
+                            source_chat_id: CHAT,
+                            source_view_id: &f.view,
+                            chat_id: CHILD,
+                            command: PROMPT,
+                            client_request_id: REQUEST.into(),
+                            client_message_id: MESSAGE.into(),
+                        },
+                        &signal,
+                        garcon_base::interactive_deadline::interactive_deadline(),
+                        ScriptControlCheck::new(|| true),
+                        Box::new(|_: &str| dispatched.set(true)),
+                    )
+                })
+                .await;
+            let Err(failure) = result else {
+                panic!("a refused child selection must not resume the child");
+            };
+            assert!(matches!(
+                failure.kind,
+                AgentResumeFailureKind::DomainOrValidation(ErrorCode::MODEL_SELECTION_ERROR)
+            ));
+            assert_eq!(
+                failure
+                    .cause
+                    .downcast_ref::<ModelSelectionError>()
+                    .unwrap()
+                    .message,
+                "Model is not exposed by endpoint fixture_endpoint: unexposed-model"
+            );
+            assert!(!dispatched.get());
+            assert!(
+                commands
+                    .ledger
+                    .get_record(&command_ledger_key("agent-run", CHILD, REQUEST))
+                    .await
+                    .is_none()
+            );
+            f.assert_no_view(CHILD);
+            assert_eq!(f.provider.start_count.get(), 0);
             assert!(f.provider.resumed.borrow().is_empty());
             f.close().await;
         })

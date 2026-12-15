@@ -2,7 +2,6 @@ use std::rc::Rc;
 
 use garcon_base::errors::ErrorInput;
 use garcon_base::http_body::get_token_from_request;
-use garcon_base::http_error::json_error_from_unknown;
 use garcon_stores::auth::service::AuthService;
 use http::Request;
 use http::header::{HOST, HeaderValue};
@@ -12,7 +11,7 @@ use crate::http_route_types::{
     AuthenticateHttpRequest, RouteFuture, RouteResponse, ServerPrincipal,
 };
 use crate::listener::HttpRequest;
-use crate::route_error::invalid_token;
+use crate::route_error::{invalid_token, json_error_from_unknown};
 
 pub struct HttpAuthentication {
     service: Rc<AuthService>,

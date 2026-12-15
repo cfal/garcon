@@ -9,7 +9,7 @@ use garcon_agents_common::{
         transcript_timestamp::deterministic_transcript_timestamp,
     },
 };
-use garcon_base::event_loop::EventLoopSteps;
+use garcon_base::{event_loop::EventLoopSteps, log::AgentLogger};
 use garcon_contract::{
     chat_message_coercion::ChatMessageMetadata,
     chat_types::{
@@ -20,7 +20,6 @@ use garcon_contract::{
     tool_result_message::ToolResultMessage,
 };
 use garcon_interface::{
-    host::AgentLogger,
     native_message_source::{
         NativeMessageSourceInput, NativeSourced, attach_native_message_source,
         get_native_message_source,

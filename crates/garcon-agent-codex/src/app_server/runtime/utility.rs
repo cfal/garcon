@@ -7,9 +7,10 @@ use futures::{
 use garcon_agents_common::lifecycle::process_exit_fence::UnconfirmedProcessExit;
 use garcon_base::{
     errors::NamedError,
+    log::AgentLogger,
     panic_containment::{contain_future, defer, test_fault},
 };
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde::Serialize;

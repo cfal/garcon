@@ -11,14 +11,13 @@ use std::{
 };
 
 use futures::future::LocalBoxFuture;
-use garcon_base::{event_loop::spawn_started, panic_containment::defer};
+use garcon_base::{event_loop::spawn_started, log::AgentLogger, panic_containment::defer};
 use garcon_contract::agent_auth::{
     AgentAuthLoginCompleteResult, AgentAuthLoginLaunchResult, AgentAuthLoginStatus,
     AgentDeviceAuthInfo,
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
-    host::AgentLogger,
     resources::ExecutorResult,
 };
 use garcon_js::json::Opaque;

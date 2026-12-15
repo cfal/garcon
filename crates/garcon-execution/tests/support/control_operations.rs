@@ -10,10 +10,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::{
-    errors::{ErrorInput, diagnostic_error_code},
-    keyed_lock::KeyedLock,
-};
+use garcon_base::{errors::ErrorInput, keyed_lock::KeyedLock};
 use garcon_contract::{error_codes::ErrorCode, project_resolution::ProjectUnavailableReason};
 use garcon_execution::{
     chat_execution_control_operations::*,
@@ -26,7 +23,10 @@ use garcon_execution::{
         QueuePauseChangedError, QueuedAttachmentAdmissionPort, execution_error_input,
     },
 };
-use garcon_interface::domain_error::{DomainError, as_domain_error};
+use garcon_interface::{
+    diagnostics::diagnostic_error_code,
+    domain_error::{DomainError, as_domain_error},
+};
 use garcon_js::clock::ManualClock;
 
 use super::*;

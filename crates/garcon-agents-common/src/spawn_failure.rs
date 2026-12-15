@@ -121,7 +121,8 @@ mod tests {
     #[cfg(unix)]
     use std::error::Error;
 
-    use garcon_base::errors::{ErrorInput, has_node_error_code};
+    use garcon_base::errors::ErrorInput;
+    use garcon_interface::diagnostics::has_node_error_code;
 
     use super::*;
 

@@ -201,14 +201,14 @@ async fn validates_cold_entries_without_a_preview_read_and_serves_only_memory_af
             .await;
             f.source.read.set(Read::Failed);
             let index = f.index().await;
-            assert!(index.list_all_chat_metadata().is_empty());
+            assert!(index.validated_metadata().iter().next().is_none());
             assert!(f.source.view_reads.borrow().is_empty());
             assert!(index.get_chat_metadata(&id(LOCAL)).is_none());
             index.repair().await;
             assert_eq!(*f.source.view_reads.borrow(), [LOCAL, REMOTE]);
             assert!(f.source.previews.borrow().is_empty());
             for _ in 0..3 {
-                assert_eq!(index.list_all_chat_metadata().len(), 2);
+                assert_eq!(index.validated_metadata().iter().count(), 2);
                 assert_eq!(
                     index.get_chat_metadata(&id(LOCAL)).unwrap().last_message,
                     COLD_LAST
@@ -216,7 +216,7 @@ async fn validates_cold_entries_without_a_preview_read_and_serves_only_memory_af
             }
             index.invalidate_transcript_view(&id(LOCAL));
             assert!(index.get_chat_metadata(&id(LOCAL)).is_none());
-            assert_eq!(index.list_all_chat_metadata().len(), 1);
+            assert_eq!(index.validated_metadata().iter().count(), 1);
             assert_eq!(*f.source.view_reads.borrow(), [LOCAL, REMOTE]);
             close(&index).await;
         })
@@ -401,7 +401,7 @@ async fn paces_and_coalesces_the_complete_missing_or_persisted_repair_suffix() {
                     f.seed(Value::Object(entries)).await;
                 }
                 let index = f.index().await;
-                assert!(index.list_all_chat_metadata().is_empty());
+                assert!(index.validated_metadata().iter().next().is_none());
                 let mut first = std::pin::pin!(index.repair());
                 let mut second = std::pin::pin!(index.repair());
                 assert!(futures::poll!(&mut first).is_pending());
@@ -416,7 +416,7 @@ async fn paces_and_coalesces_the_complete_missing_or_persisted_repair_suffix() {
                 })
                 .await
                 .unwrap();
-                assert_eq!(index.list_all_chat_metadata().len(), ids.len());
+                assert_eq!(index.validated_metadata().iter().count(), ids.len());
                 assert_eq!(*f.source.view_reads.borrow(), ids);
                 assert_eq!(
                     f.source.previews.borrow().len(),
@@ -460,7 +460,7 @@ async fn logs_invalid_metadata_by_name_without_echoing_contents_and_defers_absen
                 f.source.absent_view.set(true);
                 let index = f.index().await;
                 index.repair().await;
-                assert!(index.list_all_chat_metadata().is_empty());
+                assert!(index.validated_metadata().iter().next().is_none());
                 assert_eq!(*f.source.previews.borrow(), [LOCAL, REMOTE]);
                 close(&index).await;
             })

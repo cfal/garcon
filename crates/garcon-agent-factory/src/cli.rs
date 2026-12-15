@@ -37,8 +37,8 @@ use garcon_agents_common::{
         single_query_input::capture_single_query_input_failure,
     },
 };
-use garcon_base::event_loop::spawn_started;
 use garcon_base::panic_containment::{contain_sync, test_fault};
+use garcon_base::{event_loop::spawn_started, log::AgentLogger};
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{
@@ -49,8 +49,7 @@ use garcon_contract::{
     provider_proxy::ProviderProxyPolicy,
 };
 use garcon_interface::{
-    abort_signal::AbortSignal, host::AgentLogger, producer::AgentFinalResponse,
-    resources::ExecutorResult,
+    abort_signal::AbortSignal, producer::AgentFinalResponse, resources::ExecutorResult,
 };
 use garcon_js::{
     Clock,

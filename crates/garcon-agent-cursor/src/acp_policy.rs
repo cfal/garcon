@@ -3,7 +3,8 @@ use std::{collections::BTreeMap, rc::Rc};
 use garcon_agents_acp::policy::{
     AcpAbortStrategy, AcpAgentPolicy, AcpChildEnv, AcpSessionStatePatch,
 };
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_base::log::AgentLogger;
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::trim;
 use serde_json::{Value, json};
 

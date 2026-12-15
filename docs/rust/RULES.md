@@ -18,7 +18,7 @@ to maintain a second implementation or to keep unobservable JS quirks.
 ## Crates
 
 - Follow the [crate boundaries](MAP.md#crates). Keep shared dependency edges
-  one-way: from link and base toward interface, contract and JS helpers, not
+  one-way: from link and interface toward base, contract and JS helpers, not
   from those foundations back into a server role.
 - Keep the executable entry points thin. Controller policy, executor host
   operations and provider-specific behavior have separate owners. Route
@@ -46,12 +46,14 @@ to maintain a second implementation or to keep unobservable JS quirks.
 - No `unsafe` without a `// SAFETY:` comment, and only where no safe API
   exists.
 - `hasNodeErrorCode` and `diagnosticErrorCode` read `.code` and `.name` off
-  any thrown value; `garcon_base::errors` can only see what it is told about.
-  A new error type that carries a code or its own JavaScript class name
-  implements `garcon_base::errors::DiagnosticError` and reaches those
-  functions as `ErrorInput::Diagnostic(&error)` before it is erased to
-  `dyn Error`; a type that is routinely erased first gets a downcast in that
-  module and a test through the erased path. Test with the concrete error a
+  any thrown value; `garcon_interface::diagnostics` can only see what it is
+  told about. A new error type that carries a code or its own JavaScript
+  class name implements `garcon_base::errors::DiagnosticError` and reaches
+  those functions as `ErrorInput::Diagnostic(&error)` before it is erased to
+  `dyn Error`; a type that is routinely erased first gets a downcast in its
+  crate's resolver (`base_error_metadata` in `garcon_base::errors`,
+  `interface_error_metadata` in `garcon_interface::diagnostics`) and a test
+  through the erased path. Test with the concrete error a
   real failing call produces (`std::io::Error` from the file system), never
   only with a stand-in built for the test.
 - A subclass in the original is a struct of its own in the port, so

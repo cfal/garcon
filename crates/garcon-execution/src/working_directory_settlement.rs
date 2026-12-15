@@ -2,14 +2,14 @@ use std::{error::Error, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
 use garcon_base::{
-    errors::{DiagnosticError, ErrorInput, error_metadata},
+    errors::{DiagnosticError, ErrorInput},
     keyed_lock::KeyedLock,
 };
 use garcon_contract::{
     command_output::CommandWorkingDirectory, executors::effective_executor_id,
     project_resolution::ProjectResolution, ws_events::ChatProjectPathUpdatedPayload,
 };
-use garcon_interface::resources::ExecutorCallOptions;
+use garcon_interface::{diagnostics::error_metadata, resources::ExecutorCallOptions};
 use garcon_ledger::{
     contracts::TranscriptViewId,
     store::{LedgerPin, in_ledger_callback},

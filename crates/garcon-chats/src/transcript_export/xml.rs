@@ -8,6 +8,7 @@ use super::{
     Document, check_cancelled,
     values::{Entry, xml_attribute as attribute, xml_text as text},
 };
+use crate::diagnostics::task_failure;
 
 pub(super) fn render(
     model: Document<'_>,
@@ -35,8 +36,7 @@ pub(super) fn render(
                 output.push_str("  <omitted");
                 has_omitted = true;
             }
-            let category =
-                serde_json::to_value(category).map_err(|error| TaskFailure::from_error(&error))?;
+            let category = serde_json::to_value(category).map_err(|error| task_failure(&error))?;
             let _ = write!(
                 output,
                 " {}=\"{}\"",

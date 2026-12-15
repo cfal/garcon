@@ -5,8 +5,10 @@ use std::{
     rc::Rc,
 };
 
+use async_trait::async_trait;
 use bytes::Bytes;
-use garcon_base::log::Logger;
+use futures::{StreamExt, future::LocalBoxFuture, stream};
+use garcon_base::{event_loop_stalls::ActivityTracker, log::Logger};
 use garcon_contract::{
     error_codes::ErrorCode,
     executor_connection_url::executor_connection_url,
@@ -15,6 +17,7 @@ use garcon_contract::{
 use garcon_executor::testing::WorkerFixture;
 use garcon_http::{file_response::buffered_body, listener::Listener};
 use garcon_interface::{
+    domain_error::as_domain_error,
     errors::{AgentCallError, AgentDeliveryOutcome},
     execution_runtime::ExecutorAvailability,
     host::AgentResolvedCredential,
@@ -22,12 +25,13 @@ use garcon_interface::{
 };
 use garcon_js::json::Opaque;
 use garcon_link::{
+    cli_protocol::CliHttpRequest,
     link_handshake::LinkRole,
     noise_ws::{
         NoiseClientOptions, NoiseConnection, NoiseMessage, NoiseServer, NoiseServerOptions,
         connect_noise_web_socket, create_noise_server,
     },
-    rpc::{ExecutorRpc, RpcHandler},
+    rpc::{ExecutorRpc, RpcHandler, RpcResult},
     rpc_lane::RpcLane,
     rpc_protocol::{ExecutorRpcRequest, RpcMethod},
     websocket_link::{EXECUTOR_NOISE_CONTEXT, WebSocketLink, WebSocketLinkOptions},
@@ -36,7 +40,12 @@ use garcon_remote_client::{
     directory::ExecutionIntegrationDirectory,
     executor_manager::{ExecutorManager, ExecutorManagerOptions, ResolveExecutorCredential},
     executor_manager_ports::{CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory},
-    remote_client::RemoteExecutorClientFactory,
+    remote_client::{
+        RemoteExecutorClientFactory,
+        cli_dispatcher::{
+            CliRouteResponse, ControllerCliDispatcher, ControllerCliRoutes, DelegatedCliContext,
+        },
+    },
 };
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use http_body_util::Full;
@@ -348,6 +357,174 @@ async fn reverse_provider_reads_require_the_current_primary_endpoint() {
         assert_eq!(proxy(&replacement_handler).await.unwrap().unwrap()["mode"], "inherit");
         assert_eq!(resolve(&replacement_handler).await.unwrap().unwrap()["value"], "synthetic");
         assert_eq!(calls.get(), 2);
+        worker.dispose().await;
+        f.stop().await;
+    }).await;
+}
+}
+
+const PREAMBLES: &str = "GET /api/v1/preambles";
+
+#[derive(Default)]
+struct HeldPreambles {
+    entered: Notify,
+    release: Notify,
+}
+
+#[async_trait(?Send)]
+impl ControllerCliRoutes for HeldPreambles {
+    async fn invoke(
+        &self,
+        request: CliHttpRequest,
+        _: DelegatedCliContext,
+    ) -> Option<CliRouteResponse> {
+        assert_eq!(request.operation.as_str(), PREAMBLES);
+        self.entered.notify_one();
+        self.release.notified().await;
+        Some(CliRouteResponse {
+            status: 200,
+            retry_after: None,
+            body: Some(stream::iter([Ok(Bytes::from_static(b"{}"))]).boxed_local()),
+        })
+    }
+}
+
+type CapturedEndpoints = mpsc::UnboundedReceiver<(Rc<ExecutorRpc>, RpcHandler)>;
+
+async fn granted_cli_listener() -> (
+    SharedListener,
+    WorkerFixture,
+    Rc<HeldPreambles>,
+    CapturedEndpoints,
+) {
+    let (capture, endpoints) = mpsc::unbounded_channel();
+    let f = SharedListener::start_with(
+        8,
+        4,
+        Rc::new(CaptureReverseHandler(capture)),
+        Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+    )
+    .await;
+    let (worker, _) = f.worker(FIRST, FIRST_KEY).await;
+    f.manager
+        .update(FIRST.into(), json!({"allowControllerCli": true}), None)
+        .await
+        .unwrap();
+    let routes = Rc::new(HeldPreambles::default());
+    f.manager
+        .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
+            routes.clone(),
+            "controller".into(),
+            None,
+            Rc::new(|| false),
+            Rc::new(ActivityTracker::default()),
+        )));
+    (f, worker, routes, endpoints)
+}
+
+fn cli_call(
+    handler: &RpcHandler,
+    method: RpcMethod,
+    request: serde_json::Value,
+) -> LocalBoxFuture<'static, RpcResult> {
+    handler(
+        Rc::new(ExecutorRpcRequest {
+            id: "synthetic".into(),
+            seq: 1,
+            integration_id: String::new(),
+            method,
+            request: Opaque::from_value(request),
+        }),
+        CancellationToken::new(),
+        Rc::new(|_| {}),
+        Rc::new(|_| {}),
+    )
+}
+
+fn describe(handler: &RpcHandler) -> LocalBoxFuture<'static, RpcResult> {
+    cli_call(handler, RpcMethod::ControllerCliDescribe, json!(null))
+}
+
+fn read_preambles(handler: &RpcHandler) -> LocalBoxFuture<'static, RpcResult> {
+    cli_call(
+        handler,
+        RpcMethod::ControllerCliRequest,
+        json!({
+            "expectedServerInstanceId": "controller",
+            "http": {"operation": PREAMBLES, "query": [], "body": null},
+        }),
+    )
+}
+
+fn assert_cli_unavailable(result: RpcResult) {
+    let error = result.unwrap_err();
+    let error = as_domain_error(error.as_ref()).unwrap();
+    assert_eq!(error.code, ErrorCode::CLI_CONTROLLER_UNAVAILABLE);
+    assert_eq!(error.message, "Controller CLI connection is unavailable");
+}
+
+remote_fault_test! {
+async fn controller_cli_refuses_a_bulk_lane_replaced_under_the_same_primary() {
+    LocalSet::new().run_until(async {
+        let (f, worker, routes, mut endpoints) = granted_cli_listener().await;
+        let link = f.manager.inbound_link(FIRST).unwrap();
+        let (primary, _) = endpoints.recv().await.unwrap();
+        let (bulk, bulk_handler) = endpoints.recv().await.unwrap();
+        assert_eq!(bulk.transport.lane, RpcLane::Bulk);
+        assert!(Rc::ptr_eq(&bulk.transport, &link.bulk().unwrap()));
+        describe(&bulk_handler).await.unwrap().unwrap();
+
+        let held = tokio::task::spawn_local(read_preambles(&bulk_handler));
+        routes.entered.notified().await;
+        bulk.transport.close(None);
+        let (replacement, replacement_handler) = endpoints.recv().await.unwrap();
+        assert_eq!(replacement.transport.lane, RpcLane::Bulk);
+        assert_ne!(replacement.transport.id, bulk.transport.id);
+        assert_eq!(replacement.transport.primary_session_id, primary.transport.id);
+        assert!(Rc::ptr_eq(&replacement.transport, &link.bulk().unwrap()));
+        assert!(Rc::ptr_eq(&primary.transport, &link.current().unwrap()));
+        assert!(f.manager.is_ready(FIRST));
+        routes.release.notify_one();
+        assert_cli_unavailable(held.await.unwrap());
+        assert_cli_unavailable(describe(&bulk_handler).await);
+        describe(&replacement_handler).await.unwrap().unwrap();
+        worker.dispose().await;
+        f.stop().await;
+    }).await;
+}
+}
+
+remote_fault_test! {
+async fn controller_cli_refuses_a_bulk_lane_whose_primary_was_replaced() {
+    LocalSet::new().run_until(async {
+        let (f, worker, routes, mut endpoints) = granted_cli_listener().await;
+        let link = f.manager.inbound_link(FIRST).unwrap();
+        let (primary, _) = endpoints.recv().await.unwrap();
+        let (bulk, bulk_handler) = endpoints.recv().await.unwrap();
+        assert_eq!(bulk.transport.primary_session_id, primary.transport.id);
+        describe(&bulk_handler).await.unwrap().unwrap();
+
+        let held = tokio::task::spawn_local(read_preambles(&bulk_handler));
+        routes.entered.notified().await;
+        let ready = Rc::new(Notify::new());
+        let _availability = f.manager.on_availability_changed(Rc::new({
+            let ready = ready.clone();
+            move |id, phase| if id == FIRST && phase == ExecutorAvailability::Ready { ready.notify_one(); }
+        }));
+        primary.transport.close(None);
+        let (replacement, _) = endpoints.recv().await.unwrap();
+        assert_eq!(replacement.transport.lane, RpcLane::Primary);
+        assert_ne!(replacement.transport.id, primary.transport.id);
+        ready.notified().await;
+        let (replacement_bulk, replacement_bulk_handler) = endpoints.recv().await.unwrap();
+        assert_eq!(replacement_bulk.transport.lane, RpcLane::Bulk);
+        assert_eq!(replacement_bulk.transport.primary_session_id, replacement.transport.id);
+        assert!(Rc::ptr_eq(&replacement.transport, &link.current().unwrap()));
+        assert!(f.manager.is_ready(FIRST));
+        routes.release.notify_one();
+        assert_cli_unavailable(held.await.unwrap());
+        assert_cli_unavailable(describe(&bulk_handler).await);
+        describe(&replacement_bulk_handler).await.unwrap().unwrap();
         worker.dispose().await;
         f.stop().await;
     }).await;

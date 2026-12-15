@@ -1,6 +1,6 @@
 use std::{cell::Cell, error::Error};
 
-use garcon_base::errors::{abort_error, is_abort_error};
+use garcon_base::errors::abort_error;
 use garcon_contract::{
     error_codes::ErrorCode,
     garcon_ticket_result::{TicketMutationReceipt, TicketResultData, ticket_mutation_receipt},
@@ -12,7 +12,7 @@ use garcon_contract::{
     ticket_validation::ticket_ref,
     tickets::TicketSource,
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{diagnostics::is_abort_error, resources::ExecutorResult};
 use garcon_interface::{
     domain_error::as_domain_error,
     ticket_error::{TicketDomainError, validate_ticket_input},

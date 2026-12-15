@@ -182,9 +182,10 @@ fn the_public_integration_contract_does_not_load_runtime_or_storage_services() {
         .iter()
         .find(|package| package["name"] == "garcon-interface")
         .expect("garcon-interface belongs to the workspace");
-    let contract_dependencies = [
+    let contract_and_primitive_dependencies = [
         "async-trait",
         "futures",
+        "garcon-base",
         "garcon-contract",
         "garcon-js",
         "indexmap",
@@ -195,8 +196,8 @@ fn the_public_integration_contract_does_not_load_runtime_or_storage_services() {
     for dependency in interface["dependencies"].as_array().unwrap() {
         let name = dependency["name"].as_str().unwrap();
         assert!(
-            dependency["kind"] == "dev" || contract_dependencies.contains(&name),
-            "The provider interface depends on non-contract service {name}",
+            dependency["kind"] == "dev" || contract_and_primitive_dependencies.contains(&name),
+            "The provider interface depends on {name}, outside the contract and shared primitives",
         );
     }
 }

@@ -8,7 +8,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::errors::{ErrorInput, error_metadata};
+use garcon_base::errors::ErrorInput;
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     async_user_questions::{AsyncQuestionReply, parse_async_question_reply},
@@ -32,6 +32,7 @@ use garcon_execution::{
     },
 };
 use garcon_interface::{
+    diagnostics::error_metadata,
     domain_error::{DomainError, as_domain_error},
     errors::executor_disconnect::ExecutorSessionLostError,
 };

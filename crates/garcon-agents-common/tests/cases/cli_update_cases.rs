@@ -147,16 +147,27 @@ fn install_resolution_matches_recorded_cases() {
 }
 
 #[test]
-fn output_lines_match_recorded_cases() {
-    replay(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/cli-output-lines"),
-        |name, args| {
-            if name != "outputLines" {
-                return Err(CaseError::unhandled(name));
-            }
-            Ok(json!(output_lines(
-                text(name, args.first())?.expect("recorded output string")
-            )))
-        },
-    );
+fn normalizes_cli_redraws_whitespace_and_terminal_sequences() {
+    for (output, expected) in [
+        ("a\r\n\u{1b}[1G b  c \n\n", &["a", "b c"][..]),
+        (
+            "one\r\u{1b}[32mtwo\u{1b}[0m\nthree",
+            &["one", "two", "three"][..],
+        ),
+        (
+            "one\u{1b}[999Dtwo\u{1b}[000Gthree",
+            &["one", "two", "three"][..],
+        ),
+        ("a\u{a0}\u{85}\u{2028}b   c\u{b}\t", &["a \u{85} b c"][..]),
+        (
+            "\u{1b}]0;synthetic\u{7}first\u{1b}[2J\u{9b}31msecond\u{1b}[0m",
+            &["firstsecond"][..],
+        ),
+        (
+            "\u{1b}]8;;https://example.test\u{1b}\\link\u{1b}]8;;\u{1b}\\",
+            &["link"][..],
+        ),
+    ] {
+        assert_eq!(output_lines(output), expected, "{output:?}");
+    }
 }

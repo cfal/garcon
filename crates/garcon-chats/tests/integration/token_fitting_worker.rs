@@ -6,8 +6,6 @@ use std::{
 };
 
 use garcon_base::{
-    errors::ErrorInput,
-    http_error::json_error_from_unknown,
     keyed_lock::LockAborted,
     task_worker::{TaskFailure, TaskWorker},
 };
@@ -103,14 +101,8 @@ async fn bounds_queued_tasks_and_releases_an_aborted_waiting_slot() {
             assert_eq!(domain.code, ErrorCode::TRANSCRIPT_WORK_BUSY);
             assert_eq!(domain.status, 503);
             assert!(domain.retryable);
-            let response =
-                json_error_from_unknown(ErrorInput::Error(err.as_ref()), None, None, None);
-            let body: Value = json::from_slice(response.body()).unwrap();
-            assert_eq!(response.status(), 503, "{body}");
-            assert_eq!(body["errorCode"], "TRANSCRIPT_WORK_BUSY");
-            assert_eq!(body["retryable"], true);
             assert_eq!(
-                body["error"],
+                domain.message,
                 "Token fitting capacity is full. Try again later."
             );
             abort.cancel();

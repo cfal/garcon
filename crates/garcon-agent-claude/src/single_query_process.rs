@@ -2,8 +2,8 @@ use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 
 use futures::future::FutureExt;
 use garcon_agents_common::lifecycle::process_control::terminate_gracefully;
-use garcon_base::errors::abort_error;
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_base::{errors::abort_error, log::AgentLogger};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde_json::json;

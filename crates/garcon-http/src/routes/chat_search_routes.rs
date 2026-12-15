@@ -2,7 +2,7 @@ use std::{collections::HashSet, error::Error, rc::Rc, time::Instant};
 
 use async_trait::async_trait;
 use garcon_base::{
-    errors::{abort_error_with_message, is_abort_error},
+    errors::abort_error_with_message,
     event_loop::spawn_started,
     log::{Logger, create_logger},
 };
@@ -16,13 +16,16 @@ use garcon_contract::chat_search::{
     TranscriptSearchRebuildResponse, TranscriptSearchStatusResponse, TranscriptSearchStatusV1,
 };
 use garcon_contract::{
-    chat_id::ChatId,
     chat_order_sort::{ChatOrderTimestamps, chat_activity_time_ms, chat_creation_time_ms},
     error_codes::ErrorCode,
     strict_json,
     workspace_reads::{CHAT_SEARCH_PAGE_PATH, SearchTranscriptsRequest},
 };
-use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
+use garcon_interface::{
+    diagnostics::is_abort_error,
+    domain_error::{DomainError, as_domain_error},
+    resources::ExecutorResult,
+};
 use garcon_link::cli_protocol::{CLI_ENVELOPE_BYTES, CLI_REPLY_BYTES};
 use http::{Method, StatusCode};
 use serde_json::Value;
@@ -192,8 +195,7 @@ impl ChatSearchRouteDeps {
         match result {
             Ok(response) => Ok(response),
             Err(error) => {
-                if error
-                    .downcast_ref::<DomainError>()
+                if as_domain_error(error.as_ref())
                     .is_some_and(|error| error.code == ErrorCode::SEARCH_TIMEOUT)
                     && let Some((elapsed, explicit, requested, admitted)) = admission
                 {
@@ -220,25 +222,20 @@ impl ChatSearchRouteDeps {
         sort: ChatSearchSort,
         signal: &CancellationToken,
     ) -> ExecutorResult<Vec<String>> {
-        let sessions = if let Some(requested) = requested {
-            let mut seen = HashSet::new();
-            requested
-                .iter()
-                .filter(|id| seen.insert(id.as_str()))
-                .filter_map(|id| {
-                    let session = self.registry.get_chat(id)?;
-                    ChatId::parse_str(id).ok().map(|id| (id, session))
-                })
-                .collect()
-        } else {
-            self.registry.list_all_chats()
-        };
+        let sessions = self.registry.snapshot();
         check_signal(signal)?;
-        let entries = self
-            .chat_list_projector
-            .build_many(&sessions)?
-            .into_values()
-            .map(|entry| entry.0);
+        let entries = if let Some(requested) = requested {
+            let mut seen = HashSet::new();
+            self.chat_list_projector.build_many(
+                requested
+                    .iter()
+                    .filter(|id| seen.insert(id.as_str()))
+                    .filter_map(|id| sessions.lookup(id)),
+            )?
+        } else {
+            self.chat_list_projector.build_many(sessions.iter())?
+        };
+        let entries = entries.into_values().map(|entry| entry.0);
         let time_for = match sort {
             ChatSearchSort::Relevance => {
                 return Ok(entries.map(|entry| entry.id.to_string()).collect());
@@ -317,19 +314,19 @@ impl ChatSearchRouteDeps {
                     status: current_search_status(Some(index.as_ref())),
                 },
             )?),
-            Err(error) => route_failure(Box::new(error)),
+            Err(error) => rebuild_failure(error),
         }
     }
 }
 
 fn route_failure(error: Box<dyn Error>) -> RouteResult {
-    let failure = match error.downcast::<SearchRebuildError>() {
-        Ok(failure) => *failure,
-        Err(error) => return RouteError::reported(error).into_response(),
-    };
+    RouteError::reported(error).into_response()
+}
+
+fn rebuild_failure(failure: SearchRebuildError) -> RouteResult {
     match failure {
         SearchRebuildError::Settings { code, message } => rebuild_refusal(code, message),
-        SearchRebuildError::Other(error) => RouteError::reported(error).into_response(),
+        SearchRebuildError::Other(error) => route_failure(error),
     }
 }
 

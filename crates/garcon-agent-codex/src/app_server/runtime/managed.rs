@@ -15,14 +15,14 @@ use garcon_agents_common::{
     },
     shared::shared_probe::wait_unless_aborted,
 };
-use garcon_base::panic_containment::defer;
+use garcon_base::{log::AgentLogger, panic_containment::defer};
 use garcon_contract::{
     chat_types::{ChatMessage, ErrorMessage},
     provider_proxy::ProviderProxyPolicy,
 };
 use garcon_interface::{
     execution::{AgentExecutionAdmission, AgentRunningSession},
-    host::{AgentLogger, AgentProxyReader, InheritProxy},
+    host::{AgentProxyReader, InheritProxy},
     producer::AgentFinalResponse,
     resources::ExecutorResult,
     services::{AgentSteerRejectionReason, AgentSteerResult},

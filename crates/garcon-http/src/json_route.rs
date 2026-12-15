@@ -3,7 +3,6 @@ use std::error::Error;
 use bytes::{Buf, Bytes};
 use garcon_base::{
     http_body::{JsonBodyError, parse_json_body},
-    http_error::json_error,
     log::{Logger, create_logger},
 };
 use garcon_contract::strict_json;
@@ -16,7 +15,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::http_route_types::{RouteResponse, WorkspaceWriteFence};
-use super::route_error::internal_server_error;
+use super::route_error::{internal_server_error, json_error};
 const DEEP_REQUEST_DEPTH: usize = 128;
 const DEEP_REQUEST_STACK_BYTES: usize = 16 * 1024 * 1024;
 
@@ -155,10 +154,10 @@ mod tests {
     use super::*;
 
     mod envelope_status {
-        use std::path::Path;
+        use std::{path::Path, time::Duration};
 
         use garcon_base::{
-            errors::{NamedError, SharedDiagnosticError, abort_error, share_error, timeout_error},
+            errors::{NamedError, SharedDiagnosticError, abort_error, timeout_error},
             http_body::MalformedJsonError,
             json_file_store::{
                 AtomicJsonWriteError, CorruptStateFileError, JsonFileStore, JsonWriteOptions,
@@ -184,6 +183,7 @@ mod tests {
             tickets::TicketErrorCode,
         };
         use garcon_interface::{
+            diagnostics::share_error,
             domain_error::{DomainError, TranscriptHistoryUnavailableError},
             errors::executor_disconnect::ExecutorSessionLostError,
             ticket_error::TicketDomainError,
@@ -234,8 +234,8 @@ mod tests {
         fn lease_options() -> WorkspaceLeaseOptions {
             WorkspaceLeaseOptions {
                 retries: Some(0),
-                stale_ms: Some(2_000),
-                update_ms: Some(1_000),
+                stale_after: Some(Duration::from_secs(2)),
+                update_interval: Some(Duration::from_secs(1)),
                 ..Default::default()
             }
         }

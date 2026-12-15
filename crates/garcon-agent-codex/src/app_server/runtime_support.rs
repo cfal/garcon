@@ -1,6 +1,6 @@
 use std::{error::Error, sync::LazyLock, time::Duration};
 
-use garcon_base::errors::error_metadata;
+use garcon_interface::diagnostics::error_metadata;
 use indexmap::IndexMap;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -22,7 +22,7 @@ pub(crate) const CAPACITY_RETRY_DELAYS: [Duration; MAX_CAPACITY_RETRIES] = [
 
 pub struct NoopLogger;
 
-impl garcon_interface::host::AgentLogger for NoopLogger {
+impl garcon_base::log::AgentLogger for NoopLogger {
     fn debug(&self, _: &str, _: Option<&IndexMap<String, garcon_js::json::Opaque>>) {}
     fn info(&self, _: &str, _: Option<&IndexMap<String, garcon_js::json::Opaque>>) {}
     fn warn(&self, _: &str, _: Option<&IndexMap<String, garcon_js::json::Opaque>>) {}

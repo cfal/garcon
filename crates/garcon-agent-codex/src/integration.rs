@@ -32,6 +32,7 @@ use garcon_agents_common::{
     },
     which::which_async,
 };
+use garcon_base::log::AgentLogger;
 use garcon_contract::{
     agent_auth::{AgentAuthLoginLaunchResult, AgentAuthLoginStatus},
     agent_execution::{AgentAuthSource, AgentAuthStatus, AgentEndpointSelection},
@@ -50,7 +51,7 @@ use garcon_contract::{
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     execution_v5::{AgentExecutionHandle, AgentResumeRequestV5},
-    host::{AgentHost, AgentLogger},
+    host::AgentHost,
     integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
     native_fork::AgentNativeForkRequest,
     producer::AgentEstablishedSession,

@@ -15,6 +15,7 @@ test-support = []
 [dependencies]
 async-trait.workspace = true
 futures.workspace = true
+garcon-base.workspace = true
 garcon-contract.workspace = true
 garcon-js.workspace = true
 indexmap.workspace = true
@@ -24,4 +25,12 @@ tokio-util.workspace = true
 
 [dev-dependencies]
 garcon-cases.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Networking_WinSock"] }

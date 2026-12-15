@@ -234,7 +234,9 @@ fn resume_rejection_reason(kind: &AgentResumeFailureKind) -> Option<AgentChildRe
             Some(ProjectUnavailable)
         }
         "UNSUPPORTED_AGENT" => Some(UnsupportedAgent),
-        "INCOMPLETE_EXECUTION_CONFIG" | "VALIDATION_FAILED" => Some(InvalidConfiguration),
+        "INCOMPLETE_EXECUTION_CONFIG" | "VALIDATION_FAILED" | "MODEL_SELECTION_ERROR" => {
+            Some(InvalidConfiguration)
+        }
         _ => None,
     }
 }

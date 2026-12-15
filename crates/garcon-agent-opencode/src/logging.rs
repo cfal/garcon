@@ -1,5 +1,4 @@
-use garcon_base::panic_containment::contain_sync;
-use garcon_interface::host::AgentLogger;
+use garcon_base::{log::AgentLogger, panic_containment::contain_sync};
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde_json::Value;

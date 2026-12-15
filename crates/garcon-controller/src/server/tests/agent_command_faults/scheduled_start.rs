@@ -65,6 +65,54 @@ async fn new_chat_schedule_rejects_persistent_for_a_literal_routed_model_without
 }
 
 #[tokio::test]
+async fn new_chat_schedule_refuses_a_model_its_endpoint_does_not_expose_with_the_selection_reply() {
+    use super::http_runs::{request_json_at, request_response_at};
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open_using(false, http_settings::persistent_provider()).await;
+            let route = "/scheduled-prompts";
+            let (status, before) = request_json_at(&f.controller, "GET", route, &Value::Null).await;
+            assert_eq!(status, 200, "{before}");
+            let fire_at = (SystemClock.now_ms().div_euclid(60_000) + 60) * 60_000;
+            let create = json!({
+                "expectedRevision":before["revision"],
+                "scheduledPrompt":{
+                    "schedule":{"type":"once","runAtUtc":to_iso_string(fire_at).unwrap()},
+                    "target":{
+                        "type":"new-chat","agentId":AGENT,"projectPath":f._root.path(),
+                        "model":"unexposed-model","apiProviderId":http_settings::PROFILE,
+                        "modelEndpointId":http_settings::ENDPOINT,"modelProtocol":"openai-compatible",
+                        "permissionMode":"default","thinkingMode":"persistent",
+                        "agentSettingsById":{(AGENT):settings()},"preambleChoice":{"mode":"defaults"},
+                    },
+                    "prompt":"Synthetic refused schedule",
+                },
+            });
+            let (status, _, body) = request_response_at(
+                &f.controller,
+                "POST",
+                "/fixture/api/v1/scheduled-prompts",
+                &create.to_string(),
+            )
+            .await;
+            assert_eq!(
+                (status, body.as_str()),
+                (
+                    422,
+                    r#"{"success":false,"error":"Model is not exposed by endpoint fixture_endpoint: unexposed-model","errorCode":"MODEL_SELECTION_ERROR","retryable":false}"#
+                )
+            );
+            assert_eq!(
+                request_json_at(&f.controller, "GET", route, &Value::Null).await,
+                (200, before)
+            );
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn existing_chat_schedule_rejects_incompatible_saved_effort_before_admitting_input() {
     use garcon_chats::store::ChatRegistryPatch;
     use garcon_contract::{chat_modes::ThinkingMode, error_codes::ErrorCode};

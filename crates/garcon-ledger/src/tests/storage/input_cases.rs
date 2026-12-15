@@ -6,7 +6,7 @@ use crate::{
     preamble_application::prepare_preamble_input,
     service::{AppendInput, TranscriptLedgerService},
 };
-use garcon_base::errors::{DiagnosticError, ErrorInput, diagnostic_error_code};
+use garcon_base::errors::{DiagnosticError, ErrorInput};
 use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_contract::{
     chat_types::UserMessage,
@@ -16,6 +16,7 @@ use garcon_contract::{
         PreambleTagMatchMode,
     },
 };
+use garcon_interface::diagnostics::diagnostic_error_code;
 use garcon_js::json::from_slice;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};

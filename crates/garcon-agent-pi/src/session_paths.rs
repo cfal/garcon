@@ -4,8 +4,8 @@ use futures::{TryStreamExt, pin_mut};
 use garcon_agents_common::shared::history_loader_utils::{
     JsonlLineReadOptions, read_jsonl_line_entries,
 };
-use garcon_base::errors::{ErrorInput, has_node_error_code};
-use garcon_interface::resources::ExecutorResult;
+use garcon_base::errors::ErrorInput;
+use garcon_interface::{diagnostics::has_node_error_code, resources::ExecutorResult};
 use garcon_js::{
     json::{from_str, is_truthy},
     path::native,

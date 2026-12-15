@@ -10,9 +10,10 @@ use garcon_agent_cursor::{
     },
     transcript_source::CursorTranscriptSource,
 };
-use garcon_base::errors::{ErrorInput, diagnostic_error_code};
+use garcon_base::errors::ErrorInput;
 use garcon_contract::agent_integration::AgentSettingsEnvelope;
 use garcon_interface::{
+    diagnostics::diagnostic_error_code,
     native_history::{AgentHistoryImport, AgentHistoryImportRequest, AgentImportedTranscriptRow},
     transcript::{AgentChatReference, AgentNativeSessionRef},
 };
@@ -540,7 +541,7 @@ async fn distinguishes_valid_empty_native_history_from_selected_store_failures()
         let missing = rows(&*native, request.clone()).await.unwrap_err();
         assert_eq!(missing.to_string(), "Cursor transcript database not found");
         assert_eq!(
-            garcon_base::errors::error_metadata(missing.as_ref()).name,
+            garcon_interface::diagnostics::error_metadata(missing.as_ref()).name,
             "CursorTranscriptNotFoundError"
         );
 
@@ -620,7 +621,7 @@ async fn distinguishes_absence_two_candidates_and_a_mismatched_preferred_store_o
         let missing = rows(&*native, request.clone()).await.unwrap_err();
         assert_eq!(missing.to_string(), "Cursor transcript database not found");
         assert_eq!(
-            garcon_base::errors::error_metadata(missing.as_ref()).name,
+            garcon_interface::diagnostics::error_metadata(missing.as_ref()).name,
             "CursorTranscriptNotFoundError"
         );
 

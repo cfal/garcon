@@ -34,6 +34,7 @@ use garcon_agents_common::{
         CliSingleQueryDirectory, run_isolated_single_query, single_query_cli_options,
     },
 };
+use garcon_base::log::AgentLogger;
 use garcon_contract::{
     agent_execution::AgentAuthStatus,
     agent_integration::{
@@ -46,7 +47,7 @@ use garcon_contract::{
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
-    host::{AgentHost, AgentLogger},
+    host::AgentHost,
     integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
     native_history::{
         AgentHistoryImportRequest, AgentNativeSessionAccess, AgentNativeSessionReleaseRequest,
@@ -347,7 +348,7 @@ impl AgentNativeSessionAccess for AmpNativeEvidence {
 mod auth_tests {
     use std::time::Duration;
 
-    use garcon_base::errors::is_abort_error;
+    use garcon_interface::diagnostics::is_abort_error;
     use tokio::{task::LocalSet, time::timeout};
 
     use super::*;

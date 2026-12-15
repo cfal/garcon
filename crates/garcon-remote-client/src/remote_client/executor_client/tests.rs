@@ -1,8 +1,8 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
+use garcon_base::errors::{SharedDiagnosticError, abort_error_with_message};
 use garcon_interface::{
     abort_signal::AbortSignal,
-    diagnostics::{SharedDiagnosticError, abort_error_with_message},
     execution_runtime::{
         ExecutionProjectInspectRequest, ExecutionProjectService, ResolveFileMentionsRequest,
         TicketProjectDefaultRequest,

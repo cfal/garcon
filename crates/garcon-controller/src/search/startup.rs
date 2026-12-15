@@ -3,7 +3,7 @@ use std::{path::Path, rc::Rc};
 use async_trait::async_trait;
 use garcon_base::{
     event_loop_stalls::ActivityTracker,
-    log::{Logger, create_logger},
+    log::{AgentLogger, Logger, create_logger},
     subscription::Subscription,
 };
 use garcon_chats::{
@@ -24,9 +24,7 @@ use garcon_http::{
     },
     ws::{BrowserSockets, CHAT_TOPIC},
 };
-use garcon_interface::{
-    execution_runtime::ExecutorAvailability, host::AgentLogger, resources::ExecutorResult,
-};
+use garcon_interface::{execution_runtime::ExecutorAvailability, resources::ExecutorResult};
 use garcon_js::json::Opaque;
 use garcon_ledger::{service::TranscriptLedgerService, store::TranscriptLedgerStore};
 use garcon_remote_client::executor_manager::ExecutorManager;
@@ -214,7 +212,7 @@ pub(super) fn observe_search_source_availability(
         let (Some(index), Some(registry)) = (index.upgrade(), registry.upgrade()) else {
             return;
         };
-        for (id, session) in registry.list_all_chats() {
+        for (id, session) in registry.snapshot().iter() {
             if effective_executor_id(session.executor_id.as_deref()) == executor_id {
                 index.schedule_source_available(id.to_string());
             }

@@ -26,6 +26,12 @@ use tokio_util::sync::CancellationToken;
 const RUN_CONTROL_REFUSAL: &str = r#"{"success":false,"error":"Synthetic handoff needs an idle chat","errorCode":"AGENT_HANDOFF_REQUIRES_IDLE","retryable":true,"control":{"serverInstanceId":"fixture-instance","queue":{"entries":[],"steeringEntryId":null,"recentlyDispatched":[],"pause":null,"reorderRevision":0},"version":0,"updatedAt":null}}"#;
 const START_PROJECT_REFUSAL: &str = r#"{"success":false,"error":"Synthetic missing project","errorCode":"PROJECT_UNAVAILABLE","retryable":false}"#;
 const MODEL_SELECTION_REFUSAL: &str = r#"{"success":false,"error":"Model is not exposed by endpoint synthetic_endpoint: synthetic-model","errorCode":"MODEL_SELECTION_ERROR","retryable":false}"#;
+const ORIGIN_REFUSAL: &str = r#"{"success":false,"error":"Forwarded chat starts must have CLI origin","errorCode":"CLI_ACCESS_DENIED","retryable":false}"#;
+
+const STARTS_WITHOUT_CLI_ORIGIN: [&str; 2] = [
+    r#"{"executorId":"local"}"#,
+    r#"{"executorId":"local","origin":"interactive"}"#,
+];
 
 const REFUSALS: [(&str, &str, &str); 2] = [
     ("/api/v1/chats/run", "{}", RUN_CONTROL_REFUSAL),
@@ -58,6 +64,17 @@ fn model_selection_routes() -> HttpControllerCliRoutes {
             ModelSelectionErrorCode::ModelNotFound,
         )
         .into())
+    });
+    HttpControllerCliRoutes::new(&RouteMap::from([(
+        "/api/v1/chats/start".into(),
+        [(Method::POST, route)].into(),
+    )]))
+}
+
+fn counting_start_routes(calls: Rc<Cell<usize>>) -> HttpControllerCliRoutes {
+    let route = Route::shared(RouteMetadata::default(), move |_, _| {
+        calls.set(calls.get() + 1);
+        async { Ok(Response::new(Some(Bytes::from_static(b"{}")))) }
     });
     HttpControllerCliRoutes::new(&RouteMap::from([(
         "/api/v1/chats/start".into(),
@@ -196,5 +213,26 @@ async fn a_model_selection_refusal_keeps_its_wire_bytes_on_both_cli_transports()
         },
     )
     .await;
+}
+}
+
+remote_fault_test! {
+async fn forwarded_starts_without_cli_origin_are_refused_before_the_route_on_both_dial_directions() {
+    let calls = Rc::new(Cell::new(0));
+    remote_faults::in_both_directions_with_reverse_requests(
+        bind_dispatcher(Rc::new(counting_start_routes(calls.clone()))),
+        async |fixture| {
+            let endpoint = fixture.start_cli_gateway().await;
+            for request in STARTS_WITHOUT_CLI_ORIGIN {
+                assert_eq!(
+                    post(&endpoint, "/api/v1/chats/start", request).await,
+                    (403, reply_headers(ORIGIN_REFUSAL), ORIGIN_REFUSAL.to_owned()),
+                    "forwarded {request}"
+                );
+            }
+        },
+    )
+    .await;
+    assert_eq!(calls.get(), 0);
 }
 }

@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::future::{Future, poll_fn};
 
-use garcon_base::errors::error_metadata;
 use garcon_base::event_loop::microtask_hop;
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_contract::chat_types::ToolUseChatMessage;
+use garcon_interface::diagnostics::error_metadata;
 use garcon_js::json::Opaque;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};

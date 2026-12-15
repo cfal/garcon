@@ -1,4 +1,4 @@
-use garcon_base::{errors::error_metadata, event_loop::EventLoopSteps};
+use garcon_base::event_loop::EventLoopSteps;
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     chat_message_coercion::{ChatContentMode, ChatMessageMetadata},
@@ -7,6 +7,7 @@ use garcon_contract::{
     preambles::PendingPreambleBoundary,
     transcript_notice_details::AppliedPreambleReference,
 };
+use garcon_interface::diagnostics::error_metadata;
 use garcon_js::{json::from_slice, utf16};
 use garcon_ledger::{
     imported_drafts::ImportedRow,

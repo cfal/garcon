@@ -3,11 +3,12 @@ use std::error::Error;
 use std::path::Path;
 
 use garcon_base::{
-    errors::{ErrorInput, diagnostic_error_code},
+    errors::ErrorInput,
     log::{Logger, create_logger},
     panic_containment::test_fault::{self, Reached},
 };
 use garcon_contract::ticket_validation::{MAX_SAFE_TICKET_INTEGER, ticket_uuid};
+use garcon_interface::diagnostics::diagnostic_error_code;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde_json::Value;
 

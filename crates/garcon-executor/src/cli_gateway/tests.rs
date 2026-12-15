@@ -438,7 +438,7 @@ async fn controller_restart_behind_the_same_gateway_fences_old_calls_and_allows_
         f.request(CONTEXT, &stale, b"")
             .await
             .assert_error(409, "CLI_CONTROLLER_CHANGED");
-        f.request("GET /api/v1/chats", &stale, b"")
+        f.request("GET /api/v1/preambles", &stale, b"")
             .await
             .assert_error(409, "CLI_CONTROLLER_CHANGED");
         let context = f.request(CONTEXT, "", b"").await;
@@ -446,7 +446,7 @@ async fn controller_restart_behind_the_same_gateway_fences_old_calls_and_allows_
         assert_eq!(context.body["serverInstanceId"], "replacement");
         assert_eq!(context.body["endpointGeneration"], f.generation.to_string());
         let fresh = format!("{CLI_SERVER_INSTANCE_HEADER}: replacement\r\n");
-        let result = f.request("GET /api/v1/chats", &fresh, b"").await;
+        let result = f.request("GET /api/v1/preambles", &fresh, b"").await;
         assert_eq!(result.status, 200);
         assert_eq!(result.body, json!([]));
         f.close().await;
@@ -641,6 +641,47 @@ async fn forwards_workspace_reads_unchanged_and_refuses_queries_and_non_object_b
 }
 
 #[tokio::test]
+async fn refuses_the_retired_private_chat_reads_without_forwarding() {
+    test(async {
+        let calls = Rc::new(Cell::new(0));
+        let fixture = Fixture::new(Rc::new({
+            let calls = Rc::clone(&calls);
+            move |_, _, _, _| {
+                calls.update(|count| count + 1);
+                Box::pin(async { Ok(Some(reply(json!({"status": 200, "body": []})))) })
+            }
+        }))
+        .await;
+        let headers = format!("{CLI_SERVER_INSTANCE_HEADER}: controller\r\n");
+        for route in [
+            "GET /api/v1/chats",
+            "GET /api/v1/chats/messages?chatId=1000000000000001",
+        ] {
+            let refused = fixture.request(route, &headers, b"").await;
+            refused.assert_error(403, "CLI_ACCESS_DENIED");
+            assert_eq!(
+                refused.body,
+                json!({
+                    "success": false,
+                    "errorCode": "CLI_ACCESS_DENIED",
+                    "error": "This operation is not available through the CLI gateway",
+                    "retryable": false,
+                }),
+                "{route}"
+            );
+        }
+        assert_eq!(calls.get(), 0);
+        let preambles = fixture
+            .request("GET /api/v1/preambles", &headers, b"")
+            .await;
+        assert_eq!(preambles.status, 200);
+        assert_eq!(calls.get(), 1);
+        fixture.close().await;
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn forwards_http_status_retry_metadata_and_bounded_envelopes() {
     test(async {
         let calls = Rc::new(Cell::new(0));
@@ -684,30 +725,22 @@ async fn forwards_http_status_retry_metadata_and_bounded_envelopes() {
 }
 
 #[tokio::test]
-async fn preserves_activity_status_in_list_and_snapshot_responses() {
+async fn preserves_activity_status_in_snapshot_responses() {
     test(async {
         const CHAT: &str = "1000000000000001";
         let activity = Rc::new(Cell::new(None));
         let f = Fixture::new(Rc::new({
             let activity = activity.clone();
             move |call, _, _, _| {
-                let snapshot = match call.request["http"]["operation"].as_str() {
-                    Some("GET /api/v1/chats") => false,
-                    Some("GET /api/v1/chats/snapshot") => {
-                        assert_eq!(
-                            call.request["http"]["query"],
-                            json!([["chatId", CHAT], ["limit", "0"]])
-                        );
-                        true
-                    }
-                    _ => panic!("unexpected operation"),
-                };
-                let chat = json!({"id": CHAT, "activityStatus": activity.get()});
-                let body = if snapshot {
-                    json!({"chat": chat})
-                } else {
-                    json!({"sessions": [chat]})
-                };
+                assert_eq!(
+                    call.request["http"]["operation"],
+                    "GET /api/v1/chats/snapshot"
+                );
+                assert_eq!(
+                    call.request["http"]["query"],
+                    json!([["chatId", CHAT], ["limit", "0"]])
+                );
+                let body = json!({"chat": {"id": CHAT, "activityStatus": activity.get()}});
                 Box::pin(async move { Ok(Some(reply(json!({"status": 200, "body": body})))) })
             }
         }))
@@ -722,9 +755,6 @@ async fn preserves_activity_status_in_list_and_snapshot_responses() {
         ] {
             activity.set(status);
             let chat = json!({"id": CHAT, "activityStatus": status});
-            let list = f.request("GET /api/v1/chats", &headers, b"").await;
-            assert_eq!(list.status, 200);
-            assert_eq!(list.body, json!({"sessions": [chat]}));
             let snapshot = f
                 .request(
                     &format!("GET /api/v1/chats/snapshot?chatId={CHAT}&limit=0"),
@@ -1010,7 +1040,7 @@ async fn slow_response_drains_keep_slots_after_the_rpc_replies() {
         for _ in 0..12 {
             let (mut client, server) = duplex(512);
             sockets.spawn_local(serve_http(server, Rc::clone(&gateway), HTTP_TIMEOUTS));
-            send(&mut client, "GET /api/v1/chats", &valid, b"").await;
+            send(&mut client, "GET /api/v1/preambles", &valid, b"").await;
             responses.recv().await.unwrap();
             assert_eq!(client.read_u8().await.unwrap(), b'H');
             clients.push(client);
@@ -1020,9 +1050,14 @@ async fn slow_response_drains_keep_slots_after_the_rpc_replies() {
             sockets.spawn_local(serve_http(server, Rc::clone(&gateway), HTTP_TIMEOUTS));
             client
         };
-        request(&mut connect(&mut sockets), "GET /api/v1/chats", &valid, b"")
-            .await
-            .assert_error(503, "CLI_SERVICE_BUSY");
+        request(
+            &mut connect(&mut sockets),
+            "GET /api/v1/preambles",
+            &valid,
+            b"",
+        )
+        .await
+        .assert_error(503, "CLI_SERVICE_BUSY");
         assert_eq!(
             request(&mut connect(&mut sockets), CONTEXT, &valid, b"")
                 .await
@@ -1136,9 +1171,9 @@ async fn socket_abort_cancels_rpc_and_link_loss_never_replays_mutations() {
         });
         let (worker, controller, current, _reverse) = pair(handler).await;
         f.current_connection.replace(Some(current));
-        let resumed = f.request("GET /api/v1/chats", &valid, b"").await;
+        let resumed = f.request("GET /api/v1/preambles", &valid, b"").await;
         assert_eq!(resumed.status, 201);
-        assert_eq!(resumed.body["http"]["operation"], "GET /api/v1/chats");
+        assert_eq!(resumed.body["http"]["operation"], "GET /api/v1/preambles");
         assert_eq!(replayed.get(), 0);
 
         f.close().await;

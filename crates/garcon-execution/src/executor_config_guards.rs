@@ -14,7 +14,7 @@ pub fn executor_config_guards(
 ) -> ExecutorConfigGuards {
     ExecutorConfigGuards {
         assert_idle: Rc::new(move |executor_id| {
-            if chats.list_all_chats().iter().any(|(id, chat)| {
+            if chats.snapshot().iter().any(|(id, chat)| {
                 effective_executor_id(chat.executor_id.as_deref()) == executor_id
                     && execution.owns_execution(id)
             }) {

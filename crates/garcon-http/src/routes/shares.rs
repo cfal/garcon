@@ -46,7 +46,7 @@ use crate::{
     http_route::response,
     http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult, own_detached_route},
     json_route::{json_response, read_json_body},
-    rate_limit::{RateLimiter, RateLimits},
+    rate_limit::{RateLimited, RateLimiter, RateLimits},
     route_error::RouteError,
 };
 
@@ -380,14 +380,7 @@ fn share_storage_errors(result: RouteResult) -> RouteResult {
 }
 
 fn rate_limited() -> RouteResult {
-    let mut reply = RouteError::envelope(
-        StatusCode::TOO_MANY_REQUESTS,
-        "RATE_LIMITED",
-        "Too many requests. Please try again later.",
-        true,
-    )
-    .into_response()
-    .map(no_store)?;
+    let mut reply = RateLimited.refusal().into_response().map(no_store)?;
     reply
         .headers_mut()
         .insert(RETRY_AFTER, HeaderValue::from_static("60"));

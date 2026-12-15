@@ -26,7 +26,9 @@ const PATH: &str = "/api/v1/api-providers";
 
 #[test]
 fn an_unclassified_failure_answers_400_as_the_unknown_error_policy_does() {
-    use garcon_base::{errors::ErrorInput, http_error::json_error_from_unknown};
+    use garcon_base::errors::ErrorInput;
+
+    use crate::route_error::json_error_from_unknown;
 
     let root = tempfile::tempdir().unwrap();
     let missing = root.path().join("missing");

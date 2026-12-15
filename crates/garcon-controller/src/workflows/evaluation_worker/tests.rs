@@ -7,7 +7,7 @@ use std::{
     time::Instant,
 };
 
-use garcon_base::errors::is_abort_error;
+use garcon_interface::diagnostics::is_abort_error;
 
 use super::*;
 

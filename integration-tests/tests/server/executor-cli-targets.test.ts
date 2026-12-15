@@ -3,10 +3,11 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatSearchResponse } from '../../../contract/chat-search.js';
 import { effectiveExecutorId } from '../../../contract/executors.js';
-import { withCliFixture, runCli, setExecutorCliPolicy } from '../../support/cli-fixture.js';
+import { cliConfigDir, withCliFixture, runCli, setExecutorCliPolicy } from '../../support/cli-fixture.js';
 import type { WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
+import { invokeCliProbe } from '../../support/ipc-cli-probe.js';
 import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 
 for (const executionBackend of remoteBackendsForTrace()) {
@@ -175,6 +176,20 @@ for (const executionBackend of remoteBackendsForTrace()) {
         }
         const missing = ['read', '1999999999999999', '1', '--json'];
         expect((await parity(missing)).exitCode, missing.join(' ')).not.toBe(0);
+        for (const operation of ['retired-chat-list', 'retired-chat-messages'] as const) {
+          for (const role of ['controller', 'executor'] as const) {
+            const refused = await invokeCliProbe<{ status: number; body: unknown }>(
+              cliConfigDir(fixture, role), role, operation, { body: '' },
+            );
+            expect(refused, `${operation} ${role}`).toEqual(role === 'controller' ? { status: 404, body: null } : {
+              status: 403,
+              body: {
+                success: false, errorCode: 'CLI_ACCESS_DENIED',
+                error: 'This operation is not available through the CLI gateway', retryable: false,
+              },
+            });
+          }
+        }
         await setExecutorCliPolicy(fixture.client, remoteId, { mode: 'global' });
         expect(await catalog('executor')).toMatchObject({ page: { total: 1 }, chats: [{ chatId: workerChat }] });
         expect(await catalog('executor', 1)).toMatchObject({ page: { total: 1, hasMore: false }, chats: [] });

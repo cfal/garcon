@@ -74,10 +74,35 @@ pub enum ReleaseWorkspaceLeaseError {
 
 #[derive(Default)]
 pub struct WorkspaceLeaseOptions {
-    pub stale_ms: Option<u64>,
-    pub update_ms: Option<u64>,
+    pub stale_after: Option<Duration>,
+    pub update_interval: Option<Duration>,
     pub retries: Option<usize>,
     pub on_compromised: Option<Box<dyn FnOnce(WorkspaceLeaseCompromised)>>,
+}
+
+#[derive(Clone, Copy)]
+struct LeaseTiming {
+    stale_after: Duration,
+    update_interval: Duration,
+}
+
+impl WorkspaceLeaseOptions {
+    fn timing(&self) -> LeaseTiming {
+        let whole_millis = |value: Duration| {
+            Duration::from_millis(u64::try_from(value.as_millis()).unwrap_or(u64::MAX))
+        };
+        let stale_after = whole_millis(self.stale_after.unwrap_or(Duration::from_secs(30)))
+            .max(Duration::from_secs(2));
+        let update_interval = whole_millis(
+            self.update_interval
+                .unwrap_or(Duration::from_secs(5))
+                .clamp(Duration::from_secs(1), stale_after / 2),
+        );
+        LeaseTiming {
+            stale_after,
+            update_interval,
+        }
+    }
 }
 
 pub struct WorkspaceLease {
@@ -168,13 +193,12 @@ async fn acquire(
     fs::create_dir_all(workspace_dir).await?;
     let workspace_dir = realpath(workspace_dir).await?;
     let lock_path = workspace_dir.join(WORKSPACE_LOCK_NAME);
-    let stale = options.stale_ms.unwrap_or(30_000).max(2_000);
-    let update = options.update_ms.unwrap_or(5_000).clamp(1_000, stale / 2);
+    let timing = options.timing();
     let mut delays = retry_delays(options.retries.unwrap_or(12), random).into_iter();
     let mut errors = HashMap::<String, usize>::new();
     let mut most_frequent: Option<(usize, io::Error)> = None;
     let (mtime, precision) = loop {
-        match acquire_lock(&lock_path, stale, clock.as_ref()).await {
+        match acquire_lock(&lock_path, timing.stale_after, clock.as_ref()).await {
             Ok(lock) => break lock,
             Err(cause) => {
                 let count = errors.entry(cause.to_string()).or_default();
@@ -203,12 +227,11 @@ async fn acquire(
         Heartbeat {
             path: lock_path.clone(),
             ownership: Arc::clone(&ownership),
-            stale,
-            update,
+            timing,
             mtime,
             precision,
             last_update: clock.now_ms(),
-            next_update: time::Instant::now() + Duration::from_millis(update),
+            next_update: time::Instant::now() + timing.update_interval,
             clock,
             stop: stop.clone(),
         },
@@ -270,14 +293,16 @@ fn ceil_seconds(ms: i64) -> i64 {
 
 async fn acquire_lock(
     path: &Path,
-    stale: u64,
+    stale_after: Duration,
     clock: &dyn Clock,
 ) -> io::Result<(i64, MtimePrecision)> {
     match fs::create_dir(path).await {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             match modified_ms(path).await {
-                Ok(mtime) if older_than(mtime, clock.now_ms(), stale) => remove_lock(path).await?,
+                Ok(mtime) if older_than(mtime, clock.now_ms(), stale_after) => {
+                    remove_lock(path).await?
+                }
                 Ok(_) => return Err(lock_held()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
@@ -368,15 +393,14 @@ async fn probe_mtime(path: &Path, clock: &dyn Clock) -> io::Result<(i64, MtimePr
     Ok((mtime, precision))
 }
 
-fn older_than(previous: i64, now: i64, stale: u64) -> bool {
-    i128::from(now) - i128::from(previous) > i128::from(stale)
+fn older_than(previous: i64, now: i64, stale_after: Duration) -> bool {
+    now > previous && Duration::from_millis(now.abs_diff(previous)) > stale_after
 }
 
 struct Heartbeat {
     path: PathBuf,
     ownership: Arc<LeaseOwnership>,
-    stale: u64,
-    update: u64,
+    timing: LeaseTiming,
     mtime: i64,
     precision: MtimePrecision,
     last_update: i64,
@@ -446,8 +470,7 @@ async fn maintain_lock(heartbeat: Heartbeat) -> Result<(), HeartbeatError> {
     let Heartbeat {
         path,
         ownership,
-        stale,
-        update,
+        timing,
         mut mtime,
         precision,
         mut last_update,
@@ -491,17 +514,17 @@ async fn maintain_lock(heartbeat: Heartbeat) -> Result<(), HeartbeatError> {
             Ok(new_mtime) => {
                 mtime = new_mtime;
                 last_update = clock.now_ms();
-                update
+                timing.update_interval
             }
             Err(error)
                 if error.kind() == io::ErrorKind::NotFound
-                    || older_than(last_update, clock.now_ms(), stale) =>
+                    || older_than(last_update, clock.now_ms(), timing.stale_after) =>
             {
                 break error;
             }
-            Err(_) => 1_000,
+            Err(_) => Duration::from_secs(1),
         };
-        next_update = time::Instant::now() + Duration::from_millis(delay);
+        next_update = time::Instant::now() + delay;
     };
     Err(HeartbeatError::Compromised(cause))
 }

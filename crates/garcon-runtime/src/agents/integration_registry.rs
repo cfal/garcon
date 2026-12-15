@@ -5,14 +5,15 @@ use std::future::Future;
 use std::rc::Rc;
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared, join_all};
-use garcon_base::errors::{DiagnosticError, ErrorMetadata, SharedDiagnosticError, error_metadata};
+use garcon_base::errors::{DiagnosticError, ErrorMetadata, SharedDiagnosticError};
 use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::log::create_logger;
 use garcon_base::panic_containment::{contain_future, defer, test_fault};
-use garcon_interface::integration::{
-    AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass,
-};
 use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{
+    diagnostics::error_metadata,
+    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
+};
 use indexmap::IndexMap;
 use tokio::{sync::oneshot, task::JoinHandle};
 

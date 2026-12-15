@@ -5,8 +5,8 @@ use std::{
 };
 
 use garcon_agents_common::execution::runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget};
+use garcon_base::log::AgentLogger;
 use garcon_interface::{
-    host::AgentLogger,
     resources::ExecutorResult,
     services::{AgentSteerFailureOutcome, AgentSteerRejectionReason, AgentSteerResult},
 };

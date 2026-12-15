@@ -3,14 +3,13 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::errors::is_abort_error;
+use garcon_base::log::AgentLogger;
 use garcon_contract::agents::AgentModelOption;
 use garcon_contract::models::SharedModelOption;
-use garcon_interface::host::AgentLogger;
-use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::{
     AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentGenerationModel,
 };
+use garcon_interface::{diagnostics::is_abort_error, resources::ExecutorResult};
 use indexmap::IndexMap;
 
 use crate::execution::admission::check_signal;

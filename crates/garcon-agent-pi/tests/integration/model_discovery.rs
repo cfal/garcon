@@ -11,16 +11,16 @@ use garcon_agent_pi::{
     },
 };
 use garcon_agents_common::test_support::assert_cli_probe_skipped;
-use garcon_base::errors::{
-    ErrorInput, NamedError, SharedDiagnosticError, diagnostic_error_code, error_metadata,
-};
+use garcon_base::errors::{ErrorInput, NamedError, SharedDiagnosticError};
 use garcon_cases::fixtures::write_executable;
 use garcon_contract::{
     agent_execution::{AgentAuthSource, AgentAuthStatus},
     agents::AgentModelOption,
 };
 use garcon_interface::{
-    model_discovery_error::ModelDiscoveryUnavailableError, resources::ExecutorResult,
+    diagnostics::{diagnostic_error_code, error_metadata},
+    model_discovery_error::ModelDiscoveryUnavailableError,
+    resources::ExecutorResult,
 };
 use garcon_js::ManualClock;
 use tokio::{fs, process::Command, sync::oneshot, task::LocalSet, time::timeout};

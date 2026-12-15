@@ -1,14 +1,16 @@
 use std::{error::Error, fmt, io, sync::Arc};
 
 use garcon_base::{
-    errors::{DiagnosticError, ErrorMetadata, error_metadata},
+    errors::{DiagnosticError, ErrorMetadata},
     stored_json::MalformedStoredJsonError,
 };
 use garcon_contract::{
     async_user_questions::InvalidAsyncQuestionReply, preamble_prefix::PreamblePrefixTooLong,
     template_tokens::TemplateExpansionError,
 };
-use garcon_interface::errors::executor_disconnect::as_agent_call_error;
+use garcon_interface::{
+    diagnostics::error_metadata, errors::executor_disconnect::as_agent_call_error,
+};
 use garcon_interface::{domain_error::as_domain_error, errors::AgentIntegrationError};
 use serde::Serialize;
 
@@ -505,7 +507,7 @@ mod tests {
         let metadata = transcript_failure_metadata(erased.as_ref());
         assert_eq!((metadata.name, metadata.code), ("Error", None));
 
-        let unsafe_identifiers = garcon_interface::diagnostics::NamedError {
+        let unsafe_identifiers = garcon_base::errors::NamedError {
             name: "Synthetic private name".into(),
             message: "SYNTHETIC_PRIVATE_MESSAGE".into(),
             code: Some("synthetic-private-code".into()),
@@ -523,7 +525,7 @@ mod tests {
         let metadata = transcript_failure_metadata(&fence);
         assert_eq!((metadata.name, metadata.code), ("LedgerFencedError", None));
 
-        let safe_identifiers = garcon_interface::diagnostics::NamedError {
+        let safe_identifiers = garcon_base::errors::NamedError {
             name: "SyntheticNamedError".into(),
             message: "SYNTHETIC_PRIVATE_MESSAGE".into(),
             code: Some("SYNTHETIC_CODE".into()),

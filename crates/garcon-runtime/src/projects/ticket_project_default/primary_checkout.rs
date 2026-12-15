@@ -6,10 +6,13 @@ use std::{
 };
 
 use garcon_base::{
-    errors::{ErrorMetadata, SharedDiagnosticError, error_metadata},
+    errors::{ErrorMetadata, SharedDiagnosticError},
     path_boundary::assert_real_within_base,
 };
-use garcon_interface::execution_runtime::{ExecutionProjectService, TicketProjectDefaultRequest};
+use garcon_interface::{
+    diagnostics::error_metadata,
+    execution_runtime::{ExecutionProjectService, TicketProjectDefaultRequest},
+};
 use tokio::{fs, process::Command};
 
 use super::*;

@@ -8,7 +8,8 @@ use std::{
 };
 
 use garcon_agents_common::spawn_failure::spawn_failure_in;
-use garcon_base::errors::{ErrorInput, has_node_error_code};
+use garcon_base::errors::ErrorInput;
+use garcon_interface::diagnostics::has_node_error_code;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
