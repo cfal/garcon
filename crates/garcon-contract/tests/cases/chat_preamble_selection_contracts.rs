@@ -1,18 +1,18 @@
-use garcon_cases::{CaseError, unknown};
+use garcon_cases::{CaseError, replay_with_expected_wildcards, unknown};
 use garcon_contract::chat_preamble_selection_contracts::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{bun::bun_fixtures, helpers::recorded_cases};
+use crate::bun::bun_fixtures;
 
 #[test]
 fn chat_preamble_selection_cases_match() {
-    recorded_cases(
+    let stats = replay_with_expected_wildcards(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/chat-preamble-selection-contracts"
         ),
-        "contract/chat-preamble-selection-contracts.ts",
+        118,
         |function, args| {
             let value = unknown(function, args.first())?;
             match function {
@@ -34,6 +34,7 @@ fn chat_preamble_selection_cases_match() {
             }
         },
     );
+    assert_eq!(stats.passed, 134);
 }
 
 #[test]

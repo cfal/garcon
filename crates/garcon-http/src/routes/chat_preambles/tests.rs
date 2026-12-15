@@ -351,3 +351,39 @@ fn every_reply_of_the_route_is_never_stored_and_is_otherwise_unchanged() {
     let bare = json_response(StatusCode::SERVICE_UNAVAILABLE, &failure.0).unwrap();
     assert_never_stored(&update_reply(Err(Box::new(failure))).unwrap(), &bare);
 }
+
+#[test]
+fn recorded_preamble_refusals_keep_their_http_status_and_code() {
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../garcon-contract/tests/cases/common/chat-preamble-selection-contracts");
+    let mut totals = [0, 0];
+    for line in garcon_cases::read_case_text(&corpus).unwrap().lines() {
+        let row: Value = garcon_js::json::from_str(line).unwrap();
+        if row["result"]["$"] != "error" {
+            continue;
+        }
+        let function = row["fn"].as_str().unwrap();
+        let input = garcon_cases::unknown(function, row["args"].get(0)).unwrap();
+        let response = match function {
+            "parseUpdateChatPreambleSelectionRequest" => {
+                totals[0] += 1;
+                let error = UpdateChatPreambleSelectionRequest::decode(&input).unwrap_err();
+                update_reply(Err(Box::new(validation(error))))
+            }
+            "parsePreambleSelectionPreviewRequest" => {
+                totals[1] += 1;
+                let error = PreambleSelectionPreviewRequest::decode(&input).unwrap_err();
+                no_store(Err(Box::new(validation(error))))
+            }
+            _ => unreachable!(),
+        }
+        .unwrap();
+        let body: Value = garcon_js::json::from_slice(response.body().as_deref().unwrap()).unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{}", row["id"]);
+        assert_eq!(body["errorCode"], "VALIDATION_FAILED", "{}", row["id"]);
+        assert_eq!(body["success"], false);
+        assert_eq!(body["retryable"], false);
+        assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+    }
+    assert_eq!(totals, [58, 60]);
+}
