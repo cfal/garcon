@@ -2,7 +2,7 @@ import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixtur
 import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import { tick } from 'svelte';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
@@ -32,7 +32,7 @@ import { localExecutor } from '$lib/executors/__tests__/fixtures.js';
 import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
 
-const permissions = new ConversationUiState();
+let permissions: ConversationUiState;
 const executors = new ExecutorsStore();
 const asyncQuestions = new AsyncQuestionController();
 
@@ -287,15 +287,18 @@ function renderProcessingPanel() {
 async function expectProcessing(label: string, interruptible = true) {
 	await tick();
 	expect(screen.getByText(label + '...')).toBeTruthy();
-	const stop = screen.queryByRole('button', { name: m.chat_loading_stop() });
-	expect(Boolean(stop)).toBe(interruptible);
+	const stop = screen.queryByRole<HTMLButtonElement>('button', { name: m.chat_loading_stop() });
+	if (interruptible) expect(stop?.disabled).toBe(false);
+	else expect(stop).toBeNull();
 }
 
 describe('ConversationPanel', () => {
+	beforeEach(() => {
+		permissions = new ConversationUiState();
+	});
+
 	afterEach(() => {
 		cleanup();
-		permissions.clearPendingPermissionsForChat('chat-1');
-		permissions.clearPendingPermissionsForChat('chat-2');
 		runtime.autoScrollToBottom = false;
 		runtime.processing = true;
 		runtime.scriptPolicyConfigured = false;
@@ -326,11 +329,16 @@ describe('ConversationPanel', () => {
 		permissions.updatePendingPermissionsForChat('chat-1', [permission('first'), second]);
 		await expectProcessing(m.chat_loading_waiting_for_permission());
 		permissions.clearPendingPermissionsForChat('chat-2');
+		await expectProcessing(m.chat_loading_waiting_for_permission());
 		permissions.updatePendingPermissionsForChat('chat-1', [second]);
 		await expectProcessing(m.chat_loading_waiting_for_permission());
 		permissions.clearPendingPermissionsForChat('chat-1');
 		await expectProcessing(m.chat_loading_processing());
 		lifecycle.setLoadingStatus(null);
+		await expectProcessing(m.chat_loading_thinking());
+		permissions.updatePendingPermissionsForChat('chat-1', [permission('third')]);
+		await expectProcessing(m.chat_loading_waiting_for_permission());
+		permissions.clearPendingPermissionsForChat('chat-1');
 		await expectProcessing(m.chat_loading_thinking());
 	});
 

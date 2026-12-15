@@ -5327,7 +5327,8 @@ async function verifyReusedPermissionOccurrence(
     await secondAllow.click();
     await withDiagnosticTimeout('the model request after approval', finalReply.requested, 30_000);
     await browserExpect(secondAllow).toBeHidden();
-    await browserExpect(processing.filter({ hasNotText: waiting })).toBeVisible();
+    await browserExpect(processing.getByText(/^(Processing|Thinking)\.\.\.$/)).toBeVisible();
+    await browserExpect(processing).not.toContainText(waiting);
   } finally {
     finalReply.release();
   }

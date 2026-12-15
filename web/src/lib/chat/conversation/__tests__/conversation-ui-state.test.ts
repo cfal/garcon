@@ -241,7 +241,7 @@ describe('ConversationUiState', () => {
 		]);
 	});
 
-	it('keeps only local plan exits after transient removal and turn cleanup', () => {
+	function pendingPlanExits() {
 		const store = new ConversationUiState();
 		const local = makeExitPlanRequest('local');
 		const feed = makeTransientFeed('chat', makeExitPlanRequest('live').requestedTool);
@@ -251,14 +251,26 @@ describe('ConversationUiState', () => {
 		const pending = store.pendingPermissionsFor('chat');
 		expect(pending).toMatchObject([local, { control: { permissionOccurrenceId: 'permission-live' } }]);
 
-		store.applyTransientFeedMutation({
-			...feed,
-			transientRevision: 2,
-			mutation: { kind: 'remove', permissionOccurrenceId: 'permission-live' },
-		});
-		expect(store.pendingPermissionsFor('chat')).toEqual([local]);
+		return { store, local, feed, pending };
+	}
 
-		store.updatePendingPermissionsForChat('chat', [...pending]);
+	it.each([
+		{ kind: 'remove', permissionOccurrenceId: 'permission-live' },
+		{ kind: 'clear-run', runId: 'run-live' },
+	] as const)('keeps only local plan exits after $kind', (mutation) => {
+		const { store, local, feed } = pendingPlanExits();
+		store.applyTransientFeedMutation({ ...feed, transientRevision: 2, mutation });
+		expect(store.pendingPermissionsFor('chat')).toEqual([local]);
+	});
+
+	it('keeps only local plan exits after an empty snapshot', () => {
+		const { store, local, feed } = pendingPlanExits();
+		store.setTransientFeedFromSnapshot({ ...feed, transientRevision: 2, rows: [] });
+		expect(store.pendingPermissionsFor('chat')).toEqual([local]);
+	});
+
+	it('keeps only local plan exits after turn cleanup', () => {
+		const { store, local, pending } = pendingPlanExits();
 		store.clearTurnPermissionRequestsForChat('chat');
 		expect(store.pendingPermissionsFor('chat')).toEqual([local]);
 

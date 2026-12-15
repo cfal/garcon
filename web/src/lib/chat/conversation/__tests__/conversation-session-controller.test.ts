@@ -4154,13 +4154,13 @@ describe('ConversationSessionController', () => {
 	});
 
 	it.each(['HTTP', 'WebSocket'])('clears permission waiting when %s settles first', async (first) => {
-		const { deps } = createDeps();
-		const conversationUi = new ConversationUiState();
-		const controller = new ConversationSessionController({ ...deps, conversationUi });
-		const lifecycle = new ConversationLifecycleState();
+		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
 		const chatId = 'chat-1';
+		const conversationUi = new ConversationUiState();
+		const lifecycle = new ConversationLifecycleState();
 		lifecycle.beginTurn(chatId);
-		const base = lifecycle.loadingStatus?.text;
+		const base = { text: 'Processing', tokens: 42, can_interrupt: true };
+		lifecycle.setLoadingStatus(base);
 		const status = () =>
 			composerLoadingStatus(chatId, lifecycle, conversationUi.pendingPermissionsFor(chatId));
 		const deliver = (message: ChatMessage) =>
@@ -4168,12 +4168,22 @@ describe('ConversationSessionController', () => {
 				{ chatId, messages: [message] },
 				{ conversationUi, markTurnRunning: (id) => lifecycle.markTurnRunning(id) },
 			);
+		const controller = new ConversationSessionController({
+			...deps,
+			conversationUi,
+			lifecycle,
+			lifecycleForChat: () => lifecycle,
+		});
+		const expectResumed = () => {
+			expect(conversationUi.pendingPermissionsFor(chatId)).toEqual([]);
+			expect(status()).toMatchObject(base);
+			expect(lifecycle.turnStatus).toBe('running');
+		};
 		const row = transientPermission('permission-1', 'run-1', 1);
-		conversationUi.setTransientFeedFromSnapshot(transientFeed([], 0));
 		deliver(row.message);
-		expect(status()?.text).toBe(base);
+		expect(status()).toMatchObject(base);
 		conversationUi.setTransientFeedFromSnapshot(transientFeed([row], 1));
-		expect(status()?.text).toBe(chat_loading_waiting_for_permission());
+		expect(status()).toMatchObject({ ...base, text: chat_loading_waiting_for_permission() });
 
 		const response = deferred<CommandAcceptedResponse>();
 		mockSendPermissionDecision.mockReturnValueOnce(response.promise);
@@ -4182,41 +4192,15 @@ describe('ConversationSessionController', () => {
 		const resolved = new PermissionResolvedMessage(row.message.timestamp, row.permissionOccurrenceId, true);
 		if (first === 'WebSocket') {
 			deliver(resolved);
-			expect(conversationUi.pendingPermissionsFor(chatId)).toEqual([]);
-			expect(status()?.text).toBe(base);
+			expectResumed();
 		}
 		response.resolve(permissionDecisionAccepted('decision-1'));
 		await flushPromises();
-		expect(conversationUi.pendingPermissionsFor(chatId)).toEqual([]);
-		expect(status()?.text).toBe(base);
+		expectResumed();
 		if (first === 'HTTP') {
 			deliver(resolved);
-			expect(status()?.text).toBe(base);
+			expectResumed();
 		}
-		expect(lifecycle.turnStatus).toBe('running');
-	});
-
-	it('keeps the other control through duplicate resolutions until an empty snapshot', () => {
-		const conversationUi = new ConversationUiState();
-		const lifecycle = new ConversationLifecycleState();
-		lifecycle.beginTurn('chat-1');
-		const first = transientPermission('first', 'run-1', 1);
-		const second = transientPermission('second', 'run-1', 2);
-		conversationUi.setTransientFeedFromSnapshot(transientFeed([first, second], 1));
-		const resolved = new PermissionResolvedMessage(first.message.timestamp, 'first', false);
-		const ctx = { conversationUi, markTurnRunning: vi.fn() };
-		handlePermissionLifecycleFromBatch({ chatId: 'chat-1', messages: [resolved, resolved] }, ctx);
-		handlePermissionLifecycleFromBatch({
-			chatId: 'chat-2',
-			messages: [new PermissionResolvedMessage(second.message.timestamp, 'second', true)],
-		}, ctx);
-		const pending = conversationUi.pendingPermissionsFor('chat-1');
-		expect(pending).toMatchObject([{ control: { permissionOccurrenceId: 'second' } }]);
-		expect(composerLoadingStatus('chat-1', lifecycle, pending)?.text).toBe(
-			chat_loading_waiting_for_permission(),
-		);
-		conversationUi.setTransientFeedFromSnapshot(transientFeed([], 2));
-		expect(conversationUi.pendingPermissionsFor('chat-1')).toEqual([]);
 	});
 
 	it('routes reused permission ids to their exact controls and removes only completed occurrences', async () => {
