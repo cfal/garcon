@@ -49,7 +49,7 @@ fn check_instance_id(units: usize, astral: &[bool]) -> Result<(), TestCaseError>
     } else {
         validation_failed()
     };
-    let request = envelope(&id, &[], "GET /api/v1/chats", Value::Null);
+    let request = envelope(&id, &[], "GET /api/v1/preambles", Value::Null);
     prop_assert_eq!(request_outcome(&request), expected, "{} units", units);
     Ok(())
 }
@@ -61,7 +61,7 @@ fn check_query_pairs(pairs: usize) -> Result<(), TestCaseError> {
     } else {
         validation_failed()
     };
-    let request = envelope("instance", &query, "GET /api/v1/chats", Value::Null);
+    let request = envelope("instance", &query, "GET /api/v1/preambles", Value::Null);
     prop_assert_eq!(request_outcome(&request), expected, "{} pairs", pairs);
     Ok(())
 }
@@ -77,7 +77,7 @@ fn check_query_string(
     ]];
     let within = name_units <= 8192 && value_units <= 8192;
     let expected = if within { Ok(()) } else { validation_failed() };
-    let request = envelope("instance", &query, "GET /api/v1/chats", Value::Null);
+    let request = envelope("instance", &query, "GET /api/v1/preambles", Value::Null);
     prop_assert_eq!(
         request_outcome(&request),
         expected,
@@ -268,7 +268,7 @@ proptest! {
     #[test]
     fn an_admitted_request_is_forwarded_as_the_text_it_arrived_as(
         (operation, executor_id, body) in prop_oneof![
-            prop::sample::select(vec!["GET /api/v1/chats", "GET /api/v1/chats/messages"])
+            prop::sample::select(vec!["GET /api/v1/preambles", "GET /api/v1/chats/snapshot"])
                 .prop_map(|operation| (operation, None::<String>, Value::Null)),
             (
                 prop::sample::select(vec!["POST /api/v1/chats/search", "PUT /api/v1/chats/pin"]),

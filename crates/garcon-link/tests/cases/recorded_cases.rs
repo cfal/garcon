@@ -407,7 +407,7 @@ fn cli_requests_allow_exactly_the_lane_byte_limit_and_get_never_accepts_a_body()
         }
     }
 
-    request["http"]["operation"] = json!("GET /api/v1/chats");
+    request["http"]["operation"] = json!("GET /api/v1/preambles");
     request["http"]["body"] = json!({});
     assert_eq!(
         parse_controller_cli_request(&request).unwrap_err().code,

@@ -1,8 +1,8 @@
 {"id":"cliRoute#0","fn":"cliRoute","args":["GET","/api/v1/models"],"result":{"operation":"GET /api/v1/models"},"origin":"test"}
 {"id":"cliRoute#1","fn":"cliRoute","args":["GET","/api/v1/app/settings"],"result":{"operation":"GET /api/v1/app/settings"},"origin":"test"}
 {"id":"cliRoute#2","fn":"cliRoute","args":["GET","/api/v1/preambles"],"result":{"operation":"GET /api/v1/preambles"},"origin":"test"}
-{"id":"cliRoute#3","fn":"cliRoute","args":["GET","/api/v1/chats"],"result":{"operation":"GET /api/v1/chats"},"origin":"test"}
-{"id":"cliRoute#4","fn":"cliRoute","args":["GET","/api/v1/chats/messages"],"result":{"operation":"GET /api/v1/chats/messages"},"origin":"test"}
+{"id":"cliRoute#3","fn":"cliRoute","args":["GET","/api/v1/chats"],"result":{"$":"error","name":"DomainError","message":"This operation is not available through the CLI gateway","properties":{"code":"CLI_ACCESS_DENIED","status":403,"retryable":false}},"origin":"test"}
+{"id":"cliRoute#4","fn":"cliRoute","args":["GET","/api/v1/chats/messages"],"result":{"$":"error","name":"DomainError","message":"This operation is not available through the CLI gateway","properties":{"code":"CLI_ACCESS_DENIED","status":403,"retryable":false}},"origin":"test"}
 {"id":"cliRoute#5","fn":"cliRoute","args":["POST","/api/v1/chats/search"],"result":{"operation":"POST /api/v1/chats/search"},"origin":"test"}
 {"id":"cliRoute#6","fn":"cliRoute","args":["GET","/api/v1/chats/search/status"],"result":{"operation":"GET /api/v1/chats/search/status"},"origin":"test"}
 {"id":"cliRoute#7","fn":"cliRoute","args":["POST","/api/v1/chats/search/rebuild"],"result":{"operation":"POST /api/v1/chats/search/rebuild"},"origin":"test"}
@@ -110,8 +110,8 @@
 {"id":"cliOperation#0","fn":"cliOperation","args":["GET","/api/v1/models"],"result":"GET /api/v1/models","origin":"test"}
 {"id":"cliOperation#1","fn":"cliOperation","args":["GET","/api/v1/app/settings"],"result":"GET /api/v1/app/settings","origin":"test"}
 {"id":"cliOperation#2","fn":"cliOperation","args":["GET","/api/v1/preambles"],"result":"GET /api/v1/preambles","origin":"test"}
-{"id":"cliOperation#3","fn":"cliOperation","args":["GET","/api/v1/chats"],"result":"GET /api/v1/chats","origin":"test"}
-{"id":"cliOperation#4","fn":"cliOperation","args":["GET","/api/v1/chats/messages"],"result":"GET /api/v1/chats/messages","origin":"test"}
+{"id":"cliOperation#3","fn":"cliOperation","args":["GET","/api/v1/chats"],"result":{"$":"error","name":"DomainError","message":"This operation is not available through the CLI gateway","properties":{"code":"CLI_ACCESS_DENIED","status":403,"retryable":false}},"origin":"test"}
+{"id":"cliOperation#4","fn":"cliOperation","args":["GET","/api/v1/chats/messages"],"result":{"$":"error","name":"DomainError","message":"This operation is not available through the CLI gateway","properties":{"code":"CLI_ACCESS_DENIED","status":403,"retryable":false}},"origin":"test"}
 {"id":"cliOperation#5","fn":"cliOperation","args":["POST","/api/v1/chats/search"],"result":"POST /api/v1/chats/search","origin":"test"}
 {"id":"cliOperation#6","fn":"cliOperation","args":["GET","/api/v1/chats/search/status"],"result":"GET /api/v1/chats/search/status","origin":"test"}
 {"id":"cliOperation#7","fn":"cliOperation","args":["POST","/api/v1/chats/search/rebuild"],"result":"POST /api/v1/chats/search/rebuild","origin":"test"}

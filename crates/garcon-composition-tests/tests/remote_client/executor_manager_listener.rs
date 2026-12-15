@@ -363,22 +363,22 @@ async fn reverse_provider_reads_require_the_current_primary_endpoint() {
 }
 }
 
-const CHAT_LIST: &str = "GET /api/v1/chats";
+const PREAMBLES: &str = "GET /api/v1/preambles";
 
 #[derive(Default)]
-struct HeldChatList {
+struct HeldPreambles {
     entered: Notify,
     release: Notify,
 }
 
 #[async_trait(?Send)]
-impl ControllerCliRoutes for HeldChatList {
+impl ControllerCliRoutes for HeldPreambles {
     async fn invoke(
         &self,
         request: CliHttpRequest,
         _: DelegatedCliContext,
     ) -> Option<CliRouteResponse> {
-        assert_eq!(request.operation.as_str(), CHAT_LIST);
+        assert_eq!(request.operation.as_str(), PREAMBLES);
         self.entered.notify_one();
         self.release.notified().await;
         Some(CliRouteResponse {
@@ -394,7 +394,7 @@ type CapturedEndpoints = mpsc::UnboundedReceiver<(Rc<ExecutorRpc>, RpcHandler)>;
 async fn granted_cli_listener() -> (
     SharedListener,
     WorkerFixture,
-    Rc<HeldChatList>,
+    Rc<HeldPreambles>,
     CapturedEndpoints,
 ) {
     let (capture, endpoints) = mpsc::unbounded_channel();
@@ -410,7 +410,7 @@ async fn granted_cli_listener() -> (
         .update(FIRST.into(), json!({"allowControllerCli": true}), None)
         .await
         .unwrap();
-    let routes = Rc::new(HeldChatList::default());
+    let routes = Rc::new(HeldPreambles::default());
     f.manager
         .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
             routes.clone(),
@@ -445,13 +445,13 @@ fn describe(handler: &RpcHandler) -> LocalBoxFuture<'static, RpcResult> {
     cli_call(handler, RpcMethod::ControllerCliDescribe, json!(null))
 }
 
-fn list_chats(handler: &RpcHandler) -> LocalBoxFuture<'static, RpcResult> {
+fn read_preambles(handler: &RpcHandler) -> LocalBoxFuture<'static, RpcResult> {
     cli_call(
         handler,
         RpcMethod::ControllerCliRequest,
         json!({
             "expectedServerInstanceId": "controller",
-            "http": {"operation": CHAT_LIST, "query": [], "body": null},
+            "http": {"operation": PREAMBLES, "query": [], "body": null},
         }),
     )
 }
@@ -474,7 +474,7 @@ async fn controller_cli_refuses_a_bulk_lane_replaced_under_the_same_primary() {
         assert!(Rc::ptr_eq(&bulk.transport, &link.bulk().unwrap()));
         describe(&bulk_handler).await.unwrap().unwrap();
 
-        let held = tokio::task::spawn_local(list_chats(&bulk_handler));
+        let held = tokio::task::spawn_local(read_preambles(&bulk_handler));
         routes.entered.notified().await;
         bulk.transport.close(None);
         let (replacement, replacement_handler) = endpoints.recv().await.unwrap();
@@ -504,7 +504,7 @@ async fn controller_cli_refuses_a_bulk_lane_whose_primary_was_replaced() {
         assert_eq!(bulk.transport.primary_session_id, primary.transport.id);
         describe(&bulk_handler).await.unwrap().unwrap();
 
-        let held = tokio::task::spawn_local(list_chats(&bulk_handler));
+        let held = tokio::task::spawn_local(read_preambles(&bulk_handler));
         routes.entered.notified().await;
         let ready = Rc::new(Notify::new());
         let _availability = f.manager.on_availability_changed(Rc::new({

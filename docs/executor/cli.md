@@ -319,7 +319,10 @@ access to all routes beneath it.
 filtered search page, or view-fenced transcript window. Each uses the Bulk lane
 and short pool, with a 30-second deadline and a 64 KiB application body limit
 inside the normal transport bounds. These calls do not evaluate scripts. The
-private controller listener and gateway use the same route. Legacy browser
+private controller listener and gateway use the same route. The browser's full
+chat list (`GET /api/v1/chats`) and transcript page (`GET /api/v1/chats/messages`)
+are not CLI operations: the private controller listener answers 404 and the
+gateway refuses them with `CLI_ACCESS_DENIED` without forwarding. Legacy browser
 chat list, search, and history contracts remain unchanged.
 
 Ordinary workspace CLI access covers chat commands, catalogs, search, metadata,

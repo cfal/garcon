@@ -3369,7 +3369,7 @@ async fn both_directions_stay_recovery_only_until_bulk_reconciliation_activates(
                 assert!(pair.service.bulk.current().is_none());
                 let request = Opaque::from_value(json!({
                     "expectedServerInstanceId":"synthetic",
-                    "http":{"operation":"GET /api/v1/chats","query":[],"body":null},
+                    "http":{"operation":"GET /api/v1/preambles","query":[],"body":null},
                 }));
                 not_dispatched(
                     worker

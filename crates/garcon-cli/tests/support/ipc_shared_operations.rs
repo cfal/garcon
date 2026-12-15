@@ -42,6 +42,11 @@ pub(super) async fn invoke(
         "raw-fork-run" => Some((Method::POST, "/api/v1/chats/fork-run")),
         "unlisted-password-change" => Some((Method::PATCH, "/api/v1/auth/password")),
         "unlisted-effective-generation" => Some((Method::GET, "/api/v1/app/generation/effective")),
+        "retired-chat-list" => Some((Method::GET, "/api/v1/chats")),
+        "retired-chat-messages" => Some((
+            Method::GET,
+            "/api/v1/chats/messages?chatId=1000000000000001&limit=1",
+        )),
         _ => None,
     };
     let value = if let Some((method, path)) = raw_operation {

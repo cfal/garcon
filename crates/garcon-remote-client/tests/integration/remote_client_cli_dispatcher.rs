@@ -270,7 +270,7 @@ fn cli_dispatch_replies_and_errors_match_bun() {
                         async move {
                             if !matches!(
                                 request.operation.as_str(),
-                                "GET /api/v1/chats"
+                                "GET /api/v1/preambles"
                                     | "POST /api/v1/chats/run"
                                     | "GET /api/v1/chats/turn-receipt"
                                     | "POST /api/v1/chats/stop"
@@ -322,12 +322,12 @@ async fn dispatcher_retains_delegated_origin_query_order_and_application_error_b
             async move {
                 assert_eq!(context.executor_id(), ORIGIN);
                 context.assert_current().unwrap();
-                assert_eq!(request.operation.as_str(), "GET /api/v1/chats");
+                assert_eq!(request.operation.as_str(), "GET /api/v1/preambles");
                 assert_eq!(request.query, [["exclude", "tools"], ["exclude", "reasoning"]]);
                 Some(response(409, r#"{"success":false,"error":"Synthetic rejection","n":1.0,"big":9007199254740993,"exp21":1e21}"#, Some("2")))
             }
         }));
-        let mut input = request("GET /api/v1/chats", Value::Null);
+        let mut input = request("GET /api/v1/preambles", Value::Null);
         input["http"]["query"] = json!([["exclude", "tools"], ["exclude", "reasoning"]]);
         let primary = endpoint(RpcLane::Primary, "parent");
         let bulk = endpoint(RpcLane::Bulk, "bulk");
@@ -717,7 +717,7 @@ async fn bounds_and_queue_pressure_distinguish_reads_from_potentially_committed_
                 let input = if mutation {
                     request("POST /api/v1/chats/run", json!({}))
                 } else {
-                    request("GET /api/v1/chats", Value::Null)
+                    request("GET /api/v1/preambles", Value::Null)
                 };
                 let (guard, register) = record_guard();
                 let oversized_error = service
@@ -817,7 +817,7 @@ async fn cancelled_cli_waiters_do_not_release_unsettled_work_across_replacement(
             assert_eq!(
                 service
                     .request(
-                        &request("GET /api/v1/chats", Value::Null),
+                        &request("GET /api/v1/preambles", Value::Null),
                         &access(&replacement),
                         &discard_guard()
                     )
@@ -878,7 +878,7 @@ async fn settled_delegated_route_replies_from_a_continuation() {
             let service = dispatcher(Fixture(|_, _| async { Some(response(200, "[]", None)) }));
             let executor = endpoint(RpcLane::Bulk, "fixture");
             let access = access(&executor);
-            let input = request("GET /api/v1/chats", Value::Null);
+            let input = request("GET /api/v1/preambles", Value::Null);
             let guard = discard_guard();
             let mut delegated = std::pin::pin!(service.request(&input, &access, &guard));
             assert!(

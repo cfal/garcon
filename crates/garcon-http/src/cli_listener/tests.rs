@@ -30,7 +30,7 @@ async fn panicking() -> RouteResult {
 fn routes() -> HttpControllerCliRoutes {
     let route = Route::shared(RouteMetadata::default(), |_, _| panicking());
     HttpControllerCliRoutes::new(&RouteMap::from([(
-        "/api/v1/chats".into(),
+        "/api/v1/preambles".into(),
         [(Method::GET, route)].into(),
     )]))
 }
@@ -62,7 +62,7 @@ async fn panicking_route_reply() -> String {
         .unwrap();
     let mut stream = endpoint.connect(None).await.unwrap().stream;
     let request = format!(
-        "GET /api/v1/chats HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{CLI_SERVER_INSTANCE_HEADER}: {CONTROLLER}\r\n\r\n"
+        "GET /api/v1/preambles HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{CLI_SERVER_INSTANCE_HEADER}: {CONTROLLER}\r\n\r\n"
     );
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut raw = Vec::new();

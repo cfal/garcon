@@ -54,7 +54,7 @@ async fn failing(request: RouteRequest) -> RouteResult {
 fn routes() -> HttpControllerCliRoutes {
     let route = Route::shared(RouteMetadata::default(), |request, _| failing(request));
     HttpControllerCliRoutes::new(&RouteMap::from([(
-        "/api/v1/chats".into(),
+        "/api/v1/preambles".into(),
         [(Method::GET, route)].into(),
     )]))
 }
@@ -148,16 +148,16 @@ async fn controller_cli_listener_replies() {
     for (failure, status, body) in ROUTE_FAILURES {
         exchange(
             &endpoint,
-            &format!("/api/v1/chats?fail={failure}"),
+            &format!("/api/v1/preambles?fail={failure}"),
             CONTROLLER,
         )
         .await
         .assert(failure, status, body, &[JSON, NO_STORE]);
     }
-    exchange(&endpoint, "/api/v1/chats?fail=panic", CONTROLLER)
+    exchange(&endpoint, "/api/v1/preambles?fail=panic", CONTROLLER)
         .await
         .assert("panic", 500, INTERNAL_ERROR_REPLY, &[JSON, NO_STORE]);
-    exchange(&endpoint, "/api/v1/chats?fail=malformed", "obsolete")
+    exchange(&endpoint, "/api/v1/preambles?fail=malformed", "obsolete")
         .await
         .assert(
             "stale route",
@@ -174,7 +174,7 @@ async fn controller_cli_listener_replies() {
             &[JSON, NO_STORE],
         );
     quiescing.set(true);
-    exchange(&endpoint, "/api/v1/chats?fail=malformed", CONTROLLER)
+    exchange(&endpoint, "/api/v1/preambles?fail=malformed", CONTROLLER)
         .await
         .assert("quiescing", 503, SHUTTING_DOWN_REPLY, &[JSON, NO_STORE]);
     stop.cancel();
@@ -189,11 +189,11 @@ async fn fixed_replies_keep_their_wire_bytes_on_both_cli_transports() {
         async |fixture| {
             let endpoint = fixture.start_cli_gateway().await;
             for (failure, status, body) in ROUTE_FAILURES {
-                exchange(&endpoint, &format!("/api/v1/chats?fail={failure}"), CONTROLLER)
+                exchange(&endpoint, &format!("/api/v1/preambles?fail={failure}"), CONTROLLER)
                     .await
                     .assert(failure, status, body, &[JSON, NO_STORE]);
             }
-            exchange(&endpoint, "/api/v1/chats?fail=panic", CONTROLLER)
+            exchange(&endpoint, "/api/v1/preambles?fail=panic", CONTROLLER)
                 .await
                 .assert("forwarded panic", 500, INTERNAL_ERROR_REPLY, &[JSON, NO_STORE]);
         },

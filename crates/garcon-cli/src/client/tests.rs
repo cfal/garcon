@@ -7,6 +7,7 @@ use garcon_contract::{
     cli_presentation::CliPresentation,
     native_session_lookup::{NativeSessionLookupRequest, NativeSessionLookupResponse},
     strict_json,
+    workspace_reads::ListChatsRequest,
 };
 use garcon_ipc::Generation;
 use serde::Deserialize;
@@ -20,6 +21,14 @@ use super::{
     fake_runtime::{CHAT_ID, FakeRuntime, Reply, failure},
 };
 
+fn catalog_request() -> ListChatsRequest {
+    ListChatsRequest {
+        filter: None,
+        limit: 1,
+        offset: 0,
+    }
+}
+
 #[tokio::test]
 async fn reports_an_http_error_with_its_code_phase_and_exit_status() {
     let mut runtime = FakeRuntime::start().await;
@@ -27,7 +36,7 @@ async fn reports_an_http_error_with_its_code_phase_and_exit_status() {
     let (result, _) = runtime
         .serve(
             [Reply::error(404, "SESSION_NOT_FOUND", "Chat not found")],
-            client.list_chats(None),
+            client.chat_catalog(&catalog_request(), None),
         )
         .await;
     let Err(GarconClientError::Http(error)) = result else {
@@ -50,7 +59,10 @@ async fn reports_an_http_error_without_a_body_as_a_retryable_connection_failure(
     let mut runtime = FakeRuntime::start().await;
     let client = runtime.client().await;
     let (result, _) = runtime
-        .serve([Reply::text(500, "")], client.list_chats(None))
+        .serve(
+            [Reply::text(500, "")],
+            client.chat_catalog(&catalog_request(), None),
+        )
         .await;
     let Err(GarconClientError::Http(error)) = result else {
         panic!("expected an HTTP error, got {result:?}");
@@ -72,7 +84,7 @@ async fn reports_refused_authority_in_the_authentication_phase() {
         let (result, _) = runtime
             .serve(
                 [Reply::error(status, "CLI_FORBIDDEN", "Denied")],
-                client.list_chats(None),
+                client.chat_catalog(&catalog_request(), None),
             )
             .await;
         assert_eq!(
@@ -99,7 +111,7 @@ async fn reads_retry_after_as_bounded_milliseconds() {
         let (result, _) = runtime
             .serve(
                 [Reply::error(503, "SERVICE_BUSY", "Busy").with_header("retry-after", header)],
-                client.list_chats(None),
+                client.chat_catalog(&catalog_request(), None),
             )
             .await;
         let Err(GarconClientError::Http(error)) = result else {
@@ -120,7 +132,7 @@ async fn reports_an_unknown_outcome_as_a_transport_failure() {
                 "CLI_OUTCOME_UNKNOWN",
                 "Delivery is unknown",
             )],
-            client.list_chats(None),
+            client.chat_catalog(&catalog_request(), None),
         )
         .await;
     assert!(matches!(&result, Err(GarconClientError::Transport(_))));
@@ -139,7 +151,10 @@ async fn refuses_a_success_body_that_is_not_json() {
     let mut runtime = FakeRuntime::start().await;
     let client = runtime.client().await;
     let (result, _) = runtime
-        .serve([Reply::text(200, "not json")], client.list_chats(None))
+        .serve(
+            [Reply::text(200, "not json")],
+            client.chat_catalog(&catalog_request(), None),
+        )
         .await;
     assert_eq!(
         failure(result),
@@ -193,7 +208,10 @@ async fn reports_a_lost_response_as_unconfirmed() {
     let mut runtime = FakeRuntime::start().await;
     let client = runtime.client().await;
     let (result, requests) = runtime
-        .serve([Reply::hang_up()], client.list_chats(None))
+        .serve(
+            [Reply::hang_up()],
+            client.chat_catalog(&catalog_request(), None),
+        )
         .await;
     assert_eq!(requests.len(), 1);
     assert!(matches!(&result, Err(GarconClientError::Transport(_))));
@@ -213,7 +231,9 @@ async fn sends_nothing_after_cancellation() {
     let client = runtime.client().await;
     let signal = CancellationToken::new();
     signal.cancel();
-    let (result, requests) = runtime.serve([], client.list_chats(Some(&signal))).await;
+    let (result, requests) = runtime
+        .serve([], client.chat_catalog(&catalog_request(), Some(&signal)))
+        .await;
     assert!(requests.is_empty());
     assert!(matches!(&result, Err(GarconClientError::BeforeDispatch(_))));
     assert_eq!(
@@ -231,7 +251,9 @@ async fn sends_nothing_to_a_replaced_endpoint() {
     let mut runtime = FakeRuntime::start().await;
     let mut client = runtime.client().await;
     client.generation = Generation::new_v4();
-    let (result, requests) = runtime.serve([], client.list_chats(None)).await;
+    let (result, requests) = runtime
+        .serve([], client.chat_catalog(&catalog_request(), None))
+        .await;
     assert!(requests.is_empty());
     let error = result.unwrap_err();
     assert!(error.is_generation_mismatch());
@@ -249,7 +271,7 @@ async fn treats_a_changed_controller_as_a_generation_mismatch() {
                 409,
                 json!({ "error": "Changed", "errorCode": "CLI_CONTROLLER_CHANGED" }),
             )],
-            client.list_chats(None),
+            client.chat_catalog(&catalog_request(), None),
         )
         .await;
     assert!(result.unwrap_err().is_generation_mismatch());

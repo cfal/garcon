@@ -106,7 +106,7 @@ fn list(pair: &Pair) -> impl Future<Output = garcon_link::rpc::RpcResult> + use<
     pair.worker.call(
         "",
         RpcMethod::ControllerCliRequest,
-        Opaque::from_value(request("GET /api/v1/chats", Value::Null)),
+        Opaque::from_value(request("GET /api/v1/preambles", Value::Null)),
         RpcCallOptions::default(),
     )
 }
@@ -135,7 +135,7 @@ async fn nested_controller_to_worker_calls_finish_while_the_reverse_request_is_p
         bulk.bind_dispatcher(dispatcher(Fixture({
             let primary = primary.controller.clone();
             move |request: CliHttpRequest, _: DelegatedCliContext| {
-                assert_eq!(request.operation.as_str(), "GET /api/v1/chats");
+                assert_eq!(request.operation.as_str(), "GET /api/v1/preambles");
                 let primary = primary.clone();
                 async move {
                     let result = primary.call(

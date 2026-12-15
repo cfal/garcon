@@ -2,16 +2,14 @@ use garcon_contract::{
     agent_turn_receipt::AgentTurnReceipt,
     chat_export_contracts::{TranscriptExportCategory, TranscriptExportFormat},
     chat_snapshot::ChatSnapshotResponse,
-    chat_view::{ChatHistoryResponse, ChatMessagesRequest, TranscriptReadPurpose},
 };
-use garcon_js::Number;
 use http::Method;
 use serde_json::{Value, json};
 
 use crate::{
     client::fake_runtime::{
         CHAT_ID, FakeRuntime, INSTANCE_ID, Reply, TIMESTAMP, amended, available_transcript,
-        chat_entry, failure, snapshot,
+        failure, snapshot,
     },
     errors::{CliErrorPhase, CliExitCode},
 };
@@ -142,79 +140,6 @@ async fn refuses_an_invalid_snapshot() {
         (
             CliErrorPhase::ChatStatus,
             "server returned an invalid chat snapshot".into(),
-            CliExitCode::ConnectionFailure
-        )
-    );
-}
-
-fn empty_page(view: &str, before: u64, limit: u64) -> Value {
-    json!({
-        "historyState": { "kind": "complete" },
-        "chatId": CHAT_ID,
-        "messages": [],
-        "resendCandidates": [],
-        "transcriptViewId": view,
-        "lastOrdinal": 10,
-        "pageOldestOrdinal": 0,
-        "pageNewestOrdinal": before - 1,
-        "nextBeforeOrdinal": null,
-        "hasMore": false,
-        "limit": limit,
-    })
-}
-
-#[tokio::test]
-async fn encodes_every_transcript_page_selector() {
-    let request = ChatMessagesRequest {
-        chat_id: CHAT_ID.into(),
-        transcript_view_id: Some("view 1&x".into()),
-        before_ordinal: Some(Number(7.0)),
-        limit: None,
-        purpose: Some(TranscriptReadPurpose::Activation),
-    };
-    let mut runtime = FakeRuntime::start().await;
-    let client = runtime.client().await;
-    let (result, requests) = runtime
-        .serve(
-            [Reply::ok(empty_page("view 1&x", 7, 50))],
-            client.get_chat_messages(&request, None),
-        )
-        .await;
-    assert!(matches!(result.unwrap(), ChatHistoryResponse::Complete(_)));
-    assert_eq!(
-        requests[0].target,
-        format!(
-            "/api/v1/chats/messages?chatId={CHAT_ID}&limit=50&beforeOrdinal=7&transcriptViewId=view+1%26x&purpose=activation"
-        )
-    );
-}
-
-#[tokio::test]
-async fn refuses_a_transcript_page_for_another_request() {
-    let request = ChatMessagesRequest {
-        chat_id: CHAT_ID.into(),
-        transcript_view_id: None,
-        before_ordinal: None,
-        limit: Some(Number(20.0)),
-        purpose: None,
-    };
-    let mut runtime = FakeRuntime::start().await;
-    let client = runtime.client().await;
-    let (result, requests) = runtime
-        .serve(
-            [Reply::ok(empty_page("view-1", 11, 50))],
-            client.get_chat_messages(&request, None),
-        )
-        .await;
-    assert_eq!(
-        requests[0].target,
-        format!("/api/v1/chats/messages?chatId={CHAT_ID}&limit=20")
-    );
-    assert_eq!(
-        failure(result),
-        (
-            CliErrorPhase::ChatRead,
-            "server returned an invalid transcript page".into(),
             CliExitCode::ConnectionFailure
         )
     );
@@ -417,37 +342,6 @@ async fn refuses_a_handoff_artifact_that_breaks_its_shape_or_count_rules() {
             )
         );
     }
-}
-
-#[tokio::test]
-async fn lists_chats_and_refuses_an_invalid_list() {
-    let mut runtime = FakeRuntime::start().await;
-    let client = runtime.client().await;
-    let list = json!({
-        "sessions": [chat_entry(CHAT_ID, Value::Null)],
-        "total": 1,
-        "lastSelectedChatId": null,
-    });
-    let (result, requests) = runtime
-        .serve([Reply::ok(list)], client.list_chats(None))
-        .await;
-    assert_eq!(result.unwrap().sessions[0].id.as_str(), CHAT_ID);
-    assert_eq!(requests[0].target, "/api/v1/chats");
-
-    let (result, _) = runtime
-        .serve(
-            [Reply::ok(json!({ "sessions": {} }))],
-            client.list_chats(None),
-        )
-        .await;
-    assert_eq!(
-        failure(result),
-        (
-            CliErrorPhase::ChatDiscovery,
-            "server returned an invalid chat list".into(),
-            CliExitCode::ConnectionFailure
-        )
-    );
 }
 
 #[tokio::test]
