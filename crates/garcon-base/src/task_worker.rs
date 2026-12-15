@@ -401,35 +401,3 @@ fn spawn_worker<T: Send + 'static, I: Send + 'static, O: Send + 'static>(
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-#[tokio::test]
-async fn close_and_join_waits_for_a_retired_handler_to_exit() {
-    let (started, entered) = oneshot::channel();
-    let started = Mutex::new(Some(started));
-    let (release, held) = mpsc::channel();
-    let held = Mutex::new(held);
-    let worker = TaskWorker::new(
-        "held-test-job",
-        "Test job",
-        |label| io::Error::other(label.to_owned()).into(),
-        move |(), _: Vec<()>, _| {
-            started.lock().unwrap().take().unwrap().send(()).unwrap();
-            held.lock()
-                .unwrap()
-                .recv_timeout(std::time::Duration::from_secs(5))
-                .unwrap();
-            Ok(())
-        },
-    );
-    let mut job = Box::pin(worker.run((), vec![], None));
-    tokio::select! {
-        result = &mut job => panic!("job settled before entering: {result:?}"),
-        reached = entered => reached.unwrap(),
-    }
-    drop(job);
-    let mut close = Box::pin(worker.close_and_join());
-    assert!(futures::poll!(&mut close).is_pending());
-    release.send(()).unwrap();
-    close.await;
-}

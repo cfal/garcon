@@ -415,3 +415,35 @@ async fn dropping_the_worker_on_the_loop_does_not_wait_for_a_busy_handler() {
         "dropping the worker waited for its busy handler"
     );
 }
+
+#[tokio::test]
+async fn close_and_join_waits_for_a_retired_handler_to_exit() {
+    let (started, entered) = oneshot::channel();
+    let started = Mutex::new(Some(started));
+    let (finished, mut completion) = oneshot::channel();
+    let finished = Mutex::new(Some(finished));
+    let (release, held) = mpsc::channel();
+    let held = Mutex::new(held);
+    let worker = TaskWorker::new(
+        "held-test-job",
+        "Test job",
+        busy_error,
+        move |(), _: Vec<()>, _| {
+            started.lock().unwrap().take().unwrap().send(()).unwrap();
+            held.lock().unwrap().recv_timeout(LIMIT).unwrap();
+            finished.lock().unwrap().take().unwrap().send(()).unwrap();
+            Ok(())
+        },
+    );
+    let mut job = Box::pin(worker.run((), vec![], None));
+    tokio::select! {
+        result = &mut job => panic!("job settled before entering: {result:?}"),
+        reached = entered => reached.unwrap(),
+    }
+    drop(job);
+    let mut close = Box::pin(worker.close_and_join());
+    assert!(futures::poll!(&mut close).is_pending());
+    release.send(()).unwrap();
+    tokio::time::timeout(LIMIT, close).await.unwrap();
+    completion.try_recv().unwrap();
+}
