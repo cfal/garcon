@@ -17,7 +17,9 @@ fn seal(start_ordinal: u64, rows: &[BlockRowRef<'_>]) -> SealedBlock {
 }
 
 fn reopen(block: &SealedBlock) -> Vec<BlockRow> {
-    open_block(block.extent, &block.payload_zstd).unwrap()
+    BlockDecoder::default()
+        .open(block.extent, &block.payload_zstd)
+        .unwrap()
 }
 
 fn owned(rows: &[BlockRowRef<'_>]) -> Vec<BlockRow> {
@@ -162,7 +164,7 @@ fn a_recorded_size_no_valid_block_can_have_is_refused_before_decompressing() {
         ..block.extent
     };
     assert!(matches!(
-        open_block(inflated, &block.payload_zstd),
+        BlockDecoder::default().open(inflated, &block.payload_zstd),
         Err(BlockError::RawSizeOutOfBounds { rows: 2, .. })
     ));
     let single = seal(1, &rows[..1]);
@@ -171,7 +173,7 @@ fn a_recorded_size_no_valid_block_can_have_is_refused_before_decompressing() {
         ..single.extent
     };
     assert!(matches!(
-        open_block(inflated, &single.payload_zstd),
+        BlockDecoder::default().open(inflated, &single.payload_zstd),
         Err(BlockError::RawSizeOutOfBounds { rows: 1, .. })
     ));
 
@@ -197,7 +199,7 @@ fn a_recorded_size_no_valid_block_can_have_is_refused_before_decompressing() {
         raw_bytes: 512 * 1024 * 1024,
     };
     assert!(matches!(
-        open_block(recorded, &unsized_frame),
+        BlockDecoder::default().open(recorded, &unsized_frame),
         Err(BlockError::MissingContentSize)
     ));
     let exact = BlockExtent {
@@ -205,7 +207,7 @@ fn a_recorded_size_no_valid_block_can_have_is_refused_before_decompressing() {
         ..recorded
     };
     assert!(matches!(
-        open_block(exact, &unsized_frame),
+        BlockDecoder::default().open(exact, &unsized_frame),
         Err(BlockError::MissingContentSize)
     ));
 }
@@ -302,15 +304,19 @@ fn a_damaged_frame_is_a_typed_error() {
     let mut flipped = block.payload_zstd.clone();
     let middle = flipped.len() / 2;
     flipped[middle] ^= 0xff;
-    assert!(open_block(block.extent, &flipped).is_err());
+    assert!(
+        BlockDecoder::default()
+            .open(block.extent, &flipped)
+            .is_err()
+    );
 
     let truncated = &block.payload_zstd[..block.payload_zstd.len() - 1];
     assert!(matches!(
-        open_block(block.extent, truncated),
+        BlockDecoder::default().open(block.extent, truncated),
         Err(BlockError::Decompression(_))
     ));
     assert!(matches!(
-        open_block(block.extent, &[]),
+        BlockDecoder::default().open(block.extent, &[]),
         Err(BlockError::MissingContentSize)
     ));
 
@@ -319,7 +325,7 @@ fn a_damaged_frame_is_a_typed_error() {
         ..block.extent
     };
     assert!(matches!(
-        open_block(smaller, &block.payload_zstd),
+        BlockDecoder::default().open(smaller, &block.payload_zstd),
         Err(BlockError::SizeMismatch { .. })
     ));
     let larger = BlockExtent {
@@ -327,7 +333,7 @@ fn a_damaged_frame_is_a_typed_error() {
         ..block.extent
     };
     assert!(matches!(
-        open_block(larger, &block.payload_zstd),
+        BlockDecoder::default().open(larger, &block.payload_zstd),
         Err(BlockError::SizeMismatch { .. })
     ));
     let empty = BlockExtent {
@@ -335,7 +341,7 @@ fn a_damaged_frame_is_a_typed_error() {
         ..block.extent
     };
     assert!(matches!(
-        open_block(empty, &block.payload_zstd),
+        BlockDecoder::default().open(empty, &block.payload_zstd),
         Err(BlockError::SizeMismatch { .. })
     ));
 }
@@ -349,7 +355,7 @@ fn a_range_that_disagrees_with_the_rows_is_a_typed_error() {
         ..block.extent
     };
     assert!(matches!(
-        open_block(shorter, &block.payload_zstd),
+        BlockDecoder::default().open(shorter, &block.payload_zstd),
         Err(BlockError::RowCountMismatch {
             expected: 1,
             actual: 2
@@ -362,7 +368,7 @@ fn a_range_that_disagrees_with_the_rows_is_a_typed_error() {
             ..block.extent
         };
         assert!(matches!(
-            open_block(extent, &block.payload_zstd),
+            BlockDecoder::default().open(extent, &block.payload_zstd),
             Err(BlockError::InvalidRange)
         ));
     }
@@ -383,7 +389,10 @@ fn a_malformed_layout_is_a_typed_error() {
     let payload = text_field(b"{}");
     let valid = layout(BLOCK_LAYOUT_VERSION, 1, &[&kind, &at, &[ABSENT], &payload]);
     let (extent, frame) = compressed(&valid, 1, 1);
-    assert_eq!(open_block(extent, &frame).unwrap().len(), 1);
+    assert_eq!(
+        BlockDecoder::default().open(extent, &frame).unwrap().len(),
+        1
+    );
 
     let cases: [(Vec<u8>, ErrorCheck); 6] = [
         (layout(2, 1, &[&kind, &at, &[ABSENT], &payload]), |error| {
@@ -424,7 +433,7 @@ fn a_malformed_layout_is_a_typed_error() {
     ];
     for (raw, expected) in cases {
         let (extent, frame) = compressed(&raw, 1, 1);
-        let error = open_block(extent, &frame).unwrap_err();
+        let error = BlockDecoder::default().open(extent, &frame).unwrap_err();
         assert!(expected(&error), "{error}");
     }
 }
@@ -562,7 +571,7 @@ fn a_kind_peek_reads_no_more_than_one_zstd_block_of_input() {
     );
     let padded = frame(60_000);
     assert!(padded.len() > 128 * 1024);
-    assert!(open_block(extent, &padded).is_ok());
+    assert!(BlockDecoder::default().open(extent, &padded).is_ok());
     assert!(open_block_kind_from(extent, padded.as_slice()).is_err());
 }
 

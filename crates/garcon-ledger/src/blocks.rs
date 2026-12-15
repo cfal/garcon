@@ -259,10 +259,6 @@ impl BlockEncoder {
     }
 }
 
-pub fn open_block(extent: BlockExtent, payload_zstd: &[u8]) -> Result<Vec<BlockRow>, BlockError> {
-    BlockDecoder::default().open(extent, payload_zstd)
-}
-
 #[derive(Default)]
 pub struct BlockDecoder {
     decompressor: Cell<Option<Decompressor<'static>>>,
