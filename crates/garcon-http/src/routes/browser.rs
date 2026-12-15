@@ -567,9 +567,7 @@ mod tests {
     fn cli_errors_keep_classification_without_page_details() {
         for context in [
             HttpRouteContext::private_cli(None),
-            HttpRouteContext::delegated("executor".into(), "127.0.0.1:1".parse().unwrap(), || {
-                Ok(())
-            }),
+            HttpRouteContext::delegated("executor".into(), || Ok(())),
         ] {
             for (code, status, retryable) in [
                 (ErrorCode::BROWSER_SITE_DENIED, 403, false),
@@ -666,9 +664,7 @@ mod tests {
     fn private_and_delegated_cli_redact_inventory_release_and_automation() {
         for context in [
             HttpRouteContext::private_cli(None),
-            HttpRouteContext::delegated("executor".into(), "127.0.0.1:1".parse().unwrap(), || {
-                Ok(())
-            }),
+            HttpRouteContext::delegated("executor".into(), || Ok(())),
         ] {
             let mut allowed = tab(BrowserHolder::Agent);
             allowed.url = "about:blank".into();
