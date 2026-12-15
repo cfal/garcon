@@ -211,6 +211,12 @@ pub fn is_domain_error(error: &(dyn Error + 'static)) -> bool {
     as_domain_error(error).is_some()
 }
 
+pub fn as_transcript_history_unavailable_error<'a>(
+    error: &'a (dyn Error + 'static),
+) -> Option<&'a TranscriptHistoryUnavailableError> {
+    error.downcast_ref()
+}
+
 pub fn as_domain_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a DomainError> {
     error
         .downcast_ref::<DomainError>()
@@ -220,8 +226,7 @@ pub fn as_domain_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a Domai
                 .map(|error| &**error)
         })
         .or_else(|| {
-            error
-                .downcast_ref::<TranscriptHistoryUnavailableError>()
+            as_transcript_history_unavailable_error(error)
                 .map(TranscriptHistoryUnavailableError::domain_error)
         })
 }
@@ -415,9 +420,8 @@ mod tests {
         assert_eq!(domain.code, ErrorCode::TRANSCRIPT_UNAVAILABLE);
         assert_eq!(domain.status, 422);
         assert!(domain.retryable);
-        let history = error
-            .downcast_ref::<TranscriptHistoryUnavailableError>()
-            .unwrap();
+        assert!(as_transcript_history_unavailable_error(domain).is_none());
+        let history = as_transcript_history_unavailable_error(error.as_ref()).unwrap();
         assert_eq!(
             history.history_state,
             ChatHistoryState::Degraded {
