@@ -123,6 +123,7 @@ jobs:
             exit 1
           fi
       - name: Build the script evaluation test host
+        if: inputs.capture
         run: cargo build --locked --profile release -p garcon-monty-worker --example garcon-eval-test-host
       - name: Build matched lifecycle capture executables
         if: inputs.capture
@@ -232,13 +233,12 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" \
             --mount "type=bind,source=$workspace,target=/workspace" \
             --mount "type=bind,source=$evidence,target=/evidence" \
-            --mount "type=bind,source=${binaries[0]},target=/suite/deps/storage-gate,readonly" \
-            --mount "type=bind,source=$(dirname "${binaries[0]}")/../examples/garcon-eval-test-host,target=/suite/examples/garcon-eval-test-host,readonly" \
+            --mount "type=bind,source=${binaries[0]},target=/usr/local/bin/storage-gate,readonly" \
             -e GARCON_GATE_DIRECT_ROOT=/workspace -e GARCON_GATE_DIRECT_OUTPUT=/evidence/storage-direct-bind.json \
             -e GARCON_GATE_STORAGE_CONTEXT=container-bind -e "GARCON_GATE_FILESYSTEM=$(stat -f -c %T "$workspace")" \
             -e "GARCON_GATE_DIRECT_COMMIT=$GITHUB_SHA" -e "GARCON_GATE_DIRECT_RUST=$(rustc --version)" \
             -e ImageOS -e ImageVersion ubuntu:26.04 \
-            /suite/deps/storage-gate storage_decision_gate::direct::captures_direct_storage --ignored --nocapture \
+            /usr/local/bin/storage-gate storage_decision_gate::direct::captures_direct_storage --ignored --nocapture \
             2>&1 | tee "$evidence/storage-direct-bind.log"
           jq -e '.complete and (.rounds | length == 12) and .metadata.storageContext == "container-bind" and .metadata.bindMount != null' \
             "$evidence/storage-direct-bind.json"

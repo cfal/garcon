@@ -296,10 +296,11 @@ echo "test result: ok. $passed passed; 0 failed;"
       expect(steps[stage].env.CARGO_TARGET_DIR).toBe('${{ github.workspace }}/target/llvm-cov-target');
     }
     if (workflow === 'storage-decision-gate') {
-      expect(steps[stage].if).toBeUndefined();
+      expect(steps[stage].if).toBe('inputs.capture');
       const capture = steps.find(step => step.run?.includes('docker run')).run;
-      expect(capture).toContain('target=/suite/deps/storage-gate,readonly');
-      expect(capture).toContain('target=/suite/examples/garcon-eval-test-host,readonly');
+      expect(capture).toContain('target=/usr/local/bin/storage-gate,readonly');
+      expect(capture).toContain('/usr/local/bin/storage-gate storage_decision_gate::direct::captures_direct_storage');
+      expect(capture).not.toContain('garcon-eval-test-host');
     }
     expect(stage).toBeLessThan(steps.findIndex(step => /cargo (test|llvm-cov) /.test(step.run ?? '')));
   });

@@ -23,7 +23,6 @@ fn assert_invalid(error: &SessionError, message: &str) {
 
 #[tokio::test]
 async fn dispatches_git_against_the_selected_executor_and_keeps_the_wire_scope() {
-    garcon_eval_client::install_host(garcon_cases::evaluation_host()).unwrap();
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -125,7 +124,6 @@ async fn validates_the_deadline_before_the_operation_and_uses_the_github_detail_
 #[cfg(unix)]
 #[tokio::test]
 async fn serves_github_reads_and_writes_from_the_executor_environment() {
-    garcon_eval_client::install_host(garcon_cases::evaluation_host()).unwrap();
     use std::os::unix::fs::symlink;
 
     use garcon_cases::fixtures::write_executable;
