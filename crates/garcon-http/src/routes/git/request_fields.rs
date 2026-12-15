@@ -13,6 +13,7 @@ use garcon_contract::{
 use garcon_interface::domain_error::DomainError;
 use garcon_js::{json::stringify, string_to_number};
 use http::StatusCode;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use url::Url;
 
@@ -25,7 +26,47 @@ use crate::{
 
 pub(super) struct GitInput {
     pub executor_id: String,
-    pub fields: Map<String, Value>,
+    pub fields: ReadFields,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct ReadFields {
+    #[serde(deserialize_with = "text")]
+    pub project: Option<String>,
+    #[serde(deserialize_with = "text")]
+    pub file: Option<String>,
+    #[serde(rename = "ref", deserialize_with = "text")]
+    pub reference: Option<String>,
+    pub mode: Value,
+    #[serde(deserialize_with = "text")]
+    pub selected_file: Option<String>,
+    #[serde(deserialize_with = "present")]
+    pub query: Option<Value>,
+    #[serde(deserialize_with = "present")]
+    pub hunk_index: Option<Value>,
+    pub sort: Value,
+    pub direction: Value,
+    pub limit: Value,
+    pub context: Value,
+    pub body_candidate_count: Value,
+    pub selection: Value,
+    pub document: Value,
+    pub body_fingerprint: Value,
+    pub patch_digest: Value,
+    pub context_lines: Value,
+    pub from: Value,
+    pub to: Value,
+}
+
+fn text<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    Ok(String::deserialize(input)
+        .ok()
+        .filter(|value| !value.is_empty()))
+}
+
+fn present<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(input).map(Some)
 }
 
 #[derive(Debug)]
@@ -93,9 +134,7 @@ pub(super) async fn read_input(
     };
     let input = Value::Object(fields);
     let executor_id = validate_fields(method, &input, &[])?;
-    let Value::Object(fields) = input else {
-        return Err(invalid_fields(method));
-    };
+    let fields = serde_json::from_value(input).map_err(|_| invalid_fields(method))?;
     Ok(GitInput {
         executor_id,
         fields,

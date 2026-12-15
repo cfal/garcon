@@ -142,6 +142,8 @@ async fn rejects_malformed_endpoint_discriminants() {
         (json!({"kind":"working-tree"}), main.clone()),
         (json!({"kind":"revision","revision":""}), main.clone()),
         (main.clone(), json!({"kind":"unknown"})),
+        (main.clone(), json!(["working-tree"])),
+        (json!(["revision", "main"]), main.clone()),
     ] {
         let mut input = snapshot_request();
         input["from"] = from;
