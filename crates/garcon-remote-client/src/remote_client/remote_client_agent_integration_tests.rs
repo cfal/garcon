@@ -265,7 +265,7 @@ async fn permission_responses_take_only_a_positive_bounded_timeout() {
             let cancelled_at = Rc::new(Cell::new(None));
             let worker = Worker::new(hold_and_time(cancelled_at.clone()));
             let api = integration(&worker, &[]).api();
-            for timeout in [0.0, -1.0, 1.5] {
+            for timeout in [0.0, -1.0, 1.5, f64::INFINITY, f64::NAN] {
                 let error = api
                     .permissions
                     .respond(
@@ -331,7 +331,12 @@ async fn single_queries_refuse_invalid_timeouts_and_add_a_grace_to_valid_ones() 
             let worker = Worker::new(hold_and_time(cancelled_at.clone()));
             let api = integration(&worker, &["singleQuery"]).api();
             let single_query = api.single_query.as_ref().unwrap();
-            for invalid in [Number(0.0), Number(-5.0), Number(f64::from(i32::MAX))] {
+            for invalid in [
+                Number(0.0),
+                Number(-5.0),
+                Number(f64::from(i32::MAX) - 29_999.0),
+                Number(f64::from(i32::MAX)),
+            ] {
                 let error = single_query.run(query(Some(invalid))).await.err().unwrap();
                 let error = as_agent_call_error(error.as_ref()).unwrap();
                 assert_eq!(error.outcome, AgentDeliveryOutcome::NotDispatched);
@@ -339,21 +344,24 @@ async fn single_queries_refuse_invalid_timeouts_and_add_a_grace_to_valid_ones() 
             }
             assert!(worker.calls.borrow().is_empty());
 
-            let started = time::Instant::now();
-            assert!(
-                single_query
-                    .run(query(Some(Number(1_000.0))))
-                    .await
-                    .is_err()
-            );
-            assert_eq!(worker.calls.borrow()[0].method, RpcMethod::SingleQueryRun);
-            assert_eq!(worker.calls.borrow()[0].request["prompt"], "Summarise");
-            time::sleep(Duration::from_millis(1)).await;
-            let waited = cancelled_at.get().expect("the worker call is cancelled") - started;
-            assert!(
-                waited >= Duration::from_millis(31_000) && waited < Duration::from_millis(32_000),
-                "{waited:?}"
-            );
+            for (timeout, seconds) in [(Some(Number(1_000.0)), 31), (None, 150)] {
+                cancelled_at.set(None);
+                let started = time::Instant::now();
+                assert!(single_query.run(query(timeout)).await.is_err());
+                {
+                    let calls = worker.calls.borrow();
+                    let call = calls.last().unwrap();
+                    assert_eq!(call.method, RpcMethod::SingleQueryRun);
+                    assert_eq!(call.request["prompt"], "Summarise");
+                }
+                time::sleep(Duration::from_millis(1)).await;
+                let waited = cancelled_at.get().expect("the worker call is cancelled") - started;
+                assert!(
+                    waited >= Duration::from_secs(seconds)
+                        && waited < Duration::from_secs(seconds + 1),
+                    "{waited:?}"
+                );
+            }
         })
         .await;
 }
