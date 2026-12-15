@@ -158,6 +158,15 @@ pub enum PreambleSelectionPartialErrorCode {
     SaveUnknown,
 }
 
+impl PreambleSelectionPartialErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoticeFailed => "PREAMBLE_SELECTION_NOTICE_FAILED",
+            Self::SaveUnknown => "PREAMBLE_SELECTION_SAVE_UNKNOWN",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreambleSelectionPartialErrorBody {
@@ -367,5 +376,15 @@ mod tests {
                 .message,
             "3 is not supported"
         );
+    }
+
+    #[test]
+    fn each_partial_error_code_names_its_wire_code() {
+        for code in [
+            PreambleSelectionPartialErrorCode::NoticeFailed,
+            PreambleSelectionPartialErrorCode::SaveUnknown,
+        ] {
+            assert_eq!(json!(code), json!(code.as_str()));
+        }
     }
 }

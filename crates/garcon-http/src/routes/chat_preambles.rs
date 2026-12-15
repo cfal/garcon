@@ -8,15 +8,14 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_preamble_selection_contracts::{
         CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES, PreambleSelectionCommandType,
-        PreambleSelectionPartialErrorCode, PreambleSelectionPreviewResponse,
-        UpdateChatPreambleSelectionResponse, parse_preamble_selection_preview_request,
-        parse_update_chat_preamble_selection_request,
+        PreambleSelectionPreviewResponse, UpdateChatPreambleSelectionResponse,
+        parse_preamble_selection_preview_request, parse_update_chat_preamble_selection_request,
     },
     error_codes::ErrorCode,
     preambles::ChatPreambleSelection,
 };
 use garcon_execution::chat_selection_service::{
-    ChatPreambleSelectionPartialError, ChatPreambleSelectionService,
+    ChatPreambleSelectionService, preamble_selection_partial,
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_js::{OptionalNullable, string_to_number};
@@ -105,12 +104,7 @@ pub fn create_chat_preamble_routes(
                     )?)
                 }
                 .await;
-                if let Err(error) = &result
-                    && let Some(partial) = error.downcast_ref::<ChatPreambleSelectionPartialError>()
-                {
-                    return partial_reply(partial);
-                }
-                no_store(result)
+                update_reply(result)
             }
         })
         .workspace_mutation()
@@ -216,11 +210,13 @@ fn validation(error: impl std::fmt::Display) -> DomainError {
     DomainError::new_validation(error.to_string())
 }
 
-fn partial_reply(partial: &ChatPreambleSelectionPartialError) -> RouteResult {
-    no_store(Ok(json_response(
-        StatusCode::SERVICE_UNAVAILABLE,
-        &partial.0,
-    )?))
+fn update_reply(result: RouteResult) -> RouteResult {
+    if let Err(error) = &result
+        && let Some(partial) = preamble_selection_partial(error.as_ref())
+    {
+        return no_store(Ok(json_response(StatusCode::SERVICE_UNAVAILABLE, partial)?));
+    }
+    no_store(result)
 }
 
 fn no_store(result: RouteResult) -> RouteResult {
@@ -238,15 +234,11 @@ fn route_failure(error: Box<dyn Error>) -> RouteResult {
     if let Some(refusal) = body_read_refusal(error.as_ref()) {
         return Ok(refusal);
     }
-    if let Some(partial) = error.downcast_ref::<ChatPreambleSelectionPartialError>() {
-        let code = match partial.0.error_code {
-            PreambleSelectionPartialErrorCode::NoticeFailed => "PREAMBLE_SELECTION_NOTICE_FAILED",
-            PreambleSelectionPartialErrorCode::SaveUnknown => "PREAMBLE_SELECTION_SAVE_UNKNOWN",
-        };
+    if let Some(partial) = preamble_selection_partial(error.as_ref()) {
         return RouteError::envelope(
             StatusCode::SERVICE_UNAVAILABLE,
-            code,
-            partial.0.message.as_str(),
+            partial.error_code.as_str(),
+            partial.message.as_str(),
             false,
         )
         .into_response();
