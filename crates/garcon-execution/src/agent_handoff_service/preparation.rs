@@ -253,7 +253,7 @@ impl HandoffPreparation {
         self.service.roll_forward(intent).await?;
         if let Some(result) = outcome {
             deps.prepared.deposit(PreparedCarryover {
-                chat_id: chat.to_owned(),
+                chat_id: input.chat_id.clone(),
                 transcript_view_id: checkpoint.view_id.as_str().into(),
                 target_agent_id: target.agent_id.clone(),
                 target_executor_id: effective_executor_id(target.executor_id.as_deref()),

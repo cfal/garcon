@@ -30,6 +30,7 @@ use garcon_chats::{
     },
 };
 use garcon_contract::{
+    chat_id::ChatId,
     chat_modes::ThinkingMode,
     chat_types::ChatMessage,
     error_codes::ErrorCode,
@@ -544,9 +545,12 @@ async fn check_selection_caller_abort() {
     assert!(seen.borrow().as_ref().unwrap().is_cancelled());
 }
 
+const PREPARED_CHAT: &str = "1795810498301000";
+const OTHER_CHAT: &str = "1795810498301001";
+
 fn prepared(epoch: &str) -> PreparedCarryover {
     PreparedCarryover {
-        chat_id: "chat-1".into(),
+        chat_id: ChatId::parse_str(PREPARED_CHAT).unwrap(),
         transcript_view_id: "view-1".into(),
         target_agent_id: "synthetic".into(),
         target_executor_id: "local".into(),
@@ -563,13 +567,31 @@ fn prepared(epoch: &str) -> PreparedCarryover {
 
 fn take_prepared() -> TakePreparedCarryover<'static> {
     TakePreparedCarryover {
-        chat_id: "chat-1",
+        chat_id: PREPARED_CHAT,
         transcript_view_id: "view-1",
         target_agent_id: "synthetic",
         target_executor_id: None,
         target_ownership_epoch: Some("epoch-1"),
         client_request_id: Some("request-1"),
     }
+}
+
+#[test]
+fn unknown_chat_lookups_leave_prepared_context_available() {
+    let store = PreparedCarryoverStore::default();
+    store.deposit(prepared("epoch-1"));
+    for chat_id in ["invalid", OTHER_CHAT] {
+        store.discard(chat_id);
+        assert!(
+            store
+                .take(TakePreparedCarryover {
+                    chat_id,
+                    ..take_prepared()
+                })
+                .is_none()
+        );
+    }
+    assert!(store.take(take_prepared()).is_some());
 }
 
 #[test]
@@ -663,15 +685,15 @@ fn replaces_an_older_result_and_discards_idempotently() {
 
     store.deposit(new());
     store.deposit(PreparedCarryover {
-        chat_id: "chat-2".into(),
+        chat_id: ChatId::parse_str(OTHER_CHAT).unwrap(),
         ..new()
     });
-    store.discard("chat-1");
-    store.discard("chat-1");
+    store.discard(PREPARED_CHAT);
+    store.discard(PREPARED_CHAT);
     assert_eq!(store.take(take_prepared()), None);
     assert_eq!(
         store.take(TakePreparedCarryover {
-            chat_id: "chat-2",
+            chat_id: OTHER_CHAT,
             ..take_prepared()
         }),
         Some(expected)
@@ -681,7 +703,7 @@ fn replaces_an_older_result_and_discards_idempotently() {
 fn context_input(signal: Option<&CancellationToken>) -> CreateCarriedContextInput<'_> {
     CreateCarriedContextInput {
         on_compaction_started: None,
-        chat_id: "chat-1",
+        chat_id: PREPARED_CHAT,
         agent_id: "synthetic",
         executor_id: None,
         ownership_epoch: Some("epoch-1"),
@@ -762,7 +784,7 @@ async fn uses_matching_prepared_context_once_and_discards_an_ownership_mismatch(
     assert!(
         store
             .take(TakePreparedCarryover {
-                chat_id: "chat-1",
+                chat_id: PREPARED_CHAT,
                 transcript_view_id: "view-1",
                 target_agent_id: "synthetic",
                 target_executor_id: None,
