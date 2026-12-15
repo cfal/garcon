@@ -84,7 +84,7 @@ impl TranscriptLedgerStore {
                         if demoted != 1 {
                             return Err(LedgerError::Schema("Transcript current view demotion failed".into()).into());
                         }
-                        promote_staging_view(&entry.db, staging_view_id)
+                        promote_staging_view(&entry.db, staging_view_id).map_err(Box::<dyn std::error::Error>::from)
                     }, timings))
                 },
             )?;

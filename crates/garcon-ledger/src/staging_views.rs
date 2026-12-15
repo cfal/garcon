@@ -13,7 +13,7 @@ use crate::{
     directories::LedgerFormat,
     errors::{LedgerCodecError, LedgerError},
     ledger_v4::{NewRow, TailInserter},
-    sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
+    sqlite_operations::{LedgerResult, StorageError, as_error, bind_ordinal, read_stored_row},
 };
 
 mod managed_batch;
@@ -163,9 +163,9 @@ fn insert_rows<'a>(
 pub(crate) fn promote_staging_view(
     db: &Connection,
     view_id: &TranscriptViewId,
-) -> LedgerResult<()> {
+) -> Result<(), StorageError> {
     let changes = db.prepare_cached("UPDATE transcript_views SET status = 'current' WHERE status = 'staging' AND view_id = ?")
-        .and_then(|mut statement| statement.execute([view_id.as_str()])).map_err(as_error)?;
+        .and_then(|mut statement| statement.execute([view_id.as_str()])).map_err(StorageError::sqlite)?;
     if changes != 1 {
         return Err(LedgerError::Schema("Transcript staging promotion failed".into()).into());
     }

@@ -875,7 +875,7 @@ async fn each_seed_refusal_erases_to_the_box_its_source_built() {
                 ),
                 (
                     "work",
-                    SeedError::Work(schema("synthetic encode refusal")),
+                    SeedError::Work(LedgerError::Schema("synthetic encode refusal".into()).into()),
                     schema("synthetic encode refusal"),
                 ),
             ];

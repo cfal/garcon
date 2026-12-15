@@ -48,8 +48,9 @@ impl TranscriptLedgerStore {
                 let _readers = store.retire_activity_readers(key.chat_id()).await;
                 let (ticket, entry) = store.take_reserved_writer(ticket).await?;
                 let entry = entry.ok_or("Handoff checkpoint did not take a ledger writer")?;
-                if let Err(error) =
-                    require_writable_ledger(&entry).and_then(|()| require_current(&entry))
+                if let Err(error) = require_writable_ledger(&entry)
+                    .map_err(Into::into)
+                    .and_then(|()| require_current(&entry))
                 {
                     return store.finish_return(ticket, entry, Err(error));
                 }
@@ -110,7 +111,7 @@ impl TranscriptLedgerStore {
 impl TranscriptLedgerStore {
     fn require_writable_installed(&self, key: &LedgerKey) -> LedgerResult<()> {
         match self.state.borrow().connections.entries.get(key.chat_id()) {
-            Some(entry) => require_writable_ledger(entry),
+            Some(entry) => require_writable_ledger(entry).map_err(Into::into),
             None => Ok(()),
         }
     }

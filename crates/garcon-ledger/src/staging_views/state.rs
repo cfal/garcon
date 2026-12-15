@@ -15,7 +15,7 @@ use crate::{
     errors::{LedgerError, transcript_failure_metadata},
     failure_fences::StoreAccessError,
     ledger_v4,
-    sqlite_operations::{LedgerResult, as_error, bind_ordinal, run_transaction},
+    sqlite_operations::{StorageError, bind_ordinal, run_transaction},
     store::TranscriptLedgerStore,
 };
 
@@ -122,9 +122,9 @@ impl StagingViews {
         view_id: &TranscriptViewId,
         content_start_ordinal: u64,
         created_at: &str,
-    ) -> Result<(), StoreAccessError<Box<dyn Error>>> {
-        store.write(chat_id, |entry| {
-            run_transaction(&entry.db, || -> LedgerResult<()> {
+    ) -> Result<(), StoreAccessError<StorageError>> {
+        store.write_classified(chat_id, |entry| {
+            run_transaction(&entry.db, || -> Result<(), StorageError> {
                 entry
                     .db
                     .prepare_cached(
@@ -133,13 +133,13 @@ impl StagingViews {
         VALUES (?, 'staging', ?, ?)
       ",
                     )
-                    .map_err(as_error)?
+                    .map_err(StorageError::sqlite)?
                     .execute(params![
                         view_id.as_str(),
                         created_at,
                         bind_ordinal(content_start_ordinal)
                     ])
-                    .map_err(as_error)?;
+                    .map_err(StorageError::sqlite)?;
                 ledger_v4::require_unoccupied_view(&entry.db, view_id.as_str())?;
                 Ok(())
             })?;

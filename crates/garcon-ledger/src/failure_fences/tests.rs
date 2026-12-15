@@ -384,3 +384,41 @@ fn a_staged_schema_refusal_settles_as_its_work_error_without_a_fence() {
     assert!(fences.write_fence(CHAT).is_none());
     assert!(fences.read_fence(CHAT).is_none());
 }
+
+#[test]
+fn typed_storage_failures_preserve_fence_classification_through_transactions() {
+    let corrupt = || SqliteError::new(raw(ffi::SQLITE_CORRUPT));
+    let busy = || SqliteError::new(raw(ffi::SQLITE_BUSY));
+    let schema = || StorageError::Ledger(LedgerError::Schema("synthetic".into()));
+    let transaction = |cause, rollback_failure| {
+        StorageError::from(TransactionError {
+            cause,
+            rollback_failure,
+        })
+    };
+    for error in [
+        schema(),
+        StorageError::Codec(LedgerCodecError::Type("synthetic".into())),
+        StorageError::Sqlite(busy()),
+        StorageError::Sqlite(corrupt()),
+        StorageError::Query(Box::new(schema())),
+        transaction(TransactionStep::Begin(busy()), None),
+        transaction(TransactionStep::Commit(corrupt()), None),
+        transaction(TransactionStep::Work(schema()), None),
+        transaction(TransactionStep::Work(schema()), Some(busy())),
+        transaction(TransactionStep::Work(schema()), Some(corrupt())),
+        transaction(
+            TransactionStep::Work(StorageError::Query(Box::new(schema()))),
+            Some(busy()),
+        ),
+    ] {
+        let typed = error.class();
+        let erased: Box<dyn Error> = error.into();
+        let expected = erased.class();
+        assert_eq!(
+            (typed.domain, typed.read_unsafe),
+            (expected.domain, expected.read_unsafe),
+            "{erased:?}"
+        );
+    }
+}

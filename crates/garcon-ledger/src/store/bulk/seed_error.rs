@@ -7,6 +7,7 @@ use crate::{
     blocking_store::LedgerOpenerError,
     errors::{LedgerCodecError, LedgerError},
     failure_fences::StoreAccessError,
+    sqlite_operations::StorageError,
     staging_views::{DraftError, StagingAbandoned},
     store::{
         CurrentViewError, LedgerAdmissionError, LegacyUpgradeRefusal, PinAcquireError,
@@ -40,7 +41,7 @@ pub(crate) enum SeedError<E> {
     LegacyUpgrade(LegacyUpgradeRefusal),
     Lost(JoinError),
     Draft(DraftError),
-    Work(Box<dyn Error>),
+    Work(StorageError),
 }
 
 impl SeedError<Infallible> {
@@ -73,7 +74,7 @@ impl SeedError<Infallible> {
     }
 }
 
-impl<W: Into<Box<dyn Error>>, E> From<StoreAccessError<W>> for SeedError<E> {
+impl<W: Into<StorageError>, E> From<StoreAccessError<W>> for SeedError<E> {
     fn from(error: StoreAccessError<W>) -> Self {
         match error {
             StoreAccessError::Closed => Self::Closed,
@@ -81,6 +82,12 @@ impl<W: Into<Box<dyn Error>>, E> From<StoreAccessError<W>> for SeedError<E> {
             StoreAccessError::Fenced { chat_id, cause } => Self::Fenced { chat_id, cause },
             StoreAccessError::Work(error) => Self::Work(error.into()),
         }
+    }
+}
+
+impl<E> From<LedgerError> for SeedError<E> {
+    fn from(error: LedgerError) -> Self {
+        Self::Work(error.into())
     }
 }
 
@@ -171,7 +178,7 @@ impl<E: Into<Box<dyn Error>>> From<SeedError<E>> for Box<dyn Error> {
             SeedError::LegacyUpgrade(refusal) => refusal.into(),
             SeedError::Lost(error) => error.into(),
             SeedError::Draft(error) => error.into(),
-            SeedError::Work(error) => error,
+            SeedError::Work(error) => error.into(),
         }
     }
 }

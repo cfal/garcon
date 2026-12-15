@@ -32,7 +32,7 @@ use crate::{
     },
     directories::{LedgerFormat, is_chat_directory_name},
     errors::{LedgerCodecError, LedgerError},
-    failure_fences::{LedgerFailureFences, SharedLedgerFailure, StoreAccessError},
+    failure_fences::{FenceClass, LedgerFailureFences, SharedLedgerFailure, StoreAccessError},
     input_composition::{compose_input_prompt, read_resend_candidates},
     input_submission::{matching_input_submission, read_submission},
     native_activity_query::read_provider_activity_watermark,
@@ -594,6 +594,14 @@ impl TranscriptLedgerStore {
         chat_id: &str,
         work: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<T>,
     ) -> Result<T, StoreAccessError<Box<dyn std::error::Error>>> {
+        self.write_classified(chat_id, work)
+    }
+
+    pub(crate) fn write_classified<T, E: FenceClass + From<LedgerError>>(
+        &self,
+        chat_id: &str,
+        work: impl FnOnce(&mut ConnectionEntry) -> Result<T, E>,
+    ) -> Result<T, StoreAccessError<E>> {
         self.require_open()?;
         let (result, due) = {
             let StoreState {
@@ -605,7 +613,7 @@ impl TranscriptLedgerStore {
             let result = fences.write(
                 chat_id,
                 || connections.available(chat_id),
-                |entry| -> LedgerResult<T> {
+                |entry| -> Result<T, E> {
                     #[cfg(feature = "test-support")]
                     crate::storage_gate::sqlite_entered();
                     require_writable_ledger(entry)?;
@@ -687,12 +695,11 @@ impl ConnectionCache {
     }
 }
 
-fn require_writable_ledger(entry: &ConnectionEntry) -> LedgerResult<()> {
+fn require_writable_ledger(entry: &ConnectionEntry) -> Result<(), LedgerError> {
     if entry.format == LedgerFormat::Legacy {
         return Err(LedgerError::LegacyLedgerReadOnly {
             chat_id: entry.chat_id.clone(),
-        }
-        .into());
+        });
     }
     Ok(())
 }

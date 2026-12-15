@@ -67,9 +67,9 @@ impl ManagedStagedView {
         Ok((&stage.key, source))
     }
 
-    fn stage(&self) -> LedgerResult<&Stage> {
+    fn stage(&self) -> Result<&Stage, LedgerError> {
         self.stage.as_ref().ok_or_else(|| {
-            LedgerError::Schema("Transcript staging receipt was already settled".into()).into()
+            LedgerError::Schema("Transcript staging receipt was already settled".into())
         })
     }
 
@@ -381,12 +381,8 @@ impl TranscriptLedgerStore {
             .begin_managed_stage(key, None, requested_view, input.content_start_ordinal)
             .map_err(SeedError::widen)?;
         drop(pin);
-        let resend = receipt
-            .stage()
-            .map_err(SeedError::Work)?
-            .insert(input.rows, signal, &check)
-            .await?;
-        let stage = receipt.stage().map_err(SeedError::Work)?;
+        let resend = receipt.stage()?.insert(input.rows, signal, &check).await?;
+        let stage = receipt.stage()?;
         let pin = until_cancelled(signal, self.probe_existing_pinned(key))
             .await??
             .ok_or_else(|| stage.abandoned())?;
@@ -398,19 +394,22 @@ impl TranscriptLedgerStore {
         }
         let mut promoted = stage.view.clone();
         promoted.status = TranscriptViewStatus::Current;
-        self.write(key.chat_id(), |entry| {
-            with_warm_writer_io(entry, || {
-                run_transaction(&entry.db, || {
-                    promote_staging_view(&entry.db, &promoted.view_id)
-                })
-            })?;
-            entry.current = Some(promoted.clone());
-            entry.next_ordinal = input.rows.len() as u64 + 1;
-            entry.refresh_maintenance();
-            *entry.memory.resend.get_mut() = resend;
-            Self::record_checkpoint_commit(entry, || 0);
-            Ok(())
-        })?;
+        self.write_classified(
+            key.chat_id(),
+            |entry| -> Result<(), crate::sqlite_operations::StorageError> {
+                with_warm_writer_io(entry, || {
+                    run_transaction(&entry.db, || {
+                        promote_staging_view(&entry.db, &promoted.view_id)
+                    })
+                })?;
+                entry.current = Some(promoted.clone());
+                entry.next_ordinal = input.rows.len() as u64 + 1;
+                entry.refresh_maintenance();
+                *entry.memory.resend.get_mut() = resend;
+                Self::record_checkpoint_commit(entry, || 0);
+                Ok(())
+            },
+        )?;
         receipt.disarm();
         settled(&pin, &promoted, true).map_err(SeedError::Caller)?;
         Ok(promoted)
