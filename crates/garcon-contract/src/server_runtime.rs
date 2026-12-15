@@ -1,9 +1,9 @@
 use garcon_js::trim;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::executors::{ExecutorId, is_executor_id};
-use crate::json::JsonObject;
+use crate::executors::{ExecutorId, is_executor_id_text};
+use crate::strict_json;
 
 pub const CLI_SERVER_INSTANCE_HEADER: &str = "X-Garcon-Server-Instance";
 
@@ -25,42 +25,74 @@ impl ServerRuntimeContractError {
     }
 }
 
-fn invalid(message: impl Into<String>) -> ServerRuntimeContractError {
-    ServerRuntimeContractError::new(message)
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ContextScope {
+    default_executor_id: ExecutorId,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    workspace_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerIdentity {
+    server_instance_id: String,
 }
 
 pub fn parse_cli_context(value: &Value) -> Result<CliContext, ServerRuntimeContractError> {
-    let raw = runtime_record(value)?;
-    let default_executor_id = raw
-        .get("defaultExecutorId")
-        .filter(|value| is_executor_id(value))
-        .and_then(Value::as_str);
-    let workspace_name = match raw.get("workspaceName") {
-        Some(Value::Null) => None,
-        Some(Value::String(name)) if !name.is_empty() => Some(name.clone()),
-        _ => return Err(invalid("invalid CLI context")),
-    };
-    let default_executor_id = default_executor_id.ok_or_else(|| invalid("invalid CLI context"))?;
+    if !value.is_object() {
+        return Err(ServerRuntimeContractError::new(
+            "runtime payload must be an object",
+        ));
+    }
+    let invalid = || ServerRuntimeContractError::new("invalid CLI context");
+    let scope: ContextScope = strict_json::decode(value).map_err(|_| invalid())?;
+    if !is_executor_id_text(&scope.default_executor_id)
+        || scope.workspace_name.as_deref() == Some("")
+    {
+        return Err(invalid());
+    }
+    let server_instance_id = strict_json::decode::<ServerIdentity>(value)
+        .ok()
+        .map(|identity| trim(&identity.server_instance_id).to_owned())
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| {
+            ServerRuntimeContractError::new("serverInstanceId must be a non-empty string")
+        })?;
     Ok(CliContext {
-        server_instance_id: required_string(raw, "serverInstanceId")?.to_owned(),
-        default_executor_id: default_executor_id.to_owned(),
-        workspace_name,
+        server_instance_id,
+        default_executor_id: scope.default_executor_id,
+        workspace_name: scope.workspace_name,
     })
 }
 
-fn runtime_record(value: &Value) -> Result<&JsonObject, ServerRuntimeContractError> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid("runtime payload must be an object"))
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
 
-fn required_string<'a>(
-    raw: &'a JsonObject,
-    field: &str,
-) -> Result<&'a str, ServerRuntimeContractError> {
-    raw.get(field)
-        .and_then(Value::as_str)
-        .map(trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| invalid(format!("{field} must be a non-empty string")))
+    #[test]
+    fn requires_nullable_workspace_before_validating_the_server_identity() {
+        let mut reply = json!({"defaultExecutorId":"local","serverInstanceId":7});
+        assert_eq!(
+            parse_cli_context(&reply).unwrap_err().to_string(),
+            "invalid CLI context"
+        );
+        reply["workspaceName"] = Value::Null;
+        assert_eq!(
+            parse_cli_context(&reply).unwrap_err().to_string(),
+            "serverInstanceId must be a non-empty string"
+        );
+        reply["serverInstanceId"] = json!("  server  ");
+        let context = parse_cli_context(&reply).unwrap();
+        assert_eq!(context.server_instance_id, "server");
+        assert_eq!(context.workspace_name, None);
+        reply["workspaceName"] = json!("");
+        assert!(parse_cli_context(&reply).is_err());
+        reply["workspaceName"] = json!(" ");
+        assert_eq!(
+            parse_cli_context(&reply).unwrap().workspace_name.as_deref(),
+            Some(" ")
+        );
+    }
 }
