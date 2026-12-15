@@ -23,10 +23,10 @@ use tokio::{fs, process::Command, task::LocalSet};
 use crate::{
     ChildEnvironment,
     git::{
-        operation_context::with_git_operation,
         push_branch::push_branch_ref,
         runtime::{GitRuntime, GitRuntimeOptions},
         service_errors::git_service_error,
+        tests::with_git_operation,
         types::GitCommandOptions,
     },
 };

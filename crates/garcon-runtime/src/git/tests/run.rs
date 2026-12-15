@@ -22,11 +22,12 @@ use tokio::task::{JoinHandle, LocalSet, spawn_blocking};
 use tokio::time::{advance, pause};
 use tokio_util::sync::CancellationToken;
 
+use super::with_git_operation;
 use crate::ChildEnvironment;
 
 use super::super::operation_context::{
     check_git_cancelled, git_mutation_dispatched, git_output_truncated, is_git_cancellation,
-    with_git_operation, with_git_operation_with_environment,
+    with_git_operation_with_environment,
 };
 use super::super::run::{
     GitOutputLimitError, assert_git_repository, git_command_env, read_git_blob_prefix,

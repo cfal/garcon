@@ -1,3 +1,7 @@
+use garcon_interface::{abort_signal::AbortSignal, resources::ExecutorResult};
+use std::{future::Future, time::Duration};
+use tokio_util::sync::CancellationToken;
+
 mod commit_history;
 mod commit_message;
 pub(super) mod comparison;
@@ -34,3 +38,19 @@ mod worktrees;
 pub(super) use executor_path_safety::record_metadata_entry;
 #[cfg(unix)]
 pub(super) use untracked_normalization::notify_scratch_index_copied;
+
+pub(super) async fn with_git_operation<T, Fut>(
+    root: &str,
+    caller: Option<&AbortSignal>,
+    timeout: Option<Duration>,
+    mutation: bool,
+    operation: impl FnOnce(CancellationToken) -> Fut,
+) -> ExecutorResult<T>
+where
+    Fut: Future<Output = ExecutorResult<T>>,
+{
+    super::operation_context::with_git_operation_with_environment(
+        root, caller, timeout, mutation, None, operation,
+    )
+    .await
+}
