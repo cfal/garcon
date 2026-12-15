@@ -1,6 +1,7 @@
 use std::error::Error;
 use std::rc::Rc;
 
+use garcon_base::log::PhaseTimer;
 use garcon_contract::browser::{
     BrowserActor, BrowserAgentAutomationResponse, BrowserAgentList, BrowserAgentPolicy,
     BrowserAgentTab, BrowserAgentTabResponse, BrowserAutomateHttpRequest, BrowserAutomationRequest,
@@ -149,24 +150,31 @@ impl BrowserRoutes {
             }
             Operation::Open => {
                 let request: BrowserOpenHttpRequest = decode(body)?;
-                let service = self.service(context, &request.executor_id).await?;
-                let response = service
-                    .open(
-                        BrowserOpenRequest {
-                            actor: self.actor(context),
-                            url: request.url,
-                            viewport: request.viewport,
-                        },
-                        dispatch,
+                let acquire = PhaseTimer::start("browser-controller", "service");
+                let service = acquire.result(self.service(context, &request.executor_id).await)?;
+                let dispatch_timer = PhaseTimer::start("browser-controller", "open");
+                let response = dispatch_timer.result(
+                    service
+                        .open(
+                            BrowserOpenRequest {
+                                actor: self.actor(context),
+                                url: request.url,
+                                viewport: request.viewport,
+                            },
+                            dispatch,
+                        )
+                        .await,
+                )?;
+                let confirm = PhaseTimer::start("browser-controller", "confirmation");
+                confirm.result(
+                    self.confirmed_tab_response(
+                        context,
+                        service.as_ref(),
+                        StatusCode::CREATED,
+                        response,
                     )
-                    .await?;
-                self.confirmed_tab_response(
-                    context,
-                    service.as_ref(),
-                    StatusCode::CREATED,
-                    response,
+                    .await,
                 )
-                .await
             }
             Operation::Close => {
                 let request: BrowserCloseHttpRequest = decode(body)?;
@@ -325,7 +333,8 @@ impl BrowserRoutes {
     ) -> Result<RouteResponse, Box<dyn Error>> {
         self.confirm_dialog(context, service, &response.runtime_id, &mut response.tab)
             .await;
-        tab_response(context, status, response)
+        PhaseTimer::start("browser-controller", "serialize")
+            .result(tab_response(context, status, response))
     }
 
     async fn confirm_dialog(
@@ -335,7 +344,9 @@ impl BrowserRoutes {
         runtime_id: &str,
         tab: &mut BrowserTab,
     ) {
+        let dialog = PhaseTimer::start("browser-controller", "dialog");
         if !context.is_cli() || tab.dialog.is_none() || tab.holder == BrowserHolder::User {
+            dialog.finish("skipped");
             return;
         }
         let inventory = tokio::time::timeout(
@@ -345,6 +356,11 @@ impl BrowserRoutes {
         .await
         .ok()
         .and_then(Result::ok);
+        dialog.finish(if inventory.is_some() {
+            "checked"
+        } else {
+            "unconfirmed"
+        });
         retain_confirmed_dialog(runtime_id, tab, inventory.as_ref());
     }
 

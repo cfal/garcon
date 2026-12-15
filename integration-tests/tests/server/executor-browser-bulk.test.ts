@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { BrowserCloseResponse, BrowserTabResponse } from '../../../contract/browser.js';
+import { exerciseStartup, startupCases } from '../../support/browser-startup.js';
 import { BrowserPreview } from '../../support/browser-preview.js';
 import { browserEnvironment, browserEvent, browserExecutablePath } from '../../support/browser-fixture.js';
 import { controllerToWorkerDirection, withBulkFixture } from '../../support/executor-bulk-fixture.js';
@@ -189,4 +190,11 @@ for (const backend of remoteLaneBackends()) {
       server.stop(true);
     }
   }, 120_000);
+}
+
+for (const backend of remoteLaneBackends()) {
+  for (const scenario of startupCases) {
+    test.skipIf(!browserExecutablePath || process.platform !== 'linux')(`browser startup ${scenario} (${backend})`,
+      () => exerciseStartup(backend, scenario), 75_000);
+  }
 }
