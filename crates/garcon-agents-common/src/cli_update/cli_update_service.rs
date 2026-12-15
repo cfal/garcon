@@ -275,15 +275,12 @@ impl CliUpdateService {
         Ok(())
     }
 
-    async fn execute(
+    async fn run_installer(
         &self,
-        resolved: &str,
-        action: CliUpdateAction,
-        env: Environment,
-        snapshot: InstalledStatus,
-    ) -> ExecutorResult<()> {
-        let result = self
-            .0
+        action: &CliUpdateAction,
+        env: &Environment,
+    ) -> std::io::Result<BoundedCommandResult> {
+        self.0
             .options
             .installer_locks
             .run_exclusive_with_wait(
@@ -317,7 +314,17 @@ impl CliUpdateService {
                     .await
                 },
             )
-            .await?;
+            .await
+    }
+
+    async fn execute(
+        &self,
+        resolved: &str,
+        action: CliUpdateAction,
+        env: Environment,
+        snapshot: InstalledStatus,
+    ) -> ExecutorResult<()> {
+        let result = self.run_installer(&action, &env).await?;
         test_fault::maybe_panic(EXECUTE_SITE);
         self.0.latest_versions.clear();
         if let Some(on_updated) = &self.0.options.on_updated {
@@ -772,3 +779,6 @@ fn failure_reason(result: &BoundedCommandResult) -> String {
             .map_or("no output", String::as_str),
     )
 }
+
+#[cfg(all(test, windows))]
+mod custody;

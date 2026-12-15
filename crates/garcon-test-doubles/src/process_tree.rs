@@ -105,11 +105,16 @@ impl TreeProbe {
     }
 
     async fn release_pair(self) -> (TcpStream, Descendant) {
+        let (mut leader, child) = self.connected_pair().await;
+        leader.write_u8(1).await.unwrap();
+        (leader, child)
+    }
+
+    pub async fn connected_pair(self) -> (TcpStream, Descendant) {
         let (mut leader, _) = self.listener.accept().await.unwrap();
         assert_eq!(leader.read_u8().await.unwrap(), 0);
         let (mut child, _) = self.listener.accept().await.unwrap();
         assert_eq!(child.read_u8().await.unwrap(), 1);
-        leader.write_u8(1).await.unwrap();
         (leader, Descendant(child))
     }
 }

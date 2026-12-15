@@ -367,6 +367,18 @@ jobs:
           grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log" || failed=1
           exit "$failed"
 
+      - name: Test provider CLI update descendant custody
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/cli-update-custody.log"
+          suite=cli_update::cli_update_service::custody
+          cargo test --locked -p garcon-agents-common --lib "$suite::" >"$log" 2>&1 || { cat "$log"; exit 1; }
+          cat "$log"
+          for case in leader_exit cancellation timeout; do
+            grep -Fxq "test ${suite}::${case}_sweeps_descendants ... ok" "$log"
+          done
+          grep -q '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$log"
+
       - name: Test Codex app-server reap and observation loss
         shell: bash
         run: |
