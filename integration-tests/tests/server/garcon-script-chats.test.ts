@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatScriptPolicySnapshot, ExecutorScriptPolicySnapshot, ScriptDefaults } from '../../../contract/script-permissions.js';
+import type { ChatScriptPolicySnapshot, ScriptDefaults } from '../../../contract/script-permissions.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
-import { withTimeout } from '../../support/deferred.js';
+import { allowWorkspaceReads, directScriptRunner } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 type RunScript = (source: string, pending?: () => Promise<void>) => Promise<unknown>;
@@ -16,9 +16,7 @@ function withChatScripts(
   return withIntegrationFixture(name, async fixture => {
     const { client, directAgents, executionDirs, fakeProviders } = fixture;
     if (client.executorId !== 'local') {
-      const route = `/api/v1/script-permissions/executors/${client.executorId}`;
-      const { policyRevision, cliPermissions, allowExecutorManagement } = await client.get<ExecutorScriptPolicySnapshot>(route);
-      await client.put(route, { policyRevision, cliPermissions, allowExecutorManagement, scriptLimits: { allowWorkspaceReads: true } });
+      await allowWorkspaceReads(fixture);
     }
     const chatId = fixture.newChatId();
     const recipient = fixture.newChatId();
@@ -27,25 +25,15 @@ function withChatScripts(
       chatId: recipient, content: 'Synthetic recipient', projectPath, agent: directAgents.openAiResponses,
     });
     expect((await client.waitForTurnTerminal(recipient, seed.turnId)).type).toBe('agent-run-finished');
-    let sequence = 0;
-    async function run(source: string, pending?: () => Promise<void>): Promise<unknown> {
-      const content = `Synthetic chat operation ${++sequence}`;
-      const initial = fakeProviders.openAi.holdNext({ lastUserText: content });
-      const reply = fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
-      const input = { chatId, content, projectPath, agent: directAgents.openAi };
-      const turn = sequence === 1 ? await client.startDirectChat(input) : await client.runDirectChat(input);
-      await withTimeout(initial.received, 15_000, () => `Missing initial request for ${source}`);
-      expect(initial.releaseText(`<garcon-script>\n${source}\n</garcon-script>`)).toBeTrue();
-      expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
-      await pending?.();
-      const { lastUserText } = await withTimeout(reply.received, 15_000, () => `Missing result for ${source}`);
-      const cursor = client.markEvents();
-      expect(reply.releaseText('Synthetic acknowledgement')).toBeTrue();
-      expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
-      const match = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(lastUserText);
-      if (!match) throw new Error(`Malformed result for ${source}`);
-      return JSON.parse(match[1]);
-    }
+    const execute = directScriptRunner(fixture, chatId);
+    const run: RunScript = (source, pending) => execute(sequence => ({
+      source, pending,
+      content: `Synthetic chat operation ${sequence}`,
+      missingRequest: `Missing initial request for ${source}`,
+      missingResult: `Missing result for ${source}`,
+      malformedResult: `Malformed result for ${source}`,
+      acknowledgement: 'Synthetic acknowledgement',
+    }));
     await exercise(fixture, chatId, recipient, run);
     expect(fakeProviders.openAiResponses.requests().map(request => request.lastUserText)).toEqual(['Synthetic recipient']);
   }, {

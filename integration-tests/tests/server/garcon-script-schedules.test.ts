@@ -1,11 +1,9 @@
 import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type {
-  ChatScriptPolicySnapshot, ExecutorScriptPolicySnapshot, ScriptDefaults, WorkspaceScriptPolicySnapshot,
-} from '../../../contract/script-permissions.js';
+import type { ScriptDefaults } from '../../../contract/script-permissions.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
-import { withTimeout } from '../../support/deferred.js';
+import { allowWorkspaceReads, directScriptRunner, setChatScriptRules } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 const future = '2099-01-01T09:00:00.000Z';
@@ -15,50 +13,21 @@ const recurring = {
   busy: 'skip', body: 'Synthetic recurring reminder',
 };
 
-async function allowWorkspaceReads({ client }: IntegrationFixture) {
-  const scriptLimits = { allowWorkspaceReads: true };
-  if (client.executorId === 'local') {
-    const route = '/api/v1/script-permissions/workspace';
-    const { policyRevision, scriptsEnabled, scriptDefaults, cliDefaults } = await client.get<WorkspaceScriptPolicySnapshot>(route);
-    await client.put(route, { policyRevision, scriptsEnabled, scriptDefaults, cliDefaults, localScriptLimits: scriptLimits });
-  } else {
-    const route = `/api/v1/script-permissions/executors/${client.executorId}`;
-    const { policyRevision, cliPermissions, allowExecutorManagement } = await client.get<ExecutorScriptPolicySnapshot>(route);
-    await client.put(route, { policyRevision, cliPermissions, allowExecutorManagement, scriptLimits });
-  }
-}
-
 function scheduleChat(fixture: IntegrationFixture) {
-  const { client, fakeProviders: { openAi } } = fixture;
   const chatId = fixture.newChatId();
-  const route = '/api/v1/chats/script-permissions';
-  let sequence = 0;
+  const run = directScriptRunner(fixture, chatId);
 
-  async function rules(rules: ScriptDefaults) {
-    const { policyRevision, transcriptViewId, agentOwnershipEpoch } =
-      await client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
-    await client.put(route, {
-      chatId, policyRevision, transcriptViewId, agentOwnershipEpoch, scriptPermissions: { mode: 'custom', rules },
-    });
+  function rules(rules: ScriptDefaults) {
+    return setChatScriptRules(fixture, chatId, rules);
   }
 
-  async function call(operation: string, options?: object) {
-    const content = `Synthetic schedule request ${++sequence}`;
-    const initial = openAi.holdNext({ lastUserText: content });
-    const reply = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
-    const input = { chatId, content, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi };
-    const turn = sequence === 1 ? await client.startDirectChat(input) : await client.runDirectChat(input);
-    await initial.received;
-    const source = `return ${operation}(${options ? JSON.stringify(options) : ''})`;
-    expect(initial.releaseText(`<garcon-script>\n${source}\n</garcon-script>`)).toBe(true);
-    expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
-    const received = await withTimeout(reply.received, 15_000, () => `Missing result for ${operation}`);
-    const cursor = client.markEvents();
-    expect(reply.releaseText('Synthetic result acknowledged.')).toBe(true);
-    expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
-    const match = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(received.lastUserText);
-    if (!match) throw new Error(`Malformed result for ${operation}`);
-    return JSON.parse(match[1]) as Record<string, unknown>;
+  function call(operation: string, options?: object) {
+    return run(sequence => ({
+      source: `return ${operation}(${options ? JSON.stringify(options) : ''})`,
+      content: `Synthetic schedule request ${sequence}`,
+      missingResult: `Missing result for ${operation}`,
+      malformedResult: `Malformed result for ${operation}`,
+    }));
   }
 
   async function write(operation: string, options: object, revision: number, scheduleId?: string) {
@@ -172,6 +141,19 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
     expect(typeof receipt.schedule_id).toBe('string');
     expect(typeof receipt.next_run_at).toBe('string');
     const relativeId = { schedule_id: receipt.schedule_id };
+    const beforeInvalidWrites = await client.getScheduledPrompts();
+    for (const body of ['end\r', 'invalid\u0001control', 'x'.repeat(64_420)]) {
+      const definition = { every: '1h', body, expected_revision: 6 };
+      for (const [operation, options] of [
+        ['create_schedule', definition],
+        ['update_schedule', { ...relativeId, ...definition }],
+      ] as const) {
+        expect(await owner.call(operation, options)).toMatchObject({
+          status: 'error', effects: [], error: { code: 'INVALID_ARGUMENT' },
+        });
+        expect(await client.getScheduledPrompts()).toEqual(beforeInvalidWrites);
+      }
+    }
     await owner.read('list_schedules', undefined, {
       revision: 6, total: 1, items: [{ ...relativeId, enabled: true, next_run_at: receipt.next_run_at }],
     });

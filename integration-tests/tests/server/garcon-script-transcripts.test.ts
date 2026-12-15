@@ -1,11 +1,9 @@
 import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type {
-  ChatScriptPolicySnapshot, ExecutorScriptPolicySnapshot, ScriptDefaults, WorkspaceScriptPolicySnapshot,
-} from '../../../contract/script-permissions.js';
+import type { ScriptDefaults } from '../../../contract/script-permissions.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
-import { withTimeout } from '../../support/deferred.js';
+import { allowWorkspaceReads, directScriptRunner, setChatScriptRules as setRules } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 interface DocumentPage {
@@ -39,48 +37,15 @@ async function prepareControllerWorkspace({ workspace }: { workspace: string }) 
   }));
 }
 
-async function allowWorkspaceReads({ client }: IntegrationFixture) {
-  const scriptLimits = { allowWorkspaceReads: true };
-  if (client.executorId === 'local') {
-    const route = '/api/v1/script-permissions/workspace';
-    const { policyRevision, scriptsEnabled, scriptDefaults, cliDefaults } = await client.get<WorkspaceScriptPolicySnapshot>(route);
-    await client.put(route, { policyRevision, scriptsEnabled, scriptDefaults, cliDefaults, localScriptLimits: scriptLimits });
-  } else {
-    const route = `/api/v1/script-permissions/executors/${client.executorId}`;
-    const { policyRevision, cliPermissions, allowExecutorManagement } = await client.get<ExecutorScriptPolicySnapshot>(route);
-    await client.put(route, { policyRevision, cliPermissions, allowExecutorManagement, scriptLimits });
-  }
-}
-
-async function setRules({ client }: IntegrationFixture, chatId: string, rules: ScriptDefaults) {
-  const route = '/api/v1/chats/script-permissions';
-  const { policyRevision, transcriptViewId, agentOwnershipEpoch } =
-    await client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
-  await client.put(route, {
-    chatId, policyRevision, transcriptViewId, agentOwnershipEpoch, scriptPermissions: { mode: 'custom', rules },
-  });
-}
-
 function scriptRunner(fixture: IntegrationFixture, chatId: string) {
-  const { client, fakeProviders: { openAi } } = fixture;
-  let sequence = 0;
-  return async (source: string) => {
-    const content = `Synthetic transcript request ${++sequence}`;
-    const initial = openAi.holdNext({ lastUserText: content });
-    const reply = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
-    const input = { chatId, content, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi };
-    const turn = sequence === 1 ? await client.startDirectChat(input) : await client.runDirectChat(input);
-    await withTimeout(initial.received, 15_000, () => 'Missing script request');
-    expect(initial.releaseText(`<garcon-script>\n${source}\n</garcon-script>`)).toBe(true);
-    expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
-    const received = await withTimeout(reply.received, 15_000, () => `Missing transcript result ${sequence}`);
-    const cursor = client.markEvents();
-    expect(reply.releaseText('Synthetic result acknowledged.')).toBe(true);
-    expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
-    const match = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(received.lastUserText);
-    if (!match) throw new Error('Missing script result envelope');
-    return JSON.parse(match[1]) as Record<string, unknown>;
-  };
+  const run = directScriptRunner(fixture, chatId);
+  return (source: string) => run(sequence => ({
+    source,
+    content: `Synthetic transcript request ${sequence}`,
+    missingRequest: 'Missing script request',
+    missingResult: `Missing transcript result ${sequence}`,
+    malformedResult: 'Missing script result envelope',
+  }));
 }
 
 async function seedChat(fixture: IntegrationFixture, content: string) {
@@ -234,6 +199,7 @@ test('Python start_chat copies prior history and keeps child work out of the par
     expect(source).toContainEqual(later);
     expect(source).not.toContainEqual(childPrompt);
     expect(copied).toContainEqual(expect.objectContaining({ type: 'user-message', content: 'Synthetic transcript request 1' }));
+    expect(copied).toContainEqual(expect.objectContaining({ type: 'user-message', content: 'Synthetic transcript request 3' }));
     expect(copied).toContainEqual(childPrompt);
     expect(copied).not.toContainEqual(display);
     expect(copied).not.toContainEqual(later);
@@ -243,7 +209,8 @@ test('Python start_chat copies prior history and keeps child work out of the par
 test('Python fork requires workspace access, both grants and a safe source', async () => {
   await withIntegrationFixture('script-fork', async fixture => {
     const { client } = fixture;
-    const source = await seedChat(fixture, 'Synthetic fork history');
+    const history = 'Synthetic fork history';
+    const source = await seedChat(fixture, history);
     const emitter = fixture.newChatId();
     const run = scriptRunner(fixture, emitter);
     const fork = `return fork_chat({"chat_id":"${source}", "allow_handoff_fork":True})`;
@@ -260,14 +227,44 @@ test('Python fork requires workspace access, both grants and a safe source', asy
     });
     expect((await client.listChats()).sessions.map(chat => chat.id).sort()).toEqual([source, emitter].sort());
     await setRules(fixture, source, { manage_chats: 'deny' });
+    const { openAi } = fixture.fakeProviders;
+    const priorRequests = new Set(openAi.requests().map(request => request.id));
+    const beforeFork = client.markEvents();
     const result = await run(fork);
     expect(result.status).toBe('ok');
     const { chat_id: forkId } = result.value as { chat_id: string };
     expect(typeof forkId).toBe('string');
     expect(result.effects).toEqual([{ kind: 'workspace', operation: 'fork_chat', callIndex: 0, status: 'accepted' }]);
     expect([source, emitter]).not.toContain(forkId);
-    expect((await client.listChats()).sessions.map(chat => chat.id).sort()).toEqual([source, emitter, forkId].sort());
+    const { sessions } = await client.listChats();
+    expect(sessions.map(chat => chat.id).sort()).toEqual([source, emitter, forkId].sort());
+    expect(sessions.find(chat => chat.id === forkId)).toMatchObject({ isProcessing: false });
+    expect((await client.getExecutionControl(forkId)).queue).toMatchObject({
+      entries: [], steeringEntryId: null, recentlyDispatched: [],
+    });
     expect((await client.getMessages(forkId)).messages.some(({ message }) =>
-      message.type === 'user-message' && message.content === 'Synthetic fork history')).toBe(true);
+      message.type === 'user-message' && message.content === history)).toBe(true);
+    expect(openAi.requests().some(request =>
+      !priorRequests.has(request.id) && JSON.stringify(request.body.messages).includes(history))).toBe(false);
+    expect(client.eventsSince(beforeFork).filter(event =>
+      ((event.type === 'chat-processing-updated' && event.phase !== null)
+        || event.type === 'agent-run-finished' || event.type === 'agent-run-failed')
+      && event.chatId === forkId)).toEqual([]);
+
+    await setRules(fixture, emitter, { fork_chat: 'allow', copy_history: 'allow', manage_chats: 'allow' });
+    const pinned = await run([
+      `child = fork_chat({"chat_id":"${source}", "allow_handoff_fork":True})`,
+      'pin_chat(child)',
+      'return child',
+    ].join('\n'));
+    expect(pinned).toMatchObject({
+      status: 'ok',
+      effects: [
+        { kind: 'workspace', operation: 'fork_chat', callIndex: 0, status: 'accepted' },
+        { kind: 'workspace', operation: 'pin_chat', callIndex: 1, status: 'accepted' },
+      ],
+    });
+    const pinnedId = (pinned.value as { chat_id: string }).chat_id;
+    expect((await client.listChats()).sessions.find(chat => chat.id === pinnedId)).toMatchObject({ isPinned: true });
   }, { prepareControllerWorkspace });
 }, 120_000);
