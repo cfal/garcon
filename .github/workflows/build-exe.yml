@@ -203,7 +203,7 @@ jobs:
   linux-check:
     name: build-exe
     needs: build-exe
-    if: ${{ always() && github.event_name == 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
       - env:
