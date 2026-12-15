@@ -1,8 +1,6 @@
 use garcon_contract::{
-    chat_id::ChatId,
-    chat_row_contracts::{AddChatRowRequest, parse_add_chat_row_request},
-    chat_tags_contracts::SetChatTagsRequest,
-    chat_title_contracts::UpdateChatTitleRequest,
+    chat_id::ChatId, chat_row_contracts::AddChatRowRequest,
+    chat_tags_contracts::SetChatTagsRequest, chat_title_contracts::UpdateChatTitleRequest,
 };
 use http::Method;
 use serde_json::{Value, json};
@@ -16,7 +14,7 @@ const OTHER_CHAT_ID: &str = "1785337200123457";
 const UNKNOWN_OUTCOME: &str = "mutation outcome is unknown; inspect the current value or operation status before retrying. No automatic retry was made.";
 
 fn row_request(presentation: Value) -> AddChatRowRequest {
-    parse_add_chat_row_request(&json!({
+    AddChatRowRequest::decode(&json!({
         "clientRequestId": "request-1",
         "clientMessageId": "message-1",
         "chatId": CHAT_ID,

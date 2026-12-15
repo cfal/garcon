@@ -2007,7 +2007,7 @@ fn chat_row_contracts_recordings() {
         Ok(match function {
             "parseChatRowContent" => json!(parse_chat_row_content(&value).map_err(error)?),
             "parseChatRowTitle" => optional_record(parse_chat_row_title(&value).map_err(error)?),
-            "parseAddChatRowRequest" => json!(parse_add_chat_row_request(&value).map_err(error)?),
+            "parseAddChatRowRequest" => json!(AddChatRowRequest::decode(&value).map_err(error)?),
             "parseChatRowTargetResponse" => confirmed_response::<ChatRowTargetResponse>(
                 function,
                 &value,

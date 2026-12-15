@@ -1,5 +1,5 @@
 use garcon_cases::{CaseError, replay, text};
-use garcon_contract::chat_row_contracts::parse_add_chat_row_request;
+use garcon_contract::chat_row_contracts::AddChatRowRequest;
 use garcon_js::json::{from_slice, parse_well_formed};
 use serde_json::Value;
 
@@ -11,7 +11,7 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         .ok_or_else(|| CaseError::undeliverable("expected JSON text"))?;
     let body = parse_well_formed(input)
         .map_err(|error| CaseError::new("WellFormedJsonError", error.to_string()))?;
-    let request = parse_add_chat_row_request(&body)
+    let request = AddChatRowRequest::decode(&body)
         .map_err(|error| CaseError::new("CommandRequestValidationError", error.message))?;
     let serialized = serde_json::to_vec(&request).unwrap();
     from_slice(&serialized).map_err(|error| CaseError::undeliverable(error.to_string()))

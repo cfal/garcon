@@ -9,7 +9,6 @@ use garcon_base::{errors::NamedError, log::create_logger};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     chat_modes::{PermissionMode, ThinkingMode},
-    chat_row_contracts::parse_add_chat_row_request,
 };
 use garcon_interface::domain_error::as_domain_error;
 use garcon_js::{ManualClock, optional_nullable::OptionalNullable};
@@ -127,7 +126,7 @@ async fn row_service(
 }
 
 fn row_input() -> AddChatRowRequest {
-    parse_add_chat_row_request(&json!({
+    AddChatRowRequest::decode(&json!({
         "chatId":CHAT,"transcriptViewId":"fixture-view","clientRequestId":"first",
         "clientMessageId":"stable","presentation":{"style":"notice"},
         "format":"plain","disclosure":"expanded","content":"Synthetic row",
