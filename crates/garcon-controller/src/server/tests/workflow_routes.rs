@@ -50,7 +50,6 @@ async fn exchange(
 
 #[tokio::test]
 async fn simulation_through_the_composed_server_has_no_live_effect() {
-    garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
     LocalSet::new()
         .run_until(async {
             let (_root, _, controller) = start_with_http_chats(&[]).await;

@@ -723,6 +723,7 @@ mod tests {
     }
 
     pub(super) fn with_test_hooks(mut options: ControllerOptions) -> ControllerOptions {
+        garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
         let hooks = &mut options.resources.test;
         if let Some(clock) = hooks.clock.take() {
             options.clock = clock;
