@@ -578,15 +578,6 @@ impl ScheduledPromptScheduler {
         self.set_enabled_with_preview(request, None, check).await
     }
 
-    pub async fn set_enabled_from_browser(
-        self: &Rc<Self>,
-        request: SetScheduledPromptEnabledRequest,
-        signal: &tokio_util::sync::CancellationToken,
-    ) -> ExecutorResult<ScheduledPromptsSnapshot> {
-        self.set_enabled_from_browser_checked(request, signal, || Ok(()))
-            .await
-    }
-
     pub async fn set_enabled_from_browser_checked(
         self: &Rc<Self>,
         request: SetScheduledPromptEnabledRequest,

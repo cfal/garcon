@@ -222,13 +222,14 @@ async fn skips_missed_workflow_slots_without_consuming_the_grant_and_dispatches_
     assert_eq!(last.chat_id, None);
     let error = f
         .scheduler
-        .set_enabled_from_browser(
+        .set_enabled_from_browser_checked(
             SetScheduledPromptEnabledRequest {
                 id,
                 enabled: true,
                 expected_revision: f.store.revision(),
             },
             &CancellationToken::new(),
+            || Ok(()),
         )
         .await
         .unwrap_err();
@@ -282,13 +283,14 @@ async fn an_unknown_start_survives_restart_and_neither_enable_nor_next_slot_can_
     );
     let error = restarted
         .scheduler
-        .set_enabled_from_browser(
+        .set_enabled_from_browser_checked(
             SetScheduledPromptEnabledRequest {
                 id,
                 enabled: true,
                 expected_revision: restarted.store.revision(),
             },
             &CancellationToken::new(),
+            || Ok(()),
         )
         .await
         .unwrap_err();
@@ -605,14 +607,14 @@ async fn preview_binds_the_exact_config_and_resume_needs_browser_revalidation() 
     dispatch.plan.set(2);
     assert!(
         f.scheduler
-            .set_enabled_from_browser(enable(true), &signal)
+            .set_enabled_from_browser_checked(enable(true), &signal, || Ok(()))
             .await
             .is_err()
     );
     assert!(!f.store.get(&id).unwrap().enabled);
     dispatch.plan.set(1);
     f.scheduler
-        .set_enabled_from_browser(enable(true), &signal)
+        .set_enabled_from_browser_checked(enable(true), &signal, || Ok(()))
         .await
         .unwrap();
     assert!(f.store.get(&id).unwrap().enabled);
@@ -643,13 +645,14 @@ async fn revoked_approver_cannot_fire_or_resume_an_enrolled_workflow() {
     );
     assert!(
         f.scheduler
-            .set_enabled_from_browser(
+            .set_enabled_from_browser_checked(
                 SetScheduledPromptEnabledRequest {
                     id,
                     enabled: true,
                     expected_revision: f.store.revision(),
                 },
-                &CancellationToken::new()
+                &CancellationToken::new(),
+                || Ok(())
             )
             .await
             .is_err()
