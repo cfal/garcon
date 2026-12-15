@@ -1005,3 +1005,14 @@ async fn a_corrupt_state_file_is_reported_where_other_failures_take_the_bad_requ
     assert_eq!(reply.headers(), plain.headers());
     assert_eq!(reply.body(), plain.body());
 }
+
+#[test]
+fn the_refusal_status_and_the_error_status_fall_back_alike_for_every_status() {
+    for status in 0..=u16::MAX {
+        assert_eq!(
+            garcon_base::http_error::status_code(status).as_u16(),
+            garcon_contract::public_refusal::ErrorStatus::or_internal_server_error(status).as_u16(),
+            "{status}"
+        );
+    }
+}

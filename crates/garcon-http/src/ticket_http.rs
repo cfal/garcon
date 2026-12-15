@@ -81,14 +81,9 @@ fn ticket_route_failure(error: Box<dyn Error>) -> RouteResult {
         )
         .into_response();
     };
-    let envelope = Envelope::new(
-        StatusCode::from_u16(refusal.status)?,
-        refusal.code.to_owned(),
-        refusal.message,
-        refusal.retryable,
-    )
-    .with_field("currentTicket", current_ticket)?
-    .with_field("currentComment", current_comment)?;
+    let envelope = Envelope::refusal(refusal)
+        .with_field("currentTicket", current_ticket)?
+        .with_field("currentComment", current_comment)?;
     RouteError::from(envelope).into_response()
 }
 

@@ -69,12 +69,7 @@ impl RouteError {
     }
 
     pub(crate) fn refusal(refusal: garcon_contract::public_refusal::PublicRefusal<'_>) -> Self {
-        Self::envelope(
-            garcon_base::http_error::status_code(refusal.status),
-            refusal.code.to_owned(),
-            refusal.message,
-            refusal.retryable,
-        )
+        Self::from(Envelope::refusal(refusal))
     }
 
     pub(crate) fn envelope_with_details(
@@ -369,6 +364,15 @@ impl Envelope {
         Self::fixed(
             status,
             HttpErrorResponse::new(message, code, retryable, None),
+        )
+    }
+
+    pub(crate) fn refusal(refusal: garcon_contract::public_refusal::PublicRefusal<'_>) -> Self {
+        Self::new(
+            status_code(refusal.status),
+            refusal.code.to_owned(),
+            refusal.message,
+            refusal.retryable,
         )
     }
 

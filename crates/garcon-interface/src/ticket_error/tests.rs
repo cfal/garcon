@@ -118,3 +118,36 @@ fn a_ticket_error_resolves_to_its_public_refusal_and_snapshots_and_no_other_erro
         None
     );
 }
+
+#[test]
+fn a_plain_domain_error_outside_the_error_statuses_resolves_to_an_internal_error_refusal() {
+    for (status, retryable) in [
+        (0, false),
+        (200, true),
+        (399, false),
+        (600, true),
+        (999, false),
+        (u16::MAX, true),
+    ] {
+        let domain = DomainError::new(
+            ErrorCode::VALIDATION_FAILED,
+            "Synthetic out-of-range refusal",
+            status,
+            retryable,
+        );
+        assert_eq!(
+            ticket_refusal(&domain),
+            Some(TicketRefusal {
+                refusal: PublicRefusal {
+                    status: 500,
+                    code: "VALIDATION_FAILED",
+                    message: "Synthetic out-of-range refusal",
+                    retryable,
+                },
+                current_ticket: None,
+                current_comment: None,
+            }),
+            "{status}"
+        );
+    }
+}

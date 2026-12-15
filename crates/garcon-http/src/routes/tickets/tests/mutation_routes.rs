@@ -430,7 +430,7 @@ async fn returns_conflict_snapshots_and_typed_policies_without_raw_storage_error
                 let policy = ticket_error_policy(code);
                 let failure = || ticket_error(registered, "Synthetic domain error");
                 let reply = ticket_error_response(failure().into()).unwrap();
-                assert_eq!(reply.status().as_u16(), policy.status, "{registered}");
+                assert_eq!(reply.status().as_u16(), policy.status.as_u16(), "{registered}");
                 assert_eq!(reply.headers().len(), 2, "{registered}");
                 assert_eq!(
                     str::from_utf8(reply.body().as_deref().unwrap()).unwrap(),
@@ -444,7 +444,7 @@ async fn returns_conflict_snapshots_and_typed_policies_without_raw_storage_error
                 let reply = RouteError::reported(Box::new(failure()))
                     .into_response()
                     .unwrap();
-                assert_eq!(reply.status().as_u16(), policy.status, "{registered}");
+                assert_eq!(reply.status().as_u16(), policy.status.as_u16(), "{registered}");
                 let bytes = reply.body().as_ref().expect("error JSON");
                 let body: Value = garcon_js::json::from_slice(bytes).unwrap();
                 assert_eq!(body["errorCode"], registered.as_str());
@@ -507,6 +507,39 @@ fn answers_every_ticket_error_code_with_its_policy_status_and_exact_bytes() {
                 code.as_str(),
             ),
             "{code}"
+        );
+    }
+}
+
+#[test]
+fn answers_a_plain_domain_error_outside_the_error_statuses_as_an_internal_error_with_its_code() {
+    for (status, retryable) in [
+        (0, false),
+        (200, true),
+        (399, false),
+        (600, true),
+        (999, false),
+        (u16::MAX, true),
+    ] {
+        let reply = ticket_error_response(Box::new(DomainError::new(
+            ErrorCode::VALIDATION_FAILED,
+            "Synthetic out-of-range refusal",
+            status,
+            retryable,
+        )))
+        .unwrap();
+        assert_eq!(
+            reply.status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{status}"
+        );
+        assert_eq!(reply.headers().len(), 2, "{status}");
+        assert_eq!(
+            str::from_utf8(reply.body().as_deref().unwrap()).unwrap(),
+            format!(
+                r#"{{"success":false,"error":"Synthetic out-of-range refusal","errorCode":"VALIDATION_FAILED","retryable":{retryable}}}"#
+            ),
+            "{status}"
         );
     }
 }
