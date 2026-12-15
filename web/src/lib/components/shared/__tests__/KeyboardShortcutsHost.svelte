@@ -251,6 +251,12 @@
 	</div>
 {/if}
 
+{#if focusOwner === 'chat'}
+	<div data-workspace-surface-id={CANONICAL_CHAT_SURFACE_ID}>
+		<textarea aria-label="Chat input"></textarea>
+	</div>
+{/if}
+
 {#if focusOwner === 'terminal'}
 	<div data-workspace-surface-id="terminal:one">
 		<input aria-label="Terminal input" />

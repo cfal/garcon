@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 import { CANONICAL_CHAT_SURFACE_ID as CHAT_SURFACE_ID } from '$lib/workspace/canonical-layout.js';
+import { assignGlobalShortcut } from '$lib/workspace/global-shortcuts.js';
 import KeyboardShortcutsHost from './KeyboardShortcutsHost.svelte';
 
 function createMockAppShell() {
@@ -918,22 +919,71 @@ describe('KeyboardShortcuts', () => {
 		expect(localHandler).not.toHaveBeenCalled();
 	});
 
-	it('does not navigate chat items while a workspace surface owns focus', () => {
-		const navigation = createMockNavigation();
+	it.each([
+		['P', 'N'],
+		['J', 'L'],
+	] as const)(
+		'navigates from a focused chat input with Ctrl-Shift-%s and Ctrl-Shift-%s',
+		(above, below) => {
+			const navigation = createMockNavigation();
+			const binding = (key: string) => ({ key: key.toLowerCase(), ctrl: true, shift: true });
+			const first = assignGlobalShortcut({}, 'navigate-chat-above', binding(above));
+			const { overrides } = assignGlobalShortcut(
+				first.overrides,
+				'navigate-chat-below',
+				binding(below),
+			);
+			const onFocusPreviousTab = vi.fn(() => true);
+			const onFocusNextTab = vi.fn(() => true);
+			render(KeyboardShortcutsHost, {
+				appShell: createMockAppShell(),
+				navigation,
+				focusOwner: 'chat',
+				globalShortcuts: overrides,
+				onFocusPreviousTab,
+				onFocusNextTab,
+			});
 
-		render(KeyboardShortcutsHost, {
-			appShell: createMockAppShell(),
-			navigation,
-			onToggleCommandMenu: vi.fn(),
-			focusOwner: 'chat',
-		});
+			const input = screen.getByRole('textbox', { name: 'Chat input' });
+			input.addEventListener('keydown', (event) => event.stopPropagation());
+			input.focus();
+			for (const key of [above, below]) {
+				const event = new KeyboardEvent('keydown', {
+					key,
+					ctrlKey: true,
+					shiftKey: true,
+					bubbles: true,
+					cancelable: true,
+				});
+				input.dispatchEvent(event);
+				expect(event.defaultPrevented).toBe(true);
+			}
+			expect(navigation.requestNavigateChatAbove).toHaveBeenCalledOnce();
+			expect(navigation.requestNavigateChatBelow).toHaveBeenCalledOnce();
+			expect(onFocusPreviousTab).not.toHaveBeenCalled();
+			expect(onFocusNextTab).not.toHaveBeenCalled();
+		},
+	);
 
-		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, shiftKey: true }));
-		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true, shiftKey: true }));
-
-		expect(navigation.requestNavigateChatAbove).not.toHaveBeenCalled();
-		expect(navigation.requestNavigateChatBelow).not.toHaveBeenCalled();
-	});
+	it.each(['file', 'terminal', 'browser'] as const)(
+		'leaves chat navigation keys to the %s surface',
+		(focusOwner) => {
+			const navigation = createMockNavigation();
+			render(KeyboardShortcutsHost, { appShell: createMockAppShell(), navigation, focusOwner });
+			for (const key of ['P', 'N']) {
+				const event = new KeyboardEvent('keydown', {
+					key,
+					ctrlKey: true,
+					shiftKey: true,
+					cancelable: true,
+				});
+				window.dispatchEvent(event);
+				expect(event.defaultPrevented).toBe(false);
+			}
+			expect(navigation.requestNavigateChatAbove).not.toHaveBeenCalled();
+			expect(navigation.requestNavigateChatBelow).not.toHaveBeenCalled();
+		},
+	);
 
 	it('keeps Ctrl-N assigned to New Chat', () => {
 		const appShell = createMockAppShell();

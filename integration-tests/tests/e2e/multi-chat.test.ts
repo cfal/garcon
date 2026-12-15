@@ -5,6 +5,39 @@ import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
 describe('Lightpanda multi-chat isolation', () => {
+  test('moves down and back up the sidebar from the focused composer', async () => {
+    await withE2eFixture('chat-shortcuts', async (fixture) => {
+      const { client, directAgents, executionDirs } = fixture.integration;
+      const below = fixture.integration.newChatId();
+      const above = fixture.integration.newChatId();
+      for (const chatId of [below, above]) {
+        const started = await client.startDirectChat({
+          chatId, content: 'Synthetic shortcut fixture', projectPath: executionDirs.project,
+          agent: directAgents.openAi,
+        });
+        await client.waitForTurnTerminal(chatId, started.turnId);
+      }
+      const app = new SpaDriver(fixture.page, fixture.integration);
+      await app.openChat(above);
+      await fixture.waitForSpaWebSocket();
+      await app.waitForSidebarChatIds('normal', [above, below]);
+      await fixture.page.waitForSelector('textarea[placeholder="Reply..."]:enabled');
+      for (const [key, target] of [['N', below], ['P', above]] as const) {
+        const consumed = await fixture.page.$eval('textarea[placeholder="Reply..."]', (input, key) => {
+          (input as HTMLTextAreaElement).focus();
+          const event = new KeyboardEvent('keydown', {
+            key, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
+          });
+          input.dispatchEvent(event);
+          return event.defaultPrevented;
+        }, key);
+        expect(consumed).toBe(true);
+        await app.waitForSelectedChat(target);
+      }
+      fixture.assertNoBrowserErrors();
+    });
+  });
+
   test('keeps concurrent direct chats isolated while switching in the sidebar', async () => {
     await withE2eFixture('multi-chat', async (fixture) => {
       await fixture.page.evaluateOnNewDocument(seedLocalSettings, {
