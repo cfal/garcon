@@ -1,12 +1,6 @@
-use super::{SCRIPT_MAX_VALUE_BYTES, script_fits_encoded};
+use super::{SCRIPT_MAX_VALUE_BYTES, present, script_fits_encoded};
 use crate::{chat_id::ChatId, safe_id::is_safe_id};
-use serde::{Deserialize, Deserializer, Serialize};
-
-fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    decoder: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(decoder).map(Some)
-}
+use serde::{Deserialize, Serialize};
 
 fn valid_page(limit: Option<u32>) -> bool {
     limit.is_none_or(|n| (1..=100).contains(&n))
@@ -33,14 +27,6 @@ pub struct ScriptChatStatus {
         skip_serializing_if = "Option::is_none"
     )]
     pub chat_id: Option<ChatId>,
-}
-
-impl ScriptChatStatus {
-    pub fn is_valid(&self) -> bool {
-        self.chat_id
-            .as_ref()
-            .is_none_or(|id| ChatId::parse_str(id.as_str()).is_ok())
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -224,10 +210,9 @@ mod tests {
 
     #[test]
     fn strict_discovery_options() {
-        assert!(
-            from_value::<ScriptChatStatus>(json!({}))
-                .unwrap()
-                .is_valid()
+        assert_eq!(
+            from_value::<ScriptChatStatus>(json!({})).unwrap().chat_id,
+            None
         );
         for invalid in [
             json!({"chat_id":null}),

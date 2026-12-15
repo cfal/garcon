@@ -1,8 +1,10 @@
 use garcon_contract::chat_id::ChatId;
 use garcon_contract::chat_search::ChatSearchResponse;
-use garcon_contract::chat_types::ChatMessage;
+use garcon_contract::chat_types::{ChatMessage, ToolUseChatMessage};
 use garcon_contract::garcon_ticket_result::TicketMutationReceipt;
-use garcon_contract::script::{SCRIPT_MAX_DEPTH, ScriptCall, ScriptCallResult};
+use garcon_contract::script::{
+    SCRIPT_MAX_DEPTH, ScriptCall, ScriptCallResult, ScriptExportChatResult,
+};
 use garcon_contract::ticket_commands::TicketReadPayload;
 use garcon_contract::workflow_workspace::WorkflowTicketReadResult;
 use garcon_contract::workspace_reads::{ListChatsPage, ReadChatWindow};
@@ -147,20 +149,12 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
             direct(result)
         }
         (Call::ExportChat(input), Answer::ExportChat(result))
-            if matches_chat(input.chat_id.as_ref(), &result.chat_id)
-                && input
-                    .limit_bytes
-                    .is_none_or(|limit| result.document.len() <= limit as usize)
-                && result.document.len() as u64 <= result.total_bytes =>
+            if valid_document_page(input.chat_id.as_ref(), input.limit_bytes, result) =>
         {
             direct(result)
         }
         (Call::ExportHandoff(input), Answer::ExportHandoff(result))
-            if matches_chat(input.chat_id.as_ref(), &result.chat_id)
-                && input
-                    .limit_bytes
-                    .is_none_or(|limit| result.document.len() <= limit as usize)
-                && result.document.len() as u64 <= result.total_bytes =>
+            if valid_document_page(input.chat_id.as_ref(), input.limit_bytes, result) =>
         {
             direct(result)
         }
@@ -218,6 +212,14 @@ fn projected_data(value: &impl Serialize) -> serde_json::Result<Json> {
     serde_json::to_value(value).map(project)
 }
 
+fn project_tool(tool: &ToolUseChatMessage, fields: &mut serde_json::Map<String, Json>) {
+    if let ToolUseChatMessage::External { namespace, .. } = tool
+        && namespace.is_null()
+    {
+        fields.remove("namespace");
+    }
+}
+
 pub fn read_window_data<Id: Serialize>(window: &ReadChatWindow<Id>) -> Conversion<Json> {
     let rows = window
         .messages
@@ -227,6 +229,15 @@ pub fn read_window_data<Id: Serialize>(window: &ReadChatWindow<Id>) -> Conversio
                 serde_json::to_value(&row.message).map_err(|_| "invalid host result")?;
             if let Some(fields) = message.as_object_mut() {
                 match &row.message {
+                    ChatMessage::ToolUse(tool) => project_tool(tool, fields),
+                    ChatMessage::PermissionRequest(request) => {
+                        if let Some(tool) = fields
+                            .get_mut("requestedTool")
+                            .and_then(Json::as_object_mut)
+                        {
+                            project_tool(&request.requested_tool, tool);
+                        }
+                    }
                     ChatMessage::CommandOutput(output) if output.context.is_none() => {
                         fields.remove("context");
                     }
@@ -286,6 +297,16 @@ pub(crate) fn plain_data(value: &Json, depth: usize) -> bool {
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
+}
+
+fn valid_document_page(
+    target: Option<&ChatId>,
+    limit: Option<u32>,
+    result: &ScriptExportChatResult,
+) -> bool {
+    matches_chat(target, &result.chat_id)
+        && limit.is_none_or(|bytes| result.document.len() <= bytes as usize)
+        && result.document.len() as u64 <= result.total_bytes
 }
 
 fn matches_chat(target: Option<&ChatId>, actual: &str) -> bool {

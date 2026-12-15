@@ -22,7 +22,11 @@ impl ScriptCall {
             return false;
         }
         match self {
-            Self::ChatId | Self::StopChat(_) | Self::DeleteChat(_) => true,
+            Self::ChatId
+            | Self::StopChat(_)
+            | Self::DeleteChat(_)
+            | Self::ChatStatus(_)
+            | Self::ForkChat(_) => true,
             Self::StartChat(start) => valid_start(start),
             Self::ResumeChat(resume) => {
                 valid_text(&resume.prompt, GARCON_START_PROMPT_MAX_BYTES)
@@ -48,7 +52,6 @@ impl ScriptCall {
             Self::SearchTranscripts(request) => accepts_script_search(request),
             Self::ReadChat(request) => accepts_script_read(request),
             Self::AddRow(input) => input.is_valid(),
-            Self::ChatStatus(input) => input.is_valid(),
             Self::ListAgents(input) => input.is_valid(),
             Self::ListModels(input) => input.is_valid(),
             Self::RenameChat(input) => input.is_valid(),
@@ -67,7 +70,6 @@ impl ScriptCall {
             Self::DeleteSchedule(input) => input.is_valid(),
             Self::ExportChat(input) => input.is_valid(),
             Self::ExportHandoff(input) => input.is_valid(),
-            Self::ForkChat(input) => input.is_valid(),
             Self::TicketWrite { reference, payload } => {
                 valid_ticket_reference(reference.as_deref())
                     && serde_json::to_value(payload).is_ok_and(|raw| {

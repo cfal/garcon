@@ -16,18 +16,6 @@ pub struct ScriptForkChatResult {
     pub chat_id: ChatId,
 }
 
-impl ScriptForkChat {
-    pub fn is_valid(&self) -> bool {
-        ChatId::parse_str(&self.chat_id).is_ok()
-    }
-}
-
-impl ScriptForkChatResult {
-    pub fn is_valid(&self) -> bool {
-        ChatId::parse_str(&self.chat_id).is_ok()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -37,7 +25,7 @@ mod tests {
     fn fork_requires_an_id_and_explicit_boolean_handoff_consent() {
         let id = "1795810498301000";
         let input: ScriptForkChat = from_value(json!({"chat_id":id})).unwrap();
-        assert!(input.is_valid());
+        assert_eq!(input.chat_id.as_str(), id);
         assert!(!input.allow_handoff_fork);
         for invalid in [
             json!({}),

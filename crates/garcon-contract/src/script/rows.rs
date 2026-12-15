@@ -1,4 +1,5 @@
-use serde::{Deserialize, Deserializer, Serialize};
+use super::present;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
@@ -54,12 +55,6 @@ pub struct ScriptAddRow {
         skip_serializing_if = "Option::is_none"
     )]
     pub r#ref: Option<String>,
-}
-
-fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    decoder: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(decoder).map(Some)
 }
 
 impl ScriptAddRow {

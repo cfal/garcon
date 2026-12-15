@@ -155,6 +155,45 @@ fn read_replays_an_exact_window_without_rewriting_opaque_message_fields() {
 }
 
 #[test]
+fn read_omits_only_null_external_tool_namespaces() {
+    let mut script = request("return read_chat('1700000000000001', {'include':['tools']})");
+    let call = next(&script);
+    for namespace in [Value::Null, json!("app")] {
+        let mut tool = json!({
+            "type":"external-tool-use","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1",
+            "name":"lookup","input":{"customField":"keep","namespace":"input"},"namespace":namespace
+        });
+        let rows = |tool: &Value| {
+            json!([
+                {"ordinal":1,"message":tool},
+                {"ordinal":2,"message":{
+                    "type":"permission-request","timestamp":"2030-01-01T00:00:00Z",
+                    "permissionOccurrenceId":"permission-1","requestedTool":tool
+                }}
+            ])
+        };
+        let mut answer = json!({
+            "kind":"read_chat","chatId":"1700000000000001","transcriptViewId":"view-a",
+            "truncated":false,"messages":rows(&tool)
+        });
+        remember(&mut script, &call, answer.clone());
+        if namespace.is_null() {
+            tool.as_object_mut().unwrap().remove("namespace");
+        }
+        done(
+            &script,
+            json!({
+                "chat_id":"1700000000000001","transcript_view_id":"view-a",
+                "truncated":false,"messages":rows(&tool)
+            }),
+        );
+        answer["messages"][1]["message"]["requestedTool"]["input"]["namespace"] = Value::Null;
+        remember(&mut script, &call, answer);
+        fails(&script, ScriptErrorCode::HistoryMismatch);
+    }
+}
+
+#[test]
 fn reads_reject_scope_and_malformed_options_in_python_and_on_the_wire() {
     for source in [
         "return read_chat('1700000000000001', { 'before': 1})",
