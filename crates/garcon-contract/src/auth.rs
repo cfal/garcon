@@ -1,6 +1,13 @@
+use std::error::Error;
+
 use garcon_js::{is_safe_integer, trim, utf16};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+use crate::{
+    error_codes::ErrorCode,
+    public_refusal::{ErrorStatus, PublicRefusal},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthUser {
@@ -69,6 +76,21 @@ impl AuthValidationError {
     pub fn new(message: impl Into<String>) -> Self {
         Self(message.into())
     }
+
+    pub fn public_refusal(&self) -> PublicRefusal<'_> {
+        PublicRefusal {
+            status: ErrorStatus::BAD_REQUEST.as_u16(),
+            code: ErrorCode::AUTH_VALIDATION_FAILED.as_str(),
+            message: &self.0,
+            retryable: false,
+        }
+    }
+}
+
+pub fn auth_validation_refusal<'a>(error: &'a (dyn Error + 'static)) -> Option<PublicRefusal<'a>> {
+    error
+        .downcast_ref::<AuthValidationError>()
+        .map(AuthValidationError::public_refusal)
 }
 
 fn record<'a>(
@@ -192,6 +214,24 @@ pub fn is_auth_session_id(value: &Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_an_auth_validation_error_answers_the_auth_validation_refusal() {
+        let invalid = parse_login_request(&Value::Null).unwrap_err();
+        assert_eq!(
+            auth_validation_refusal(&invalid),
+            Some(PublicRefusal {
+                status: 400,
+                code: "AUTH_VALIDATION_FAILED",
+                message: "Unexpected authentication fields.",
+                retryable: false,
+            })
+        );
+        let message: Box<dyn Error> = "Unexpected authentication fields.".into();
+        assert_eq!(auth_validation_refusal(message.as_ref()), None);
+        let io = std::io::Error::other("synthetic auth store failure");
+        assert_eq!(auth_validation_refusal(&io), None);
+    }
 
     #[test]
     fn separate_credential_contracts_never_admit_a_combined_or_blank_password_update() {

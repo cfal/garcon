@@ -7,8 +7,8 @@ use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::http_body::get_token_from_request;
 use garcon_base::panic_containment::test_fault;
 use garcon_contract::auth::{
-    AuthStatusResponse, AuthTokenIdentity, AuthUser, AuthUserResponse, AuthValidationError,
-    LogoutResponse,
+    AuthStatusResponse, AuthTokenIdentity, AuthUser, AuthUserResponse, LogoutResponse,
+    auth_validation_refusal,
 };
 use garcon_contract::error_codes::ErrorCode;
 use garcon_interface::domain_error::DomainError;
@@ -28,7 +28,7 @@ use crate::http_route_types::{
 };
 use crate::json_route::json_response;
 use crate::listener::HttpRequest;
-use crate::rate_limit::{InvalidRateLimits, RateLimited, RateLimiter, RateLimits};
+use crate::rate_limit::{InvalidRateLimits, RateLimiter, RateLimits, rate_limited_refusal};
 use crate::route_error::RouteError;
 
 pub struct AuthRoutes {
@@ -279,18 +279,10 @@ fn browser_claims(principal: Option<ServerPrincipal>) -> Option<VerifiedAuthClai
 }
 
 fn route_failure(error: Box<dyn Error>) -> RouteError {
-    if let Some(error) = error.downcast_ref::<AuthValidationError>() {
-        RouteError::envelope(
-            StatusCode::BAD_REQUEST,
-            ErrorCode::AUTH_VALIDATION_FAILED.as_str(),
-            error.to_string(),
-            false,
-        )
-    } else if let Some(limited) = error.downcast_ref::<RateLimited>() {
-        limited.refusal()
-    } else {
-        RouteError::reported(error)
+    if let Some(refusal) = auth_validation_refusal(error.as_ref()) {
+        return RouteError::refusal(refusal);
     }
+    rate_limited_refusal(error.as_ref()).unwrap_or_else(|| RouteError::reported(error))
 }
 
 fn auth_route<F, R>(auth: &Rc<AuthRoutes>, method: Method, no_auth: bool, handler: F) -> Route
