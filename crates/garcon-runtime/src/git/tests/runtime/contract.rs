@@ -27,7 +27,7 @@ use super::*;
 use crate::git::review_document_registry::{
     GitReviewDocumentRegistry, GitReviewDocumentRegistryOptions,
 };
-use crate::git::runtime::GitRuntimeHooks;
+use crate::git::runtime::GitRuntimeObservers;
 #[cfg(unix)]
 use crate::git::tests::repository_lock_probe::probe_next_lock;
 
@@ -295,18 +295,18 @@ async fn admits_normal_query_bursts_while_bounding_active_reads_across_serving_i
                 Box::new(move |diagnostic: &Value| refusals.borrow_mut().push(diagnostic.clone()))
             };
             let base = fixture.repo.path().parent().unwrap();
-            let replacement = GitRuntime::new_observed(
+            let replacement = GitRuntime::with_observers(
                 fixture.coordination.clone(),
                 Fixture::options(base, "other-instance", None),
-                GitRuntimeHooks {
+                GitRuntimeObservers {
                     admission_refused: Some(capture_refusal()),
                     ..Default::default()
                 },
             );
-            fixture.git = Rc::new(GitRuntime::new_observed(
+            fixture.git = Rc::new(GitRuntime::with_observers(
                 fixture.coordination.clone(),
                 Fixture::options(base, "serving-one", None),
-                GitRuntimeHooks {
+                GitRuntimeObservers {
                     validate_repository: Some(validate_repository),
                     admission_refused: Some(capture_refusal()),
                     ..Default::default()
@@ -429,10 +429,10 @@ async fn validates_every_read_once_and_revalidates_mutations_after_locking() {
         .run_until(async {
             let fixture = Fixture::new().await;
             let checks = Rc::new(Cell::new(0));
-            let observed = GitRuntime::new_observed(
+            let observed = GitRuntime::with_observers(
                 fixture.coordination.clone(),
                 Fixture::options(fixture.repo.path().parent().unwrap(), "observed", None),
-                GitRuntimeHooks {
+                GitRuntimeObservers {
                     validate_repository: Some(Box::new({
                         let (checks, expected) = (checks.clone(), fixture.project().to_owned());
                         move |project| {
@@ -466,6 +466,12 @@ async fn validates_every_read_once_and_revalidates_mutations_after_locking() {
                     },
                     None,
                 )
+                .await
+                .unwrap();
+            assert_eq!(checks.get(), 4);
+            fixture
+                .git
+                .get_repo_info(fixture.project_options(), None)
                 .await
                 .unwrap();
             assert_eq!(checks.get(), 4);

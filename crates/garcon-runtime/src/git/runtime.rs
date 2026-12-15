@@ -129,7 +129,7 @@ pub struct GitCoordination {
 }
 
 impl ProcessAdmission {
-    fn report_refusal(&mut self, method: &str, #[cfg(test)] hooks: &GitRuntimeHooks) {
+    fn report_refusal(&mut self, method: &str, observers: &GitRuntimeObservers) {
         if self.holders.len() == self.last_refusal.len()
             && self
                 .holders
@@ -151,8 +151,7 @@ impl ProcessAdmission {
             })
             .collect();
         let diagnostic = json!({"method": method, "reads": self.reads, "mutations": self.mutations, "admitted": admitted});
-        #[cfg(test)]
-        if let Some(observe) = &hooks.admission_refused {
+        if let Some(observe) = &observers.admission_refused {
             observe(&diagnostic);
         }
         create_logger("git:runtime")
@@ -202,21 +201,17 @@ pub struct GitRuntime {
     state: Rc<GitRuntimeState>,
 }
 
-#[cfg(test)]
-type MetadataHook = Box<dyn Fn(&str, &io::Result<std::fs::Metadata>)>;
+type MetadataObserver = Box<dyn Fn(&str, &io::Result<std::fs::Metadata>)>;
 
-#[cfg(test)]
-type ValidationHook = Box<dyn Fn(&str) -> futures::future::LocalBoxFuture<'static, ()>>;
+type ValidationObserver = Box<dyn Fn(&str) -> futures::future::LocalBoxFuture<'static, ()>>;
 
-#[cfg(test)]
-type AdmissionHook = Box<dyn Fn(&Value)>;
+type AdmissionObserver = Box<dyn Fn(&Value)>;
 
-#[cfg(test)]
 #[derive(Default)]
-pub(super) struct GitRuntimeHooks {
-    pub(super) project_metadata: Option<MetadataHook>,
-    pub(super) validate_repository: Option<ValidationHook>,
-    pub(super) admission_refused: Option<AdmissionHook>,
+pub(super) struct GitRuntimeObservers {
+    pub(super) project_metadata: Option<MetadataObserver>,
+    pub(super) validate_repository: Option<ValidationObserver>,
+    pub(super) admission_refused: Option<AdmissionObserver>,
 }
 
 struct GitRuntimeState {
@@ -228,8 +223,7 @@ struct GitRuntimeState {
     operations: GitOperations,
     gh: GhOperations,
     unhandled: DetachedFailures,
-    #[cfg(test)]
-    hooks: GitRuntimeHooks,
+    observers: GitRuntimeObservers,
 }
 
 impl GitRuntime {
@@ -240,27 +234,13 @@ impl GitRuntime {
         configuration: GitRuntimeOptions,
         coordination: Rc<GitCoordination>,
     ) -> Self {
-        Self::construct(
-            configuration,
-            coordination,
-            #[cfg(test)]
-            GitRuntimeHooks::default(),
-        )
+        Self::with_observers(coordination, configuration, GitRuntimeObservers::default())
     }
 
-    #[cfg(test)]
-    pub(super) fn new_observed(
+    pub(super) fn with_observers(
         coordination: Rc<GitCoordination>,
         configuration: GitRuntimeOptions,
-        hooks: GitRuntimeHooks,
-    ) -> Self {
-        Self::construct(configuration, coordination, hooks)
-    }
-
-    fn construct(
-        configuration: GitRuntimeOptions,
-        coordination: Rc<GitCoordination>,
-        #[cfg(test)] hooks: GitRuntimeHooks,
+        observers: GitRuntimeObservers,
     ) -> Self {
         let boundary = Rc::new(GitPathBoundary {
             base: to_native_path(&configuration.project_base_path, None).into_owned(),
@@ -281,8 +261,7 @@ impl GitRuntime {
                 operations,
                 gh,
                 unhandled: DetachedFailures::new(Rc::new(create_logger("git:runtime"))),
-                #[cfg(test)]
-                hooks,
+                observers,
             }),
         }
     }
@@ -525,11 +504,7 @@ impl GitRuntimeState {
                 || process.reads >= GIT_MAX_CONCURRENT_QUERIES
         };
         if full {
-            process.report_refusal(
-                method,
-                #[cfg(test)]
-                &self.hooks,
-            );
+            process.report_refusal(method, &self.observers);
             return Err(GitServiceError::new(
                 Code::GIT_SERVICE_BUSY,
                 "Git operation capacity is exhausted",
@@ -613,13 +588,11 @@ impl GitRuntimeState {
             }
             result => result?,
         };
-        #[cfg(test)]
-        if let Some(observe) = &self.hooks.validate_repository {
+        if let Some(observe) = &self.observers.validate_repository {
             observe(&project).await;
         }
         let metadata = fs::metadata(&project).await;
-        #[cfg(test)]
-        if let Some(observe) = &self.hooks.project_metadata {
+        if let Some(observe) = &self.observers.project_metadata {
             observe(&project, &metadata);
         }
         match metadata {
