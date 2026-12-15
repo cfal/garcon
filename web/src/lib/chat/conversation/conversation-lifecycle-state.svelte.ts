@@ -40,6 +40,10 @@ export class ConversationLifecycleState {
 		return stack.length > 0 ? stack[stack.length - 1] : null;
 	}
 
+	get isReconnecting(): boolean {
+		return this.loadingStatusStack.at(-1)?.id === RECONNECTING_STATUS_ID;
+	}
+
 	setTurnStatus(status: TurnStatus): void {
 		this.turnStatus = status;
 	}
@@ -157,7 +161,7 @@ export class ConversationLifecycleState {
 		this.#stoppingStartedAt = null;
 		this.markTurnRunning(chatId);
 		if (phase === 'reconnecting') {
-			if (this.loadingStatusStack.at(-1)?.id === RECONNECTING_STATUS_ID) return;
+			if (this.isReconnecting) return;
 			this.popLoadingStatus(RECONNECTING_STATUS_ID);
 			this.pushLoadingStatus({
 				id: RECONNECTING_STATUS_ID,

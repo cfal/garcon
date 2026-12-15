@@ -188,8 +188,6 @@ function createStores(overrides: Partial<EventRouterStores> = {}): EventRouterSt
 			markTurnRunning: vi.fn(),
 			clearTurnStatus: vi.fn(),
 			setLoadingStatus: vi.fn(),
-			pushLoadingStatus: vi.fn(),
-			popLoadingStatus: vi.fn(),
 			setIsSystemChatChange: vi.fn(),
 		},
 		conversationUi: new ConversationUiState(),
@@ -1113,10 +1111,6 @@ describe('event router integration', () => {
 		expect(stores.agentSettings.permissionMode).toHaveBeenCalledWith('chat-b');
 		expect(stores.agentSettings.setPermissionMode).toHaveBeenCalledWith('chat-b', 'plan');
 		expect(stores.lifecycle.markTurnRunning).toHaveBeenCalledWith('chat-b');
-		expect(stores.lifecycle.pushLoadingStatus).toHaveBeenCalledWith(
-			'chat-b',
-			expect.objectContaining({ id: 'WAITING_FOR_PERMISSION' }),
-		);
 		expect(stores.conversationUi.pendingPermissionsFor('chat-b')).toHaveLength(1);
 		expect(stores.conversationUi.pendingPermissionsFor('chat-a')).toHaveLength(0);
 		expect(stores.conversationUi.previousPermissionModeFor('chat-b')).toBe('default');

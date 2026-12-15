@@ -115,11 +115,6 @@ export interface EventRouterLifecycleStore {
 	setLoadingStatus: (
 		status: { text: string; tokens: number; can_interrupt: boolean } | null,
 	) => void;
-	pushLoadingStatus: (
-		chatId: string,
-		entry: import('$lib/chat/conversation/conversation-lifecycle-state.svelte.js').LoadingStatusEntry,
-	) => void;
-	popLoadingStatus: (chatId: string, id: string) => void;
 	setIsSystemChatChange: (v: boolean) => void;
 }
 
@@ -258,8 +253,6 @@ function buildDispatch(
 	const permLifecycleCtx: PermissionLifecycleContext = {
 		conversationUi: stores.conversationUi,
 		markTurnRunning,
-		pushLoadingStatus: stores.lifecycle.pushLoadingStatus,
-		popLoadingStatus: stores.lifecycle.popLoadingStatus,
 	};
 
 	const queueCtx: QueueContext = {

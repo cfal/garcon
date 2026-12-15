@@ -22,13 +22,9 @@ function makeContext(initial: PendingPermissionRequest[] = []): {
 	ctx: PermissionLifecycleContext;
 	read: () => PendingPermissionRequest[];
 	markTurnRunning: ReturnType<typeof vi.fn>;
-	pushLoadingStatus: ReturnType<typeof vi.fn>;
-	popLoadingStatus: ReturnType<typeof vi.fn>;
 } {
 	let pending = [...initial];
 	const markTurnRunning = vi.fn();
-	const pushLoadingStatus = vi.fn();
-	const popLoadingStatus = vi.fn();
 	const ctx: PermissionLifecycleContext = {
 		conversationUi: {
 			updatePendingPermissionsForChat: (_chatId, updater) => {
@@ -36,10 +32,8 @@ function makeContext(initial: PendingPermissionRequest[] = []): {
 			},
 		},
 		markTurnRunning,
-		pushLoadingStatus,
-		popLoadingStatus,
 	};
-	return { ctx, read: () => pending, markTurnRunning, pushLoadingStatus, popLoadingStatus };
+	return { ctx, read: () => pending, markTurnRunning };
 }
 
 function makeBatch(
@@ -90,8 +84,8 @@ describe('permissions handler (message-batch lifecycle)', () => {
 		expect(read()[0].reason).toBe(reason);
 	});
 
-	it('pushes WAITING_FOR_PERMISSION status on permission request', () => {
-		const { ctx, markTurnRunning, pushLoadingStatus } = makeContext();
+	it('marks the turn running on permission request', () => {
+		const { ctx, markTurnRunning } = makeContext();
 
 		handlePermissionLifecycleFromBatch(
 			makeBatch('chat-1', [
@@ -104,15 +98,11 @@ describe('permissions handler (message-batch lifecycle)', () => {
 			ctx,
 		);
 
-		expect(pushLoadingStatus).toHaveBeenCalledWith(
-			'chat-1',
-			expect.objectContaining({ id: 'WAITING_FOR_PERMISSION' }),
-		);
 		expect(markTurnRunning).toHaveBeenCalledWith('chat-1');
 	});
 
-	it('pushes one status entry per concurrent permission request', () => {
-		const { ctx, pushLoadingStatus } = makeContext();
+	it('keeps concurrent permission requests', () => {
+		const { ctx, read } = makeContext();
 
 		handlePermissionLifecycleFromBatch(
 			makeBatch('chat-1', [
@@ -130,11 +120,11 @@ describe('permissions handler (message-batch lifecycle)', () => {
 			ctx,
 		);
 
-		expect(pushLoadingStatus).toHaveBeenCalledTimes(2);
+		expect(read()).toHaveLength(2);
 	});
 
-	it('removes pending request and pops status on cancellation', () => {
-		const { ctx, read, popLoadingStatus } = makeContext([
+	it('removes pending request on cancellation', () => {
+		const { ctx, read } = makeContext([
 			{
 				permissionOccurrenceId: PERMISSION_OCCURRENCE,
 				requestedTool: new ReadToolUseMessage(new Date().toISOString(), 'tool-1', '/tmp/test'),
@@ -154,11 +144,10 @@ describe('permissions handler (message-batch lifecycle)', () => {
 		);
 
 		expect(read()).toHaveLength(0);
-		expect(popLoadingStatus).toHaveBeenCalledWith('chat-1', 'WAITING_FOR_PERMISSION');
 	});
 
-	it('pops WAITING_FOR_PERMISSION status on permission resolved', () => {
-		const { ctx, read, popLoadingStatus } = makeContext([
+	it('removes the resolved request', () => {
+		const { ctx, read } = makeContext([
 			{
 				permissionOccurrenceId: PERMISSION_OCCURRENCE,
 				requestedTool: new BashToolUseMessage(new Date().toISOString(), 'tool-1', 'ls'),
@@ -177,7 +166,6 @@ describe('permissions handler (message-batch lifecycle)', () => {
 			ctx,
 		);
 
-		expect(popLoadingStatus).toHaveBeenCalledWith('chat-1', 'WAITING_FOR_PERMISSION');
 		expect(read()).toHaveLength(0);
 	});
 
@@ -228,7 +216,7 @@ describe('permissions handler (message-batch lifecycle)', () => {
 				'incarnation-old',
 			),
 		],
-	])('does not pop current permission status for a stale %s', (_label, terminal) => {
+	])('keeps the current request for a stale %s', (_label, terminal) => {
 		const current = {
 			permissionOccurrenceId: 'incarnation-current',
 			requestedTool: new BashToolUseMessage(
@@ -238,16 +226,15 @@ describe('permissions handler (message-batch lifecycle)', () => {
 			),
 			chatId: 'chat-1',
 		};
-		const { ctx, read, popLoadingStatus } = makeContext([current]);
+		const { ctx, read } = makeContext([current]);
 
 		handlePermissionLifecycleFromBatch(makeBatch('chat-1', [terminal]), ctx);
 
 		expect(read()).toEqual([current]);
-		expect(popLoadingStatus).not.toHaveBeenCalled();
 	});
 
 	it('handles request then resolved in same batch', () => {
-		const { ctx, read, pushLoadingStatus, popLoadingStatus } = makeContext();
+		const { ctx, read } = makeContext();
 
 		handlePermissionLifecycleFromBatch(
 			makeBatch('chat-1', [
@@ -265,13 +252,11 @@ describe('permissions handler (message-batch lifecycle)', () => {
 			ctx,
 		);
 
-		expect(pushLoadingStatus).toHaveBeenCalledTimes(1);
-		expect(popLoadingStatus).toHaveBeenCalledTimes(1);
 		expect(read()).toHaveLength(0);
 	});
 
-	it('does not add duplicate permission requests or loading statuses', () => {
-		const { ctx, read, markTurnRunning, pushLoadingStatus } = makeContext([
+	it('does not add duplicate permission requests', () => {
+		const { ctx, read, markTurnRunning } = makeContext([
 			{
 				permissionOccurrenceId: PERMISSION_OCCURRENCE,
 				requestedTool: new BashToolUseMessage(new Date().toISOString(), 'tool-1', 'ls'),
@@ -292,11 +277,10 @@ describe('permissions handler (message-batch lifecycle)', () => {
 
 		expect(read()).toHaveLength(1);
 		expect(markTurnRunning).not.toHaveBeenCalled();
-		expect(pushLoadingStatus).not.toHaveBeenCalled();
 	});
 
 	it('ignores batches with no permission messages', () => {
-		const { ctx, read, pushLoadingStatus, popLoadingStatus } = makeContext();
+		const { ctx, read } = makeContext();
 
 		handlePermissionLifecycleFromBatch(
 			makeBatch('chat-1', [new AssistantMessage(new Date().toISOString(), 'Hello')]),
@@ -304,7 +288,5 @@ describe('permissions handler (message-batch lifecycle)', () => {
 		);
 
 		expect(read()).toHaveLength(0);
-		expect(pushLoadingStatus).not.toHaveBeenCalled();
-		expect(popLoadingStatus).not.toHaveBeenCalled();
 	});
 });
