@@ -14,7 +14,10 @@ use garcon_contract::{
     },
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_interface::{diagnostics::is_abort_error, domain_error::DomainError};
+use garcon_interface::{
+    diagnostics::is_abort_error,
+    domain_error::{DomainError, as_domain_error},
+};
 use garcon_js::utf16;
 use garcon_stores::workflows::{errors::WorkflowStoreError, limits::MAX_PAYLOAD_BYTES};
 use http::{Method, StatusCode};
@@ -453,8 +456,7 @@ impl CommittedReply for WorkflowRunResponse {
 }
 
 pub(super) fn codec_failure(error: Box<dyn Error>) -> Box<dyn Error> {
-    let saturated = error
-        .downcast_ref::<DomainError>()
+    let saturated = as_domain_error(error.as_ref())
         .is_some_and(|error| error.code == ErrorCode::TRANSCRIPT_WORK_BUSY);
     if saturated {
         return DomainError::new(
