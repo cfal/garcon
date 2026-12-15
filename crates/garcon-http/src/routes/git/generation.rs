@@ -37,6 +37,7 @@ use garcon_js::trim;
 use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::settings::SettingsStore;
 use http::{Method, StatusCode};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use url::Url;
@@ -236,6 +237,26 @@ async fn body(request: HttpRequest, url: &Url) -> Result<Value, GitInputError> {
     Ok(body)
 }
 
+#[derive(Deserialize)]
+struct CommitInput {
+    project: String,
+    files: Vec<String>,
+}
+
+fn commit_input(body: &Value) -> Result<CommitInput, GitInputError> {
+    let missing = GitInputError::Validation("Missing required parameters: project and files.");
+    match deserialize_request::<CommitInput>(body, ErrorCode::VALIDATION_FAILED.as_str()) {
+        Ok(input)
+            if !input.project.is_empty()
+                && !input.files.is_empty()
+                && !input.files.iter().any(String::is_empty) =>
+        {
+            Ok(input)
+        }
+        _ => Err(missing),
+    }
+}
+
 async fn generate_commit(
     settings: &SettingsStore,
     discovery: Rc<dyn GenerationDiscoveryAgents>,
@@ -243,26 +264,9 @@ async fn generate_commit(
     body: &Value,
     external: &CancellationToken,
 ) -> RouteResult {
-    let project = body["project"]
-        .as_str()
-        .filter(|project| !project.is_empty());
-    let files = body["files"]
-        .as_array()
-        .filter(|files| !files.is_empty())
-        .and_then(|files| {
-            files
-                .iter()
-                .map(|value| {
-                    value
-                        .as_str()
-                        .filter(|file| !file.is_empty())
-                        .map(str::to_owned)
-                })
-                .collect::<Option<Vec<_>>>()
-        });
-    let (Some(project), Some(files), Some(fields)) = (project, files, body.as_object()) else {
-        return GitInputError::Validation("Missing required parameters: project and files.")
-            .response();
+    let CommitInput { project, files } = match commit_input(body) {
+        Ok(input) => input,
+        Err(error) => return error.response(),
     };
     let method = GitMethod::CollectCommitMessageContext;
     let repository = match validate_fields(method, body, OVERRIDE_FIELDS) {
@@ -270,6 +274,9 @@ async fn generate_commit(
         Err(error) => return error.response(),
     };
     validate_git_request(method, &json!({"projectPath": project, "files": files}))?;
+    let overrides: generation_selection::Overrides =
+        deserialize_request(body, ErrorCode::VALIDATION_FAILED.as_str())?;
+    let fields = &overrides;
     let ui = settings.ui_settings();
     let persisted = &ui.as_value()["commitMessage"];
     let explicit = match generation_selection::routing_executor(fields).and_then(|executor| {
@@ -326,7 +333,7 @@ async fn generate_commit(
         .collect_context(
             &repository,
             CommitMessageContextOptions {
-                project_path: project.into(),
+                project_path: project,
                 files: files.clone(),
             },
             signal.token(),
