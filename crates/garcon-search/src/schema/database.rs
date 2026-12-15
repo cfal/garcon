@@ -267,8 +267,54 @@ fn protect_database_files(path: &Path) -> SearchSchemaResult<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+fn prepare_search_files(path: &Path) -> std::io::Result<()> {
+    let mut journal = path.as_os_str().to_owned();
+    journal.push("-journal");
+    for file in database_files(path)
+        .into_iter()
+        .chain([PathBuf::from(journal)])
+    {
+        match fs::symlink_metadata(&file) {
+            Ok(metadata) if metadata.is_file() => OwnerOnly::File.restrict(file)?,
+            Ok(_) => {
+                return Err(std::io::Error::other(
+                    "Expected a regular search database file",
+                ));
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn open_search_writer(path: &Path) -> rusqlite::Result<Connection> {
+    #[cfg(unix)]
+    return Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    );
+    #[cfg(not(unix))]
+    Connection::open(path)
+}
+
+fn open_fresh_writer(path: &Path) -> SearchSchemaResult<Connection> {
+    #[cfg(unix)]
+    match private_file::file_options()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(file) => private_file::restrict_open_file(&file)?,
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => prepare_search_files(path)?,
+        Err(error) => return Err(error.into()),
+    }
+    Ok(open_search_writer(path)?)
+}
+
 fn create_fresh_database(db_path: &Path) -> SearchSchemaResult<SearchDatabase> {
-    let db = Connection::open(db_path)?;
+    let db = open_fresh_writer(db_path)?;
     db.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;")?;
     configure_connection(&db)?;
     create_schema(&db)?;
@@ -301,11 +347,13 @@ pub fn open_or_create_search_database(db_path: &Path) -> SearchSchemaResult<Sear
     for file in database_files(db_path) {
         private_file::repair_read_only(file)?;
     }
+    #[cfg(unix)]
+    prepare_search_files(db_path)?;
     if !fs::metadata(db_path).is_ok_and(|entry| entry.is_file() && entry.len() > 0) {
         return create_fresh_database(db_path);
     }
     let open_existing = || -> SearchSchemaResult<Connection> {
-        let db = Connection::open(db_path)?;
+        let db = open_search_writer(db_path)?;
         configure_connection(&db)?;
         validate_existing_schema(&db)?;
         protect_database_files(db_path)?;
@@ -385,3 +433,49 @@ pub fn observe_wal_truncate(db: &Connection) -> SearchSchemaResult<WalTruncateOb
 
 #[cfg(all(test, windows))]
 mod read_only_windows;
+
+#[cfg(all(test, unix))]
+mod private_tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    fn assert_private(path: &Path) {
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "{path:?}"
+        );
+    }
+
+    #[test]
+    fn search_writer_is_private_before_schema_and_sidecar_creation() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("index.sqlite");
+        let db = open_fresh_writer(&path).unwrap();
+        assert_private(&path);
+        db.execute_batch("BEGIN; CREATE TABLE probe(n);").unwrap();
+        assert_private(&root.path().join("index.sqlite-journal"));
+        db.execute_batch("COMMIT; PRAGMA journal_mode=WAL; INSERT INTO probe VALUES (1);")
+            .unwrap();
+        for file in database_files(&path) {
+            assert_private(&file);
+        }
+    }
+
+    #[test]
+    fn private_search_setup_rejects_linked_sidecar_without_recreating_index() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("index.sqlite");
+        let target = root.path().join("other");
+        fs::write(&path, b"existing").unwrap();
+        fs::write(&target, b"unrelated").unwrap();
+        let original = fs::metadata(&target).unwrap().permissions();
+        symlink(&target, root.path().join("index.sqlite-wal")).unwrap();
+        assert!(matches!(
+            open_search_database(&path),
+            Err(SearchSchemaError::Io(_))
+        ));
+        assert_eq!(fs::read(&path).unwrap(), b"existing");
+        assert_eq!(fs::metadata(&target).unwrap().permissions(), original);
+    }
+}
