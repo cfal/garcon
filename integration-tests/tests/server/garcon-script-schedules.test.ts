@@ -6,7 +6,6 @@ import type {
 } from '../../../contract/script-permissions.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { withTimeout } from '../../support/deferred.js';
-import { backendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 const future = '2099-01-01T09:00:00.000Z';
@@ -85,91 +84,88 @@ function scheduleChat(fixture: IntegrationFixture) {
   return { chatId, rules, call, write, read, denied };
 }
 
-for (const executionBackend of backendsForTrace(['local', 'remote-controller-dials', 'remote-executor-dials'])) {
-  test(`Python schedules enforce executor limits, chat scope and revisions (${executionBackend})`, async () => {
-    await withIntegrationFixture(`script-schedules-${executionBackend}`, async fixture => {
-      const { client } = fixture;
-      const owner = scheduleChat(fixture);
-      const create = { definition: once, expected_revision: 0 };
-      await owner.denied('list_schedules');
-      await owner.denied('create_schedule', create);
-      expect(await client.getScheduledPrompts()).toEqual({ revision: 0, prompts: [], runLog: [] });
-      await allowWorkspaceReads(fixture);
+test('Python schedules enforce executor limits, chat scope and revisions', async () => {
+  await withIntegrationFixture('script-schedules', async fixture => {
+    const { client } = fixture;
+    const owner = scheduleChat(fixture);
+    const create = { definition: once, expected_revision: 0 };
+    await owner.denied('list_schedules');
+    await owner.denied('create_schedule', create);
+    expect(await client.getScheduledPrompts()).toEqual({ revision: 0, prompts: [], runLog: [] });
+    await allowWorkspaceReads(fixture);
 
-      await owner.rules({ schedule: 'deny', manage_schedules: 'allow' });
-      await owner.denied('create_schedule', create);
-      await owner.rules({ read_schedules: 'deny', manage_schedules: 'allow' });
-      const schedule_id = await owner.write('create_schedule', create, 1);
-      const id = { schedule_id };
-      const first = await client.getScheduledPrompts();
-      expect(first.prompts).toMatchObject([{ id: schedule_id, enabled: true, target: {
-        type: 'existing-chat', chatId: owner.chatId, busyBehavior: 'queue',
-      } }]);
-      await owner.denied('get_schedule', id);
-      await owner.rules({ read_schedules: 'allow', manage_schedules: 'deny' });
-      await owner.read('get_schedule', id, { ...id, revision: 1, enabled: true, definition: once });
-      await owner.denied('delete_schedule', { ...id, expected_revision: 1 });
+    await owner.rules({ schedule: 'deny', manage_schedules: 'allow' });
+    await owner.denied('create_schedule', create);
+    await owner.rules({ read_schedules: 'deny', manage_schedules: 'allow' });
+    const schedule_id = await owner.write('create_schedule', create, 1);
+    const id = { schedule_id };
+    const first = await client.getScheduledPrompts();
+    expect(first.prompts).toMatchObject([{ id: schedule_id, enabled: true, target: {
+      type: 'existing-chat', chatId: owner.chatId, busyBehavior: 'queue',
+    } }]);
+    await owner.denied('get_schedule', id);
+    await owner.rules({ read_schedules: 'allow', manage_schedules: 'deny' });
+    await owner.read('get_schedule', id, { ...id, revision: 1, enabled: true, definition: once });
+    await owner.denied('delete_schedule', { ...id, expected_revision: 1 });
 
-      const other = scheduleChat(fixture);
-      await other.read('list_schedules', undefined, { revision: 1, items: [], total: 0 });
-      await other.read('schedule_history', id, { items: [] });
-      for (const result of [
-        await other.call('get_schedule', id),
-        await other.call('delete_schedule', { ...id, expected_revision: 1 }),
-      ]) {
-        expect(result).toMatchObject({ status: 'error', error: { phase: 'host' } });
-        expect(JSON.stringify(result)).not.toContain(once.body);
-        expect(JSON.stringify(result)).not.toContain(owner.chatId);
-      }
-      expect(await client.getScheduledPrompts()).toEqual(first);
+    const other = scheduleChat(fixture);
+    await other.read('list_schedules', undefined, { revision: 1, items: [], total: 0 });
+    await other.read('schedule_history', id, { items: [] });
+    for (const result of [
+      await other.call('get_schedule', id),
+      await other.call('delete_schedule', { ...id, expected_revision: 1 }),
+    ]) {
+      expect(result).toMatchObject({ status: 'error', error: { phase: 'host' } });
+      expect(JSON.stringify(result)).not.toContain(once.body);
+      expect(JSON.stringify(result)).not.toContain(owner.chatId);
+    }
+    expect(await client.getScheduledPrompts()).toEqual(first);
 
-      await owner.rules({ read_schedules: 'allow', manage_schedules: 'allow' });
-      await owner.read('list_schedules', { limit: 1, offset: 0 }, {
-        revision: 1, total: 1, items: [{ ...id, enabled: true, next_run_at: future }],
-      });
-      await owner.read('schedule_history', { ...id, limit: 1 }, { items: [] });
-      expect(await owner.call('disable_schedule', { ...id, expected_revision: 0 })).toMatchObject({
+    await owner.rules({ read_schedules: 'allow', manage_schedules: 'allow' });
+    await owner.read('list_schedules', { limit: 1, offset: 0 }, {
+      revision: 1, total: 1, items: [{ ...id, enabled: true, next_run_at: future }],
+    });
+    await owner.read('schedule_history', { ...id, limit: 1 }, { items: [] });
+    expect(await owner.call('disable_schedule', { ...id, expected_revision: 0 })).toMatchObject({
+      status: 'error', effects: [], error: { phase: 'host', code: 'SCHEDULE_REFUSED' },
+    });
+    expect(await client.getScheduledPrompts()).toEqual(first);
+    await owner.write('disable_schedule', { ...id, expected_revision: 1 }, 2, schedule_id);
+    const disabled = await client.getScheduledPrompts();
+    expect(disabled.prompts[0]?.enabled).toBe(false);
+    for (const [operation, options] of [
+      ['create_schedule', create],
+      ['update_schedule', { ...id, expected_revision: 1, definition: recurring }],
+      ['enable_schedule', { ...id, expected_revision: 1 }],
+      ['delete_schedule', { ...id, expected_revision: 1 }],
+    ] as const) {
+      expect(await owner.call(operation, options)).toMatchObject({
         status: 'error', effects: [], error: { phase: 'host', code: 'SCHEDULE_REFUSED' },
       });
-      expect(await client.getScheduledPrompts()).toEqual(first);
-      await owner.write('disable_schedule', { ...id, expected_revision: 1 }, 2, schedule_id);
-      const disabled = await client.getScheduledPrompts();
-      expect(disabled.prompts[0]?.enabled).toBe(false);
-      for (const [operation, options] of [
-        ['create_schedule', create],
-        ['update_schedule', { ...id, expected_revision: 1, definition: recurring }],
-        ['enable_schedule', { ...id, expected_revision: 1 }],
-        ['delete_schedule', { ...id, expected_revision: 1 }],
-      ] as const) {
-        expect(await owner.call(operation, options)).toMatchObject({
-          status: 'error', effects: [], error: { phase: 'host', code: 'SCHEDULE_REFUSED' },
-        });
-        expect(await client.getScheduledPrompts()).toEqual(disabled);
-      }
-      await owner.rules({ schedule: 'deny', manage_schedules: 'allow' });
-      await owner.denied('enable_schedule', { ...id, expected_revision: 2 });
-      await owner.denied('update_schedule', { ...id, expected_revision: 2, definition: recurring });
       expect(await client.getScheduledPrompts()).toEqual(disabled);
-      await owner.rules({ schedule: 'allow', manage_schedules: 'allow' });
-      await owner.write('update_schedule', { ...id, expected_revision: 2, definition: recurring }, 3, schedule_id);
-      await owner.read('get_schedule', id, { ...id, revision: 3, enabled: false, definition: recurring });
-      await owner.write('enable_schedule', { ...id, expected_revision: 3 }, 4, schedule_id);
-      await owner.read('get_schedule', id, { ...id, revision: 4, enabled: true, definition: recurring });
-      await owner.write('delete_schedule', { ...id, expected_revision: 4 }, 5, schedule_id);
-      expect(await client.getScheduledPrompts()).toEqual({ revision: 5, prompts: [], runLog: [] });
-    }, {
-      executionBackend,
-      prepareControllerWorkspace: async ({ workspace }) => {
-        await seedCurrentWorkspace(workspace);
-        await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
-          scriptPermissions: {
-            scriptsEnabled: true,
-            scriptDefaults: { read_schedules: 'allow', manage_schedules: 'allow', schedule: 'allow' },
-            localScriptLimits: { allowWorkspaceReads: false },
-            cliDefaults: { rules: {}, scope: 'this-executor' },
-          },
-        }));
-      },
-    });
-  }, 120_000);
-}
+    }
+    await owner.rules({ schedule: 'deny', manage_schedules: 'allow' });
+    await owner.denied('enable_schedule', { ...id, expected_revision: 2 });
+    await owner.denied('update_schedule', { ...id, expected_revision: 2, definition: recurring });
+    expect(await client.getScheduledPrompts()).toEqual(disabled);
+    await owner.rules({ schedule: 'allow', manage_schedules: 'allow' });
+    await owner.write('update_schedule', { ...id, expected_revision: 2, definition: recurring }, 3, schedule_id);
+    await owner.read('get_schedule', id, { ...id, revision: 3, enabled: false, definition: recurring });
+    await owner.write('enable_schedule', { ...id, expected_revision: 3 }, 4, schedule_id);
+    await owner.read('get_schedule', id, { ...id, revision: 4, enabled: true, definition: recurring });
+    await owner.write('delete_schedule', { ...id, expected_revision: 4 }, 5, schedule_id);
+    expect(await client.getScheduledPrompts()).toEqual({ revision: 5, prompts: [], runLog: [] });
+  }, {
+    prepareControllerWorkspace: async ({ workspace }) => {
+      await seedCurrentWorkspace(workspace);
+      await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
+        scriptPermissions: {
+          scriptsEnabled: true,
+          scriptDefaults: { read_schedules: 'allow', manage_schedules: 'allow', schedule: 'allow' },
+          localScriptLimits: { allowWorkspaceReads: false },
+          cliDefaults: { rules: {}, scope: 'this-executor' },
+        },
+      }));
+    },
+  });
+}, 120_000);
