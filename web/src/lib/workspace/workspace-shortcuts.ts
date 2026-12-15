@@ -251,16 +251,7 @@ export class WorkspaceShortcutDispatcher {
 			if (handled) event.preventDefault();
 			return;
 		}
-		const navigateChatAbove = matches('navigate-chat-above');
-		if (navigateChatAbove || matches('navigate-chat-below')) {
-			if (owner.kind === 'chat-list') {
-				event.preventDefault();
-				if (navigateChatAbove) this.deps.navigation.requestNavigateChatAbove();
-				else this.deps.navigation.requestNavigateChatBelow();
-			}
-			return;
-		}
-		if (owner.kind === 'surface' || owner.kind === 'window-chrome') {
+		if (owner.kind !== 'chat-list') {
 			if (!(ownerIsPresented ?? this.deps.workspace.isSurfacePresented(owner.surfaceId))) return;
 			const descriptor = ownerDescriptor;
 			if (ownsRawKeyboardInput(descriptor)) return;
@@ -280,36 +271,36 @@ export class WorkspaceShortcutDispatcher {
 					return;
 				}
 			}
-			if (descriptor?.type === 'chat' && matches('open-sidebar-search')) {
+		}
+		if (owner.kind === 'chat-list' || ownerDescriptor?.type === 'chat') {
+			const navigateAbove = matches('navigate-chat-above');
+			if (navigateAbove || matches('navigate-chat-below')) {
+				if (owner.kind !== 'chat-list' && this.deps.transients.makesMainInert) return;
+				event.preventDefault();
+				event.stopPropagation();
+				if (navigateAbove) this.deps.navigation.requestNavigateChatAbove();
+				else this.deps.navigation.requestNavigateChatBelow();
+				return;
+			}
+			if (matches('open-sidebar-search')) {
 				event.preventDefault();
 				this.deps.appShell.openSidebarSearch();
 				return;
 			}
-			if (descriptor?.type === 'chat' && matches('rename-chat')) {
+			if (matches('rename-chat')) {
 				event.preventDefault();
 				this.deps.appShell.requestRenameSelectedChat();
 				return;
 			}
-			if (descriptor?.type === 'chat' && matches('delete-chat')) {
+			if (matches('delete-chat')) {
 				event.preventDefault();
 				this.deps.appShell.requestDeleteSelectedChat();
 				return;
 			}
-			for (const handler of this.#handlers.get(owner.surfaceId) ?? []) {
-				if (handler(event)) return;
-			}
-			return;
 		}
-		if (owner.kind !== 'chat-list') return;
-		if (matches('open-sidebar-search')) {
-			event.preventDefault();
-			this.deps.appShell.openSidebarSearch();
-		} else if (matches('rename-chat')) {
-			event.preventDefault();
-			this.deps.appShell.requestRenameSelectedChat();
-		} else if (matches('delete-chat')) {
-			event.preventDefault();
-			this.deps.appShell.requestDeleteSelectedChat();
+		if (owner.kind === 'chat-list') return;
+		for (const handler of this.#handlers.get(owner.surfaceId) ?? []) {
+			if (handler(event)) return;
 		}
 	}
 
