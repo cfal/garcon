@@ -115,6 +115,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     fn request() -> ScriptStepRequest {
+        garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
         ScriptStepRequest {
             version: SCRIPT_VERSION,
             source: "return False".into(),

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { copyFile, link, mkdir } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { copyFile, mkdir } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 import { runCargo } from './rust-packaging.js';
 import { repoRoot } from './web-build-cache.js';
 
@@ -19,26 +19,15 @@ async function stageProbe() {
   await copyFile(artifacts[0].executable, probe);
 }
 
-export async function smokePackagedWorker(executor, worker, root) {
-  const directory = join(root, 'worker-probe');
-  await mkdir(directory);
-  const driver = join(directory, basename(executor));
-  const sibling = join(directory, basename(worker));
-  await copyFile(probe, driver);
-  try {
-    await link(worker, sibling);
-  } catch (error) {
-    if (!['EXDEV', 'EPERM', 'ENOTSUP'].includes(error.code)) throw error;
-    await copyFile(worker, sibling);
-  }
-  const result = Bun.spawnSync([driver, '--ignored', '--exact', 'packaged_worker'], {
-    cwd: directory, env: { ...process.env, PACKAGED_WORKER: worker },
+export async function smokePackagedWorker(host, root) {
+  const result = Bun.spawnSync([probe, '--ignored', '--exact', 'packaged_worker'], {
+    cwd: root, env: { ...process.env, PACKAGED_WORKER: resolve(host) },
     stdout: 'pipe', stderr: 'pipe', timeout: 90000,
   });
   const output = result.stdout.toString();
   assert.equal(result.exitCode, 0, output + result.stderr.toString());
-  assert.match(output, /test result: ok[.] 1 passed; 0 failed;/);
-  console.log(`Verified evaluation, allocation failure, cleanup and replacement for ${worker}`);
+  assert.match(output, /test result: ok[.] 1 passed; 0 failed;/, `Unexpected probe result for ${host}: ${output}`);
+  console.log(`Verified evaluation, allocation failure, cleanup and replacement for ${host}`);
 }
 
 if (import.meta.main) await stageProbe();

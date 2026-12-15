@@ -58,8 +58,8 @@ flowchart LR
 
 The Cargo workspace and packaging commands use the repository root.
 Packaging stages artifacts under `dist/`. Build Executable shares one web build
-across two parallel Cargo jobs. Each job builds all four binaries once, checks
-their ELF headers, stages the standalone executor and evaluator from the same build
+across two parallel Cargo jobs. Each job builds all three binaries once, checks
+their ELF headers, stages the standalone executor from the same build
 and smoke-tests both layouts. On branch pushes and pull requests, the distribution
 suite downloads the glibc bundle and musl executor from that run. It compiles
 only the IPC and evaluator test probes. The separate Rust Parity workflow keeps its workspace
@@ -72,12 +72,11 @@ may still need matching shared libraries for hostname and account lookups.
 
 - `garcon-v<version>-linux-x86_64-<libc>.tar.gz`: the native Linux x64 server bundle,
   with `bin/garcon-controller`, `bin/garcon-executor`, `bin/garcon-cli`,
-  `bin/garcon-monty-worker`, the
-  web app in `bin/garcon-web.tar`, a `SHA256SUMS` covering every bundle file, and
+  the web app in `bin/garcon-web.tar`, a `SHA256SUMS` covering every bundle file, and
   LICENSE. Run `bin/garcon-controller` from the extracted folder; it runs the
   bundled `garcon-executor` as its Local executor and needs no Bun or Node. The bundle is smoke-tested with Bun absent from PATH.
 - `garcon-executor-v<version>-linux-x86_64-<libc>.tar.gz`: the statically linked
-  Linux x64 executor and evaluator with individual `.sha256` files and LICENSE.
+  Linux x64 executor with its `.sha256` file and LICENSE.
 - There is no Windows or macOS server download; Windows downloads return with
   the native Windows build.
 - Six `garcon-native-preview-v<version>-<platform>.zip` files: Linux x64
@@ -173,9 +172,9 @@ The [Canary prerelease](https://github.com/cfal/garcon/releases/tag/canary)
 publishes the full bundle and the remote executor for each Linux x86-64
 libc, normally once a day. It is unsigned and unstable, and is never GitHub's
 latest release. Use `glibc` by default or `musl` on Alpine. The musl controller, executor and CLI
-use jemalloc. The evaluator uses `monty_alloc::LimitedAllocator` with a separate
-memory ceiling. Each archive includes `bin/garcon-monty-worker`,
-`LICENSE`, `canary-manifest.json`, and `bin/garcon-cli`. Each binary has a checksum file at the archive root.
+use jemalloc through `tikv-jemallocator`. The controller and executor each launch their own
+[confined evaluator](cli.md#python-evaluator) with a separate memory ceiling.
+Each archive includes `LICENSE`, `canary-manifest.json`, and `bin/garcon-cli`. Each binary has a checksum file at the archive root.
 
 - `garcon-linux_x86_64-<hash8>-<libc>.tar.gz`: `bin/garcon-controller`,
   `bin/garcon-executor` for its managed Local executor, and `bin/garcon-web.tar`. Start

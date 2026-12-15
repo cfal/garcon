@@ -1,8 +1,8 @@
 # Static Linux Executor
 
-The standalone x86-64 Linux executor and its companion `garcon-monty-worker`
-ship together as static glibc and musl builds. Prefer glibc on glibc hosts and musl on Alpine. Neither needs Bun or
-an ELF loader. It still needs a
+The standalone x86-64 Linux executor includes the [Python evaluator](../cli.md#python-evaluator).
+Choose the static glibc build on glibc hosts and musl on Alpine. Neither
+requires Bun or an ELF loader. The executor still needs a
 compatible Linux kernel and the host tools used by the enabled features: a shell
 and a working PTY device for terminals, Git/GH for their services, and any installed
 provider CLIs and their own interpreters and libraries. It is not a bundled
@@ -26,7 +26,7 @@ On an x86-64 Linux build host, install a C toolchain and binutils. For glibc:
 
 ```bash
 CARGO_BUILD_JOBS=1 bash scripts/build-linux.sh glibc --executor-only
-(cd dist/rust-static-executor && sha256sum --check --strict garcon-executor-linux-x86_64-glibc.sha256 garcon-monty-worker-linux-x86_64-glibc.sha256)
+(cd dist/rust-static-executor && sha256sum --check --strict garcon-executor-linux-x86_64-glibc.sha256)
 ```
 
 For musl, also install `musl-gcc` (Debian's `musl-tools`) and the Rust target:
@@ -35,13 +35,13 @@ For musl, also install `musl-gcc` (Debian's `musl-tools`) and the Rust target:
 rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl
 CARGO_BUILD_JOBS=1 bash scripts/build-linux.sh musl --executor-only
 cd dist/rust-static-executor
-sha256sum --check --strict garcon-executor-linux-x86_64-musl.sha256 garcon-monty-worker-linux-x86_64-musl.sha256
+sha256sum --check --strict garcon-executor-linux-x86_64-musl.sha256
 ```
 
-Transfer `garcon-executor-linux-x86_64-<libc>` and `garcon-monty-worker-linux-x86_64-<libc>`
-with their individual `.sha256` files. Keep the two executables together without
-renaming them. Verify both checksums on the destination and make both files executable.
-Releases ship the pair in `garcon-executor-v<version>-linux-x86_64-<libc>.tar.gz`
+Transfer `garcon-executor-linux-x86_64-<libc>` and its `.sha256` file.
+Verify the checksum on the destination and make the executor executable.
+The executor must be able to start a copy of itself for script evaluation.
+Releases ship `garcon-executor-v<version>-linux-x86_64-<libc>.tar.gz`
 beside the host bundle.
 
 <a id="owner-smoke-runbook"></a>
@@ -125,7 +125,7 @@ Do not change the product or update goldens to make a check pass.
 
 1. Build and package the musl worker as above. Build the host controller and
    comparison worker with the shipped profile from the repository root:
-   `cargo build --locked --profile dist -p garcon-controller -p garcon-executor -p garcon-monty-worker`.
+   `cargo build --locked --profile dist -p garcon-controller -p garcon-executor`.
    Stage the test-only probe with `bun scripts/packaged-worker-probe.js`.
    Record the source, toolchain versions, `stat -c %s` size, and SHA-256 of
    both executors.

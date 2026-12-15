@@ -37,8 +37,8 @@ jobs:
       - name: Check native Git for the executor RPC fixture
         run: git --version
 
-      - name: Stage the worker beside Rust test executables
-        run: bun scripts/stage-rust-test-worker.js dev
+      - name: Build the script evaluation test host
+        run: cargo build --locked --profile dev -p garcon-monty-worker --example garcon-eval-test-host
 
       - name: Test worker confinement and cleanup on parent loss
         run: cargo test --locked -p garcon-eval-client --lib --test supervision
@@ -197,8 +197,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -x target/debug/garcon-monty-worker.exe
-          test -x target/debug/deps/garcon-monty-worker.exe
           cargo test --locked -p garcon-executor --test integration -- --exact \
             managed_local::managed_local_runs_the_same_bulk_script_step_without_a_provider \
             managed_local::closing_stdin_stops_a_connected_worker_on_every_platform | tee "$RUNNER_TEMP/managed-local.log"
@@ -350,7 +348,7 @@ jobs:
 
       - name: Build the controller, executor, and CLI
         run: |
-          cargo build --locked -p garcon-controller -p garcon-executor -p garcon-cli -p garcon-monty-worker
+          cargo build --locked -p garcon-controller -p garcon-executor -p garcon-cli
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --locked -p garcon-cli --example ipc-restart-probe
 

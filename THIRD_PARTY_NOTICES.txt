@@ -1,6 +1,6 @@
 Garcon Python evaluator notices
 
-Monty 1.7.0 including monty-types, monty-alloc and monty-macros
+Monty 1.7.0 including monty-types and monty-macros
 https://github.com/pydantic/monty/tree/46a2daa8a6273216bd3969d23576bfcfa998b460
 
 The MIT License (MIT)

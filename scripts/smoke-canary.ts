@@ -1,5 +1,5 @@
 import { canaryBinaryChecksum, canaryRoleBinaries } from './canary-assets.js';
-import { verifyWorkerLicenses } from './rust-packaging.js';
+import { verifyHostLicenses } from './rust-packaging.js';
 import assert from 'node:assert/strict';
 import { smokeWebArchive } from './smoke-web-archive.ts';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
@@ -263,8 +263,8 @@ export async function smokeCanaryRole(role: string, install: string, cwd: string
   for (const binary of canaryRoleBinaries(role)) {
     checkStatic(join(install, binary));
     runSmokeCommand(['sha256sum', '--check', '--strict', canaryBinaryChecksum(binary)], { cwd: install });
+    if (binary !== 'bin/garcon-cli') await verifyHostLicenses(join(install, binary), cwd);
   }
-  await verifyWorkerLicenses(join(install, 'bin/garcon-monty-worker'), cwd);
   const cli = join(install, 'bin/garcon-cli');
   runSmokeCommand([cli, '--help'], { cwd, env: { PATH: '/usr/bin:/bin', HOME: cwd } });
   if (role === 'executor') {

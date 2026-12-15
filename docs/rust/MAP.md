@@ -20,8 +20,8 @@ they own, not by the binary that happens to link them.
 | `garcon-search` | Derived transcript index and query implementation; the ledger remains authoritative. |
 | `garcon-workflows` | The workflow host: immutable bundle validation, deterministic journal replay into operations and traces, and fixture-only simulation. No storage, providers, files or network; callers run it off the event loop. |
 | `garcon-eval-protocol` | Private framed evaluator protocol and profile limits. |
-| `garcon-eval-client` | Evaluator discovery, probe, process supervision and confinement. |
-| `garcon-monty-worker` | Single-pass Python parser, prelude and Monty runtime. |
+| `garcon-eval-client` | Launches the current executable for evaluator probes and passes, supervises the child and enforces confinement. |
+| `garcon-monty-worker` | Library linked into the controller and executor. Runs the Python parser, prelude and Monty runtime in a confined child. |
 | `garcon-script` | Stateless Python script stepper. A step describes a typed host call, returns a value and proposed dictionary, or stages a batch of signals. No host effects, storage, files or network; callers run it off the event loop. |
 | `garcon-pull-request-reviews` | Automatic pull request reviews: repository scanning, review selection and queueing, review runs, permission delivery and comment posting, over the reviews store in `garcon-stores`. Does not import the controller. |
 | `garcon-runtime` | Executor-side Git/GH, files, projects, terminals, browser tabs, host services and integration hosting. Does not import the controller. |

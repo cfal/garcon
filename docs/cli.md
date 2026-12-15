@@ -6,19 +6,23 @@ The examples use the native binaries by name: `garcon-controller`, `garcon-execu
 
 ## Python evaluator
 
-Keep `garcon-monty-worker` beside each controller and executor executable
-(including a custom Local binary). Use the same release and platform suffix
-as the host. The [static Linux pair](executor/static-linux.md) retains its
-full distribution names. Discovery uses the executable directory. No PATH
-lookup, system Python, separate service or CLI runtime selector is needed.
+The controller evaluates [workflows](workflow-engine.md) even when Local is
+disabled. The originating executor evaluates [chat scripts](garcon-script.md)
+and signal producer scripts. The evaluator is built into both hosts, including
+the [standalone Linux executor](executor/static-linux.md). You do not need
+to install a separate evaluator or system Python.
 
-The controller needs its own evaluator for [workflows](workflow-engine.md),
-even without Local. [Chat scripts](garcon-script.md) and signal producers
-need the originating executor's evaluator. If unavailable, check the sibling
-filename, execute permissions, release checksums and platform isolation
-support. Restore the matching pair and restart the affected host to probe
-again. Check executor readiness and Bulk connectivity before retrying.
-Review any unknown effects first.
+For each pass the host starts a fresh, confined copy of its own executable
+with the sole private argument `--script-worker`. Garcon supplies the request
+over private standard input and reads the reply from standard output.
+Leave this mode to Garcon. Run `garcon-controller --licenses` or
+`garcon-executor --licenses` to display third-party notices.
+
+If evaluation is unavailable, check the affected host's executable checksum
+and permissions. Confirm the service can launch its own executable and apply
+process isolation. Restart the affected host after repairs to repeat the
+probe. For chat scripts and signals, also check executor readiness and Bulk
+connectivity. Review any unknown effects before retrying.
 
 ## Server Configuration
 

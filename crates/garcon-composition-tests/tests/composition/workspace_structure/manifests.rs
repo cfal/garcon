@@ -30,7 +30,7 @@ fn a_test_support_feature_is_requested_only_by_a_dev_dependency() {
 }
 
 #[test]
-fn test_doubles_are_only_ever_a_dev_dependency() {
+fn test_fixtures_are_only_ever_dev_dependencies() {
     let metadata = metadata();
     let members = strings(&metadata["workspace_members"]);
     let mut violations = Vec::new();
@@ -42,9 +42,11 @@ fn test_doubles_are_only_ever_a_dev_dependency() {
             continue;
         }
         for dependency in package["dependencies"].as_array().into_iter().flatten() {
-            if dependency["name"] == "garcon-test-doubles" && dependency["kind"] != "dev" {
+            let name = dependency["name"].as_str().expect("dependency name");
+            if matches!(name, "garcon-cases" | "garcon-test-doubles") && dependency["kind"] != "dev"
+            {
                 violations.push(format!(
-                    "{} depends on garcon-test-doubles outside its dev-dependencies",
+                    "{} depends on {name} outside its dev-dependencies",
                     package["name"].as_str().unwrap_or(id),
                 ));
             }

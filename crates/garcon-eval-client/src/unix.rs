@@ -11,9 +11,10 @@ pub(crate) fn terminated_by_supervisor(exit: std::process::ExitStatus) -> bool {
     exit.signal() == Some(libc::SIGKILL)
 }
 
-pub(crate) fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
+pub(crate) fn spawn(path: &Path, dir: &Path, argument: &str) -> io::Result<Process> {
     let mut cmd = Command::new(path);
-    cmd.env_clear()
+    cmd.arg(argument)
+        .env_clear()
         .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

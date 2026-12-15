@@ -14,8 +14,10 @@ workspace = true
 [dependencies]
 garcon-controller.workspace = true
 garcon-executor.workspace = true
+garcon-monty-worker.workspace = true
 
 [dev-dependencies]
+garcon-eval-client.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 futures.workspace = true

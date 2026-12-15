@@ -76,14 +76,13 @@ linux('installs stable by default and switches the full bundle together across c
     const current = join(home, '.local/share/garcon/current');
     const commands = ['garcon-cli', 'garcon-controller', 'garcon-executor'];
     expect((await readdir(bin)).sort()).toEqual(commands);
-    expect(await readFile(join(current, 'bin/garcon-monty-worker'), 'utf8')).toBe(archive);
     for (const name of commands) {
       expect(await realpath(join(bin, name))).toBe(await realpath(join(current, 'bin', name)));
       expect(await readFile(join(bin, name), 'utf8')).toBe(archive);
     }
     expect(await readFile(join(current, 'bin/garcon-web.tar'), 'utf8')).toBe(channel);
     expect(await readdir(current)).not.toContain('web');
-    expect((await readdir(join(current, 'bin'))).sort()).toEqual([...rustBundleBinaries, 'garcon-web.tar'].sort());
+    expect((await readdir(join(current, 'bin'))).sort()).toEqual([...commands, 'garcon-web.tar']);
     expect(await readdir(bin)).not.toContain('garcon-web.tar');
     const target = await readlink(current);
     retained.set(target, channel);

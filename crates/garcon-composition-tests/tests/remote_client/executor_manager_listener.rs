@@ -244,6 +244,7 @@ impl SharedListener {
         let mut options = WebSocketLinkOptions::new(LinkRole::Worker, key.into());
         options.no_tls = true;
         let link = WebSocketLink::new(options).unwrap();
+        garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
         let worker = WorkerFixture::start(
             link.clone(),
             id,
@@ -625,6 +626,7 @@ async fn reverse_credential_policy(controller_dials: bool) {
     let mut credential_requests = wire.hold("request", "credentials.resolve");
     let mut reader = None;
     let mut proxy_reader = None;
+    garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
     let worker = WorkerFixture::start(
         link.clone(),
         &remote.id,

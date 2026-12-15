@@ -2,7 +2,7 @@
 set -euo pipefail
 
 bin="$GITHUB_WORKSPACE/target/release"
-chmod +x "$bin"/{garcon-controller,garcon-executor,garcon-cli,garcon-monty-worker,examples/ipc-restart-probe}
+chmod +x "$bin"/{garcon-controller,garcon-executor,garcon-cli,examples/ipc-restart-probe}
 {
   echo "GARCON_TEST_RUST_CONTROLLER_BINARY=$bin/garcon-controller"
   echo "GARCON_TEST_RUST_EXECUTOR_BINARY=$bin/garcon-executor"

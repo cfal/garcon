@@ -34,6 +34,7 @@ garcon-interface.workspace = true
 garcon-ipc.workspace = true
 garcon-js.workspace = true
 garcon-link.workspace = true
+garcon-monty-worker.workspace = true
 garcon-runtime.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["http1", "server"] }
@@ -45,9 +46,6 @@ tokio.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 url.workspace = true
 uuid.workspace = true
-
-[target.'cfg(target_env = "musl")'.dependencies]
-tikv-jemallocator.workspace = true
 
 [dev-dependencies]
 garcon-agents-common.workspace = true

@@ -2,6 +2,7 @@ Garcon Server
 
 Usage:
   garcon-controller [options]
+  garcon-controller --licenses     Show third-party notices and exit.
 
 Options:
   --help, -h                     Show this help screen and exit.

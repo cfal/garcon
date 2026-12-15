@@ -1,5 +1,9 @@
 use std::{
-    cell::RefCell, os::unix::process::ExitStatusExt, path::Path, process::Stdio, rc::Rc,
+    cell::RefCell,
+    os::unix::{fs::PermissionsExt, process::ExitStatusExt},
+    path::Path,
+    process::Stdio,
+    rc::Rc,
     time::Duration,
 };
 
@@ -195,7 +199,7 @@ async fn a_connected_worker_shuts_down_cleanly_and_a_forced_exit_is_not_a_shutdo
 }
 
 #[tokio::test]
-async fn evaluator_removal_and_restoration_are_visible_without_restarting_the_executor() {
+async fn evaluator_self_spawn_failure_and_recovery_are_visible_without_restarting_the_executor() {
     LocalSet::new()
         .run_until(async {
             timeout(LIMIT, async {
@@ -203,14 +207,15 @@ async fn evaluator_removal_and_restoration_are_visible_without_restarting_the_ex
                 let source = Path::new(env!("CARGO_BIN_EXE_garcon-composition-executor"));
                 let binaries = tempfile::tempdir_in(source.parent().unwrap()).unwrap();
                 let executable = binaries.path().join("garcon-executor");
-                let evaluator = binaries.path().join("garcon-monty-worker");
-                let parked = binaries.path().join("parked");
-                tokio::fs::hard_link(source, &executable).await.unwrap();
-                tokio::fs::hard_link(source.with_file_name("garcon-monty-worker"), &evaluator)
+                tokio::fs::copy(source, &executable).await.unwrap();
+                let launcher = binaries.path().join("current");
+                tokio::fs::symlink(&executable, &launcher).await.unwrap();
+                let permissions = tokio::fs::metadata(&executable)
                     .await
-                    .unwrap();
+                    .unwrap()
+                    .permissions();
                 let mut worker =
-                    Worker::start_with(root.path(), worker_command_at(root.path(), &executable))
+                    Worker::start_with(root.path(), worker_command_at(root.path(), &launcher))
                         .await;
                 let link = worker.controller(FIRST);
                 let client = remote_client(link.clone(), FIRST, Rc::new(|error| panic!("{error}")));
@@ -230,7 +235,13 @@ async fn evaluator_removal_and_restoration_are_visible_without_restarting_the_ex
                 ready.notified().await;
                 let initial = client.get_info(None).await.unwrap();
                 assert!(initial.services.script_evaluation);
-                tokio::fs::rename(&evaluator, &parked).await.unwrap();
+                tokio::fs::remove_file(launcher).await.unwrap();
+                assert_eq!(client.refresh_script_evaluation().await, Some(true));
+                let mut disabled = permissions.clone();
+                disabled.set_mode(permissions.mode() & !0o111);
+                tokio::fs::set_permissions(&executable, disabled)
+                    .await
+                    .unwrap();
                 assert_eq!(client.refresh_script_evaluation().await, Some(false));
                 assert!(
                     !client
@@ -240,7 +251,9 @@ async fn evaluator_removal_and_restoration_are_visible_without_restarting_the_ex
                         .services
                         .script_evaluation
                 );
-                tokio::fs::rename(&parked, &evaluator).await.unwrap();
+                tokio::fs::set_permissions(&executable, permissions)
+                    .await
+                    .unwrap();
                 assert_eq!(client.refresh_script_evaluation().await, Some(true));
                 assert_eq!(client.get_info(None).await.unwrap(), initial);
                 client.dispose().await.unwrap();

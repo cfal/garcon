@@ -10,6 +10,7 @@ use garcon_controller::{config::initialize_server_config, server::Controller};
 use tokio::{fs, task::LocalSet, time};
 
 fn main() -> ExitCode {
+    garcon_monty_worker::dispatch();
     run_on_server_thread(
         "workspace-shutdown-fixture",
         || match build_server_runtime()

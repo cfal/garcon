@@ -1,9 +1,10 @@
 import { WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
 import { expect, test } from 'bun:test';
-import { copyFile, mkdtemp, rename, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stageEvaluatorHost } from '../../support/rust-test-binary.js';
 import { controllerLaunch } from '../../support/garcon-process.js';
 import type {
   WorkflowAbandonRequest, WorkflowBundle, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunCommand, WorkflowRunResponse, WorkflowValidateResponse,
@@ -111,11 +112,9 @@ test('losing the evaluator refuses validation and defers a live decision without
     const [binary] = controllerLaunch(fileURLToPath(new URL('../../..', import.meta.url))).command;
     const suffix = process.platform === 'win32' ? '.exe' : '';
     const controllerBinary = join(root, 'garcon-controller' + suffix);
-    const worker = join(root, 'garcon-monty-worker' + suffix);
-    await copyFile(binary, controllerBinary);
-    for (const name of ['garcon-executor', 'garcon-monty-worker']) {
-      await copyFile(join(dirname(binary), name + suffix), join(root, name + suffix));
-    }
+    const suspendSelfSpawn = await stageEvaluatorHost(binary, controllerBinary);
+    const executor = 'garcon-executor' + suffix;
+    await copyFile(join(dirname(binary), executor), join(root, executor));
     await withIntegrationFixture('workflow-worker-loss', async fixture => {
       const { client } = fixture;
       const bundle = singleFileWorkflowBundle(`approve = user_decision(name="approve", prompt="Continue?", choices=[{"id": "yes"}])
@@ -127,6 +126,8 @@ workflow(name="Worker availability", run=run)`);
       const validate = (draftRevision: number) => client.post<WorkflowValidateResponse>(
         '/api/v1/workflows/validate', { bundle, draftRevision },
       );
+      const controllerPid = fixture.garcon.pid;
+      expect(controllerPid).not.toBeNull();
       const first = await validate(1);
       expect(first.program?.name).toBe('Worker availability');
       const { runId } = await startWorkflowWithoutBypass(client, {
@@ -135,7 +136,7 @@ workflow(name="Worker availability", run=run)`);
       });
       const waiting = await waitForRunDetail(fixture, runId, detail => detail.pending.length === 1);
       const effectsPath = join(fixture.executionDirs.project, 'effects.log');
-      await rename(worker, worker + '.offline');
+      const restoreSelfSpawn = await suspendSelfSpawn();
       try {
         expect(await rejectionOf(validate(2))).toMatchObject({ status: 503, body: { errorCode: 'WORKFLOW_EVALUATION_UNAVAILABLE' } });
         await client.ping();
@@ -147,7 +148,7 @@ workflow(name="Worker availability", run=run)`);
         expect(deferred.budget.launchesUsed).toBe(0);
         expect(await Bun.file(effectsPath).exists()).toBe(false);
       } finally {
-        await rename(worker + '.offline', worker);
+        await restoreSelfSpawn();
       }
       const completed = await waitForRunDetail(fixture, runId, detail => detail.run.status === 'completed');
       expect(completed.diagnostic).toBeUndefined();
@@ -155,6 +156,7 @@ workflow(name="Worker availability", run=run)`);
       expect(completed.trace[1]?.attempts).toHaveLength(1);
       expect(await Bun.file(effectsPath).text()).toBe('x');
       expect((await validate(3)).program).toEqual(first.program);
+      expect(fixture.garcon.pid).toBe(controllerPid);
     }, { controllerBinary, serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
   } finally {
     await rm(root, { recursive: true, force: true });

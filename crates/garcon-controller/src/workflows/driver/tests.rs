@@ -131,6 +131,7 @@ workflow(name="Choice", run=run)
 "#;
 
 fn on_local<F: Future>(future: F) -> F::Output {
+    garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -810,6 +811,7 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
 }
 
 fn validated_program(bundle: &WorkflowBundle) -> garcon_contract::workflows::WorkflowProgram {
+    garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
     garcon_workflows::validate(
         &WorkflowValidateRequest {
             draft_revision: 1,

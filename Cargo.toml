@@ -108,7 +108,6 @@ indexmap = { version = "2", features = ["serde"] }
 libc = "0.2"
 memchr = "2"
 monty = "=1.7.0"
-monty-alloc = { version = "=1.7.0", features = ["exit-code"] }
 monty-types = "=1.7.0"
 portable-pty = "0.9"
 proptest = { version = "1", default-features = false, features = ["std"] }

@@ -168,7 +168,7 @@ impl Drop for AppContainerProfile {
     }
 }
 
-pub(crate) fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
+pub(crate) fn spawn(path: &Path, dir: &Path, argument: &str) -> io::Result<Process> {
     let (stdin, input) = pipe()?;
     let (output, stdout) = pipe()?;
     let (_, stderr) = pipe()?;
@@ -197,6 +197,13 @@ pub(crate) fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
     ] = handles;
     let mut info = PROCESS_INFORMATION::default();
     let mut size = 0;
+    let mut command_line: Vec<u16> = ['"' as u16]
+        .into_iter()
+        .chain(path.as_os_str().encode_wide())
+        .chain("\" ".encode_utf16())
+        .chain(argument.encode_utf16())
+        .chain([0])
+        .collect();
     let environment = worker_environment()?;
     let profile = AppContainerProfile::create()?;
     caps.AppContainerSid = profile.sid;
@@ -265,7 +272,7 @@ pub(crate) fn spawn(path: &Path, dir: &Path) -> io::Result<Process> {
                 "CreateProcessW",
                 CreateProcessW(
                     wide(path).as_ptr(),
-                    null_mut(),
+                    command_line.as_mut_ptr(),
                     null(),
                     null(),
                     1,

@@ -12,6 +12,7 @@ fn both_help_flags_print_the_same_usage_and_list_both_spellings() {
     };
     let usage = help("--help");
     assert_eq!(help("-h"), usage);
+    assert!(usage.contains("garcon-executor --licenses"));
     assert!(
         usage
             .lines()

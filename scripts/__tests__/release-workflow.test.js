@@ -72,12 +72,12 @@ test('the release job smokes and uploads exactly the Linux Rust release inputs',
   expect(download).toBeGreaterThanOrEqual(0);
   expect(compile).toBeGreaterThan(download);
   const probe = steps.findIndex(step => step.run === 'bun scripts/packaged-worker-probe.js');
-  const standalone = steps.findIndex(step => step.name === 'Verify and smoke-test the standalone executor pair');
+  const standalone = steps.findIndex(step => step.name === 'Verify and smoke-test the standalone executor');
   expect(probe).toBeGreaterThan(compile);
   expect(smoke).toBeGreaterThan(probe);
   expect(standalone).toBeGreaterThan(smoke);
   expect(steps[standalone]['working-directory']).toBe('dist/rust-static-executor');
-  expect(steps[standalone].run).toContain('sha256sum --check --strict garcon-executor-linux-x86_64-${{ matrix.libc }}.sha256 garcon-monty-worker-linux-x86_64-${{ matrix.libc }}.sha256');
+  expect(steps[standalone].run).toContain('sha256sum --check --strict garcon-executor-linux-x86_64-${{ matrix.libc }}.sha256');
   expect(steps[standalone].run).toContain('bun ../../scripts/smoke-rust-processes.js ../rust/bin --static-executor ./garcon-executor-linux-x86_64-${{ matrix.libc }}');
   expect(steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'))).toBeGreaterThan(standalone);
   const { scripts } = JSON.parse(readFileSync(resolve(import.meta.dir, '../../package.json'), 'utf8'));
@@ -333,12 +333,12 @@ test('canary names pin an eight-digit hash and each role has only its own files'
   expect(() => canaryArchives('01234567')).toThrow('Expected a full canary commit SHA');
   expect(() => canaryRoleFiles('server')).toThrow('Unknown canary role: server');
   expect(canaryRoleFiles('controller')).toEqual(['LICENSE', 'bin/garcon-cli',
-    'bin/garcon-controller', 'bin/garcon-executor', 'bin/garcon-monty-worker',
+    'bin/garcon-controller', 'bin/garcon-executor',
     'bin/garcon-web.tar', 'canary-manifest.json', 'garcon-cli.sha256', 'garcon-controller.sha256',
-    'garcon-executor.sha256', 'garcon-monty-worker.sha256']);
+    'garcon-executor.sha256']);
   expect(canaryRoleFiles('executor')).toEqual(['LICENSE', 'bin/garcon-cli',
-    'bin/garcon-executor', 'bin/garcon-monty-worker',
-    'canary-manifest.json', 'garcon-cli.sha256', 'garcon-executor.sha256', 'garcon-monty-worker.sha256']);
+    'bin/garcon-executor',
+    'canary-manifest.json', 'garcon-cli.sha256', 'garcon-executor.sha256']);
 });
 
 test('the publishing verifier rejects missing, extra, or changed assets without opening archives', async () => {
@@ -365,7 +365,7 @@ test('canary staging and extraction enforce all role files and their metadata', 
     const bin = join(bundle, 'bin');
     await mkdir(bin, { recursive: true });
     await writeFile(join(bundle, 'bin/garcon-web.tar'), 'archive');
-    for (const role of ['controller', 'executor', 'cli', 'monty-worker']) await writeFile(join(bin, `garcon-${role}`), role);
+    for (const role of ['controller', 'executor', 'cli']) await writeFile(join(bin, `garcon-${role}`), role);
 
     for (const libc of ['glibc', 'musl']) {
       for (const role of ['controller', 'executor']) {
@@ -388,7 +388,7 @@ test('canary staging and extraction enforce all role files and their metadata', 
     }
 
     for (const [name, plant, error] of [
-      ['missing-worker', stage => rm(join(stage, 'bin/garcon-monty-worker')), 'inventory differs'],
+      ['missing-executor', stage => rm(join(stage, 'bin/garcon-executor')), 'inventory differs'],
       ['missing-license', stage => rm(join(stage, 'LICENSE')), 'inventory differs'],
       ['missing-web-file', stage => rm(join(stage, 'bin/garcon-web.tar')), 'inventory differs'],
       ['extra-role-binary', stage => writeFile(join(stage, 'bin/garcon-stray'), 'stray'), 'inventory differs'],

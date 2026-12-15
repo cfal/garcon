@@ -52,8 +52,8 @@ jobs:
       - name: Install oracle dependencies
         run: bun install --frozen-lockfile
 
-      - name: Stage the worker beside Rust test executables
-        run: bun scripts/stage-rust-test-worker.js dev
+      - name: Build the script evaluation test host
+        run: cargo build --locked --profile dev -p garcon-monty-worker --example garcon-eval-test-host
 
       - name: Test worker confinement and cleanup on parent loss
         run: cargo test --locked -p garcon-eval-client --lib --test supervision
@@ -83,7 +83,7 @@ jobs:
           grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
 
       - name: Build the native CLI, controller, and executor
-        run: cargo build --locked -p garcon-cli -p garcon-controller -p garcon-executor -p garcon-monty-worker
+        run: cargo build --locked -p garcon-cli -p garcon-controller -p garcon-executor
 
       - name: Build the packaged worker probe
         run: bun scripts/packaged-worker-probe.js

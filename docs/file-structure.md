@@ -55,8 +55,8 @@ crates/
   garcon-workflows/              Workflow declarations, journal replay and fixture-only simulation
   garcon-script/                 Stateless script stepping and host call verification
   garcon-eval-protocol/          Private evaluator messages and limits
-  garcon-eval-client/            Worker discovery, isolation and supervision
-  garcon-monty-worker/           Python parser, prelude and evaluation process
+  garcon-eval-client/            Evaluator child launch, isolation and supervision
+  garcon-monty-worker/           Python evaluation library linked into both hosts
   garcon-search/                 Derived, rebuildable transcript index
   garcon-runtime/                Executor host services: files, Git, terminals, browser tabs, projects
   garcon-agent-<id>/             One provider per crate
@@ -130,7 +130,10 @@ The controller owns chats, ledgers, queues, schedules, provider configuration/cr
   owns admission and scheduling; `garcon-execution` supplies managed turns and
   point forks. Simulation does not use these execution ports.
 - `garcon-contract::script` defines the versioned step request, indexed typed
-  calls and answers, and terminal replies. `garcon-script` starts a fresh Python evaluator on every pass and verifies that earlier calls match the answer prefix.
+  calls and answers, and terminal replies. The controller and executor each
+  launch a fresh copy of their own executable in
+  [private evaluator mode](cli.md#python-evaluator) for each pass. `garcon-script` verifies that earlier
+  calls match the answer prefix.
   Interactive scripts can return zero or one value; an explicit None return is distinct
   from silence. Emit-only scripts have no interactive calls or dictionary and
   return a staged batch only on success. The evaluator does not authorize

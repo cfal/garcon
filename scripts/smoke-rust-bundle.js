@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { smokeWebArchive } from './smoke-web-archive.ts';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, relative, resolve, sep } from 'node:path';
 import { rustBundleBinaries, sha256File } from './rust-packaging.js';
@@ -31,8 +31,8 @@ async function verifyChecksums() {
   const files = entries.filter((entry) => entry.isFile()).map(path).filter((file) => file !== 'SHA256SUMS');
   assert.deepEqual([...listed.keys()].sort(), files.sort(), 'SHA256SUMS must list every bundle file');
   for (const [file, digest] of listed) assert.equal(await sha256File(join(bundle, file)), digest, `${file} checksum`);
-  for (const name of rustBundleBinaries) assert.ok(listed.has(`bin/${name}${extension}`), `bundle lacks ${name}`);
-  assert.ok(listed.has('bin/garcon-web.tar'), 'bundle lacks its web build');
+  const expected = rustBundleBinaries.map(name => `bin/${name}${extension}`);
+  assert.deepEqual(files, [...expected, 'bin/garcon-web.tar'].sort(), 'Unexpected bundle inventory');
 }
 
 function environmentWithoutBun() {
@@ -45,8 +45,8 @@ function environmentWithoutBun() {
   return { ...env, PATH };
 }
 
-async function startController(env, root, controller) {
-  const child = Bun.spawn([controller, '--port', '0', '--bind-address', '127.0.0.1',
+async function startController(env, root) {
+  const child = Bun.spawn([binary('garcon-controller'), '--port', '0', '--bind-address', '127.0.0.1',
     '--config-dir', join(root, 'config'), '--workspace-dir', join(root, 'workspace'),
     '--project-base-dir', join(root, 'projects')], { env, cwd: root, stdout: 'pipe', stderr: 'pipe' });
   let output = '';
@@ -70,24 +70,12 @@ async function startController(env, root, controller) {
   }
 }
 
-async function smokeControllerAndCli(env, installation) {
+async function smokeControllerAndCli(env) {
   const root = await mkdtemp(join(tmpdir(), 'garcon-bundle-smoke-'));
   let server;
   try {
     await mkdir(join(root, 'projects'));
-    let controller = binary('garcon-controller');
-    if (installation !== 'complete') {
-      const bin = join(root, 'bin');
-      await mkdir(bin);
-      controller = join(bin, `garcon-controller${extension}`);
-      await copyFile(binary('garcon-controller'), controller);
-      await copyFile(binary('garcon-executor'), join(bin, `garcon-executor${extension}`));
-      if (installation === 'mismatched') {
-        await copyFile(binary('garcon-cli'), join(bin, `garcon-monty-worker${extension}`));
-      }
-      await copyFile(join(bundle, 'bin/garcon-web.tar'), join(bin, 'garcon-web.tar'));
-    }
-    server = await startController(env, root, controller);
+    server = await startController(env, root);
     const assetPath = await smokeWebArchive(bundle, path =>
       fetch(new URL(path, server.url), { signal: AbortSignal.timeout(5_000) }));
 
@@ -96,7 +84,7 @@ async function smokeControllerAndCli(env, installation) {
     assert.equal(cli.exitCode, 0, cli.stderr.toString());
     const { executors } = JSON.parse(cli.stdout.toString());
     const local = executors.find((executor) => executor.id === 'local');
-    assert.equal(local?.executorServices.scriptEvaluation, installation === 'complete');
+    assert.equal(local?.executorServices.scriptEvaluation, true);
     assert.equal(local?.availability, 'ready', cli.stdout.toString());
     console.log(`garcon-controller served ${assetPath} from the bundle with its managed Local worker ready, and garcon-cli listed its executors, without bun on PATH.`);
   } finally {
@@ -110,9 +98,7 @@ async function smokeControllerAndCli(env, installation) {
 
 await verifyChecksums();
 const env = environmentWithoutBun();
-for (const installation of ['complete', 'missing', 'mismatched']) {
-  await smokeControllerAndCli(env, installation);
-}
+await smokeControllerAndCli(env);
 const processes = Bun.spawnSync([process.execPath, join(import.meta.dir, 'smoke-rust-processes.js'), join(bundle, 'bin')],
   { env, stdout: 'inherit', stderr: 'inherit' });
 if (processes.exitCode !== 0) throw new Error(`The controller and executor smoke failed (${processes.exitCode}).`);

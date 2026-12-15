@@ -19,8 +19,7 @@ if (( $# > 2 )) || [[ -n ${2:-} && $2 != --executor-only ]]; then
   echo "Usage: bash scripts/build-linux.sh [glibc|musl] [--executor-only]" >&2
   exit 1
 fi
-executor_bins=(garcon-executor garcon-monty-worker)
-bins=("${executor_bins[@]}")
+bins=(garcon-executor)
 if [[ ${2:-} != --executor-only ]]; then
   [[ -f garcon-web.tar && -s garcon-web.tar ]] || { echo "Build the web app first with bun run build" >&2; exit 1; }
   bins+=(garcon-controller garcon-cli)
@@ -42,11 +41,9 @@ mkdir -p dist
 stage=$(mktemp -d dist/.linux-XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/executor"
-for name in "${executor_bins[@]}"; do
-  executable=$name-linux-x86_64-$libc
-  install -m755 "$bin/$name" "$stage/executor/$executable"
-  (cd "$stage/executor" && sha256sum "$executable" > "$executable.sha256")
-done
+executable=garcon-executor-linux-x86_64-$libc
+install -m755 "$bin/garcon-executor" "$stage/executor/$executable"
+(cd "$stage/executor" && sha256sum "$executable" > "$executable.sha256")
 rm -rf dist/rust-static-executor
 mv "$stage/executor" dist/rust-static-executor
 if [[ ${2:-} == --executor-only ]]; then exit 0; fi

@@ -3,9 +3,9 @@ use garcon_eval_protocol::*;
 use std::{
     collections::BTreeSet,
     io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -19,6 +19,8 @@ mod platform;
 #[path = "windows.rs"]
 mod platform;
 pub use platform::confine;
+
+pub const WORKER_ARG: &str = "--script-worker";
 
 type Input = Box<dyn Write + Send>;
 type Output = Box<dyn Read + Send>;
@@ -106,33 +108,29 @@ pub fn probe_with_cancel(cancelled: Arc<AtomicBool>) -> bool {
     .is_ok()
 }
 
+static HOST: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn install_host(path: &Path) -> Result<(), PassFailure> {
+    if !path.is_absolute() {
+        return Err(Unavailable);
+    }
+    let installed = HOST.get_or_init(|| path.to_owned());
+    if installed.as_os_str() != path.as_os_str() {
+        return Err(Unavailable);
+    }
+    Ok(())
+}
+
 pub fn open(
     profile: Profile,
     deadline: Instant,
     cancelled: Arc<AtomicBool>,
 ) -> Result<Box<dyn EvaluatorPass>, PassFailure> {
-    let exe = std::env::current_exe().map_err(|_| Unavailable)?;
-    let name = match exe.file_name().and_then(|name| name.to_str()) {
-        Some("garcon-executor-linux-x86_64-glibc") => {
-            "garcon-monty-worker-linux-x86_64-glibc".into()
-        }
-        Some("garcon-executor-linux-x86_64-musl") => "garcon-monty-worker-linux-x86_64-musl".into(),
-        _ => format!("garcon-monty-worker{}", std::env::consts::EXE_SUFFIX),
-    };
-    let path = exe.with_file_name(name);
+    let path = HOST.get().ok_or(Unavailable)?;
+    check(deadline, &cancelled)?;
     if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
         return Err(Unavailable);
     }
-    launch(path, profile, deadline, cancelled)
-}
-
-fn launch(
-    path: PathBuf,
-    profile: Profile,
-    deadline: Instant,
-    cancelled: Arc<AtomicBool>,
-) -> Result<Box<dyn EvaluatorPass>, PassFailure> {
-    check(deadline, &cancelled)?;
     let (tx, rx) = mpsc::sync_channel(1);
     let (wake, signals) = mpsc::channel();
     let token = cancelled.clone();
@@ -151,7 +149,7 @@ fn launch(
                 mut child,
                 input,
                 output,
-            } = platform::spawn(&path, dir.path()).map_err(|_| Unavailable)?;
+            } = platform::spawn(path, dir.path(), WORKER_ARG).map_err(|_| Unavailable)?;
             let _ = tx.send((input, output));
             let mut terminate_at = deadline;
             let mut interval = Duration::from_millis(3);

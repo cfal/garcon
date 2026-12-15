@@ -58,18 +58,16 @@ if [ "$3" = "$DYNAMIC" ]; then echo " (NEEDED)"; fi
       expect((await lstat(join(bundle, 'bin/garcon-web.tar'))).mode & 0o777).toBe(0o644);
       expect(await readFile(join(bundle, 'bin/garcon-web.tar'))).toEqual(await readFile(archive));
       const standalone = await staticExecutorFiles(executor, libc);
-      for (const name of ['garcon-executor', 'garcon-monty-worker']) {
-        const binary = `${name}-linux-x86_64-${libc}`;
-        expect(standalone).toContain(binary);
-        expect(await readFile(join(executor, binary))).toEqual(await readFile(join(bundle, 'bin', name)));
-      }
+      const binary = `garcon-executor-linux-x86_64-${libc}`;
+      expect(standalone.sort()).toEqual([binary, `${binary}.sha256`]);
+      expect(await readFile(join(executor, binary))).toEqual(await readFile(join(bundle, 'bin/garcon-executor')));
     }
     const builds = await readFile(join(cwd, 'builds'), 'utf8');
     expect(builds.trim().split('\n')).toEqual(['gnu', 'musl'].map(target =>
-      `build --locked --profile dist --target x86_64-unknown-linux-${target} --bin garcon-executor --bin garcon-monty-worker --bin garcon-controller --bin garcon-cli`));
-    const worker = run(['glibc', '--executor-only'], 'out/x86_64-unknown-linux-gnu/dist/garcon-monty-worker');
-    expect(worker.exitCode).not.toBe(0);
-    expect(worker.stderr.toString()).toContain('garcon-monty-worker has an ELF interpreter');
+      `build --locked --profile dist --target x86_64-unknown-linux-${target} --bin garcon-executor --bin garcon-controller --bin garcon-cli`));
+    const dynamicExecutor = run(['glibc', '--executor-only'], 'out/x86_64-unknown-linux-gnu/dist/garcon-executor');
+    expect(dynamicExecutor.exitCode).not.toBe(0);
+    expect(dynamicExecutor.stderr.toString()).toContain('garcon-executor has an ELF interpreter');
     const bad = run([], 'out/x86_64-unknown-linux-gnu/dist/garcon-cli');
     expect(bad.exitCode).not.toBe(0);
     expect(bad.stderr.toString()).toContain('garcon-cli has an ELF interpreter');

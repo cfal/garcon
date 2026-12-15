@@ -35,7 +35,7 @@ jobs:
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
       - name: Build Rust test binaries
-        run: cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli -p garcon-monty-worker
+        run: cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli
       - run: echo "GARCON_TEST_SUITE_LAUNCH_LOG=$RUNNER_TEMP/native-launches.log" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@v2
         with:

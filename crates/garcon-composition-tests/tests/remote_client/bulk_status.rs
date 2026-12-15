@@ -180,6 +180,7 @@ async fn mounted_worker(controller_dials: bool) {
     wire.watch_link(&link);
     let mut held_bulk = wire.hold_bulk("result", "calls.reconcile");
     let mut native = None;
+    garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
     let worker = WorkerFixture::start(
         link.clone(),
         &remote.id,

@@ -28,6 +28,7 @@ const HELP: &str = "Garcon executor
 Usage:
   garcon-executor [options]       Dials GARCON_CONTROLLER_URL.
   garcon-executor --listen <port> [options]
+  garcon-executor --licenses      Show third-party notices and exit.
   garcon-executor connection-url --advertise-url <url> [--config-dir <directory>] [--no-tls]
 
 Options:
