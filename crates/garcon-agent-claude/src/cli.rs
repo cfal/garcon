@@ -117,14 +117,6 @@ pub(crate) struct ClaudeCli {
 }
 
 impl ClaudeCli {
-    #[cfg(all(test, unix))]
-    pub(crate) fn new(
-        executable: Rc<dyn Fn() -> OsString>,
-        logger: Rc<dyn AgentLogger>,
-    ) -> Rc<Self> {
-        Self::with_executable_reader(Rc::new(move || Ok(executable())), logger)
-    }
-
     pub(crate) fn with_executable_reader(
         executable: Rc<dyn Fn() -> ExecutorResult<OsString>>,
         logger: Rc<dyn AgentLogger>,

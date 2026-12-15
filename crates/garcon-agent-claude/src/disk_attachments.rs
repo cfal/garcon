@@ -18,11 +18,6 @@ pub(crate) struct MaterializedClaudeDiskAttachments<'a> {
 }
 
 impl MaterializedClaudeDiskAttachments<'_> {
-    #[cfg(test)]
-    fn file_paths(&self) -> impl Iterator<Item = &str> {
-        self.files.files.iter().map(|file| file.path.as_str())
-    }
-
     pub(crate) async fn cleanup(&self) {
         self.files.cleanup().await;
     }
@@ -60,6 +55,12 @@ mod tests {
 
     use super::*;
 
+    impl MaterializedClaudeDiskAttachments<'_> {
+        fn file_paths(&self) -> impl Iterator<Item = &str> {
+            self.files.files.iter().map(|file| file.path.as_str())
+        }
+    }
+
     const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
     fn attachment(name: &str, mime_type: &str, base64: &str) -> AgentAttachment {
@@ -82,6 +83,7 @@ mod tests {
             .unwrap();
         let paths: Vec<_> = materialized.file_paths().collect();
         assert_eq!(paths.len(), 2);
+        assert_ne!(paths[0], paths[1]);
         assert!(paths[0].ends_with("clip.webm"));
         assert!(paths[1].ends_with("budget.xlsx"));
         assert!(
