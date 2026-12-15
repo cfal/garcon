@@ -372,6 +372,17 @@ async fn removes_only_prepared_destination_artifacts_on_rollback() {
     .unwrap();
     assert!(fs::try_exists(&pending.native_path).await.unwrap());
     let target_dir = Path::new(&pending.native_path).parent().unwrap().to_owned();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for directory in [&target_dir, &target_dir.join("session-1")] {
+            assert_eq!(
+                fs::metadata(directory).await.unwrap().permissions().mode() & 0o777,
+                0o700,
+                "{directory:?}"
+            );
+        }
+    }
     assert!(
         fs::try_exists(target_dir.join("session-1.queue.json"))
             .await

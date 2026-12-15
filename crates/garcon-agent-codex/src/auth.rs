@@ -250,7 +250,10 @@ async fn run_codex_login_status(
     config: &CodexConfig,
     environment: impl FnOnce() -> IndexMap<String, String>,
 ) -> ExecutorResult<(i32, String)> {
-    tokio::fs::create_dir_all(config.home()?).await?;
+    garcon_base::private_file::async_directory_builder()
+        .recursive(true)
+        .create(config.home()?)
+        .await?;
     let env = effective_codex_environment(config, environment())?;
     let resolved = resolve_codex_cli(env.get("GARCON_CODEX_CLI").map(String::as_str))?;
     login_status_output(&resolved.command, &env, ["login", "status"]).await

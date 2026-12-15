@@ -420,7 +420,7 @@ fn copy_support_path(source: &Path, target: &Path) -> io::Result<()> {
         }
     }
     if metadata.is_dir() {
-        std::fs::create_dir(target)?;
+        garcon_base::private_file::directory_builder().create(target)?;
         for entry in std::fs::read_dir(source)? {
             let entry = entry?;
             copy_support_path(&entry.path(), &target.join(entry.file_name()))?;
@@ -494,7 +494,10 @@ pub async fn prepare_claude_native_session_relocation(
     let source = session_artifacts(source_path, agent_session_id);
     let target = session_artifacts(target_path.clone(), agent_session_id);
     let prepared: ExecutorResult<()> = async {
-        fs::create_dir_all(path::dirname(&target_path)).await?;
+        garcon_base::private_file::async_directory_builder()
+            .recursive(true)
+            .create(path::dirname(&target_path))
+            .await?;
         remove_claude_session_artifacts(&target).await?;
         fs::copy(&source.transcript_path, &target.transcript_path).await?;
         if is_file(&source.queue_path).await? {

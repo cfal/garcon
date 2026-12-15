@@ -92,3 +92,29 @@ async fn auth_probe_matches_bun_without_a_real_account_or_cli() {
         assert_eq!(serde_json::to_string(&actual).unwrap(), expected, "{mode}");
     }
 }
+
+#[tokio::test]
+async fn login_status_creates_a_private_home_even_if_launch_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("codex-home");
+    let config = CodexConfig::new(Rc::new(TestEnvironment::new([(
+        "CODEX_HOME",
+        home.to_str().unwrap(),
+    )])));
+    let missing = root.path().join("missing-cli");
+    let result = run_codex_login_status(&config, || {
+        IndexMap::from([("GARCON_CODEX_CLI".into(), missing.to_str().unwrap().into())])
+    })
+    .await;
+    assert!(result.is_err());
+    assert_eq!(
+        tokio::fs::metadata(home)
+            .await
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+}
