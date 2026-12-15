@@ -1,4 +1,8 @@
-use std::{collections::HashSet, fmt, sync::LazyLock};
+use std::{
+    collections::HashSet,
+    fmt,
+    sync::{Arc, LazyLock},
+};
 
 use garcon_js::{
     OptionalNullable, clock::to_iso_string, date_parse::date_parse, is_safe_integer,
@@ -12,6 +16,7 @@ use crate::{
     agents::{AgentId, is_agent_id},
     executors::{ExecutorId, LOCAL_EXECUTOR_ID, parse_executor_id},
     js_safe_u64::JsSafeU64,
+    script_library::{Library, parse_library, valid_group},
     snippets::is_snippet_short_name,
     strict_json,
     tags::normalize_tag_slug,
@@ -142,13 +147,45 @@ pub fn normalize_ordered_preamble_ids(value: &Value) -> Option<Vec<PreambleId>> 
         .collect()
 }
 
+pub fn split_preamble_selection(value: &str) -> Option<(&str, &str)> {
+    let (id, group) = match value.split_once(':') {
+        None => (value, "default"),
+        Some((id, group)) if group != "default" && valid_group(group) => (id, group),
+        Some(_) => return None,
+    };
+    PREAMBLE_ID_PATTERN.is_match(id).then_some((id, group))
+}
+
+pub(crate) fn parse_preamble_selection_ids<'a>(
+    ids: impl ExactSizeIterator<Item = Option<&'a str>>,
+) -> Result<Vec<PreambleId>, &'static str> {
+    if ids.len() > PREAMBLE_MAX_COUNT {
+        return Err("orderedPreambleIds is too long");
+    }
+    let mut seen = HashSet::with_capacity(ids.len());
+    ids.map(|value| {
+        let selection = value.ok_or("orderedPreambleIds contains an invalid preamble ID")?;
+        let (id, _) = split_preamble_selection(selection)
+            .ok_or("orderedPreambleIds contains an invalid preamble ID")?;
+        if !seen.insert(id) {
+            return Err("orderedPreambleIds contains a duplicate ID");
+        }
+        Ok(selection.to_owned())
+    })
+    .collect()
+}
+
+pub fn normalize_preamble_selection_ids(value: &Value) -> Option<Vec<PreambleId>> {
+    parse_preamble_selection_ids(value.as_array()?.iter().map(Value::as_str)).ok()
+}
+
 pub fn normalize_preamble_selection_choice(value: &Value) -> Option<PreambleSelectionChoice> {
     let raw = value.as_object()?;
     match raw.get("mode")?.as_str()? {
         "defaults" if has_only_keys(raw, &["mode"]) => Some(PreambleSelectionChoice::Defaults),
         "explicit" if has_only_keys(raw, &["mode", "orderedPreambleIds"]) => {
             Some(PreambleSelectionChoice::Explicit {
-                ordered_preamble_ids: normalize_ordered_preamble_ids(
+                ordered_preamble_ids: normalize_preamble_selection_ids(
                     raw.get("orderedPreambleIds")?,
                 )?,
             })
@@ -220,6 +257,87 @@ pub struct PreambleTagFilter {
     pub tags: Vec<String>,
 }
 
+#[derive(Clone)]
+pub struct ScriptSource(Arc<ParsedScript>);
+
+struct ParsedScript {
+    source: Box<str>,
+    library: Library,
+}
+
+impl ScriptSource {
+    pub fn library(&self) -> &Library {
+        &self.0.library
+    }
+}
+
+impl std::str::FromStr for ScriptSource {
+    type Err = String;
+
+    fn from_str(source: &str) -> Result<Self, Self::Err> {
+        let library = parse_library(source)?;
+        if library
+            .groups
+            .values()
+            .any(|group| group.guidance.contains(PREAMBLE_FILE_CONTEXT_SEPARATOR))
+        {
+            return Err("Script guidance contains a reserved separator".into());
+        }
+        Ok(Self(Arc::new(ParsedScript {
+            source: source.into(),
+            library,
+        })))
+    }
+}
+
+impl std::ops::Deref for ScriptSource {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0.source
+    }
+}
+
+impl fmt::Debug for ScriptSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.source.fmt(f)
+    }
+}
+
+impl PartialEq for ScriptSource {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0.source == other.0.source
+    }
+}
+
+impl Eq for ScriptSource {}
+
+impl Serialize for ScriptSource {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for ScriptSource {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SourceVisitor;
+
+        impl serde::de::Visitor<'_> for SourceVisitor {
+            type Value = ScriptSource;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a script preamble source string")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, source: &str) -> Result<Self::Value, E> {
+                source.parse().map_err(E::custom)
+            }
+        }
+
+        deserializer.deserialize_str(SourceVisitor)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreambleDefinition {
@@ -228,6 +346,8 @@ pub struct PreambleDefinition {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snippet_short_name: Option<String>,
     pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script: Option<ScriptSource>,
     pub scope: PreambleScope,
     pub agent_ids: Vec<AgentId>,
     pub tag_filter: PreambleTagFilter,
@@ -375,7 +495,7 @@ pub fn normalize_chat_preamble_selection(value: &Value) -> Option<ChatPreambleSe
         return None;
     }
     let revision = non_negative_safe_integer(raw.get("revision")?)?;
-    let ordered_preamble_ids = normalize_ordered_preamble_ids(raw.get("orderedPreambleIds")?)?;
+    let ordered_preamble_ids = normalize_preamble_selection_ids(raw.get("orderedPreambleIds")?)?;
     Some(ChatPreambleSelection {
         revision,
         ordered_preamble_ids,
@@ -502,6 +622,7 @@ const PREAMBLE_DEFINITION_KEYS: &[&str] = &[
     "title",
     "snippetShortName",
     "content",
+    "script",
     "scope",
     "agentIds",
     "tagFilter",
@@ -527,17 +648,29 @@ fn normalize_preamble_definition(raw: &Map<String, Value>) -> Option<PreambleDef
     let tag_filter = normalize_preamble_tag_filter(raw.get("tagFilter"))?;
     let enabled = raw.get("enabled")?.as_bool()?;
     let content = raw.get("content")?.as_str()?;
-    if trim(content).is_empty()
-        || utf16::len(content) > PREAMBLE_CONTENT_MAX_LENGTH
-        || content.contains(PREAMBLE_FILE_CONTEXT_SEPARATOR)
-    {
-        return None;
-    }
+    let script = match raw.get("script") {
+        Some(value) => {
+            if !content.is_empty() || snippet_short_name.is_some() {
+                return None;
+            }
+            Some(value.as_str()?.parse().ok()?)
+        }
+        None => {
+            if trim(content).is_empty()
+                || utf16::len(content) > PREAMBLE_CONTENT_MAX_LENGTH
+                || content.contains(PREAMBLE_FILE_CONTEXT_SEPARATOR)
+            {
+                return None;
+            }
+            None
+        }
+    };
     Some(PreambleDefinition {
         enabled,
         title,
         snippet_short_name,
         content: content.to_owned(),
+        script,
         scope,
         agent_ids,
         tag_filter,
@@ -608,6 +741,69 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn selection_groups_survive_storage_but_do_not_create_catalog_ids() {
+        let id = "11111111-1111-4111-8111-111111111111";
+        let member = format!("{id}:member_2");
+        assert_eq!(split_preamble_selection(id), Some((id, "default")));
+        assert_eq!(split_preamble_selection(&member), Some((id, "member_2")));
+        let stored = json!({"revision":1,"orderedPreambleIds":[member]});
+        assert_eq!(
+            json!(normalize_chat_preamble_selection(&stored).unwrap()),
+            stored
+        );
+        assert!(normalize_ordered_preamble_ids(&json!([member])).is_none());
+        assert!(normalize_preamble_selection_ids(&json!([id, member])).is_none());
+        assert!(
+            normalize_preamble_selection_ids(&json!([member, format!("{id}:other")])).is_none()
+        );
+        for group in ["", "default", "Member", "a:b", "0", "a-b", &"a".repeat(65)] {
+            assert!(split_preamble_selection(&format!("{id}:{group}")).is_none());
+        }
+    }
+
+    #[test]
+    fn script_catalog_requires_only_authored_source() {
+        let source =
+            r#"preamble(name="Example", groups={"default": {"guidance": "Hello", "exports": []}})"#;
+        let input = json!({"enabled":false,"title":"Example","content":"","script":source,"scope":{"type":"global"}});
+        let definition = normalize_preamble_definition_input(&input).unwrap();
+        assert_eq!(definition.script.as_deref(), Some(source));
+        let cloned = definition.clone();
+        let original = definition.script.as_ref().unwrap();
+        assert!(std::ptr::eq(
+            original.library(),
+            cloned.script.as_ref().unwrap().library()
+        ));
+        let restored: PreambleDefinition = serde_json::from_value(json!(definition)).unwrap();
+        assert_eq!(definition, restored);
+        assert!(!std::ptr::eq(
+            original.library(),
+            restored.script.as_ref().unwrap().library()
+        ));
+        assert!(serde_json::from_value::<ScriptSource>(json!("run_action()")).is_err());
+        let mut stored = input.clone();
+        stored["id"] = json!("11111111-1111-4111-8111-111111111111");
+        stored["createdAt"] = json!("2026-01-01T00:00:00.000Z");
+        stored["updatedAt"] = stored["createdAt"].clone();
+        assert_eq!(normalize_preamble(&stored).unwrap().definition, definition);
+        for (key, value) in [
+            ("content", json!(" ")),
+            ("content", json!("@file")),
+            ("snippetShortName", json!("example")),
+            ("script", Value::Null),
+            ("script", json!("print(1)")),
+            ("script", json!(format!("{source}{}", " ".repeat(65536)))),
+        ] {
+            let mut bad = input.clone();
+            bad[key] = value.clone();
+            assert!(normalize_preamble_definition_input(&bad).is_none());
+            let mut bad = stored.clone();
+            bad[key] = value;
+            assert!(normalize_preamble(&bad).is_none());
+        }
+    }
+
+    #[test]
     fn catalog_requires_a_closed_header_and_unique_preamble_ids() {
         let at = "2026-01-01T00:00:00.000Z";
         let item = json!({"id":"11111111-1111-4111-8111-111111111111", "createdAt":at, "updatedAt":at,
@@ -658,6 +854,7 @@ mod tests {
         let result = normalize_preamble_definition_input(&definition).unwrap();
         assert_eq!(result.title, "Synthetic");
         assert_eq!(result.content, "Keep  spaces");
+        assert!(json!(result).get("script").is_none());
         assert!(result.agent_ids.is_empty());
         assert!(result.tag_filter.tags.is_empty());
         definition["agentIds"] = Value::Null;

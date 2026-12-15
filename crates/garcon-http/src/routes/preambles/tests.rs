@@ -29,6 +29,7 @@ use crate::{
 use super::*;
 
 const PATH: &str = "/api/v1/preambles";
+const PREVIEW: &str = "/api/v1/preambles/preview";
 const REORDER: &str = "/api/v1/preambles/reorder";
 const ID: &str = "11111111-1111-4111-8111-111111111111";
 
@@ -131,7 +132,11 @@ async fn request(
     path: &str,
     payload: Value,
 ) -> (StatusCode, Value) {
-    let routes = create_preamble_mutation_routes(service);
+    let routes = if path == PREVIEW {
+        create_preamble_routes(&service.store)
+    } else {
+        create_preamble_mutation_routes(service)
+    };
     let url = Url::parse(&format!("http://localhost{path}")).unwrap();
     let request = Request::builder()
         .method(&method)
@@ -301,4 +306,49 @@ async fn refuses_requests_that_are_not_preamble_writes_with_the_preamble_code() 
             service.store.drain().await;
         })
         .await;
+}
+
+#[tokio::test]
+async fn preview_returns_only_public_metadata_without_changing_the_catalog() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let invalidations = Rc::new(RefCell::new(Vec::new()));
+        let service = service(root.path(), invalidations.clone()).await;
+        let before = service.store.snapshot();
+        let script = r#"def helper(body): return "private" + body
+def message(body): return helper(body)
+preamble(name="Example", version="1", description="Roles", groups={
+    "default": {"guidance": "Hello"},
+    "member": {"exports": [message]},
+})"#;
+        let (status, body) = request(&service, Method::POST, PREVIEW, json!({"script": script})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body, json!({"name":"Example","version":"1","description":"Roles","groups":{
+            "default":{"guidance":"Hello","signatures":[],"exports":[]},
+            "member":{"guidance":"","signatures":["message(body)"],"exports":["message"]}
+        }}));
+        let minimal = "preamble(name='Example', groups={'default': {'guidance': 'Hello'}})";
+        let (status, body) = request(&service, Method::POST, PREVIEW, json!({"script": minimal})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body, json!({"name":"Example","groups":{"default":{"guidance":"Hello","signatures":[],"exports":[]}}}));
+        for payload in [
+            json!({"script": "import os"}),
+            json!({"script": minimal, "extra": true}),
+            json!({"script": 42}),
+            json!({"script": "x".repeat(MAX_LIBRARY_BYTES+1)}),
+            json!({}),
+        ] {
+            let (status, body) = request(&service, Method::POST, PREVIEW, payload).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert_eq!(body["errorCode"], PreambleErrorCode::VALIDATION_FAILED.as_str());
+            assert_eq!(body["success"], false);
+        }
+        let (status, body) = request(&service, Method::POST, PREVIEW, json!({"script":"x".repeat(PREVIEW_BODY_MAX_BYTES)})).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+        assert_eq!(body["errorCode"], PreambleErrorCode::VALIDATION_FAILED.as_str());
+        assert_eq!(service.store.snapshot(), before);
+        assert!(invalidations.borrow().is_empty());
+        service.short_names.drain().await;
+        service.store.drain().await;
+    }).await;
 }

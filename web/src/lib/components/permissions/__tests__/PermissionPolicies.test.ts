@@ -53,6 +53,24 @@ function select(name: string): HTMLSelectElement {
 }
 
 describe('ScriptPermissionsDialog', () => {
+	it('saves independent direct family permissions under a workspace read limit', async () => {
+		const callbacks = dialogCallbacks();
+		render(ScriptPermissionsDialog, {
+			...callbacks,
+			chatTitle: 'Synthetic chat',
+			saved: { mode: 'custom' },
+			effective: effectivePolicy(true),
+		});
+		await fireEvent.change(select('Reply to the direct parent'), { target: { value: 'ask' } });
+		await fireEvent.change(select('Watch and read direct child turns'), { target: { value: 'deny' } });
+		await fireEvent.change(select('Retire and archive direct children'), { target: { value: 'allow' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		expect(callbacks.onSave).toHaveBeenCalledExactlyOnceWith(
+			{ mode: 'custom', rules: { reply_parent: 'ask', watch_turns: 'deny', retire_child: 'allow' } },
+			expect.any(AbortSignal), undefined,
+		);
+	});
+
 	it('allows approval for rows in this chat while the executor blocks workspace operations', async () => {
 		const callbacks = dialogCallbacks();
 		render(ScriptPermissionsDialog, {

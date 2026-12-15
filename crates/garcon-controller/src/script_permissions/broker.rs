@@ -115,6 +115,12 @@ pub(crate) enum ScriptPolicyError {
     Busy,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScriptApprovalMode {
+    Policy,
+    ExactTarget,
+}
+
 pub(crate) struct ScriptAuthorization {
     operation: ScriptOperation,
     disclosure: ScriptDisclosure,
@@ -211,10 +217,11 @@ impl ScriptApprovalBroker {
         Ok(())
     }
 
-    pub(crate) async fn authorize(
+    pub(crate) async fn authorize_with_mode(
         &self,
         policy: &ScriptPolicySnapshot,
         operation: ScriptOperation,
+        mode: ScriptApprovalMode,
         deadline: Instant,
         cancellation: &CancellationToken,
     ) -> Result<ScriptAuthorization, ScriptPolicyError> {
@@ -222,27 +229,42 @@ impl ScriptApprovalBroker {
         if !operation.bounded() || policy.origin.profile == ScriptTurnProfile::EmitOnly {
             return Err(ScriptPolicyError::PermissionDenied);
         }
+        let permission = required_script_permission(&policy.effective, &operation.rules);
+        if permission == ScriptPermissionValue::Deny {
+            return Err(ScriptPolicyError::PermissionDenied);
+        }
         let mut approval_wait = Duration::ZERO;
-        let (session_grant, grant_session) =
-            match required_script_permission(&policy.effective, &operation.rules) {
-                ScriptPermissionValue::Deny => return Err(ScriptPolicyError::PermissionDenied),
-                ScriptPermissionValue::Allow => (None, false),
-                ScriptPermissionValue::Ask
-                    if policy.origin.profile != ScriptTurnProfile::Interactive =>
-                {
-                    return Err(ScriptPolicyError::PermissionDenied);
+        let (session_grant, grant_session) = match mode {
+            ScriptApprovalMode::Policy if permission == ScriptPermissionValue::Allow => {
+                (None, false)
+            }
+            _ if policy.origin.profile != ScriptTurnProfile::Interactive => {
+                return Err(ScriptPolicyError::PermissionDenied);
+            }
+            ScriptApprovalMode::ExactTarget
+                if policy.origin.legacy
+                    || !operation.rules.contains(&ScriptPermissionKey::StartChat)
+                    || !operation.rules.contains(&ScriptPermissionKey::ChangeTarget) =>
+            {
+                return Err(ScriptPolicyError::PermissionDenied);
+            }
+            _ => {
+                let grant = match mode {
+                    ScriptApprovalMode::Policy => self.matching_grant(policy, &operation),
+                    ScriptApprovalMode::ExactTarget => None,
+                };
+                if let Some(grant) = grant {
+                    (Some(grant), false)
+                } else {
+                    let started = Instant::now();
+                    let grant = self
+                        .ask(policy, &operation, mode, deadline, cancellation)
+                        .await?;
+                    approval_wait = started.elapsed();
+                    (None, grant)
                 }
-                ScriptPermissionValue::Ask => {
-                    if let Some(grant) = self.matching_grant(policy, &operation) {
-                        (Some(grant), false)
-                    } else {
-                        let started = Instant::now();
-                        let grant = self.ask(policy, &operation, deadline, cancellation).await?;
-                        approval_wait = started.elapsed();
-                        (None, grant)
-                    }
-                }
-            };
+            }
+        };
         Ok(ScriptAuthorization {
             operation,
             grant_session,
@@ -293,6 +315,7 @@ impl ScriptApprovalBroker {
         &self,
         policy: &ScriptPolicySnapshot,
         operation: &ScriptOperation,
+        mode: ScriptApprovalMode,
         deadline: Instant,
         cancellation: &CancellationToken,
     ) -> Result<bool, ScriptPolicyError> {
@@ -313,8 +336,9 @@ impl ScriptApprovalBroker {
             if state.pending.len() >= MAX_PENDING || state.pending.contains_key(chat_id) {
                 return Err(ScriptPolicyError::Busy);
             }
-            let allows_session =
-                operation.session_scope().is_some() && has_grant_capacity(&state, chat_id);
+            let allows_session = mode == ScriptApprovalMode::Policy
+                && operation.session_scope().is_some()
+                && has_grant_capacity(&state, chat_id);
             state.pending.insert(
                 chat_id.clone(),
                 Pending {

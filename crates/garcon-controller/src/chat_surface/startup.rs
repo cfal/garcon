@@ -141,6 +141,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
 }
 
 pub(crate) struct StartedChatSurface {
+    preambles: Rc<PreambleStore>,
     script_services: super::ScriptChatServices,
     pub(crate) routes: RouteMap<Route>,
     pub(crate) fork_handoff: ForkHandoffRoutes,
@@ -471,7 +472,7 @@ pub(crate) async fn start_chat_surface(
             let wiring = wiring.clone();
             move |chat| wiring.remove_failed_start(chat)
         }),
-        preambles,
+        preambles: preambles.clone(),
         boards: boards.clone(),
         handoffs: HandoffSurface {
             ownership: opened.ownership.clone(),
@@ -561,6 +562,7 @@ pub(crate) async fn start_chat_surface(
     let settings_changes = super::settings_changes::wire_settings_changes(&settings, &sockets);
     let metadata_changes = super::metadata_changes::wire_metadata_changes(&chats, &wiring);
     Ok(StartedChatSurface {
+        preambles: preambles.store.clone(),
         script_services: surface.script_services,
         routes,
         fork_handoff,
@@ -627,6 +629,7 @@ impl StartedChatSurface {
                 scheduled,
                 tickets,
                 providers,
+                preambles: self.preambles.clone(),
                 script_approvals: self.script_permissions.broker.clone(),
                 script_search: self.search.index.clone(),
                 services: self.script_services.clone(),

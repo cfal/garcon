@@ -70,6 +70,32 @@ impl SessionCommands {
         .map_err(resume_failure)
     }
 
+    pub async fn submit_script_parent_reply_locked(
+        &self,
+        input: AgentResumeRequest<'_>,
+        signal: &CancellationToken,
+        deadline: f64,
+        guard: crate::control_state::ScriptControlCheck,
+    ) -> Result<String, AgentResumeFailure> {
+        let input = prepare_message(
+            &self.support,
+            &self.transcripts,
+            input,
+            signal,
+            Recipient::Parent,
+            |chat| {
+                guard.check()?;
+                self.assert_execution_effort(chat, &Default::default())
+            },
+        )
+        .await
+        .map_err(resume_failure)?;
+        self.submit_direct_script_run_locked(input, deadline, guard, Box::new(|_| {}))
+            .await
+            .map(|response| response.accepted.turn_id)
+            .map_err(resume_failure)
+    }
+
     pub async fn submit_script_resume_locked(
         &self,
         input: AgentResumeRequest<'_>,
@@ -94,19 +120,56 @@ async fn prepare_resume(
     signal: &CancellationToken,
     preflight: impl FnOnce(&ChatRegistryEntry) -> ExecutionOperationResult<()>,
 ) -> ExecutionOperationResult<AgentRunCommandRequest> {
+    prepare_message(
+        support,
+        transcripts,
+        input,
+        signal,
+        Recipient::Child,
+        preflight,
+    )
+    .await
+}
+
+enum Recipient {
+    Child,
+    Parent,
+}
+
+async fn prepare_message(
+    support: &CommandSupport,
+    transcripts: &TranscriptLedgerStore,
+    input: AgentResumeRequest<'_>,
+    signal: &CancellationToken,
+    recipient: Recipient,
+    preflight: impl FnOnce(&ChatRegistryEntry) -> ExecutionOperationResult<()>,
+) -> ExecutionOperationResult<AgentRunCommandRequest> {
     if signal.is_cancelled() {
         return Err(LockAborted.into());
     }
     let snapshot = support.chats.snapshot();
-    let child = snapshot.lookup(input.chat_id).filter(|(_, child)| {
-        snapshot.lookup(input.source_chat_id).is_some()
-            && is_direct_delegated_child(
-                input.source_chat_id,
-                input.chat_id,
-                child.parent_chat_id.as_ref().map(|id| id.as_str()),
-            )
+    let target = snapshot.lookup(input.chat_id).filter(|(_, target)| {
+        snapshot
+            .lookup(input.source_chat_id)
+            .is_some_and(|(_, source)| match recipient {
+                Recipient::Child => is_direct_delegated_child(
+                    input.source_chat_id,
+                    input.chat_id,
+                    target.parent_chat_id.as_deref(),
+                ),
+                Recipient::Parent => {
+                    is_direct_delegated_child(
+                        input.chat_id,
+                        input.source_chat_id,
+                        source.parent_chat_id.as_deref(),
+                    ) && source
+                        .script_launch
+                        .as_ref()
+                        .is_some_and(|launch| launch.parent_chat_id.as_str() == input.chat_id)
+                }
+            })
     });
-    let Some((child_id, child)) = child else {
+    let Some((target_id, target)) = target else {
         return Err(validation(
             ErrorCode::AGENT_RESUME_NOT_DELEGATED,
             "Only a directly delegated child can be resumed",
@@ -128,8 +191,8 @@ async fn prepare_resume(
         .into());
     }
     assert_content(input.command, None)?;
-    preflight(child)?;
-    let chat_id = child_id.clone();
+    preflight(target)?;
+    let chat_id = target_id.clone();
     drop(snapshot);
     let read_signal = Some(TranscriptReadSignal::new(signal));
     let key = transcripts.capture_chat_key(chat_id.as_str())?;

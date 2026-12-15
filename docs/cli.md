@@ -700,12 +700,18 @@ inherit execution settings, or make either chat wait for the other. `--parent` i
 creation-only and cannot be used with `resume`. Use `set-parent` to edit delegation
 later.
 
-New chats resolve matching preambles from their own project, agent, and tags.
-Use `--no-preamble` to send an explicit empty selection, or repeat
-`--preamble <uuid>` to select exact IDs in order. These options are mutually
-exclusive. Omitting both preserves server-side default selection. Delegated CLI
-starts do not inherit parent tags or preamble selection; a child can independently
-match defaults only from its own creation context.
+For `start` and `start-async`, omit both preamble flags to let the server
+match defaults using the new chat's project, agent, and tags. A delegated
+start does not inherit the parent's tags or preamble selection.
+
+Use `--no-preamble` for an explicit empty selection. Alternatively, repeat
+`--preamble <uuid>` for text or the default script group, or
+`--preamble <uuid>:<group>` for a named script group. For example,
+`--preamble 11111111-1111-4111-8111-111111111111:member` selects the
+installed file's `member` group. Order matters. Each lowercase UUID v4 can
+appear once. Group names match `[a-z][a-z0-9_]{0,63}`. Omit the suffix for
+the default group because `:default` is invalid. Resume keeps the chat's
+existing selection.
 
 ```bash
 garcon-cli \

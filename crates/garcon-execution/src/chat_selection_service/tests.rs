@@ -937,3 +937,60 @@ fn only_a_partial_selection_failure_resolves_to_its_body() {
     let unrelated = std::io::Error::other("Synthetic unrelated failure");
     assert_eq!(preamble_selection_partial(&unrelated), None);
 }
+
+#[tokio::test]
+async fn saves_qualified_groups_with_canonical_notice_ids_and_rejects_invalid_changes() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new(false).await;
+            let id = "fd16ec93-5395-4edc-9a57-7808203f73c7";
+            let source = r#"preamble(name="Roles", groups={
+    "default": {"guidance": "Owner"},
+    "member": {"guidance": "Member"},
+})"#;
+            let definition = normalize_preamble_definition_input(&json!({
+                "title":"Roles","enabled":false,"scope":{"type":"global"},"content":"",
+                "script": source
+            }))
+            .unwrap();
+            f.service
+                .deps
+                .preambles
+                .create(
+                    Preamble {
+                        id: id.into(),
+                        definition,
+                        created_at: AT.into(),
+                        updated_at: AT.into(),
+                    },
+                    2,
+                    Rc::new(|_, _| Ok(ReferenceLease::new(|| {}))),
+                )
+                .await
+                .unwrap();
+            let member = format!("{id}:member");
+            let outcome = f.update(1, 0, &[&member]).await.unwrap();
+            assert_eq!(outcome.projection.eligible_preambles[0].id, member);
+            assert_eq!(f.chat().preamble_selection.ordered_preamble_ids, [member]);
+            let rows = f.rows();
+            let LedgerRowData::Notice {
+                detail: LedgerNoticeDetail::PreambleSelectionChanged(detail),
+                ..
+            } = &rows[0].data
+            else {
+                panic!("expected a preamble selection notice");
+            };
+            assert_eq!(json!(detail.preambles), json!([{"id":id,"title":"Roles"}]));
+            let writes = f.writer.writes.get();
+            domain_error(
+                f.update(2, 1, &[&format!("{id}:absent")]).await,
+                ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
+                422,
+                false,
+            );
+            assert_eq!(f.writer.writes.get(), writes);
+            assert_eq!(f.rows().len(), 1);
+            assert_eq!(f.chat().preamble_selection, outcome.selection);
+        })
+        .await;
+}

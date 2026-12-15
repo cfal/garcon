@@ -55,6 +55,7 @@ fn policy_errors_identify_the_denied_operation() {
     let calls = [
         (
             ScriptCall::ResumeChat(ScriptResumeChat {
+                allow_steer: false,
                 chat_id: chat_id.clone(),
                 prompt: "Continue the synthetic task".into(),
                 notify: false,

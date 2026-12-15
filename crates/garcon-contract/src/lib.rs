@@ -120,6 +120,7 @@ pub mod scheduled_prompt_render;
 pub mod scheduled_prompts;
 pub mod script;
 pub mod script_frame;
+pub mod script_library;
 pub mod script_permissions;
 pub mod script_result;
 pub mod self_handoff_contracts;

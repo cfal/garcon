@@ -236,7 +236,9 @@ fn valid_script_arity(name: &str, arity: usize) -> bool {
 
 pub(super) fn workspace_arity(name: &str) -> Option<std::ops::RangeInclusive<usize>> {
     match name {
-        "resume_chat" => Some(2..=3),
+        "resume_chat" | "get_turn" => Some(2..=3),
+        "watch_turns" => Some(1..=2),
+        "reply_parent" | "retire_child" => Some(1..=1),
         "list_children" | "chat_status" | "list_agents" | "archive_chat" | "unarchive_chat"
         | "pin_chat" | "unpin_chat" | "list_schedules" | "schedule_history" | "export_chat"
         | "export_handoff" => Some(0..=1),

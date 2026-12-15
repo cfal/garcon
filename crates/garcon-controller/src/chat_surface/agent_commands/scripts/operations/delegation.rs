@@ -11,8 +11,8 @@ use garcon_contract::script::{
 use garcon_execution::{
     agent_start_selection_service::{
         DelegatedScriptCeiling, delegated_provider_mode_allowed,
-        delegated_start_requires_change_target, provider_mode_is_narrower,
-        resolve_script_start_selection,
+        delegated_script_provider_mode_allowed, delegated_start_requires_change_target,
+        provider_mode_is_narrower, resolve_script_start_selection,
     },
     control_state::ScriptControlCheck,
     interactive_read::read_before,
@@ -95,13 +95,26 @@ impl Operations {
             keys.push(ScriptPermissionKey::ChangeTarget);
             self.preflight(request, &keys)?;
         }
-        if !delegated_provider_mode_allowed(
+        let exact_target_approval = !delegated_provider_mode_allowed(
             &self.directory,
             &parent,
             &approved.agent_id,
             &approved.executor_id,
             selected,
-        ) {
+        );
+        if exact_target_approval
+            && (origin.legacy
+                || origin.profile != ScriptTurnProfile::Interactive
+                || !change_target
+                || !delegated_script_provider_mode_allowed(
+                    &self.directory,
+                    &parent,
+                    &approved.agent_id,
+                    &approved.executor_id,
+                    selected,
+                    true,
+                ))
+        {
             return Err(delegation_error(
                 request.index,
                 "PERMISSION_DENIED",
@@ -159,11 +172,60 @@ impl Operations {
         .await;
         self.check_request(request)?;
         let project = project.map_err(|_| refuse())?.map_err(|_| refuse())?;
+        let (preamble_revision, requirements) = if start.preambles.is_empty() {
+            (None, None)
+        } else {
+            let catalog = self.scope.preambles.snapshot();
+            let selection = garcon_contract::preambles::ChatPreambleSelection {
+                revision: 0,
+                ordered_preamble_ids: start.preambles.clone(),
+            };
+            let requirements = garcon_stores::preambles::selection::script_requirements(
+                &selection,
+                &catalog,
+                &project,
+                Some(target_executor),
+            )
+            .map_err(|_| refuse())?;
+            (Some(catalog.revision), requirements)
+        };
         let workspace = self.scope.policy(origin.legacy).ok_or_else(refuse)?;
         let child = start
             .script_permissions
             .clone()
             .unwrap_or_else(|| origin.permissions.clone());
+        let requires_scripts = requirements.is_some();
+        if let Some(requirements) = requirements {
+            use garcon_contract::script_permissions::{
+                ScriptPermissionMode, resolve_script_policy,
+            };
+            if child.mode() == ScriptPermissionMode::Off
+                || !workspace.scripts_enabled
+                || !self.scope.executors.is_script_ready(target_executor)
+            {
+                return Err(refuse());
+            }
+            if requirements.requires_persist {
+                let (limits, _) = crate::script_permissions::executor_policy(
+                    &self.scope.executors,
+                    &workspace,
+                    target_executor,
+                )
+                .ok_or_else(refuse)?;
+                let effective = resolve_script_policy(
+                    true,
+                    &workspace.script_defaults,
+                    &child,
+                    limits,
+                    ScriptTurnProfile::Unattended,
+                );
+                if required_script_permission(&effective, &[ScriptPermissionKey::Persist])
+                    != ScriptPermissionValue::Allow
+                {
+                    return Err(refuse());
+                }
+            }
+        }
         let source_ceiling =
             DelegatedScriptCeiling::capture(&self.scope.executors, &workspace, &source.executor_id)
                 .ok_or_else(refuse)?;
@@ -203,7 +265,13 @@ impl Operations {
         } else {
             "Start without history".into()
         });
-        details.push(start.prompt.clone());
+        if !start.preambles.is_empty() {
+            details.push(workspace::approval_preview(format!(
+                "Preambles: {}",
+                start.preambles.join(", ")
+            )));
+        }
+        details.push(workspace::approval_preview(start.prompt.clone()));
         let operation = ScriptOperation {
             request_ordinal: request.invocation.ordinal,
             call_index: request.index,
@@ -217,22 +285,28 @@ impl Operations {
                 &chat,
                 &target_ceiling,
                 &provider_route,
+                preamble_revision,
             ))
             .map_err(|_| refuse())?,
-            session_scope_digest: Some(
-                digest(&(
-                    "start_chat",
-                    start,
-                    &approved,
-                    &child,
-                    &project,
-                    &instance,
-                    start.copy_history.then_some(request.invocation.ordinal),
-                    &target_ceiling,
-                    &provider_route,
-                ))
-                .map_err(|_| refuse())?,
-            ),
+            session_scope_digest: if exact_target_approval {
+                None
+            } else {
+                Some(
+                    digest(&(
+                        "start_chat",
+                        start,
+                        &approved,
+                        &child,
+                        &project,
+                        &instance,
+                        start.copy_history.then_some(request.invocation.ordinal),
+                        &target_ceiling,
+                        &provider_route,
+                        preamble_revision,
+                    ))
+                    .map_err(|_| refuse())?,
+                )
+            },
             presentation: ScriptApprovalPresentation {
                 summary: "Start a delegated child".into(),
                 details,
@@ -250,7 +324,14 @@ impl Operations {
         {
             return Err(refuse());
         }
-        let permit = self.ask(request, &source, &operation).await?;
+        let approval_mode = if exact_target_approval {
+            ScriptApprovalMode::ExactTarget
+        } else {
+            ScriptApprovalMode::Policy
+        };
+        let permit = self
+            .ask_with_mode(request, &source, &operation, approval_mode)
+            .await?;
         let deadline = request.budget.deadline();
         let source_key = format!("chat:{}", source.chat_id);
         let target_key = format!("chat:{chat}");
@@ -259,6 +340,10 @@ impl Operations {
                 self.check_request(request)?;
                 let current = || {
                     self.scope.is_current(origin)
+                        && (!requires_scripts
+                            || self.scope.executors.is_script_ready(target_executor))
+                        && preamble_revision
+                            .is_none_or(|revision| self.scope.preambles.revision() == revision)
                         && route_current()
                         && self.scope.chats.get_chat(&source.chat_id).as_ref() == Some(&parent)
                         && self
@@ -302,6 +387,7 @@ impl Operations {
                     let agent = approved.agent_id.clone();
                     let selection = approved.selection.clone();
                     let child = child.clone();
+                    let preambles = start.preambles.clone();
                     let directory = self.directory.clone();
                     let route_current = route_current.clone();
                     let prior = request.prior_disclosure.clone();
@@ -313,12 +399,17 @@ impl Operations {
                             && Instant::now() < deadline
                             && scope.chats.get_chat(origin.ledger_key.chat_id()).as_ref()
                                 == Some(&parent)
-                            && delegated_provider_mode_allowed(
+                            && (!requires_scripts
+                                || scope.executors.is_script_ready(&target_executor))
+                            && preamble_revision
+                                .is_none_or(|revision| scope.preambles.revision() == revision)
+                            && delegated_script_provider_mode_allowed(
                                 &directory,
                                 &parent,
                                 &agent,
                                 &target_executor,
                                 &selection,
+                                exact_target_approval,
                             )
                             && scope
                                 .executors
@@ -350,6 +441,7 @@ impl Operations {
                                     && entry.thinking_mode == selection.thinking_mode
                                     && entry.agent_settings_by_id.get(&agent)
                                         == Some(&selection.agent_settings)
+                                    && entry.preamble_selection.ordered_preamble_ids == preambles
                                     && entry.script_permissions == child
                             })
                     }
@@ -375,8 +467,14 @@ impl Operations {
                                 ordinal: request.invocation.ordinal,
                             }),
                         },
-                        child,
-                        guard,
+                        garcon_execution::start_commands::ApprovedScriptStart {
+                            scripted: !origin.legacy,
+                            permissions: child,
+                            guard,
+                            preambles: start.preambles.clone(),
+                            reference: start.reference.clone(),
+                            exact_target_approval,
+                        },
                         request.signal,
                         dispatch_deadline_ms(deadline),
                     )
@@ -399,6 +497,7 @@ impl Operations {
                         (accepted.start)();
                         (
                             Ok(ScriptCallResult::StartChat(ScriptChatTurn {
+                                delivery: None,
                                 chat_id: chat.clone(),
                                 turn_id: turn_id.clone(),
                             })),
@@ -496,6 +595,11 @@ impl Operations {
             return Err(refuse());
         }
         let is_resume = matches!(control, ChildControl::Resume(_));
+        if is_resume && self.scope.settings.is_archived(chat) {
+            return Err(refuse());
+        }
+        let parent_revision = self.scope.chats.parent_revision(chat).ok_or_else(refuse)?;
+        let launch = entry.script_launch.clone();
         if is_resume && effective_executor_id(entry.executor_id.as_deref()) != source.executor_id {
             rules.push(ScriptPermissionKey::ChangeTarget);
             self.preflight(request, &rules)?;
@@ -534,14 +638,28 @@ impl Operations {
             request_ordinal: request.invocation.ordinal,
             call_index: request.index,
             rules,
-            exact_digest: digest(&(&request.call, &source_target, &target, &stop_turn))
-                .map_err(|_| refuse())?,
+            exact_digest: digest(&(
+                &request.call,
+                &source_target,
+                &target,
+                &stop_turn,
+                parent_revision,
+                &launch,
+            ))
+            .map_err(|_| refuse())?,
             session_scope_digest: if matches!(control, ChildControl::Delete) {
                 None
             } else {
                 Some(
-                    digest(&(function, &request.call, &source_target, &target))
-                        .map_err(|_| refuse())?,
+                    digest(&(
+                        function,
+                        &request.call,
+                        &source_target,
+                        &target,
+                        parent_revision,
+                        &launch,
+                    ))
+                    .map_err(|_| refuse())?,
                 )
             },
             presentation: ScriptApprovalPresentation {
@@ -566,9 +684,12 @@ impl Operations {
         let (source_key, target_key) = (format!("chat:{}", source.chat_id), format!("chat:{chat}"));
         self.chat_lock.run_exclusive_many(&[&source_key, &target_key], || async {
             self.check_request(request)?;
-            let target_current = |scope: &Scope, target: &MessageTarget, parent: &ChatId| {
-                let parent_of = scope.chats.get_chat(&target.chat_id).and_then(|entry| entry.parent_chat_id);
-                is_direct_delegated_child(parent, &target.chat_id, parent_of.as_deref())
+            let target_current = move |scope: &Scope, target: &MessageTarget, parent: &ChatId| {
+                scope.chats.parent_revision(&target.chat_id) == Some(parent_revision)
+                    && (!is_resume || !scope.settings.is_archived(&target.chat_id))
+                    && scope.chats.get_chat(&target.chat_id).is_some_and(|entry|
+                        entry.script_launch == launch &&
+                        is_direct_delegated_child(parent, &target.chat_id, entry.parent_chat_id.as_deref()))
                     && capture_target(scope, &target.chat_id).as_ref() == Some(target)
             };
             if !self.scope.is_current(origin) || !target_current(&self.scope, &target, &source.chat_id) {
@@ -616,7 +737,8 @@ impl Operations {
                             }
                         }),
                     ).await {
-                        Ok(turn) => (Ok(ScriptCallResult::ResumeChat(ScriptChatTurn { chat_id: chat.clone(), turn_id: turn.clone() })), ScriptEffectStatus::Accepted, Some(turn)),
+                        Ok(turn) => (Ok(ScriptCallResult::ResumeChat(ScriptChatTurn {
+                            delivery: None, chat_id: chat.clone(), turn_id: turn.clone() })), ScriptEffectStatus::Accepted, Some(turn)),
                         Err(error) => {
                             after_result = None;
                             let status = match error.kind {

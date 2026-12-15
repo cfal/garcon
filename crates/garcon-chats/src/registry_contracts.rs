@@ -45,6 +45,25 @@ pub struct CarryOverSegmentRef {
     pub trailing_handoff: Option<CarryOverHandoffTarget>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScriptLaunch {
+    pub parent_chat_id: ChatId,
+    pub reference: Option<String>,
+    pub turn_id: String,
+}
+
+impl ScriptLaunch {
+    pub(crate) fn matches_parent(&self, parent: Option<&ChatId>) -> bool {
+        Some(&self.parent_chat_id) == parent
+            && !self.turn_id.trim().is_empty()
+            && self
+                .reference
+                .as_deref()
+                .is_none_or(garcon_contract::garcon_agent_request::is_agent_reference)
+    }
+}
+
 macro_rules! entry_fields {
     ($($variant:ident => $field:ident: $ty:ty = $wire:literal),+ $(,)?) => {
         #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +104,7 @@ entry_fields! {
     CarryOverMigrationQuarantine => carry_over_migration_quarantine: Option<CarryOverMigrationQuarantine> = "carryOverMigrationQuarantine",
     PendingPreambleBoundary => pending_preamble_boundary: Option<PendingPreambleBoundary> = "pendingPreambleBoundary",
     PreambleSelection => preamble_selection: ChatPreambleSelection = "preambleSelection",
+    Launch => script_launch: Option<ScriptLaunch> = "scriptLaunch",
     ParentChatId => parent_chat_id: Option<ChatId> = "parentChatId",
     Lineage => lineage: Option<ChatLineage> = "lineage",
 }
@@ -113,6 +133,7 @@ const LOADED_ORDER: &[EntryField] = {
         CarryOverMigrationQuarantine,
         PendingPreambleBoundary,
         PreambleSelection,
+        Launch,
         ParentChatId,
         Lineage,
     ]
@@ -141,6 +162,7 @@ const ADDED_ORDER: &[EntryField] = {
         CarryOverMigrationQuarantine,
         PendingPreambleBoundary,
         PreambleSelection,
+        Launch,
         ParentChatId,
         Lineage,
     ]
@@ -151,6 +173,7 @@ pub(crate) struct StoredEntry {
     pub(crate) entry: ChatRegistryEntry,
     pub(crate) incarnation: Rc<()>,
     pub(crate) ownership: Rc<()>,
+    pub(crate) parent_revision: u64,
     pub(crate) script_policy_generation: u64,
     order: Vec<EntryField>,
 }
@@ -174,7 +197,16 @@ impl StoredEntry {
             order,
             incarnation: Rc::new(()),
             ownership: Rc::new(()),
+            parent_revision: 0,
             script_policy_generation: 0,
+        }
+    }
+
+    pub(crate) fn set_parent(&mut self, parent: Option<ChatId>) {
+        if self.entry.parent_chat_id != parent {
+            self.entry.parent_chat_id = parent;
+            self.entry.script_launch = None;
+            self.parent_revision += 1;
         }
     }
 
@@ -189,7 +221,8 @@ impl Serialize for StoredEntry {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
         for &field in &self.order {
-            if (field == EntryField::ExecutorId && self.entry.executor_id.is_absent())
+            if (field == EntryField::Launch && self.entry.script_launch.is_none())
+                || (field == EntryField::ExecutorId && self.entry.executor_id.is_absent())
                 || (field == EntryField::LastReadAt && self.entry.last_read_at.is_absent())
                 || (field == EntryField::ScriptPermissions
                     && self.entry.script_permissions.mode() == ScriptPermissionMode::Global)
@@ -206,7 +239,8 @@ impl Serialize for ChatRegistryEntry {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
         for &field in LOADED_ORDER {
-            if (field == EntryField::ExecutorId && self.executor_id.is_absent())
+            if (field == EntryField::Launch && self.script_launch.is_none())
+                || (field == EntryField::ExecutorId && self.executor_id.is_absent())
                 || (field == EntryField::LastReadAt && self.last_read_at.is_absent())
                 || (field == EntryField::ScriptPermissions
                     && self.script_permissions.mode() == ScriptPermissionMode::Global)

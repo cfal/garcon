@@ -167,6 +167,9 @@ impl ScriptEffect {
                     && matches!(
                         operation,
                         Function::AddRow
+                            | Function::RetireChild
+                            | Function::WatchTurns
+                            | Function::ReplyParent
                             | Function::RenameChat
                             | Function::ArchiveChat
                             | Function::UnarchiveChat

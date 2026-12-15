@@ -103,6 +103,8 @@ impl ScriptPermissionService {
             move |event| {
                 match event {
                     RegistryEvent::ChatRemoved(chat, _)
+                    | RegistryEvent::ChatScriptLaunchRevoked(chat)
+                    | RegistryEvent::ChatParentUpdated(chat)
                     | RegistryEvent::ChatScriptAuthorityUpdated(chat) => {
                         if let Some(broker) = broker.upgrade() {
                             broker.invalidate_chat(chat);

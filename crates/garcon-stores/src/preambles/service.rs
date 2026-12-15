@@ -217,6 +217,7 @@ pub async fn validate_definition(
     inspect: Rc<dyn ProjectInspector>,
 ) -> Result<PreambleDefinition> {
     let mut definition = normalize_preamble_definition_input(value).ok_or_else(validation_error)?;
+    super::scripts::validate_definition(&definition)?;
     let previous = match previous.map(|entry| &entry.scope) {
         Some(PreambleScope::ProjectPaths { rules }) => rules.as_slice(),
         _ => &[],

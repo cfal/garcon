@@ -117,6 +117,7 @@ mod tests {
     fn request() -> ScriptStepRequest {
         garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
         ScriptStepRequest {
+            libraries: vec![],
             version: SCRIPT_VERSION,
             source: "return False".into(),
             profile: ScriptProfile::Interactive {
@@ -181,6 +182,7 @@ mod tests {
         }
 
         let oversized = ScriptStepRequest {
+            libraries: vec![],
             source: "\u{e9}".repeat(SCRIPT_MAX_STEP_BYTES / 2),
             ..request()
         };

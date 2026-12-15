@@ -1,0 +1,302 @@
+use super::{BTreeSet, Definition, Expr, Library, Stmt, Symbols, span};
+use crate::script::ScriptFunction;
+use ruff_python_ast::{
+    ExprContext, Operator, UnaryOp,
+    visitor::{self, Visitor},
+};
+
+const PURE: &str = "len range enumerate sorted sum min max abs all any zip reversed round int float bool list dict tuple str";
+const METHODS: &str = "get keys values items copy update append extend insert pop remove reverse sort count index join split splitlines strip lstrip rstrip lower upper replace startswith endswith find isdigit isalpha";
+
+fn has(words: &str, name: &str) -> bool {
+    words.split_ascii_whitespace().any(|word| word == name)
+}
+fn host(name: &str) -> bool {
+    ScriptFunction::all().any(|f| f.qualified_name() == name)
+}
+
+pub(super) fn reserved(name: &str) -> bool {
+    !name.is_ascii()
+        || name.starts_with('_')
+        || host(name)
+        || has(PURE, name)
+        || has(
+            "preamble persist tickets args emit_signal agent shell user_decision workflow bundled_text type eval exec hash id repr print format open getattr setattr globals locals asyncio object super vars dir input bytes set frozenset",
+            name,
+        )
+}
+
+fn literal(expr: &Expr) -> bool {
+    match expr {
+        Expr::StringLiteral(_)
+        | Expr::NumberLiteral(_)
+        | Expr::BooleanLiteral(_)
+        | Expr::NoneLiteral(_) => true,
+        Expr::UnaryOp(u) => {
+            matches!(u.op, UnaryOp::USub | UnaryOp::UAdd)
+                && matches!(&*u.operand, Expr::NumberLiteral(_))
+        }
+        Expr::List(l) => l.elts.iter().all(literal),
+        Expr::Tuple(t) => t.elts.iter().all(literal),
+        Expr::Dict(d) => d
+            .items
+            .iter()
+            .all(|item| matches!(item.key, Some(Expr::StringLiteral(_))) && literal(&item.value)),
+        _ => false,
+    }
+}
+
+#[derive(Default)]
+struct Scope {
+    locals: BTreeSet<String>,
+    reads: BTreeSet<String>,
+    comprehensions: Vec<BTreeSet<String>>,
+    definition: Definition,
+    loops: usize,
+    depth: usize,
+    error: Option<String>,
+}
+
+struct Analysis<'a> {
+    source: &'a str,
+    symbols: &'a Symbols<'a>,
+    library: &'a Library,
+    scope: Scope,
+}
+
+impl Analysis<'_> {
+    fn bind(&mut self, name: &str) {
+        if reserved(name) || self.symbols.contains_key(name) {
+            self.scope.error = Some(format!("Reserved or shadowed name {name}"))
+        }
+        self.scope
+            .comprehensions
+            .last_mut()
+            .unwrap_or(&mut self.scope.locals)
+            .insert(name.into());
+    }
+    fn comprehension(&mut self, generators: &[ruff_python_ast::Comprehension], outputs: &[&Expr]) {
+        self.scope.comprehensions.push(BTreeSet::new());
+        for generator in generators {
+            if generator.is_async {
+                self.scope.error = Some("Async comprehension".into());
+                break;
+            }
+            self.visit_comprehension(generator);
+        }
+        for output in outputs {
+            self.visit_expr(output);
+        }
+        self.scope.comprehensions.pop();
+    }
+
+    fn call(&mut self, c: &ruff_python_ast::ExprCall) {
+        let target = &self.source[span(c.func.as_ref())];
+        if host(target) || has(PURE, target) {
+            if !c.arguments.keywords.is_empty() {
+                self.scope.error = Some("Use positional calls".into())
+            }
+        } else if let Expr::Name(n) = &*c.func
+            && let Some(Stmt::FunctionDef(f)) = self.symbols.get(n.id.as_str())
+        {
+            let args = &f.parameters.args;
+            let count = c.arguments.args.len();
+            if count > args.len()
+                || args.iter().skip(count).any(|arg| arg.default.is_none())
+                || !c.arguments.keywords.is_empty()
+            {
+                self.scope.error = Some(format!("Invalid arguments to {}", n.id));
+            }
+            self.scope.definition.dependencies.insert(n.id.to_string());
+        } else if let Expr::Attribute(a) = &*c.func
+            && has(METHODS, &a.attr)
+        {
+            self.visit_expr(&a.value);
+            let mut seen = BTreeSet::new();
+            for kw in &c.arguments.keywords {
+                if !kw.arg.as_ref().is_some_and(|key| seen.insert(key.as_str())) {
+                    self.scope.error = Some("Invalid method keywords".into())
+                }
+            }
+        } else {
+            self.scope.error = Some(format!("Unsupported call {target}"));
+            return;
+        }
+        self.visit_arguments(&c.arguments);
+    }
+}
+
+impl<'a> Visitor<'a> for Analysis<'_> {
+    fn visit_stmt(&mut self, s: &'a Stmt) {
+        if self.scope.error.is_some() {
+            return;
+        }
+        match s {
+            Stmt::For(f) if !f.is_async => {
+                self.visit_expr(&f.iter);
+                self.visit_expr(&f.target);
+                self.scope.loops += 1;
+                self.visit_body(&f.body);
+                self.scope.loops -= 1;
+                self.visit_body(&f.orelse);
+                return;
+            }
+            Stmt::While(w) => {
+                self.visit_expr(&w.test);
+                self.scope.loops += 1;
+                self.visit_body(&w.body);
+                self.scope.loops -= 1;
+                self.visit_body(&w.orelse);
+                return;
+            }
+            Stmt::Break(_) | Stmt::Continue(_) if self.scope.loops > 0 => {}
+            Stmt::AugAssign(a) if a.op != Operator::Mod => {}
+            Stmt::Assign(_) | Stmt::Return(_) | Stmt::Expr(_) | Stmt::If(_) | Stmt::Pass(_) => {}
+            _ => {
+                self.scope.error = Some("Unsupported function statement".into());
+                return;
+            }
+        }
+        visitor::walk_stmt(self, s)
+    }
+    fn visit_expr(&mut self, e: &'a Expr) {
+        if self.scope.error.is_some() {
+            return;
+        }
+        if self.scope.depth >= 48 {
+            self.scope.error = Some("Expression too deep".into());
+            return;
+        }
+        self.scope.depth += 1;
+        match e {
+            Expr::Name(n) => {
+                let name = n.id.as_str();
+                if n.ctx != ExprContext::Load {
+                    self.bind(name)
+                } else if matches!(self.symbols.get(name), Some(Stmt::Assign(_))) {
+                    self.scope.definition.dependencies.insert(name.into());
+                } else if name == "persist" {
+                    self.scope.definition.requires_persist = true;
+                } else if name != "args"
+                    && !self
+                        .scope
+                        .comprehensions
+                        .iter()
+                        .rev()
+                        .any(|bindings| bindings.contains(name))
+                {
+                    self.scope.reads.insert(name.into());
+                }
+            }
+            Expr::Call(c) => self.call(c),
+            Expr::StringLiteral(s) => {
+                if let Some(group) = s.value.to_str().strip_prefix("self:") {
+                    let range = span(e);
+                    if !self.library.groups.contains_key(group)
+                        || self.source[range.clone()].contains('\n')
+                    {
+                        self.scope.error = Some(format!("Invalid self reference self:{group}"))
+                    } else {
+                        self.scope
+                            .definition
+                            .references
+                            .insert(range.start, (range.end, group.into()));
+                    }
+                }
+            }
+            Expr::Dict(d) => {
+                let mut seen = BTreeSet::new();
+                for item in &d.items {
+                    if item.key.is_none()
+                        || matches!(&item.key,Some(Expr::StringLiteral(s)) if !seen.insert(s.value.to_str()))
+                    {
+                        self.scope.error = Some("Duplicate or expanded dictionary key".into());
+                        break;
+                    }
+                }
+                visitor::walk_expr(self, e);
+            }
+            Expr::Attribute(_) if &self.source[span(e)] == "tickets.clear" => {}
+            Expr::ListComp(c) => self.comprehension(&c.generators, &[&c.elt]),
+            Expr::DictComp(c) => {
+                if let Some(key) = c.key.as_deref() {
+                    self.comprehension(&c.generators, &[key, &c.value]);
+                } else {
+                    self.scope.error = Some("Dictionary expansion is unavailable".into());
+                }
+            }
+            Expr::BoolOp(_)
+            | Expr::BinOp(_)
+            | Expr::UnaryOp(_)
+            | Expr::If(_)
+            | Expr::Compare(_)
+            | Expr::NumberLiteral(_)
+            | Expr::BooleanLiteral(_)
+            | Expr::NoneLiteral(_)
+            | Expr::Subscript(_)
+            | Expr::List(_)
+            | Expr::Tuple(_)
+            | Expr::Slice(_) => visitor::walk_expr(self, e),
+            _ => self.scope.error = Some("Unsupported expression".into()),
+        }
+        self.scope.depth -= 1;
+    }
+}
+
+pub(super) fn analyze(
+    source: &str,
+    stmt: &Stmt,
+    symbols: &Symbols<'_>,
+    library: &Library,
+) -> Result<Definition, String> {
+    let mut a = Analysis {
+        source,
+        symbols,
+        library,
+        scope: Scope::default(),
+    };
+    match stmt {
+        Stmt::Assign(assign) if literal(&assign.value) => a.visit_expr(&assign.value),
+        Stmt::FunctionDef(f) => {
+            let p = &f.parameters;
+            if f.is_async
+                || !f.decorator_list.is_empty()
+                || f.type_params.is_some()
+                || f.returns.is_some()
+                || p.vararg.is_some()
+                || p.kwarg.is_some()
+                || !p.kwonlyargs.is_empty()
+                || !p.posonlyargs.is_empty()
+            {
+                return Err("Expected a plain synchronous function".into());
+            }
+            let mut params = Vec::new();
+            for arg in &p.args {
+                let name = arg.parameter.name.as_str();
+                if arg.parameter.annotation.is_some() || a.scope.locals.contains(name) {
+                    return Err(format!("Invalid parameter {name}"));
+                }
+                a.bind(name);
+                if let Some(default) = &arg.default {
+                    if !literal(default) {
+                        return Err("Expected a literal default".into());
+                    }
+                    a.visit_expr(default);
+                    params.push(format!("{name}=..."));
+                } else {
+                    params.push(name.into())
+                }
+            }
+            a.scope.definition.signature = Some(format!("{}({})", f.name, params.join(", ")));
+            a.visit_body(&f.body);
+        }
+        _ => return Err("Expected a literal constant".into()),
+    }
+    if let Some(error) = a.scope.error {
+        return Err(error);
+    }
+    if let Some(name) = a.scope.reads.difference(&a.scope.locals).next() {
+        return Err(format!("Unknown variable {name}"));
+    }
+    Ok(a.scope.definition)
+}

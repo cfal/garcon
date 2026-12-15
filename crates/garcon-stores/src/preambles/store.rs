@@ -1,20 +1,27 @@
 use crate::persistence::Persistence;
 use garcon_base::reference_retention::RetainReferences;
 use std::path::Path;
-use std::{collections::HashSet, error::Error, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    error::Error,
+    rc::Rc,
+};
 
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
     json_file_store::{AtomicBytesWriter, JsonFileStore},
+    listener_set::ListenerSet,
     stored_json::parse_stored_json,
+    subscription::Subscription,
 };
 use garcon_contract::executor_path::is_canonical_executor_path;
 use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::preambles::{
-    PREAMBLE_ID_LIFETIME_MAX_COUNT, PREAMBLE_MAX_COUNT, PREAMBLES_FILE_MAX_BYTES, Preamble,
-    PreambleDefinition, PreambleErrorCode, PreambleScope, PreamblesSnapshot, is_preamble_id,
-    normalize_preamble,
+    ChatPreambleSelection, PREAMBLE_ID_LIFETIME_MAX_COUNT, PREAMBLE_MAX_COUNT,
+    PREAMBLES_FILE_MAX_BYTES, Preamble, PreambleDefinition, PreambleErrorCode, PreambleScope,
+    PreamblesSnapshot, is_preamble_id, normalize_preamble,
 };
+use garcon_contract::script_library::ScriptLibrary;
 use garcon_js::{clock::to_iso_string, json};
 use serde::Serialize;
 use serde_json::Value;
@@ -166,6 +173,7 @@ fn parse_active(raw: &Value) -> Result<Vec<Preamble>> {
         let preamble = normalize_preamble(item)
             .filter(|preamble| !ids.contains(&preamble.id))
             .ok_or("preambles.json contains an invalid preamble")?;
+        super::scripts::validate_definition(&preamble.definition)?;
         if let PreambleScope::ProjectPaths { rules } = &preamble.definition.scope {
             for (index, rule) in rules.iter().enumerate() {
                 if item["scope"]["rules"][index]["projectPath"].as_str()
@@ -295,6 +303,7 @@ pub struct BundledPreambleInstallResult {
 
 pub struct PreambleStore {
     catalog: RevisionedCatalog<PreamblePolicy>,
+    listeners: ListenerSet<dyn Fn(u64)>,
 }
 
 impl PreambleStore {
@@ -343,11 +352,62 @@ impl PreambleStore {
         };
         Ok(Rc::new(Self {
             catalog: RevisionedCatalog::new(path, file, writer),
+            listeners: ListenerSet::default(),
         }))
     }
 
     pub async fn drain(&self) {
         self.catalog.drain().await;
+    }
+
+    pub fn on_changed(&self, listener: Rc<dyn Fn(u64)>) -> Subscription {
+        self.listeners.subscribe(listener)
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.catalog.with_state(|file| file.revision)
+    }
+
+    pub fn script_libraries(
+        &self,
+        selection: &ChatPreambleSelection,
+        path: &str,
+        executor: Option<&str>,
+    ) -> Result<Vec<ScriptLibrary>> {
+        self.catalog.with_state(|file| {
+            super::selection::script_libraries_for_entries(
+                selection,
+                &file.preambles,
+                path,
+                executor,
+            )
+        })
+    }
+
+    pub fn scripts_still_selected(
+        &self,
+        libraries: &[ScriptLibrary],
+        path: &str,
+        executor: Option<&str>,
+    ) -> bool {
+        if libraries.is_empty() {
+            return true;
+        }
+        self.catalog.with_state(|file| {
+            let by_id: HashMap<_, _> = file
+                .preambles
+                .iter()
+                .map(|entry| (entry.id.as_str(), entry))
+                .collect();
+            libraries.iter().all(|library| {
+                by_id.get(library.id.as_str()).is_some_and(|entry| {
+                    super::matching::preamble_scope_matches(entry, path, executor)
+                        && entry.definition.script.as_ref().is_some_and(|source| {
+                            source.library().groups.contains_key(&library.group)
+                        })
+                })
+            })
+        })
     }
 
     pub fn snapshot(&self) -> PreamblesSnapshot {
@@ -545,6 +605,7 @@ impl PreambleStore {
         retain: Option<RetainReferences>,
         change: impl FnOnce(&mut PreamblesFile) -> Result<()> + 'static,
     ) -> Result<()> {
+        let store = Rc::clone(self);
         self.catalog
             .mutate_with_retention(
                 expected_revision,
@@ -570,6 +631,11 @@ impl PreambleStore {
                         .transpose()
                         .map_err(StoreError::from)
                 },
+                move |revision| {
+                    for listener in store.listeners.snapshot() {
+                        listener(revision);
+                    }
+                },
             )
             .await?;
         Ok(())
@@ -577,6 +643,7 @@ impl PreambleStore {
 }
 
 fn normalize_created(value: Preamble) -> Result<Preamble> {
+    super::scripts::validate_definition(&value.definition)?;
     normalize_preamble(&serde_json::to_value(value)?).ok_or_else(|| {
         PreambleDomainError::new(
             PreambleErrorCode::VALIDATION_FAILED,

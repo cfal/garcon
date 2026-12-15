@@ -18,6 +18,8 @@ import { createRandomId } from '$lib/utils/random-id.js';
 import { effectiveExecutorId } from '$shared/executors';
 import * as m from '$lib/paraglide/messages.js';
 
+export const PREAMBLE_SCRIPT_MAX_BYTES = 64 * 1024;
+
 export interface PreamblePathRuleDraft {
 	executorId?: string | null;
 	readonly key: string;
@@ -30,6 +32,17 @@ export class PreambleFormState {
 	title = $state('');
 	snippetShortName = $state('');
 	content = $state('');
+	script = $state<string | undefined>();
+	previewedSource = $state<string | undefined>();
+	readingFile = $state(false);
+	#editingInstalledScript = false;
+
+	importScript(source: string, filename: string): void {
+		this.script = source;
+		this.previewedSource = undefined;
+		if (!this.#editingInstalledScript) this.enabled = false;
+		if (!this.title.trim()) this.title = filename.replace(/\.py$/iu, '');
+	}
 	scopeType = $state<'global' | 'project-paths'>('global');
 	pathRules = $state<PreamblePathRuleDraft[]>([]);
 	agentIds = $state<AgentId[]>([]);
@@ -49,6 +62,13 @@ export class PreambleFormState {
 	}
 
 	get contentError(): string | null {
+		if (this.script !== undefined) {
+			if (this.script.length > PREAMBLE_SCRIPT_MAX_BYTES ||
+				new TextEncoder().encode(this.script).length > PREAMBLE_SCRIPT_MAX_BYTES) {
+				return m.preambles_script_size_limit();
+			}
+			return this.script.trim() ? null : m.preambles_content_required();
+		}
 		if (!this.content.trim()) return m.preambles_content_required();
 		if (this.content.length > PREAMBLE_CONTENT_MAX_LENGTH) {
 			return m.preambles_content_too_long();
@@ -60,7 +80,7 @@ export class PreambleFormState {
 	}
 
 	get snippetShortNameError(): string | null {
-		if (!this.snippetShortName) return null;
+		if (this.script !== undefined || !this.snippetShortName) return null;
 		if (!SNIPPET_SHORT_NAME_PATTERN.test(this.snippetShortName)) {
 			return m.preambles_snippet_short_name_invalid();
 		}
@@ -87,6 +107,8 @@ export class PreambleFormState {
 	get canSave(): boolean {
 		return (
 			!this.saving &&
+			!this.readingFile &&
+			this.script === this.previewedSource &&
 			!this.titleError &&
 			!this.snippetShortNameError &&
 			!this.contentError &&
@@ -114,6 +136,10 @@ export class PreambleFormState {
 		this.enabled = preamble?.enabled ?? true;
 		this.title = preamble?.title ?? '';
 		this.snippetShortName = preamble?.snippetShortName ?? '';
+		this.#editingInstalledScript = preamble?.script !== undefined;
+		this.script = preamble?.script;
+		this.previewedSource = preamble?.script;
+		this.readingFile = false;
 		this.content = preamble?.content ?? '';
 		this.scopeType = preamble?.scope.type ?? 'global';
 		this.pathRules =
@@ -174,8 +200,9 @@ export class PreambleFormState {
 		return {
 			enabled: this.enabled,
 			title: this.title.trim(),
-			...(this.snippetShortName ? { snippetShortName: this.snippetShortName } : {}),
-			content: this.content,
+			...(this.script === undefined && this.snippetShortName ? { snippetShortName: this.snippetShortName } : {}),
+			content: this.script === undefined ? this.content : '',
+			...(this.script === undefined ? {} : { script: this.script }),
 			agentIds: [...this.agentIds],
 			tagFilter: { mode: this.tagFilterMode, tags: [...this.tagFilterTags] },
 			scope: this.#buildScope(),

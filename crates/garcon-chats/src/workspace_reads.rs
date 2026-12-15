@@ -205,6 +205,8 @@ pub async fn list_chats(
             },
         },
         |entry| WorkspaceChatSummary {
+            reference: None,
+            turn_id: None,
             executor_id: effective_executor_id(entry.executor_id.as_deref()),
             chat_id: entry.id,
             title: entry.title,

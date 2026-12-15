@@ -23,10 +23,14 @@ impl ScriptCall {
         }
         match self {
             Self::ChatId
+            | Self::RetireChild(_)
             | Self::StopChat(_)
             | Self::DeleteChat(_)
             | Self::ChatStatus(_)
             | Self::ForkChat(_) => true,
+            Self::ReplyParent(input) => valid_text(&input.body, GARCON_MESSAGE_BODY_MAX_BYTES),
+            Self::WatchTurns(input) => input.is_valid(),
+            Self::GetTurn(input) => input.is_valid(),
             Self::StartChat(start) => valid_start(start),
             Self::ResumeChat(resume) => {
                 valid_text(&resume.prompt, GARCON_START_PROMPT_MAX_BYTES)
@@ -87,6 +91,7 @@ impl ScriptCall {
 
 fn valid_start(start: &ScriptStartChat) -> bool {
     valid_text(&start.prompt, GARCON_START_PROMPT_MAX_BYTES)
+        && crate::preambles::normalize_preamble_selection_ids(&json!(start.preambles)).is_some()
         && ((start.agent_id.is_none() && start.provider_id.is_none()) || start.model.is_some())
         && start
             .executor_id

@@ -3,8 +3,8 @@ Usage:
   garcon-cli [connection options] executor <list|show|create|update|enable|disable|delete|connection|wait|providers|assign-provider|unassign-provider> [executor-id] [options]
   garcon-cli [connection options] ticket <create|list|read|update|claim|release|close|reopen|comment|comment-edit|comment-delete|link|unlink|history> [ticket-id] [options]
   garcon-cli [connection options] browser <tabs|open|close|navigate|back|forward|reload|snapshot|click|hover|type|press|select|scroll|upload|evaluate|wait|screenshot|dialog|release> [tab-id] [arguments] [--executor <local|uuid>] [--json]
-  garcon-cli [options] start [--parent <chat-id>] [--no-preamble | --preamble <id>...] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
-  garcon-cli [options] start-async [--parent <chat-id>] [--no-preamble | --preamble <id>...] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
+  garcon-cli [options] start [--parent <chat-id>] [--no-preamble | --preamble <uuid[:group]>...] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
+  garcon-cli [options] start-async [--parent <chat-id>] [--no-preamble | --preamble <uuid[:group]>...] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
   garcon-cli [options] resume <chat-id> [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
   garcon-cli [options] resume-async <chat-id> [--allow-steer] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <message>
   garcon-cli [connection options] fork <source-chat-id> [--allow-handoff-fork] [--json] [<message>|-]
@@ -166,7 +166,7 @@ Options:
   --cwd <path>                 Project directory for a new chat (default: current directory)
   --parent <chat-id>           Record an existing parent for a new delegated chat
   --no-preamble               Disable all preambles for this new chat
-  --preamble <id>             Select a preamble by UUID in order; repeatable
+  --preamble <uuid[:group]>   Select in order, once per UUID. Omit the group for default.
   --agent <id>                 Agent ID; required for a new chat and scoped lists, optional for native-session lookup
   --provider <id|name>          Configured API provider ID or exact unique name
   --endpoint <id>              Endpoint ID within --provider

@@ -449,6 +449,7 @@ async fn read_answers_exceed_the_prefix_limit_before_the_next_step_or_state_comm
             assert!(!script_fits_encoded(&answers, SCRIPT_MAX_PREFIX_BYTES));
             assert!(script_fits_encoded(
                 &ScriptStepRequest {
+                    libraries: vec![],
                     version: SCRIPT_VERSION,
                     source: source.into(),
                     profile: ScriptProfile::Interactive {
@@ -505,6 +506,8 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
             let current = Rc::new(Cell::new(true));
             let answer = ScriptCallResult::ListChildren(ListChatsPage {
                 items: vec![WorkspaceChatSummary {
+                    reference: None,
+                    turn_id: None,
                     chat_id: child.clone(),
                     executor_id: "remote-1".into(),
                     title: "Private fixture title".into(),
@@ -784,6 +787,8 @@ fn origin(run: &str) -> ScriptInvocationOrigin {
     )
     .unwrap();
     ScriptInvocationOrigin {
+        selection_revision: 0,
+        libraries: Some(Rc::default()),
         ledger_key: store.register_chat_key("1796000000000001").unwrap(),
         view_id: transcript_view_id("41a9eae5-d032-4acd-97d9-411408afc8ae").unwrap(),
         run_id: run.to_owned(),
@@ -982,6 +987,59 @@ async fn ownership_drift_while_the_executor_waits_discards_the_reply() {
             assert!(!scripts.enqueue(&chat, 2, "", Ok("return")));
             scripts.shutdown();
             scripts.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn failed_steps_use_only_verified_pinned_library_locations() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            let mut chat = origin("run");
+            chat.libraries = Some(
+                vec![garcon_contract::script_library::ScriptLibrary {
+                    id: "team".into(),
+                    group: "default".into(),
+                    exports: vec!["report".into()],
+                    source: "\ndef report():\n    return 1 / 0".into(),
+                }]
+                .into(),
+            );
+            let scripts = ScriptInvocations::new(ports.clone());
+            let cases = [
+                (Some("team"), Some(3)),
+                (Some("other"), Some(3)),
+                (Some("team"), Some(4)),
+                (None, Some(3)),
+                (Some("team"), None),
+            ];
+            for (index, (id, line)) in cases.into_iter().enumerate() {
+                ports
+                    .replies
+                    .borrow_mut()
+                    .push_back(ScriptStepReply::Failed {
+                        code: ScriptErrorCode::Runtime,
+                        library_id: id.map(str::to_owned),
+                        line,
+                        message: "Untrusted worker content other.py:9".into(),
+                    });
+                assert!(scripts.enqueue(&chat, index as u64 + 1, "", Ok("return report()")));
+            }
+            wait_for(&ports, || ports.results.borrow().len() == cases.len()).await;
+            let results = ports.results.borrow();
+            let error = results[0].1.error.as_ref().unwrap();
+            assert_eq!(error.line, Some(3));
+            assert_eq!(
+                error.message,
+                "Python failed while running the script. Preamble team.py:3."
+            );
+            for (_, result) in &results[1..] {
+                let error = result.error.as_ref().unwrap();
+                assert_eq!(error.code, "INVALID_STEP_REPLY");
+                assert_eq!(error.line, None);
+                assert!(!error.message.contains("Untrusted"));
+            }
         })
         .await;
 }

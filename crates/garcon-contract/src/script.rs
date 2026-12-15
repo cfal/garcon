@@ -4,6 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
 mod call_validation;
+mod delegation;
 mod discovery;
 mod exports;
 mod forks;
@@ -14,6 +15,7 @@ pub mod preamble;
 mod rows;
 mod schedules;
 mod value;
+pub use delegation::*;
 pub use discovery::*;
 pub use exports::*;
 pub use forks::*;
@@ -39,6 +41,8 @@ pub struct ScriptStepRequest {
     pub version: u32,
     pub source: String,
     pub profile: ScriptProfile,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub libraries: Vec<crate::script_library::ScriptLibrary>,
     pub answers: Vec<ScriptAnswer>,
 }
 
@@ -56,6 +60,38 @@ impl ScriptStepRequest {
         Ok(())
     }
 
+    pub fn accepts_diagnostic_location(&self, library_id: Option<&str>, line: Option<u32>) -> bool {
+        let Some(line) = line else {
+            return library_id.is_none();
+        };
+        let source = match library_id {
+            None if self.source.len() <= SCRIPT_MAX_SOURCE_BYTES => &self.source,
+            Some(id)
+                if matches!(self.profile, ScriptProfile::Interactive { .. })
+                    && self.libraries.len() <= crate::preambles::PREAMBLE_MAX_COUNT
+                    && !id.is_empty()
+                    && id != "main"
+                    && id.len() <= 128
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) =>
+            {
+                let mut selected = self.libraries.iter().filter(|lib| lib.id == id);
+                let Some(lib) = selected.next() else {
+                    return false;
+                };
+                if selected.next().is_some()
+                    || lib.source.len() > crate::script_library::MAX_LIBRARY_BYTES
+                {
+                    return false;
+                }
+                &lib.source
+            }
+            _ => return false,
+        };
+        line > 0 && line as usize <= 1 + source.bytes().filter(|byte| *byte == b'\n').count()
+    }
+
     pub fn validate_fields(&self) -> Result<(), (ScriptErrorCode, &'static str)> {
         if self.version != SCRIPT_VERSION {
             return Err((
@@ -67,6 +103,21 @@ impl ScriptStepRequest {
             return Err((
                 ScriptErrorCode::InvalidArgument,
                 "Script source or answer count exceeds the limit.",
+            ));
+        }
+        if !self.libraries.is_empty()
+            && (self.profile == ScriptProfile::EmitOnly
+                || self.libraries.len() > crate::preambles::PREAMBLE_MAX_COUNT
+                || self
+                    .libraries
+                    .iter()
+                    .map(|entry| entry.source.len())
+                    .sum::<usize>()
+                    > crate::script_library::MAX_SELECTED_BYTES)
+        {
+            return Err((
+                ScriptErrorCode::InvalidArgument,
+                "Invalid script preamble selection.",
             ));
         }
         match &self.profile {
@@ -174,6 +225,13 @@ pub enum ScriptStepReply {
     },
     Failed {
         code: ScriptErrorCode,
+        #[serde(
+            rename = "libraryId",
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        library_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         line: Option<u32>,
         message: String,
@@ -245,6 +303,10 @@ pub enum ScriptCall {
     ChatId,
     StartChat(Box<ScriptStartChat>),
     ResumeChat(ScriptResumeChat),
+    ReplyParent(ScriptReplyParent),
+    WatchTurns(ScriptWatchTurns),
+    GetTurn(ScriptGetTurn),
+    RetireChild(ScriptChildTarget),
     StopChat(ScriptChildTarget),
     DeleteChat(ScriptChildTarget),
     SendMessage(ScriptSendMessage),
@@ -403,6 +465,10 @@ pub enum ScriptCallResult {
     },
     StartChat(ScriptChatTurn),
     ResumeChat(ScriptChatTurn),
+    ReplyParent(ScriptReplyParentResult),
+    WatchTurns(ScriptWatchTurnsResult),
+    GetTurn(ScriptGetTurnResult),
+    RetireChild(ScriptChatReceipt),
     StopChat(ScriptChatReceipt),
     DeleteChat(ScriptChatReceipt),
     SendMessage {

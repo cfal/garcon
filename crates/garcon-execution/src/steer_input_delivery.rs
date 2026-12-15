@@ -128,6 +128,14 @@ impl SteerInputDelivery {
         &self,
         input: AcceptedSteerDelivery<'_>,
     ) -> ExecutionOperationResult<AcceptedSteerOutcome> {
+        self.deliver_guarded(input, None).await
+    }
+
+    pub(crate) async fn deliver_guarded(
+        &self,
+        input: AcceptedSteerDelivery<'_>,
+        guard: Option<&crate::control_state::ScriptControlCheck>,
+    ) -> ExecutionOperationResult<AcceptedSteerOutcome> {
         let AcceptedSteerDelivery {
             chat_id,
             content,
@@ -143,6 +151,9 @@ impl SteerInputDelivery {
             if target.provider_target.is_none() {
                 return Err(Box::new(steer_turn_not_ready_error()) as Box<dyn std::error::Error>);
             }
+            if let Some(guard) = guard {
+                guard.check()?;
+            }
             inserted = self
                 .options
                 .host
@@ -155,6 +166,7 @@ impl SteerInputDelivery {
                         transcript_view_id: Some(options.transcript_view_id.clone()),
                         turn_id: Some(target.turn_id.clone()),
                         command_type: Some(UserInputCommandType::Steer),
+                        script_control_guard: guard.cloned(),
                         question_reply: options.question_reply.clone(),
                         user_message_presentation,
                         ..Default::default()
@@ -163,7 +175,10 @@ impl SteerInputDelivery {
                 .await?;
             if inserted {
                 after_pending_registered(target.turn_id.clone()).await?;
-                self.deliver_to_provider(chat_id, provider_content, &options, target, None)
+                if let Some(guard) = guard {
+                    guard.check()?;
+                }
+                self.deliver_to_provider(chat_id, provider_content, &options, target, guard)
                     .await?;
             }
             Ok(AcceptedSteerOutcome {

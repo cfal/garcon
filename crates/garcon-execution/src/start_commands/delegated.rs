@@ -9,7 +9,7 @@ use crate::{
     accepted_input_handler::ExecutionAggregateError,
     agent_start_selection_service::{
         DelegatedScriptCeiling, delegated_provider_mode_allowed,
-        delegated_start_requires_change_target,
+        delegated_script_provider_mode_allowed, delegated_start_requires_change_target,
     },
     command_project_path::StartProjectUnavailableError,
     control_state::ScriptControlCheck,
@@ -60,7 +60,18 @@ pub struct DelegatedStartCommands {
     progress_tasks: TaskTracker,
 }
 
+pub struct ApprovedScriptStart {
+    pub scripted: bool,
+    pub permissions: ScriptPermissions,
+    pub guard: ScriptControlCheck,
+    pub preambles: Vec<String>,
+    pub reference: Option<String>,
+    pub exact_target_approval: bool,
+}
+
 pub(super) struct DelegatedLaunch {
+    pub scripted: bool,
+    pub reference: Option<String>,
     pub signal: CancellationToken,
     pub ready: oneshot::Receiver<()>,
     pub progress_tasks: TaskTracker,
@@ -79,8 +90,7 @@ impl DelegatedStartCommands {
     pub async fn submit_script_start_locked(
         &self,
         input: AgentStartRequest<'_>,
-        script_permissions: ScriptPermissions,
-        guard: ScriptControlCheck,
+        approved: ApprovedScriptStart,
         signal: &CancellationToken,
         deadline: f64,
     ) -> Result<AcceptedAgentStart, AgentStartFailure> {
@@ -90,7 +100,7 @@ impl DelegatedStartCommands {
                 signal,
                 deadline,
                 self.progress_tasks.clone(),
-                Some((script_permissions, guard)),
+                Some(approved),
             )
             .await
             .map_err(start_failure)
@@ -125,7 +135,7 @@ impl StartCommands {
         signal: &CancellationToken,
         deadline: f64,
         progress_tasks: TaskTracker,
-        approved: Option<(ScriptPermissions, ScriptControlCheck)>,
+        approved: Option<ApprovedScriptStart>,
     ) -> ExecutionOperationResult<AcceptedAgentStart> {
         check_signal(Some(signal))?;
         self.support.require_chat(input.parent_chat_id)?;
@@ -136,16 +146,24 @@ impl StartCommands {
             .ok_or("The parent script policy is unavailable")?
             .script_permissions;
         let was_explicitly_approved = approved.is_some();
-        let (script_permissions, guard) = match approved {
-            Some((permissions, guard)) => {
-                guard.check()?;
-                (permissions, Some(guard))
-            }
-            None => {
-                let guard = self.legacy_delegated_ceiling(&input, &parent_policy)?;
-                (parent_policy, guard)
-            }
-        };
+        let scripted = approved.as_ref().is_some_and(|start| start.scripted);
+        let (script_permissions, guard, preambles, reference, exact_target_approval) =
+            match approved {
+                Some(approved) => {
+                    approved.guard.check()?;
+                    (
+                        approved.permissions,
+                        Some(approved.guard),
+                        approved.preambles,
+                        approved.reference,
+                        approved.exact_target_approval,
+                    )
+                }
+                None => {
+                    let guard = self.legacy_delegated_ceiling(&input, &parent_policy)?;
+                    (parent_policy, guard, Vec::new(), None, false)
+                }
+            };
         if self
             .transcript_store
             .existing_current_view(input.parent_chat_id)?
@@ -188,12 +206,13 @@ impl StartCommands {
                 .chats
                 .get_chat(input.parent_chat_id)
                 .is_some_and(|parent| {
-                    delegated_provider_mode_allowed(
+                    delegated_script_provider_mode_allowed(
                         &self.directory,
                         &parent,
                         input.agent_id,
                         input.executor_id,
                         &selection,
+                        exact_target_approval,
                     )
                 })
         {
@@ -227,7 +246,7 @@ impl StartCommands {
             images: None,
             tags: vec![],
             user_message_presentation: None,
-            ordered_preamble_ids: Some(vec![]),
+            ordered_preamble_ids: Some(preambles),
         };
         if let Some(record) = self.replay_start(&request, snapshot.as_ref(), None).await? {
             let replay = self
@@ -259,6 +278,8 @@ impl StartCommands {
                 normalized,
                 deadline,
                 Some(DelegatedLaunch {
+                    scripted,
+                    reference,
                     signal: signal.clone(),
                     ready,
                     progress_tasks,

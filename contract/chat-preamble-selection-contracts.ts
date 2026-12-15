@@ -9,7 +9,7 @@ import { InvalidChatIdError, parseChatId } from './chat-id.js';
 import { isAgentId, type AgentId } from './agents.js';
 import { normalizeTags } from './tags.js';
 import {
-  isPreambleId,
+  isPreambleSelectionId, preambleCatalogId,
   normalizeChatPreambleSelection,
   normalizePreambleSelectionProjection,
   PREAMBLE_MAX_COUNT,
@@ -90,10 +90,10 @@ function requiredOrderedPreambleIds(value: readonly unknown[]): readonly Preambl
   }
   const ids: PreambleId[] = [];
   for (const item of value) {
-    if (!isPreambleId(item)) {
+    if (!isPreambleSelectionId(item)) {
       throw new CommandRequestValidationError('orderedPreambleIds contains an invalid preamble ID');
     }
-    if (ids.includes(item)) {
+    if (ids.some((id) => preambleCatalogId(id) === preambleCatalogId(item))) {
       throw new CommandRequestValidationError('orderedPreambleIds contains a duplicate ID');
     }
     ids.push(item);
@@ -322,7 +322,7 @@ export function parsePreambleSelectionPreviewResponse(
     || !Array.isArray(response.orderedPreambleIds)
     || response.orderedPreambleIds.length > PREAMBLE_MAX_COUNT
     || new Set(response.orderedPreambleIds).size !== response.orderedPreambleIds.length
-    || !response.orderedPreambleIds.every((id): id is PreambleId => isPreambleId(id))
+    || !response.orderedPreambleIds.every((id): id is PreambleId => isPreambleSelectionId(id))
     || !projection
     || !projectionPartitionsSelection(
       projection,

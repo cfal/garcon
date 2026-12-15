@@ -1,3 +1,5 @@
+mod delegation;
+mod script_libraries;
 mod workspace_reads;
 
 use garcon_contract::script::{
@@ -13,6 +15,7 @@ fn step(request: &ScriptStepRequest, interrupt: &Interrupt) -> ScriptStepReply {
 
 fn request(source: &str) -> ScriptStepRequest {
     ScriptStepRequest {
+        libraries: vec![],
         version: SCRIPT_VERSION,
         source: source.to_owned(),
         profile: ScriptProfile::Interactive {
@@ -285,7 +288,7 @@ fn the_whole_chunk_is_compiled_before_any_call_and_error_text_stays_private() {
     let result = step(&request("chat_id()\nif 'secret'"), &Interrupt::new());
     assert!(
         matches!(result, ScriptStepReply::Failed {
-        code: ScriptErrorCode::Syntax, line: Some(2), ref message,
+        code: ScriptErrorCode::Syntax, line: Some(2), ref message, library_id: None,
     } if !message.contains("secret")),
         "{result:?}"
     );
@@ -295,7 +298,7 @@ fn the_whole_chunk_is_compiled_before_any_call_and_error_text_stays_private() {
     );
     assert!(
         matches!(result, ScriptStepReply::Failed {
-        code: ScriptErrorCode::Runtime, line: Some(1), ref message,
+        code: ScriptErrorCode::Runtime, line: Some(1), ref message, library_id: None,
     } if !message.contains("secret")),
         "{result:?}"
     );
@@ -508,6 +511,7 @@ fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
         index: 0,
         call_digest: start.digest().unwrap(),
         outcome: ScriptOutcome::Success(ScriptCallResult::StartChat(ScriptChatTurn {
+            delivery: None,
             chat_id: chat_id.clone(),
             turn_id: "synthetic-turn".into(),
         })),

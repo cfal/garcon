@@ -140,7 +140,7 @@ impl<P: CatalogPolicy> RevisionedCatalog<P> {
         expected_revision: u64,
         change: impl FnOnce(&mut P::State) -> Result<T> + 'static,
     ) -> Result<CatalogCommit<P::State, T>> {
-        self.mutate_with_retention(expected_revision, change, |_, _| Ok(None))
+        self.mutate_with_retention(expected_revision, change, |_, _| Ok(None), |_| {})
             .await
     }
 
@@ -149,6 +149,7 @@ impl<P: CatalogPolicy> RevisionedCatalog<P> {
         expected_revision: u64,
         change: impl FnOnce(&mut P::State) -> Result<T> + 'static,
         retain: impl FnOnce(&P::State, &P::State) -> Result<Option<ReferenceLease>> + 'static,
+        published: impl FnOnce(u64) + 'static,
     ) -> Result<CatalogCommit<P::State, T>> {
         let inner = Rc::clone(&self.0);
         self.0
@@ -171,24 +172,22 @@ impl<P: CatalogPolicy> RevisionedCatalog<P> {
                 }
                 let lease = retain(&draft, &before)?;
                 let write = inner.writer.write_bytes(&inner.path, &payload).await;
-                let result = match write {
-                    Ok(()) => {
-                        let draft = Rc::new(draft);
-                        *inner.state.borrow_mut() = Rc::clone(&draft);
-                        Ok(CatalogCommit {
-                            output,
-                            state: draft,
-                        })
-                    }
+                let durability = match write {
+                    Ok(()) => Ok(()),
                     Err(failure) if failure.renamed => {
-                        *inner.state.borrow_mut() = Rc::new(draft);
                         inner.unknown_durability.set(true);
                         Err(map_catalog_write_error::<P>(failure))
                     }
-                    Err(failure) => Err(map_catalog_write_error::<P>(failure)),
+                    Err(failure) => return Err(map_catalog_write_error::<P>(failure)),
                 };
+                let draft = Rc::new(draft);
+                *inner.state.borrow_mut() = Rc::clone(&draft);
+                published(P::revision(&draft));
                 drop(lease);
-                result
+                durability.map(|()| CatalogCommit {
+                    output,
+                    state: draft,
+                })
             })
             .await
     }

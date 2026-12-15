@@ -138,6 +138,7 @@ impl Ports {
             }
             GarconEdgeCommand::StartAgent(command) => (
                 ScriptCall::StartChat(Box::new(ScriptStartChat {
+                    preambles: vec![],
                     prompt: command.prompt,
                     title: command.title,
                     copy_history: command.fork,
@@ -156,6 +157,7 @@ impl Ports {
             ),
             GarconEdgeCommand::ResumeAgent(command) => (
                 ScriptCall::ResumeChat(ScriptResumeChat {
+                    allow_steer: false,
                     chat_id: command.chat_id,
                     prompt: command.prompt,
                     notify: !command.request.asynchronous,

@@ -288,3 +288,32 @@ async fn distinguishes_failed_and_cancelled_adoption_from_shared_admission_error
         }
     }).await;
 }
+
+#[tokio::test]
+async fn direct_parentage_alone_does_not_authorize_a_script_reply() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (support, transcripts, adoption, view, _pin) =
+                fixture(root.path(), true, Adoption::Current).await;
+            let mut input = request(&view);
+            input.source_chat_id = CHILD;
+            input.chat_id = PARENT;
+            let failure = prepare_message(
+                &support,
+                &transcripts,
+                input,
+                &CancellationToken::new(),
+                Recipient::Parent,
+                |_| panic!("unauthorized preflight"),
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(
+                resume_failure(failure).kind,
+                AgentResumeFailureKind::DomainOrValidation(ErrorCode::AGENT_RESUME_NOT_DELEGATED)
+            ));
+            assert_eq!(adoption.calls.get(), 0);
+        })
+        .await;
+}

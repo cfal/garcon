@@ -89,6 +89,7 @@ impl Worker {
     fn start(&mut self, source: &str) -> Event {
         self.send(Command::Begin {
             input: Box::new(PassInput::Interactive {
+                libraries: vec![],
                 source: source.into(),
                 args: json!({}),
                 persist: Some(json!({})),
@@ -849,6 +850,7 @@ fn invalid_initial_persistence_precedes_host_calls() {
         let mut w = Worker::new(Profile::Interactive);
         let event = w.send(Command::Begin {
             input: Box::new(PassInput::Interactive {
+                libraries: vec![],
                 source: "chat_id()".into(),
                 args: json!({}),
                 persist: Some(persist),
@@ -1073,4 +1075,203 @@ fn check_failure_column(event: Event, number: u32, line: &str) {
             .0,
         start
     );
+}
+
+fn library(id: &str, source: &str, export: &str) -> ScriptLibrary {
+    ScriptLibrary {
+        id: id.into(),
+        group: "member".into(),
+        source: source.into(),
+        exports: vec![export.into()],
+    }
+}
+
+fn with_libraries(
+    source: &str,
+    libraries: Vec<ScriptLibrary>,
+    persist: Option<serde_json::Value>,
+) -> Event {
+    let mut worker = Worker::new(Profile::Interactive);
+    let event = worker.send(Command::Begin {
+        input: Box::new(PassInput::Interactive {
+            source: source.into(),
+            args: json!({}),
+            persist,
+            libraries,
+        }),
+    });
+    worker.end();
+    event
+}
+
+#[test]
+fn library_helpers_are_private_and_bound_to_their_own_file() {
+    let a = library(
+        "a",
+        "def first():\n    return helper()\nVALUE = 1\ndef helper():\n    return VALUE",
+        "first",
+    );
+    let b = library(
+        "b",
+        "VALUE = 2\ndef helper():\n    return VALUE\ndef second():\n    return helper()",
+        "second",
+    );
+    assert_eq!(
+        with_libraries(
+            "VALUE = 3\nreturn [first(), second(), VALUE]",
+            vec![a.clone(), b],
+            None
+        ),
+        Event::Finished {
+            output: Box::new(PassOutput::Interactive {
+                silent: false,
+                value: json!([1, 2, 3]),
+                persist: None
+            })
+        }
+    );
+    for source in ["return helper()", "first = 2", "def first():\n    pass"] {
+        assert!(
+            matches!(with_libraries(source,vec![a.clone()],None),Event::Failed{diagnostic:EvalDiagnostic{code:DiagnosticCode::Syntax,file,..}} if file=="main.py")
+        );
+    }
+}
+
+#[test]
+fn library_access_to_persist_is_checked_before_host_calls() {
+    let lib = library("parent", "\n\ndef save():\n    persist['key'] = 1", "save");
+    assert!(
+        matches!(with_libraries("return chat_id()",vec![lib.clone()],None),Event::Failed{diagnostic:EvalDiagnostic{line:4,file,..}} if file=="parent.py")
+    );
+    assert!(
+        matches!(with_libraries("save()\nreturn 1",vec![lib],Some(json!({}))),Event::Finished{output} if matches!(*output,PassOutput::Interactive{persist:Some(ref p),..} if p==&json!({"key":1})))
+    );
+}
+
+#[test]
+fn libraries_cannot_run_initializers_or_replace_bindings() {
+    for source in [
+        "chat_id()\ndef role():\n    pass",
+        "x = chat_id()\ndef role():\n    pass",
+        "def role(x=chat_id()):\n    pass",
+        "def role(args):\n    pass",
+        "def reply_parent():\n    pass\ndef role():\n    pass",
+        "def other():\n    pass",
+    ] {
+        assert!(
+            matches!(
+                with_libraries("return chat_id()", vec![library("a", source, "role")], None),
+                Event::Failed {
+                    diagnostic: EvalDiagnostic {
+                        code: DiagnosticCode::Syntax,
+                        ..
+                    }
+                }
+            ),
+            "{source}"
+        );
+    }
+    let role = |id| library(id, "def role():\n    pass", "role");
+    assert!(matches!(
+        with_libraries("pass", vec![role("a"), role("b")], None),
+        Event::Failed { .. }
+    ));
+}
+
+#[test]
+fn library_sites_preserve_authored_lines_and_host_arity() {
+    for call in [
+        "reply_parent('ok')",
+        "retire_child('child')",
+        "watch_turns([])",
+        "watch_turns([], {})",
+        "get_turn('chat','turn')",
+        "get_turn('chat','turn',{})",
+    ] {
+        let lib = library(
+            "child",
+            &format!("\n\ndef report():\n    return {call}"),
+            "report",
+        );
+        assert!(
+            matches!(with_libraries("return report()",vec![lib],None),Event::Call{request} if request.file=="child.py" && request.line==4 && request.column==12),
+            "{call}"
+        );
+    }
+    for call in [
+        "reply_parent()",
+        "retire_child(1,2)",
+        "watch_turns()",
+        "get_turn(1)",
+        "1 / 0",
+    ] {
+        let lib = library(
+            "child",
+            &format!("\n\ndef report():\n    return {call}"),
+            "report",
+        );
+        assert!(
+            matches!(with_libraries("return report()",vec![lib],None),Event::Failed{diagnostic:EvalDiagnostic{file,line:4,..}} if file=="child.py"),
+            "{call}"
+        );
+    }
+}
+
+#[test]
+fn library_source_budgets_are_independent_of_the_snippet() {
+    let padded = |id, size| {
+        library(
+            id,
+            &format!("def f{id}():\n    pass\n{}", " ".repeat(size)),
+            &format!("f{id}"),
+        )
+    };
+    for libraries in [
+        vec![padded("a", MAX_LIBRARY_BYTES)],
+        vec![padded("a", 50000), padded("b", 50000), padded("c", 50000)],
+    ] {
+        assert!(matches!(
+            with_libraries("pass", libraries, None),
+            Event::Failed {
+                diagnostic: EvalDiagnostic {
+                    code: DiagnosticCode::DataLimit,
+                    ..
+                }
+            }
+        ));
+    }
+}
+
+#[test]
+fn snippet_locations_resume_after_a_library_host_call() {
+    let mut worker = Worker::new(Profile::Interactive);
+    let event = worker.send(Command::Begin {
+        input: Box::new(PassInput::Interactive {
+            source: "identify()\nreturn 1 / 0".into(),
+            args: json!({}),
+            persist: None,
+            libraries: vec![library(
+                "role",
+                "\ndef identify():\n    return chat_id()",
+                "identify",
+            )],
+        }),
+    });
+    let Event::Call { request } = event else {
+        panic!("{event:?}")
+    };
+    assert_eq!(request.file, "role.py");
+    assert_eq!(request.line, 3);
+    let event = worker.send(Command::Reply {
+        call: request.call,
+        value: HostValue::Data {
+            value: json!("child"),
+        },
+    });
+    let Event::Failed { diagnostic } = event else {
+        panic!("{event:?}")
+    };
+    assert_eq!(diagnostic.file, "main.py");
+    assert_eq!(diagnostic.line, 2);
+    worker.end()
 }

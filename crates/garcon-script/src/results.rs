@@ -18,13 +18,25 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
     use ScriptCall as Call;
     use ScriptCallResult as Answer;
     match (call, answer) {
-        (Call::StartChat(_), Answer::StartChat(turn)) if valid_id(&turn.turn_id) => direct(turn),
-        (Call::ResumeChat(request), Answer::ResumeChat(turn))
-            if request.chat_id == turn.chat_id && valid_id(&turn.turn_id) =>
+        (Call::ReplyParent(_), Answer::ReplyParent(result)) if result.is_valid() => direct(result),
+        (Call::WatchTurns(_), Answer::WatchTurns(result)) if result.is_valid() => direct(result),
+        (Call::GetTurn(request), Answer::GetTurn(result)) if result.matches_request(request) => {
+            direct(result)
+        }
+        (Call::StartChat(_), Answer::StartChat(turn))
+            if turn.is_valid() && turn.delivery.is_none() =>
         {
             direct(turn)
         }
-        (Call::StopChat(request), Answer::StopChat(receipt))
+        (Call::ResumeChat(request), Answer::ResumeChat(turn))
+            if request.chat_id == turn.chat_id
+                && turn.is_valid()
+                && request.allow_steer == turn.delivery.is_some() =>
+        {
+            direct(turn)
+        }
+        (Call::RetireChild(request), Answer::RetireChild(receipt))
+        | (Call::StopChat(request), Answer::StopChat(receipt))
         | (Call::DeleteChat(request), Answer::DeleteChat(receipt))
             if request.chat_id == receipt.chat_id =>
         {
@@ -293,10 +305,6 @@ pub(crate) fn plain_data(value: &Json, depth: usize) -> bool {
         Json::Number(number) => !number.is_u64() || number.as_i64().is_some(),
         Json::Bool(_) | Json::String(_) => true,
     }
-}
-
-fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
 }
 
 fn valid_document_page(

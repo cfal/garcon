@@ -1,0 +1,153 @@
+use super::Scope;
+use garcon_chats::{agent_delegation::is_direct_delegated_child, store::ChatRegistry};
+use garcon_contract::chat_id::ChatId;
+use garcon_ledger::store::{LedgerKey, TranscriptLedgerStore};
+
+#[derive(serde::Serialize)]
+pub(in crate::chat_surface::agent_commands::scripts) struct TurnBinding {
+    parent: String,
+    child: ChatId,
+    ownership_epoch: String,
+    parent_revision: u64,
+    #[serde(skip)]
+    key: LedgerKey,
+}
+
+impl TurnBinding {
+    pub(in crate::chat_surface::agent_commands::scripts) fn capture(
+        scope: &Scope,
+        parent: &str,
+        child: &ChatId,
+    ) -> Option<Self> {
+        if scope.ownership.has_pending(child) {
+            return None;
+        }
+        Self::from_registry(&scope.chats, &scope.store, parent, child)
+    }
+
+    fn from_registry(
+        registry: &ChatRegistry,
+        store: &TranscriptLedgerStore,
+        parent: &str,
+        child: &ChatId,
+    ) -> Option<Self> {
+        let entry = registry.get_chat(child)?;
+        if !is_direct_delegated_child(parent, child, entry.parent_chat_id.as_deref()) {
+            return None;
+        }
+        Some(Self {
+            parent: parent.to_owned(),
+            child: child.clone(),
+            ownership_epoch: entry.agent_ownership_epoch,
+            parent_revision: registry.parent_revision(child)?,
+            key: store.capture_chat_key(child).ok()?,
+        })
+    }
+
+    pub(in crate::chat_surface::agent_commands::scripts) fn is_current(
+        &self,
+        scope: &Scope,
+    ) -> bool {
+        !scope.ownership.has_pending(&self.child) && self.matches(&scope.chats, &scope.store)
+    }
+
+    fn matches(&self, registry: &ChatRegistry, store: &TranscriptLedgerStore) -> bool {
+        registry.parent_revision(&self.child) == Some(self.parent_revision)
+            && store.capture_chat_key(&self.child).as_ref().ok() == Some(&self.key)
+            && registry.get_chat(&self.child).is_some_and(|entry| {
+                entry.agent_ownership_epoch == self.ownership_epoch
+                    && is_direct_delegated_child(
+                        &self.parent,
+                        &self.child,
+                        entry.parent_chat_id.as_deref(),
+                    )
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_chats::store::NewChatRegistryEntry;
+    use garcon_contract::preambles::ChatPreambleSelection;
+    use garcon_execution::control_state::ScriptControlCheck;
+    use std::rc::Rc;
+
+    #[tokio::test]
+    async fn reattaching_the_same_parent_invalidates_approval_and_disclosure() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let registry = ChatRegistry::open(root.path()).await.unwrap();
+                let parent = ChatId::parse_str("1796000000000500").unwrap();
+                let child = ChatId::parse_str("1796000000000501").unwrap();
+                for id in [&parent, &child] {
+                    let mut entry = NewChatRegistryEntry::new(
+                        id.clone(),
+                        "claude".into(),
+                        "synthetic-model".into(),
+                        "/synthetic".into(),
+                        ChatPreambleSelection {
+                            revision: 0,
+                            ordered_preamble_ids: Vec::new(),
+                        },
+                    );
+                    if id == &child {
+                        entry.entry.parent_chat_id = Some(parent.clone());
+                    }
+                    assert!(registry.add_chat(entry).unwrap());
+                }
+                let store = Rc::new(
+                    TranscriptLedgerStore::new_managed(
+                        root.path().join("ledgers").to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+                );
+                let original_key = store.register_chat_key(&child).unwrap();
+                let capture =
+                    || TurnBinding::from_registry(&registry, &store, &parent, &child).unwrap();
+                let queued = |binding: TurnBinding| {
+                    let registry = registry.clone();
+                    let store = store.clone();
+                    ScriptControlCheck::for_reply(
+                        Default::default(),
+                        false,
+                        Rc::default(),
+                        move || binding.matches(&registry, &store),
+                    )
+                };
+                let captured = capture();
+                let approved = garcon_js::json::to_vec(&captured).unwrap();
+                let pending = queued(capture());
+                assert!(captured.matches(&registry, &store));
+                assert!(pending.is_current());
+                registry
+                    .set_delegation_parent_phased(&child, None)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(!captured.matches(&registry, &store));
+                registry
+                    .set_delegation_parent_phased(&child, Some(parent.clone()))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let fresh = capture();
+                assert_eq!(captured.ownership_epoch, fresh.ownership_epoch);
+                assert_ne!(approved, garcon_js::json::to_vec(&fresh).unwrap());
+                assert!(!captured.matches(&registry, &store));
+                assert!(!pending.is_current());
+                let reattached = queued(capture());
+                assert!(reattached.is_current());
+                store.delete_chat(&original_key).await.unwrap();
+                let replacement = store.register_chat_key(&child).unwrap();
+                assert_ne!(original_key, replacement);
+                assert!(!fresh.matches(&registry, &store));
+                assert!(!reattached.is_current());
+                assert!(queued(capture()).is_current());
+                registry.drain().await;
+            })
+            .await;
+    }
+}

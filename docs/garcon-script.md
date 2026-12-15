@@ -1,6 +1,6 @@
 # Garcon Script
 
-[Interactive API reference](garcon-script-reference.md) · [Operator permissions](script-permissions.md) · [Python editor stub](garcon_script.pyi)
+[Script preambles and examples](garcon-script-preambles.md) · [Interactive API reference](garcon-script-reference.md) · [Operator permissions](script-permissions.md) · [Python editor stub](garcon_script.pyi)
 
 When scripts are enabled for the workspace and chat, a live assistant can ask
 Garcon to perform a typed operation. For example, a complete block at the edge

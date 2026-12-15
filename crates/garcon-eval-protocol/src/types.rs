@@ -1,3 +1,6 @@
+pub use garcon_contract::script_library::{
+    MAX_LIBRARY_BYTES, MAX_SELECTED_BYTES, ScriptLibrary, valid_group,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -68,6 +71,7 @@ pub enum Event {
 pub enum PassInput {
     Interactive {
         source: String,
+        libraries: Vec<ScriptLibrary>,
         args: Value,
         persist: Option<Value>,
     },

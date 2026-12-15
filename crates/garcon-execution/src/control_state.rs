@@ -1,6 +1,6 @@
 use std::{fmt, rc::Rc};
 
-use garcon_chats::script_invocations::ScriptReplyChain;
+use garcon_chats::script_invocations::{ScriptDisclosureGuard, ScriptReplyChain};
 use garcon_contract::attachments::MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
 use garcon_contract::chat_execution_control::ChatExecutionControlState;
 pub use garcon_contract::queue_state::MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES;
@@ -16,12 +16,15 @@ use serde::Serialize;
 
 use crate::control_projection::{ClientChatExecutionControlState, ClientQueueEntry};
 
+type ReplyRefresh = Rc<dyn Fn() -> Option<(String, ScriptDisclosureGuard)>>;
+
 #[derive(Clone)]
 pub struct ScriptControlCheck {
     check: Rc<dyn Fn() -> bool>,
     profile: ScriptTurnProfile,
     managed: bool,
     reply_chain: Option<Rc<ScriptReplyChain>>,
+    refresh: Option<ReplyRefresh>,
 }
 
 impl ScriptControlCheck {
@@ -39,6 +42,7 @@ impl ScriptControlCheck {
             profile,
             managed,
             reply_chain: None,
+            refresh: None,
         }
     }
 
@@ -52,6 +56,28 @@ impl ScriptControlCheck {
             reply_chain: Some(chain),
             ..Self::from_turn(profile, managed, check)
         }
+    }
+
+    pub fn with_reply_refresh(
+        mut self,
+        refresh: impl Fn() -> Option<(String, ScriptDisclosureGuard)> + 'static,
+    ) -> Self {
+        self.refresh = Some(Rc::new(refresh));
+        self
+    }
+
+    pub(crate) fn refresh_reply(
+        &mut self,
+    ) -> Result<Option<String>, garcon_base::keyed_lock::LockAborted> {
+        let Some(refresh) = self.refresh.take() else {
+            return Ok(None);
+        };
+        self.check()?;
+        let (content, visible) = refresh().ok_or(garcon_base::keyed_lock::LockAborted)?;
+        let origin = self.check.clone();
+        self.check = Rc::new(move || origin() && visible());
+        self.check()?;
+        Ok(Some(content))
     }
 
     pub(crate) fn reply_chain(&self) -> Option<Rc<ScriptReplyChain>> {
@@ -303,4 +329,42 @@ pub fn to_client_chat_execution_control_state(
         version: control.version,
         updated_at: control.updated_at.clone(),
     })
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn refresh_preserves_origin_and_freezes_visible_members_for_admission() {
+        let origin = Rc::new(Cell::new(true));
+        let member = Rc::new(Cell::new(true));
+        let mut guard = ScriptControlCheck::for_reply(Default::default(), false, Rc::default(), {
+            let origin = origin.clone();
+            move || origin.get()
+        })
+        .with_reply_refresh({
+            let member = member.clone();
+            move || {
+                let member = member.clone();
+                Some(("current".into(), Rc::new(move || member.get())))
+            }
+        });
+        let mut queued = guard.clone();
+        assert_eq!(guard.refresh_reply().unwrap().as_deref(), Some("current"));
+        assert!(guard.is_current());
+        member.set(false);
+        assert!(!guard.is_current());
+        origin.set(false);
+        member.set(true);
+        assert!(!guard.is_current());
+        assert!(queued.refresh_reply().is_err());
+        assert!(
+            ScriptControlCheck::new(|| true)
+                .refresh_reply()
+                .unwrap()
+                .is_none()
+        );
+    }
 }

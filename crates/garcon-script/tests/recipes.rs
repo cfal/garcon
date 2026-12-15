@@ -119,6 +119,7 @@ fn expected_call(command: GarconEdgeCommand) -> ScriptCall {
             prompt: c.prompt,
             title: c.title,
             copy_history: c.fork,
+            preambles: vec![],
             agent_id: c.agent_id,
             executor_id: c.executor_id,
             provider_id: c.provider_id,
@@ -130,6 +131,7 @@ fn expected_call(command: GarconEdgeCommand) -> ScriptCall {
             reference: Some(c.request.reference),
         })),
         GarconEdgeCommand::ResumeAgent(c) => ScriptCall::ResumeChat(ScriptResumeChat {
+            allow_steer: false,
             chat_id: c.chat_id,
             prompt: c.prompt,
             notify: !c.request.asynchronous,
@@ -176,6 +178,7 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
     let turn = ScriptChatTurn {
         chat_id: chat_id.clone(),
         turn_id: "synthetic-turn".into(),
+        delivery: None,
     };
     let version = TicketCollectionVersion {
         store_id: "synthetic-store".into(),
@@ -204,6 +207,30 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         ScriptCall::StartChat(_) => (
             ScriptCallResult::StartChat(turn),
             json!({"chat_id":CHAT,"turn_id":"synthetic-turn"}),
+        ),
+        ScriptCall::ResumeChat(request) if request.allow_steer => (
+            ScriptCallResult::ResumeChat(ScriptChatTurn {
+                chat_id: request.chat_id.clone(),
+                delivery: Some("steered".into()),
+                ..turn
+            }),
+            json!({"chat_id":request.chat_id,"turn_id":"synthetic-turn","delivery":"steered"}),
+        ),
+        ScriptCall::ReplyParent(_) => workspace_answer(
+            ScriptCallResult::ReplyParent,
+            json!({"turn_id":"parent-turn","delivery":"started"}),
+        ),
+        ScriptCall::WatchTurns(_) => workspace_answer(
+            ScriptCallResult::WatchTurns,
+            json!({"watch_id":"sample-watch"}),
+        ),
+        ScriptCall::GetTurn(request) => workspace_answer(
+            ScriptCallResult::GetTurn,
+            json!({"chat_id":request.chat_id,"turn_id":request.turn_id,"status":"completed","text":"Review","next_offset":request.offset.unwrap_or_default()+6,"best_effort":true}),
+        ),
+        ScriptCall::RetireChild(request) => workspace_answer(
+            ScriptCallResult::RetireChild,
+            json!({"chat_id":request.chat_id}),
         ),
         ScriptCall::ResumeChat(_) => (
             ScriptCallResult::ResumeChat(turn),
@@ -393,6 +420,7 @@ fn page(limit: u32, offset: u64) -> (Value, Value) {
 fn run_recipe(recipe: Recipe) {
     let mut request = ScriptStepRequest {
         version: SCRIPT_VERSION,
+        libraries: vec![],
         source: recipe.python.to_owned(),
         profile: ScriptProfile::Interactive {
             persist: None,
@@ -520,8 +548,8 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         .skip(1)
         .map(|fence| fence.split_once("\n~~~").unwrap().0)
         .collect();
-    assert_eq!(ScriptFunction::all().count(), 45);
-    assert_eq!(examples.len(), ScriptFunction::all().count() + 4);
+    assert_eq!(ScriptFunction::all().count(), 49);
+    assert_eq!(examples.len(), ScriptFunction::all().count() + 5);
     for function in ScriptFunction::all() {
         let prefix = format!("return {}(", function.qualified_name());
         assert!(
@@ -539,6 +567,7 @@ fn tickets_list_without_options_matches_an_empty_dictionary() {
         step(
             &ScriptStepRequest {
                 version: SCRIPT_VERSION,
+                libraries: vec![],
                 source: source.to_owned(),
                 profile: ScriptProfile::Interactive {
                     persist: None,
@@ -699,6 +728,7 @@ fn run_examples<'a>(examples: impl IntoIterator<Item = &'a str>) {
     for source in examples {
         let mut request = ScriptStepRequest {
             version: SCRIPT_VERSION,
+            libraries: vec![],
             source: source.to_owned(),
             profile: ScriptProfile::Interactive {
                 persist: Some(ScriptObject::new()),

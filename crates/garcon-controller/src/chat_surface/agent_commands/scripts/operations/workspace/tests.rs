@@ -181,6 +181,13 @@ fn add_chat(registry: &Rc<ChatRegistry>, id: &str, parent: Option<&str>) {
         },
     );
     entry.entry.parent_chat_id = parent.map(|parent| ChatId::parse_str(parent).unwrap());
+    entry.entry.script_launch = entry.entry.parent_chat_id.clone().map(|parent_chat_id| {
+        garcon_chats::registry_contracts::ScriptLaunch {
+            parent_chat_id,
+            reference: Some("job-1".into()),
+            turn_id: "turn-1".into(),
+        }
+    });
     assert!(registry.add_chat(entry).unwrap());
 }
 
@@ -364,12 +371,15 @@ async fn children_snapshot_survives_new_registrations_but_revokes_on_parent_or_p
         assert!(prior());
 
         let current = query().await;
-        assert!(matches!(current.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD));
+        assert!(matches!(current.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD && page.items[0].reference.as_deref() == Some("job-1") && page.items[0].turn_id.as_deref() == Some("turn-1")));
         let current = current.disclosure.unwrap();
         add_chat(&registry, OTHER, Some(SOURCE));
         assert!(current());
         registry.set_delegation_parent_phased(CHILD, None).await.unwrap().unwrap();
         assert!(!current());
+        registry.set_delegation_parent_phased(CHILD, Some(ChatId::parse_str(SOURCE).unwrap())).await.unwrap().unwrap();
+        assert!(!current());
+        assert!(matches!(query().await.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.iter().any(|item| item.chat_id.as_str() == CHILD && item.reference.is_none() && item.turn_id.is_none())));
         assert!(prior());
         rule.set(ScriptPermissionValue::Deny);
         assert!(!prior());
@@ -382,7 +392,8 @@ async fn list_snapshot_ignores_unrelated_registration_but_not_returned_owner_aba
     tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let registry = ChatRegistry::open(root.path()).await.unwrap();
-        add_chat(&registry, CHILD, None);
+        add_chat(&registry, SOURCE, None);
+        add_chat(&registry, CHILD, Some(SOURCE));
         let projector = empty_projector(&registry).await;
         let signal = CancellationToken::new();
         let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
@@ -390,7 +401,7 @@ async fn list_snapshot_ignores_unrelated_registration_but_not_returned_owner_aba
         let authority = workspace_authority(rule, ScriptPermissionKey::ListChats, &request, &signal).await.unwrap();
         authority.admit().unwrap();
         let outcome = run_list(&authority, 0, (&registry, &projector), &request, None, &signal).await.unwrap();
-        assert!(matches!(outcome.answer, Ok(ScriptCallResult::ListChats(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD));
+        assert!(matches!(outcome.answer, Ok(ScriptCallResult::ListChats(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD && page.items[0].reference.is_none() && page.items[0].turn_id.is_none()));
         let disclose = outcome.disclosure.unwrap();
         add_chat(&registry, OTHER, None);
         assert!(disclose());

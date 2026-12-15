@@ -84,6 +84,8 @@ use crate::{
 
 mod direct_turn;
 mod drain;
+mod script_delivery;
+pub use script_delivery::ScriptSteerFailure;
 mod facets;
 mod ports;
 mod stop;

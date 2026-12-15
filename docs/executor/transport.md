@@ -529,6 +529,12 @@ executor link's JavaScript-compatible envelope. The worker returns a typed
 call proposal, a terminal result, a batch of staged signal items, or a
 diagnostic. It cannot choose the origin or perform the proposed host call.
 
+Protocol revision 115 carries selected [script preamble](../garcon-script-preambles.md)
+libraries in evaluation requests and supports the delegation calls and
+receipts. The controller supplies the selected code for evaluation passes
+and owns host authorization. The same Bulk route applies in both dial
+directions. Selection does not grant executor CLI access.
+
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior
 answers, never a saved continuation. The step deadline is at most ten seconds

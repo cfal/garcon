@@ -181,6 +181,7 @@ fn input_options(input: &Value) -> UserInputAdmissionOptions {
         user_message_presentation: presentation(input.get("userMessagePresentation")),
         managed_script_origin: false,
         script_profile: Default::default(),
+        script_control_guard: None,
         workflow_control_guard: None,
         cli_authority: None,
     }

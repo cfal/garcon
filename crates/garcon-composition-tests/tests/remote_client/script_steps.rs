@@ -4,8 +4,8 @@ use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
 use garcon_contract::chat_types::ChatMessage;
 use garcon_contract::script::{
     SCRIPT_MAX_STEP_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult,
-    ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply, ScriptStepRequest,
-    ScriptValue,
+    ScriptErrorCode, ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply,
+    ScriptStepRequest, ScriptValue,
 };
 use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
@@ -30,6 +30,7 @@ mod latency;
 
 fn request(source: &str) -> ScriptStepRequest {
     ScriptStepRequest {
+        libraries: vec![],
         version: SCRIPT_VERSION,
         source: source.into(),
         profile: ScriptProfile::Interactive {
@@ -102,6 +103,35 @@ async fn step_round_trips_use_bulk_while_primary_keeps_serving() {
         });
         assert_eq!(requests.recv().await.unwrap().session.lane, RpcLane::Bulk);
         assert!(requests.try_recv().is_err());
+    }).await;
+}
+}
+
+remote_fault_test! {
+async fn library_runtime_failure_beyond_the_snippet_survives_the_bulk_round_trip() {
+    in_both_directions(async |fixture| {
+        let instance_id = fixture.client.get_info(None).await.unwrap().instance_id;
+        let id = "11111111-1111-4111-8111-111111111111";
+        let library = garcon_contract::script_library::parse_library(include_str!(
+            "../../../../docs/examples/garcon-manager.py"
+        )).unwrap();
+        let mut script = request("return message_team('missing', 'check')");
+        script.profile = ScriptProfile::Interactive {
+            persist: Some(ScriptObject::new()),
+            args: None,
+        };
+        script.libraries.push(library.select(id, "default").unwrap());
+        let reply = fixture.client.step_script(&instance_id, script, None).await.unwrap();
+        let ScriptStepReply::Failed {
+            code: ScriptErrorCode::Runtime,
+            line: Some(35),
+            library_id: Some(library_id),
+            message,
+        } = reply else {
+            panic!("{reply:?}");
+        };
+        assert_eq!(library_id, id);
+        assert!(message.contains(&format!("{id}.py:35:")), "{message}");
     }).await;
 }
 }

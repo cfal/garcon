@@ -373,6 +373,7 @@ fn continuation_entry(
     entry.carry_over_migration_quarantine = None;
     entry.preamble_selection.revision = 0;
     entry.parent_chat_id = None;
+    entry.script_launch = None;
     entry.last_read_at = OptionalNullable::ABSENT;
     entry.lineage = Some(ChatLineage {
         source_chat_id,

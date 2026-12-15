@@ -7,8 +7,9 @@ use garcon_contract::garcon_commands::GARCON_MESSAGE_BODY_MAX_BYTES;
 use garcon_contract::garcon_schedule::parse_garcon_schedule_fields;
 use garcon_contract::garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES;
 use garcon_contract::script::{
-    ScriptCall, ScriptChildTarget, ScriptCreateSchedule, ScriptFunction, ScriptResumeChat,
-    ScriptSchedule, ScriptSendMessage, ScriptStartChat, ScriptUpdateSchedule,
+    ScriptCall, ScriptChildTarget, ScriptCreateSchedule, ScriptFunction, ScriptGetTurn,
+    ScriptReplyParent, ScriptResumeChat, ScriptSchedule, ScriptSendMessage, ScriptStartChat,
+    ScriptUpdateSchedule, ScriptWatchTurns,
 };
 use garcon_contract::ticket_commands::{
     TicketAction, TicketReadPayload, parse_markup_ticket_mutation_payload,
@@ -44,11 +45,11 @@ fn argument_count(function: ScriptFunction) -> std::ops::RangeInclusive<usize> {
         | ExportChat
         | ExportHandoff
         | Ticket(TicketAction::List) => 0..=1,
-        StartChat | StopChat | DeleteChat | AddRow | ListModels | RenameChat | SetChatTags
-        | GetSchedule | CreateSchedule | UpdateSchedule | EnableSchedule | DisableSchedule
-        | DeleteSchedule | ForkChat | Ticket(_) => 1..=1,
-        SearchTranscripts | ReadChat => 1..=2,
-        ResumeChat | SendMessage => 2..=3,
+        ReplyParent | RetireChild | StartChat | StopChat | DeleteChat | AddRow | ListModels
+        | RenameChat | SetChatTags | GetSchedule | CreateSchedule | UpdateSchedule
+        | EnableSchedule | DisableSchedule | DeleteSchedule | ForkChat | Ticket(_) => 1..=1,
+        WatchTurns | SearchTranscripts | ReadChat => 1..=2,
+        GetTurn | ResumeChat | SendMessage => 2..=3,
     }
 }
 
@@ -59,6 +60,35 @@ pub(crate) fn parse_call(function: ScriptFunction, mut args: VecDeque<Json>) -> 
     }
     let call = match function {
         Function::ChatId => ScriptCall::ChatId,
+        Function::ReplyParent => ScriptCall::ReplyParent(ScriptReplyParent {
+            body: string(args.pop_front()?, GARCON_MESSAGE_BODY_MAX_BYTES)?,
+        }),
+        Function::RetireChild => ScriptCall::RetireChild(ScriptChildTarget {
+            chat_id: chat_id(args.pop_front()?)?,
+        }),
+        Function::WatchTurns => {
+            let turns = args.pop_front()?;
+            if !turns.as_array()?.iter().all(Json::is_object) {
+                return None;
+            }
+            let opts: WatchOptions = options(args.pop_front())?;
+            ScriptCall::WatchTurns(ScriptWatchTurns {
+                turns: serde_json::from_value(turns).ok()?,
+                reference: opts.reference,
+                archive: opts.archive,
+            })
+        }
+        Function::GetTurn => {
+            let chat_id = chat_id(args.pop_front()?)?;
+            let turn_id = args.pop_front()?.as_str()?.to_owned();
+            let opts: GetTurnOptions = options(args.pop_front())?;
+            ScriptCall::GetTurn(ScriptGetTurn {
+                chat_id,
+                turn_id,
+                offset: opts.offset,
+                limit_bytes: opts.limit_bytes,
+            })
+        }
         Function::StartChat => {
             let opts = record(args.pop_front()?)?;
             let mut start: ScriptStartChat = serde_json::from_value(Json::Object(opts)).ok()?;
@@ -75,6 +105,7 @@ pub(crate) fn parse_call(function: ScriptFunction, mut args: VecDeque<Json>) -> 
                 chat_id,
                 prompt,
                 notify: opts.notify,
+                allow_steer: opts.allow_steer,
                 reference: opts.reference,
             })
         }
@@ -206,7 +237,25 @@ fn options<T: for<'de> Deserialize<'de>>(arg: Option<Json>) -> Option<T> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct WatchOptions {
+    #[serde(rename = "ref")]
+    reference: Option<String>,
+    #[serde(default)]
+    archive: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GetTurnOptions {
+    offset: Option<u32>,
+    limit_bytes: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ResumeOptions {
+    #[serde(default)]
+    allow_steer: bool,
     #[serde(default)]
     notify: bool,
     #[serde(rename = "ref")]

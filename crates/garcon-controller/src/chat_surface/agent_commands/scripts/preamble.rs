@@ -17,7 +17,9 @@ impl ChatScripts {
         let operations = &self.ports.operations;
         let scope = &operations.scope;
         let chat = scope.chats.script_policy(chat_id)?;
-        if profile != ScriptTurnProfile::Interactive
+        if chat.script_permissions.mode()
+            == garcon_contract::script_permissions::ScriptPermissionMode::Off
+            || profile == ScriptTurnProfile::EmitOnly
             || scope.ownership.has_pending(chat_id)
             || !scope.executors.is_script_ready(&chat.executor_id)
         {
@@ -30,23 +32,26 @@ impl ChatScripts {
             &chat.executor_id,
         )?;
         let features = scope.settings.feature_settings();
-        render_interactive(
-            &resolve_script_policy(
-                true,
-                &workspace.script_defaults,
-                &chat.script_permissions,
-                limits,
+        Some(
+            render_interactive(
+                &resolve_script_policy(
+                    true,
+                    &workspace.script_defaults,
+                    &chat.script_permissions,
+                    limits,
+                    profile,
+                ),
                 profile,
-            ),
-            profile,
-            Availability {
-                search: features
-                    .transcript_search
-                    .enabled
-                    .then(|| operations.search.status().phase),
-                tickets: operations.tickets.service().is_ok(),
-                ticket_writes: features.agent_commands.tickets,
-            },
+                Availability {
+                    search: features
+                        .transcript_search
+                        .enabled
+                        .then(|| operations.search.status().phase),
+                    tickets: operations.tickets.service().is_ok(),
+                    ticket_writes: features.agent_commands.tickets,
+                },
+            )
+            .unwrap_or_default(),
         )
     }
 }
@@ -79,6 +84,9 @@ fn render_interactive(
             | Key::ListChildren
             | Key::StartChat
             | Key::ResumeChat
+            | Key::WatchTurns
+            | Key::ReplyParent
+            | Key::RetireChild
             | Key::StopChat
             | Key::CopyHistory
             | Key::ChangeTarget

@@ -35,12 +35,18 @@ Cancel and Escape discard the draft. A failed save keeps the draft open.
 The workspace master switch and executor limits always apply. Enable Scripts
 for [Python blocks](garcon-script.md). The table shows initial rule values
 once enabled. Only `chat_id`, `persist` and `list_children` lack Ask support.
+Selecting a [script preamble](garcon-script-preambles.md) grants no additional
+authority. Unattended delegation needs effective Allow for every required
+operation, including `retire_child` when a watch requests archival.
 See the [API reference](garcon-script-reference.md) for arguments and results.
 
 | Rule keys | Default | Scope |
 | --- | --- | --- |
 | `chat_id`, `persist`, `list_children` | Allow | Identity, private state, direct child listing |
 | `start_chat`, `resume_chat`, `stop_chat`, `send_message` | Allow | Corresponding operation |
+| `reply_parent` | Allow | Reply through the current parent binding |
+| `watch_turns` | Allow | Watch direct-child turns and read individual results with `get_turn` |
+| `retire_child` | Ask | Retire an idle child or additionally authorize `watch_turns` with archival. No session grant. |
 | `copy_history` | Allow | Required for `start_chat` with `"copy_history": True` and for `fork_chat` |
 | `change_target` | Ask | Change target |
 | `delete_chat` | Ask | Delete a direct child without requiring `stop_chat`. No session grant. |
@@ -87,11 +93,19 @@ selects Global for those rules. Unattended turns cannot Ask or use interactive
 session grants.
 
 A delegated start that changes the executor, integration, model or provider
-route also needs the Change target rule. The child cannot use broader provider
-permissions, even with approval. Across different integrations, only Default
-to Default between the built-in direct API integrations is comparable. These
-integrations do not execute tools on the worker. Other cross-integration starts
-are refused because the same permission label can grant different authority.
+route also needs the Change target rule. The built-in direct API integrations
+can compare Default to Default under the ordinary rules.
+
+For other cross-integration starts, both Allow and Ask for `change_target`
+require fresh interactive confirmation of the exact resolved target on
+every start. Choose **Allow once** in a non-legacy interactive script.
+Garcon cannot approve these starts silently or save approval for the
+session. Deny and unattended starts are refused. Both integrations must
+support their selected permission modes, and the child's mode must be no
+broader than the parent's.
+
+With `change_target` set to Allow, an unattended wake-up can resume an
+already approved mixed-provider child if all other checks pass.
 
 ## Approvals
 

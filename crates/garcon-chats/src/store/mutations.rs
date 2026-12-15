@@ -75,6 +75,7 @@ impl NewChatRegistryEntry {
                 pending_preamble_boundary: None,
                 preamble_selection,
                 parent_chat_id: None,
+                script_launch: None,
                 lineage: None,
             },
         }
@@ -161,6 +162,7 @@ struct Update {
     project_path: Option<String>,
     executor_id: Option<OptionalNullable<String>>,
     parent: Option<Option<ChatId>>,
+    revoke_script_launch: bool,
     script_policy: Option<ScriptPolicyUpdate>,
 }
 
@@ -168,6 +170,60 @@ struct Update {
 struct ScriptPolicyUpdate {
     expected_revision: u64,
     permissions: ScriptPermissions,
+}
+
+struct DelegationWrite {
+    child: Rc<()>,
+    parent_revision: u64,
+    target: Option<(ChatId, Rc<()>)>,
+}
+
+impl DelegationWrite {
+    fn capture(
+        snapshot: &ChatRegistrySnapshot,
+        id: &str,
+        update: &Update,
+    ) -> Result<Self, RegistryError> {
+        let entry = snapshot
+            .sessions
+            .get(id)
+            .ok_or_else(|| invalid("Missing delegation child"))?;
+        let target = if let Some(Some(parent)) = &update.parent {
+            match snapshot.sessions.get(parent) {
+                Some(target) => Some((parent.clone(), target.incarnation.clone())),
+                None if entry.entry.parent_chat_id.as_ref() == Some(parent) => None,
+                None => return Err(parent_not_found()),
+            }
+        } else {
+            None
+        };
+        Ok(Self {
+            child: entry.incarnation.clone(),
+            parent_revision: entry.parent_revision,
+            target,
+        })
+    }
+
+    fn check(&self, snapshot: &ChatRegistrySnapshot, id: &str) -> Result<(), RegistryError> {
+        if snapshot.sessions.get(id).is_none_or(|entry| {
+            !Rc::ptr_eq(&self.child, &entry.incarnation)
+                || entry.parent_revision != self.parent_revision
+        }) || self.target.as_ref().is_some_and(|(parent, incarnation)| {
+            snapshot
+                .sessions
+                .get(parent)
+                .is_none_or(|entry| !Rc::ptr_eq(incarnation, &entry.incarnation))
+        }) {
+            return Err(DomainError::new(
+                ErrorCode::STALE_CHAT_OWNERSHIP,
+                "Delegation changed during the registry write",
+                409,
+                false,
+            )
+            .into());
+        }
+        Ok(())
+    }
 }
 
 struct LiveUpdate {
@@ -212,8 +268,11 @@ impl Update {
             entry.entry.executor_id.clone_from(executor);
             entry.touch(EntryField::ExecutorId);
         }
+        if self.revoke_script_launch {
+            entry.entry.script_launch = None;
+        }
         if let Some(parent) = &self.parent {
-            entry.entry.parent_chat_id.clone_from(parent);
+            entry.set_parent(parent.clone());
         }
         if let Some(policy) = &self.script_policy {
             entry
@@ -239,8 +298,13 @@ impl Update {
         if self.patch.tags.is_some() && before.tags != after.tags {
             events.push(RegistryEvent::ChatTagsUpdated(id.clone()));
         }
-        if self.parent.is_some() {
+        if before.preamble_selection != after.preamble_selection {
+            events.push(RegistryEvent::ChatPreambleSelectionUpdated(id.clone()));
+        }
+        if before.parent_chat_id != after.parent_chat_id {
             events.push(RegistryEvent::ChatParentUpdated(id.clone()));
+        } else if before.script_launch.is_some() && after.script_launch.is_none() {
+            events.push(RegistryEvent::ChatScriptLaunchRevoked(id.clone()));
         }
         if before.script_permissions != after.script_permissions {
             events.push(RegistryEvent::ChatScriptPermissionsUpdated(id.clone()));
@@ -429,6 +493,12 @@ impl ChatRegistry {
         if entry.parent_chat_id.as_ref() == Some(&id) {
             return Err(invalid(format!("Chat {id} cannot be its own parent")));
         }
+        if entry.script_launch.as_ref().is_some_and(|launch| {
+            !launch.matches_parent(entry.parent_chat_id.as_ref())
+                || !self.has_chat(&launch.parent_chat_id)
+        }) {
+            return Err(invalid(format!("Invalid script launch binding for {id}")));
+        }
         entry.lineage = normalize_json(&entry.lineage, |v| require_chat_lineage(Some(v), &id))?;
         assert_seed_receipt_binding(
             entry.agent_session_id.as_deref(),
@@ -515,9 +585,19 @@ impl ChatRegistry {
         else {
             return Ok(false);
         };
+        let mut detached = Vec::new();
+        for (child_id, child) in &mut Rc::make_mut(&mut state.snapshot).sessions {
+            if child.entry.parent_chat_id.as_ref() == Some(&id) {
+                child.set_parent(None);
+                detached.push(child_id.clone());
+            }
+        }
         state.chat_revisions.remove(&id);
         state.ownership_revision += 1;
         let revision = state.dirty();
+        for child in &detached {
+            state.chat_revisions.insert(child.clone(), revision);
+        }
         if let Some(executor) = stored
             .entry
             .executor_id
@@ -540,8 +620,11 @@ impl ChatRegistry {
         if let Some(prepared) = prepared {
             (prepared.0)();
         }
-        self.emit(RegistryEvent::ChatRemoved(id, reason))?;
         self.schedule_save();
+        self.emit(RegistryEvent::ChatRemoved(id, reason))?;
+        for child in detached {
+            self.emit(RegistryEvent::ChatParentUpdated(child))?;
+        }
         Ok(true)
     }
 
@@ -884,6 +967,7 @@ impl ChatRegistry {
                 script_policy: None,
                 project_path: Some(project_path),
                 parent: None,
+                revoke_script_launch: false,
             },
         )
         .await
@@ -1003,6 +1087,22 @@ impl ChatRegistry {
             .await
     }
 
+    pub async fn revoke_script_launch(
+        self: &Rc<Self>,
+        id: &ChatId,
+        authority: AssertAuthority,
+    ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
+        self.track_phased_update(
+            id,
+            Update {
+                revoke_script_launch: true,
+                ..Default::default()
+            },
+            Some(authority),
+        )
+        .await
+    }
+
     pub(crate) async fn set_delegation_parent_with_authority(
         self: &Rc<Self>,
         id: &str,
@@ -1031,10 +1131,24 @@ impl ChatRegistry {
         update: Update,
         authority: Option<AssertAuthority>,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
+        let delegation = if update.parent.is_some() || update.revoke_script_launch {
+            if !self.has_chat(id) {
+                return Ok(None);
+            }
+            Some(DelegationWrite::capture(
+                &self.state.borrow().snapshot,
+                id,
+                &update,
+            )?)
+        } else {
+            None
+        };
         let owner = self.clone();
         let id = id.to_owned();
         self.writes
-            .run_started(async move { owner.write_phased(&id, update, authority).await })
+            .run_started(
+                async move { owner.write_phased(&id, update, authority, delegation).await },
+            )
             .await
     }
 
@@ -1043,12 +1157,13 @@ impl ChatRegistry {
         id: &str,
         update: Update,
         authority: Option<AssertAuthority>,
+        delegation: Option<DelegationWrite>,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
         let _lock = self.persistence.lock(&self.write_lock).await?;
         if let Some(check) = authority {
             check()?;
         }
-        let written = self.write_phased_locked(id, update).await;
+        let written = self.write_phased_locked(id, update, delegation).await;
         let Some((result, events)) = written? else {
             return Ok(None);
         };
@@ -1063,9 +1178,13 @@ impl ChatRegistry {
         &self,
         id: &str,
         mut update: Update,
+        delegation: Option<DelegationWrite>,
     ) -> Result<Option<(PhasedChatUpdate, Vec<RegistryEvent>)>, RegistryError> {
         let (id, candidate, candidate_snapshot, base, changed) = {
             let state = self.state.borrow();
+            if let Some(binding) = &delegation {
+                binding.check(&state.snapshot, id)?;
+            }
             let Some((id, existing)) = state.snapshot.sessions.get_key_value(id) else {
                 return Ok(None);
             };
@@ -1125,6 +1244,9 @@ impl ChatRegistry {
         };
         let events = {
             let mut state = self.state.borrow_mut();
+            if let Some(binding) = &delegation {
+                binding.check(&state.snapshot, &id)?;
+            }
             let Some(current) = Rc::make_mut(&mut state.snapshot).sessions.get_mut(&id) else {
                 return Ok(None);
             };
@@ -1172,6 +1294,16 @@ impl ChatRegistry {
     }
 }
 
+fn parent_not_found() -> RegistryError {
+    DomainError::new(
+        ErrorCode::PARENT_CHAT_NOT_FOUND,
+        "Parent chat not found",
+        404,
+        false,
+    )
+    .into()
+}
+
 fn validate_parent(
     state: &State,
     id: &ChatId,
@@ -1184,13 +1316,7 @@ fn validate_parent(
     let Some(parent) = parent else { return Ok(()) };
     let sessions = &state.snapshot.sessions;
     if !sessions.contains_key(parent) {
-        return Err(DomainError::new(
-            ErrorCode::PARENT_CHAT_NOT_FOUND,
-            "Parent chat not found",
-            404,
-            false,
-        )
-        .into());
+        return Err(parent_not_found());
     }
     let mut visited = std::collections::HashSet::from([id]);
     let mut next = Some(parent);

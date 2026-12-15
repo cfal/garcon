@@ -32,12 +32,14 @@ use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use crate::script_permissions::broker::{
-    ScriptApprovalBroker, ScriptAuthorization, ScriptOperation, ScriptOrigin, ScriptPolicyError,
+    ScriptApprovalBroker, ScriptApprovalMode, ScriptAuthorization, ScriptOperation, ScriptOrigin,
+    ScriptPolicyError,
 };
 
 use super::Scope;
 use workspace::schedules::Change as ScheduleChange;
 
+#[derive(Clone)]
 pub(super) struct Operations {
     pub usage: Rc<ScriptUsage>,
     pub scope: Rc<Scope>,
@@ -66,6 +68,9 @@ pub(super) struct Operations {
 }
 
 mod delegation;
+mod messaging;
+mod retirement;
+mod watches;
 mod workspace;
 
 pub(super) struct CheckedSend {
@@ -134,6 +139,17 @@ impl Operations {
         source: &ScriptOrigin,
         operation: &ScriptOperation,
     ) -> Result<ScriptAuthorization, ScriptResultError> {
+        self.ask_with_mode(request, source, operation, ScriptApprovalMode::Policy)
+            .await
+    }
+
+    async fn ask_with_mode(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        source: &ScriptOrigin,
+        operation: &ScriptOperation,
+        mode: ScriptApprovalMode,
+    ) -> Result<ScriptAuthorization, ScriptResultError> {
         self.check_request(request)?;
         let function = function_name(&request.call);
         let policy = self
@@ -142,9 +158,10 @@ impl Operations {
             .map_err(|error| policy_error(request.index, function, error))?;
         let permit = authorize_with_prior_disclosure(
             request.prior_disclosure.as_ref(),
-            self.approvals.authorize(
+            self.approvals.authorize_with_mode(
                 &policy,
                 operation.clone(),
+                mode,
                 request.budget.approval_deadline(),
                 request.signal,
             ),
@@ -157,6 +174,13 @@ impl Operations {
 
     pub(crate) async fn call(&self, request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
         let result = match &request.call {
+            ScriptCall::ReplyParent(input) => self.reply_parent(&request, input).await,
+            ScriptCall::WatchTurns(input) => self.watch_turns(&request, input).await,
+            ScriptCall::GetTurn(input) => self.get_turn(&request, input).await,
+            ScriptCall::RetireChild(input) => self.retire_child(&request, input).await,
+            ScriptCall::ResumeChat(input) if input.allow_steer => {
+                self.resume_or_steer(&request, input).await
+            }
             ScriptCall::SendMessage(message) => self.send_message(&request, message).await,
             ScriptCall::StartChat(start) => self.start_chat(&request, start).await,
             ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,

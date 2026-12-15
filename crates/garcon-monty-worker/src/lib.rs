@@ -103,6 +103,7 @@ struct Engine {
     offset: u32,
     columns: syntax::Columns,
     user_lines: u32,
+    libraries: Vec<syntax::LibraryMap>,
 }
 impl Engine {
     fn begin(&mut self, input: PassInput) -> Result<Step, Code> {
@@ -117,12 +118,15 @@ impl Engine {
                 ..
             }
         );
+        let mut libraries = vec![];
         let (source, vars) = match input {
             PassInput::Interactive {
                 source,
+                libraries: selected,
                 args,
                 persist,
             } => {
+                libraries = selected;
                 let mut vars = vec![("args", value::input(args)?)];
                 if let Some(saved) = persist {
                     vars.push(("persist", value::initial_persist(saved)?));
@@ -147,6 +151,8 @@ impl Engine {
             has_persist,
             &self.bundle,
             &mut self.position,
+            &libraries,
+            &mut self.libraries,
         )?;
         self.offset = offset;
         self.columns = columns;
@@ -202,14 +208,26 @@ impl Engine {
         if let Some(frame) = e.traceback().iter().rev().find(|f| {
             self.modules.contains_key(&f.filename)
                 || (f.filename == ENTRY_FILE
-                    && self.offset < f.start.line
-                    && f.start.line <= self.offset + self.user_lines)
+                    && ((self.offset < f.start.line
+                        && f.start.line <= self.offset + self.user_lines)
+                        || self.libraries.iter().any(|lib| lib.contains(f.start.line))))
         }) {
             if let Some(original) = self.modules.get(&frame.filename) {
                 self.position.file = original.clone();
                 self.position.line = frame.start.line;
                 self.position.column = frame.start.column;
+            } else if let Some(lib) = self
+                .libraries
+                .iter()
+                .find(|lib| lib.contains(frame.start.line))
+            {
+                self.position.file = lib.file.clone();
+                self.position.line = frame.start.line - lib.offset;
+                self.position.column = lib.columns.original(self.position.line, frame.start.column);
             } else {
+                if self.profile == Profile::Interactive {
+                    self.position.file = "main.py".into()
+                }
                 self.position.line = frame.start.line - self.offset;
                 self.position.column = self
                     .columns
@@ -286,6 +304,20 @@ impl Engine {
 
     fn propose(&mut self, call: &monty::FunctionCall) -> Result<Event, Code> {
         self.position.locate_call(call)?;
+        if self.profile == Profile::Interactive {
+            if self.position.line > syntax::HOST_LIBRARY_BASE {
+                let line = self.position.line - syntax::HOST_LIBRARY_BASE;
+                let lib = self
+                    .libraries
+                    .iter()
+                    .find(|lib| lib.contains(line))
+                    .ok_or(Code::InvalidArgument)?;
+                self.position.file = lib.file.clone();
+                self.position.line = line - lib.offset;
+            } else {
+                self.position.file = "main.py".into();
+            }
+        }
         if call.function_name == "_g_error" {
             return Err(match call.args.arg(0).and_then(|arg| arg.as_str()) {
                 Some("limit") => Code::DataLimit,
@@ -413,6 +445,7 @@ fn serve() -> Option<()> {
         offset: 0,
         columns: syntax::Columns::default(),
         user_lines: 0,
+        libraries: vec![],
         step: None,
         bundle: Bundle::new(),
         modules: BTreeMap::new(),

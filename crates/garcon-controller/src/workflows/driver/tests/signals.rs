@@ -125,6 +125,7 @@ fn signal_source_errors_fail_intake_while_an_interrupted_step_leaves_a_gap() {
                 .replies
                 .borrow_mut()
                 .push_back(ScriptStepReply::Failed {
+                    library_id: None,
                     code,
                     line: Some(1),
                     message: "Synthetic failure".into(),

@@ -189,6 +189,7 @@
 						? { snippetShortName: preamble.snippetShortName }
 						: {}),
 					content: preamble.content,
+					...(preamble.script ? { script: preamble.script } : {}),
 					scope: preamble.scope,
 					agentIds: preamble.agentIds,
 					tagFilter: preamble.tagFilter,

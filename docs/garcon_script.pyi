@@ -1,4 +1,13 @@
-from typing import Literal, NotRequired, TypedDict
+from typing import Callable, Literal, NotRequired, Protocol, TypedDict
+
+class PreambleGroup(TypedDict):
+    guidance: NotRequired[str]
+    exports: NotRequired[list[Callable[..., object]]]
+
+class _Preamble(Protocol):
+    def __call__(self, *, name: str, groups: dict[str, PreambleGroup], description: str = ..., version: str = ...) -> None: ...
+
+preamble: _Preamble
 
 Value = bool | int | float | str | list["Value"] | dict[str, "Value"]
 
@@ -15,6 +24,9 @@ class Rules(TypedDict):
     list_children: NotRequired[DirectRule]
     start_chat: NotRequired[Rule]
     resume_chat: NotRequired[Rule]
+    reply_parent: NotRequired[Rule]
+    watch_turns: NotRequired[Rule]
+    retire_child: NotRequired[Rule]
     stop_chat: NotRequired[Rule]
     copy_history: NotRequired[Rule]
     change_target: NotRequired[Rule]
@@ -44,11 +56,15 @@ class CustomPermissions(TypedDict):
     mode: Literal["custom"]
     rules: NotRequired[Rules]
 
-class ResumeChatOptions(TypedDict):
+class NotificationOptions(TypedDict):
     notify: NotRequired[bool]
     ref: NotRequired[str]
 
-class StartChatOptions(ResumeChatOptions):
+class ResumeChatOptions(NotificationOptions):
+    allow_steer: NotRequired[bool]
+
+class StartChatOptions(NotificationOptions):
+    preambles: NotRequired[list[str]]
     prompt: str
     title: NotRequired[str]
     copy_history: NotRequired[bool]
@@ -73,6 +89,29 @@ class ChatIdentity(TypedDict):
 
 class ChatTurn(ChatIdentity):
     turn_id: str
+    delivery: NotRequired[Literal["started", "steered"]]
+
+class ParentReply(TypedDict):
+    turn_id: str
+    delivery: Literal["started", "steered"]
+
+class WatchOptions(TypedDict):
+    ref: NotRequired[str]
+    archive: NotRequired[bool]
+
+class WatchReceipt(TypedDict):
+    watch_id: str
+
+class TurnOptions(TypedDict):
+    offset: NotRequired[int]
+    limit_bytes: NotRequired[int]
+
+class TurnResult(ChatIdentity):
+    turn_id: str
+    status: Literal["running", "completed", "failed", "interrupted", "unknown"]
+    text: NotRequired[str]
+    next_offset: NotRequired[int]
+    best_effort: bool
 
 ChatReceipt = ChatIdentity
 
@@ -98,6 +137,14 @@ class ChatSummary(ChatIdentity):
     title: str
     agent_id: str
     processing_phase: NotRequired[Literal["running", "stopping", "reconnecting"]]
+
+class ChildSummary(ChatSummary):
+    ref: NotRequired[str]
+    turn_id: NotRequired[str]
+
+class ChildPage(TypedDict):
+    items: list[ChildSummary]
+    page: Page
 
 class ChatPage(TypedDict):
     items: list[ChatSummary]
@@ -599,7 +646,11 @@ def resume_chat(chat_id: str, prompt: str, options: ResumeChatOptions = ..., /) 
 def stop_chat(chat_id: str, /) -> ChatReceipt: ...
 def delete_chat(chat_id: str, /) -> ChatReceipt: ...
 def send_message(recipients: str | list[str], body: str, options: SendOptions = ..., /) -> list[MessageReceipt]: ...
-def list_children(options: PageOptions = ..., /) -> ChatPage: ...
+def reply_parent(body: str, /) -> ParentReply: ...
+def watch_turns(turns: list[ChatTurn], options: WatchOptions = ..., /) -> WatchReceipt: ...
+def get_turn(chat_id: str, turn_id: str, options: TurnOptions = ..., /) -> TurnResult: ...
+def retire_child(chat_id: str, /) -> ChatReceipt: ...
+def list_children(options: PageOptions = ..., /) -> ChildPage: ...
 def list_chats(options: ListOptions = ..., /) -> ChatPage: ...
 def search_transcripts(query: str, options: SearchOptions = ..., /) -> SearchResult: ...
 def read_chat(chat_id: str, options: LatestRows | AroundRow = ..., /) -> ChatWindow: ...

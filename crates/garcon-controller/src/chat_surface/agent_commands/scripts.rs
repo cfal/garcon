@@ -21,6 +21,7 @@ use garcon_contract::{
     executors::effective_executor_id,
     garcon_commands::GarconEdgeCommand,
     script::{ScriptStepReply, ScriptStepRequest},
+    script_library::ScriptLibrary,
     script_permissions::{
         ExecutorScriptLimits, ScriptPermissionKey, ScriptPermissionMode, ScriptPermissionValue,
         ScriptTurnProfile, WorkspaceScriptPolicySnapshot, resolve_script_policy,
@@ -56,9 +57,19 @@ use operations::Operations;
 
 const MAX_REPLY_CHAINS: usize = 1024;
 
+fn retains_roles(libraries: &[ScriptLibrary], selection: &[String]) -> bool {
+    let mut selected = selection
+        .iter()
+        .filter_map(|id| garcon_contract::preambles::split_preamble_selection(id));
+    libraries
+        .iter()
+        .all(|library| selected.any(|(id, group)| library.id == id && library.group == group))
+}
+
 #[derive(Default)]
 struct ReplyChains {
     active: RefCell<HashMap<String, Weak<ScriptReplyChain>>>,
+    selected: RefCell<Vec<(String, Weak<[ScriptLibrary]>)>>,
 }
 
 impl ReplyChains {
@@ -78,7 +89,46 @@ impl ReplyChains {
         Some(chain)
     }
 
+    fn track(&self, chat: &str, libraries: &Rc<[ScriptLibrary]>) {
+        if !libraries.is_empty() {
+            let mut selected = self.selected.borrow_mut();
+            selected.retain(|(_, snapshot)| snapshot.strong_count() > 0);
+            selected.push((chat.to_owned(), Rc::downgrade(libraries)));
+        }
+    }
+
+    fn revoked(
+        &self,
+        scope: &Scope,
+        changed_chat: Option<&str>,
+    ) -> std::collections::HashSet<String> {
+        let mut revoked = std::collections::HashSet::new();
+        self.selected.borrow_mut().retain(|(chat, snapshot)| {
+            let Some(libraries) = snapshot.upgrade() else {
+                return false;
+            };
+            if changed_chat.is_some_and(|id| id != chat)
+                || scope.chats.get_chat(chat).is_some_and(|entry| {
+                    retains_roles(&libraries, &entry.preamble_selection.ordered_preamble_ids)
+                        && scope.preambles.scripts_still_selected(
+                            &libraries,
+                            &entry.project_path,
+                            entry.executor_id.as_deref(),
+                        )
+                })
+            {
+                return true;
+            }
+            revoked.insert(chat.clone());
+            false
+        });
+        revoked
+    }
+
     fn discard(&self, chat: &str) {
+        self.selected
+            .borrow_mut()
+            .retain(|(source, _)| source != chat);
         if let Some(chain) = self
             .active
             .borrow_mut()
@@ -96,6 +146,7 @@ impl ReplyChains {
     }
 
     fn cancel_all(&self) {
+        self.selected.borrow_mut().clear();
         for (_, chain) in self.active.borrow_mut().drain() {
             if let Some(chain) = chain.upgrade() {
                 chain.lifetime().cancel();
@@ -116,6 +167,7 @@ struct Scope {
     store: Rc<TranscriptLedgerStore>,
     executors: Rc<ExecutorManager>,
     settings: Rc<SettingsStore>,
+    preambles: Rc<garcon_stores::preambles::store::PreambleStore>,
 }
 
 impl Scope {
@@ -164,6 +216,19 @@ impl Scope {
                 .is_ok_and(|view| view.is_some_and(|view| view.view_id == origin.view_id))
             && self.chats.get_chat(chat).is_some_and(|entry| {
                 entry.agent_ownership_epoch == origin.ownership_epoch
+                    && origin.libraries.as_deref().is_none_or(|libraries| {
+                        libraries.is_empty()
+                            || ((entry.preamble_selection.revision == origin.selection_revision
+                                || retains_roles(
+                                    libraries,
+                                    &entry.preamble_selection.ordered_preamble_ids,
+                                ))
+                                && self.preambles.scripts_still_selected(
+                                    libraries,
+                                    &entry.project_path,
+                                    entry.executor_id.as_deref(),
+                                ))
+                    })
                     && entry.agent_id == origin.scope.integration_id
                     && effective_executor_id(entry.executor_id.as_deref())
                         == origin.scope.executor_id
@@ -211,7 +276,27 @@ impl Ports {
             .script_producer_origin(chat, run)?;
         let key = self.scope.store.capture_chat_key(chat).ok()?;
         let reply_chain = producer.reserve_reply_chain(|| self.chains.acquire(chat))?;
+        let entry = self.scope.chats.get_chat(chat)?;
+        let libraries =
+            if legacy || managed || entry.preamble_selection.ordered_preamble_ids.is_empty() {
+                Some(Rc::default())
+            } else {
+                self.scope
+                    .preambles
+                    .script_libraries(
+                        &entry.preamble_selection,
+                        &entry.project_path,
+                        entry.executor_id.as_deref(),
+                    )
+                    .ok()
+                    .map(Rc::from)
+            };
+        if let Some(selected) = &libraries {
+            self.chains.track(chat, selected);
+        }
         let origin = ScriptInvocationOrigin {
+            selection_revision: entry.preamble_selection.revision,
+            libraries,
             ledger_key: key,
             view_id: view.clone(),
             run_id: run.into(),
@@ -436,6 +521,7 @@ impl ChatScripts {
         store: Rc<TranscriptLedgerStore>,
         ledger: Rc<TranscriptLedgerService>,
         settings: Rc<SettingsStore>,
+        preambles: Rc<garcon_stores::preambles::store::PreambleStore>,
         approvals: Rc<ScriptApprovalBroker>,
         messages: Rc<garcon_chats::agent_command_composition::InterAgentMessageComposition>,
         starts: Rc<garcon_execution::start_commands::DelegatedStartCommands>,
@@ -453,6 +539,7 @@ impl ChatScripts {
             ownership,
             store,
             executors: execution.runtime.manager.clone(),
+            preambles,
             settings,
         });
         let usage = Rc::new(ScriptUsage::default());
@@ -554,12 +641,38 @@ impl ChatScripts {
                 Ok(())
             }
         }));
+        let revoke_roles = {
+            let ports = Rc::downgrade(&ports);
+            let driver = Rc::downgrade(&driver);
+            move |chat: Option<&str>| {
+                let (Some(ports), Some(driver)) = (ports.upgrade(), driver.upgrade()) else {
+                    return;
+                };
+                for chat in ports.chains.revoked(&ports.scope, chat) {
+                    driver.discard_source(&chat);
+                    ports.chains.discard(&chat);
+                    if let Ok(chat) = garcon_contract::chat_id::ChatId::parse_str(&chat) {
+                        ports.operations.approvals.invalidate_chat(&chat);
+                    }
+                }
+            }
+        };
+        let preamble_changes = ports.scope.preambles.on_changed(Rc::new({
+            let revoke_roles = revoke_roles.clone();
+            move |_| revoke_roles(None)
+        }));
         let removed = chats.subscribe(Rc::new({
             let ports = ports.clone();
             let driver = driver.clone();
             move |event| {
                 let chat = match event {
+                    RegistryEvent::ChatPreambleSelectionUpdated(chat) => {
+                        revoke_roles(Some(chat));
+                        return Ok(());
+                    }
                     RegistryEvent::ChatRemoved(chat, _)
+                    | RegistryEvent::ChatScriptLaunchRevoked(chat)
+                    | RegistryEvent::ChatParentUpdated(chat)
                     | RegistryEvent::ChatScriptPermissionsUpdated(chat)
                     | RegistryEvent::ChatScriptAuthorityUpdated(chat) => chat.as_str(),
                     RegistryEvent::ChatProjectPathUpdated(change) => change.chat_id.as_str(),
@@ -623,7 +736,16 @@ impl ChatScripts {
         Self {
             driver,
             ports,
-            _subscriptions: vec![rows, removed, view, terminal, abandoned, stop, input],
+            _subscriptions: vec![
+                rows,
+                removed,
+                preamble_changes,
+                view,
+                terminal,
+                abandoned,
+                stop,
+                input,
+            ],
         }
     }
 
@@ -675,6 +797,29 @@ mod reply_chain_tests {
             observed,
             [(1, true), (2, false), (3, true), (4, false), (5, true)]
         );
+    }
+
+    #[test]
+    fn text_selection_changes_keep_the_pinned_roles_in_order() {
+        let a = "a36c6714-cf19-4eb9-b4fb-bbd3c49c41ba";
+        let b = "22f8bee9-2e21-4ba1-83e2-c72cc3c19f94";
+        let text = "4b391f3c-dbad-4f46-8b51-640778aff299";
+        let libraries = [(a, "default"), (b, "member")].map(|(id, group)| ScriptLibrary {
+            id: id.into(),
+            group: group.into(),
+            source: String::new(),
+            exports: Vec::new(),
+        });
+        assert!(retains_roles(
+            &libraries,
+            &[a.into(), text.into(), format!("{b}:member")]
+        ));
+        assert!(!retains_roles(&libraries, &[a.into(), b.into()]));
+        assert!(!retains_roles(
+            &libraries,
+            &[format!("{b}:member"), a.into()]
+        ));
+        assert!(!retains_roles(&libraries, &[a.into()]));
     }
 
     #[test]

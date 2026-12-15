@@ -236,6 +236,9 @@ impl RegisteredInputTranscript {
         current_view: TranscriptViewId,
         queued: bool,
     ) -> ExecutionOperationResult<QueuedInputTranscriptResult> {
+        if let Some(guard) = &options.script_control_guard {
+            guard.check()?;
+        }
         let session = self.require_chat(chat_id)?;
         let message = self.normalize(&session, message, options.model.as_deref())?;
         let literal = message

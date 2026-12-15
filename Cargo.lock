@@ -1570,6 +1570,9 @@ dependencies = [
  "proptest",
  "regex",
  "regress",
+ "ruff_python_ast",
+ "ruff_python_parser",
+ "ruff_text_size",
  "serde",
  "serde_ignored",
  "serde_json",
@@ -1635,6 +1638,7 @@ dependencies = [
 name = "garcon-eval-protocol"
 version = "0.4.2"
 dependencies = [
+ "garcon-contract",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -269,3 +269,33 @@ fn chat_rules_reject_unknown_names_and_authorize_deletion_independently() {
     assert_eq!(defaults.get(Key::StopChat), Deny);
     assert_eq!(defaults.get(Key::DeleteChat), Allow);
 }
+
+#[test]
+fn direct_child_rules_are_independent_and_unattended_archive_requires_allow() {
+    let resolve = |permissions: &ScriptPermissions, profile| {
+        resolve_script_policy(
+            true,
+            &ScriptDefaults::default(),
+            permissions,
+            ExecutorScriptLimits {
+                allow_workspace_reads: false,
+            },
+            profile,
+        )
+    };
+    let archive = [Key::WatchTurns, Key::RetireChild];
+    let global = ScriptPermissions::default();
+    let interactive = resolve(&global, ScriptTurnProfile::Interactive);
+    assert_eq!(required_script_permission(&interactive, &archive), Ask);
+    let unattended = resolve(&global, ScriptTurnProfile::Unattended);
+    assert_eq!(unattended[&Key::ReplyParent].value, Allow);
+    assert_eq!(unattended[&Key::WatchTurns].value, Allow);
+    assert_eq!(required_script_permission(&unattended, &archive), Deny);
+    let custom =
+        from_value(json!({"mode":"custom","rules":{"reply_parent":"ask","retire_child":"allow"}}))
+            .unwrap();
+    let allowed = resolve(&custom, ScriptTurnProfile::Unattended);
+    assert_eq!(allowed[&Key::ReplyParent].value, Deny);
+    assert_eq!(required_script_permission(&allowed, &archive), Allow);
+    assert_eq!(allowed[&Key::DeleteChat].value, Deny);
+}

@@ -10,6 +10,7 @@ use std::{
 fn begin() -> Command {
     Command::Begin {
         input: Box::new(PassInput::Interactive {
+            libraries: vec![],
             source: "return 6 * 7".into(),
             args: decode(b"{}", BEGIN_LIMIT).unwrap(),
             persist: None,
@@ -20,6 +21,7 @@ fn begin() -> Command {
 fn pressure() -> Command {
     Command::Begin {
         input: Box::new(PassInput::Interactive {
+            libraries: vec![],
             source: "return 1".into(),
             args: vec![0; 350_000].into(),
             persist: None,

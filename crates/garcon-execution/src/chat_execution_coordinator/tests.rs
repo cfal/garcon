@@ -13,9 +13,11 @@ impl garcon_base::log::Logger for DispatchLog {
     }
 }
 
-struct UnusedPorts;
+struct DispatchPorts {
+    log: Rc<DispatchLog>,
+}
 
-impl ChatExecutionCoordinatorHost for UnusedPorts {
+impl ChatExecutionCoordinatorHost for DispatchPorts {
     fn chat_exists(&self, _: &str) -> bool {
         unreachable!()
     }
@@ -28,7 +30,7 @@ impl ChatExecutionCoordinatorHost for UnusedPorts {
 }
 
 #[async_trait(?Send)]
-impl AgentTurnRunnerPort for UnusedPorts {
+impl AgentTurnRunnerPort for DispatchPorts {
     async fn run_agent_turn(
         &self,
         _: &str,
@@ -42,18 +44,36 @@ impl AgentTurnRunnerPort for UnusedPorts {
         _: &str,
         _: Option<f64>,
     ) -> ExecutionOperationResult<Option<garcon_interface::services::AgentSteerTarget>> {
-        unreachable!()
+        use garcon_interface::{
+            resources::{AgentResourceRef, AgentResourceScope},
+            services::AgentSteerTargetKind,
+        };
+        self.log.0.borrow_mut().push("capture".into());
+        Ok(Some(AgentResourceRef {
+            scope: AgentResourceScope {
+                executor_id: "executor".into(),
+                instance_id: "instance".into(),
+                integration_id: "agent".into(),
+            },
+            kind: AgentSteerTargetKind::SteerTarget,
+            id: "active-target".into(),
+        }))
     }
     async fn steer_input(
         &self,
         _: &str,
-        _: &str,
-        _: &crate::session_types::AgentSteerOptions,
-        _: Option<&garcon_interface::services::AgentSteerTarget>,
-        _: PrepareSteerDelivery<'_>,
+        content: &str,
+        options: &crate::session_types::AgentSteerOptions,
+        target: Option<&garcon_interface::services::AgentSteerTarget>,
+        prepare: PrepareSteerDelivery<'_>,
         _: Option<f64>,
     ) -> ExecutionOperationResult<garcon_interface::services::AgentSteerResult> {
-        unreachable!()
+        assert_eq!(target.unwrap().id, "active-target");
+        assert_eq!(options.transcript_view_id, "target-view");
+        self.log.0.borrow_mut().push("prepare".into());
+        prepare().await?;
+        self.log.0.borrow_mut().push(format!("steer {content}"));
+        Ok(garcon_interface::services::AgentSteerResult::Accepted)
     }
     async fn abort_session(&self, _: &str) -> ExecutionOperationResult<bool> {
         unreachable!()
@@ -64,7 +84,7 @@ impl AgentTurnRunnerPort for UnusedPorts {
 }
 
 #[async_trait(?Send)]
-impl AcceptedInputTranscriptPort for UnusedPorts {
+impl AcceptedInputTranscriptPort for DispatchPorts {
     async fn has_matching_input(
         &self,
         _: &str,
@@ -76,11 +96,22 @@ impl AcceptedInputTranscriptPort for UnusedPorts {
     async fn admit_input(
         &self,
         _: &str,
-        _: garcon_contract::chat_types::UserMessage,
-        _: crate::accepted_input_transcript::IdentifiedUserInput<'_>,
+        message: garcon_contract::chat_types::UserMessage,
+        input: crate::accepted_input_transcript::IdentifiedUserInput<'_>,
     ) -> ExecutionOperationResult<crate::accepted_input_transcript::AcceptedInputTranscriptResult>
     {
-        unreachable!()
+        assert_eq!(input.options.turn_id.as_deref(), Some("active-turn"));
+        input
+            .options
+            .script_control_guard
+            .as_ref()
+            .expect("script steering must guard transcript admission")
+            .check()?;
+        self.log
+            .0
+            .borrow_mut()
+            .push(format!("admit {}", message.content));
+        Ok(crate::accepted_input_transcript::AcceptedInputTranscriptResult { inserted: true })
     }
     fn admit_queued_input(
         &self,
@@ -92,18 +123,19 @@ impl AcceptedInputTranscriptPort for UnusedPorts {
         unreachable!()
     }
     fn discard_prepared_input(&self, _: &str, _: Option<&str>) -> ExecutionOperationResult<()> {
-        unreachable!()
+        self.log.0.borrow_mut().push("cleanup".into());
+        Ok(())
     }
 }
 
 #[async_trait(?Send)]
-impl ProjectAdmissionPort for UnusedPorts {
+impl ProjectAdmissionPort for DispatchPorts {
     async fn assert_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<()> {
         unreachable!()
     }
 }
 
-impl QueuedAttachmentAdmissionPort for UnusedPorts {
+impl QueuedAttachmentAdmissionPort for DispatchPorts {
     fn assert_supported(
         &self,
         _: &str,
@@ -138,7 +170,7 @@ fn dispatch_fixture_with_id(
     use crate::chat_execution_control_repository::InMemoryChatExecutionControlRepository;
     use garcon_base::detached_failures::DetachedFailures;
 
-    let ports = Rc::new(UnusedPorts);
+    let ports = Rc::new(DispatchPorts { log: log.clone() });
     ChatExecutionCoordinator::new(
         ChatExecutionCoordinatorDeps {
             turn_runner: ports.clone(),
@@ -455,4 +487,131 @@ async fn a_dispatch_dropped_before_its_task_runs_settles_its_waiters() {
     drop(unpolled);
     assert_eq!(settled(&tracked).await, "Internal server error");
     assert!(coordinator.dispatch_tasks.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn unavailable_or_revoked_script_steers_never_queue_or_register_a_watch() {
+    use crate::control_state::ScriptControlCheck;
+    use garcon_chats::agent_resume_controller::AgentResumeRequest;
+    use garcon_ledger::contracts::transcript_view_id;
+
+    let coordinator = dispatch_fixture(Rc::new(DispatchLog::default()));
+    let chat = "1700000000000001";
+    let view = transcript_view_id("01010101-0101-4101-8101-010101010101").unwrap();
+    for (authorized, expected) in [
+        (false, ScriptSteerFailure::Refused),
+        (true, ScriptSteerFailure::Busy),
+    ] {
+        let result = coordinator
+            .steer_script_message_locked(
+                AgentResumeRequest {
+                    source_chat_id: "1700000000000002",
+                    source_view_id: &view,
+                    chat_id: chat,
+                    command: "Fixture reply",
+                    client_request_id: "request".into(),
+                    client_message_id: "message".into(),
+                },
+                "target-view",
+                1000.0,
+                ScriptControlCheck::new(move || authorized),
+                Box::new(|_| panic!("unexpected watch")),
+            )
+            .await;
+        assert_eq!(result, Err(expected));
+        let control = coordinator.controls.read(chat).await.unwrap();
+        assert!(control.entries.is_empty());
+        assert!(control.control_entries.is_empty());
+    }
+}
+
+async fn active_script_steer(
+    log: Rc<DispatchLog>,
+    guard: crate::control_state::ScriptControlCheck,
+    on_accepted: impl Fn() + 'static,
+) -> Result<String, ScriptSteerFailure> {
+    use garcon_chats::agent_resume_controller::AgentResumeRequest;
+    use garcon_ledger::contracts::transcript_view_id;
+
+    let coordinator = dispatch_fixture_with_id(log.clone(), || "reservation".into());
+    let chat = ChatId::parse_str("1700000000000001").unwrap();
+    let _reservation = coordinator
+        .ownership
+        .reserve_direct(
+            &chat,
+            &TurnIdentity {
+                turn_id: Some("active-turn".into()),
+                client_request_id: Some("original".into()),
+            },
+        )
+        .unwrap();
+    let view = transcript_view_id("01010101-0101-4101-8101-010101010101").unwrap();
+    let _subscription = coordinator.on_input_accepted(move |_, turn| {
+        assert_eq!(turn, Some("active-turn"));
+        on_accepted();
+        Ok(())
+    });
+    let result = coordinator
+        .steer_script_message_locked(
+            AgentResumeRequest {
+                source_chat_id: "1700000000000002",
+                source_view_id: &view,
+                chat_id: &chat,
+                command: "Fixture follow-up",
+                client_request_id: "request".into(),
+                client_message_id: "message".into(),
+            },
+            "target-view",
+            1000.0,
+            guard,
+            Box::new(|turn| log.0.borrow_mut().push(format!("watch {turn}"))),
+        )
+        .await;
+    let control = coordinator.controls.read(&chat).await.unwrap();
+    assert!(control.entries.is_empty());
+    assert!(control.control_entries.is_empty());
+    result
+}
+
+#[tokio::test]
+async fn script_steer_registers_the_active_turn_and_delivers_once_without_queueing() {
+    use crate::control_state::ScriptControlCheck;
+    let log = Rc::new(DispatchLog::default());
+    let turn = active_script_steer(log.clone(), ScriptControlCheck::new(|| true), || {})
+        .await
+        .unwrap();
+    assert_eq!(turn, "active-turn");
+    assert_eq!(
+        log.0.borrow().as_slice(),
+        [
+            "capture",
+            "watch active-turn",
+            "admit Fixture follow-up",
+            "prepare",
+            "steer Fixture follow-up",
+            "cleanup"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn script_steer_revoked_after_admission_cleans_up_without_provider_dispatch() {
+    use crate::control_state::ScriptControlCheck;
+    let log = Rc::new(DispatchLog::default());
+    let current = Rc::new(Cell::new(true));
+    let guard = ScriptControlCheck::new({
+        let current = current.clone();
+        move || current.get()
+    });
+    let result = active_script_steer(log.clone(), guard, move || current.set(false)).await;
+    assert_eq!(result, Err(ScriptSteerFailure::Refused));
+    assert_eq!(
+        log.0.borrow().as_slice(),
+        [
+            "capture",
+            "watch active-turn",
+            "admit Fixture follow-up",
+            "cleanup"
+        ]
+    );
 }

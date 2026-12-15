@@ -29,7 +29,12 @@ test('child chat rules separate stopping from deletion and reject retired keys',
 	expect(SCRIPT_PERMISSION_BUILT_INS).toMatchObject({
 		list_children: 'allow', start_chat: 'allow', resume_chat: 'allow', stop_chat: 'allow', delete_chat: 'ask',
 	});
-	const rules = { stop_chat: 'deny', delete_chat: 'allow' };
+	expect(SCRIPT_PERMISSION_BUILT_INS).toMatchObject({
+		reply_parent: 'allow', watch_turns: 'allow', retire_child: 'ask',
+	});
+	const rules = {
+		stop_chat: 'deny', delete_chat: 'allow', reply_parent: 'ask', watch_turns: 'deny', retire_child: 'allow',
+	};
 	expect(parseScriptDefaults(rules)).toEqual(rules);
 	expect(parseScriptPermissions({ mode: 'custom', rules })).toEqual({ mode: 'custom', rules });
 	for (const key of ['children', 'start_agent', 'resume_agent', 'stop_agent', 'remove_agent']) {

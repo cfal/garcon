@@ -230,6 +230,9 @@ impl AcceptedInputHandler {
                 self.project_admission.assert_available(chat, deadline),
             )
             .await?;
+            if let Some(guard) = &input.options.script_control_guard {
+                guard.check()?;
+            }
             if let Some(guard) = &input.options.workflow_control_guard {
                 guard.check()?;
             }

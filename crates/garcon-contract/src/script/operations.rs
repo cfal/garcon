@@ -8,6 +8,8 @@ use crate::script_permissions::ScriptPermissions;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptStartChat {
+    #[serde(default)]
+    pub preambles: Vec<String>,
     pub prompt: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -36,6 +38,8 @@ pub struct ScriptStartChat {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptResumeChat {
+    #[serde(default)]
+    pub allow_steer: bool,
     pub chat_id: ChatId,
     pub prompt: String,
     pub notify: bool,
@@ -97,6 +101,8 @@ fn strict_first_run<'de, D: Deserializer<'de>>(
 pub struct ScriptChatTurn {
     pub chat_id: ChatId,
     pub turn_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

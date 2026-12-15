@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ScriptGroupPicker from './ScriptGroupPicker.svelte';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -11,6 +12,7 @@
 	} from '$lib/preambles/selection-projection.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import {
+		preambleCatalogId,
 		PREAMBLE_MAX_COUNT,
 		type Preamble,
 		type PreambleId,
@@ -21,6 +23,7 @@
 	interface Props {
 		draftIds: readonly PreambleId[];
 		projection: PreambleSelectionProjection | null;
+		executorId: string;
 		canonicalProjectPath: string;
 		disabled?: boolean;
 		onMove: (id: PreambleId, direction: 'up' | 'down') => void;
@@ -31,6 +34,7 @@
 	let {
 		draftIds,
 		projection,
+		executorId,
 		canonicalProjectPath,
 		disabled = false,
 		onMove,
@@ -49,14 +53,15 @@
 		projectDraftSelection({
 			draftIds,
 			savedProjection: projection,
-			catalog: { preambles: catalog.preambles },
+			catalog: catalog.snapshot ?? { preambles: [] },
+			executorId,
 			canonicalProjectPath,
 		}),
 	);
-	const draftRowsById = $derived(new Map(draftProjection.rows.map((row) => [row.id, row])));
-	const selectionIndexes = $derived(new Map(draftIds.map((id, index) => [id, index] as const)));
+	const draftRowsById = $derived(new Map(draftProjection.rows.map((row) => [preambleCatalogId(row.id), row])));
+	const selectionIndexes = $derived(new Map(draftIds.map((id, index) => [preambleCatalogId(id), index] as const)));
 	const catalogIds = $derived(new Set(catalog.preambles.map((preamble) => preamble.id)));
-	const missingRows = $derived(draftProjection.rows.filter((row) => !catalogIds.has(row.id)));
+	const missingRows = $derived(draftProjection.rows.filter((row) => !catalogIds.has(preambleCatalogId(row.id))));
 	const selectionLimitReached = $derived(draftIds.length >= PREAMBLE_MAX_COUNT);
 	const selectionLimitDescriptionId = `${componentId}-preamble-selection-limit`;
 
@@ -77,7 +82,7 @@
 	function unavailableReason(preamble: Preamble): PreambleSelectionUnavailableReason | null {
 		const selectedRow = draftRowsById.get(preamble.id);
 		if (selectedRow) return selectedRow.reason;
-		return candidateUnavailableReason(preamble, canonicalProjectPath);
+		return candidateUnavailableReason(preamble, canonicalProjectPath, executorId);
 	}
 
 	function reasonDescriptionId(preambleId: PreambleId): string {
@@ -143,6 +148,7 @@
 			{#each catalog.preambles as preamble (preamble.id)}
 				{@const selectedIndex = selectionIndexes.get(preamble.id) ?? -1}
 				{@const selected = selectedIndex >= 0}
+				{@const selection = draftIds[selectedIndex] ?? preamble.id}
 				{@const reason = unavailableReason(preamble)}
 				<svelte:boundary>
 					<div
@@ -157,6 +163,11 @@
 							>
 								{preamble.title}
 							</span>
+							{#if selected && preamble.script && reason === 'out-of-scope'}
+								<span class="block text-xs text-muted-foreground">{selection.split(':')[1] ?? 'default'}</span>
+							{:else if selected && preamble.script}
+								<ScriptGroupPicker script={preamble.script} {selection} {disabled} onSelect={onAdd} />
+							{/if}
 							{#if !preamble.enabled}
 								<span class="text-xs text-muted-foreground">
 									{m.preambles_manual_only_badge()}
@@ -175,7 +186,7 @@
 								data-slot="chat-preamble-selection-move-up"
 								aria-label={m.preamble_selection_move_up({ title: preamble.title })}
 								disabled={disabled || !selected || selectedIndex === 0}
-								onclick={() => onMove(preamble.id, 'up')}
+								onclick={() => onMove(selection, 'up')}
 							>
 								<ArrowUp class="h-3.5 w-3.5" />
 							</Button>
@@ -185,7 +196,7 @@
 								data-slot="chat-preamble-selection-move-down"
 								aria-label={m.preamble_selection_move_down({ title: preamble.title })}
 								disabled={disabled || !selected || selectedIndex === draftIds.length - 1}
-								onclick={() => onMove(preamble.id, 'down')}
+								onclick={() => onMove(selection, 'down')}
 							>
 								<ArrowDown class="h-3.5 w-3.5" />
 							</Button>
@@ -198,7 +209,7 @@
 								? m.preamble_selection_remove({ title: preamble.title })
 								: m.preamble_selection_add_candidate({ title: preamble.title })}
 							aria-describedby={selectionDescriptionId(preamble.id, selected, reason)}
-							onCheckedChange={(checked) => toggleSelection(preamble.id, checked)}
+							onCheckedChange={(checked) => toggleSelection(selection, checked)}
 						/>
 					</div>
 					{#snippet failed()}
@@ -217,7 +228,7 @@
 				</p>
 				{#each missingRows as row (row.id)}
 					<svelte:boundary>
-						{@const selectedIndex = selectionIndexes.get(row.id) ?? -1}
+						{@const selectedIndex = selectionIndexes.get(preambleCatalogId(row.id)) ?? -1}
 						<div
 							class="flex min-w-0 items-center gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-sm"
 							data-slot="chat-preamble-selection-missing-row"

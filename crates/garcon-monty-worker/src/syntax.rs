@@ -96,6 +96,7 @@ struct Gate<'a> {
     lines: Vec<usize>,
     profile: Profile,
     helper: bool,
+    library_offset: Option<u32>,
     bundle: &'a Bundle,
     scope: Scope,
     outer: Vec<Scope>,
@@ -222,7 +223,10 @@ impl Gate<'_> {
             self.edits.push((
                 start,
                 c.func.end().to_usize(),
-                format!("_g_site({line},{column},'{kind}','{name}')"),
+                format!(
+                    "_g_site({},{column},'{kind}','{name}')",
+                    line as u32 + self.library_offset.unwrap_or(0)
+                ),
             ));
             return true;
         }
@@ -315,7 +319,8 @@ impl<'a> Visitor<'a> for Gate<'_> {
                     || f.type_params.is_some()
                     || f.returns.is_some()
                     || self.outer.len() >= 32
-                    || !self.bind(&f.name, symbol)
+                    || !(self.library_offset.is_some() && self.outer.is_empty()
+                        || self.bind(&f.name, symbol))
                 {
                     self.fail(s);
                     return;
@@ -541,13 +546,45 @@ impl<'a> Visitor<'a> for Gate<'_> {
         self.depth -= 1;
     }
 }
+enum Unit<'a> {
+    Helper,
+    Entry(&'a BTreeSet<String>),
+    Library(u32),
+}
+
+fn literal(expr: &Expr, depth: usize) -> bool {
+    if depth >= 64 {
+        return false;
+    }
+    let nested = |value: &Expr| literal(value, depth + 1);
+    match expr {
+        Expr::StringLiteral(_)
+        | Expr::NumberLiteral(_)
+        | Expr::BooleanLiteral(_)
+        | Expr::NoneLiteral(_) => true,
+        Expr::UnaryOp(u) => {
+            matches!(
+                u.op,
+                ruff_python_ast::UnaryOp::USub | ruff_python_ast::UnaryOp::UAdd
+            ) && matches!(&*u.operand, Expr::NumberLiteral(_))
+        }
+        Expr::List(l) => l.elts.iter().all(nested),
+        Expr::Tuple(t) => t.elts.iter().all(nested),
+        Expr::Dict(d) => d
+            .items
+            .iter()
+            .all(|item| matches!(item.key, Some(Expr::StringLiteral(_))) && nested(&item.value)),
+        _ => false,
+    }
+}
+
 fn check<'a>(
     source: &'a str,
     profile: Profile,
     persist: bool,
     bundle: &'a Bundle,
     position: &mut Position,
-    helper: bool,
+    unit: Unit<'_>,
 ) -> Result<Gate<'a>, Code> {
     let parsed = ruff_python_parser::parse_module(source).map_err(|e| {
         position.locate(source, e.location.start().to_usize());
@@ -561,7 +598,11 @@ fn check<'a>(
         profile,
         persist,
         bundle,
-        helper,
+        helper: matches!(unit, Unit::Helper),
+        library_offset: match unit {
+            Unit::Library(offset) => Some(offset),
+            _ => None,
+        },
         scope: Scope::default(),
         outer: vec![],
         callback_sites: BTreeSet::new(),
@@ -572,6 +613,47 @@ fn check<'a>(
         error: None,
         code: Code::Syntax,
     };
+    match unit {
+        Unit::Helper => {}
+        Unit::Entry(exports) => {
+            for name in exports {
+                if !gate.bind(name, Symbol::Function) {
+                    return Err(Code::Syntax);
+                }
+            }
+        }
+        Unit::Library(_) => {
+            let mut names = BTreeSet::new();
+            for stmt in &parsed.syntax().body {
+                let name = match stmt {
+                    Stmt::FunctionDef(f)
+                        if !f.is_async
+                            && f.parameters.posonlyargs.is_empty()
+                            && f.parameters.kwonlyargs.is_empty()
+                            && f.parameters.vararg.is_none()
+                            && f.parameters.kwarg.is_none()
+                            && f.parameters.args.iter().all(|a| {
+                                a.default.as_deref().is_none_or(|value| literal(value, 0))
+                            })
+                            && gate.bind(&f.name, Symbol::Function) =>
+                    {
+                        Some(f.name.as_str())
+                    }
+                    Stmt::Assign(a) if a.targets.len() == 1 && literal(&a.value, 0) => {
+                        match &a.targets[0] {
+                            Expr::Name(n) => Some(n.id.as_str()),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                if !name.is_some_and(|n| n.is_ascii() && n != "preamble" && names.insert(n)) {
+                    position.locate(source, stmt.start().to_usize());
+                    return Err(Code::Syntax);
+                }
+            }
+        }
+    }
     for s in &parsed.syntax().body {
         gate.visit_stmt(s)
     }
@@ -630,21 +712,37 @@ impl Gate<'_> {
         Ok((code, columns))
     }
 }
-pub(crate) fn compile(
+const MAX_SNIPPET_BYTES: usize = 65536;
+pub(super) const HOST_LIBRARY_BASE: u32 = MAX_SNIPPET_BYTES as u32 + 1;
+pub(super) struct LibraryMap {
+    pub file: String,
+    pub offset: u32,
+    pub lines: u32,
+    pub columns: Columns,
+}
+impl LibraryMap {
+    pub(super) fn contains(&self, line: u32) -> bool {
+        self.offset < line && line <= self.offset + self.lines
+    }
+}
+
+pub(super) fn compile(
     source: &str,
     p: Profile,
     persist: bool,
     bundle: &Bundle,
     position: &mut Position,
+    libraries: &[ScriptLibrary],
+    maps: &mut Vec<LibraryMap>,
 ) -> Result<(String, u32, Columns), Code> {
     let wf = matches!(p, Profile::Workflow | Profile::Inspect);
-    if !wf && source.len() > 65536 {
+    if !wf && source.len() > MAX_SNIPPET_BYTES {
         return Err(Code::DataLimit);
     }
     let mut graph = BTreeMap::new();
     for (path, text) in bundle {
         if path.ends_with(".py") {
-            let helper = check(text, p, false, bundle, position, true)
+            let helper = check(text, p, false, bundle, position, Unit::Helper)
                 .inspect_err(|_| position.file = path.clone())?;
             graph.insert(path.clone(), helper.imports);
         }
@@ -667,19 +765,77 @@ pub(crate) fn compile(
             return Err(Code::Syntax);
         }
     }
-    let (body, columns) = check(source, p, persist, bundle, position, false)?.rewrite()?;
+
     let mut code = format!(
         "_g_limit = {}\n_g_program = [{PROGRAM_LIMIT}]\n{}\n",
         limit(p),
         include_str!("common.py")
     );
+    let mut exports = BTreeSet::new();
     if wf {
         code.push_str(include_str!("async.py"));
         code.push_str(include_str!("workflow.py"));
         code.push('\n')
     } else {
-        code.push_str("def _g_entry():\n")
+        let mut bindings = String::new();
+        let mut remaining = MAX_SELECTED_BYTES;
+        let mut files = BTreeSet::new();
+        let mut offset = code.lines().count() as u32;
+        for (index, lib) in libraries.iter().enumerate() {
+            if lib.id.is_empty()
+                || lib.id.len() > 128
+                || lib.id == "main"
+                || !lib
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                || !valid_group(&lib.group)
+                || !files.insert(&lib.id)
+            {
+                return Err(Code::Syntax);
+            }
+            position.file = format!("{}.py", lib.id);
+            if lib.source.len() > MAX_LIBRARY_BYTES {
+                return Err(Code::DataLimit);
+            }
+            remaining = remaining
+                .checked_sub(lib.source.len())
+                .ok_or(Code::DataLimit)?;
+            let gate = check(
+                &lib.source,
+                p,
+                persist,
+                bundle,
+                position,
+                Unit::Library(HOST_LIBRARY_BASE + offset + 1),
+            )?;
+            for name in &lib.exports {
+                if gate.symbol(name) != Some(Symbol::Function) || !exports.insert(name.clone()) {
+                    return Err(Code::Syntax);
+                }
+            }
+            if lib.exports.is_empty() {
+                continue;
+            }
+            let (body, columns) = gate.rewrite()?;
+            let names = lib.exports.join(", ");
+            let factory = format!("def _g_library{index}():\n{body}\n    return ({names},)\n");
+            maps.push(LibraryMap {
+                file: position.file.clone(),
+                offset: offset + 1,
+                lines: lib.source.lines().count() as u32,
+                columns,
+            });
+            offset += factory.lines().count() as u32;
+            code.push_str(&factory);
+            bindings.push_str(&format!("    ({names},) = _g_library{index}()\n"));
+        }
+        position.file = "main.py".into();
+        code.push_str("def _g_entry():\n");
+        code.push_str(&bindings);
     }
+    let (body, columns) =
+        check(source, p, persist, bundle, position, Unit::Entry(&exports))?.rewrite()?;
     let offset = code.lines().count() as u32;
     code.push_str(&body);
     code.push_str(match p {

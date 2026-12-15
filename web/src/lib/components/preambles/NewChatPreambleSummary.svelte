@@ -101,7 +101,7 @@
 								data-slot="new-chat-preamble-pill"
 								title={preamble.title}
 							>
-								<span class="min-w-0 truncate">{preamble.title}</span>
+								<span class="min-w-0 truncate">{preamble.title}{preamble.id.includes(':') ? ' · ' + preamble.id.split(':')[1] : ''}</span>
 							</span>
 							{#snippet failed()}
 								<span class="min-w-0 truncate text-xs text-muted-foreground">

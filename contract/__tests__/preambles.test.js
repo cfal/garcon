@@ -10,6 +10,7 @@ import {
   PREAMBLE_TAG_FILTER_MAX_COUNT,
   PREAMBLE_TAG_MAX_CODE_POINTS,
   PREAMBLE_TITLE_MAX_CODE_POINTS,
+  normalizeOrderedPreambleIds,
   normalizePendingPreambleBoundary,
   normalizePreambleDefinitionInput,
   normalizePreamblesMutationResponse,
@@ -261,5 +262,26 @@ describe('preamble prefix contract', () => {
     );
     expect(unpairedSurrogate.prefix.length).toBe(replacementCharacter.prefix.length);
     expect(unpairedSurrogate.receipt.sha256).not.toBe(replacementCharacter.receipt.sha256);
+  });
+});
+
+describe('script preambles', () => {
+  it('preserves source while keeping catalog IDs canonical and content empty', () => {
+    const script = 'preamble(name="Example", groups={"default": {"guidance": "Example"}})\n';
+    const entry = preamble(TEST_ID_ONE, { script, content: '' });
+    expect(normalizePreamblesSnapshot({ revision: 1, preambles: [entry] })?.preambles[0]).toEqual(entry);
+    expect(normalizePreamblesSnapshot({ revision: 1, preambles: [{ ...entry, id: TEST_ID_ONE + ':team' }] })).toBeNull();
+    for (const change of [{ content: 'body' }, { snippetShortName: 'team' }, { script: ' ' }, { script: 1 }]) {
+      expect(normalizePreambleDefinitionInput(definition({ script, content: '', ...change }))).toBeNull();
+    }
+  });
+
+  it('allows only one implicit default or named group per file', () => {
+    const member = TEST_ID_ONE + ':member_1';
+    expect(normalizeOrderedPreambleIds([member])).toEqual([member]);
+    for (const suffix of ['', ':other', ':default', ':', ':A', ':a:b', ':' + 'a'.repeat(65)]) {
+      expect(normalizeOrderedPreambleIds([member, TEST_ID_ONE + suffix])).toBeNull();
+      if (suffix && suffix !== ':other') expect(normalizeOrderedPreambleIds([TEST_ID_ONE + suffix])).toBeNull();
+    }
   });
 });

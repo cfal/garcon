@@ -1,7 +1,10 @@
+import { selectPreambleGroup } from './selection-projection.js';
+import { effectiveExecutorId } from '$shared/executors';
 import { ApiError } from '$lib/api/client.js';
 import {
 	getChatPreambleSelection,
 	updateChatPreambleSelection,
+	type ChatPreambleSelectionTargetResponse,
 	type UpdateChatPreambleSelectionOutcome,
 } from '$lib/api/chat-preambles.js';
 import type {
@@ -53,10 +56,12 @@ export interface ChatPreambleSelectionControllerDeps {
 export class ChatPreambleSelectionController {
 	status = $state<ChatPreambleSelectionEditorStatus>('idle');
 	error = $state<string | null>(null);
+	projectionError = $state<string | null>(null);
 	projection = $state<PreambleSelectionProjection | null>(null);
 	baseRevision = $state(0);
 	baseTranscriptViewId = $state('');
 	canonicalProjectPath = $state('');
+	executorId = $state(effectiveExecutorId());
 	draftIds = $state<PreambleId[]>([]);
 	partialWarning = $state<ChatPreambleSelectionSavePartialWarning | null>(null);
 	conflict = $state<ChatPreambleSelectionConflict | null>(null);
@@ -113,6 +118,30 @@ export class ChatPreambleSelectionController {
 		await this.#load(target);
 	}
 
+	async refreshCatalogProjection(): Promise<void> {
+		const target = this.#target;
+		if (!target || this.status !== 'ready') return;
+		const version = ++this.#loadVersion;
+		const saveVersion = this.#saveVersion;
+		try {
+			const snapshot = await this.#loadNow(target);
+			if (version !== this.#loadVersion || saveVersion !== this.#saveVersion) return;
+			if (snapshot.selection.revision !== this.baseRevision) {
+				if (this.dirty) {
+					this.projectionError = null;
+					this.conflict = { revision: snapshot.selection.revision };
+					return;
+				}
+				this.#adopt(snapshot);
+				return;
+			}
+			this.#applyProjection(snapshot);
+		} catch (error) {
+			if (version !== this.#loadVersion || saveVersion !== this.#saveVersion) return;
+			this.projectionError = errorMessage(error);
+		}
+	}
+
 	async refreshBase(): Promise<boolean> {
 		return this.#refreshBase(false);
 	}
@@ -128,8 +157,7 @@ export class ChatPreambleSelectionController {
 			const wasDirty = this.dirty;
 			const snapshot = await this.#loadNow(target);
 			if (this.#loadVersion !== version) return false;
-			this.#adopt(snapshot.transcriptViewId, snapshot.selection, snapshot.projection, true);
-			this.canonicalProjectPath = snapshot.canonicalProjectPath;
+			this.#adopt(snapshot, true);
 			this.partialWarning = null;
 			this.conflict = markDirtyConflict && wasDirty && this.dirty
 				? { revision: snapshot.selection.revision }
@@ -162,6 +190,7 @@ export class ChatPreambleSelectionController {
 	}
 
 	#teardown(): void {
+		this.projectionError = null;
 		this.#unsubscribe?.();
 		this.#unsubscribe = null;
 		this.#loadVersion += 1;
@@ -230,8 +259,7 @@ export class ChatPreambleSelectionController {
 		try {
 			const snapshot = await this.#loadNow(target);
 			if (this.#loadVersion !== version) return;
-			this.#adopt(snapshot.transcriptViewId, snapshot.selection, snapshot.projection);
-			this.canonicalProjectPath = snapshot.canonicalProjectPath;
+			this.#adopt(snapshot);
 			this.status = 'ready';
 			this.#reconcileDeferredInvalidation();
 		} catch (error) {
@@ -251,12 +279,16 @@ export class ChatPreambleSelectionController {
 		return response;
 	}
 
-	#adopt(
-		transcriptViewId: string,
-		selection: ChatPreambleSelection,
-		projection: PreambleSelectionProjection,
-		preserveDraft = false,
-	): void {
+	#applyProjection(snapshot: ChatPreambleSelectionTargetResponse): void {
+		this.canonicalProjectPath = snapshot.canonicalProjectPath;
+		this.executorId = effectiveExecutorId(snapshot.executorId);
+		this.projection = snapshot.projection;
+		this.projectionError = null;
+	}
+
+	#adopt(snapshot: ChatPreambleSelectionTargetResponse, preserveDraft = false): void {
+		const { selection, transcriptViewId } = snapshot;
+		this.#applyProjection(snapshot);
 		const preserveCurrentDraft = preserveDraft && this.dirty;
 		this.baseTranscriptViewId = transcriptViewId;
 		this.baseRevision = selection.revision;
@@ -264,7 +296,6 @@ export class ChatPreambleSelectionController {
 		if (!preserveCurrentDraft) {
 			this.draftIds = [...selection.orderedPreambleIds];
 		}
-		this.projection = projection;
 		this.error = null;
 		this.conflict = null;
 	}
@@ -284,7 +315,7 @@ export class ChatPreambleSelectionController {
 
 	add(id: PreambleId): void {
 		if (this.draftIds.includes(id)) return;
-		this.draftIds = [...this.draftIds, id];
+		this.draftIds = selectPreambleGroup(this.draftIds, id);
 	}
 
 	setDraft(ids: readonly PreambleId[]): void {
@@ -376,6 +407,7 @@ export class ChatPreambleSelectionController {
 		this.#pendingSave = null;
 		this.#adoptBaseOnly(response.selection);
 		this.projection = response.projection;
+		this.projectionError = null;
 		this.#reconcileDeferredInvalidation();
 		return true;
 	}

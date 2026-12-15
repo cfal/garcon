@@ -40,7 +40,7 @@ pub(super) mod schedules;
 #[cfg(test)]
 mod tests;
 
-fn approval_preview(mut text: String) -> String {
+pub(super) fn approval_preview(mut text: String) -> String {
     const LIMIT: usize = 3_000;
     if text.len() > LIMIT {
         let marker = format!("… [preview truncated, {} bytes total]", text.len());
@@ -50,7 +50,7 @@ fn approval_preview(mut text: String) -> String {
     text
 }
 
-fn workspace_effect(
+pub(super) fn workspace_effect(
     call_index: u32,
     operation: ScriptFunction,
     status: ScriptEffectStatus,
@@ -168,6 +168,7 @@ struct ReturnedChat {
     id: String,
     executor_id: String,
     ownership: ChatOwnership,
+    parent_revision: u64,
     epoch: String,
 }
 
@@ -183,6 +184,7 @@ impl ReturnedChat {
         }
         Ok(Self {
             id: id.into(),
+            parent_revision: registry.parent_revision(id).ok_or(LockAborted)?,
             ownership: registry
                 .chat_ownership(id, &current.executor_id)
                 .ok_or(LockAborted)?,
@@ -202,19 +204,20 @@ impl ReturnedChat {
     }
 
     fn is_child_of(&self, registry: &ChatRegistry, parent: &str) -> bool {
-        registry.get_chat(&self.id).is_some_and(|entry| {
-            garcon_chats::agent_delegation::is_direct_delegated_child(
-                parent,
-                &self.id,
-                entry.parent_chat_id.as_deref(),
-            )
-        })
+        registry.parent_revision(&self.id) == Some(self.parent_revision)
+            && registry.get_chat(&self.id).is_some_and(|entry| {
+                garcon_chats::agent_delegation::is_direct_delegated_child(
+                    parent,
+                    &self.id,
+                    entry.parent_chat_id.as_deref(),
+                )
+            })
     }
 }
 
 fn bind_list(
     registry: Rc<ChatRegistry>,
-    page: ListChatsPage,
+    mut page: ListChatsPage,
     parent: Option<&str>,
 ) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
     let targets = page
@@ -222,7 +225,17 @@ fn bind_list(
         .iter()
         .map(|item| ReturnedChat::capture(&registry, &item.chat_id, Some(&item.executor_id)))
         .collect::<ExecutorResult<Vec<_>>>()?;
-    let answer = if parent.is_some() {
+    let answer = if let Some(parent) = parent {
+        for item in &mut page.items {
+            let entry = registry.get_chat(&item.chat_id).ok_or(LockAborted)?;
+            if let Some(launch) = entry.script_launch
+                && launch.parent_chat_id.as_str() == parent
+                && entry.parent_chat_id.as_deref() == Some(parent)
+            {
+                item.reference = launch.reference;
+                item.turn_id = Some(launch.turn_id);
+            }
+        }
         ScriptCallResult::ListChildren(page)
     } else {
         ScriptCallResult::ListChats(page)

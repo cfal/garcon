@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 struct Failure {
     code: Code,
+    library_id: Option<String>,
     line: Option<u32>,
     message: String,
 }
@@ -26,12 +27,14 @@ impl Failure {
     fn new(code: Code, message: impl Into<String>) -> Self {
         Self {
             code,
+            library_id: None,
             line: None,
             message: message.into(),
         }
     }
 
-    fn located(mut self, line: Option<u32>) -> Self {
+    fn located(mut self, library_id: Option<String>, line: Option<u32>) -> Self {
+        self.library_id = library_id;
         self.line = line;
         self
     }
@@ -180,6 +183,7 @@ fn step_with(
     };
     Ok(ScriptStepReply::Failed {
         code: failure.code,
+        library_id: failure.library_id,
         line: failure.line,
         message: failure.message,
     })
@@ -198,6 +202,7 @@ fn run_pass(
     }
     let input = match &request.profile {
         ScriptProfile::Interactive { args, persist } => PassInput::Interactive {
+            libraries: request.libraries.clone(),
             source: request.source.clone(),
             args: args.as_ref().map_or_else(|| json!({}), |v| json!(v)),
             persist: persist.as_ref().map(|v| json!(v)),
@@ -253,8 +258,15 @@ fn evaluate(
     pass: &mut dyn EvaluatorPass,
     input: PassInput,
 ) -> Result<ScriptStepReply, Fault> {
-    let lines = 1 + request.source.bytes().filter(|b| *b == b'\n').count();
-    let original_line = |line: u32| (1..=lines).contains(&(line as usize)).then_some(line);
+    let location = |file: &str, line: u32| {
+        let id = match file {
+            "main.py" => None,
+            _ => Some(file.strip_suffix(".py")?),
+        };
+        request
+            .accepts_diagnostic_location(id, Some(line))
+            .then(|| (id.map(str::to_owned), Some(line)))
+    };
     let mut command = Command::Begin {
         input: Box::new(input),
     };
@@ -280,14 +292,17 @@ fn evaluate(
                     DiagnosticCode::MemoryLimit => Code::MemoryLimit,
                     DiagnosticCode::DeadlineExceeded => Code::DeadlineExceeded,
                 };
-                let line = original_line(d.line);
+                let (library_id, line) = location(&d.file, d.line).unwrap_or_default();
                 let message = match line {
                     Some(line) => {
-                        format!("Python evaluation failed at main.py:{line}:{}.", d.column)
+                        format!(
+                            "Python evaluation failed at {}:{line}:{}.",
+                            d.file, d.column
+                        )
                     }
                     None => "Python evaluation failed in main.py.".into(),
                 };
-                return Err(Failure::new(code, message).located(line).into());
+                return Err(Failure::new(code, message).located(library_id, line).into());
             }
             Event::Finished { output } => return finish(request, index, *output, items),
             Event::Call { request: proposal } => {
@@ -295,9 +310,21 @@ fn evaluate(
                 if proposal.receiver.is_some() || id as usize != index + items.len() + 1 {
                     return Err(PassFailure::Protocol.into());
                 }
-                let line = original_line(proposal.line);
+                let (library_id, line) =
+                    location(&proposal.file, proposal.line).unwrap_or_default();
+                let locate = |mut failure: Failure| {
+                    if proposal.file != "main.py"
+                        && let Some(n) = line
+                    {
+                        failure.message = format!(
+                            "{} at {}:{n}:{}",
+                            failure.message, proposal.file, proposal.column
+                        );
+                    }
+                    failure.located(library_id.clone(), line)
+                };
                 let invalid =
-                    || Failure::new(Code::InvalidArgument, "Invalid script call.").located(line);
+                    || locate(Failure::new(Code::InvalidArgument, "Invalid script call."));
                 let value = match (&request.profile, proposal.method) {
                     (ScriptProfile::Interactive { .. }, Method::Script { name }) => {
                         if index >= SCRIPT_MAX_CALLS {
@@ -317,14 +344,14 @@ fn evaluate(
                         };
                         index += 1;
                         HostValue::Data {
-                            value: replay(&call, answer).map_err(|e| e.located(line))?,
+                            value: replay(&call, answer).map_err(locate)?,
                         }
                     }
                     (ScriptProfile::EmitOnly, Method::Emit {}) => {
                         let args = arguments(proposal.args, false).ok_or_else(invalid)?;
                         items.push(
                             stage_signal(items.len(), &mut bytes, args)
-                                .map_err(|e| e.located(line))?,
+                                .map_err(|e| e.located(None, line))?,
                         );
                         HostValue::Ack {}
                     }
@@ -416,6 +443,7 @@ mod tests {
         close: Result<(), PassFailure>,
     ) -> Result<ScriptStepReply, PassFailure> {
         let request = ScriptStepRequest {
+            libraries: vec![],
             version: SCRIPT_VERSION,
             profile,
             answers: vec![],
@@ -520,7 +548,7 @@ mod tests {
             )
             .unwrap();
             assert!(
-                matches!(reply,ScriptStepReply::Failed{code:Code::InvalidPersist,line,ref message} if line==expected && !message.contains("synthetic") && message.contains("main.py:")==expected.is_some())
+                matches!(reply,ScriptStepReply::Failed{code:Code::InvalidPersist,library_id:None,line,ref message} if line==expected && !message.contains("synthetic") && message.contains("main.py:")==expected.is_some())
             );
             let mut event = emit(1, json!([]));
             if let Event::Call { request } = &mut event {
@@ -536,6 +564,7 @@ mod tests {
     #[test]
     fn invalid_prefix_or_version_never_opens_an_evaluator() {
         let mut request = ScriptStepRequest {
+            libraries: vec![],
             version: 1,
             profile: ScriptProfile::Interactive {
                 args: None,
@@ -552,6 +581,7 @@ mod tests {
                 reply,
                 Ok(ScriptStepReply::Failed {
                     code,
+                    library_id: None,
                     line: None,
                     message: message.into()
                 })

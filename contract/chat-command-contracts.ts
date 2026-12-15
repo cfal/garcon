@@ -47,7 +47,7 @@ export {
   type AskUserQuestionDecisionResponse,
   type AskUserQuestionSkippedResponse,
 } from './ask-user-question-response.js';
-import { isPreambleId, PREAMBLE_MAX_COUNT, type PreambleId } from './preambles.js';
+import { isPreambleSelectionId, preambleCatalogId, PREAMBLE_MAX_COUNT, type PreambleId } from './preambles.js';
 import type { ChatStopOutcome, UserMessagePresentation } from './chat-types.js';
 import {
   CommandRequestValidationError,
@@ -592,10 +592,10 @@ function optionalOrderedPreambleIds(value: unknown): readonly PreambleId[] | und
   }
   const ids: PreambleId[] = [];
   for (const item of value) {
-    if (!isPreambleId(item)) {
+    if (!isPreambleSelectionId(item)) {
       throw new CommandRequestValidationError('orderedPreambleIds contains an invalid preamble ID');
     }
-    if (ids.includes(item)) {
+    if (ids.some((id) => preambleCatalogId(id) === preambleCatalogId(item))) {
       throw new CommandRequestValidationError('orderedPreambleIds contains a duplicate ID');
     }
     ids.push(item);

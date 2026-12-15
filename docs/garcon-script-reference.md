@@ -2,12 +2,15 @@
 
 [Writing a block](garcon-script.md) · [Permission matrix](script-permissions.md#script-rules-and-defaults) · [Complete Python types](garcon_script.pyi)
 
-The interactive API has 45 functions. Use direct positional calls.
+The interactive API has 49 functions. Use direct positional calls.
 In the signatures below, braces describe one dictionary with quoted keys. A trailing `?` marks an optional field. Omit
 an all-optional options dictionary or pass `{}`. Optional `chat_id` defaults
 to the emitting chat. Use verified string IDs. Offsets start at zero and
 page limits are 1–100 unless specified. Check for optional result keys
 before indexing them.
+
+The static [preamble declaration](garcon-script-preambles.md#declare-the-interface)
+and installed exports are separate from the 49 runtime functions.
 
 Garcon supplies `args: dict[str, Value]` (empty in ordinary blocks) and,
 only with permission, `persist: dict[str, Value]`. Values can be strings,
@@ -31,7 +34,7 @@ return add_row({"body": "Review complete", "color": "#315e90,#91c3ff", "ref": "r
 
 A row reference identifies a note for the source and target chats.
 An identical repeat can return `duplicate=True`. Changed content with the
-same reference can fail with `IDEMPOTENCY_CONFLICT`. Row and child refs
+same reference can fail with `IDEMPOTENCY_CONFLICT`. Row, child and watch refs
 use 1–64 ASCII letters, digits, dots, underscores or hyphens, starting with
 a letter or digit.
 
@@ -45,6 +48,8 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
 
 - `chat_id()` returns the emitting chat ID.
 - `list_children({limit?, offset?})` lists direct children.
+  Child items can also include the launch reference `ref` and initial
+  `turn_id`. Use these to reconcile a start after a lost receipt.
   `list_chats({filter?, limit?, offset?})` lists workspace chats, for example
   with `{"filter": "title:review"}`. Both default to 50 and return
   `{items, page}`. Items contain `chat_id, executor_id, title, agent_id,
@@ -124,11 +129,15 @@ query the originating executor. Both return `{executor_id, items, next_offset?}`
 with up to 25 items by default. Agent items contain `agent_id, label`.
 Model items contain `model, label, provider_id?, endpoint_id?`.
 
-- `start_chat({prompt, title?, copy_history?, agent_id?, executor_id?, provider_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, notify?, ref?})`
+- `start_chat({prompt, title?, copy_history?, agent_id?, executor_id?, provider_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, preambles?, notify?, ref?})`
   starts a direct child with inherited settings by default. A single-line
   title can contain up to 120 Unicode code points. Start and resume prompts
   accept up to 48 KiB of UTF-8 text. Supply `model`
   when selecting an agent or provider. Target changes require `change_target`.
+  Check the [cross-provider approval rules](script-permissions.md#script-rules-and-defaults)
+  before selecting a different integration.
+  Supply ordered [preamble IDs and groups](garcon-script-preambles.md#select-and-share-roles)
+  in `preambles` (default `[]`) for the first input.
   Child [permissions](script-permissions.md) may narrow authority.
   By default, the child starts with a fresh conversation. Set `"copy_history": True`
   to copy the parent's conversation through the request that starts the child.
@@ -136,8 +145,11 @@ Model items contain `model, label, provider_id?, endpoint_id?`.
   rows such as `add_row()`. Later messages stay in their respective chats.
   The child starts work on `prompt` immediately. Use `fork_chat` to copy an
   explicit source chat and leave the new chat idle.
-- `resume_chat(chat_id, prompt, {notify?, ref?})` requests another turn
+- `resume_chat(chat_id, prompt, {notify?, ref?, allow_steer?})` requests another turn
   in a direct child. Start and resume return `{chat_id, turn_id}` on admission.
+  With `allow_steer=True` (default False), resume also returns `delivery`
+  as `started` or `steered`. Steering requires an eligible active turn.
+  Do not assume a refused message was queued.
   Set `notify` to True for a separate `garcon-child-result`. Match request
   view, ordinal, call index, child and turn IDs. A missing notification
   leaves completion uncertain.
@@ -146,8 +158,42 @@ Model items contain `model, label, provider_id?, endpoint_id?`.
   work. Use it only on explicit instruction. It requires only the
   `delete_chat` rule, which defaults to Ask and offers no session grant.
 
-Both calls accept only the child ID and return only `{chat_id}`.
+Stop and delete accept only the child ID and return only `{chat_id}`.
 Passing an options dictionary, even `{}`, fails.
+
+## Child turn results
+
+- `reply_parent(body)` sends a nonblank message to the current parent.
+  Garcon derives both identities.
+  Both chats must be unarchived and the child's launch binding must still
+  match its parent. Fork lineage alone is insufficient.
+  The receipt contains `{turn_id, delivery}` with delivery set to `started`
+  or `steered`. Admission alone does not establish completion.
+- `watch_turns(turns, {ref?, archive?})` takes 1–16 distinct direct-child
+  turn receipts and returns `{watch_id}`. Collection runs outside the block.
+  Omit `ref` if unused. An empty string is invalid. The later aggregate
+  contains `{watch_id, turns}` plus `ref` only when supplied. Each entry
+  follows the `get_turn` shape in request order with up to 480 bytes of
+  text. Keep the IDs for recovery if delivery fails or the controller
+  restarts. A watch waits up to one hour.
+  With `archive` enabled (default False), the watch also requires
+  `retire_child`. Only the latest settled turn of an idle child qualifies.
+  Check each `archive_status` separately for `archived`, `skipped` or
+  `unconfirmed`. If access to a child is lost, its entry can become
+  `unknown` without text or archival status while other results remain
+  available.
+- `get_turn(chat_id, turn_id, {offset?, limit_bytes?})` returns
+  `{chat_id, turn_id, status, text?, next_offset?, best_effort}`.
+  Status is `running`, `completed`, `failed`, `interrupted` or `unknown`.
+  A completed turn may lack output. Check `best_effort` before relying on
+  text. Start at byte zero and pass back `next_offset` while present.
+  Use 1–10,000 bytes per page (default 10,000). Offsets must fall on UTF-8
+  boundaries and the limit must fit the next character.
+- `retire_child(chat_id)` requests archival of an idle direct child,
+  revokes its reply route and returns `{chat_id}`. History is retained.
+  Revocation precedes archival. On `CHILD_OUTCOME_UNKNOWN`, check both
+  the child's archive status and its launch binding before taking action.
+  Unarchiving alone cannot restore the reply route.
 
 ```python
 child = start_chat({"prompt": "Review the proposed changes", "notify": True})

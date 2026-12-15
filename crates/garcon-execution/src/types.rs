@@ -250,6 +250,7 @@ pub struct UserInputAdmissionOptions {
     pub user_message_presentation: Option<UserMessagePresentation>,
     pub managed_script_origin: bool,
     pub script_profile: ScriptTurnProfile,
+    pub script_control_guard: Option<crate::control_state::ScriptControlCheck>,
     pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlCheck>,
     pub cli_authority: Option<CliInputAuthority>,
 }
@@ -294,16 +295,16 @@ impl UserInputAdmissionOptions {
             } else {
                 options.script_profile
             },
+            script_control_guard: options.script_control_guard.clone(),
             workflow_control_guard: options.workflow_control_guard.clone(),
             cli_authority: options.cli_authority.clone().map(CliInputAuthority),
         }
     }
 
     pub(crate) fn script_preamble_profile(&self) -> ScriptTurnProfile {
-        if self.managed_script_origin
-            || self.cli_authority.is_some()
-            || self.workflow_control_guard.is_some()
-        {
+        if self.managed_script_origin {
+            ScriptTurnProfile::EmitOnly
+        } else if self.cli_authority.is_some() || self.workflow_control_guard.is_some() {
             ScriptTurnProfile::Unattended
         } else {
             self.script_profile
@@ -334,6 +335,8 @@ mod script_preamble_tests {
             || true,
         ));
         assert_eq!(profile(&options), ScriptTurnProfile::Unattended);
+        options.managed_script_origin = true;
+        assert_eq!(profile(&options), ScriptTurnProfile::EmitOnly);
     }
 }
 

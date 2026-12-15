@@ -496,3 +496,161 @@ fn selection_budget_counts_framing_expanded_tokens_and_utf16_units() {
         ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
     );
 }
+
+const ROLES: &str = r#"def send_note(body):
+    return body
+preamble(name="Notes", groups={
+    "default": {"guidance": "Owner only"},
+    "member": {"guidance": "Member {{chat_id}}", "exports": [send_note]},
+})
+"#;
+
+#[test]
+fn named_group_projects_qualified_id_and_renders_only_permitted_guidance() {
+    let catalog = snapshot([preamble(A, "Notes", "", json!({"script":ROLES}))]);
+    let named = format!("{A}:member");
+    let saved = resolve_new_chat_preamble_selection(
+        &catalog,
+        &for_chat("synthetic", &[]),
+        CHAT,
+        Some(std::slice::from_ref(&named)),
+    )
+    .unwrap();
+    let projection = project_preamble_selection(&saved, &catalog, "/repo", None);
+    assert_eq!(projection.eligible_preambles[0].id, named);
+    let resolved = resolve_preamble_selection(&saved, &catalog, "/repo", None);
+    assert!(render_selected_script_preamble(resolved.eligible.clone(), || None).is_empty());
+    let permitted = render_selected_script_preamble(resolved.eligible, || Some("Allowed".into()));
+    assert_eq!(permitted[0].id, A);
+    let content = &permitted[0].definition.content;
+    assert!(content.contains("Member {{chat_id}}"));
+    assert!(content.contains("send_note(body)"));
+    assert!(content.contains("<garcon-script>"));
+    assert!(!content.contains("Owner only") && !content.contains("return body"));
+    assert!(catalog.preambles[0].definition.content.is_empty());
+    let libraries = selected_script_libraries(&saved, &catalog, "/repo", None).unwrap();
+    assert_eq!(libraries[0].group, "member");
+    assert_eq!(libraries[0].exports, ["send_note"]);
+    assert!(!libraries[0].source.contains("preamble("));
+    let defaults =
+        resolve_new_chat_preamble_selection(&catalog, &for_chat("synthetic", &[]), CHAT, None)
+            .unwrap();
+    assert_eq!(
+        resolve_preamble_selection(&defaults, &catalog, "/repo", None).eligible[0]
+            .definition
+            .content,
+        "Owner only"
+    );
+}
+
+#[test]
+fn rejects_bad_groups_collisions_and_out_of_scope_scripts() {
+    let catalog = snapshot([
+        preamble(A, "First", "", json!({"script":ROLES})),
+        preamble(B, "Second", "", json!({"script":ROLES})),
+        preamble(C, "Text", "ordinary", Value::Null),
+    ]);
+    let named = format!("{A}:member");
+    for ids in [
+        vec![named.clone(), A.to_owned()],
+        vec![named.clone(), format!("{B}:member")],
+        vec![format!("{A}:other")],
+        vec![format!("{C}:member")],
+        vec![format!("{MISSING}:member")],
+    ] {
+        assert!(
+            resolve_new_chat_preamble_selection(
+                &catalog,
+                &for_chat("synthetic", &[]),
+                CHAT,
+                Some(&ids)
+            )
+            .is_err()
+        );
+    }
+    let stale = selection(&[MISSING]);
+    assert!(
+        existing_script_libraries(&stale, &catalog, "/repo", None)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(selected_script_libraries(&stale, &catalog, "/repo", None).is_err());
+    let scoped = snapshot([preamble(
+        A,
+        "Scoped",
+        "",
+        json!({"script":ROLES,"scope":{"type":"project-paths","rules":[{"projectPath":"/other","includeNested":true}]}}),
+    )]);
+    assert!(validate_script_selection(&selection(&[A]), &scoped, "/repo", None).is_err());
+}
+
+#[test]
+fn bounds_selected_source_independently_of_guidance() {
+    let catalog=snapshot([A,B,C].map(|id|{
+        let name=format!("note_{}",&id[..4]);
+        let source=format!("def {name}():\n    return '{}'\npreamble(name='Notes', groups={{'default': {{'exports': [{name}]}}}})\n","x".repeat(46000));
+        preamble(id,"Notes","",json!({"script":source}))
+    }));
+    assert!(validate_script_selection(&selection(&[A, B]), &catalog, "/repo", None).is_ok());
+    assert!(validate_script_selection(&selection(&[A, B, C]), &catalog, "/repo", None).is_err());
+}
+
+#[test]
+fn strict_requirements_include_guidance_only_roles_and_only_selected_persistence() {
+    let source = r#"def remember(body):
+    persist["note"] = body
+
+preamble(name="Notes", groups={
+    "default": {"exports": [remember]},
+    "reader": {"guidance": "Read notes"},
+})"#;
+    let catalog = snapshot([
+        preamble(A, "Notes", "", json!({"script":source})),
+        preamble(B, "Other", "", json!({"script":ROLES})),
+        preamble(C, "Text", "ordinary", Value::Null),
+    ]);
+    let requirements = |ids: &[&str]| script_requirements(&selection(ids), &catalog, "/repo", None);
+    assert_eq!(requirements(&[]).unwrap(), None);
+    assert_eq!(requirements(&[C]).unwrap(), None);
+    assert_eq!(
+        requirements(&[&format!("{A}:reader"), C]).unwrap(),
+        Some(ScriptRequirements {
+            requires_persist: false
+        })
+    );
+    assert_eq!(
+        requirements(&[A, B]).unwrap(),
+        Some(ScriptRequirements {
+            requires_persist: true
+        })
+    );
+    assert!(requirements(&[A, MISSING]).is_err());
+    assert!(requirements(&[&format!("{A}:missing")]).is_err());
+    assert!(requirements(&[A, &format!("{A}:reader")]).is_err());
+}
+
+#[test]
+fn strict_requirements_reject_export_collisions_and_unavailable_text() {
+    let catalog = snapshot([
+        preamble(A, "Notes", "", json!({"script":ROLES})),
+        preamble(B, "Other", "", json!({"script":ROLES})),
+        preamble(
+            C,
+            "Text",
+            "ordinary",
+            json!({"scope":{"type":"project-paths","rules":[{"projectPath":"/other","includeNested":true}]}}),
+        ),
+    ]);
+    for saved in [
+        selection(&[&format!("{A}:member"), &format!("{B}:member")]),
+        selection(&[C]),
+    ] {
+        assert!(script_requirements(&saved, &catalog, "/repo", None).is_err());
+        assert!(selected_script_libraries(&saved, &catalog, "/repo", None).is_err());
+    }
+    assert!(
+        existing_script_libraries(&selection(&[C]), &catalog, "/repo", None)
+            .unwrap()
+            .is_empty()
+    );
+}

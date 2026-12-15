@@ -9,6 +9,10 @@ use super::ScriptCall;
 #[serde(rename_all = "snake_case")]
 pub enum ScriptFunction {
     ChatId,
+    ReplyParent,
+    WatchTurns,
+    GetTurn,
+    RetireChild,
     StartChat,
     ResumeChat,
     StopChat,
@@ -43,10 +47,14 @@ pub enum ScriptFunction {
 }
 
 impl ScriptFunction {
-    pub const TOP_LEVEL: [Self; 31] = [
+    pub const TOP_LEVEL: [Self; 35] = [
         Self::ChatId,
         Self::SendMessage,
         Self::ListChildren,
+        Self::ReplyParent,
+        Self::WatchTurns,
+        Self::GetTurn,
+        Self::RetireChild,
         Self::StartChat,
         Self::ResumeChat,
         Self::StopChat,
@@ -94,6 +102,10 @@ impl ScriptFunction {
         use TicketAction as Ticket;
         match self {
             Self::ChatId => "chat_id",
+            Self::ReplyParent => "reply_parent",
+            Self::WatchTurns => "watch_turns",
+            Self::GetTurn => "get_turn",
+            Self::RetireChild => "retire_child",
             Self::StartChat => "start_chat",
             Self::ResumeChat => "resume_chat",
             Self::StopChat => "stop_chat",
@@ -155,6 +167,9 @@ impl ScriptFunction {
         use ScriptPermissionKey as Key;
         match self {
             Self::ChatId => Key::ChatId,
+            Self::ReplyParent => Key::ReplyParent,
+            Self::WatchTurns | Self::GetTurn => Key::WatchTurns,
+            Self::RetireChild => Key::RetireChild,
             Self::StartChat => Key::StartChat,
             Self::ResumeChat => Key::ResumeChat,
             Self::StopChat => Key::StopChat,
@@ -196,6 +211,10 @@ impl ScriptCall {
 
         match self {
             Self::ChatId => Function::ChatId,
+            Self::ReplyParent(_) => Function::ReplyParent,
+            Self::WatchTurns(_) => Function::WatchTurns,
+            Self::GetTurn(_) => Function::GetTurn,
+            Self::RetireChild(_) => Function::RetireChild,
             Self::StartChat(_) => Function::StartChat,
             Self::ResumeChat(_) => Function::ResumeChat,
             Self::StopChat(_) => Function::StopChat,

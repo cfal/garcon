@@ -548,6 +548,7 @@ async fn healthy_admission_uses_cached_info_and_a_failed_step_refreshes_without_
             let error = pinned
                 .step(
                     ScriptStepRequest {
+                        libraries: vec![],
                         version: SCRIPT_VERSION,
                         source: "return 1".into(),
                         profile: ScriptProfile::EmitOnly,
@@ -590,6 +591,7 @@ async fn lost_evaluator_failure_is_recovered_by_one_probe_on_the_next_invocation
                 .await;
             let initial = worker.count(RpcMethod::ExecutorDescribe);
             let request = ScriptStepRequest {
+                libraries: vec![],
                 version: SCRIPT_VERSION,
                 source: "return 1".into(),
                 profile: ScriptProfile::EmitOnly,
@@ -697,6 +699,7 @@ async fn cancelled_received_refusal_refreshes_only_the_originating_session() {
             let pinned = manager.pin_script_worker(LOCAL_EXECUTOR_ID).unwrap();
             let initial = worker.count(RpcMethod::ExecutorDescribe);
             let request = ScriptStepRequest {
+                libraries: vec![],
                 version: SCRIPT_VERSION,
                 source: "return 1".into(),
                 profile: ScriptProfile::EmitOnly,

@@ -1,4 +1,3 @@
-use indexmap::IndexSet;
 use std::sync::LazyLock;
 
 use garcon_js::{OptionalNullable, array_index, trim};
@@ -15,8 +14,8 @@ use crate::{
     },
     executors::{ExecutorId, LOCAL_EXECUTOR_ID, is_executor_id_text},
     preambles::{
-        ChatPreambleSelection, PREAMBLE_MAX_COUNT, PreambleId, PreambleSelectionProjection,
-        PreambleUuid,
+        ChatPreambleSelection, PreambleId, PreambleSelectionProjection,
+        parse_preamble_selection_ids,
     },
     safe_id::SafeId,
     strict_json,
@@ -229,7 +228,7 @@ struct UpdateInput {
     client_request_id: Field<String>,
     client_message_id: Field<String>,
     expected_revision: Field<u64>,
-    ordered_preamble_ids: Field<Vec<Field<PreambleUuid>>>,
+    ordered_preamble_ids: Field<Vec<Field<String>>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -239,21 +238,15 @@ struct PreviewInput {
     project_path: Field<String>,
     agent_id: Field<SafeId>,
     tags: Field<Vec<String>>,
-    ordered_preamble_ids: Field<Vec<Field<PreambleUuid>>>,
+    ordered_preamble_ids: Field<Vec<Field<String>>>,
 }
 
-fn ordered_ids(items: Vec<Field<PreambleUuid>>) -> Result<Vec<PreambleId>, Refusal> {
-    if items.len() > PREAMBLE_MAX_COUNT {
-        return Err(Refusal::new("orderedPreambleIds is too long"));
-    }
-    let mut ids = IndexSet::with_capacity(items.len());
-    for item in items {
-        let id = item.required("orderedPreambleIds contains an invalid preamble ID")?;
-        if !ids.insert(id.into_string()) {
-            return Err(Refusal::new("orderedPreambleIds contains a duplicate ID"));
-        }
-    }
-    Ok(ids.into_iter().collect())
+fn ordered_ids(items: &[Field<String>]) -> Result<Vec<PreambleId>, Refusal> {
+    parse_preamble_selection_ids(items.iter().map(|item| match item {
+        Field::Present(id) => Some(id.as_str()),
+        _ => None,
+    }))
+    .map_err(Refusal::new)
 }
 
 impl UpdateChatPreambleSelectionRequest {
@@ -290,7 +283,7 @@ impl UpdateChatPreambleSelectionRequest {
             client_request_id: input.client_request_id.correlation_id("clientRequestId")?,
             client_message_id: input.client_message_id.correlation_id("clientMessageId")?,
             expected_revision,
-            ordered_preamble_ids: ordered_ids(ids)?,
+            ordered_preamble_ids: ordered_ids(&ids)?,
         })
     }
 }
@@ -322,7 +315,7 @@ impl PreambleSelectionPreviewRequest {
         let ordered_preamble_ids = match input.ordered_preamble_ids {
             Field::Missing => None,
             field => Some(ordered_ids(
-                field.required("orderedPreambleIds must be an array")?,
+                &field.required("orderedPreambleIds must be an array")?,
             )?),
         };
         Ok(Self {
@@ -367,6 +360,15 @@ mod tests {
             json!(UpdateChatPreambleSelectionRequest::decode(&good).unwrap()),
             good
         );
+        let mut named = good.clone();
+        let id = "11111111-1111-4111-8111-111111111111";
+        named["orderedPreambleIds"] = json!([format!("{id}:member")]);
+        assert_eq!(
+            json!(UpdateChatPreambleSelectionRequest::decode(&named).unwrap()),
+            named
+        );
+        named["orderedPreambleIds"] = json!([id, format!("{id}:member")]);
+        assert!(UpdateChatPreambleSelectionRequest::decode(&named).is_err());
         let mut bad = good;
         bad["chatId"] = json!("invalid");
         bad["expectedRevision"] = json!(-1);

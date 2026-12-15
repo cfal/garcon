@@ -136,3 +136,89 @@ Options:
         ]
     );
 }
+
+#[test]
+fn start_preambles_preserve_group_order_and_distinguish_defaults_from_empty() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    let member = "22222222-2222-4222-8222-222222222222:member_2";
+    for runtime in ["controller", "executor"] {
+        for verb in ["start", "start-async"] {
+            let parse = |options: &[&str]| {
+                let mut argv = vec![
+                    "--config-dir",
+                    "/synthetic/config",
+                    "--runtime",
+                    runtime,
+                    verb,
+                    "--agent",
+                    "codex",
+                    "--model",
+                    "gpt",
+                ];
+                argv.extend_from_slice(options);
+                argv.push("Review");
+                parse_cli_args(
+                    &argv,
+                    &ConfigDirectoryEnvironment::default(),
+                    None,
+                    "/synthetic/work",
+                )
+                .map(|parsed| {
+                    let Command::Start {
+                        invocation,
+                        asynchronous,
+                        ..
+                    } = parsed.command
+                    else {
+                        panic!("expected a start")
+                    };
+                    assert_eq!(asynchronous, verb == "start-async");
+                    invocation.ordered_preamble_ids
+                })
+            };
+            assert_eq!(parse(&[]).unwrap(), None);
+            assert_eq!(parse(&["--no-preamble"]).unwrap(), Some(vec![]));
+            assert_eq!(
+                parse(&["--preamble", member, "--preamble", id]).unwrap(),
+                Some(vec![member.to_owned(), id.to_owned()])
+            );
+            for invalid in [":default", ":Bad", ":", ":a:b"] {
+                assert!(parse(&["--preamble", &format!("{id}{invalid}")]).is_err());
+            }
+            for first in [id.to_owned(), format!("{id}:other")] {
+                assert!(
+                    parse(&["--preamble", &first, "--preamble", &format!("{id}:member")]).is_err()
+                );
+            }
+            assert!(parse(&["--no-preamble", "--preamble", member]).is_err());
+        }
+    }
+}
+
+#[test]
+fn resume_rejects_preamble_overrides() {
+    for verb in ["resume", "resume-async"] {
+        for options in [
+            vec!["--no-preamble"],
+            vec!["--preamble", "11111111-1111-4111-8111-111111111111:member"],
+        ] {
+            let mut argv = vec![
+                "--config-dir",
+                "/synthetic/config",
+                verb,
+                "1700000000000001",
+                "Continue",
+            ];
+            argv.extend(options);
+            assert!(
+                parse_cli_args(
+                    &argv,
+                    &ConfigDirectoryEnvironment::default(),
+                    None,
+                    "/synthetic/work"
+                )
+                .is_err()
+            );
+        }
+    }
+}

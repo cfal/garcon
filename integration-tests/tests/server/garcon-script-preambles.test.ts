@@ -1,0 +1,377 @@
+import { expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
+import { isRecord } from '../../../contract/json.js';
+import type { PreamblesSnapshot, ScriptPreamblePreview } from '../../../contract/preambles.js';
+import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { seedCurrentWorkspace } from '../../support/current-workspace.js';
+import { withTimeout } from '../../support/deferred.js';
+import { allowWorkspaceReads } from '../../support/garcon-script.js';
+import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
+
+const catalog = '/api/v1/preambles';
+const library = `def private_label():
+    return "original"
+
+def remember():
+    persist["label"] = private_label()
+    return persist["label"]
+
+def stored_label():
+    return persist["label"]
+
+def recall():
+    return stored_label()
+
+def announce():
+    add_row({"body": private_label()})
+    return private_label()
+
+def delegate(task):
+    return start_chat({"prompt": task, "preambles": ["self:member"], "script_permissions": {"mode": "custom", "rules": {"persist": "deny", "send_message": "deny", "resume_chat": "deny"}}})
+
+def report(body):
+    return reply_parent(private_label() + body)
+
+preamble(name="Synthetic team", groups={
+    "default": {"guidance": "Coordinate {{chat_id}}", "exports": [remember, recall, announce, delegate]},
+    "member": {"guidance": "Review {{chat_id}}", "exports": [report]},
+    "stateful": {"exports": [recall]},
+})`;
+
+const other = `def private_label():
+    return "other"
+
+def identify():
+    return private_label()
+
+preamble(name="Second team", groups={
+    "default": {"exports": [identify]},
+    "member": {"guidance": "Different member role"},
+})`;
+
+function scenario(name: string, exercise: (fixture: IntegrationFixture) => Promise<void>) {
+  return withIntegrationFixture(name, exercise, {
+    prepareControllerWorkspace: async ({ workspace }) => {
+      await seedCurrentWorkspace(workspace);
+      await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
+        scriptPermissions: {
+          scriptsEnabled: true, scriptDefaults: { add_row: 'ask' },
+          localScriptLimits: { allowWorkspaceReads: true },
+          cliDefaults: { rules: {}, scope: 'this-executor' },
+        },
+      }));
+    },
+  });
+}
+
+async function save({ client }: IntegrationFixture, title: string, script: string, id?: string) {
+  const { revision: expectedRevision } = await client.get<PreamblesSnapshot>(catalog);
+  const preamble = { enabled: true, title, content: '', script, scope: { type: 'global' } };
+  type Saved = { snapshot: PreamblesSnapshot };
+  const { snapshot } = id
+    ? await client.put<Saved>(catalog, { expectedRevision, id, preamble })
+    : await client.post<Saved>(catalog, { expectedRevision, preamble });
+  const entry = snapshot.preambles.find(item => item.title === title);
+  if (!entry) throw new Error(`Missing saved preamble ${title}`);
+  expect(entry).toMatchObject({ script, content: '' });
+  return entry.id;
+}
+
+type Held = ReturnType<IntegrationFixture['fakeProviders']['openAi']['holdNext']>;
+
+async function complete(fixture: IntegrationFixture, chatId: string, turnId: string, request: Held,
+  source: string, pending?: () => Promise<void>) {
+  const { client, fakeProviders: { openAi } } = fixture;
+  const result = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+  expect(request.releaseText(`<garcon-script>\n${source}\n</garcon-script>`)).toBe(true);
+  expect((await client.waitForTurnTerminal(chatId, turnId)).type).toBe('agent-run-finished');
+  await pending?.();
+  const received = await withTimeout(result.received, 15_000, () => `Missing result for ${source}`);
+  const cursor = client.markEvents();
+  expect(result.releaseText('Result received.')).toBe(true);
+  expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
+  const match = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(received.lastUserText);
+  if (!match) throw new Error(`Malformed result for ${source}`);
+  return JSON.parse(match[1]!) as Record<string, unknown>;
+}
+
+function receiptTurnId(value: unknown): string {
+  if (!isRecord(value) || typeof value.turn_id !== 'string' || !value.turn_id) {
+    throw new Error('Missing turn ID in script receipt');
+  }
+  return value.turn_id;
+}
+
+function scripts(fixture: IntegrationFixture, chatId: string) {
+  let sequence = 0;
+  return async (source: string, orderedPreambleIds?: string[], pending?: () => Promise<void>) => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const content = `Synthetic invocation ${++sequence}.`;
+    const request = openAi.holdNext({ matchesLastUserText: text => text.endsWith(content) });
+    const input = { chatId, content, agent: fixture.directAgents.openAi };
+    const turn = orderedPreambleIds
+      ? await client.startDirectChat({ ...input, projectPath: fixture.executionDirs.project, orderedPreambleIds })
+      : await client.runDirectChat(input);
+    if (!turn.turnId) throw new Error('Direct script invocation omitted its turn ID.');
+    const { lastUserText } = await withTimeout(request.received, 15_000, () => 'Missing script prompt');
+    return { prompt: lastUserText, result: await complete(fixture, chatId, turn.turnId, request, source, pending) };
+  };
+}
+
+test('script preambles preview, isolate helpers and restore selected exports and persist after restart', async () => {
+  await scenario('script-library-restart', async fixture => {
+    const preview = await fixture.client.post<ScriptPreamblePreview>(`${catalog}/preview`, { script: library });
+    expect(preview).toMatchObject({
+      name: 'Synthetic team',
+      groups: {
+        default: {
+          guidance: 'Coordinate {{chat_id}}',
+          signatures: ['remember()', 'recall()', 'announce()', 'delegate(task)'],
+        },
+        member: { guidance: 'Review {{chat_id}}', signatures: ['report(body)'], exports: ['report'] },
+      },
+    });
+    const id = await save(fixture, 'Synthetic team', library);
+    const second = await save(fixture, 'Second team', other);
+    const chatId = fixture.newChatId();
+    const run = scripts(fixture, chatId);
+    const { prompt, result } = await run('return [remember(), identify()]', [id, second]);
+    expect(prompt).toContain(`Coordinate ${chatId}`);
+    expect(prompt).toContain('delegate(task)');
+    for (const hidden of ['private_label', 'report(body)', `Review ${chatId}`, 'self:member']) {
+      expect(prompt).not.toContain(hidden);
+    }
+    expect(result).toMatchObject({ status: 'ok', value: ['original', 'other'], persistStatus: 'committed' });
+    for (const source of ['return private_label()', 'return report("hidden")']) {
+      expect((await run(source)).result).toMatchObject({ status: 'error', effects: [] });
+    }
+    await fixture.restartGarcon();
+    expect((await run('return recall()')).result).toMatchObject({ status: 'ok', value: 'original' });
+  });
+}, 90_000);
+
+test('invalid declarations and invalid or missing child roles fail before launch', async () => {
+  await scenario('script-library-invalid', async fixture => {
+    const { client } = fixture;
+    for (const script of [library.replace('[report]', '[absent]'), 'reply_parent("invalid")\n' + library]) {
+      const error = await rejectionOf(client.post(`${catalog}/preview`, { script }));
+      expect(error).toMatchObject({ status: 400, body: { errorCode: 'PREAMBLE_VALIDATION_FAILED' } });
+    }
+    const id = await save(fixture, 'Synthetic team', library);
+    const parent = fixture.newChatId();
+    const run = scripts(fixture, parent);
+    const invalid = [
+      [`${id}:missing`], [`${id}:Bad`], [`${id}:default`], [id, `${id}:member`], ['self:member'],
+    ];
+    for (const [index, selections] of invalid.entries()) {
+      const source = `return start_chat({"prompt": "Invalid child", "preambles": ${JSON.stringify(selections)}})`;
+      expect((await run(source, index === 0 ? [id] : undefined)).result).toMatchObject({ status: 'error', effects: [] });
+    }
+    expect((await client.listChats()).sessions.map(chat => chat.id)).toEqual([parent]);
+    expect(fixture.fakeProviders.openAi.requests().some(request => request.lastUserText.includes('Invalid child'))).toBeFalse();
+  });
+}, 90_000);
+
+test('start_chat refuses a script role when scripts are off or a required helper cannot read persist', async () => {
+  await scenario('script-library-child-policy', async fixture => {
+    const id = await save(fixture, 'Synthetic team', library);
+    const parent = fixture.newChatId();
+    const run = scripts(fixture, parent);
+    const cases = [
+      { group: 'member', permissions: { mode: 'off' } },
+      { group: 'stateful', permissions: { mode: 'custom', rules: { persist: 'deny' } } },
+    ];
+    for (const [index, { group, permissions }] of cases.entries()) {
+      const input = {
+        prompt: `Refused synthetic ${group} task`,
+        preambles: [`${id}:${group}`],
+        script_permissions: permissions,
+      };
+      const source = `return start_chat(${JSON.stringify(input)})`;
+      const { result } = await run(source, index === 0 ? [id] : undefined);
+      expect(result).toMatchObject({
+        status: 'error', error: { function: 'start_chat', code: 'START_REFUSED' }, effects: [],
+      });
+      expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).toEqual([parent]);
+      const requests = fixture.fakeProviders.openAi.requests();
+      expect(requests.some(request => request.lastUserText.includes(input.prompt))).toBeFalse();
+    }
+  });
+}, 90_000);
+
+test('self resolves the exporting file on the first child input and only a bound member can reply', async () => {
+  await scenario('script-library-member', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const id = await save(fixture, 'Synthetic team', library);
+    const second = await save(fixture, 'Second team', other);
+    const parent = fixture.newChatId();
+    const childRequest = openAi.holdNext({ matchesLastUserText: text => text.endsWith('Synthetic review.') });
+    const { result } = await scripts(fixture, parent)('return delegate("Synthetic review.")', [second, id]);
+    expect(result).toMatchObject({ status: 'ok' });
+    const child = (await client.listChats()).sessions.find(chat => chat.parentChatId === parent);
+    if (!child) throw new Error('Missing delegated member');
+    expect(result.value).toMatchObject({ chat_id: child.id });
+    const turnId = receiptTurnId(result.value);
+    const { lastUserText } = await withTimeout(childRequest.received, 15_000, () => 'Missing first member request');
+    expect(lastUserText).toContain(`Review ${child.id}`);
+    expect(lastUserText).toContain('report(body)');
+    for (const hidden of ['Different member role', 'Coordinate', 'delegate(task)', 'private_label', 'identify()']) {
+      expect(lastUserText).not.toContain(hidden);
+    }
+    const delivery = openAi.holdNext({ matchesLastUserText: text => text.includes('original findings') });
+    const receipt = await complete(fixture, child.id, turnId, childRequest, 'return report(" findings")');
+    expect(receipt).toMatchObject({ status: 'ok', value: { delivery: 'started' } });
+    const parentTurnId = receiptTurnId(receipt.value);
+    const reply = await withTimeout(delivery.received, 15_000, () => 'Missing parent delivery');
+    expect(reply.lastUserText).toContain(`Reply from child chat ${child.id}:\noriginal findings`);
+    expect(delivery.releaseText('Review received.')).toBe(true);
+    expect((await client.waitForTurnTerminal(parent, parentTurnId)).type).toBe('agent-run-finished');
+    const policy = await client.get<ChatScriptPolicySnapshot>(`/api/v1/chats/script-permissions?chatId=${child.id}`);
+    expect(policy.effective).toMatchObject({
+      persist: { value: 'deny' }, send_message: { value: 'deny' }, resume_chat: { value: 'deny' },
+    });
+    const member = scripts(fixture, child.id);
+    for (const source of ['return remember()', 'return "label" in persist', 'return private_label()']) {
+      expect((await member(source)).result).toMatchObject({ status: 'error', effects: [] });
+    }
+    const unrelated = scripts(fixture, fixture.newChatId());
+    const denied = await unrelated('return report(" unbound")', [`${id}:member`]);
+    expect(denied.result).toMatchObject({ status: 'error', error: { function: 'reply_parent', code: 'DELIVERY_REFUSED' }, effects: [] });
+  });
+}, 90_000);
+
+test('a committed missing member role blocks even a simple script until the role is restored', async () => {
+  await scenario('script-library-missing-member', async fixture => {
+    const source = `def member_name():
+    return "reviewer"
+
+preamble(name="Role recovery", groups={
+    "default": {"guidance": "Default guidance"},
+    "member": {"exports": [member_name]},
+})`;
+    const id = await save(fixture, 'Role recovery', source);
+    const chatId = fixture.newChatId();
+    const run = scripts(fixture, chatId);
+    const selected = [`${id}:member`];
+    const success = { status: 'ok', value: 'reviewer', effects: [] };
+    expect((await run('return member_name()', selected)).result).toMatchObject(success);
+    await save(fixture, 'Role recovery', source.replace('"member":', '"alternate":'), id);
+    const { result } = await run('return 42');
+    expect(result).toMatchObject({ status: 'error', error: { code: 'PREAMBLE_UNAVAILABLE' }, effects: [] });
+    const target = await fixture.client.get<ChatPreambleSelectionTargetResponse>(`/api/v1/chats/preambles?chatId=${chatId}`);
+    expect(target.selection.orderedPreambleIds).toEqual(selected);
+    await save(fixture, 'Role recovery', source, id);
+    expect((await run('return member_name()')).result).toMatchObject(success);
+  });
+}, 90_000);
+
+test('one-line scripts identify the edited library when private helpers fail on the same line', async () => {
+  await scenario('script-library-error-line', async fixture => {
+    const source = (name: string, key: string) => `def lookup(key):
+    labels = {"known": "reviewer"}
+    return labels[key]
+
+def ${name}():
+    return lookup("${key}")
+
+preamble(name="${name}", groups={"default": {"exports": [${name}]}})`;
+    const member = await save(fixture, 'member_name', source('member_name', 'known'));
+    const leader = await save(fixture, 'leader_name', source('leader_name', 'known'));
+    const run = scripts(fixture, fixture.newChatId());
+    const initial = await run('return [member_name(), leader_name()]', [member, leader]);
+    expect(initial.result).toMatchObject({ status: 'ok', value: ['reviewer', 'reviewer'] });
+    await save(fixture, 'member_name', source('member_name', 'missing'), member);
+    await save(fixture, 'leader_name', source('leader_name', 'missing'), leader);
+    for (const [name, failing, otherId] of [
+      ['leader_name', leader, member],
+      ['member_name', member, leader],
+    ] as const) {
+      const { result } = await run(`return ${name}()`);
+      expect(result).toMatchObject({
+        status: 'error', error: { phase: 'runtime', code: 'RUNTIME', line: 3 }, effects: [],
+      });
+      if (!isRecord(result.error) || typeof result.error.message !== 'string') {
+        throw new Error('Missing library runtime error message');
+      }
+      expect(result.error.message).toContain(`${failing}.py`);
+      expect(result.error.message).not.toContain(`${otherId}.py`);
+    }
+  });
+}, 90_000);
+
+const policyRoute = '/api/v1/chats/script-permissions';
+
+async function waitForRowApproval({ client }: IntegrationFixture, chatId: string) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const { approval } = await client.get<ChatScriptPolicySnapshot>(`${policyRoute}?chatId=${chatId}`);
+    if (approval) {
+      expect(approval.operation.summary).toBe('Append a display-only transcript row');
+      return approval.approvalId;
+    }
+    await Bun.sleep(25);
+  }
+  throw new Error('Missing add_row approval');
+}
+
+test('removing a selection withdraws the pending approval without appending a row', async () => {
+  await scenario('script-library-deselect', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
+    const id = await save(fixture, 'Synthetic team', library);
+    const chatId = fixture.newChatId();
+    const content = 'Synthetic pending announcement.';
+    const request = openAi.holdNext({ matchesLastUserText: text => text.endsWith(content) });
+    const turn = await client.startDirectChat({
+      chatId, content, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi,
+      orderedPreambleIds: [id],
+    });
+    if (!turn.turnId) throw new Error('Missing announcement turn ID');
+    await withTimeout(request.received, 15_000, () => 'Missing announcement prompt');
+    expect(request.releaseText('<garcon-script>\nreturn announce()\n</garcon-script>')).toBe(true);
+    expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
+    await waitForRowApproval(fixture, chatId);
+    const route = '/api/v1/chats/preambles';
+    const target = await client.get<ChatPreambleSelectionTargetResponse>(`${route}?chatId=${chatId}`);
+    const saved = await client.put(route, {
+      chatId, transcriptViewId: target.transcriptViewId, expectedRevision: target.selection.revision,
+      clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), orderedPreambleIds: [],
+    });
+    expect(saved).toMatchObject({ status: 'updated', selection: { orderedPreambleIds: [] } });
+    const readPolicy = () => client.get<ChatScriptPolicySnapshot>(`${policyRoute}?chatId=${chatId}`);
+    const deadline = Date.now() + 3_000;
+    let policy = await readPolicy();
+    while (policy.approval && Date.now() < deadline) {
+      await Bun.sleep(25);
+      policy = await readPolicy();
+    }
+    expect(policy.approval).toBeNull();
+    const { result } = await scripts(fixture, chatId)('return 42');
+    expect(result).toMatchObject({ status: 'ok', value: 42, effects: [] });
+    const rows = (await client.getMessages(chatId)).messages.filter(entry => entry.message.type === 'cli-row');
+    expect(rows).toHaveLength(0);
+    expect(openAi.requests().filter(request => request.lastUserText.startsWith('<garcon-script-result>'))).toHaveLength(1);
+  });
+}, 90_000);
+
+test('an approval replays the original library and the next invocation loads the edit', async () => {
+  await scenario('script-library-approval', async fixture => {
+    const { client } = fixture;
+    if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
+    const id = await save(fixture, 'Synthetic team', library);
+    const chatId = fixture.newChatId();
+    const run = scripts(fixture, chatId);
+    const { result } = await run('return announce()', [id], async () => {
+      const approvalId = await waitForRowApproval(fixture, chatId);
+      await save(fixture, 'Synthetic team', library.replace('"original"', '"edited"'), id);
+      await client.post(`${policyRoute}/decision`, { chatId, approvalId, decision: 'allow-once' });
+    });
+    expect(result).toMatchObject({ status: 'ok', value: 'original' });
+    const rows = (await client.getMessages(chatId)).messages.filter(entry => entry.message.type === 'cli-row');
+    expect(rows).toMatchObject([{ message: { content: 'original' } }]);
+    expect((await run('return remember()')).result).toMatchObject({ status: 'ok', value: 'edited' });
+  });
+}, 90_000);

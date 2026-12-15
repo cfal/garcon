@@ -1024,6 +1024,7 @@ fn fork_entry(
         carry_over_segments: vec![],
         carry_over_migration_quarantine: None,
         parent_chat_id: None,
+        script_launch: None,
         lineage: Some(ChatLineage {
             source_chat_id: source_chat_id.clone(),
             kind: ChatLineageKind::Fork,

@@ -58,6 +58,17 @@ pub fn delegated_provider_mode_allowed(
     executor_id: &str,
     target: &ResolvedStartSelection,
 ) -> bool {
+    delegated_script_provider_mode_allowed(directory, source, agent_id, executor_id, target, false)
+}
+
+pub fn delegated_script_provider_mode_allowed(
+    directory: &AgentDirectory,
+    source: &ChatRegistryEntry,
+    agent_id: &str,
+    executor_id: &str,
+    target: &ResolvedStartSelection,
+    exact_target_approval: bool,
+) -> bool {
     let Ok(parent) = directory.require(&source.agent_id, source.executor_id.as_deref()) else {
         return false;
     };
@@ -73,8 +84,9 @@ pub fn delegated_provider_mode_allowed(
         model_endpoint_id: source.model_endpoint_id.as_deref().map(str::to_owned),
         model_protocol: source.model_protocol,
     };
-    DelegatedModeSelection::new(&parent, &route, source.permission_mode).permits(
+    DelegatedModeSelection::new(&parent, &route, source.permission_mode).permits_script(
         DelegatedModeSelection::new(&child, &target.model_selection, target.permission_mode),
+        exact_target_approval,
     )
 }
 
@@ -150,6 +162,25 @@ impl<'a> DelegatedModeSelection<'a> {
             && self.route.model_protocol.is_some_and(|protocol| {
                 direct_api_agent_protocol(&self.descriptor.id) == Some(protocol)
             })
+    }
+
+    fn permits_script(&self, target: Self, exact_target_approval: bool) -> bool {
+        if !exact_target_approval || self.descriptor.id == target.descriptor.id {
+            return self.permits(target);
+        }
+        self.supported()
+            && target.supported()
+            && self.literal.is_none()
+            && target.literal.is_none()
+            && self
+                .descriptor
+                .supported_permission_modes
+                .contains(&self.mode)
+            && target
+                .descriptor
+                .supported_permission_modes
+                .contains(&target.mode)
+            && provider_mode_is_narrower(self.mode, target.mode)
     }
 
     fn permits(&self, target: Self) -> bool {
@@ -633,6 +664,61 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cross_integration_script_requires_exact_approval_and_advertised_non_broader_modes() {
+        use PermissionMode::*;
+        let parent = descriptor("parent", ApiProtocol::OpenAiCompatible);
+        let mut child = descriptor("child", ApiProtocol::OpenAiCompatible);
+        let model = ResolvedModelSelection {
+            model: "native".into(),
+            api_provider_id: None,
+            model_endpoint_id: None,
+            model_protocol: None,
+        };
+        let source = |mode| DelegatedModeSelection {
+            descriptor: &parent,
+            literal: None,
+            route: &model,
+            mode,
+        };
+        for (from, to, allowed) in [
+            (Default, Default, true),
+            (AcceptEdits, Default, true),
+            (Plan, Default, false),
+            (Default, AcceptEdits, false),
+            (ManualBypass, BypassPermissions, false),
+            (BypassPermissions, BypassPermissions, true),
+        ] {
+            let target = || DelegatedModeSelection {
+                descriptor: &child,
+                ..source(to)
+            };
+            assert!(!source(from).permits_script(target(), false));
+            assert_eq!(source(from).permits_script(target(), true), allowed);
+        }
+        let literal = AgentLiteralExecution {
+            selection_label: "Synthetic".into(),
+            input_format_by_model: serde_json::json!({}).into(),
+            command_models: vec![model.model.clone()],
+        };
+        assert!(!source(Default).permits_script(
+            DelegatedModeSelection {
+                descriptor: &child,
+                literal: Some(&literal),
+                ..source(Default)
+            },
+            true
+        ));
+        child.supported_permission_modes.clear();
+        assert!(!source(Default).permits_script(
+            DelegatedModeSelection {
+                descriptor: &child,
+                ..source(Default)
+            },
+            true
+        ));
     }
 
     #[test]

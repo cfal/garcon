@@ -3,20 +3,33 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
-	import { getAppShell, getChatPreambleSelectionInvalidationHub } from '$lib/context';
+	import { getAppShell, getChatPreambleSelectionInvalidationHub, getPreambles } from '$lib/context';
 	import { ChatPreambleSelectionController } from '$lib/preambles/chat-selection-controller.svelte.js';
 	import ChatPreambleSelectionPanel from './ChatPreambleSelectionPanel.svelte';
 	import * as m from '$lib/paraglide/messages.js';
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 
 	const appShell = getAppShell();
 	const hub = getChatPreambleSelectionInvalidationHub();
+	const catalog = getPreambles();
 
 	const controller = new ChatPreambleSelectionController({ hub });
 	const target = $derived(appShell.chatPreambleSelectionTarget);
 
+	let refreshedCatalogRevision: number | null = null;
+
 	$effect(() => {
+		refreshedCatalogRevision = null;
 		if (target) void controller.open(target);
+	});
+
+	$effect(() => {
+		const revision = catalog.snapshot?.revision;
+		const projected = controller.projection?.catalogRevision;
+		if (controller.status !== 'ready' || revision === undefined || projected === undefined) return;
+		if (projected >= revision || refreshedCatalogRevision === revision) return;
+		refreshedCatalogRevision = revision;
+		untrack(() => void controller.refreshCatalogProjection());
 	});
 
 	onDestroy(() => controller.close());
@@ -90,6 +103,15 @@
 						{controller.error}
 					</p>
 				{/if}
+				{#if controller.projectionError}
+					<p
+						class="mb-3 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-destructive"
+						data-slot="chat-preamble-selection-projection-error"
+						role="alert"
+					>
+						{controller.projectionError}
+					</p>
+				{/if}
 				{#if controller.conflict}
 					<div
 						class="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
@@ -141,6 +163,7 @@
 				<ChatPreambleSelectionPanel
 					draftIds={controller.draftIds}
 					projection={controller.projection}
+					executorId={controller.executorId}
 					canonicalProjectPath={controller.canonicalProjectPath}
 					disabled={controller.saving}
 					onMove={(id, direction) => controller.move(id, direction)}

@@ -19,6 +19,9 @@ pub enum ScriptPermissionKey {
     StartChat,
     ResumeChat,
     StopChat,
+    ReplyParent,
+    WatchTurns,
+    RetireChild,
     CopyHistory,
     ChangeTarget,
     DeleteChat,
@@ -42,13 +45,16 @@ pub enum ScriptPermissionKey {
 }
 
 impl ScriptPermissionKey {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 29] = [
         Self::ChatId,
         Self::Persist,
         Self::ListChildren,
         Self::StartChat,
         Self::ResumeChat,
         Self::StopChat,
+        Self::ReplyParent,
+        Self::WatchTurns,
+        Self::RetireChild,
         Self::CopyHistory,
         Self::ChangeTarget,
         Self::DeleteChat,
@@ -100,7 +106,9 @@ impl ScriptPermissionKey {
 
     pub const fn default_value(self) -> ScriptPermissionValue {
         match self {
-            Self::ChangeTarget | Self::DeleteChat | Self::Schedule => ScriptPermissionValue::Ask,
+            Self::ChangeTarget | Self::RetireChild | Self::DeleteChat | Self::Schedule => {
+                ScriptPermissionValue::Ask
+            }
             key if key.interactive_only() || key.is_workspace_read() => ScriptPermissionValue::Deny,
             _ => ScriptPermissionValue::Allow,
         }

@@ -10,7 +10,7 @@ use garcon_contract::{
     script_result::{ScriptChildKind, ScriptChildResult, parse_script_child_result_notice},
 };
 use garcon_execution::{
-    chat_execution_coordinator::ChatExecutionCoordinator,
+    chat_execution_coordinator::ChatExecutionCoordinator, command_ledger::CommandLedger,
     control_input_delivery::ControlInputSignal, control_state::ScriptControlCheck,
     types::ServerControlInput,
 };
@@ -20,11 +20,30 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::{Scope, ScriptFollowUpSuppression, ScriptUsage, ScriptUsageKind};
 
+mod binding;
+mod collection;
+
+pub(super) use binding::TurnBinding;
+
+type ReplyContent = (
+    &'static str,
+    String,
+    garcon_contract::transcript_notice_details::TranscriptNoticeDetail,
+    String,
+);
+
+type WatchRenderer = Rc<dyn Fn() -> Option<(ReplyContent, ScriptDisclosureGuard)>>;
+
+enum Reply {
+    Fixed(Option<Box<ReplyContent>>),
+    Watch(WatchRenderer),
+}
+
 pub(super) struct ChildReplies {
     scope: Rc<Scope>,
     ledger: Rc<TranscriptLedgerService>,
     coordinator: Rc<ChatExecutionCoordinator>,
-    turns: Rc<dyn ChildTurnTerminals>,
+    pub(super) turns: Rc<CommandLedger>,
     admission: Arc<Semaphore>,
     stop: CancellationToken,
     tasks: TaskTracker,
@@ -36,7 +55,7 @@ impl ChildReplies {
         scope: Rc<Scope>,
         ledger: Rc<TranscriptLedgerService>,
         coordinator: Rc<ChatExecutionCoordinator>,
-        turns: Rc<dyn ChildTurnTerminals>,
+        turns: Rc<CommandLedger>,
         usage: Rc<ScriptUsage>,
     ) -> Self {
         Self {
@@ -74,9 +93,16 @@ impl ChildReplies {
         if signal.is_cancelled() {
             return None;
         }
-        let pending = self
-            .turns
-            .wait_for_turn_terminal(child, turn, signal.clone());
+        let binding = TurnBinding::capture(&self.scope, origin.ledger_key.chat_id(), child)?;
+        let scope = self.scope.clone();
+        let disclosure: ScriptDisclosureGuard =
+            Rc::new(move || disclosure() && binding.is_current(&scope));
+        let pending = ChildTurnTerminals::wait_for_turn_terminal(
+            self.turns.as_ref(),
+            child,
+            turn,
+            signal.clone(),
+        );
         let owner = self.clone();
         let at = request.invocation.at.clone();
         let legacy = request.legacy_child.cloned();
@@ -110,8 +136,15 @@ impl ChildReplies {
                     reference,
                     outcome: terminal_outcome(receipt, child),
                 };
+                let output = match legacy {
+                    Some(legacy) => super::legacy::child_terminal(&result, legacy),
+                    None => result.to_control_input().and_then(|content| {
+                        let (summary, detail) = parse_script_child_result_notice(&content)?;
+                        Some(("Garcon Script child", summary, detail, content))
+                    }),
+                };
                 owner
-                    .deliver(origin, result, at, signal, disclosure, legacy)
+                    .deliver(origin, Reply::Fixed(output.map(Box::new)), at, signal, disclosure)
                     .await;
             });
         }))
@@ -120,11 +153,10 @@ impl ChildReplies {
     async fn deliver(
         &self,
         origin: ScriptInvocationOrigin,
-        result: ScriptChildResult,
+        reply: Reply,
         at: String,
         signal: CancellationToken,
         disclosure: ScriptDisclosureGuard,
-        legacy: Option<garcon_contract::garcon_agent_request::GarconAgentRequestOptions>,
     ) {
         let chat = origin.ledger_key.chat_id();
         let suppress = |reason| {
@@ -136,17 +168,6 @@ impl ChildReplies {
             suppress(ScriptFollowUpSuppression::Stale);
             return;
         }
-        let output = match legacy {
-            Some(legacy) => super::legacy::child_terminal(&result, legacy),
-            None => result.to_control_input().and_then(|content| {
-                let (summary, detail) = parse_script_child_result_notice(&content)?;
-                Some(("Garcon Script child", summary, detail, content))
-            }),
-        };
-        let Some((title, summary, detail, content)) = output else {
-            suppress(ScriptFollowUpSuppression::Unavailable);
-            return;
-        };
         let Ok(Some(pin)) = self
             .scope
             .store
@@ -160,6 +181,14 @@ impl ChildReplies {
             suppress(ScriptFollowUpSuppression::Stale);
             return;
         }
+        let (output, refresh) = match reply {
+            Reply::Fixed(output) => (output.map(|reply| *reply), None),
+            Reply::Watch(render) => (render().map(|(output, _)| output), Some(render)),
+        };
+        let Some((title, summary, detail, content)) = output else {
+            suppress(ScriptFollowUpSuppression::Unavailable);
+            return;
+        };
         if self
             .ledger
             .append_notice(
@@ -192,6 +221,13 @@ impl ChildReplies {
                 move || disclosure() && scope.is_current(&origin)
             },
         );
+        let guard = match refresh {
+            Some(render) => guard.with_reply_refresh(move || {
+                let ((_, _, _, content), current) = render()?;
+                Some((content, current))
+            }),
+            None => guard,
+        };
         let delivered = self
             .coordinator
             .queue_script_control_input(

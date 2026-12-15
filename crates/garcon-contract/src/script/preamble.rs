@@ -56,6 +56,13 @@ pub fn render_script_preamble(
             example.arguments
         )
         .ok()?;
+        if function == Call::WatchTurns && available(Key::RetireChild) {
+            let approval = approval_marker(Key::WatchTurns, Some(Key::RetireChild));
+            writeln!(
+                &mut examples,
+                "To retire the watched children after collection, explicitly request archival.{approval}\n\n~~~python\nreturn watch_turns([{{ 'chat_id': '1700000000000001', 'turn_id': 'sample-turn' }}], {{ 'archive': True }})\n~~~\n"
+            ).ok()?;
+        }
         if function == Call::ReadChat && available(Key::ReadChatDetails) {
             let approval = approval_marker(Key::ReadChat, Some(Key::ReadChatDetails));
             writeln!(
@@ -121,12 +128,28 @@ fn example(function: Call) -> Example {
             "List direct child chats and use the returned page information.",
         ),
         Call::StartChat => (
-            "({ 'prompt': 'Review the example changes', 'notify': True })",
-            "Start a direct child chat with inherited settings. Use 'notify' to request a separate result when the turn ends.",
+            "({ 'prompt': 'Review the example changes', 'preambles': ['11111111-1111-4111-8111-111111111111:member'], 'notify': True })",
+            "Start a direct child and keep its chat_id and turn_id. Select installed preambles in order by UUID or UUID:group, once per file. Omit preambles for an empty selection.",
         ),
         Call::ResumeChat => (
-            "('1700000000000001', 'Continue the review', { 'notify': True })",
-            "Start another turn in an existing direct child chat.",
+            "('1700000000000001', 'Continue the review', { 'allow_steer': True })",
+            "Resume a direct child. Set allow_steer only to permit steering an active turn. With this option the receipt includes delivery (started or steered) alongside chat_id and turn_id.",
+        ),
+        Call::ReplyParent => (
+            "('Review complete')",
+            "Reply only to the parent that delegated this task. Check turn_id and delivery (started or steered) in the receipt.",
+        ),
+        Call::WatchTurns => (
+            "([{ 'chat_id': '1700000000000001', 'turn_id': 'sample-turn' }], { 'ref': 'review' })",
+            "Watch exact child turns for one result in request order. Keep the returned watch_id for correlation. The receipt confirms registration only.",
+        ),
+        Call::GetTurn => (
+            "('1700000000000001', 'sample-turn', { 'offset': 0, 'limit_bytes': 2000 })",
+            "Inspect one child turn. Check status and best_effort before using text. If next_offset is present, pass it as offset for the next page. An unknown status leaves the outcome uncertain.",
+        ),
+        Call::RetireChild => (
+            "('1700000000000001')",
+            "Retire an idle direct child, revoking its reply authority and archiving its history. The receipt identifies the chat_id.",
         ),
         Call::StopChat => (
             "('1700000000000001')",
@@ -443,6 +466,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn delegation_examples_require_each_grant_and_separate_archive_approval() {
+        use ScriptPermissionValue::{Allow, Ask, Deny};
+        let keys = [Key::ReplyParent, Key::WatchTurns, Key::RetireChild];
+        for watch in [Allow, Ask, Deny] {
+            for retire in [Allow, Ask, Deny] {
+                let text = render_grants(&[(Key::WatchTurns, watch), (Key::RetireChild, retire)])
+                    .unwrap_or_default();
+                assert_example(&text, "watch_turns(", watch);
+                assert_example(&text, "get_turn(", watch);
+                assert_example(&text, "retire_child(", retire);
+                let archive = match (watch, retire) {
+                    (Deny, _) | (_, Deny) => Deny,
+                    (Ask, _) | (_, Ask) => Ask,
+                    _ => Allow,
+                };
+                assert_example(
+                    &text,
+                    "watch_turns([{ 'chat_id': '1700000000000001', 'turn_id': 'sample-turn' }], { 'archive': True",
+                    archive,
+                );
+            }
+        }
+        let policy = resolve_script_policy(
+            true,
+            &ScriptDefaults::default(),
+            &ScriptPermissions::default(),
+            ExecutorScriptLimits::default(),
+            ScriptTurnProfile::Interactive,
+        );
+        let text = render_script_preamble(&policy, ScriptTurnProfile::Unattended, &keys).unwrap();
+        for call in ["reply_parent(", "watch_turns(", "get_turn("] {
+            assert_example(&text, call, Allow);
+        }
+        assert!(!text.contains("retire_child("));
+        assert!(!text.contains("'archive'"));
+        assert!(
+            render_script_preamble(&policy, ScriptTurnProfile::Unattended, &[Key::RetireChild])
+                .is_none()
+        );
     }
 
     #[test]

@@ -1,15 +1,17 @@
-use std::{error::Error, rc::Rc};
+use std::{collections::BTreeMap, error::Error, rc::Rc};
 
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
     preambles::{PreambleErrorCode, PreambleUuid, PreamblesMutationResponse},
     request_json::RequestJson,
+    script_library::{Library, MAX_LIBRARY_BYTES},
 };
 use garcon_stores::preambles::{
-    errors::preamble_refusal, service::PreambleService, store::PreambleStore,
+    errors::preamble_refusal, preview_library, service::PreambleService, store::PreambleStore,
 };
 use http::{Method, StatusCode};
-use serde::Deserialize;
+use http_body_util::{LengthLimitError, Limited};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
@@ -26,7 +28,96 @@ pub fn create_preamble_routes(store: &Rc<PreambleStore>) -> RouteMap<Route> {
         let store = store.clone();
         async move { Ok(json_response(StatusCode::OK, &store.snapshot())?) }
     });
-    RouteMap::from([("/api/v1/preambles".into(), [(Method::GET, get)].into())])
+    let preview = Route::new(
+        RouteMetadata {
+            no_store: true,
+            ..Default::default()
+        },
+        |request, _, _| preview(request),
+    );
+    RouteMap::from([
+        ("/api/v1/preambles".into(), [(Method::GET, get)].into()),
+        (
+            "/api/v1/preambles/preview".into(),
+            [(Method::POST, preview)].into(),
+        ),
+    ])
+}
+
+const PREVIEW_BODY_MAX_BYTES: usize = 6 * MAX_LIBRARY_BYTES + 1024;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PreviewRequest {
+    script: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewResponse<'a> {
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<&'a str>,
+    groups: BTreeMap<&'a str, PreviewGroup<'a>>,
+}
+
+#[derive(Serialize)]
+struct PreviewGroup<'a> {
+    guidance: &'a str,
+    signatures: &'a [String],
+    exports: &'a [String],
+}
+
+impl<'a> From<&'a Library> for PreviewResponse<'a> {
+    fn from(library: &'a Library) -> Self {
+        Self {
+            name: &library.name,
+            description: library.description.as_deref(),
+            version: library.version.as_deref(),
+            groups: library
+                .groups
+                .iter()
+                .map(|(id, group)| {
+                    (
+                        id.as_str(),
+                        PreviewGroup {
+                            guidance: &group.guidance,
+                            signatures: &group.signatures,
+                            exports: &group.exports,
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+}
+
+async fn preview(request: HttpRequest) -> RouteResult {
+    let code = PreambleErrorCode::VALIDATION_FAILED.as_str();
+    let request = request.map(|body| Limited::new(body, PREVIEW_BODY_MAX_BYTES));
+    let input: PreviewRequest = match read_json_request(request, code).await {
+        Ok(input) => input,
+        Err(error) if error.is::<LengthLimitError>() => {
+            return RouteError::envelope(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                code,
+                "Preamble preview request too large",
+                false,
+            )
+            .into_response();
+        }
+        Err(error) => return Err(error),
+    };
+    let library = match preview_library(&input.script) {
+        Ok(library) => library,
+        Err(error) => return route_failure(error.into()).into_response(),
+    };
+    Ok(json_response(
+        StatusCode::OK,
+        &PreviewResponse::from(library.as_ref()),
+    )?)
 }
 
 pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> RouteMap<Route> {
