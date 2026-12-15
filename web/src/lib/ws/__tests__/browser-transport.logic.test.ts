@@ -212,6 +212,37 @@ describe('BrowserTransport', () => {
 		transport.destroy();
 	});
 
+	it.each([
+		[9_999, 500],
+		[10_000, 250],
+	])('retiring a matched preview at %i ms gives a minimum retry of %i ms', (age, delay) => {
+		vi.useFakeTimers();
+		vi.stubGlobal('WebSocket', { OPEN: 1 });
+		const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+		const { connection, transport } = setup();
+		try {
+			connection.setConnected(true);
+			transport.watch(target);
+			const { watchId } = connection.sent.find((message) => message.type === 'browser-watch')!;
+			connection.attachBrowserPreview().close();
+			vi.advanceTimersByTime(250);
+			const requests = () =>
+				connection.sent.filter((message) => message.type === 'browser-preview-ticket-request');
+			const child = connection.attachBrowserPreview();
+			child.receive(frame(1, watchId));
+			expect(vi.getTimerCount()).toBe(0);
+			vi.advanceTimersByTime(age);
+			connection.receive({ type: 'browser-preview-retired', requestId: requests()[1]!.requestId });
+			vi.advanceTimersByTime(delay - 1);
+			expect(requests()).toHaveLength(2);
+			vi.advanceTimersByTime(1);
+			expect(requests()).toHaveLength(3);
+		} finally {
+			random.mockRestore();
+			transport.destroy();
+		}
+	});
+
 	it.each([0, 20_000])(
 		'requires a stable socket and frame progress at %i ms to recover',
 		(firstFrameAt) => {

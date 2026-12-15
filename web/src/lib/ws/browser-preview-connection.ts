@@ -21,6 +21,7 @@ export interface BrowserPreviewReceipt {
 
 const ATTACH_TIMEOUT = 10_000;
 export type BrowserPreviewStatus = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'unavailable';
+const STABLE_AFTER_MS = 10_000;
 const MAX_RETRY = 30_000;
 const IDLE_GRACE = 1000;
 const UNAVAILABLE_AFTER_FAILURES = 4;
@@ -34,7 +35,7 @@ export class BrowserPreviewConnection {
 	#socket: WebSocket | null = null;
 	#request: string | null = null;
 	#timer: ReturnType<typeof setTimeout> | null = null;
-	#retry = MIN_RETRY;
+	#openedAt: number | null = null;
 
 	#active = false;
 	#receivedFrame = false;
@@ -103,7 +104,6 @@ export class BrowserPreviewConnection {
 	stop(): void {
 		this.#reset();
 		this.#parent = null;
-		this.#retry = MIN_RETRY;
 		this.#failures = 0;
 		this.#status('idle');
 	}
@@ -142,12 +142,6 @@ export class BrowserPreviewConnection {
 		const lost = () => {
 			if (current()) this.#lost(parent);
 		};
-		let stable = false;
-		const resetAfterProgress = () => {
-			if (!stable || !this.#receivedFrame || !this.#failures) return;
-			this.#retry = MIN_RETRY;
-			this.#failures = 0;
-		};
 		const receipt: BrowserPreviewReceipt = {
 			isCurrent: () =>
 				current() && socket.readyState === WebSocket.OPEN && socket.protocol === GARCON_WS_PROTOCOL,
@@ -155,7 +149,6 @@ export class BrowserPreviewConnection {
 				if (this.#receivedFrame || !receipt.isCurrent()) return;
 				this.#receivedFrame = true;
 				this.#status('live');
-				resetAfterProgress();
 			},
 			send: (message) => {
 				if (!receipt.isCurrent()) return;
@@ -169,13 +162,10 @@ export class BrowserPreviewConnection {
 		socket.onopen = () => {
 			if (!current()) return;
 			if (!receipt.isCurrent()) return lost();
-			this.#reportOpen();
+			this.#openedAt = performance.now();
 			if (this.#timer) clearTimeout(this.#timer);
-			this.#timer = setTimeout(() => {
-				if (!receipt.isCurrent()) return;
-				stable = true;
-				resetAfterProgress();
-			}, ATTACH_TIMEOUT);
+			this.#timer = null;
+			this.#reportOpen();
 		};
 		socket.onmessage = ({ data }) => {
 			if (!receipt.isCurrent()) return;
@@ -203,15 +193,20 @@ export class BrowserPreviewConnection {
 	#lost(parent: BrowserPreviewParent, retryAfterMs = 0): void {
 		if (parent !== this.#parent) return;
 		if (!this.#active || !parent.isCurrent()) return this.stop();
+		const stable =
+			this.#receivedFrame &&
+			this.#openedAt !== null &&
+			performance.now() - this.#openedAt >= STABLE_AFTER_MS;
+		this.#failures = stable ? 1 : this.#failures + 1;
 		this.#reset();
-		this.#status(++this.#failures >= UNAVAILABLE_AFTER_FAILURES ? 'unavailable' : 'reconnecting');
-		const ceiling = Math.min(MAX_RETRY, this.#retry * 2);
+		this.#status(this.#failures >= UNAVAILABLE_AFTER_FAILURES ? 'unavailable' : 'reconnecting');
+		const ceiling = Math.min(MAX_RETRY, MIN_RETRY * 2 ** this.#failures);
 		const delay = (ceiling / 2) * (1 + Math.random());
-		this.#retry = ceiling;
 		this.#timer = setTimeout(() => this.#requestTicket(parent), Math.max(delay, retryAfterMs));
 	}
 
 	#reset(): void {
+		this.#openedAt = null;
 		this.#receivedFrame = false;
 		if (this.#idle) clearTimeout(this.#idle);
 		this.#idle = null;
