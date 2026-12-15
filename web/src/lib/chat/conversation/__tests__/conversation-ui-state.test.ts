@@ -70,12 +70,14 @@ function makeExitPlanRequest(id: string): PendingPermissionRequest {
 	};
 }
 
-function makeTransientFeed(chatId: string): ChatTransientFeedSnapshot {
-	const requestedTool = new BashToolUseMessage(
+function makeTransientFeed(
+	chatId: string,
+	requestedTool: PendingPermissionRequest['requestedTool'] = new BashToolUseMessage(
 		'2026-07-15T00:00:00.000Z',
 		'tool-live',
 		'echo live',
-	);
+	),
+): ChatTransientFeedSnapshot {
 	return {
 		serverInstanceId: 'server-instance-test',
 		chatId,
@@ -237,6 +239,32 @@ describe('ConversationUiState', () => {
 		expect(store.pendingPermissionRequests.map((request) => request.permissionOccurrenceId)).toEqual([
 			'plan-exit-confirmation',
 		]);
+	});
+
+	it('keeps only local plan exits after transient removal and turn cleanup', () => {
+		const store = new ConversationUiState();
+		const local = makeExitPlanRequest('local');
+		const feed = makeTransientFeed('chat', makeExitPlanRequest('live').requestedTool);
+		store.confirmExecutionControlSocketInstance(feed.serverInstanceId);
+		store.updatePendingPermissionsForChat('chat', [local]);
+		store.setTransientFeedFromSnapshot(feed);
+		const pending = store.pendingPermissionsFor('chat');
+		expect(pending).toMatchObject([local, { control: { permissionOccurrenceId: 'permission-live' } }]);
+
+		store.applyTransientFeedMutation({
+			...feed,
+			transientRevision: 2,
+			mutation: { kind: 'remove', permissionOccurrenceId: 'permission-live' },
+		});
+		expect(store.pendingPermissionsFor('chat')).toEqual([local]);
+
+		store.updatePendingPermissionsForChat('chat', [...pending]);
+		store.clearTurnPermissionRequestsForChat('chat');
+		expect(store.pendingPermissionsFor('chat')).toEqual([local]);
+
+		store.setPendingPermissionRequests([...pending]);
+		store.clearTurnPermissionRequests();
+		expect(store.pendingPermissionRequests).toEqual([local]);
 	});
 
 	it('keeps permission projections independent by chat', () => {

@@ -22,6 +22,10 @@ import { untrack } from 'svelte';
 
 const EMPTY_PENDING_PERMISSIONS: readonly PendingPermissionRequest[] = Object.freeze([]);
 
+function isLocalPlanExit(request: PendingPermissionRequest): boolean {
+	return request.requestedTool.type === 'exit-plan-mode-tool-use' && !request.control;
+}
+
 function pruneByChatId<T>(records: Record<string, T>, removed: (chatId: string) => boolean): Record<string, T> {
 	let retained = records;
 	for (const chatId of Object.keys(records)) {
@@ -146,9 +150,7 @@ export class ConversationUiState implements ConversationUiPort {
 			this.clearTurnPermissionRequestsForChat(chatId);
 			return;
 		}
-		this.unassignedPendingPermissionRequests = this.unassignedPendingPermissionRequests.filter(
-			(request) => request.requestedTool.type === 'exit-plan-mode-tool-use',
-		);
+		this.unassignedPendingPermissionRequests = this.unassignedPendingPermissionRequests.filter(isLocalPlanExit);
 	}
 
 	pendingPermissionsFor(chatId: string): readonly PendingPermissionRequest[] {
@@ -168,7 +170,7 @@ export class ConversationUiState implements ConversationUiPort {
 
 	clearTurnPermissionRequestsForChat(chatId: string): void {
 		this.updatePendingPermissionsForChat(chatId, (requests) =>
-			requests.filter((request) => request.requestedTool.type === 'exit-plan-mode-tool-use'),
+			requests.filter(isLocalPlanExit),
 		);
 	}
 
@@ -435,12 +437,10 @@ export class ConversationUiState implements ConversationUiPort {
 		const snapshot = this.getTransientFeed(chatId);
 		if (!snapshot) return;
 		const transientPermissions = pendingPermissionsFromTransientFeed(snapshot);
-		const exitPlanPermissions = this.pendingPermissionsFor(chatId).filter(
-			(request) => request.requestedTool.type === 'exit-plan-mode-tool-use',
-		);
+		const localPlanExits = this.pendingPermissionsFor(chatId).filter(isLocalPlanExit);
 		this.#setPendingPermissionsForChat(
 			chatId,
-			this.#mergePermissionRequests(exitPlanPermissions, transientPermissions),
+			this.#mergePermissionRequests(localPlanExits, transientPermissions),
 		);
 	}
 
