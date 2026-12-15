@@ -343,3 +343,27 @@ fn stop_requires_a_scalar_outcome_and_a_closed_lineage_with_a_safe_ordinal() {
         "server returned an invalid stop response"
     );
 }
+
+#[test]
+fn tag_outcomes_are_optional_but_never_null_and_precede_correlation() {
+    let mut reply = acceptance("agent-run", "request-1");
+    reply["tagMutation"] = json!({"status":"applied","addedTags":["ready"]});
+    assert!(
+        parse_command_accepted(&reply)
+            .unwrap()
+            .tag_mutation
+            .is_some()
+    );
+    reply["tagMutation"] = Value::Null;
+    reply["chatId"] = json!("bad");
+    assert_eq!(message(parse_command_accepted(&reply)), INVALID_ACCEPTANCE);
+    let mut stopped = stop("already-idle");
+    stopped["tagMutation"] = Value::Null;
+    assert!(
+        parse_stop_response(&stopped)
+            .unwrap()
+            .accepted
+            .tag_mutation
+            .is_none()
+    );
+}

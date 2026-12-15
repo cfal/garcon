@@ -12,7 +12,7 @@ use garcon_contract::{
     strict_json,
 };
 use garcon_js::OptionalNullable;
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 
 use crate::errors::{CliError, CliErrorPhase, CliExitCode};
@@ -43,13 +43,27 @@ fn parse_accepted_response(value: &Value) -> Result<AgentTurnAcknowledgement, Cl
     })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommandExtras {
+    #[serde(default, deserialize_with = "super::tolerant_scalar")]
+    turn_id: Option<String>,
+    #[serde(default)]
+    tag_mutation: OptionalNullable<IgnoredAny>,
+}
+
 pub(super) fn parse_command_accepted(value: &Value) -> Result<CommandAcceptedResponse, CliError> {
-    let tag_mutation = value
-        .get("tagMutation")
-        .map(|raw| normalize_command_tag_mutation_outcome(raw).ok_or_else(acceptance_error))
-        .transpose()?;
+    let extras: CommandExtras = strict_json::decode(value).map_err(|_| acceptance_error())?;
+    let tag_mutation = if extras.tag_mutation.is_absent() {
+        None
+    } else {
+        Some(
+            normalize_command_tag_mutation_outcome(&value["tagMutation"])
+                .ok_or_else(acceptance_error)?,
+        )
+    };
     let mut accepted = parse_acceptance_base(value, acceptance_error)?;
-    accepted.turn_id = value["turnId"].as_str().map(str::to_owned);
+    accepted.turn_id = extras.turn_id;
     accepted.tag_mutation = tag_mutation;
     Ok(accepted)
 }
