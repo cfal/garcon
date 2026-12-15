@@ -67,6 +67,15 @@ impl RouteError {
         Self::from(Envelope::new(status, code, message, retryable))
     }
 
+    pub(crate) fn refusal(refusal: garcon_contract::public_refusal::PublicRefusal<'_>) -> Self {
+        Self::envelope(
+            garcon_base::http_error::status_code(refusal.status),
+            refusal.code.to_owned(),
+            refusal.message,
+            refusal.retryable,
+        )
+    }
+
     pub(crate) fn envelope_with_details(
         status: StatusCode,
         code: impl Into<Cow<'static, str>>,

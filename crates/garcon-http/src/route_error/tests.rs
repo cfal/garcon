@@ -67,6 +67,49 @@ fn envelopes_answer_with_the_status_code_message_and_retryability_they_were_give
 }
 
 #[test]
+fn a_public_refusal_answers_with_its_status_code_message_and_retryability() {
+    use garcon_contract::public_refusal::PublicRefusal;
+
+    let refusals = [
+        (
+            PublicRefusal {
+                status: 409,
+                code: "SYNTHETIC_CONFLICT",
+                message: "Synthetic conflict",
+                retryable: true,
+            },
+            StatusCode::CONFLICT,
+            r#"{"success":false,"error":"Synthetic conflict","errorCode":"SYNTHETIC_CONFLICT","retryable":true}"#,
+        ),
+        (
+            PublicRefusal {
+                status: 200,
+                code: "SYNTHETIC_SUCCESS_STATUS",
+                message: "Synthetic refusal with a success status",
+                retryable: false,
+            },
+            StatusCode::INTERNAL_SERVER_ERROR,
+            r#"{"success":false,"error":"Synthetic refusal with a success status","errorCode":"SYNTHETIC_SUCCESS_STATUS","retryable":false}"#,
+        ),
+    ];
+    for (refusal, status, expected) in refusals {
+        let reply = RouteError::refusal(refusal).into_response().unwrap();
+        assert_eq!(reply.status(), status, "{}", refusal.code);
+        assert_eq!(reply.headers().len(), 1, "{:?}", reply.headers());
+        assert_eq!(
+            reply.headers()[CONTENT_TYPE],
+            "application/json;charset=utf-8",
+            "{}",
+            refusal.code
+        );
+        assert_eq!(
+            std::str::from_utf8(reply.body().as_deref().unwrap()).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn envelopes_default_retryability_from_their_status() {
     for (status, retryable) in [
         (StatusCode::BAD_REQUEST, false),

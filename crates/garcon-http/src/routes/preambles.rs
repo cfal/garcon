@@ -1,13 +1,12 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::http_error::status_code;
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
     preambles::{PreambleErrorCode, PreambleUuid, PreamblesMutationResponse},
     request_json::RequestJson,
 };
 use garcon_stores::preambles::{
-    errors::PreambleDomainError, service::PreambleService, store::PreambleStore,
+    errors::preamble_refusal, service::PreambleService, store::PreambleStore,
 };
 use http::{Method, StatusCode};
 use serde::Deserialize;
@@ -168,15 +167,10 @@ async fn mutate(preambles: &Rc<PreambleService>, request: PreambleRequest) -> Ro
 }
 
 fn route_failure(error: Box<dyn Error>) -> RouteError {
-    let Some(domain) = error.downcast_ref::<PreambleDomainError>() else {
-        return RouteError::reported(error);
-    };
-    RouteError::envelope(
-        status_code(domain.status),
-        domain.code.as_str(),
-        domain.message.clone(),
-        domain.retryable,
-    )
+    if let Some(refusal) = preamble_refusal(error.as_ref()) {
+        return RouteError::refusal(refusal);
+    }
+    RouteError::reported(error)
 }
 
 #[cfg(test)]
