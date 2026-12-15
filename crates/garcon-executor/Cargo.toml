@@ -50,7 +50,7 @@ uuid.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [target.'cfg(target_env = "musl")'.dependencies]
-mimalloc.workspace = true
+tikv-jemallocator.workspace = true
 
 [dev-dependencies]
 garcon-agents-common.workspace = true

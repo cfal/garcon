@@ -173,7 +173,7 @@ The [Canary prerelease](https://github.com/cfal/garcon/releases/tag/canary)
 publishes the full bundle and the remote executor for each Linux x86-64
 libc, normally once a day. It is unsigned and unstable, and is never GitHub's
 latest release. Use `glibc` by default or `musl` on Alpine. The musl controller, executor and CLI
-use mimalloc. The evaluator uses `monty_alloc::LimitedAllocator` with a separate
+use jemalloc. The evaluator uses `monty_alloc::LimitedAllocator` with a separate
 memory ceiling. Each archive includes `bin/garcon-monty-worker`,
 `LICENSE`, `canary-manifest.json`, `bin/garcon-cli`, and
 `bin/garcon-cli-only/garcon-cli`. Each binary has a checksum file at the archive root.

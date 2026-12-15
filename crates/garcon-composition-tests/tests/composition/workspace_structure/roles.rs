@@ -267,7 +267,7 @@ const THIN_MAINS: [&str; 3] = [
 const MUSL_ALLOCATOR: &str = concat!(
     "#[cfg(target_env = \"musl\")]\n",
     "#[global_allocator]\n",
-    "static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;\n",
+    "static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;\n",
 );
 
 fn assert_thin_main(path: &str, main: &str) {

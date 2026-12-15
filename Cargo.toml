@@ -107,7 +107,6 @@ icu_normalizer = { version = "=2.3.0", default-features = false, features = ["co
 indexmap = { version = "2", features = ["serde"] }
 libc = "0.2"
 memchr = "2"
-mimalloc = { version = "=0.1.52", default-features = false }
 monty = "=1.7.0"
 monty-alloc = { version = "=1.7.0", features = ["exit-code"] }
 monty-types = "=1.7.0"
@@ -131,6 +130,7 @@ sha2 = "0.10"
 stacker = "0.1"
 tempfile = "3"
 thiserror = "2"
+tikv-jemallocator = "=0.8.0"
 tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
 tokio-tungstenite = { version = "0.27", default-features = false }
 tokio-util = "0.7"
