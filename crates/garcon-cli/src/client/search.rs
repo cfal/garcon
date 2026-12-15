@@ -10,6 +10,7 @@ use garcon_contract::{
 };
 use garcon_js::json;
 use http::Method;
+use serde::Deserialize;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -19,6 +20,12 @@ use super::{
     GarconClient, GarconClientError, REQUEST_TIMEOUT, is_definitive_mutation_rejection,
     one_shot_mutation,
 };
+
+#[derive(Deserialize)]
+struct SearchSettingsReply {
+    success: bool,
+    settings: CliSearchSettings,
+}
 
 impl GarconClient {
     pub async fn search_transcripts(
@@ -158,12 +165,12 @@ impl GarconClient {
                     None,
                 )
                 .await?;
-            if value["success"] != true {
+            if !value.is_object() {
                 return Err(invalid().into());
             }
-            let settings: CliSearchSettings = serde_json::from_value(value["settings"].clone())
-                .map_err(|error| invalid().with_cause(error))?;
-            if settings.features.transcript_search.enabled != enabled {
+            let SearchSettingsReply { success, settings } =
+                serde_json::from_value(value).map_err(|error| invalid().with_cause(error))?;
+            if !success || settings.features.transcript_search.enabled != enabled {
                 return Err(invalid().into());
             }
             Ok(settings)
