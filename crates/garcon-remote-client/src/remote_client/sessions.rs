@@ -32,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::wire::own_rpc_error;
 
-const HELD_CALL_BUDGET_MS: f64 = 1_000.0;
+const HELD_CALL_BUDGET: Duration = Duration::from_secs(1);
 
 #[cfg(test)]
 mod tests;
@@ -337,24 +337,21 @@ impl RemoteSessions {
         if dispatch_wait_ms <= 0.0 {
             return Err(reconnect_timed_out().into());
         }
-        let reserved = options
-            .timeout_ms
-            .map_or(0.0, |ms| HELD_CALL_BUDGET_MS.min((ms / 2.0).floor()));
-        let wait_ms = options
-            .timeout_ms
-            .map_or(f64::INFINITY, |ms| ms - reserved)
-            .min(dispatch_wait_ms)
-            .min(match lane {
-                RpcLane::Primary => f64::INFINITY,
-                RpcLane::Bulk => BULK_ACQUIRE_TIMEOUT_MS as f64,
-            });
+        let reserved = options.timeout_ms.map_or(0.0, |ms| {
+            (HELD_CALL_BUDGET.as_millis() as f64).min((ms / 2.0).floor())
+        });
+        let wait = reconnect_wait(
+            lane,
+            options.timeout_ms.map(|ms| ms - reserved),
+            dispatch_wait_ms,
+        );
         let admission = self
             .admission
             .outgoing
             .acquire(lane)
             .map_err(|error| *error)?;
         let backing = self
-            .next_session(lane, options.signal.as_ref(), wait_ms, admission)
+            .next_session(lane, options.signal.as_ref(), wait, admission)
             .await?;
         let timeout_ms = options
             .timeout_ms
@@ -369,7 +366,7 @@ impl RemoteSessions {
         &self,
         lane: RpcLane,
         signal: Option<&CancellationToken>,
-        wait_ms: f64,
+        wait: Option<Duration>,
         admission: RpcAdmissionLease,
     ) -> SessionResult {
         let id = self.next_waiter.get();
@@ -388,9 +385,7 @@ impl RemoteSessions {
                 if let Some(signal) = signal { signal.cancelled().await; } else { pending::<()>().await; }
             } => Err(held_call_cancelled().into()),
             () = async {
-                if wait_ms.is_finite() {
-                    let delay = Duration::try_from_secs_f64(wait_ms.max(0.0) / 1000.0)
-                        .unwrap_or(Duration::MAX);
+                if let Some(delay) = wait {
                     sleep(delay).await;
                 } else {
                     pending::<()>().await;
@@ -398,6 +393,23 @@ impl RemoteSessions {
             } => Err(reconnect_timed_out().into()),
         }
     }
+}
+
+fn reconnect_wait(
+    lane: RpcLane,
+    remaining_ms: Option<f64>,
+    dispatch_wait_ms: f64,
+) -> Option<Duration> {
+    let wait_ms = remaining_ms
+        .unwrap_or(f64::INFINITY)
+        .min(dispatch_wait_ms)
+        .min(match lane {
+            RpcLane::Primary => f64::INFINITY,
+            RpcLane::Bulk => BULK_ACQUIRE_TIMEOUT_MS as f64,
+        });
+    wait_ms
+        .is_finite()
+        .then(|| Duration::try_from_secs_f64(wait_ms.max(0.0) / 1000.0).unwrap_or(Duration::MAX))
 }
 
 struct PendingWait<'a> {
