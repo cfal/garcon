@@ -996,6 +996,7 @@ async fn refuses_oversized_workflow_payloads_before_the_service() {
         let (status, reply) = call(&routes, Method::POST, path, Some(&body), browser()).await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
         assert_eq!(reply["errorCode"], "WORKFLOW_REQUEST_TOO_LARGE", "{path}");
+        assert_eq!(reply["retryable"], false, "{path}");
     }
     assert!(recorder.calls.borrow().is_empty());
 }
