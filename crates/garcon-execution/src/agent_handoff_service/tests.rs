@@ -364,6 +364,15 @@ fn notice() -> LedgerRowDraft {
     }
 }
 
+#[test]
+fn handoff_operation_id_preserves_the_chat_and_request_digest() {
+    let chat = ChatId::parse_str(CHAT).unwrap();
+    assert_eq!(
+        operation_id(&chat, "fixture"),
+        "agent-handoff:d2b9b6e570d4dfca4301dcf8fd6c94df643cfa8489c0ec8a2e0edb9292e7a5fe"
+    );
+}
+
 async fn decide(svc: &AgentHandoffService) -> AgentHandoffIntent {
     decide_in(svc, CHAT).await
 }
@@ -373,7 +382,7 @@ async fn decide_in(svc: &AgentHandoffService, chat: &str) -> AgentHandoffIntent 
     svc.deps
         .ownership
         .decide_handoff(DecideHandoff {
-            operation_id: operation_id(chat, "fixture"),
+            operation_id: operation_id(&ChatId::parse_str(chat).unwrap(), "fixture"),
             client_request_id: "fixture".into(),
             submitted_target_hash: "a".repeat(64),
             chat_id: chat.into(),
@@ -475,12 +484,13 @@ fn managed_preparation(service: &Rc<AgentHandoffService>) -> HandoffPreparation 
             "expectedAgentOwnershipEpoch": "source-epoch"
         }
     })).unwrap();
+    let chat_id = ChatId::parse_str(CHAT).unwrap();
     HandoffPreparation {
         service: service.clone(),
-        operation_id: operation_id(CHAT, "fixture"),
+        operation_id: operation_id(&chat_id, "fixture"),
         submitted_target_hash: "a".repeat(64),
         input: HandoffPreparationInput {
-            chat_id: parse_chat_id(&json!(CHAT)).unwrap(),
+            chat_id,
             client_request_id: "fixture".into(),
             handoff: request.handoff,
             source: service.deps.registry.get_chat(CHAT).unwrap(),
