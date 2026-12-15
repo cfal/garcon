@@ -163,7 +163,7 @@ pub struct RegisteredGitReviewDocument {
 struct BodyCache {
     patch_digests: IndexMap<String, String>,
     bodies: IndexMap<String, GitReviewFilePatchBody>,
-    body_bytes: f64,
+    body_bytes: u128,
 }
 
 impl RegisteredGitReviewDocument {
@@ -198,7 +198,7 @@ impl Default for GitReviewDocumentRegistryOptions {
 struct RegistryState {
     documents: IndexMap<String, Rc<RegisteredGitReviewDocument>>,
     latest_by_registration: IndexMap<String, String>,
-    total_body_bytes: f64,
+    total_body_bytes: u128,
 }
 
 #[derive(Default)]
@@ -427,12 +427,14 @@ impl GitReviewDocumentLease {
                         .insert(body.path.clone(), digest.clone());
                 }
                 if let Some(previous) = cache.bodies.shift_remove(&body.path) {
-                    cache.body_bytes -= previous.patch_bytes.as_f64();
-                    state.total_body_bytes -= previous.patch_bytes.as_f64();
+                    let bytes = u128::from(previous.patch_bytes.get());
+                    cache.body_bytes -= bytes;
+                    state.total_body_bytes -= bytes;
                 }
                 cache.bodies.insert(body.path.clone(), body.clone());
-                cache.body_bytes += body.patch_bytes.as_f64();
-                state.total_body_bytes += body.patch_bytes.as_f64();
+                let bytes = u128::from(body.patch_bytes.get());
+                cache.body_bytes += bytes;
+                state.total_body_bytes += bytes;
             }
         }
         state.prune_bodies(self.registry.options.max_body_bytes);
@@ -476,16 +478,17 @@ impl RegistryState {
     }
 
     fn prune_bodies(&mut self, max_body_bytes: f64) {
-        if self.total_body_bytes <= max_body_bytes {
+        if self.total_body_bytes as f64 <= max_body_bytes {
             return;
         }
         for document in self.idle_candidates(|document| !document.cache.borrow().bodies.is_empty())
         {
             let mut cache = document.cache.borrow_mut();
             while let Some((_, body)) = cache.bodies.shift_remove_index(0) {
-                cache.body_bytes -= body.patch_bytes.as_f64();
-                self.total_body_bytes -= body.patch_bytes.as_f64();
-                if self.total_body_bytes <= max_body_bytes {
+                let bytes = u128::from(body.patch_bytes.get());
+                cache.body_bytes -= bytes;
+                self.total_body_bytes -= bytes;
+                if self.total_body_bytes as f64 <= max_body_bytes {
                     return;
                 }
             }
@@ -720,6 +723,28 @@ mod tests {
             lease.get_body("src/file.ts"),
             Some(patch_body("src/file.ts"))
         );
+    }
+
+    #[test]
+    fn replacement_and_release_charge_cached_patch_bytes_once() {
+        for (limit, retained) in [(20.5, true), (19.5, false), (f64::NAN, false)] {
+            let registry = registry(GitReviewDocumentRegistryOptions {
+                max_body_bytes: limit,
+                ..Default::default()
+            });
+            let doc = registry.register(registration("first")).unwrap();
+            let lease = registry.acquire("/repo", &doc.id).unwrap();
+            for _ in 0..2 {
+                lease.set_bodies(&mut [patch_body("src/file.ts")]).unwrap();
+                assert_eq!(registry.state.borrow().total_body_bytes, 20);
+                assert_eq!(lease.document.cache.borrow().body_bytes, 20);
+            }
+            lease.release();
+            assert_eq!(lease.get_body("src/file.ts").is_some(), retained);
+            let expected = if retained { 20 } else { 0 };
+            assert_eq!(registry.state.borrow().total_body_bytes, expected);
+            assert_eq!(lease.document.cache.borrow().body_bytes, expected);
+        }
     }
 
     #[test]
