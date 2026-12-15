@@ -955,3 +955,17 @@ async fn telegram_refusals_keep_their_reply_bytes_status_and_headers() {
         })
         .await;
 }
+
+#[test]
+fn token_reader_trims_only_strings_and_preserves_the_saved_token_fallback() {
+    for input in [
+        Value::Null,
+        serde_json::json!({}),
+        serde_json::json!({"botToken":5}),
+        serde_json::json!({"botToken":"  "}),
+    ] {
+        assert!(bot_token(&input).is_none());
+    }
+    let input = serde_json::json!({"botToken":"  synthetic  ", "other":true});
+    assert_eq!(bot_token(&input).as_deref(), Some("synthetic"));
+}
