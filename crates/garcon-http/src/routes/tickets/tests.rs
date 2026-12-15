@@ -730,3 +730,24 @@ fn ticket_requests_report_an_unsupported_request_shape_as_a_server_error() {
         assert_eq!(reply["retryable"], false);
     }
 }
+
+#[test]
+fn facets_preserve_query_shape_and_field_precedence() {
+    let decode = |text: &str| {
+        let query = ticket_query_pairs(url::form_urlencoded::parse(text.as_bytes())).unwrap();
+        facet_query(&query)
+    };
+    let (field, prefix) = decode("field=project").unwrap();
+    assert!(matches!(field, Facet::Project));
+    assert!(prefix.is_empty());
+    let (field, prefix) = decode("prefix=+a+&field=label").unwrap();
+    assert!(matches!(field, Facet::Label));
+    assert_eq!(prefix, " a ");
+    for (text, message) in [
+        ("field=other&unknown=x", "Unexpected ticket field."),
+        ("field=Project", "Facet field must be project or label."),
+        ("prefix=label", "Facet field must be project or label."),
+    ] {
+        assert_eq!(decode(text).err().unwrap().to_string(), message);
+    }
+}
