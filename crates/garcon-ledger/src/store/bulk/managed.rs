@@ -176,7 +176,7 @@ impl Stage {
             check_work(signal, check)?;
             let batch = batches
                 .encode(&self.view.view_id)
-                .map_err(SeedError::Work)?;
+                .map_err(SeedError::Draft)?;
             let last = !batches.has_more();
             resend = self
                 .run_batch(signal, check, move |entry, view| {
@@ -355,7 +355,7 @@ impl TranscriptLedgerStore {
             if small {
                 let mut batches = Batches::new(input.rows);
                 while batches.has_more() {
-                    batches.encode(&requested_view).map_err(SeedError::Work)?;
+                    batches.encode(&requested_view).map_err(SeedError::Draft)?;
                     if batches.has_more() {
                         yield_to_event_loop().await;
                         check_work(signal, &check)?;

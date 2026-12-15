@@ -7,7 +7,7 @@ use crate::{
     blocking_store::LedgerOpenerError,
     errors::{LedgerCodecError, LedgerError},
     failure_fences::StoreAccessError,
-    staging_views::StagingAbandoned,
+    staging_views::{DraftError, StagingAbandoned},
     store::{
         CurrentViewError, LedgerAdmissionError, LegacyUpgradeRefusal, PinAcquireError,
         ProbeFailure, StoreClosed, WritablePinError,
@@ -39,6 +39,7 @@ pub(crate) enum SeedError<E> {
     Clock(InvalidTimeValue),
     LegacyUpgrade(LegacyUpgradeRefusal),
     Lost(JoinError),
+    Draft(DraftError),
     Work(Box<dyn Error>),
 }
 
@@ -66,6 +67,7 @@ impl SeedError<Infallible> {
             Self::Clock(error) => SeedError::Clock(error),
             Self::LegacyUpgrade(refusal) => SeedError::LegacyUpgrade(refusal),
             Self::Lost(error) => SeedError::Lost(error),
+            Self::Draft(error) => SeedError::Draft(error),
             Self::Work(error) => SeedError::Work(error),
         }
     }
@@ -168,6 +170,7 @@ impl<E: Into<Box<dyn Error>>> From<SeedError<E>> for Box<dyn Error> {
             SeedError::Clock(error) => error.into(),
             SeedError::LegacyUpgrade(refusal) => refusal.into(),
             SeedError::Lost(error) => error.into(),
+            SeedError::Draft(error) => error.into(),
             SeedError::Work(error) => error,
         }
     }

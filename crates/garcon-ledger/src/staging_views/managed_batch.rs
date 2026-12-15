@@ -13,7 +13,7 @@ use crate::{
 };
 
 use super::{
-    EncodedDraft, encode_draft, insert_rows, require_writable_format,
+    DraftError, EncodedDraft, encode_draft, insert_rows, require_writable_format,
     state::{BULK_WRITE_BYTES, BULK_WRITE_ROWS},
 };
 
@@ -45,7 +45,7 @@ impl<'a> Batches<'a> {
         self.cursor < self.drafts.len()
     }
 
-    pub(crate) fn encode(&mut self, view: &TranscriptViewId) -> LedgerResult<Batch> {
+    pub(crate) fn encode(&mut self, view: &TranscriptViewId) -> Result<Batch, DraftError> {
         let first_ordinal = self.cursor as u64 + 1;
         let mut rows = Vec::new();
         let mut materialized = Vec::new();
@@ -60,7 +60,10 @@ impl<'a> Batches<'a> {
                 self.pending = Some(row);
                 break;
             }
-            materialized.push(row.materialize(view, self.cursor as u64 + 1)?);
+            materialized.push(
+                row.materialize(view, self.cursor as u64 + 1)
+                    .map_err(DraftError::Codec)?,
+            );
             bytes += size;
             rows.push(row.encoded);
             self.cursor += 1;

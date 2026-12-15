@@ -440,7 +440,10 @@ async fn managed_seed_keeps_order_and_deduplicates_across_batches() {
             .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
         assert_eq!(persisted, (0..501).map(|id| (id + 1, format!("client-{id}"))).collect::<Vec<_>>());
         let invalid = [managed_row(0), managed_row(0)];
-        assert!(store.seed_current_view(&key, seed(&invalid)).await.is_err());
+        assert!(matches!(
+            store.seed_managed_with(&key, seed(&invalid), None, || Ok::<(), std::convert::Infallible>(()), |_, _, _| Ok(())).await,
+            Err(seed_error::SeedError::Draft(crate::staging_views::DraftError::Ledger(LedgerError::Schema(_))))
+        ));
         let invalid_boundary = InitializeViewInput { content_start_ordinal: 3, ..seed(&[]) };
         assert!(store.seed_current_view(&key, invalid_boundary).await.is_err());
         assert_eq!(store.existing_current_view("ledger").unwrap(), Some(view));
