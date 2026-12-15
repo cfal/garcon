@@ -213,7 +213,13 @@ describe('Rust packaging', () => {
     const manifest = Bun.TOML.parse(await Bun.file(path.join(repoRoot, 'Cargo.toml')).text());
     expect(manifest.profile).toEqual({
       [shippedRustProfile]: { inherits: 'release', lto: 'thin', 'codegen-units': 1, panic: 'unwind' },
-      'ci-test': { inherits: 'release', 'debug-assertions': true, 'overflow-checks': true },
+      'ci-test': {
+        inherits: 'release',
+        'opt-level': 1,
+        'debug-assertions': true,
+        'overflow-checks': true,
+        package: { '*': { 'opt-level': 3 } },
+      },
     });
   });
 

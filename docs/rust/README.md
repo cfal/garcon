@@ -94,8 +94,10 @@ name functions. The host bundle, the static executor package and the
 Docker image's Rust stage build it into `target/dist/` (or
 `target/<triple>/dist/`), and the [benchmark driver](../../parity/bench.ts) reads
 that directory. Source launches stay on `release`, which links much faster.
-CI runs the workspace tests on the `ci-test` profile: `release` with debug
-assertions and integer overflow checks enabled. The Codex Code Mode parser's
+CI runs workspace tests with `ci-test`, which inherits from `release` and
+enables debug assertions and integer overflow checks. To reduce compile time,
+workspace members use optimization level 1 while dependencies outside the
+workspace keep level 3. The Codex Code Mode parser's
 stack tests also run on `release`, because its production stack budgets
 depend on debug assertions. A test latency bound relaxes only for an
 unoptimized build, read from `garcon_base::UNOPTIMIZED_BUILD` rather than
