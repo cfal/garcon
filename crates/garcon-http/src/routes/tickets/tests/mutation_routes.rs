@@ -459,6 +459,58 @@ async fn returns_conflict_snapshots_and_typed_policies_without_raw_storage_error
         .await;
 }
 
+#[test]
+fn answers_every_ticket_error_code_with_its_policy_status_and_exact_bytes() {
+    let table = [
+        (ErrorCode::TICKET_VALIDATION_FAILED, 400, false),
+        (ErrorCode::TICKET_UNAUTHORIZED, 401, false),
+        (ErrorCode::TICKET_FORBIDDEN, 403, false),
+        (ErrorCode::TICKET_COMMANDS_DISABLED, 403, false),
+        (ErrorCode::TICKET_NOT_FOUND, 404, false),
+        (ErrorCode::TICKET_COMMENT_NOT_FOUND, 404, false),
+        (ErrorCode::TICKET_CHAT_NOT_FOUND, 404, false),
+        (ErrorCode::TICKET_STORE_CHANGED, 409, false),
+        (ErrorCode::TICKET_REVISION_CONFLICT, 409, false),
+        (ErrorCode::TICKET_COMMENT_REVISION_CONFLICT, 409, false),
+        (ErrorCode::TICKET_ALREADY_CLAIMED, 409, false),
+        (ErrorCode::TICKET_REQUEST_CONFLICT, 409, false),
+        (ErrorCode::TICKET_RELATIONSHIP_CYCLE, 409, false),
+        (ErrorCode::TICKET_INVALID_TRANSITION, 409, false),
+        (ErrorCode::TICKET_LIMIT_REACHED, 409, false),
+        (ErrorCode::TICKET_SOURCE_UNAVAILABLE, 409, false),
+        (ErrorCode::TICKET_COLLECTION_CHANGED, 409, true),
+        (ErrorCode::TICKET_REQUEST_TOO_LARGE, 413, false),
+        (ErrorCode::TICKET_RESULT_TOO_LARGE, 413, false),
+        (ErrorCode::TICKET_PROJECT_UNAVAILABLE, 503, true),
+        (ErrorCode::TICKET_STORAGE_UNAVAILABLE, 503, false),
+        (ErrorCode::TICKET_INTERNAL_ERROR, 500, false),
+    ];
+    let mut tabled: Vec<_> = table.iter().map(|&(code, _, _)| code.as_str()).collect();
+    tabled.sort_unstable();
+    let mut registered: Vec<_> = ERROR_CODES
+        .iter()
+        .filter(|&&code| TicketErrorCode::try_from(code).is_ok())
+        .map(|code| code.as_str())
+        .collect();
+    registered.sort_unstable();
+    assert_eq!(tabled, registered);
+    for (code, status, retryable) in table {
+        let reply = ticket_error_response(ticket_error(code, "Synthetic refusal").into()).unwrap();
+        assert_eq!(reply.status().as_u16(), status, "{code}");
+        assert_eq!(reply.headers().len(), 2, "{code}");
+        assert_eq!(reply.headers()[CONTENT_TYPE], "application/json", "{code}");
+        assert_eq!(reply.headers()[CACHE_CONTROL], "no-store", "{code}");
+        assert_eq!(
+            str::from_utf8(reply.body().as_deref().unwrap()).unwrap(),
+            format!(
+                r#"{{"success":false,"error":"Synthetic refusal","errorCode":"{}","retryable":{retryable}}}"#,
+                code.as_str(),
+            ),
+            "{code}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn packs_a_requested_100_escape_heavy_summaries_into_legal_pages_without_skipped_records() {
     LocalSet::new().run_until(async {
