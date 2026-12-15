@@ -341,9 +341,10 @@ a healthy primary.
 
 To watch beside a chat, keep the chat on the left and use the right pane's
 **Browser tab actions** (globe) → **Open browser tabs** → the agent's tab.
-If the globe is hidden, use the pane's **+** menu. On mobile, choose
-**Browser** in the bottom navigation to open a listed tab or create one
-on a chosen executor.
+If the globe is hidden, use the pane's **+** menu. On mobile, turn on
+**Browser** under **Settings > Appearance > Mobile navigation bar**, then
+choose **Browser** in the bottom navigation to open a listed tab or create
+one on a chosen executor.
 
 While the agent holds the tab, the live page stays visible below a status
 bar. Watching neither sends input nor resizes the page. Choose **Take

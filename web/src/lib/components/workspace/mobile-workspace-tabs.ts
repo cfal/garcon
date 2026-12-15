@@ -14,19 +14,29 @@ export type MobileWorkspaceTabDefinition = {
 	extra?: MobileNavigationExtra;
 };
 
-export const MOBILE_WORKSPACE_TABS: MobileWorkspaceTabDefinition[] = [
-	{ id: 'chat', label: m.sidebar_navigation_chat, icon: MessageSquare },
-	{ id: 'git', label: m.sidebar_navigation_git, icon: GitBranch },
-	{ id: 'files', label: m.sidebar_navigation_files, icon: FolderOpen },
-	{ id: 'terminal', label: m.sidebar_navigation_terminal, icon: Terminal, extra: 'terminal' },
-	{ id: 'workflows', label: m.workflow_sidebar_title, icon: Workflow, extra: 'workflows' },
-];
-
 export const MOBILE_NAVIGATION_EXTRA_LABELS: Record<MobileNavigationExtra, () => string> = {
 	terminal: m.sidebar_navigation_terminal,
 	workflows: m.workflow_sidebar_title,
 	browser: m.workspace_surface_browser,
 };
+
+export const MOBILE_WORKSPACE_TABS: MobileWorkspaceTabDefinition[] = [
+	{ id: 'chat', label: m.sidebar_navigation_chat, icon: MessageSquare },
+	{ id: 'git', label: m.sidebar_navigation_git, icon: GitBranch },
+	{ id: 'files', label: m.sidebar_navigation_files, icon: FolderOpen },
+	{
+		id: 'terminal',
+		label: MOBILE_NAVIGATION_EXTRA_LABELS.terminal,
+		icon: Terminal,
+		extra: 'terminal',
+	},
+	{
+		id: 'workflows',
+		label: MOBILE_NAVIGATION_EXTRA_LABELS.workflows,
+		icon: Workflow,
+		extra: 'workflows',
+	},
+];
 
 export function visibleMobileWorkspaceTabs(
 	extras: readonly MobileNavigationExtra[],

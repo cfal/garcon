@@ -1226,6 +1226,11 @@ describe('AppShell responsive workspace binding', () => {
 			render(AppShell);
 			const bottomBar = screen.getByTestId('bottom-tab-bar-stub');
 			expect(bottomBar.getAttribute('data-active-item')).toBe(kind);
+			expect(bottomBar.getAttribute('data-extras')).toBe('');
+			const settings = testContext.current!.localSettings as AppShellLocalSettingsState;
+			settings.mobileNavigationExtras = ['terminal', 'browser'];
+			await tick();
+			expect(bottomBar.getAttribute('data-extras')).toBe('terminal browser');
 			await fireEvent.click(screen.getByRole('button', { name: `Select ${label} tab` }));
 			expect(workspace.focusedMobileSingletons).toContain(kind);
 		},
