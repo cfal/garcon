@@ -193,6 +193,9 @@ describe('BrowserViewerController', () => {
 		const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
 		try {
 			port.sink?.(frame(1, port));
+			await settle();
+			expect(port.acks).toEqual([1]);
+			expect(decodeFrame).toHaveBeenCalledOnce();
 			port.sink?.(frame(2, port));
 			await vi.advanceTimersByTimeAsync(0);
 			expect(port.acks).toEqual([1, 2]);
@@ -210,6 +213,8 @@ describe('BrowserViewerController', () => {
 		const stop = controller.watch();
 		port.sink?.(frame(1, port));
 		stop();
+		expect(port.acks).toEqual([1]);
+		expect(vi.getTimerCount()).toBe(0);
 		controller.watch();
 		port.sink?.(frame(2, port));
 		await settle();
@@ -288,55 +293,95 @@ describe('BrowserViewerController', () => {
 		expect(closed).toEqual(['frame-1']);
 	});
 
-	it('releases credit at five seconds and bounds unfinished decodes until one settles', async () => {
+	it('pauses at the replacement deadline when the old native decode still occupies a slot', async () => {
 		vi.useFakeTimers();
 		const { controller, port, finishDecode, drawn, closed, decodes } = setup();
 		controller.watch();
 		port.sink?.(frame(1, port));
+		await vi.advanceTimersByTimeAsync(2000);
 		port.sink?.(frame(2, port));
-		await vi.advanceTimersByTimeAsync(4999);
-		expect(port.acks).toEqual([]);
-		await vi.advanceTimersByTimeAsync(1);
 		expect(port.acks).toEqual([1]);
-		await vi.advanceTimersByTimeAsync(5000);
-		port.sink?.(frame(3, port));
-		await settle();
+		expect(decodes.size).toBe(2);
+		expect(vi.getTimerCount()).toBe(1);
+		await vi.advanceTimersByTimeAsync(4999);
+		expect(port.acks).toEqual([1]);
+		await vi.advanceTimersByTimeAsync(1);
 		expect(port.acks).toEqual([1, 2]);
 		expect(port.sink).toBeNull();
-		expect(decodes.size).toBe(2);
+		expect(controller.decodePaused).toBe(true);
 		finishDecode('frame-1');
 		await settle();
 		controller.watch();
-		port.sink?.(frame(4, port));
-		finishDecode('frame-4');
+		port.sink?.(frame(3, port));
+		finishDecode('frame-3');
 		await settle();
-		expect(drawn).toEqual(['frame-4']);
-		expect(closed).toEqual(['frame-1', 'frame-4']);
+		finishDecode('frame-2');
+		await settle();
+		expect(drawn).toEqual(['frame-3']);
+		expect(closed).toEqual(['frame-1', 'frame-3', 'frame-2']);
+		expect(port.acks).toEqual([1, 2, 3]);
 		expect(vi.getTimerCount()).toBe(0);
 	});
 
-	it('draws the newest waiting frame and acknowledges each drawn frame after drawing', async () => {
+	it('paints the replacement immediately and closes the obsolete bitmap even if both report current', async () => {
 		const { port, controller, decodes, drawn, closed, finishDecode } = setup();
 		const stop = controller.watch();
 		port.sink?.(frame(1, port));
 		port.sink?.(frame(2, port));
-		port.sink?.(frame(3, port));
-		expect([...decodes.keys()]).toEqual(['frame-1']);
-		expect(port.acks).toEqual([2]);
+		expect([...decodes.keys()]).toEqual(['frame-1', 'frame-2']);
+		expect(port.acks).toEqual([1]);
+		finishDecode('frame-2');
+		await settle();
+		expect(drawn).toEqual(['frame-2']);
+		expect(port.acks).toEqual([1, 2]);
 		finishDecode('frame-1');
 		await settle();
-		expect(drawn).toEqual(['frame-1']);
-		expect(port.acks).toEqual([2, 1]);
-		expect([...decodes.keys()]).toEqual(['frame-3']);
-		finishDecode('frame-3');
-		await settle();
-		expect(drawn).toEqual(['frame-1', 'frame-3']);
-		expect(closed).toEqual(['frame-1', 'frame-3']);
-		expect(port.acks).toEqual([2, 1, 3]);
+		expect(drawn).toEqual(['frame-2']);
+		expect(closed).toEqual(['frame-2', 'frame-1']);
+		expect(port.acks).toEqual([1, 2]);
 		expect(controller.hasFrame).toBe(true);
 		expect(controller.page).toEqual({ width: 800, height: 600 });
 		stop();
 		expect(port.sink).toBeNull();
+	});
+
+	it('keeps a replacement current when the old socket resolves during its decode', async () => {
+		vi.useFakeTimers();
+		const { port, controller, finishDecode, drawn, closed } = setup();
+		controller.watch();
+		let current = true;
+		port.sink?.({ ...frame(1, port), isCurrent: () => current });
+		current = false;
+		port.sink?.({ ...frame(2, port), watchId: 'replacement' });
+		finishDecode('frame-1');
+		await settle();
+		expect(drawn).toEqual([]);
+		expect(closed).toEqual(['frame-1']);
+		expect(port.acks).toEqual([1]);
+		expect(vi.getTimerCount()).toBe(1);
+		finishDecode('frame-2');
+		await settle();
+		expect(drawn).toEqual(['frame-2']);
+		expect(port.acks).toEqual([1, 2]);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it('discards a retired socket frame at its deadline without retrying or pausing', async () => {
+		vi.useFakeTimers();
+		const { port, controller, decodes, finishDecode, closed } = setup();
+		controller.watch();
+		let current = true;
+		port.sink?.({ ...frame(1, port), isCurrent: () => current });
+		const original = decodes.get('frame-1');
+		current = false;
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(decodes.get('frame-1')).toBe(original);
+		expect(port.acks).toEqual([1]);
+		expect(controller.decodePaused).toBe(false);
+		expect(vi.getTimerCount()).toBe(0);
+		finishDecode('frame-1');
+		await settle();
+		expect(closed).toEqual(['frame-1']);
 	});
 
 	it('maps pointer input to page coordinates and coalesces moves per animation frame', async () => {
