@@ -13,8 +13,6 @@ use garcon_base::panic_containment::defer;
 use garcon_base::panic_containment::{contain_sync, test_fault};
 use garcon_interface::resources::ExecutorResult;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
-#[cfg(all(test, unix))]
-use tokio::sync::Semaphore;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -220,34 +218,20 @@ impl Drop for ReapChild {
 #[error("PTY spawn failed")]
 struct PtySpawnError(#[source] Box<dyn std::error::Error + Send + Sync>);
 
-#[cfg(test)]
-thread_local! {
-    static REFUSED_THREAD: std::cell::RefCell<Option<&'static str>> =
-        const { std::cell::RefCell::new(None) };
-    static THREAD_FAULT: std::cell::Cell<Option<(&'static str, usize)>> =
-        const { std::cell::Cell::new(None) };
+trait ThreadStarter {
+    fn spawn(&self, name: &str, body: impl FnOnce() + Send + 'static) -> io::Result<()>;
 }
 
-fn start_thread(name: &str, body: impl FnOnce() + Send + 'static) -> io::Result<()> {
-    #[cfg(test)]
-    if REFUSED_THREAD.with(|refused| refused.borrow().is_some_and(|refused| refused == name)) {
-        return Err(io::Error::other(format!(
-            "synthetic refusal of the {name} thread"
-        )));
+struct NativeThreads;
+
+impl ThreadStarter for NativeThreads {
+    fn spawn(&self, name: &str, body: impl FnOnce() + Send + 'static) -> io::Result<()> {
+        std::thread::Builder::new()
+            .name(name.to_owned())
+            .stack_size(PTY_THREAD_STACK_BYTES)
+            .spawn(body)
+            .map(|_| ())
     }
-    #[cfg(test)]
-    let body = {
-        let fault = THREAD_FAULT.get();
-        move || {
-            let _fault = fault.map(|(site, times)| test_fault::arm_times(site, times));
-            body();
-        }
-    };
-    std::thread::Builder::new()
-        .name(name.to_owned())
-        .stack_size(PTY_THREAD_STACK_BYTES)
-        .spawn(body)
-        .map(|_| ())
 }
 
 fn launch(command: PtyCommand) -> io::Result<(NativePty, mpsc::Receiver<PtyEvent>)> {
@@ -280,7 +264,7 @@ fn launch(command: PtyCommand) -> io::Result<(NativePty, mpsc::Receiver<PtyEvent
         failed: AtomicBool::new(false),
     });
     let (sender, receiver) = mpsc::channel(OUTPUT_QUEUE);
-    let instructions = start(Arc::clone(&handles), reader, child, sender)?;
+    let instructions = start(&NativeThreads, Arc::clone(&handles), reader, child, sender)?;
     Ok((
         NativePty {
             handles,
@@ -291,14 +275,16 @@ fn launch(command: PtyCommand) -> io::Result<(NativePty, mpsc::Receiver<PtyEvent
 }
 
 fn start(
+    threads: &impl ThreadStarter,
     handles: Arc<Handles>,
     reader: Reader,
     child: ReapChild,
     sender: mpsc::Sender<PtyEvent>,
 ) -> io::Result<Sender<Instruction>> {
     let (instructions, pending) = std::sync::mpsc::channel();
-    let started = start_reader(reader, child, Arc::clone(&handles), sender).and_then(|()| {
-        start_thread("garcon-pty-send", {
+    let reading = start_reader(threads, reader, child, Arc::clone(&handles), sender);
+    let started = reading.and_then(|()| {
+        threads.spawn("garcon-pty-send", {
             let handles = Arc::clone(&handles);
             move || {
                 contain_thread("terminals.pty_writer", &handles, || {
@@ -375,12 +361,13 @@ fn open_reader(master: &dyn MasterPty) -> io::Result<std::fs::File> {
 
 #[cfg(unix)]
 fn start_reader(
+    threads: &impl ThreadStarter,
     mut reader: std::fs::File,
     child: ReapChild,
     handles: Arc<Handles>,
     sender: mpsc::Sender<PtyEvent>,
 ) -> io::Result<()> {
-    start_thread("garcon-pty", move || {
+    threads.spawn("garcon-pty", move || {
         use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
         let mut output = Output::new(sender, Arc::clone(&handles));
@@ -450,13 +437,14 @@ fn open_reader(master: &dyn MasterPty) -> io::Result<Box<dyn Read + Send>> {
 
 #[cfg(windows)]
 fn start_reader(
+    threads: &impl ThreadStarter,
     mut reader: Box<dyn Read + Send>,
     child: ReapChild,
     handles: Arc<Handles>,
     sender: mpsc::Sender<PtyEvent>,
 ) -> io::Result<()> {
     let (done, status) = std::sync::mpsc::sync_channel(1);
-    start_thread("garcon-pty-read", {
+    threads.spawn("garcon-pty-read", {
         let handles = Arc::clone(&handles);
         move || {
             let mut output = Output::new(sender, Arc::clone(&handles));
@@ -488,7 +476,7 @@ fn start_reader(
             }
         }
     })?;
-    start_thread("garcon-pty-wait", move || {
+    threads.spawn("garcon-pty-wait", move || {
         let close = defer(|| drop(lock(&handles.master).ok().and_then(|mut slot| slot.take())));
         let mut child = child;
         let mut code = None;
@@ -511,9 +499,6 @@ fn start_reader(
     })
 }
 
-#[cfg(all(test, unix))]
-pub(super) static REAL_PTY: Semaphore = Semaphore::const_new(1);
-
 #[cfg(test)]
 mod thread_refusal_tests {
     use portable_pty::{ChildKiller, ExitStatus};
@@ -521,6 +506,28 @@ mod thread_refusal_tests {
     use tokio::time::timeout;
 
     use super::*;
+    #[cfg(unix)]
+    use crate::terminals::tests::REAL_PTY;
+
+    enum ThreadFault {
+        Refuse(&'static str),
+        Panic(&'static str, usize),
+    }
+
+    impl ThreadStarter for ThreadFault {
+        fn spawn(&self, name: &str, body: impl FnOnce() + Send + 'static) -> io::Result<()> {
+            match *self {
+                Self::Refuse(target) if target == name => Err(io::Error::other(format!(
+                    "synthetic refusal of the {name} thread"
+                ))),
+                Self::Refuse(_) => NativeThreads.spawn(name, body),
+                Self::Panic(site, times) => NativeThreads.spawn(name, move || {
+                    let _fault = test_fault::arm_times(site, times);
+                    body();
+                }),
+            }
+        }
+    }
 
     #[derive(Clone, Debug)]
     struct RunningChild {
@@ -580,9 +587,8 @@ mod thread_refusal_tests {
         let reader = std::fs::File::open("/dev/null").unwrap();
         #[cfg(windows)]
         let reader = Box::new(io::empty());
-        REFUSED_THREAD.with(|refused| *refused.borrow_mut() = Some(name));
-        let result = start(Arc::clone(&handles), reader, child, sender);
-        REFUSED_THREAD.with(|refused| *refused.borrow_mut() = None);
+        let fault = ThreadFault::Refuse(name);
+        let result = start(&fault, Arc::clone(&handles), reader, child, sender);
         let Err(error) = result else {
             handles.stopped.cancel();
             panic!("the {name} thread start must fail");
@@ -646,7 +652,8 @@ mod thread_refusal_tests {
         }));
         let (sender, mut receiver) = mpsc::channel(OUTPUT_QUEUE);
         let reader = std::fs::File::from(OwnedFd::from(reader));
-        let instructions = start(Arc::clone(&handles), reader, child, sender).unwrap();
+        let instructions =
+            start(&NativeThreads, Arc::clone(&handles), reader, child, sender).unwrap();
 
         let chunk = [b'x'; READ_BYTES];
         let taken = timeout(Duration::from_secs(20), async {
@@ -707,9 +714,8 @@ mod thread_refusal_tests {
         let reader = std::fs::File::open("/dev/null").unwrap();
         #[cfg(windows)]
         let reader = Box::new(io::empty());
-        THREAD_FAULT.set(Some((site, panics)));
-        let started = start(Arc::clone(&handles), reader, child, sender);
-        THREAD_FAULT.set(None);
+        let fault = ThreadFault::Panic(site, panics);
+        let started = start(&fault, Arc::clone(&handles), reader, child, sender);
         let pty = NativePty {
             handles: Arc::clone(&handles),
             instructions: started.unwrap(),
@@ -722,6 +728,7 @@ mod thread_refusal_tests {
         .await
         .expect("the child is reaped and one exit without a code is reported");
         assert!(handles.stopped.is_cancelled());
+        assert!(handles.failed());
         assert_eq!(
             pty.write("late".into()).unwrap_err().to_string(),
             "Terminal PTY is closed"
@@ -779,6 +786,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
+    use crate::terminals::tests::REAL_PTY;
 
     fn shell(file: &str, program: &str) -> PtyCommand {
         PtyCommand {

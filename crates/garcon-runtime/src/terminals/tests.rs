@@ -29,11 +29,12 @@ use tokio::task::LocalSet;
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
-#[cfg(unix)]
-use super::pty::REAL_PTY;
 use super::pty::{PtyCommand, PtyControl, PtyEvent, SpawnedPty};
 use super::runtime::{TerminalRuntime, TerminalService};
 use super::terminal_manager::{TerminalManager, TerminalManagerOptions};
+
+#[cfg(unix)]
+pub(super) static REAL_PTY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 const REMOTE: &str = "12345678-1234-4abc-8abd-1234567890ab";
 
