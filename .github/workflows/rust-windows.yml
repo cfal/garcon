@@ -5,12 +5,20 @@ on:
     branches: [main, rust-server]
   pull_request:
   workflow_dispatch:
+    inputs:
+      smoke:
+        description: Smoke suite
+        type: choice
+        default: windows-smoke
+        options:
+          - windows-smoke
+          - linux-aarch64-musl
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.smoke || 'windows-smoke' }}
   cancel-in-progress: true
 
 env:
@@ -18,6 +26,7 @@ env:
 
 jobs:
   windows-smoke:
+    if: github.event_name != 'workflow_dispatch' || inputs.smoke == 'windows-smoke'
     runs-on: windows-latest
     timeout-minutes: 105
     env:
@@ -392,3 +401,40 @@ jobs:
           Get-Content $log
           if ($result -ne 0) { exit $result }
           if (-not (Select-String -Quiet -Path $log -Pattern '^\s*6 pass\s*$')) { throw 'Expected all six CLI process cases to execute and pass' }
+
+  linux-aarch64-musl:
+    if: github.event_name == 'workflow_dispatch' && inputs.smoke == 'linux-aarch64-musl'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: aarch64-unknown-linux-musl
+      - name: Build Linux aarch64 musl executor
+        run: |
+          test "$(uname -m)" = aarch64
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          cargo xtask dist aarch64-musl --executor-only
+      - name: Prepare native controller and evaluation probe
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          cargo build --locked --bin garcon-controller --bin garcon-executor
+          cp garcon-web.tar target/debug/
+          bun scripts/packaged-worker-probe.js
+      - name: Smoke extracted Linux aarch64 musl executor
+        run: |
+          package=$(mktemp -d)
+          tar -xzf dist/smoke-aarch64-musl.tar.gz -C "$package"
+          bun scripts/verify-arm64-executor.ts "$package"
+          bun scripts/smoke-rust-processes.js target/debug --static-executor "$package/garcon-executor-linux-aarch64-musl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-aarch64-musl
+          path: dist/smoke-aarch64-musl.tar.gz
+          if-no-files-found: error

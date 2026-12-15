@@ -2,6 +2,7 @@
 set -euo pipefail
 
 libc=${1:-glibc}
+suffix=x86_64-$libc
 case "$libc" in
   glibc)
     target=x86_64-unknown-linux-gnu
@@ -12,7 +13,24 @@ case "$libc" in
     export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
     export CC_x86_64_unknown_linux_musl=musl-gcc
     ;;
-  *) echo "Expected glibc or musl" >&2; exit 1 ;;
+  aarch64-musl)
+    [[ ${2:-} == --executor-only && $(uname -m) == aarch64 ]] || { echo "Expected native aarch64 and --executor-only" >&2; exit 1; }
+    target=aarch64-unknown-linux-musl
+    suffix=aarch64-musl
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
+    export CC_aarch64_unknown_linux_musl=musl-gcc
+    atomic_flag=-mno-outline-atomics
+    export CFLAGS_aarch64_unknown_linux_musl="${CFLAGS_aarch64_unknown_linux_musl:+$CFLAGS_aarch64_unknown_linux_musl }$atomic_flag"
+    musl-gcc "$atomic_flag" -static -x c -o /dev/null - <<'C'
+int main(void) {
+    unsigned long long count = 0;
+    unsigned char flag = 0;
+    return __atomic_fetch_add(&count, 1, __ATOMIC_RELAXED)
+        + __atomic_fetch_add(&flag, 1, __ATOMIC_RELAXED);
+}
+C
+    ;;
+  *) echo "Expected glibc, musl or aarch64-musl" >&2; exit 1 ;;
 esac
 
 if (( $# > 2 )) || [[ -n ${2:-} && $2 != --executor-only ]]; then
@@ -41,9 +59,14 @@ mkdir -p dist
 stage=$(mktemp -d dist/.linux-XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/executor"
-executable=garcon-executor-linux-x86_64-$libc
+executable=garcon-executor-linux-$suffix
 install -m755 "$bin/garcon-executor" "$stage/executor/$executable"
 (cd "$stage/executor" && sha256sum "$executable" > "$executable.sha256")
+if [[ $libc == aarch64-musl ]]; then
+  install -m644 LICENSE "$stage/executor/LICENSE"
+  tar -czf dist/smoke-aarch64-musl.tar.gz -C "$stage/executor" .
+  exit 0
+fi
 rm -rf dist/rust-static-executor
 mv "$stage/executor" dist/rust-static-executor
 if [[ ${2:-} == --executor-only ]]; then exit 0; fi

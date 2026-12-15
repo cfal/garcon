@@ -148,3 +148,5 @@ The controller owns chats, ledgers, queues, schedules, provider configuration/cr
 
 Use direct module imports. Keep tests and private fixtures beside their owning
 concern rather than introducing barrel modules or compatibility re-exports.
+
+The opt-in ARM64 executor path uses `scripts/build-linux.sh` via xtask, `scripts/verify-arm64-executor.ts` for the single-executor archive inventory and ELF checks, and `scripts/smoke-rust-processes.js` for evaluation and connection checks.

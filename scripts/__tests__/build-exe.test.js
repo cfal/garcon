@@ -416,3 +416,12 @@ echo "test result: ok. $passed passed; 0 failed;"
     expect(parity.jobs['rust-parity'].steps.map(step => step.run ?? '').join('\n')).not.toMatch(/cargo (?:fmt|clippy)\b/);
   });
 });
+
+test('ARM smoke packaging is dispatch-only and isolated from build-exe', async () => {
+  const smoke = await readWorkflow('rust-windows');
+  const job = smoke.jobs['linux-aarch64-musl'];
+  expect(job.if).toBe("github.event_name == 'workflow_dispatch' && inputs.smoke == 'linux-aarch64-musl'");
+  expect(smoke.permissions).toEqual({ contents: 'read' });
+  expect(job.steps.at(-1).with.name).toBe('smoke-aarch64-musl');
+  expect(JSON.stringify(await readWorkflow('build-exe'))).not.toContain('smoke-aarch64-musl');
+});

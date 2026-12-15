@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { armExecutor } from './verify-arm64-executor.ts';
 import { smokePackagedWorker } from './packaged-worker-probe.js';
 import { linuxLibcs, staticExecutorName, verifyHostLicenses } from './rust-packaging.js';
 import { basename, delimiter, join, resolve } from 'node:path';
@@ -124,7 +125,7 @@ async function readTicketFromPty(origin, terminal, inventory, executorId, projec
 
 let failed = false;
 try {
-  const libc = linuxLibcs.find(libc => basename(executor) === staticExecutorName(libc));
+  const libc = basename(executor) === armExecutor ? 'musl' : linuxLibcs.find(libc => basename(executor) === staticExecutorName(libc));
   if (staticExecutor) assert.ok(libc, 'Unexpected standalone executor name');
   for (const host of [controller, executor]) {
     await verifyHostLicenses(host, root);
