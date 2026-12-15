@@ -5,6 +5,14 @@ use crate::rpc_lane::BulkControlType;
 
 use super::*;
 
+impl MessageSession {
+    pub(crate) fn only_queued_frame(&self) -> String {
+        let state = self.state.borrow();
+        assert_eq!(state.pending.len(), 1);
+        state.pending[0].body.clone()
+    }
+}
+
 #[derive(Default)]
 struct TestSocket {
     writable: Cell<bool>,
