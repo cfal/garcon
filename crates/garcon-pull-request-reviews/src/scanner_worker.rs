@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use garcon_base::{
     errors::{ErrorInput, error_message},
     log::{Logger, create_logger},
-    panic_containment::{PanicReport, ScopeGuard, contain_future, defer},
+    panic_containment::{PanicReport, ScopeGuard, contain_future, defer, test_fault},
     tracked_tasks::TrackedTasks,
 };
 use garcon_contract::{
@@ -51,6 +51,7 @@ use super::{GhServiceSource, storage::ReviewStorage};
 #[cfg(test)]
 mod tests;
 
+pub(crate) const BEFORE_EVALUATION: &str = "pull_request_reviews.before_evaluation";
 const TICK: Duration = Duration::from_secs(30);
 const SCAN_INTERVAL_MS: i64 = PULL_REQUEST_REVIEW_SCAN_INTERVAL_MINUTES as i64 * 60_000;
 const MAX_CONCURRENT_SCANS: usize = 4;
@@ -96,20 +97,12 @@ struct State {
     generation: u64,
 }
 
-#[cfg(test)]
-struct EvaluationHold {
-    entered: tokio::sync::oneshot::Sender<()>,
-    release: tokio::sync::oneshot::Receiver<()>,
-}
-
 pub(crate) struct PullRequestReviewScanner {
     deps: PullRequestReviewScannerDeps,
     state: RefCell<State>,
     dispatching: Cell<bool>,
     dispatch_pending: Cell<bool>,
     observe_browser: OnceCell<Rc<dyn ObservePullRequestScan>>,
-    #[cfg(test)]
-    before_evaluation: Cell<Option<EvaluationHold>>,
 }
 
 enum ScanRepository {
@@ -169,33 +162,11 @@ impl PullRequestReviewScanner {
             dispatching: Cell::new(false),
             dispatch_pending: Cell::new(false),
             observe_browser: OnceCell::new(),
-            #[cfg(test)]
-            before_evaluation: Cell::new(None),
         }
     }
 
     pub(crate) fn bind_browser_observer(&self, observer: Rc<dyn ObservePullRequestScan>) {
         assert!(self.observe_browser.set(observer).is_ok());
-    }
-
-    #[cfg(test)]
-    pub(super) fn hold_before_evaluation(
-        &self,
-    ) -> (
-        tokio::sync::oneshot::Receiver<()>,
-        tokio::sync::oneshot::Sender<()>,
-    ) {
-        let (entered, observed) = tokio::sync::oneshot::channel();
-        let (release, wait) = tokio::sync::oneshot::channel();
-        assert!(
-            self.before_evaluation
-                .replace(Some(EvaluationHold {
-                    entered,
-                    release: wait
-                }))
-                .is_none()
-        );
-        (observed, release)
     }
 
     #[cfg(test)]
@@ -535,11 +506,7 @@ impl PullRequestReviewScanner {
                 return Ok(());
             }
         };
-        #[cfg(test)]
-        if let Some(EvaluationHold { entered, release }) = self.before_evaluation.take() {
-            let _ = entered.send(());
-            let _ = release.await;
-        }
+        test_fault::reach(BEFORE_EVALUATION, &repository.id).await;
         self.evaluate(&repository, pulls, checkpoint, generation)
             .await?;
         (self.deps.pump)();
