@@ -1,10 +1,11 @@
 use garcon_js::trim;
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::agents::AgentId;
 use crate::chat_id::ChatId;
-use crate::executors::{ExecutorId, parse_executor_id};
+use crate::executors::{ExecutorId, LOCAL_EXECUTOR_ID, is_executor_id_text};
+use crate::{safe_id::SafeId, strict_json};
 
 pub(crate) const NATIVE_SESSION_ID_MAX_BYTES: usize = 256;
 
@@ -37,9 +38,12 @@ impl NativeSessionLookupValidationError {
 }
 
 pub fn parse_native_session_id(value: &Value) -> Result<&str, NativeSessionLookupValidationError> {
+    validate_session_id(value.as_str())
+}
+
+fn validate_session_id(value: Option<&str>) -> Result<&str, NativeSessionLookupValidationError> {
     use NativeSessionLookupValidationError as Error;
     let id = value
-        .as_str()
         .filter(|id| !trim(id).is_empty())
         .ok_or_else(|| Error::new("nativeSessionId is required"))?;
     if id.len() > NATIVE_SESSION_ID_MAX_BYTES {
@@ -58,30 +62,53 @@ pub fn parse_native_session_id(value: &Value) -> Result<&str, NativeSessionLooku
     Ok(id)
 }
 
-pub fn parse_native_session_lookup_request(
-    value: &Value,
-) -> Result<NativeSessionLookupRequest, NativeSessionLookupValidationError> {
-    use NativeSessionLookupValidationError as Error;
-    let raw = value
-        .as_object()
-        .ok_or_else(|| Error::new("request body must be an object"))?;
-    let native_session_id = parse_native_session_id(&value["nativeSessionId"])?.to_owned();
-    let executor_id = raw
-        .get("executorId")
-        .map(|executor| {
-            parse_executor_id(executor)
-                .ok_or_else(|| Error::new("executorId must be a valid executor ID"))
+#[derive(Default)]
+enum LookupField<T> {
+    #[default]
+    Missing,
+    Invalid,
+    Valid(T),
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for LookupField<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(T::deserialize(deserializer).map_or(Self::Invalid, Self::Valid))
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct LookupInput {
+    native_session_id: LookupField<String>,
+    executor_id: LookupField<Option<ExecutorId>>,
+    agent: LookupField<SafeId>,
+}
+
+impl NativeSessionLookupRequest {
+    pub fn decode(value: &Value) -> Result<Self, NativeSessionLookupValidationError> {
+        use NativeSessionLookupValidationError as Error;
+        let input = strict_json::decode::<LookupInput>(value)
+            .map_err(|_| Error::new("request body must be an object"))?;
+        let native_session_id = validate_session_id(match &input.native_session_id {
+            LookupField::Valid(id) => Some(id.as_str()),
+            _ => None,
+        })?
+        .to_owned();
+        let executor_id = match input.executor_id {
+            LookupField::Missing => None,
+            LookupField::Valid(None) => Some(LOCAL_EXECUTOR_ID.to_owned()),
+            LookupField::Valid(Some(id)) if is_executor_id_text(&id) => Some(id),
+            _ => return Err(Error::new("executorId must be a valid executor ID")),
+        };
+        let agent = match input.agent {
+            LookupField::Missing => None,
+            LookupField::Valid(id) => Some(AgentId::new(id.into_string())),
+            LookupField::Invalid => return Err(Error::new("agent must be a valid agent ID")),
+        };
+        Ok(Self {
+            native_session_id,
+            executor_id,
+            agent,
         })
-        .transpose()?;
-    let agent = raw
-        .get("agent")
-        .map(|agent| {
-            AgentId::parse(agent).ok_or_else(|| Error::new("agent must be a valid agent ID"))
-        })
-        .transpose()?;
-    Ok(NativeSessionLookupRequest {
-        native_session_id,
-        executor_id,
-        agent,
-    })
+    }
 }

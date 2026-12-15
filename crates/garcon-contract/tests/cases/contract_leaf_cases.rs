@@ -156,7 +156,7 @@ fn native_session_lookup_cases_match() {
             "parseNativeSessionId" => parse_native_session_id(&value)
                 .map(json_value)
                 .map_err(error),
-            "parseNativeSessionLookupRequest" => parse_native_session_lookup_request(&value)
+            "parseNativeSessionLookupRequest" => NativeSessionLookupRequest::decode(&value)
                 .map(json_value)
                 .map_err(error),
             "parseNativeSessionLookupResponse" => Ok(plain(

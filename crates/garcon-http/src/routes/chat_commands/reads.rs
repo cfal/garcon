@@ -5,7 +5,7 @@ use garcon_contract::{
     agents::AgentId,
     error_codes::ErrorCode,
     executors::ExecutorId,
-    native_session_lookup::{NativeSessionLookupResponse, parse_native_session_lookup_request},
+    native_session_lookup::{NativeSessionLookupRequest, NativeSessionLookupResponse},
     project_resolution::{ProjectResolution, ProjectUnavailableReason},
 };
 use garcon_interface::{
@@ -86,7 +86,7 @@ fn native_session_lookup_route(
         let lookup = lookup.clone();
         async move {
             let body = request.read_json_body().await?;
-            let input = match parse_native_session_lookup_request(&body) {
+            let input = match NativeSessionLookupRequest::decode(&body) {
                 Ok(input) => input,
                 Err(error) => {
                     return lookup_error(
