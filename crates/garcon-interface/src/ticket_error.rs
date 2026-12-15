@@ -130,12 +130,7 @@ pub fn ticket_refusal<'a>(error: &'a (dyn Error + 'static)) -> Option<TicketRefu
     let domain = crate::domain_error::as_domain_error(error)?;
     let conflict = error.downcast_ref::<TicketDomainError>();
     Some(TicketRefusal {
-        refusal: PublicRefusal {
-            status: ErrorStatus::or_internal_server_error(domain.status).as_u16(),
-            code: domain.code.as_str(),
-            message: &domain.message,
-            retryable: domain.retryable,
-        },
+        refusal: domain.public_refusal(),
         current_ticket: conflict.and_then(|error| error.current_ticket.as_ref()),
         current_comment: conflict.and_then(|error| error.current_comment.as_ref()),
     })

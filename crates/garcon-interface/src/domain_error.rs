@@ -4,8 +4,10 @@ use std::rc::Rc;
 
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::{
-    chat_view::ChatHistoryState, error_codes::ErrorCode,
+    chat_view::ChatHistoryState,
+    error_codes::ErrorCode,
     project_resolution::ProjectUnavailableReason,
+    public_refusal::{ErrorStatus, PublicRefusal},
 };
 
 pub type AssertAuthority = Rc<dyn Fn() -> Result<(), DomainError>>;
@@ -97,6 +99,15 @@ impl DomainError {
         DomainError {
             cause: Some(cause),
             ..self
+        }
+    }
+
+    pub fn public_refusal(&self) -> PublicRefusal<'_> {
+        PublicRefusal {
+            status: ErrorStatus::or_internal_server_error(self.status).as_u16(),
+            code: self.code.as_str(),
+            message: &self.message,
+            retryable: self.retryable,
         }
     }
 }
@@ -283,6 +294,39 @@ mod tests {
                 }
             );
             assert_eq!(error.kind.name(), "ProjectUnavailableError");
+        }
+    }
+
+    #[test]
+    fn a_public_refusal_carries_the_error_fields_with_an_error_status() {
+        for (status, refused, retryable) in [
+            (400, 400, true),
+            (409, 409, false),
+            (503, 503, true),
+            (599, 599, false),
+            (0, 500, true),
+            (200, 500, false),
+            (399, 500, true),
+            (600, 500, false),
+            (u16::MAX, 500, true),
+        ] {
+            let error = DomainError::new(
+                ErrorCode::CHAT_PARENT_SAVE_FAILED,
+                "Synthetic public refusal",
+                status,
+                retryable,
+            )
+            .with_cause(Box::new(DomainError::new_validation("Synthetic cause")));
+            assert_eq!(
+                error.public_refusal(),
+                PublicRefusal {
+                    status: refused,
+                    code: "CHAT_PARENT_SAVE_FAILED",
+                    message: "Synthetic public refusal",
+                    retryable,
+                },
+                "{status}"
+            );
         }
     }
 
