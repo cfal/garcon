@@ -13,7 +13,6 @@ workspace = true
 async-trait.workspace = true
 garcon-base.workspace = true
 garcon-contract.workspace = true
-garcon-interface.workspace = true
 garcon-js.workspace = true
 icu_normalizer.workspace = true
 indexmap.workspace = true

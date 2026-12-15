@@ -2022,7 +2022,6 @@ dependencies = [
  "garcon-base",
  "garcon-cases",
  "garcon-contract",
- "garcon-interface",
  "garcon-js",
  "garcon-test-doubles",
  "icu_normalizer",
