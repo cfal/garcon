@@ -255,6 +255,13 @@ fn derives_fork_run_relationships_from_the_chat_unless_the_response_states_them(
         "chat",
         chat,
     );
+    for key in ["lineage", "parentChatId", "parentChat"] {
+        let partial = with(response.clone(), key, Value::Null);
+        assert_eq!(
+            message(parse_fork_run_response(&partial)),
+            "server returned invalid chat relationships"
+        );
+    }
     let derived = parse_fork_run_response(&response).unwrap();
     assert!(derived.relationships.parent_chat_id.is_null());
     assert_eq!(
