@@ -232,7 +232,8 @@ fn contract_leaves_cases_match() {
                 ))
             }
             "isGenerationTestTarget" => Ok(json!(
-                generation_test_contracts::is_generation_test_target(&value).is_some()
+                strict_json::decode::<generation_test_contracts::GenerationTestTarget>(&value)
+                    .is_ok()
             )),
             "isGenerateGitNameRequest" => Ok(json!(git_name::is_generate_git_name_request(&value))),
             "nextRunOrSteerRoute" => {

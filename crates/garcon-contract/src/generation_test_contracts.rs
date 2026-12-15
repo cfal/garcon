@@ -14,16 +14,6 @@ pub enum GenerationTestTarget {
     PromptRefinement,
 }
 
-pub fn is_generation_test_target(value: &Value) -> Option<GenerationTestTarget> {
-    match value.as_str()? {
-        "chatTitle" => Some(GenerationTestTarget::ChatTitle),
-        "agentSwitchCompaction" => Some(GenerationTestTarget::AgentSwitchCompaction),
-        "commitMessage" => Some(GenerationTestTarget::CommitMessage),
-        "promptRefinement" => Some(GenerationTestTarget::PromptRefinement),
-        _ => None,
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerationModelTestRequest {

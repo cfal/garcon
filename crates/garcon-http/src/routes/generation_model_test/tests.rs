@@ -93,7 +93,7 @@ struct ModelTestRefusal {
     executors: &'static [&'static str],
 }
 
-fn refusals() -> [ModelTestRefusal; 5] {
+fn refusals() -> [ModelTestRefusal; 7] {
     let key = generation_model_test_configuration_key(selection().as_object().unwrap());
     [
         ModelTestRefusal {
@@ -105,6 +105,20 @@ fn refusals() -> [ModelTestRefusal; 5] {
         },
         ModelTestRefusal {
             request: json!({"target": "commitMessage", "configurationKey": 7}),
+            failure: None,
+            status: StatusCode::BAD_REQUEST,
+            reply: r#"{"success":false,"error":"Invalid generation test configuration.","errorCode":"GENERATION_TEST_INVALID_CONFIGURATION","retryable":false}"#,
+            executors: &[],
+        },
+        ModelTestRefusal {
+            request: json!({"configurationKey":false,"target":{"chatTitle":null}}),
+            failure: None,
+            status: StatusCode::BAD_REQUEST,
+            reply: r#"{"success":false,"error":"Invalid generation test target.","errorCode":"GENERATION_TEST_INVALID_TARGET","retryable":false}"#,
+            executors: &[],
+        },
+        ModelTestRefusal {
+            request: json!({"target": "commitMessage", "configurationKey": "\u{10000}".repeat(1025)}),
             failure: None,
             status: StatusCode::BAD_REQUEST,
             reply: r#"{"success":false,"error":"Invalid generation test configuration.","errorCode":"GENERATION_TEST_INVALID_CONFIGURATION","retryable":false}"#,
@@ -234,6 +248,6 @@ fn model_test_refusals_are_never_reported_as_unhandled() {
         return;
     }
     panic_child::run_local(async {
-        assert_eq!(replay_refusals().await.len(), 5);
+        assert_eq!(replay_refusals().await.len(), 7);
     });
 }
