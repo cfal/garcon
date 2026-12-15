@@ -18,7 +18,6 @@ use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
 };
 use serde_json::{Map, Value};
-use tokio_util::sync::CancellationToken;
 
 use garcon_agents_common::execution::admission::check_signal;
 
@@ -156,18 +155,6 @@ impl AgentHistoryImport for DirectNativeSessions {
         .try_flatten()
         .boxed_local()
     }
-}
-
-pub async fn load_direct_session_required(
-    sessions: &DirectSessionStore,
-    agent_session_id: &str,
-    native_session: Option<&AgentNativeSessionRef>,
-    signal: &CancellationToken,
-) -> ExecutorResult<DirectSessionSnapshot> {
-    load_direct_session_checked(sessions, agent_session_id, native_session, || {
-        check_signal(Some(signal))
-    })
-    .await
 }
 
 pub(super) async fn load_direct_session_checked(
