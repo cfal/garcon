@@ -1225,6 +1225,7 @@ async fn static_overflow_restarts_at_lower_quality_then_smaller_dimensions() {
             reply(&mut writer,frame(&large)).await;
             let start = read_until(&mut reader,&mut writer,"Page.startScreencast").await;
             let params = &start["params"];
+            assert_eq!(params["sendLastFrame"], true);
             assert_eq!(params["quality"],quality);
             let width = params["maxWidth"].as_f64().unwrap();
             if let Some(old) = previous { assert!(width < old); }
@@ -1255,6 +1256,7 @@ async fn start_preview(
     let start = async {
         let request = read_message(reader).await;
         assert_eq!(request["method"], "Page.startScreencast");
+        assert_eq!(request["params"]["sendLastFrame"], true);
         reply(writer, json!({"id": request["id"], "result": {}})).await;
     };
     let (watched, ()) = tokio::join!(watch, start);

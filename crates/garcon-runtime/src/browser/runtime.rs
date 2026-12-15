@@ -1840,6 +1840,7 @@ fn screencast_params(tab: &Tab) -> Value {
         "maxWidth": (width * scale).round(),
         "maxHeight": (height * scale).round(),
         "everyNthFrame": 1,
+        "sendLastFrame": true,
     })
 }
 
