@@ -185,16 +185,6 @@ memory ceiling. Each archive includes `bin/garcon-monty-worker`,
   its checksum sidecar. Use it on a remote executor host. The included CLI can
   access the controller through the worker's local gateway when enabled.
 
-In a previous same-source loopback benchmark against dynamically linked glibc,
-with four concurrent clients, the musl
-server with mimalloc served the 1,000-chat list at 192 requests/s (27.94 ms p99)
-versus 336 (16.93 ms) on glibc. The newest 100 transcript rows ran at 1,818
-requests/s (3.57 ms p99) versus 2,066 (2.96 ms). In the modeled single-user run
-(four tabs, eight reads per second total, four paced streaming turns), the
-runtime thread used 4.1% of one core on musl with mimalloc versus 2.5% on glibc.
-List p99 was 39.38 vs 25.24 ms and page p99 was 5.91 vs 3.01 ms, from 80 reads
-per route. These loopback results measure server responses, not browser renders.
-
 The tag stays `canary`, but the archive addresses change with the commit. The
 [stable checksum URL](https://github.com/cfal/garcon/releases/download/canary/SHA256SUMS)
 lists the four current archive names and their hashes. Download the archive for your
