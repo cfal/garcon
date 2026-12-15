@@ -17,14 +17,14 @@ fn chat_preamble_selection_cases_match() {
             let value = unknown(function, args.first())?;
             match function {
                 "parsePreambleSelectionPreviewRequest" => {
-                    parse_preamble_selection_preview_request(&value)
+                    PreambleSelectionPreviewRequest::decode(&value)
                         .map(|result| json!(result))
                         .map_err(|error| {
                             CaseError::new("CommandRequestValidationError", error.message)
                         })
                 }
                 "parseUpdateChatPreambleSelectionRequest" => {
-                    parse_update_chat_preamble_selection_request(&value)
+                    UpdateChatPreambleSelectionRequest::decode(&value)
                         .map(|result| json!(result))
                         .map_err(|error| {
                             CaseError::new("CommandRequestValidationError", error.message)
@@ -48,7 +48,7 @@ fn preview_preserves_the_original_field_order() {
     assert_eq!(output.lines().count(), 2);
     for line in output.lines() {
         let fixture: Fixture = garcon_js::json::from_str(line).unwrap();
-        let result = parse_preamble_selection_preview_request(&fixture.input).unwrap();
+        let result = PreambleSelectionPreviewRequest::decode(&fixture.input).unwrap();
         assert_eq!(serde_json::to_string(&result).unwrap(), fixture.expected);
     }
 }

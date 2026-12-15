@@ -8,8 +8,8 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_preamble_selection_contracts::{
         CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES, PreambleSelectionCommandType,
-        PreambleSelectionPreviewResponse, UpdateChatPreambleSelectionResponse,
-        parse_preamble_selection_preview_request, parse_update_chat_preamble_selection_request,
+        PreambleSelectionPreviewRequest, PreambleSelectionPreviewResponse,
+        UpdateChatPreambleSelectionRequest, UpdateChatPreambleSelectionResponse,
     },
     error_codes::ErrorCode,
     preambles::ChatPreambleSelection,
@@ -80,7 +80,7 @@ pub fn create_chat_preamble_routes(
             async move {
                 let result: RouteResult = async {
                     let input =
-                        parse_update_chat_preamble_selection_request(&limited_json(request).await?)
+                        UpdateChatPreambleSelectionRequest::decode(&limited_json(request).await?)
                             .map_err(validation)?;
                     let mutation = input.clone();
                     let outcome = context
@@ -113,7 +113,7 @@ pub fn create_chat_preamble_routes(
         let (inspect, preambles) = (inspect.clone(), preambles.clone());
         async move {
             let result: RouteResult = async {
-                let input = parse_preamble_selection_preview_request(&limited_json(request).await?)
+                let input = PreambleSelectionPreviewRequest::decode(&limited_json(request).await?)
                     .map_err(validation)?;
                 let canonical_project_path = resolve_project_path(
                     inspect.as_ref(),
