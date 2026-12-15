@@ -7,10 +7,9 @@ mod review;
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::http_error::status_code;
 use garcon_contract::{
     git::{GIT_REF_RESULT_LIMITS, GitMethod, GitRequests},
-    git_error::{GitServiceError, GitServiceErrorCode},
+    git_error::{GitServiceError, GitServiceErrorCode, git_refusal},
     git_execution::{
         ExecutionGitRequests, ExecutionGitResult, GIT_OPERATION_TIMEOUT_MS, is_git_mutation,
     },
@@ -138,13 +137,8 @@ fn create_git_routes_with(
 }
 
 pub(super) fn route_failure(error: Box<dyn Error>) -> RouteError {
-    if let Some(error) = error.downcast_ref::<GitServiceError>() {
-        return RouteError::envelope(
-            status_code(error.status),
-            error.code.as_str(),
-            error.message.clone(),
-            false,
-        );
+    if let Some(refusal) = git_refusal(error.as_ref()) {
+        return RouteError::refusal(refusal);
     }
     if as_agent_call_error(error.as_ref()).is_some()
         || as_domain_error(error.as_ref()).is_some()

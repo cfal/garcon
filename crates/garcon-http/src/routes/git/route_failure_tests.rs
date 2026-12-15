@@ -23,14 +23,18 @@ fn git_errors_answer_with_the_status_and_code_of_their_row() {
         let error = GitServiceError::new(*code, "Synthetic failure");
         let response = route_failure(Box::new(error)).into_response().unwrap();
         assert_eq!(response.status().as_u16(), *status, "{code}");
+        assert_eq!(response.headers().len(), 1, "{code}");
         assert_eq!(
-            body(&response),
-            json!({
-                "success": false,
-                "error": "Synthetic failure",
-                "errorCode": code.as_str(),
-                "retryable": false,
-            }),
+            response.headers()[http::header::CONTENT_TYPE],
+            "application/json;charset=utf-8",
+            "{code}"
+        );
+        assert_eq!(
+            std::str::from_utf8(response.body().as_deref().unwrap()).unwrap(),
+            format!(
+                r#"{{"success":false,"error":"Synthetic failure","errorCode":"{}","retryable":false}}"#,
+                code.as_str()
+            ),
             "{code}"
         );
     }
