@@ -339,11 +339,8 @@ impl ExecutionRuntimeApi for ExecutorApi {
             .ok_or_else(|| crate::browser_rpc_server::browser_unsupported().into())
     }
 
-    fn on_availability_changed(&self, listener: Rc<AvailabilityListener>) -> Box<dyn Fn()> {
-        self.lifetime
-            .listeners
-            .subscribe_unique(listener)
-            .into_unsubscribe()
+    fn on_availability_changed(&self, listener: Rc<AvailabilityListener>) -> Subscription {
+        self.lifetime.listeners.subscribe_unique(listener)
     }
 
     async fn dispose(&self) -> ExecutorResult<()> {
@@ -1560,7 +1557,7 @@ mod tests {
 
                 let changes = Rc::new(RefCell::new(Vec::new()));
                 let off = api.on_availability_changed(Rc::new(|_| panic!("unsubscribed callback")));
-                off();
+                drop(off);
                 let projects = api.get_project_service(None).await.unwrap();
                 let _off = api.on_availability_changed(Rc::new({
                     let api = Rc::clone(&api);

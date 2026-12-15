@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use futures::{StreamExt, stream};
 use garcon_agents_common::execution::resolve_endpoint::resolve_agent_endpoint;
 use garcon_base::listener_set::ListenerSet;
+use garcon_base::subscription::Subscription;
 use garcon_contract::{
     agent_execution::AgentEndpointSelection,
     agent_integration::{AgentDescriptor, AgentSettingsEnvelope},
@@ -269,8 +270,8 @@ impl AgentProducers for Provider {
         Ok(())
     }
     fn detach(&self, _: AgentProducerBinding) {}
-    fn subscribe(&self, listener: Rc<Listener>) -> Box<dyn Fn()> {
-        self.listeners.subscribe(listener).into_unsubscribe()
+    fn subscribe(&self, listener: Rc<Listener>) -> Subscription {
+        self.listeners.subscribe(listener)
     }
 }
 

@@ -2,12 +2,15 @@ use std::rc::Rc;
 
 use garcon_contract::{
     executors::LOCAL_EXECUTOR_ID,
-    usage::{is_usage_window_in_range, parse_usage_read_request},
+    usage::{UsageReadRequest, is_usage_window_in_range},
 };
 use garcon_execution::usage_service::UsageService;
 use garcon_interface::{abort_signal::AbortSignal, domain_error::DomainError};
 use http::{HeaderValue, Method, Response, StatusCode, header::CACHE_CONTROL};
-use serde_json::{Map, Value};
+use serde::{
+    Deserialize,
+    de::value::{Error, MapDeserializer},
+};
 use url::Url;
 
 use crate::{
@@ -53,18 +56,10 @@ pub fn create_usage_routes(usage: Rc<UsageService>, read_timeout_ms: u64) -> Rou
     RouteMap::from([("/api/v1/usage".into(), [(Method::GET, route)].into())])
 }
 
-fn parse_window(url: &Url) -> Option<garcon_contract::usage::UsageReadRequest> {
-    let mut window = Map::new();
-    for (key, value) in url.query_pairs() {
-        if ["sinceDay", "untilDay", "timeZone"].contains(&key.as_ref())
-            && window
-                .insert(key.into_owned(), Value::String(value.into_owned()))
-                .is_some()
-        {
-            return None;
-        }
-    }
-    parse_usage_read_request(&Value::Object(window))
+fn parse_window(url: &Url) -> Option<UsageReadRequest> {
+    UsageReadRequest::deserialize(MapDeserializer::<_, Error>::new(url.query_pairs()))
+        .ok()?
+        .validated()
 }
 
 fn invalid_window() -> DomainError {
@@ -83,7 +78,7 @@ mod tests {
 
     use garcon_contract::{
         error_codes::ErrorCode,
-        usage::{AgentUsageReport, UsageReadRequest, UsageSourceStatus, UsageSummary},
+        usage::{AgentUsageReport, UsageSourceStatus, UsageSummary},
     };
     use garcon_execution::{
         types::ExecutionOperationResult,
@@ -95,6 +90,7 @@ mod tests {
     };
     use garcon_js::ManualClock;
     use http::Request;
+    use serde_json::Value;
     use tokio::task::LocalSet;
 
     use crate::{
@@ -358,6 +354,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parse_window(&url).unwrap().time_zone, "UTC");
+        url.query_pairs_mut()
+            .append_pair("extra", "a")
+            .append_pair("extra", "b");
+        assert!(parse_window(&url).is_some());
         url.query_pairs_mut().append_pair("timeZone", "UTC");
         assert!(parse_window(&url).is_none());
     }

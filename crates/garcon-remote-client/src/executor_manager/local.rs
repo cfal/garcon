@@ -197,7 +197,7 @@ impl ExecutorManager {
             return;
         };
         let owner = Rc::downgrade(self);
-        let unsubscribe = runtime.on_availability_changed(Rc::new(move |availability| {
+        let subscription = runtime.on_availability_changed(Rc::new(move |availability| {
             let Some(manager) = owner.upgrade().filter(|manager| !manager.disposed.get()) else {
                 return;
             };
@@ -213,10 +213,7 @@ impl ExecutorManager {
                 manager.changed();
             }
         }));
-        self.local
-            .subscriptions
-            .borrow_mut()
-            .push(Subscription::new(unsubscribe));
+        self.local.subscriptions.borrow_mut().push(subscription);
     }
 
     async fn prepare_local(&self, preparation: Rc<()>) {

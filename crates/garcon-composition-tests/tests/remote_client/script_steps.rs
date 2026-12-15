@@ -1,7 +1,6 @@
 use std::{rc::Rc, time::Duration};
 
 use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
-use garcon_base::subscription::Subscription;
 use garcon_contract::chat_types::ChatMessage;
 use garcon_contract::script::{
     SCRIPT_MAX_STEP_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult,
@@ -52,14 +51,14 @@ async fn step_round_trips_use_bulk_while_primary_keeps_serving() {
         integration.execution.start(start(context), None).await.unwrap();
         let stream_received = Rc::new(tokio::sync::Notify::new());
         let published = stream_received.clone();
-        let _subscription = Subscription::new(integration.producers.subscribe(Rc::new(move |event| {
+        let _subscription = integration.producers.subscribe(Rc::new(move |event| {
             if let AgentProducerNotificationEvent::Provider(AgentProducerEvent::Rows { rows }) = event.event
                 && rows.iter().any(|row| matches!(&row.message, ChatMessage::Assistant(message) if message.content == "streamed while waiting for Bulk"))
             {
                 published.notify_one();
             }
             Ok(())
-        })));
+        }));
         let mut requests = fixture.from_controller.observe("request", "script.step");
         let mut replies = fixture.from_worker.hold_bulk("result", "script.step");
         let mut first = request("return {'id': chat_id(), 'number': args['integer']}");

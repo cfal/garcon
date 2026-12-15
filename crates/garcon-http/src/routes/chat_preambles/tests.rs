@@ -19,6 +19,8 @@ use crate::{
 };
 
 use super::*;
+use garcon_contract::chat_preamble_selection_contracts::PreambleSelectionPartialErrorCode;
+use garcon_execution::chat_selection_service::ChatPreambleSelectionPartialError;
 
 const REQUEST: &[u8] =
     b"PUT /api/v1/chats/preambles HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n";
@@ -262,7 +264,7 @@ fn the_update_answers_a_partial_failure_with_its_own_503_body() {
         PreambleSelectionCommittedState::Committed,
         None,
     );
-    let response = partial_reply(&committed).unwrap();
+    let response = update_reply(Err(Box::new(committed))).unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         response.body().as_deref(),
@@ -282,7 +284,7 @@ fn the_update_answers_a_partial_failure_with_its_own_503_body() {
             ordered_preamble_ids: vec![],
         }),
     );
-    let response = partial_reply(&unknown).unwrap();
+    let response = update_reply(Err(Box::new(unknown))).unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         response.body().as_deref(),
@@ -347,5 +349,5 @@ fn every_reply_of_the_route_is_never_stored_and_is_otherwise_unchanged() {
         None,
     );
     let bare = json_response(StatusCode::SERVICE_UNAVAILABLE, &failure.0).unwrap();
-    assert_never_stored(&partial_reply(&failure).unwrap(), &bare);
+    assert_never_stored(&update_reply(Err(Box::new(failure))).unwrap(), &bare);
 }

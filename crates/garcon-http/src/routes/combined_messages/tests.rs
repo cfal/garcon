@@ -14,10 +14,7 @@ use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage, ToolUseChatMessage},
     chat_view::{TranscriptMessage, TranscriptPage, TranscriptReadPurpose},
     error_codes::ErrorCode,
-    transcript_anchor_page::{
-        TranscriptAnchorPageStatus, TranscriptAnchorRequest, TranscriptAnchorResponse,
-        parse_transcript_anchor_response,
-    },
+    transcript_anchor_page::{TranscriptAnchorPageStatus, TranscriptAnchorRequest},
 };
 use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_js::Number;
@@ -275,16 +272,14 @@ async fn serializes_a_complete_interval_wider_than_the_former_row_and_payload_li
     let (status, body) = post(&routes, input(), CancellationToken::new()).await;
     assert_eq!(status, 200);
     assert!(body.len() > 1024 * 1024);
-    let parsed = parse_transcript_anchor_response(
-        &typed_input(),
-        &garcon_js::json::from_slice(&body).unwrap(),
-    )
-    .unwrap();
-    let TranscriptAnchorResponse::Complete(page) = parsed else {
-        panic!("expected complete interval");
-    };
-    assert_eq!(page.messages.len(), 651);
-    assert_eq!(page.messages.last().unwrap().ordinal, Number(652.0));
+    let page: Value = garcon_js::json::from_slice(&body).unwrap();
+    assert_eq!(page["historyState"], json!({"kind": "complete"}));
+    assert_eq!(page["watermarkOrdinal"], 652);
+    assert_eq!(page["lastOrdinal"], 652);
+    assert_eq!(page["endOrdinal"], 653);
+    let messages = page["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 651);
+    assert_eq!(messages.last().unwrap()["ordinal"], 652);
 }
 
 #[tokio::test]
@@ -384,10 +379,6 @@ async fn returns_a_typed_anchor_page_without_changing_raw_page_semantics() {
     });
     let (status, body) = call(&routes, input()).await;
     assert_eq!(status, 200);
-    assert!(matches!(
-        parse_transcript_anchor_response(&typed_input(), &body).unwrap(),
-        TranscriptAnchorResponse::Complete(_)
-    ));
     let mut expected =
         serde_json::to_value(response_page(TranscriptAnchorDirection::Backward)).unwrap();
     expected["chatId"] = json!(CHAT);
@@ -715,10 +706,6 @@ async fn preserves_cancellation_and_degraded_history_instead_of_reporting_exhaus
         body,
         json!({"chatId":CHAT,"messages":[],"historyState":{"kind":"degraded","errorCode":"HISTORY_LOAD_FAILED","retryable":true}})
     );
-    assert!(matches!(
-        parse_transcript_anchor_response(&typed_input(), &body).unwrap(),
-        TranscriptAnchorResponse::Unavailable(_)
-    ));
     let cancelled = fixture.routes(async |_, signal| {
         signal.cancel();
         Err(abort_error())

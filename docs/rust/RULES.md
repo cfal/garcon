@@ -343,8 +343,12 @@ to maintain a second implementation or to keep unobservable JS quirks.
 ## Tests
 
 - Use `cargo test` for native unit and `garcon-cases` table tests. Edit
-  `cases.jsonl` directly with independent expected values, outcomes, and
-  deterministic field order. The runner rejects an empty corpus, duplicate
+  `cases.jsonl` with independent expected values, outcomes, and deterministic
+  field order. Store corpora over 1,000,000 bytes as `cases.jsonl.gz`.
+  Use `gzip -d cases.jsonl.gz` to edit and `gzip -n -9 cases.jsonl` to
+  recompress. Keep one file per directory and update the decoded byte
+  witness in `scripts/__tests__/compressed-cases.test.ts` after intentional
+  edits. The runner rejects an empty corpus, duplicate
   IDs, and unhandled cases. Never write an expected result into a dispatcher.
 - Preserve tests that pin observable behavior. Do not reproduce mocks of the
   reference's implementation details or weaken a test to make it pass.

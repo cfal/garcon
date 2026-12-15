@@ -43,6 +43,23 @@ impl KeyedLock {
         self.run_exclusive_until(key, work, signal, None).await
     }
 
+    pub async fn run_exclusive_with_wait<T>(
+        &self,
+        key: &str,
+        on_wait: impl FnOnce(),
+        work: impl Future<Output = T>,
+    ) -> T {
+        let entry = self.entry(key);
+        let _guard = match entry.mutex.try_lock() {
+            Ok(guard) => guard,
+            Err(_) => {
+                on_wait();
+                entry.mutex.lock().await
+            }
+        };
+        work.await
+    }
+
     pub async fn run_exclusive_until<T, F, Fut>(
         &self,
         key: &str,

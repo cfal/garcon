@@ -741,6 +741,56 @@ async fn marks_the_native_attempt_immediately_before_write_and_preserves_fifo_ho
 }
 
 #[tokio::test(start_paused = true)]
+async fn failure_callback_can_retire_reentrantly_and_share_the_same_attempt() {
+    LocalSet::new()
+        .run_until(async {
+            let owner = Rc::new(RefCell::new(None::<ClaudeProcessTransport>));
+            let observed = Rc::new(RefCell::new(None));
+            let calls = Rc::new(Cell::new(0));
+            let transport = ClaudeProcessTransport::new(ClaudeProcessTransportOptions {
+                process: ClaudeSubprocess {
+                    exited: Box::pin(async { Ok(0) }),
+                    ..blank_process()
+                },
+                logger: Rc::new(RecordingLogger::default()),
+                session_id: "synthetic-session".into(),
+                on_message: Rc::new(|_| {}),
+                on_failure: Rc::new({
+                    let owner = owner.clone();
+                    let observed = observed.clone();
+                    let calls = calls.clone();
+                    move |_| {
+                        calls.set(calls.get() + 1);
+                        let Some(transport) = owner.take() else {
+                            return;
+                        };
+                        observed.replace(Some(transport.retire()));
+                        transport
+                            .0
+                            .report_failure(ClaudeTransportFailureKind::Stderr, "nested".into());
+                    }
+                }),
+                on_eof: Rc::new(|| {}),
+                on_exit: Rc::new(|_| {}),
+                max_stdout_frame_bytes: None,
+            });
+            owner.replace(Some(transport.clone()));
+            transport
+                .0
+                .report_failure(ClaudeTransportFailureKind::Write, "first".into());
+            assert_eq!(calls.get(), 1);
+            let first = observed
+                .take()
+                .expect("failure callback initiated retirement");
+            let second = transport.retire();
+            assert!(first.ptr_eq(&second), "retirement must be shared");
+            first.await.unwrap();
+            second.await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn closes_stdin_and_awaits_natural_exit_during_retirement() {
     LocalSet::new()
         .run_until(async {
@@ -875,7 +925,7 @@ mod owned_grandchild {
         let mut process = spawn_leader(
             &grandchild,
             GrandchildTerm::Default,
-            "trap '' TERM; echo ready; exec sleep 30",
+            r#"trap 'echo received' TERM; echo ready; wait "$!" || wait "$!""#,
         )
         .await;
         let mut stdout = BufReader::new(process.stdout.take().unwrap());
@@ -886,7 +936,12 @@ mod owned_grandchild {
             .unwrap();
         assert_eq!(ready, "ready\n");
         (process.kill)(ClaudeProcessSignal::Sigterm).unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut received = String::new();
+        tokio::time::timeout(LIMIT, stdout.read_line(&mut received))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(received, "received\n");
         grandchild.assert_running().await;
         assert!(futures::poll!(&mut process.exited).is_pending());
         (process.kill)(ClaudeProcessSignal::Sigkill).unwrap();

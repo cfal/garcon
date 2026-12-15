@@ -11,6 +11,7 @@ use crate::resources::{AgentResourceScope, ExecutorResult};
 
 #[derive(Clone)]
 pub struct AgentHost {
+    pub installer_locks: Rc<garcon_base::keyed_lock::KeyedLock>,
     pub proxy: Rc<dyn AgentProxyReader>,
     pub agent_id: String,
     pub scope: AgentResourceScope,

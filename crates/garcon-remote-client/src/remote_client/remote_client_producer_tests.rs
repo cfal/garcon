@@ -5,7 +5,7 @@ use std::{
 };
 
 use futures::poll;
-use garcon_base::{log::create_logger, subscription::Subscription};
+use garcon_base::log::create_logger;
 use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
@@ -126,16 +126,15 @@ async fn rebinding_the_same_id_revokes_the_displaced_receipt_without_retiring_th
                 Rc::new(create_logger("fixture")),
             );
             let observer = Rc::new(PendingLaunchObserver::default());
-            let _installed =
-                Subscription::new(producers.install_remote_consumer(observer.clone()).unwrap());
+            let _installed = producers.install_remote_consumer(observer.clone()).unwrap();
             let observed = Rc::new(Cell::new(0));
-            let _tap = Subscription::new(producers.subscribe(Rc::new({
+            let _tap = producers.subscribe(Rc::new({
                 let observed = observed.clone();
                 move |_| {
                     observed.set(observed.get() + 1);
                     Ok(())
                 }
-            })));
+            }));
             let request = AgentProducerBindRequest {
                 binding: scope(&producers, "binding"),
                 chat_id: "synthetic".into(),
@@ -215,23 +214,23 @@ async fn unreadable_rows_report_one_gap_and_a_bad_control_event_fails_only_its_b
         sessions.set_availability(ExecutorAvailability::Ready);
         worker.handle(Rc::new(|_, _, _, _| Box::pin(async { Ok(None) })));
         let producers = RemoteProducers::new("fixture".into(), sessions, Rc::new(create_logger("fixture")));
-        let _installed = Subscription::new(producers.install_remote_consumer(
+        let _installed = producers.install_remote_consumer(
             Rc::new(FixtureConsumer(Rc::new(create_logger("fixture")))),
-        ).unwrap());
+        ).unwrap();
         let first = scope(&producers, "first");
         let other = scope(&producers, "other");
         for binding in [&first, &other] {
             producers.bind(AgentProducerBindRequest { binding: binding.clone(), chat_id: "synthetic".into() }, None).await.unwrap();
         }
-        let off_throwing = Subscription::new(producers.subscribe(Rc::new(|_| Err("synthetic listener failure".into()))));
+        let off_throwing = producers.subscribe(Rc::new(|_| Err("synthetic listener failure".into())));
         let received = Rc::new(RefCell::new(Vec::new()));
-        let off = Subscription::new(producers.subscribe(Rc::new({
+        let off = producers.subscribe(Rc::new({
             let received = received.clone();
             move |notification| {
                 received.borrow_mut().push((notification.binding.id, parse(&serde_json::to_string(&notification.event)?)?));
                 Ok(())
             }
-        })));
+        }));
         for (seq, kind) in [(1, "unknown-message"), (2, "constructor")] {
             feed(&producers, &first, &json!({"type":"rows","rows":[{"message":{"type":kind}}]}), seq, &active);
         }
@@ -265,7 +264,7 @@ async fn a_resumed_launch_is_resent_once_only_after_the_reported_replay_position
             sessions.set_availability(ExecutorAvailability::Ready);
             let producers = RemoteProducers::new("fixture".into(), sessions.clone(), Rc::new(create_logger("fixture")));
             let observer = Rc::new(PendingLaunchObserver::default());
-            let _installed = Subscription::new(producers.install_remote_consumer(observer.clone()).unwrap());
+            let _installed = producers.install_remote_consumer(observer.clone()).unwrap();
             let events = &observer.events;
             let binding = scope(&producers, "binding");
             let (saw_launch, launched) = oneshot::channel();

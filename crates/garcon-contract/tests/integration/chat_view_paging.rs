@@ -1,13 +1,10 @@
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_contract::chat_view::{
-    ChatHistoryResponse, ChatMessagesRequest, InvalidHistoryPage, TranscriptMessage,
-    TranscriptPageRelations, is_relationally_valid_transcript_page, parse_chat_history_response,
+    TranscriptMessage, TranscriptPageRelations, is_relationally_valid_transcript_page,
 };
 use garcon_js::Number;
-use serde_json::json;
 
 const TS: &str = "2026-08-16T00:00:00.000Z";
-const CHAT_ID: &str = "1785337200123456";
 
 #[test]
 fn tlv5_page_09_contract_01_accepts_an_all_hidden_page_with_an_advancing_raw_continuation() {
@@ -54,69 +51,4 @@ fn tlv5_page_10_contract_01_makes_hasmore_exactly_equivalent_to_a_raw_continuati
         }
     ));
     assert!(is_relationally_valid_transcript_page(valid));
-}
-
-#[test]
-fn parses_a_request_correlated_complete_page_and_rejects_view_drift() {
-    let request = ChatMessagesRequest {
-        chat_id: CHAT_ID.to_owned(),
-        limit: Some(Number(200.0)),
-        before_ordinal: Some(Number(251.0)),
-        transcript_view_id: Some("view-1".to_owned()),
-        purpose: None,
-    };
-    let mut response = json!({
-        "historyState": {"kind": "complete"},
-        "chatId": CHAT_ID,
-        "messages": [{
-            "ordinal": 225,
-            "message": {"type": "assistant-message", "timestamp": TS, "content": "visible"},
-        }],
-        "resendCandidates": [],
-        "transcriptViewId": "view-1",
-        "lastOrdinal": 300,
-        "pageOldestOrdinal": 225,
-        "pageNewestOrdinal": 250,
-        "nextBeforeOrdinal": 51,
-        "hasMore": true,
-        "limit": 200,
-    });
-    let parsed = parse_chat_history_response(&request, &response).unwrap();
-    assert!(matches!(parsed, ChatHistoryResponse::Complete(_)));
-    assert_eq!(serde_json::to_value(parsed).unwrap(), response);
-
-    response["transcriptViewId"] = json!("view-2");
-    assert_eq!(
-        parse_chat_history_response(&request, &response),
-        Err(InvalidHistoryPage::Field(
-            "transcriptViewId does not match request".to_owned()
-        ))
-    );
-}
-
-#[test]
-fn parses_a_degraded_page_only_when_transcript_fields_are_absent() {
-    let request = ChatMessagesRequest {
-        chat_id: CHAT_ID.to_owned(),
-        limit: Some(Number(1.0)),
-        before_ordinal: None,
-        transcript_view_id: None,
-        purpose: None,
-    };
-    let mut response = json!({
-        "historyState": {"kind": "degraded", "errorCode": "TRANSCRIPT_UNAVAILABLE", "retryable": true},
-        "chatId": CHAT_ID,
-        "messages": [],
-    });
-    let parsed = parse_chat_history_response(&request, &response).unwrap();
-    assert!(matches!(parsed, ChatHistoryResponse::Unavailable(_)));
-    assert_eq!(serde_json::to_value(parsed).unwrap(), response);
-
-    response["lastOrdinal"] = json!(0);
-    assert_eq!(
-        parse_chat_history_response(&request, &response),
-        Err(InvalidHistoryPage::Field(
-            "unavailable lastOrdinal".to_owned()
-        ))
-    );
 }

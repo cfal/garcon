@@ -248,10 +248,10 @@ impl Fixture {
 
     async fn wait_for_ready(&self, prior: Option<&str>, include_bulk: bool) {
         let changed = Rc::new(Notify::new());
-        let _availability = Subscription::new(self.client.on_availability_changed(Rc::new({
+        let _availability = self.client.on_availability_changed(Rc::new({
             let changed = changed.clone();
             move |_| changed.notify_one()
-        })));
+        }));
         let _session = self
             .controller
             .on_session(Rc::new({
@@ -419,10 +419,10 @@ impl Fixture {
             self.restart_listener.as_ref().unwrap().point_at(&address);
         }
         let changed = Rc::new(Notify::new());
-        let _off = Subscription::new(client.on_availability_changed(Rc::new({
+        let _off = client.on_availability_changed(Rc::new({
             let changed = changed.clone();
             move |_| changed.notify_one()
-        })));
+        }));
         mark("waiting for the replacement controller to be ready");
         while client.availability() != ExecutorAvailability::Ready {
             changed.notified().await;

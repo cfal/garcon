@@ -1,5 +1,10 @@
+use std::error::Error;
+
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
-use garcon_contract::preambles::{Preamble, PreambleErrorCode};
+use garcon_contract::{
+    preambles::{Preamble, PreambleErrorCode},
+    public_refusal::PublicRefusal,
+};
 
 use super::{
     Result,
@@ -24,6 +29,16 @@ impl PreambleDomainError {
             retryable: false,
         }
     }
+}
+
+pub fn preamble_refusal<'a>(error: &'a (dyn Error + 'static)) -> Option<PublicRefusal<'a>> {
+    let domain = error.downcast_ref::<PreambleDomainError>()?;
+    Some(PublicRefusal {
+        status: domain.status,
+        code: domain.code.as_str(),
+        message: &domain.message,
+        retryable: domain.retryable,
+    })
 }
 
 impl DiagnosticError for PreambleDomainError {
@@ -61,3 +76,6 @@ pub(super) fn assert_catalog_composition(preambles: &[Preamble]) -> Result<()> {
     )
     .into())
 }
+
+#[cfg(test)]
+mod tests;

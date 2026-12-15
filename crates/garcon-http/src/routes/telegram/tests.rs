@@ -27,7 +27,7 @@ use super::*;
 use crate::{
     http_request::request_url,
     http_route::invoke_raw_route,
-    http_route_types::{HttpRouteContext, RouteBody, ServerPrincipal},
+    http_route_types::{HttpRouteContext, LoggedRouteFailure, RouteBody, ServerPrincipal},
     listener::RequestBody,
 };
 
@@ -540,23 +540,48 @@ fn the_test_reply_picks_its_status_from_the_cause_and_follows_the_policy() {
 
 #[tokio::test]
 async fn a_corrupt_stored_file_is_reported_and_any_other_failure_takes_the_400_hint() {
-    use garcon_base::{errors::ErrorInput, json_file_store::JsonFileStore};
+    use garcon_base::{
+        errors::ErrorInput,
+        json_file_store::{JsonFileStore, ReadJsonStateError},
+    };
 
     use crate::route_error::json_error_from_unknown;
 
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("telegram.json");
     tokio::fs::write(&file, "{broken").await.unwrap();
-    let corrupt = JsonFileStore::default()
+    let store = JsonFileStore::default();
+    let read_corrupt = store
         .read_json_state_file(&file, || (), |_| Ok(()))
         .await
         .unwrap_err();
-    let reply = reply_or_corrupt(Err(corrupt.into())).unwrap();
+    let ReadJsonStateError::Corrupt(bare_corrupt) = store
+        .read_json_state_file(&file, || (), |_| Ok(()))
+        .await
+        .unwrap_err()
+    else {
+        panic!("a quarantined state file reads as corrupt");
+    };
+    let corrupt: [(&str, Box<dyn std::error::Error>); 2] = [
+        ("read corrupt", Box::new(read_corrupt)),
+        ("bare corrupt", Box::new(bare_corrupt)),
+    ];
+    for (shape, error) in corrupt {
+        let reply = reply_or_corrupt(Err(error)).unwrap();
+        assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR, "{shape}");
+        assert_eq!(
+            reply.body().as_deref(),
+            Some(br#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#.as_slice()),
+            "{shape}"
+        );
+    }
+    let plain = RouteError::reported(Box::new(LoggedRouteFailure))
+        .into_response()
+        .unwrap();
+    let reply = reply_or_corrupt(Err(Box::new(LoggedRouteFailure))).unwrap();
     assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(
-        reply.body().as_deref(),
-        Some(br#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#.as_slice())
-    );
+    assert_eq!(reply.headers(), plain.headers());
+    assert_eq!(reply.body(), plain.body());
 
     let cause = std::fs::read(root.path().join("missing")).unwrap_err();
     let direct = json_error_from_unknown(

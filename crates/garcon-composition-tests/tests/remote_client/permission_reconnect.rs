@@ -155,7 +155,7 @@ async fn a_lost_permission_reply_cannot_make_the_native_response_callable_twice(
         let (send, delivered) = oneshot::channel();
         let send = RefCell::new(Some(send));
         let _listener =
-            Subscription::new(integration.producers.subscribe(Rc::new(move |notice| {
+            integration.producers.subscribe(Rc::new(move |notice| {
                 if let AgentProducerNotificationEvent::Provider(AgentProducerEvent::Permission {
                     permission: AgentProducerPermission::Requested { decision, .. },
                     ..
@@ -165,7 +165,7 @@ async fn a_lost_permission_reply_cannot_make_the_native_response_callable_twice(
                     send.send(decision.response).unwrap();
                 }
                 Ok(())
-            })));
+            }));
         let decision = Rc::new(Decision::default());
         let request = serde_json::from_value::<AgentRequestedPermission>(json!({
             "kind":"requested", "permissionOccurrenceId":OCCURRENCE,
@@ -305,37 +305,33 @@ impl Permission {
         ));
         let lease = sessions.producer(CHAT).unwrap();
         ledger.begin_run(CHAT, Some(RUN)).unwrap();
-        subscriptions.push(Subscription::new(fixture.client.on_availability_changed(
-            Rc::new({
-                let executor = fixture.client.id().to_owned();
-                move |availability| match availability {
-                    ExecutorAvailability::Offline => sessions.execution_session_lost(&executor),
-                    ExecutorAvailability::Ready => sessions.execution_session_resumed(&executor),
-                    _ => {}
-                }
-            }),
-        )));
+        subscriptions.push(fixture.client.on_availability_changed(Rc::new({
+            let executor = fixture.client.id().to_owned();
+            move |availability| match availability {
+                ExecutorAvailability::Offline => sessions.execution_session_lost(&executor),
+                ExecutorAvailability::Ready => sessions.execution_session_resumed(&executor),
+                _ => {}
+            }
+        })));
         let ctx = context(&integration, &fixture.project, RUN).await;
         let binding = ctx.producer_binding.clone();
         let gaps = Rc::new(RefCell::new(Vec::new()));
-        subscriptions.push(Subscription::new(integration.producers.subscribe(Rc::new(
-            {
-                let gaps = gaps.clone();
-                move |notification| {
-                    assert_eq!(notification.binding, binding);
-                    match notification.event {
-                        AgentProducerNotificationEvent::Provider(event) => lease.publish(event),
-                        AgentProducerNotificationEvent::Control(
-                            gap @ AgentProducerControlEvent::PublicationGap,
-                        ) => {
-                            gaps.borrow_mut().push(gap);
-                            Ok(())
-                        }
-                        _ => Ok(()),
+        subscriptions.push(integration.producers.subscribe(Rc::new({
+            let gaps = gaps.clone();
+            move |notification| {
+                assert_eq!(notification.binding, binding);
+                match notification.event {
+                    AgentProducerNotificationEvent::Provider(event) => lease.publish(event),
+                    AgentProducerNotificationEvent::Control(
+                        gap @ AgentProducerControlEvent::PublicationGap,
+                    ) => {
+                        gaps.borrow_mut().push(gap);
+                        Ok(())
                     }
+                    _ => Ok(()),
                 }
-            },
-        ))));
+            }
+        })));
         integration.execution.start(start(ctx), None).await.unwrap();
         let requested = serde_json::from_value::<AgentRequestedPermission>(json!({
             "kind":"requested", "permissionOccurrenceId":OCCURRENCE,
@@ -622,12 +618,12 @@ async fn expired_reconnect_grace_denies_the_permission_and_fails_the_run_as_disc
         let mut hold = fixture.from_worker.hold("result", "executor.describe");
         let old = fixture.controller.current().unwrap();
         let offline = Rc::new(Notify::new());
-        let _off = Subscription::new(fixture.client.on_availability_changed(Rc::new({
+        let _off = fixture.client.on_availability_changed(Rc::new({
             let offline = offline.clone();
             move |available| {
                 if available == ExecutorAvailability::Offline { offline.notify_one(); }
             }
-        })));
+        }));
         old.close(None);
         permission.decision.done.notified().await;
         offline.notified().await;
@@ -668,14 +664,14 @@ async fn production_reconnect_grace_keeps_permission_pending_until_three_hours()
         }));
         let reconnecting = Rc::new(Notify::new());
         let offline = Rc::new(Notify::new());
-        let _client = Subscription::new(fixture.client.on_availability_changed(Rc::new({
+        let _client = fixture.client.on_availability_changed(Rc::new({
             let (reconnecting, offline) = (reconnecting.clone(), offline.clone());
             move |availability| match availability {
                 ExecutorAvailability::Reconnecting => reconnecting.notify_one(),
                 ExecutorAvailability::Offline => offline.notify_one(),
                 _ => {}
             }
-        })));
+        }));
         let held = fixture.hold_redials();
         {
             let _time = FrozenTime::new();
@@ -733,7 +729,7 @@ async fn repeated_remote_retirement_releases_permissions_and_bindings_without_di
         let integration = fixture.integration().await;
         let (send_permissions, mut permissions) = mpsc::unbounded_channel();
         let (send_rows, mut row_batches) = mpsc::unbounded_channel();
-        let _observe = Subscription::new(integration.producers.subscribe(Rc::new(move |note| {
+        let _observe = integration.producers.subscribe(Rc::new(move |note| {
             match note.event {
                 AgentProducerNotificationEvent::Provider(AgentProducerEvent::Permission {
                     run_id, permission: AgentProducerPermission::Requested { decision, .. },
@@ -744,7 +740,7 @@ async fn repeated_remote_retirement_releases_permissions_and_bindings_without_di
                 _ => {}
             }
             Ok(())
-        })));
+        }));
         let request = serde_json::from_value::<AgentRequestedPermission>(json!({
             "kind":"requested", "permissionOccurrenceId":OCCURRENCE,
             "requestedTool":{"type":"bash-tool-use","timestamp":"2026-01-01T00:00:00.000Z",

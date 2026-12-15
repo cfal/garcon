@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use futures::channel::oneshot;
 use garcon_base::errors::ErrorInput;
 use garcon_base::panic_containment::test_fault;
+use garcon_base::subscription::Subscription;
 use garcon_contract::agent_integration::{
     AgentConfigurationDescriptor, AgentConfigurationSource, AgentDescriptor,
     AgentSettingDescriptor, AgentSettingsEnvelope,
@@ -127,8 +128,8 @@ impl AgentProducers for Fixture {
     fn subscribe(
         &self,
         _: Rc<dyn Fn(AgentProducerNotification) -> ExecutorResult<()>>,
-    ) -> Box<dyn Fn()> {
-        Box::new(|| {})
+    ) -> Subscription {
+        Subscription::new(|| {})
     }
 }
 

@@ -1,5 +1,6 @@
 use std::{cell::Cell, error::Error};
 
+use garcon_base::subscription::Subscription;
 use garcon_chats::store::NewChatRegistryEntry;
 use garcon_contract::{error_codes::ErrorCode, preambles::ChatPreambleSelection};
 use garcon_execution::{
@@ -83,7 +84,7 @@ impl AgentProducers for ForkPeer {
     fn subscribe(
         &self,
         _: Rc<dyn Fn(AgentProducerNotification) -> ExecutorResult<()>>,
-    ) -> Box<dyn Fn()> {
+    ) -> Subscription {
         panic!("fork must not subscribe to producer events");
     }
 }

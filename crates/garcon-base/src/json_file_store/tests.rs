@@ -249,3 +249,36 @@ fn path_operations_match_the_javascript_path_helpers_for_joined_state_files() {
         }
     }
 }
+
+#[test]
+fn a_corrupt_state_file_resolves_bare_and_through_the_read_error() {
+    use super::*;
+
+    let corrupt = || {
+        CorruptStateFileError::new(
+            Path::new("/synthetic/state.json"),
+            None,
+            "Synthetic parse failure".into(),
+        )
+    };
+    let errors: [(Box<dyn Error>, bool); 6] = [
+        (Box::new(corrupt()), true),
+        (Box::new(ReadJsonStateError::Corrupt(corrupt())), true),
+        (
+            Box::new(ReadJsonStateError::Io(io::Error::other(
+                "Synthetic read failure",
+            ))),
+            false,
+        ),
+        (Box::new(ReadJsonStateError::Clock(InvalidTimeValue)), false),
+        (Box::new(io::Error::other("Synthetic read failure")), false),
+        ("Synthetic string failure".into(), false),
+    ];
+    for (error, expected) in errors {
+        assert_eq!(
+            as_corrupt_state_file_error(error.as_ref()).map(|corrupt| corrupt.file_path.as_str()),
+            expected.then_some("/synthetic/state.json"),
+            "{error}"
+        );
+    }
+}

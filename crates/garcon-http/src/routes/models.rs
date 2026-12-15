@@ -12,8 +12,8 @@ use garcon_contract::{
 use garcon_execution::{
     catalog_service::{AgentModelQuery, is_catalog_executor_failure},
     model_catalog_cache::{
-        CatalogSnapshotError, ModelCatalog, ModelCatalogResponseCache, ModelCatalogSnapshot,
-        build_catalog_response,
+        ModelCatalog, ModelCatalogResponseCache, ModelCatalogSnapshot, build_catalog_response,
+        shared_catalog_failure,
     },
     types::ExecutionOperationResult,
 };
@@ -21,7 +21,7 @@ use garcon_interface::{
     domain_error::DomainError, errors::executor_disconnect::as_agent_integration_error,
 };
 use garcon_interface::{
-    errors::AgentIntegrationErrorCode, model_discovery_error::ModelDiscoveryUnavailableError,
+    errors::AgentIntegrationErrorCode, model_discovery_error::stale_discovered_models,
 };
 use garcon_js::{Clock, trim};
 use http::{
@@ -142,8 +142,8 @@ fn model_routes(
             .await
             {
                 Ok(response) => Ok(response),
-                Err(error) => match error.downcast::<CatalogSnapshotError>() {
-                    Ok(snapshot) => RouteError::reported_shared(snapshot.into_shared()),
+                Err(error) => match shared_catalog_failure(error) {
+                    Ok(shared) => RouteError::reported_shared(shared),
                     Err(error) => RouteError::reported(error),
                 }
                 .into_response(),
@@ -314,19 +314,17 @@ fn discovery_unavailable(
     mut entry: AgentCatalogEntry,
     api_providers: Vec<ApiProviderCatalogEntry>,
 ) -> RouteResult {
-    let catalog = error
-        .downcast_ref::<ModelDiscoveryUnavailableError>()
-        .and_then(|error| {
-            let first = error.stale_models.first()?;
-            if entry.default_model.is_empty() {
-                entry.default_model = first.value.clone();
-            }
-            entry.models.clone_from(&error.stale_models);
-            Some(AgentCatalog {
-                agents: vec![entry],
-                api_providers,
-            })
-        });
+    let catalog = stale_discovered_models(error).and_then(|stale| {
+        let first = stale.first()?;
+        if entry.default_model.is_empty() {
+            entry.default_model = first.value.clone();
+        }
+        entry.models = stale.to_vec();
+        Some(AgentCatalog {
+            agents: vec![entry],
+            api_providers,
+        })
+    });
     #[derive(Serialize)]
     struct Unavailable<'a> {
         error: &'a str,
@@ -375,6 +373,7 @@ mod tests {
     use std::cell::Cell;
 
     use garcon_base::{detached_failures::DetachedFailures, log::create_logger};
+    use garcon_interface::model_discovery_error::ModelDiscoveryUnavailableError;
     use garcon_js::ManualClock;
     use serde_json::{Value, json};
     use tokio::task::LocalSet;

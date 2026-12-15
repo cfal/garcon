@@ -1,7 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
     cmp::Ordering,
-    collections::HashMap,
     error::Error,
     rc::Rc,
     time::Duration,
@@ -37,7 +36,7 @@ use garcon_js::{
     utf16,
 };
 use indexmap::IndexMap;
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -72,6 +71,7 @@ pub(crate) type NativeReleaseResolver =
     Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<NativeReleaseSource>>>;
 
 pub struct CliUpdateServiceOptions {
+    pub installer_locks: Rc<garcon_base::keyed_lock::KeyedLock>,
     pub label: String,
     pub definition: CliInstallDefinition,
     pub target: CliUpdateTargetResolver,
@@ -108,31 +108,6 @@ const STOPPED_SITE: &str = "cli_update.stopped";
 
 type SharedResult<T> = Result<T, Rc<dyn Error>>;
 type Pending<T> = Shared<LocalBoxFuture<'static, SharedResult<T>>>;
-
-thread_local! {
-    static INSTALLER_LOCKS: RefCell<HashMap<String, Rc<Mutex<()>>>> = RefCell::new(HashMap::new());
-}
-
-struct InstallerLock<'a> {
-    key: &'a str,
-    mutex: Rc<Mutex<()>>,
-}
-
-impl<'a> InstallerLock<'a> {
-    fn for_key(key: &'a str) -> Self {
-        let mutex =
-            INSTALLER_LOCKS.with(|locks| locks.borrow_mut().entry(key.into()).or_default().clone());
-        Self { key, mutex }
-    }
-}
-
-impl Drop for InstallerLock<'_> {
-    fn drop(&mut self) {
-        if Rc::strong_count(&self.mutex) == 2 {
-            INSTALLER_LOCKS.with(|locks| locks.borrow_mut().remove(self.key));
-        }
-    }
-}
 
 #[derive(Clone)]
 pub struct CliUpdateService(Rc<Service>);
@@ -307,42 +282,42 @@ impl CliUpdateService {
         env: Environment,
         snapshot: InstalledStatus,
     ) -> ExecutorResult<()> {
-        let result = {
-            let lock = InstallerLock::for_key(&action.lock_key);
-            let _guard = match lock.mutex.try_lock() {
-                Ok(guard) => guard,
-                Err(_) => {
-                    self.progress("Waiting for another update to finish");
-                    lock.mutex.lock().await
-                }
-            };
-            self.progress(&format!("Running {}", action.command));
-            let installer_env = env
-                .iter()
-                .chain(&action.env)
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect();
-            let last_published = Cell::new(0);
-            let publish = |line: &str| {
-                let now = self.clock().now_ms();
-                if now - last_published.get() >= PROGRESS_INTERVAL_MS {
-                    last_published.set(now);
-                    self.progress(line);
-                }
-            };
-            run_bounded_command(
-                &action.executable,
-                &action.args,
-                BoundedCommandOptions {
-                    env: &installer_env,
-                    timeout: UPDATE_TIMEOUT,
-                    max_output_bytes: AGENT_CLI_UPDATE_OUTPUT_MAX_CHARS,
-                    on_line: Some(&publish),
+        let result = self
+            .0
+            .options
+            .installer_locks
+            .run_exclusive_with_wait(
+                &action.lock_key,
+                || self.progress("Waiting for another update to finish"),
+                async {
+                    self.progress(&format!("Running {}", action.command));
+                    let installer_env = env
+                        .iter()
+                        .chain(&action.env)
+                        .map(|(key, value)| (key.clone(), value.clone()))
+                        .collect();
+                    let last_published = Cell::new(0);
+                    let publish = |line: &str| {
+                        let now = self.clock().now_ms();
+                        if now - last_published.get() >= PROGRESS_INTERVAL_MS {
+                            last_published.set(now);
+                            self.progress(line);
+                        }
+                    };
+                    run_bounded_command(
+                        &action.executable,
+                        &action.args,
+                        BoundedCommandOptions {
+                            env: &installer_env,
+                            timeout: UPDATE_TIMEOUT,
+                            max_output_bytes: AGENT_CLI_UPDATE_OUTPUT_MAX_CHARS,
+                            on_line: Some(&publish),
+                        },
+                    )
+                    .await
                 },
             )
-            .await
-        };
-        let result = result?;
+            .await?;
         test_fault::maybe_panic(EXECUTE_SITE);
         self.0.latest_versions.clear();
         if let Some(on_updated) = &self.0.options.on_updated {

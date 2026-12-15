@@ -3,6 +3,7 @@ use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashSet},
+    error::Error,
     ffi::OsString,
     io,
     rc::Rc,
@@ -25,6 +26,7 @@ use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::{
     executors::effective_executor_id,
     garcon_schedule::scheduled_prompt_label,
+    public_refusal::PublicRefusal,
     scheduled_prompts::{
         SCHEDULED_PROMPT_MAX_COUNT, ScheduledPrompt, ScheduledPromptSchedule,
         ScheduledPromptTarget, normalize_scheduled_prompt,
@@ -232,6 +234,16 @@ impl DiagnosticError for ScheduledPromptDomainError {
             code: Some(&self.code),
         }
     }
+}
+
+pub fn scheduled_prompt_refusal<'a>(error: &'a (dyn Error + 'static)) -> Option<PublicRefusal<'a>> {
+    let domain = error.downcast_ref::<ScheduledPromptDomainError>()?;
+    Some(PublicRefusal {
+        status: domain.status,
+        code: &domain.code,
+        message: &domain.message,
+        retryable: domain.retryable,
+    })
 }
 
 fn normalize_revision(value: &Value) -> Option<u64> {

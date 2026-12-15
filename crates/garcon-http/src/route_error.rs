@@ -5,6 +5,7 @@ use garcon_base::{
     errors::{ErrorInput, js_string},
     http_body::MalformedJsonError,
     http_error::status_code,
+    json_file_store::as_corrupt_state_file_error,
     log::{Logger, create_logger},
 };
 use garcon_contract::{error_codes::ErrorCode, http_error::HttpErrorResponse};
@@ -67,6 +68,10 @@ impl RouteError {
         Self::from(Envelope::new(status, code, message, retryable))
     }
 
+    pub(crate) fn refusal(refusal: garcon_contract::public_refusal::PublicRefusal<'_>) -> Self {
+        Self::from(Envelope::refusal(refusal))
+    }
+
     pub(crate) fn envelope_with_details(
         status: StatusCode,
         code: impl Into<Cow<'static, str>>,
@@ -102,6 +107,13 @@ impl RouteError {
 
     pub(crate) fn reported_with_status(error: Box<dyn Error>, status: StatusCode) -> Self {
         Self::Reported(error, Some(status))
+    }
+
+    pub(crate) fn bad_request_unless_corrupt_state(error: Box<dyn Error>) -> Self {
+        if as_corrupt_state_file_error(error.as_ref()).is_some() {
+            return Self::reported(error);
+        }
+        Self::reported_with_status(error, StatusCode::BAD_REQUEST)
     }
 
     pub(crate) fn reported_shared(error: Rc<Box<dyn Error>>) -> Self {
@@ -352,6 +364,15 @@ impl Envelope {
         Self::fixed(
             status,
             HttpErrorResponse::new(message, code, retryable, None),
+        )
+    }
+
+    pub(crate) fn refusal(refusal: garcon_contract::public_refusal::PublicRefusal<'_>) -> Self {
+        Self::new(
+            status_code(refusal.status),
+            refusal.code.to_owned(),
+            refusal.message,
+            refusal.retryable,
         )
     }
 

@@ -164,6 +164,15 @@ async fn rejects_invalid_input() {
         |_, _, _| panic!("invalid input attempted lookup"),
     );
     for (input, message) in [
+        (json!([]), "request body must be an object"),
+        (
+            json!({"executorId":false,"agent":null}),
+            "nativeSessionId is required",
+        ),
+        (
+            json!({"agent":null,"executorId":false,"nativeSessionId":SESSION}),
+            "executorId must be a valid executor ID",
+        ),
         (json!({}), "nativeSessionId is required"),
         (json!({"nativeSessionId":""}), "nativeSessionId is required"),
         (
@@ -367,4 +376,24 @@ async fn lookup_refusals_keep_their_reply_bytes_status_headers_and_executor() {
             format!("lookup ambiguous Some({REMOTE:?})"),
         ]
     );
+}
+
+#[tokio::test]
+async fn lookup_keeps_explicit_local_distinct_from_an_omitted_executor() {
+    for (input, expected) in [
+        (json!({"nativeSessionId": SESSION}), None),
+        (
+            json!({"nativeSessionId": SESSION, "executorId": null}),
+            Some(garcon_contract::executors::LOCAL_EXECUTOR_ID),
+        ),
+    ] {
+        let route = native_session_lookup_route(
+            |_, _| panic!("no agent supplied"),
+            move |_, _, executor| {
+                assert_eq!(executor, expected);
+                NativeSessionLookupResult::NotFound
+            },
+        );
+        assert_eq!(post(&route, input).await.0, StatusCode::NOT_FOUND);
+    }
 }

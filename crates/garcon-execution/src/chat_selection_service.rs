@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
 
 use garcon_base::{KeyedLock, event_loop::spawn_started};
 use garcon_chats::{
@@ -84,6 +84,14 @@ impl ChatPreambleSelectionPartialError {
             selection,
         })
     }
+}
+
+pub fn preamble_selection_partial<'a>(
+    error: &'a (dyn Error + 'static),
+) -> Option<&'a PreambleSelectionPartialErrorBody> {
+    error
+        .downcast_ref::<ChatPreambleSelectionPartialError>()
+        .map(|partial| &partial.0)
 }
 
 pub type SelectionCommitted = dyn Fn(&ChatId, u64);

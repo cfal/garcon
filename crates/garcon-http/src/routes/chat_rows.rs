@@ -4,9 +4,7 @@ use garcon_base::http_body::{fetch_header_value, parse_request_json};
 use garcon_chats::chat_row_service::ChatRowService;
 use garcon_contract::{
     chat_id::ChatId,
-    chat_row_contracts::{
-        AddChatRowRequest, AddChatRowResponse, ChatRowTargetResponse, parse_add_chat_row_request,
-    },
+    chat_row_contracts::{AddChatRowRequest, AddChatRowResponse, ChatRowTargetResponse},
 };
 use garcon_interface::domain_error::{AssertAuthority, DomainError, as_domain_error};
 use garcon_interface::resources::ExecutorResult;
@@ -153,7 +151,7 @@ fn parse_chat_row_body(text: &str) -> Result<AddChatRowRequest, Box<dyn Error>> 
 }
 
 fn chat_row_request(value: &Value) -> Result<AddChatRowRequest, Box<dyn Error>> {
-    Ok(parse_add_chat_row_request(value)
+    Ok(AddChatRowRequest::decode(value)
         .map_err(|error| DomainError::new_validation(error.to_string()))?)
 }
 

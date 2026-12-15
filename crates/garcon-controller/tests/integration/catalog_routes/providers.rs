@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 
+use garcon_base::subscription::Subscription;
 use garcon_contract::api_providers::{ApiProtocol, ApiProviderModelDiscoveryResponse};
 use garcon_interface::{
     execution_runtime::{
@@ -113,8 +114,8 @@ impl ExecutionRuntimeApi for Local {
     ) -> ExecutorResult<Rc<dyn garcon_interface::browser::ExecutionBrowserService>> {
         Err("unexpected browser service request".into())
     }
-    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
-        Box::new(|| {})
+    fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Subscription {
+        Subscription::new(|| {})
     }
     async fn dispose(&self) -> ExecutorResult<()> {
         Ok(())

@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::usage::{
     AgentUsageReport, AgentUsageReportStatus, MAX_USAGE_BUCKETS, UsageReadRequest,
-    UsageSourceCounts, parse_usage_read_request,
+    UsageSourceCounts,
 };
 use garcon_interface::{
     abort_signal::AbortSignal,
@@ -13,7 +13,6 @@ use garcon_interface::{
     usage_history::{AgentUsageHistory, AgentUsageReadRequest},
 };
 use garcon_js::parse_iso_timestamp;
-use serde_json::json;
 use tokio::sync::Mutex;
 
 use super::{
@@ -45,7 +44,7 @@ struct TranscriptUsageHistory<F: TranscriptUsageFormat> {
 #[async_trait(?Send)]
 impl<F: TranscriptUsageFormat + 'static> AgentUsageHistory for TranscriptUsageHistory<F> {
     async fn read(&self, request: AgentUsageReadRequest) -> ExecutorResult<AgentUsageReport> {
-        let Some(window) = parse_usage_read_request(&json!(&request.request)) else {
+        let Some(window) = request.request.validated() else {
             return Err(invalid_window());
         };
         let scanner = self.scanner.clone();

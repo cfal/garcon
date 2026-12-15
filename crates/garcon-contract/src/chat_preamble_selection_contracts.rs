@@ -1,23 +1,26 @@
-use std::{collections::HashSet, sync::LazyLock};
+use indexmap::IndexSet;
+use std::sync::LazyLock;
 
-use garcon_js::{OptionalNullable, array_index, is_safe_integer, json::as_number, trim};
+use garcon_js::{OptionalNullable, array_index, trim};
 use regex::Regex;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::{
     agents::AgentId,
     chat_id::ChatId,
     command_request_validation::{
-        CommandRequestValidationError, request_record, required_chat_id,
-        required_command_correlation_id,
+        CommandRequestValidationError, request_record, validate_chat_id, validate_content,
+        validate_correlation_id,
     },
-    executors::{ExecutorId, LOCAL_EXECUTOR_ID, parse_executor_id},
+    executors::{ExecutorId, LOCAL_EXECUTOR_ID, is_executor_id_text},
     preambles::{
         ChatPreambleSelection, PREAMBLE_MAX_COUNT, PreambleId, PreambleSelectionProjection,
-        is_preamble_id,
+        PreambleUuid,
     },
-    tags::normalize_tags,
+    safe_id::SafeId,
+    strict_json,
+    tags::normalize_tag_strings,
 };
 
 pub const CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES: usize = 32 * 1024;
@@ -158,6 +161,15 @@ pub enum PreambleSelectionPartialErrorCode {
     SaveUnknown,
 }
 
+impl PreambleSelectionPartialErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoticeFailed => "PREAMBLE_SELECTION_NOTICE_FAILED",
+            Self::SaveUnknown => "PREAMBLE_SELECTION_SAVE_UNKNOWN",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreambleSelectionPartialErrorBody {
@@ -170,172 +182,178 @@ pub struct PreambleSelectionPartialErrorBody {
     pub selection: Option<ChatPreambleSelection>,
 }
 
-fn required_ordered_preamble_ids(
-    value: &[Value],
-) -> Result<Vec<PreambleId>, CommandRequestValidationError> {
-    if value.len() > PREAMBLE_MAX_COUNT {
-        return Err(CommandRequestValidationError::new(
-            "orderedPreambleIds is too long",
-        ));
+type Refusal = CommandRequestValidationError;
+
+#[derive(Default)]
+enum Field<T> {
+    #[default]
+    Missing,
+    Invalid,
+    Present(T),
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Field<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(T::deserialize(deserializer).map_or(Self::Invalid, Self::Present))
     }
-    let mut seen = HashSet::new();
-    let mut ids = Vec::with_capacity(value.len());
-    for item in value {
-        let Some(id) = item.as_str().filter(|_| is_preamble_id(item)) else {
-            return Err(CommandRequestValidationError::new(
-                "orderedPreambleIds contains an invalid preamble ID",
-            ));
+}
+
+impl<T> Field<T> {
+    fn required(self, message: &'static str) -> Result<T, Refusal> {
+        match self {
+            Self::Present(value) => Ok(value),
+            _ => Err(Refusal::new(message)),
+        }
+    }
+}
+
+impl Field<String> {
+    fn text(&self, key: &str) -> Result<&str, Refusal> {
+        let raw = match self {
+            Self::Present(text) => Some(text.as_str()),
+            _ => None,
         };
-        if !seen.insert(id) {
-            return Err(CommandRequestValidationError::new(
-                "orderedPreambleIds contains a duplicate ID",
+        validate_content(raw, key)
+    }
+
+    fn correlation_id(&self, key: &str) -> Result<String, Refusal> {
+        validate_correlation_id(trim(self.text(key)?), key).map(str::to_owned)
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct UpdateInput {
+    chat_id: Field<String>,
+    transcript_view_id: Field<String>,
+    client_request_id: Field<String>,
+    client_message_id: Field<String>,
+    expected_revision: Field<u64>,
+    ordered_preamble_ids: Field<Vec<Field<PreambleUuid>>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct PreviewInput {
+    executor_id: Field<Option<ExecutorId>>,
+    project_path: Field<String>,
+    agent_id: Field<SafeId>,
+    tags: Field<Vec<String>>,
+    ordered_preamble_ids: Field<Vec<Field<PreambleUuid>>>,
+}
+
+fn ordered_ids(items: Vec<Field<PreambleUuid>>) -> Result<Vec<PreambleId>, Refusal> {
+    if items.len() > PREAMBLE_MAX_COUNT {
+        return Err(Refusal::new("orderedPreambleIds is too long"));
+    }
+    let mut ids = IndexSet::with_capacity(items.len());
+    for item in items {
+        let id = item.required("orderedPreambleIds contains an invalid preamble ID")?;
+        if !ids.insert(id.into_string()) {
+            return Err(Refusal::new("orderedPreambleIds contains a duplicate ID"));
+        }
+    }
+    Ok(ids.into_iter().collect())
+}
+
+impl UpdateChatPreambleSelectionRequest {
+    pub fn decode(value: &Value) -> Result<Self, CommandRequestValidationError> {
+        let input: UpdateInput = strict_record(
+            value,
+            &[
+                "chatId",
+                "transcriptViewId",
+                "clientRequestId",
+                "clientMessageId",
+                "expectedRevision",
+                "orderedPreambleIds",
+            ],
+        )?;
+        let ids = input
+            .ordered_preamble_ids
+            .required("orderedPreambleIds is required")?;
+        let expected_revision = input
+            .expected_revision
+            .required("expectedRevision must be a nonnegative integer")?;
+        let chat_id = validate_chat_id(trim(input.chat_id.text("chatId")?), "chatId")?;
+        let transcript_view_id = input
+            .transcript_view_id
+            .correlation_id("transcriptViewId")?;
+        if !TRANSCRIPT_VIEW_ID.is_match(&transcript_view_id) {
+            return Err(Refusal::new(
+                "transcriptViewId must be a transcript view UUID",
             ));
         }
-        ids.push(id.to_owned());
+        Ok(Self {
+            chat_id,
+            transcript_view_id,
+            client_request_id: input.client_request_id.correlation_id("clientRequestId")?,
+            client_message_id: input.client_message_id.correlation_id("clientMessageId")?,
+            expected_revision,
+            ordered_preamble_ids: ordered_ids(ids)?,
+        })
     }
-    Ok(ids)
 }
 
-pub fn parse_update_chat_preamble_selection_request(
-    value: &Value,
-) -> Result<UpdateChatPreambleSelectionRequest, CommandRequestValidationError> {
-    let body = strict_record(
-        value,
-        &[
-            "chatId",
-            "transcriptViewId",
-            "clientRequestId",
-            "clientMessageId",
-            "expectedRevision",
-            "orderedPreambleIds",
-        ],
-    )?;
-    let ordered_preamble_ids = body
-        .get("orderedPreambleIds")
-        .and_then(Value::as_array)
-        .ok_or_else(|| CommandRequestValidationError::new("orderedPreambleIds is required"))?;
-    let expected_revision = body
-        .get("expectedRevision")
-        .and_then(non_negative_safe_integer)
-        .ok_or_else(|| {
-            CommandRequestValidationError::new("expectedRevision must be a nonnegative integer")
-        })?;
-    Ok(UpdateChatPreambleSelectionRequest {
-        chat_id: required_chat_id(body, "chatId")?,
-        transcript_view_id: required_transcript_view_id(body, "transcriptViewId")?.to_owned(),
-        client_request_id: required_command_correlation_id(body, "clientRequestId")?.to_owned(),
-        client_message_id: required_command_correlation_id(body, "clientMessageId")?.to_owned(),
-        expected_revision,
-        ordered_preamble_ids: required_ordered_preamble_ids(ordered_preamble_ids)?,
-    })
-}
-
-pub fn parse_preamble_selection_preview_request(
-    value: &Value,
-) -> Result<PreambleSelectionPreviewRequest, CommandRequestValidationError> {
-    let body = strict_record(
-        value,
-        &[
-            "executorId",
-            "projectPath",
-            "agentId",
-            "tags",
-            "orderedPreambleIds",
-        ],
-    )?;
-    let executor_id = parse_optional_executor_id(body)
-        .ok_or_else(|| CommandRequestValidationError::new("executorId is invalid"))?;
-    let project_path = body
-        .get("projectPath")
-        .and_then(Value::as_str)
-        .filter(|path| !trim(path).is_empty())
-        .ok_or_else(|| CommandRequestValidationError::new("projectPath is required"))?;
-    let agent_id = body
-        .get("agentId")
-        .and_then(AgentId::parse)
-        .ok_or_else(|| CommandRequestValidationError::new("agentId is invalid"))?;
-    let raw_tags = body
-        .get("tags")
-        .and_then(Value::as_array)
-        .filter(|tags| tags.iter().all(Value::is_string))
-        .ok_or_else(|| CommandRequestValidationError::new("tags must be an array of strings"))?;
-    let tags = normalize_tags(raw_tags);
-    if tags.len() != raw_tags.len()
-        || tags
-            .iter()
-            .zip(raw_tags)
-            .any(|(tag, raw)| raw.as_str() != Some(tag))
-    {
-        return Err(CommandRequestValidationError::new(
-            "tags must be normalized, unique, and sorted",
-        ));
-    }
-    let ordered_preamble_ids = match body.get("orderedPreambleIds") {
-        None => None,
-        Some(value) => {
-            let ids = value.as_array().ok_or_else(|| {
-                CommandRequestValidationError::new("orderedPreambleIds must be an array")
-            })?;
-            Some(required_ordered_preamble_ids(ids)?)
+impl PreambleSelectionPreviewRequest {
+    pub fn decode(value: &Value) -> Result<Self, CommandRequestValidationError> {
+        let input: PreviewInput = strict_record(
+            value,
+            &[
+                "executorId",
+                "projectPath",
+                "agentId",
+                "tags",
+                "orderedPreambleIds",
+            ],
+        )?;
+        let executor_id = match input.executor_id {
+            Field::Missing | Field::Present(None) => OptionalNullable::ABSENT,
+            Field::Present(Some(id)) if id == LOCAL_EXECUTOR_ID => OptionalNullable::ABSENT,
+            Field::Present(Some(id)) if is_executor_id_text(&id) => OptionalNullable::some(id),
+            _ => return Err(Refusal::new("executorId is invalid")),
+        };
+        let project_path = input.project_path.text("projectPath")?.to_owned();
+        let agent_id = input.agent_id.required("agentId is invalid")?;
+        let tags = input.tags.required("tags must be an array of strings")?;
+        if normalize_tag_strings(tags.iter().map(String::as_str)) != tags {
+            return Err(Refusal::new("tags must be normalized, unique, and sorted"));
         }
-    };
-    Ok(PreambleSelectionPreviewRequest {
-        project_path: project_path.to_owned(),
-        agent_id,
-        executor_id,
-        tags,
-        ordered_preamble_ids,
-    })
+        let ordered_preamble_ids = match input.ordered_preamble_ids {
+            Field::Missing => None,
+            field => Some(ordered_ids(
+                field.required("orderedPreambleIds must be an array")?,
+            )?),
+        };
+        Ok(Self {
+            project_path,
+            agent_id: AgentId::new(agent_id.into_string()),
+            executor_id,
+            tags,
+            ordered_preamble_ids,
+        })
+    }
 }
 
-fn strict_record<'a>(
-    value: &'a Value,
+fn strict_record<T: serde::de::DeserializeOwned>(
+    value: &Value,
     keys: &[&str],
-) -> Result<&'a Map<String, Value>, CommandRequestValidationError> {
+) -> Result<T, Refusal> {
     let body = request_record(value)?;
     if let Some(key) = body
         .keys()
         .filter(|key| !keys.contains(&key.as_str()))
         .min_by_key(|key| array_index(key).unwrap_or(u64::MAX))
     {
-        return Err(CommandRequestValidationError::new(format!(
-            "{key} is not supported"
-        )));
+        return Err(Refusal::new(format!("{key} is not supported")));
     }
-    Ok(body)
+    strict_json::decode(value).map_err(|error| Refusal::new(error.to_string()))
 }
 
 static TRANSCRIPT_VIEW_ID: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
         .expect("transcript view ID pattern")
 });
-
-fn required_transcript_view_id<'a>(
-    body: &'a Map<String, Value>,
-    field: &str,
-) -> Result<&'a str, CommandRequestValidationError> {
-    let value = required_command_correlation_id(body, field)?;
-    if !TRANSCRIPT_VIEW_ID.is_match(value) {
-        return Err(CommandRequestValidationError::new(format!(
-            "{field} must be a transcript view UUID"
-        )));
-    }
-    Ok(value)
-}
-
-fn non_negative_safe_integer(value: &Value) -> Option<u64> {
-    let number = as_number(value)?;
-    (is_safe_integer(number) && number >= 0.0).then_some(number as u64)
-}
-
-fn parse_optional_executor_id(raw: &Map<String, Value>) -> Option<OptionalNullable<ExecutorId>> {
-    let executor_id = parse_executor_id(raw.get("executorId").unwrap_or(&Value::Null))?;
-    Some(if executor_id == LOCAL_EXECUTOR_ID {
-        OptionalNullable::ABSENT
-    } else {
-        OptionalNullable::some(executor_id)
-    })
-}
 
 #[cfg(test)]
 mod tests {
@@ -346,14 +364,14 @@ mod tests {
     fn parses_a_strict_update_request_and_rejects_malformed_identities() {
         let good = json!({"chatId":"1783725900000200","transcriptViewId":"12345678-1234-4123-8123-123456789abc","clientRequestId":"req-1","clientMessageId":"msg-1","expectedRevision":3,"orderedPreambleIds":[]});
         assert_eq!(
-            json!(parse_update_chat_preamble_selection_request(&good).unwrap()),
+            json!(UpdateChatPreambleSelectionRequest::decode(&good).unwrap()),
             good
         );
         let mut bad = good;
         bad["chatId"] = json!("invalid");
         bad["expectedRevision"] = json!(-1);
         assert_eq!(
-            parse_update_chat_preamble_selection_request(&bad)
+            UpdateChatPreambleSelectionRequest::decode(&bad)
                 .unwrap_err()
                 .message,
             "expectedRevision must be a nonnegative integer"
@@ -362,10 +380,46 @@ mod tests {
         bad["12"] = json!(true);
         bad["3"] = json!(true);
         assert_eq!(
-            parse_update_chat_preamble_selection_request(&bad)
+            UpdateChatPreambleSelectionRequest::decode(&bad)
                 .unwrap_err()
                 .message,
             "3 is not supported"
         );
+    }
+
+    #[test]
+    fn each_partial_error_code_names_its_wire_code() {
+        for code in [
+            PreambleSelectionPartialErrorCode::NoticeFailed,
+            PreambleSelectionPartialErrorCode::SaveUnknown,
+        ] {
+            assert_eq!(json!(code), json!(code.as_str()));
+        }
+    }
+
+    #[test]
+    fn preview_checks_executor_before_tags_and_preserves_explicit_order_errors() {
+        let mut raw = json!({"tags":false,"projectPath":" /project ","agentId":"codex","executorId":false,"orderedPreambleIds":null});
+        for (field, replacement, message) in [
+            ("executorId", Value::Null, "executorId is invalid"),
+            ("tags", json!([]), "tags must be an array of strings"),
+            (
+                "orderedPreambleIds",
+                json!([]),
+                "orderedPreambleIds must be an array",
+            ),
+        ] {
+            assert_eq!(
+                PreambleSelectionPreviewRequest::decode(&raw)
+                    .unwrap_err()
+                    .message,
+                message
+            );
+            raw[field] = replacement;
+        }
+        let reply = PreambleSelectionPreviewRequest::decode(&raw).unwrap();
+        assert_eq!(reply.project_path, " /project ");
+        assert!(reply.executor_id.is_absent());
+        assert_eq!(reply.ordered_preamble_ids, Some(Vec::new()));
     }
 }

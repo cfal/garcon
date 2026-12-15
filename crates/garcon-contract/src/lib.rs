@@ -106,6 +106,7 @@ pub mod prompt_refinement;
 #[cfg(test)]
 mod properties;
 pub mod provider_proxy;
+pub mod public_refusal;
 pub mod pull_request_browser;
 pub mod pull_request_reviews;
 pub mod pull_request_trigger;

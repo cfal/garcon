@@ -518,8 +518,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn every_order_group_the_route_emits_reads_back_through_the_chat_list_reader() {
-        use garcon_contract::chat_list::parse_chat_list_response;
+    async fn every_order_group_the_route_emits_decodes_as_a_chat_list_entry() {
+        use garcon_contract::chat_list::ChatListEntry;
         let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
         let mut read_groups = Vec::new();
         for (pinned, normal, archived) in [
@@ -535,15 +535,15 @@ mod tests {
             });
             let reply = request(configure(dir.path(), settings.clone(), &[]).await).await;
             assert_eq!(settings.reads.get(), 3);
-            let read = parse_chat_list_response(&reply).unwrap();
             let sessions = reply["sessions"].as_array().unwrap();
-            assert_eq!(read.sessions.len(), sessions.len());
-            for (entry, wire) in read.sessions.iter().zip(sessions) {
+            assert_eq!(reply["total"], sessions.len());
+            for wire in sessions {
+                let entry = ChatListEntry::decode(wire).unwrap();
                 assert_eq!(
                     serde_json::to_value(&entry.order_group).unwrap(),
                     wire["orderGroup"]
                 );
-                read_groups.push(entry.order_group.clone());
+                read_groups.push(entry.order_group);
             }
         }
         for group in [

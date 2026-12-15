@@ -1,9 +1,6 @@
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    http_error::status_code,
-    log::{Logger, create_logger},
-};
+use garcon_base::log::{Logger, create_logger};
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
     request_json::RequestJson,
@@ -11,7 +8,7 @@ use garcon_contract::{
     trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_stores::snippets::{
-    errors::SnippetDomainError, service::SnippetService, store::SnippetStore,
+    errors::snippet_refusal, service::SnippetService, store::SnippetStore,
 };
 use http::{Method, StatusCode};
 use serde::Deserialize;
@@ -70,13 +67,8 @@ pub fn create_snippet_mutation_routes(snippets: &Rc<SnippetService>) -> RouteMap
 }
 
 fn route_failure(error: Box<dyn Error>) -> RouteError {
-    if let Some(domain) = error.downcast_ref::<SnippetDomainError>() {
-        return RouteError::envelope(
-            status_code(domain.status),
-            domain.code.as_str(),
-            domain.message.clone(),
-            domain.retryable,
-        );
+    if let Some(refusal) = snippet_refusal(error.as_ref()) {
+        return RouteError::refusal(refusal);
     }
     create_logger("routes:snippets")
         .error(&format!("Unexpected snippets request failure: {error}"));

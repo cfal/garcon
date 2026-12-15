@@ -20,9 +20,9 @@ fn run(suite: &str, dispatch: impl Fn(&str, &[Value]) -> Result<Value, CaseError
 #[test]
 fn chat_list_cases_match() {
     run("chat-list", |function, args| match function {
-        "parseChatListResponse" => {
+        "decodeChatListEntry" => {
             let value = unknown(function, args.first())?;
-            chat_list::parse_chat_list_response(&value)
+            chat_list::ChatListEntry::decode(&value)
                 .map(json_value)
                 .map_err(|error| CaseError::new(error.name(), error.to_string()))
         }

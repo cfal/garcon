@@ -4,7 +4,7 @@ use garcon_base::json_file_store::testing::{fail_directory_sync, hold_rename};
 use garcon_contract::snippets::SnippetsInvalidationReason;
 use garcon_js::ManualClock;
 use garcon_stores::snippets::{
-    setup::initialize_snippet_and_preamble_stores,
+    errors::SnippetDomainError, setup::initialize_snippet_and_preamble_stores,
     short_name_coordinator::SnippetShortNameCoordinator,
 };
 use http::Request;
@@ -51,14 +51,18 @@ fn snippet_errors_answer_with_their_status_code_and_own_retryability() {
         domain.retryable = retryable;
         let response = route_failure(Box::new(domain)).into_response().unwrap();
         assert_eq!(response.status(), status, "{code:?}");
+        assert_eq!(response.headers().len(), 1, "{code:?}");
         assert_eq!(
-            body(&response),
-            json!({
-                "success": false,
-                "error": "Synthetic refusal",
-                "errorCode": code.as_str(),
-                "retryable": retryable,
-            }),
+            response.headers()[http::header::CONTENT_TYPE],
+            "application/json;charset=utf-8",
+            "{code:?}"
+        );
+        assert_eq!(
+            std::str::from_utf8(response.body().as_deref().unwrap()).unwrap(),
+            format!(
+                r#"{{"success":false,"error":"Synthetic refusal","errorCode":"{}","retryable":{retryable}}}"#,
+                code.as_str()
+            ),
             "{code:?}"
         );
     }

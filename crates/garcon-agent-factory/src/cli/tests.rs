@@ -9,9 +9,8 @@ use garcon_agents_common::{
     cli_turn::request::OnSessionActivated,
     execution::runtime_events::{AgentRuntimeEvent, AgentRuntimeOperation},
 };
-use garcon_interface::host::AgentEnvironmentReader;
 use garcon_js::ManualClock;
-use garcon_test_doubles::conformance_host;
+use garcon_test_doubles::{TestEnvironment, conformance_host};
 use tokio::{
     sync::{Notify, oneshot},
     task::{LocalSet, spawn_local},
@@ -22,21 +21,6 @@ use super::*;
 
 const ID: &str = "synthetic";
 const CHAT: &str = "synthetic-chat";
-
-struct Environment {
-    binary: String,
-    home: String,
-}
-
-impl AgentEnvironmentReader for Environment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok(match name {
-            "FACTORY_BINARY" => Some(self.binary.clone()),
-            "FACTORY_HOME_OVERRIDE" => Some(self.home.clone()),
-            _ => None,
-        })
-    }
-}
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -57,10 +41,12 @@ impl Fixture {
         )
         .unwrap();
         let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(946_684_800_000));
-        let config = Rc::new(crate::config::create_factory_config(Rc::new(Environment {
-            binary: binary.to_str().unwrap().to_owned(),
-            home: root.path().to_str().unwrap().to_owned(),
-        })));
+        let config = Rc::new(crate::config::create_factory_config(Rc::new(
+            TestEnvironment::new([
+                ("FACTORY_BINARY", binary.to_str().unwrap()),
+                ("FACTORY_HOME_OVERRIDE", root.path().to_str().unwrap()),
+            ]),
+        )));
         let models = Rc::new(FactoryModelCatalogService::new(
             config.clone(),
             clock.clone(),
@@ -413,10 +399,13 @@ async fn exec_sweeps_a_grandchild_that_holds_its_output() {
         0o700,
     )
     .unwrap();
-    let config = crate::config::create_factory_config(Rc::new(Environment {
-        binary: binary.to_str().unwrap().to_owned(),
-        home: grandchild.directory().to_str().unwrap().to_owned(),
-    }));
+    let config = crate::config::create_factory_config(Rc::new(TestEnvironment::new([
+        ("FACTORY_BINARY", binary.to_str().unwrap()),
+        (
+            "FACTORY_HOME_OVERRIDE",
+            grandchild.directory().to_str().unwrap(),
+        ),
+    ])));
     let output = timeout(
         Duration::from_secs(10),
         run_factory_exec(

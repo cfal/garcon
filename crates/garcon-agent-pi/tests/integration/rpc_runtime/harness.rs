@@ -23,12 +23,10 @@ use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{PermissionMode, ThinkingMode},
 };
-use garcon_interface::{
-    host::AgentEnvironmentReader, producer::AgentRunFailureDetail, resources::ExecutorResult,
-};
-use garcon_js::clock::SystemClock;
+use garcon_interface::{producer::AgentRunFailureDetail, resources::ExecutorResult};
+use garcon_js::Clock;
 pub(crate) use garcon_test_doubles::LogLevel as Level;
-use garcon_test_doubles::RecordingLogger;
+use garcon_test_doubles::{RecordingLogger, TestEnvironment};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{
@@ -56,6 +54,7 @@ pub(crate) struct Harness {
 }
 
 pub(crate) struct IdlePurgeTiming {
+    pub clock: Rc<dyn Clock>,
     pub interval_ms: u64,
     pub max_idle_ms: i64,
 }
@@ -73,11 +72,10 @@ pub(crate) struct ExecutionOptions {
 }
 
 pub(crate) fn runtime_with_binary(binary: &str, logger: Rc<dyn AgentLogger>) -> PiRpcRuntime {
-    let config = Rc::new(create_pi_config(Rc::new(Environment {
-        binary: binary.to_owned(),
-        agent_directory: None,
-        session_directory: None,
-    })));
+    let config = Rc::new(create_pi_config(Rc::new(TestEnvironment::new([(
+        "GARCON_PI_BINARY",
+        binary,
+    )]))));
     PiRpcRuntime::new(
         config.clone(),
         logger,
@@ -110,11 +108,11 @@ impl Harness {
         let listener = UnixListener::bind(&control).unwrap();
         let text = |path: PathBuf| path.to_str().unwrap().to_owned();
         let config = Rc::new(
-            create_pi_config(Rc::new(Environment {
-                binary: text(executable),
-                agent_directory: Some(text(root.join("agent"))),
-                session_directory: Some(text(root.join("sessions"))),
-            }))
+            create_pi_config(Rc::new(TestEnvironment::new([
+                ("GARCON_PI_BINARY", text(executable)),
+                ("PI_CODING_AGENT_DIR", text(root.join("agent"))),
+                ("PI_CODING_AGENT_SESSION_DIR", text(root.join("sessions"))),
+            ])))
             .with_proxy(proxy),
         );
         let logger = Rc::new(RecordingLogger::default());
@@ -124,7 +122,7 @@ impl Harness {
                 config.clone(),
                 logger.clone(),
                 models,
-                Rc::new(SystemClock),
+                timing.clock,
                 timing.interval_ms,
                 timing.max_idle_ms,
             ),
@@ -329,23 +327,6 @@ impl Steer {
 
     pub(crate) async fn send(self) -> Value {
         serde_json::to_value(self.runtime.steer(self.request).await.unwrap()).unwrap()
-    }
-}
-
-struct Environment {
-    binary: String,
-    agent_directory: Option<String>,
-    session_directory: Option<String>,
-}
-
-impl AgentEnvironmentReader for Environment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok(match name {
-            "GARCON_PI_BINARY" => Some(self.binary.clone()),
-            "PI_CODING_AGENT_DIR" => self.agent_directory.clone(),
-            "PI_CODING_AGENT_SESSION_DIR" => self.session_directory.clone(),
-            _ => None,
-        })
     }
 }
 

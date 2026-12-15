@@ -2,7 +2,7 @@ use std::{error::Error, rc::Rc};
 
 use garcon_execution::{
     generation_services::GenerationServices,
-    refine_prompt::{PromptRefinementError, refine_prompt},
+    refine_prompt::{prompt_refinement_refusal, refine_prompt},
 };
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_js::Clock;
@@ -48,10 +48,10 @@ pub fn create_prompt_refinement_routes(
 }
 
 fn route_failure(error: Box<dyn Error>) -> RouteError {
-    match error.downcast::<PromptRefinementError>() {
-        Ok(error) => RouteError::reported(Box::new(error.0)),
-        Err(error) => RouteError::reported(error),
+    if let Some(refusal) = prompt_refinement_refusal(error.as_ref()) {
+        return RouteError::refusal(refusal);
     }
+    RouteError::reported(error)
 }
 
 #[cfg(test)]

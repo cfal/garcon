@@ -92,21 +92,20 @@ impl Connected {
 }
 
 #[tokio::test]
-async fn the_next_owner_can_install_a_consumer_after_the_first_registration_drops() {
+async fn the_next_owner_can_install_a_consumer_after_the_first_guard_drops() {
     let producers = RemoteProducers::new(
         "fixture".into(),
         Rc::new(RemoteSessions::default()),
         Rc::new(create_logger("fixture")),
     );
     let consumer = || Rc::new(fixture::FixtureConsumer(Rc::new(create_logger("fixture"))));
-    let off = producers.install_remote_consumer(consumer()).unwrap();
+    let first = producers.install_remote_consumer(consumer()).unwrap();
     assert!(producers.consumer.current().is_some());
-    off();
+    drop(first);
     assert!(producers.consumer.current().is_none());
     let second = producers.install_remote_consumer(consumer()).unwrap();
-    off();
     assert!(producers.consumer.current().is_some());
-    second();
+    drop(second);
     assert!(producers.consumer.current().is_none());
 }
 

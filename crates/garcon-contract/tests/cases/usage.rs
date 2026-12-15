@@ -10,6 +10,12 @@ use crate::{
     helpers::{recorded_cases, typed},
 };
 
+fn read_window(value: &Value) -> Option<UsageReadRequest> {
+    garcon_contract::strict_json::decode::<UsageReadRequest>(value)
+        .ok()?
+        .validated()
+}
+
 fn wire(value: impl Serialize) -> Value {
     garcon_js::json::from_str(&serde_json::to_string(&value).unwrap()).unwrap()
 }
@@ -50,7 +56,7 @@ fn usage_cases_match() {
                 "usageWindowLength" => markers::number(usage_window_length(string(0)?, string(1)?)),
                 "enumerateUsageDays" => enumerate_usage_days(string(0)?, string(1)?)
                     .map_or_else(range_error, |days| json!(days)),
-                "parseUsageReadRequest" => wire(parse_usage_read_request(input()?.as_ref())),
+                "parseUsageReadRequest" => wire(read_window(input()?.as_ref())),
                 "parseAgentUsageReport" => wire(parse_agent_usage_report(input()?.as_ref())),
                 _ => return Err(CaseError::unhandled(function)),
             })
@@ -81,7 +87,7 @@ fn usage_link_payloads_and_calendar_days_match_bun() {
     assert_eq!(serde_json::to_string(&request).unwrap(), request_text);
     assert_eq!(serde_json::to_string(&report).unwrap(), report_text);
     assert_eq!(
-        parse_usage_read_request(&garcon_js::json::parse(request_text).unwrap()),
+        read_window(&garcon_js::json::parse(request_text).unwrap()),
         Some(request)
     );
     assert_eq!(

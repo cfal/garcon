@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseAddChatRowResponse, type AddChatRowRequest } from '../../../contract/chat-row-contracts.js';
 import { AssistantMessage, UserMessage } from '../../../contract/chat-types.js';
+import { readCaseBytes } from '../../../scripts/read-case-corpus.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { CURRENT_WORKSPACE_VERSION, LedgerFixture, decodeStoredLedgerRow, readLedgerSnapshot,
   type LedgerRow, type LedgerRowDraft } from '../../support/ledger-fixture.js';
@@ -64,10 +65,10 @@ test('V5 ledger fixture persists exact rows and rejects stale or partial appends
   }
 });
 
-const nativeAttachmentCases = new URL('../../../crates/garcon-http/tests/cases/json-boundary/cases.jsonl', import.meta.url);
+const nativeAttachmentCases = join(import.meta.dir, '../../../crates/garcon-http/tests/cases/json-boundary');
 
-test('ledger reader restores single-copy attachments exactly as the native decoder does', async () => {
-  const cases = (await Bun.file(nativeAttachmentCases).text()).split('\n').filter(Boolean)
+test('ledger reader restores single-copy attachments exactly as the native decoder does', () => {
+  const cases = readCaseBytes(nativeAttachmentCases).toString('utf8').split('\n').filter(Boolean)
     .map(line => JSON.parse(line) as { fn: string; result: { payload?: unknown; materialized?: unknown } })
     .flatMap(({ fn, result }) => fn === 'stagedAttachmentBoundary' && typeof result.payload === 'string'
       && typeof result.materialized === 'string' && !('attachments' in JSON.parse(result.payload).value)

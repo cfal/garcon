@@ -141,7 +141,7 @@ async fn publishes_an_asynchronous_resume_launch_failure() {
             assert!(fixture.events.borrow().is_empty());
             release.send(()).unwrap();
             receive.await.unwrap();
-            remove_listener();
+            drop(remove_listener);
             assert_eq!(
                 fixture.wire_events(),
                 [json!({

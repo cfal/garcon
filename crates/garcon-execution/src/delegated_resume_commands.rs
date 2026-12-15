@@ -11,7 +11,6 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_command_contracts::{AgentRunCommandRequest, CommandRoutingOverrides},
-    chat_id::ChatId,
     error_codes::ErrorCode,
     garcon_agent_result::AgentPreambleRejectionReason,
 };
@@ -98,15 +97,16 @@ async fn prepare_resume(
     if signal.is_cancelled() {
         return Err(LockAborted.into());
     }
-    let child = support.chats.get_chat(input.chat_id).filter(|child| {
-        support.chats.has_chat(input.source_chat_id)
+    let snapshot = support.chats.snapshot();
+    let child = snapshot.lookup(input.chat_id).filter(|(_, child)| {
+        snapshot.lookup(input.source_chat_id).is_some()
             && is_direct_delegated_child(
                 input.source_chat_id,
                 input.chat_id,
                 child.parent_chat_id.as_ref().map(|id| id.as_str()),
             )
     });
-    let Some(child) = child else {
+    let Some((child_id, child)) = child else {
         return Err(validation(
             ErrorCode::AGENT_RESUME_NOT_DELEGATED,
             "Only a directly delegated child can be resumed",
@@ -128,9 +128,11 @@ async fn prepare_resume(
         .into());
     }
     assert_content(input.command, None)?;
-    preflight(&child)?;
+    preflight(child)?;
+    let chat_id = child_id.clone();
+    drop(snapshot);
     let read_signal = Some(TranscriptReadSignal::new(signal));
-    let key = transcripts.capture_chat_key(input.chat_id)?;
+    let key = transcripts.capture_chat_key(chat_id.as_str())?;
     let adopted = support.adoption.ensure(&key, read_signal).await;
     let view = match adopted {
         Ok(view) => view,
@@ -141,7 +143,7 @@ async fn prepare_resume(
         return Err(LockAborted.into());
     }
     Ok(AgentRunCommandRequest {
-        chat_id: ChatId::parse_str(input.chat_id)?,
+        chat_id,
         transcript_view_id: view.view_id.to_string(),
         command: input.command.to_owned(),
         images: Some(Vec::new()),

@@ -349,19 +349,6 @@ pub struct QueueEntrySteerCommandRequest {
     pub expected_reorder_revision: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QueueMutationRequest {
-    pub chat_id: ChatId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QueueResumeRequest {
-    pub chat_id: ChatId,
-    pub pause_id: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum PermissionDecisionResponse {

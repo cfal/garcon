@@ -1,15 +1,21 @@
 use garcon_cases::{CaseError, replay, text};
 use garcon_cli::commands::chat_catalog::{catalog_result, format_chat_catalog_result};
 use garcon_contract::{
-    chat_list::parse_chat_list_response,
+    chat_list::ChatListEntry,
     workspace_reads::{ChatCatalogItem, ChatCatalogPage, ChatPage},
 };
 use serde_json::json;
 
 #[test]
 fn chat_catalog_formats_controller_pages_like_the_original() {
-    let raw = garcon_js::json::from_str(include_str!("../fixtures/chat-catalog.json")).unwrap();
-    let response = parse_chat_list_response(&raw).unwrap();
+    let raw: serde_json::Value =
+        garcon_js::json::from_str(include_str!("../fixtures/chat-catalog.json")).unwrap();
+    let sessions: Vec<ChatListEntry> = raw["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| ChatListEntry::decode(entry).unwrap())
+        .collect();
     replay(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/chat-catalog"),
         |function, args| {
@@ -37,8 +43,7 @@ fn chat_catalog_formats_controller_pages_like_the_original() {
                 .iter()
                 .map(|id| {
                     ChatCatalogItem::from(
-                        response
-                            .sessions
+                        sessions
                             .iter()
                             .find(|entry| entry.id.as_str() == *id)
                             .unwrap()

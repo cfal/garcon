@@ -9,6 +9,7 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::performance_clock::performance_now_ms;
+use garcon_base::subscription::Subscription;
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_execution::{
@@ -250,19 +251,19 @@ impl AgentProducers for Producers {
     fn install_remote_consumer(
         &self,
         consumer: Rc<dyn RemoteProducerConsumer>,
-    ) -> Option<Box<dyn Fn()>> {
+    ) -> Option<Subscription> {
         if self.scenario != "remote" {
             return None;
         }
         self.consumer.replace(Some(consumer));
-        Some(Box::new(|| {}))
+        Some(Subscription::new(|| {}))
     }
 
-    fn subscribe(&self, listener: Listener) -> Box<dyn Fn()> {
+    fn subscribe(&self, listener: Listener) -> Subscription {
         self.log.subscriptions.set(self.log.subscriptions.get() + 1);
         self.listeners.borrow_mut().push(listener);
         let log = self.log.clone();
-        Box::new(move || log.unsubscriptions.set(log.unsubscriptions.get() + 1))
+        Subscription::new(move || log.unsubscriptions.set(log.unsubscriptions.get() + 1))
     }
 }
 

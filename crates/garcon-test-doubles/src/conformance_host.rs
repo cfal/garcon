@@ -47,6 +47,7 @@ pub fn conformance_host(agent_id: &str, root: &Path) -> ExecutorResult<AgentHost
         root.to_str().ok_or("Test root is not Unicode")?.into(),
     ));
     Ok(AgentHost {
+        installer_locks: Default::default(),
         proxy: Rc::new(garcon_interface::host::InheritProxy),
         agent_id: agent_id.into(),
         scope: AgentResourceScope {

@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::error::Error;
 use std::net::IpAddr;
 use std::rc::Rc;
 use std::time::Duration;
@@ -78,6 +79,12 @@ impl RateLimited {
             true,
         )
     }
+}
+
+pub(crate) fn rate_limited_refusal(error: &(dyn Error + 'static)) -> Option<RouteError> {
+    error
+        .downcast_ref::<RateLimited>()
+        .map(RateLimited::refusal)
 }
 
 pub struct RateLimiter<C = SystemClock> {
@@ -208,6 +215,21 @@ mod tests {
     use garcon_js::clock::ManualClock;
     use http::header::HeaderValue;
     use tokio::task::LocalSet;
+
+    #[test]
+    fn only_a_rate_limit_answers_the_rate_limited_refusal() {
+        let limited: Box<dyn Error> = RateLimited.into();
+        let reply = rate_limited_refusal(limited.as_ref())
+            .unwrap()
+            .into_response()
+            .unwrap();
+        let expected = RateLimited.refusal().into_response().unwrap();
+        assert_eq!(reply.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(reply.headers(), expected.headers());
+        assert_eq!(reply.body(), expected.body());
+        let io = std::io::Error::other("synthetic auth store failure");
+        assert!(rate_limited_refusal(&io).is_none());
+    }
 
     #[test]
     fn rejects_unbounded_or_fractional_settings_and_permits_an_explicit_zero_threshold() {

@@ -16,10 +16,7 @@ const THREAD_LOCALS: [(&str, &[&str]); 37] = [
     ("garcon-agent-pi", &[]),
     ("garcon-agent-shell", &[]),
     ("garcon-agents-acp", &[]),
-    (
-        "garcon-agents-common",
-        &["cli_update/cli_update_service.rs:INSTALLER_LOCKS"],
-    ),
+    ("garcon-agents-common", &[]),
     (
         "garcon-base",
         &[

@@ -452,7 +452,7 @@ impl ProducerBindings {
         }
         let owner = Rc::downgrade(self);
         let agent_id = integration.agent_id.clone();
-        if let Some(unsubscribe) =
+        if let Some(subscription) =
             integration
                 .producers
                 .install_remote_consumer(Rc::new(BindingConsumer {
@@ -462,9 +462,9 @@ impl ProducerBindings {
         {
             self.subscriptions
                 .borrow_mut()
-                .push((weak_producers, Subscription::new(unsubscribe)));
+                .push((weak_producers, subscription));
         } else {
-            let unsubscribe = integration
+            let subscription = integration
                 .producers
                 .subscribe(Rc::new(move |notification| {
                     if let Some(owner) = owner.upgrade() {
@@ -474,7 +474,7 @@ impl ProducerBindings {
                 }));
             self.subscriptions
                 .borrow_mut()
-                .push((weak_producers, Subscription::new(unsubscribe)));
+                .push((weak_producers, subscription));
         }
     }
 
