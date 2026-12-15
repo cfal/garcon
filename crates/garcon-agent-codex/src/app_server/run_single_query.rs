@@ -1,6 +1,6 @@
 use std::{ffi::OsStr, path::Path, process::Stdio};
 
-use garcon_agents_common::lifecycle::process_control::spawn_with_child_path;
+use crate::app_server::cli_process::spawn_codex_command;
 use garcon_agents_common::shared::{
     private_temp_dir::PrivateTempDir,
     single_query_control::{SingleQueryControlOptions, with_single_query_control},
@@ -166,7 +166,7 @@ async fn run_codex_exec(
     let executable = resolve_codex_cli(env.get("GARCON_CODEX_CLI").map(String::as_str))?;
     check_aborted(signal)?;
     let path = env.get("PATH").map(OsStr::new);
-    let mut child = match spawn_with_child_path(&executable.command, path, |command| {
+    let mut child = match spawn_codex_command(&executable.command, path, Some(signal), |command| {
         command
             .args(&args)
             .env_clear()
@@ -178,9 +178,13 @@ async fn run_codex_exec(
         garcon_agents_common::execution::provider_proxy::apply_proxy(command, &options.proxy);
         #[cfg(unix)]
         command.process_group(0);
-    }) {
+    })
+    .await
+    {
         Ok(child) => child,
         Err(error) => {
+            #[cfg(windows)]
+            check_aborted(signal)?;
             let diagnostic_path = path.or_else(|| env.get("Path").map(OsStr::new));
             return Err(
                 spawn_failure_in_async(&executable.command, diagnostic_path, error)
@@ -189,7 +193,10 @@ async fn run_codex_exec(
             );
         }
     };
+    #[cfg(unix)]
     let mut stdin = child.stdin.take();
+    #[cfg(windows)]
+    let mut stdin = child.take_stdin();
     let write = async {
         let _ = capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Codex").await;
         drop(stdin);
@@ -202,4 +209,36 @@ async fn run_codex_exec(
             Err("Codex single query was cancelled".into())
         }
     }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn single_query_exit_sweeps_descendants() {
+    use garcon_test_doubles::process_tree::TreeProbe;
+    let Some(probe) =
+        TreeProbe::bind("app_server::run_single_query::single_query_exit_sweeps_descendants").await
+    else {
+        return;
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(25), async {
+        let binary = std::env::current_exe()
+            .unwrap()
+            .into_os_string()
+            .into_string()
+            .unwrap();
+
+        let mut env = IndexMap::from(probe.environment());
+        env.insert("GARCON_CODEX_CLI".into(), binary);
+        let options = CodexSingleQueryOptions {
+            env_overrides: Some(env),
+            ..Default::default()
+        };
+        let signal = CancellationToken::new();
+        let launch = run_codex_exec(probe.args(), "", &options, &signal);
+
+        let result = probe.observe_cli(launch).await;
+        assert_eq!(result.unwrap().2, 0);
+    })
+    .await
+    .unwrap();
 }

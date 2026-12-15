@@ -170,6 +170,34 @@ grep -q '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/provid
     && step.shell === 'bash' && step.run?.trimEnd() === commands)).toHaveLength(1);
 });
 
+test('native Windows CI runs all four provider CLI custody witnesses', () => {
+  const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-windows.yml'), 'utf8'));
+  const commands = String.raw`failed=0
+log="$RUNNER_TEMP/single_query.log"
+cargo test --locked -p garcon-agent-codex --lib app_server::run_single_query::single_query_exit_sweeps_descendants -- --exact >"$log" 2>&1 || failed=1
+cat "$log"
+grep -Fxq 'test app_server::run_single_query::single_query_exit_sweeps_descendants ... ok' "$log" || failed=1
+grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log" || failed=1
+log="$RUNNER_TEMP/login_status.log"
+cargo test --locked -p garcon-agent-codex --lib auth::login_status_exit_sweeps_descendants -- --exact >"$log" 2>&1 || failed=1
+cat "$log"
+grep -Fxq 'test auth::login_status_exit_sweeps_descendants ... ok' "$log" || failed=1
+grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log" || failed=1
+log="$RUNNER_TEMP/model_discovery.log"
+cargo test --locked -p garcon-agent-pi --lib models::model_discovery_exit_sweeps_descendants -- --exact >"$log" 2>&1 || failed=1
+cat "$log"
+grep -Fxq 'test models::model_discovery_exit_sweeps_descendants ... ok' "$log" || failed=1
+grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log" || failed=1
+log="$RUNNER_TEMP/browser_login.log"
+cargo test --locked -p garcon-agents-common --lib auth::cli_login_controller::browser_login_exit_sweeps_descendants -- --exact >"$log" 2>&1 || failed=1
+cat "$log"
+grep -Fxq 'test auth::cli_login_controller::browser_login_exit_sweeps_descendants ... ok' "$log" || failed=1
+grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log" || failed=1
+exit "$failed"`;
+  expect(jobs['windows-smoke'].steps.filter(step => step.if === undefined
+    && step.shell === 'bash' && step.run?.trimEnd() === commands)).toHaveLength(1);
+});
+
 test('native Windows CI runs both provider server custody witnesses', () => {
   const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-windows.yml'), 'utf8'));
   const commands = String.raw`log="$RUNNER_TEMP/codex-custody.log"

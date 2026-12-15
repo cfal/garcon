@@ -9,10 +9,14 @@ use std::{
 
 use futures::{FutureExt, future::LocalBoxFuture};
 #[cfg(unix)]
-use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_group};
+use garcon_agents_common::lifecycle::process_control::{
+    TerminationSignal, signal_group, spawn_with_child_path,
+};
+#[cfg(windows)]
+use garcon_agents_common::lifecycle::process_group::{ProcessGroupChild, warn_sweep_failure};
 use garcon_agents_common::{
     execution::admission::check_signal,
-    lifecycle::process_control::{probe_executable_async, spawn_with_child_path},
+    lifecycle::process_control::probe_executable_async,
     shared::shared_probe::{InFlightProbes, shared_probe, wait_unless_aborted},
     spawn_failure::spawn_failure_async,
 };
@@ -25,11 +29,10 @@ use garcon_interface::{
 };
 use garcon_js::{Clock, SystemClock, trim, trim_end, utf16};
 use indexmap::IndexMap;
-#[cfg(windows)]
-use tokio::process::Command;
+#[cfg(unix)]
+use tokio::process::Child;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
-    process::Child,
     time::sleep,
 };
 use tokio_util::sync::CancellationToken;
@@ -149,18 +152,39 @@ pub async fn get_pi_available_models(
     )
     .await?;
     check_signal(Some(signal))?;
-    let mut child = match spawn_with_child_path(binary, path, |command| {
+    discover_models(binary, signal, &env, ["--list-models"]).await
+}
+
+async fn discover_models(
+    binary: &str,
+    signal: &CancellationToken,
+    env: &IndexMap<String, String>,
+    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+) -> ExecutorResult<Vec<AgentModelOption>> {
+    let path = env.get("PATH").map(OsStr::new);
+    let configure = |command: &mut tokio::process::Command| {
         command
-            .arg("--list-models")
+            .args(args)
             .env_clear()
-            .envs(&env)
+            .envs(env)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         #[cfg(unix)]
         command.process_group(0);
-    }) {
+    };
+    #[cfg(unix)]
+    let launched = spawn_with_child_path(binary, path, configure);
+    #[cfg(windows)]
+    let launched = match ProcessGroupChild::prepare_with_child_path(binary, path, configure).await {
+        Ok(prepared) => {
+            check_signal(Some(signal))?;
+            prepared.activate().await
+        }
+        Err(error) => Err(error),
+    };
+    let mut child = match launched {
         Ok(child) => child,
         Err(error) => {
             return wait_unless_aborted(
@@ -170,17 +194,25 @@ pub async fn get_pi_available_models(
             .await;
         }
     };
-    let pid = child.id();
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
-    let stopped = Cell::new(false);
+    #[cfg(unix)]
+    let (pid, mut stdout, mut stderr, stopped) = (
+        child.id(),
+        child.stdout.take(),
+        child.stderr.take(),
+        Cell::new(false),
+    );
+    #[cfg(windows)]
+    let (mut stdout, mut stderr) = (child.take_stdout(), child.take_stderr());
     let output_limit_reached = Cell::new(false);
     let settle = async {
+        #[cfg(unix)]
         let observe = async {
             let status = child.wait().await?;
             stop_discovery_process(&mut child, pid, &stopped).await?;
             Ok::<ExitStatus, io::Error>(status)
         };
+        #[cfg(windows)]
+        let observe = child.reap(warn_sweep_failure);
         tokio::try_join!(
             read_discovery_output(stdout.as_mut(), &output_limit_reached),
             read_discovery_output(stderr.as_mut(), &output_limit_reached),
@@ -192,10 +224,20 @@ pub async fn get_pi_available_models(
         _ = signal.cancelled() => Err(abort_error()),
         settled = settle => settled.map_err(Into::into),
     };
+    #[cfg(unix)]
     stop_discovery_process(&mut child, pid, &stopped).await?;
+    #[cfg(windows)]
+    if result.is_err() {
+        child.start_kill()?;
+        child.reap(warn_sweep_failure).await?;
+    }
     if output_limit_reached.get() {
         check_signal(Some(signal))?;
-        return Err(discovery_exit_error(exit_code(child.wait().await?)));
+        #[cfg(unix)]
+        let status = child.wait().await?;
+        #[cfg(windows)]
+        let status = child.reap(warn_sweep_failure).await?;
+        return Err(discovery_exit_error(exit_code(status)));
     }
     let (stdout, stderr, status) = result?;
     check_signal(Some(signal))?;
@@ -232,6 +274,7 @@ async fn read_discovery_output(
     Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
 }
 
+#[cfg(unix)]
 async fn stop_discovery_process(
     child: &mut Child,
     pid: Option<u32>,
@@ -255,31 +298,6 @@ async fn stop_discovery_group(_child: &mut Child, pid: Option<u32>) -> io::Resul
     {
         let input = ErrorInput::Error(&error);
         if !has_node_error_code(input, "ESRCH") && !has_node_error_code(input, "ENOENT") {
-            return Err(error);
-        }
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-async fn stop_discovery_group(child: &mut Child, pid: Option<u32>) -> io::Result<()> {
-    if let Some(pid) = pid
-        && child.try_wait()?.is_none()
-    {
-        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_owned());
-        let taskkill = garcon_js::path::win32::join(&[&system_root, "System32", "taskkill.exe"]);
-        let mut command = Command::new(taskkill);
-        command
-            .args(["/T", "/F", "/PID", &pid.to_string()])
-            .env_clear()
-            .env("SystemRoot", system_root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        if let Ok(Err(error)) = tokio::time::timeout(Duration::from_secs(2), command.status()).await
-            && error.kind() != io::ErrorKind::NotFound
-        {
             return Err(error);
         }
     }
@@ -484,4 +502,33 @@ impl State {
         }
         DiscoveryOutcome::Unavailable(error)
     }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn model_discovery_exit_sweeps_descendants() {
+    use garcon_test_doubles::process_tree::TreeProbe;
+    let Some(probe) = TreeProbe::bind("models::model_discovery_exit_sweeps_descendants").await
+    else {
+        return;
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(25), async {
+        let binary = std::env::current_exe()
+            .unwrap()
+            .into_os_string()
+            .into_string()
+            .unwrap();
+
+        let env = IndexMap::from(probe.cli_environment());
+        let signal = CancellationToken::new();
+        let launch = discover_models(&binary, &signal, &env, probe.args());
+
+        let result = probe.observe_cli(launch).await;
+        assert!(matches!(
+            result.unwrap_err().downcast_ref::<PiModelListingError>(),
+            Some(PiModelListingError::Unexpected)
+        ));
+    })
+    .await
+    .unwrap();
 }
