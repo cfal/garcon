@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { requireRustBinaries, rustBundleBinaries, shippedRustProfile } from '../rust-packaging.js';
 
@@ -133,18 +135,17 @@ grep -Fq '(pass) scripted Claude interrupt lifecycle > [TLV5-L07.03-CLAUDE-SCRIP
     }),
     run('Verify and smoke-test the static executor with the host controller', String.raw`set -euo pipefail
 directory=dist/rust-static-executor
-for name in garcon-executor-linux-x86_64-musl garcon-monty-worker-linux-x86_64-musl; do
-  binary="$directory/$name"
-  (cd "$directory" && sha256sum --check --strict "$name.sha256")
-  file "$binary"
-  ldd "$binary" || true
-  headers=$(readelf -lW -dW "$binary")
-  printf '%s\n' "$headers"
-  if grep -Eq '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)' <<< "$headers"; then
-    echo "Static executor has an ELF interpreter or a shared library dependency" >&2
-    exit 1
-  fi
-done
+name=garcon-executor-linux-x86_64-musl
+binary="$directory/$name"
+(cd "$directory" && sha256sum --check --strict "$name.sha256")
+file "$binary"
+ldd "$binary" || true
+headers=$(readelf -lW -dW "$binary")
+printf '%s\n' "$headers"
+if grep -Eq '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)' <<< "$headers"; then
+  echo "Static executor has an ELF interpreter or a shared library dependency" >&2
+  exit 1
+fi
 bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$directory/garcon-executor-linux-x86_64-musl"
 `),
     run('Replay recordings against the native controller',
@@ -188,13 +189,12 @@ describe('Rust packaging', () => {
   const target = (name, kind) => ({ name, targets: [{ name, kind: [kind] }] });
   const packages = [
     target('garcon-executor', 'bin'),
-    target('garcon-monty-worker', 'bin'),
     target('garcon-controller', 'bin'),
     target('garcon-cli', 'lib'),
   ];
 
   test('the bundle requires all three executable targets', () => {
-    expect(rustBundleBinaries).toEqual(['garcon-controller', 'garcon-executor', 'garcon-cli', 'garcon-monty-worker']);
+    expect(rustBundleBinaries).toEqual(['garcon-controller', 'garcon-executor', 'garcon-cli']);
     const workspace = [...packages, target('garcon-cli', 'bin')];
     expect(requireRustBinaries(workspace, rustBundleBinaries)).toEqual(rustBundleBinaries);
     expect(() => requireRustBinaries(packages, rustBundleBinaries)).toThrow('This checkout has no garcon-cli binary target.');
@@ -202,6 +202,7 @@ describe('Rust packaging', () => {
 
   test('plain start points at the native binary and no scripts offer the original server', async () => {
     const { scripts } = JSON.parse(await Bun.file(path.join(repoRoot, 'package.json')).text());
+    expect(scripts['rust:test']).toBe('cargo build --locked --profile dev -p garcon-monty-worker --example garcon-eval-test-host && cargo test --locked');
     const result = Bun.spawnSync([process.execPath, 'run', 'start'], { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe' });
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr.toString()).toContain('target/release/garcon-controller [options]');
@@ -217,25 +218,66 @@ describe('Rust packaging', () => {
     });
   });
 
-  test('the worker limits allocation and the other shipped binaries select jemalloc only on musl', async () => {
+  test('both hosts dispatch script workers and only the worker and CLI select jemalloc on musl', async () => {
     const musl = 'cfg(target_env = "musl")';
     const allocator = 'tikv-jemallocator';
-    for (const name of rustBundleBinaries) {
+    for (const name of [...rustBundleBinaries, 'garcon-monty-worker']) {
       const crate = path.join(repoRoot, 'crates', name);
+      const worker = name === 'garcon-monty-worker';
+      const source = await Bun.file(path.join(crate, worker ? 'src/allocator.rs' : 'src/main.rs')).text();
       const manifest = Bun.TOML.parse(await Bun.file(path.join(crate, 'Cargo.toml')).text());
       const tables = [['unconditional', manifest], ...Object.entries(manifest.target ?? {})];
       const allocatorDependencies = tables.flatMap(([target, table]) =>
         ['dependencies', 'build-dependencies', 'dev-dependencies'].flatMap(kind =>
           table[kind]?.[allocator] ? [[target, kind, table[kind][allocator]]] : []));
-      const source = await Bun.file(path.join(crate, 'src/main.rs')).text();
-      expect(source.match(/#\[\s*global_allocator\s*\]/g)).toHaveLength(1);
-      if (name === 'garcon-monty-worker') {
+      if (name === 'garcon-controller' || name === 'garcon-executor') {
+        expect(source).toContain('garcon_monty_worker::dispatch();');
+        expect(source).not.toMatch(/#\[\s*global_allocator\s*\]/);
         expect(allocatorDependencies).toEqual([]);
-        expect(source).toMatch(/#\[global_allocator\]\s+static \w+: monty_alloc::LimitedAllocator/);
         continue;
       }
+      expect(source.match(/#\[\s*global_allocator\s*\]/g)).toHaveLength(1);
       expect(allocatorDependencies).toEqual([[musl, 'dependencies', { workspace: true }]]);
+      if (worker) {
+        expect(source).toContain(`#[${musl}]\nstatic HEAP: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;`);
+        expect(source).toContain('#[cfg(not(target_env = "musl"))]\nstatic HEAP: std::alloc::System = std::alloc::System;');
+        expect(source).toContain('#[global_allocator]\nstatic ALLOCATOR: MeteredAllocator = MeteredAllocator;');
+        continue;
+      }
       expect(source).toContain(`#[${musl}]\n#[global_allocator]\nstatic ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;`);
+    }
+  });
+
+  test.skipIf(process.platform === 'win32')('smoke checks both installed hosts and fails when the second probe runs no tests', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'garcon probe '));
+    try {
+      const controller = path.join(directory, 'garcon-controller');
+      const executor = path.join(directory, 'garcon-executor-linux-x86_64-musl');
+      const log = path.join(directory, 'calls');
+      for (const host of [controller, executor]) {
+        await writeFile(host, `#!/bin/sh
+echo "$0 $*" >> "$CALLS"
+cat "$NOTICES"
+`, { mode: 0o755 });
+      }
+      await mkdir(path.join(directory, 'smoke'));
+      await writeFile(path.join(directory, 'smoke/packaged_worker'), `#!/bin/sh
+echo "$PACKAGED_WORKER $*" >> "$CALLS"
+passed=0
+if [ "$PACKAGED_WORKER" = "$CONTROLLER" ]; then passed=1; fi
+echo "test result: ok. $passed passed; 0 failed;"
+`, { mode: 0o755 });
+      const result = Bun.spawnSync([process.execPath, 'scripts/smoke-rust-processes.js', directory, '--static-executor', executor], {
+        cwd: repoRoot, timeout: 15000, stdout: 'pipe', stderr: 'pipe',
+        env: { ...process.env, CARGO_TARGET_DIR: directory, CALLS: log, CONTROLLER: controller,
+          NOTICES: path.join(repoRoot, 'THIRD_PARTY_NOTICES.txt') },
+      });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr.toString()).toContain('0 passed');
+      expect((await readFile(log, 'utf8')).trim().split('\n')).toEqual([controller, executor].flatMap(host =>
+        [`${host} --licenses`, `${host} --ignored --exact packaged_worker`]));
+    } finally {
+      await rm(directory, { recursive: true, force: true });
     }
   });
 
@@ -246,10 +288,19 @@ describe('Rust packaging', () => {
     ['rust-property-exploration', 'explore', 'ci-test'],
     ['storage-decision-gate', 'capture-storage-evidence', 'release'],
     ['rust-coverage', 'rust-coverage', 'dev'],
-  ])('%s stages the profile-specific worker before Rust tests', async (workflow, job, profile) => {
+  ])('%s builds the profile-specific script evaluation test host before Rust tests', async (workflow, job, profile) => {
     const { steps } = (await readWorkflow(workflow)).jobs[job];
-    const stage = steps.findIndex(step => step.run === `bun scripts/stage-rust-test-worker.js ${profile}`);
+    const stage = steps.findIndex(step => step.run === `cargo build --locked --profile ${profile} -p garcon-monty-worker --example garcon-eval-test-host`);
     expect(stage).toBeGreaterThanOrEqual(0);
+    if (workflow === 'rust-coverage') {
+      expect(steps[stage].env.CARGO_TARGET_DIR).toBe('${{ github.workspace }}/target/llvm-cov-target');
+    }
+    if (workflow === 'storage-decision-gate') {
+      expect(steps[stage].if).toBeUndefined();
+      const capture = steps.find(step => step.run?.includes('docker run')).run;
+      expect(capture).toContain('target=/suite/deps/storage-gate,readonly');
+      expect(capture).toContain('target=/suite/examples/garcon-eval-test-host,readonly');
+    }
     expect(stage).toBeLessThan(steps.findIndex(step => /cargo (test|llvm-cov) /.test(step.run ?? '')));
   });
 

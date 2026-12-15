@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::support::*;
 
 fn bundle_of(files: &[(&str, &str)]) -> WorkflowBundle {
+    garcon_eval_client::install_host(garcon_cases::evaluation_host()).unwrap();
     WorkflowBundle {
         entry: "main.py".into(),
         semantics_version: WorkflowSemanticsVersion::Monty,

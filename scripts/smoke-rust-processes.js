@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { smokePackagedWorker } from './packaged-worker-probe.js';
-import { linuxLibcs, staticExecutorName, staticWorkerName, verifyWorkerLicenses } from './rust-packaging.js';
-import { basename, delimiter, dirname, join, resolve } from 'node:path';
+import { linuxLibcs, staticExecutorName, verifyHostLicenses } from './rust-packaging.js';
+import { basename, delimiter, join, resolve } from 'node:path';
 import { BoundedLog } from '../integration-tests/support/bounded-log.js';
 import { GarconTestClient } from '../integration-tests/support/garcon-client.js';
 import { pumpLines } from '../integration-tests/support/garcon-process.js';
@@ -126,10 +126,10 @@ let failed = false;
 try {
   const libc = linuxLibcs.find(libc => basename(executor) === staticExecutorName(libc));
   if (staticExecutor) assert.ok(libc, 'Unexpected standalone executor name');
-  const workerName = libc ? staticWorkerName(libc) : `garcon-monty-worker${extension}`;
-  const workerBinary = join(dirname(executor), workerName);
-  await verifyWorkerLicenses(workerBinary, root);
-  await smokePackagedWorker(executor, workerBinary, root);
+  for (const host of [controller, executor]) {
+    await verifyHostLicenses(host, root);
+    await smokePackagedWorker(host, root);
+  }
   const projectDirectory = join(root, 'project with spaces');
   await mkdir(projectDirectory);
   const project = await realpath(projectDirectory);

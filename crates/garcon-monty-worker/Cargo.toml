@@ -11,8 +11,18 @@ serde_json.workspace = true
 garcon-eval-protocol.workspace = true
 monty.workspace = true
 monty-types.workspace = true
-monty-alloc.workspace = true
+libc.workspace = true
 ruff_python_parser.workspace = true
 ruff_python_ast.workspace = true
 garcon-eval-client.workspace = true
 ruff_text_size = "=0.0.21"
+
+[target.'cfg(target_env = "musl")'.dependencies]
+tikv-jemallocator.workspace = true
+
+[dev-dependencies]
+garcon-cases.workspace = true
+
+[[test]]
+name = "host"
+harness = false

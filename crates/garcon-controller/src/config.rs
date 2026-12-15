@@ -116,8 +116,9 @@ impl OptionHelp {
 }
 
 pub fn help_text() -> String {
-    let mut help =
-        String::from("Garcon Server\n\nUsage:\n  garcon-controller [options]\n\nOptions:\n");
+    let mut help = String::from(
+        "Garcon Server\n\nUsage:\n  garcon-controller [options]\n  garcon-controller --licenses     Show third-party notices and exit.\n\nOptions:\n",
+    );
     for option in &OPTIONS {
         let usage = format!("  {}", option.usage());
         help.push_str(&format!(

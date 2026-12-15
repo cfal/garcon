@@ -179,10 +179,10 @@ jobs:
       - name: Smoke-test the bundle without Bun on PATH
         run: bun run build-exe:smoke
 
-      - name: Verify and smoke-test the standalone executor pair
+      - name: Verify and smoke-test the standalone executor
         working-directory: dist/rust-static-executor
         run: |
-          sha256sum --check --strict garcon-executor-linux-x86_64-${{ matrix.libc }}.sha256 garcon-monty-worker-linux-x86_64-${{ matrix.libc }}.sha256
+          sha256sum --check --strict garcon-executor-linux-x86_64-${{ matrix.libc }}.sha256
           bun ../../scripts/smoke-rust-processes.js ../rust/bin --static-executor ./garcon-executor-linux-x86_64-${{ matrix.libc }}
 
       - name: Upload the Linux x64 Rust bundle

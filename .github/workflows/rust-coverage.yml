@@ -59,10 +59,10 @@ jobs:
       - name: Install pinned scripted CLI fixtures
         run: bun install --cwd integration-tests --frozen-lockfile
 
-      - name: Stage the worker beside coverage test executables
+      - name: Build the script evaluation test host
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/llvm-cov-target
-        run: bun scripts/stage-rust-test-worker.js dev
+        run: cargo build --locked --profile dev -p garcon-monty-worker --example garcon-eval-test-host
 
       # A failing test still leaves the coverage of the others to publish; the
       # last step fails the job afterwards.

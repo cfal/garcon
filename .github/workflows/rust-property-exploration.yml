@@ -25,12 +25,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
-
-      - name: Stage the worker beside Rust test executables
-        run: bun scripts/stage-rust-test-worker.js ci-test
+      - name: Build the script evaluation test host
+        run: cargo build --locked --profile ci-test -p garcon-monty-worker --example garcon-eval-test-host
 
       - name: Build the library tests
         run: cargo test --locked --profile ci-test --workspace --lib --no-run

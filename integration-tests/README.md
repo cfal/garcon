@@ -2,10 +2,10 @@
 
 Run `bun run setup:integration` from the repository root to install the exact Claude Code, Codex, OpenCode, and Pi versions in [package.json](./package.json). Normal Garcon setup skips these test dependencies. CI runs the real CLIs against scripted models: a PR that updates a pin and [lockfile](./bun.lock) tests the new version, while an upstream release alone does not. Antigravity has a [separately pinned installer](../scripts/install-antigravity-cli.ts).
 
-Integration fixtures default to Rust and fail if the binaries are missing. Build the server roles, sibling Monty worker, and CLI before running the suites.
+Integration fixtures default to Rust and fail if the binaries are missing. Build the controller, executor and CLI before running the suites. The controller and executor each launch their own [evaluator child](../docs/cli.md#python-evaluator).
 
 ```sh
-cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli -p garcon-monty-worker
+cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli
 cargo build --locked --release -p garcon-cli --example ipc-restart-probe
 export GARCON_TEST_RUST_CLI_PROBE="$PWD/target/release/examples/ipc-restart-probe"
 ```

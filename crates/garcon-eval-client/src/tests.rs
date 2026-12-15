@@ -1,12 +1,14 @@
-use super::platform;
+use super::{install_host, open, platform, probe};
+use garcon_eval_protocol::{PassFailure, Profile};
 use std::io::{self, Read, Write};
+use std::sync::Barrier;
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
 #[test]
 fn native_worker_startup() {
     let executable = env::current_exe().unwrap();
-    let worker = format!("garcon-monty-worker{}", env::consts::EXE_SUFFIX);
+    let worker = format!("startup host{}", env::consts::EXE_SUFFIX);
     if executable.file_name().unwrap() == worker.as_str() {
         let mut output = io::stdout().lock();
         writeln!(output, "worker entered").unwrap();
@@ -23,7 +25,8 @@ fn native_worker_startup() {
     let path = directory.path().join(worker);
     fs::copy(&executable, &path).unwrap();
     let empty = tempfile::tempdir().unwrap();
-    let mut process = platform::spawn(&path, empty.path()).expect("native worker launch failed");
+    let mut process = platform::spawn(&path, empty.path(), "tests::native_worker_startup")
+        .expect("native worker launch failed");
     drop(process.input);
     let deadline = Instant::now() + Duration::from_secs(5);
     let status = loop {
@@ -41,4 +44,47 @@ fn native_worker_startup() {
     process.output.read_to_string(&mut output).unwrap();
     assert!(status.success(), "worker exited with {status:?}: {output}");
     assert!(output.contains("worker confined"), "{output}");
+}
+
+fn assert_unavailable() {
+    assert!(!probe());
+    assert!(matches!(
+        open(
+            Profile::Interactive,
+            Instant::now() + Duration::from_secs(3),
+            Default::default()
+        ),
+        Err(PassFailure::Unavailable)
+    ));
+}
+
+#[test]
+fn host_installation_is_absolute_idempotent_and_permanent() {
+    assert_unavailable();
+    assert_eq!(
+        install_host("relative-host".into()),
+        Err(PassFailure::Unavailable)
+    );
+    assert_unavailable();
+    let directory = tempfile::tempdir().unwrap();
+    let host = directory.path().join("host");
+    let ready = Barrier::new(2);
+    thread::scope(|scope| {
+        let parallel = scope.spawn(|| {
+            ready.wait();
+            install_host(host.clone())
+        });
+        ready.wait();
+        assert_eq!(install_host(host.clone()), Ok(()));
+        assert_eq!(parallel.join().unwrap(), Ok(()));
+    });
+    assert_eq!(install_host(host.clone()), Ok(()));
+    assert_eq!(
+        install_host(directory.path().join("other")),
+        Err(PassFailure::Unavailable)
+    );
+    assert_eq!(install_host(host.clone()), Ok(()));
+    assert_unavailable();
+    fs::create_dir(&host).unwrap();
+    assert_unavailable();
 }

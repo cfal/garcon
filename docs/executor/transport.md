@@ -514,7 +514,10 @@ session rather than introducing values outside the typed error contract.
   keep running on the worker, and their replies survive the loss.
 
 The required `executorServices.scriptEvaluation` boolean reports a successful
-[sidecar](../cli.md#python-evaluator) probe for this executor generation.
+[evaluator](../cli.md#python-evaluator) probe for this executor generation.
+For the probe and each step, the executor starts a fresh confined child
+using its own executable with `--script-worker`. The private stdio exchange
+stays on the executor.
 Missing info is unavailable. Require a current session, healthy Bulk and
 separate permission checks. Each pass checks the worker identity again.
 

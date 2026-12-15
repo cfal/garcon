@@ -1,4 +1,4 @@
-use garcon_eval_client::{confine, open, probe, probe_with_cancel};
+use garcon_eval_client::{WORKER_ARG, confine, install_host, open, probe, probe_with_cancel};
 use garcon_eval_protocol::*;
 use std::{
     ffi::OsStr,
@@ -17,10 +17,24 @@ use std::{
 
 fn main() {
     let exe = std::env::current_exe().unwrap();
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next();
+    if let Some(mode) = mode.as_deref().and_then(OsStr::to_str)
+        && matches!(mode, WORKER_ARG | "control" | "startup")
+    {
+        assert!(args.next().is_none());
+        return worker(&exe, mode);
+    }
+    install_host(exe.clone()).unwrap();
     match exe.file_stem().unwrap().to_str().unwrap() {
-        "garcon-monty-worker" => worker(&exe),
-        "driver" => driver(),
+        "driver" => {
+            assert!(mode.is_none());
+            assert!(std::env::var_os("GARCON_TEST_EVALUATOR_PARENT").is_some());
+            driver()
+        }
         "orphan" => {
+            assert!(mode.is_none());
+            assert!(std::env::var_os("GARCON_TEST_EVALUATOR_PARENT").is_some());
             let mut pass = start();
             let Event::Call { request } = pass.advance(begin("active")).unwrap() else {
                 panic!()
@@ -44,11 +58,11 @@ fn main() {
             fs::create_dir(&dir).unwrap();
             fs::write(dir.join("sentinel"), "synthetic").unwrap();
             let binary = |name: &str| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-            for name in ["driver", "garcon-monty-worker", "orphan"] {
+            for name in ["driver", "orphan"] {
                 fs::copy(&exe, binary(name)).unwrap();
             }
             assert!(
-                process::Command::new(binary("garcon-monty-worker"))
+                process::Command::new(binary("driver"))
                     .arg("control")
                     .env("GARCON_TEST_EVALUATOR_PARENT", "synthetic")
                     .status()
@@ -57,7 +71,7 @@ fn main() {
             );
             listener.accept().unwrap();
             #[cfg(unix)]
-            check_worker_startup(&binary("garcon-monty-worker"), temp.path());
+            check_worker_startup(&binary("driver"), temp.path());
             assert!(
                 process::Command::new(binary("driver"))
                     .env("GARCON_TEST_EVALUATOR_PARENT", "synthetic")
@@ -100,6 +114,7 @@ fn parent_loss(exe: &Path, temp: &Path) {
         assert_eq!(libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1), 0);
     }
     let mut parent = process::Command::new(exe)
+        .env("GARCON_TEST_EVALUATOR_PARENT", "synthetic")
         .env("TMPDIR", temp)
         .env("TEMP", temp)
         .stdin(process::Stdio::piped())
@@ -379,7 +394,7 @@ fn stall() -> ! {
         std::hint::spin_loop()
     }
 }
-fn worker(exe: &Path) {
+fn worker(exe: &Path, mode: &str) {
     let dir = exe.parent().unwrap();
     let port = dir
         .file_name()
@@ -388,8 +403,7 @@ fn worker(exe: &Path) {
         .unwrap()
         .parse::<u16>()
         .unwrap();
-    let mode = std::env::args_os().nth(1);
-    let control = mode.as_deref() == Some(OsStr::new("control"));
+    let control = mode == "control";
     if !control {
         confine().unwrap();
     }
@@ -428,7 +442,7 @@ fn worker(exe: &Path) {
             }
         }
     }
-    if mode.as_deref() == Some(OsStr::new("startup")) {
+    if mode == "startup" {
         return;
     }
     let mut input = io::stdin().lock();

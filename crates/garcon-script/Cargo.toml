@@ -16,3 +16,6 @@ garcon-eval-client.workspace = true
 garcon-eval-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+garcon-cases.workspace = true

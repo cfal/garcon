@@ -1,4 +1,6 @@
-use garcon_eval_client::{open, probe};
+#[cfg(target_os = "linux")]
+use garcon_eval_client::WORKER_ARG;
+use garcon_eval_client::{install_host, open, probe};
 use garcon_eval_protocol::*;
 use std::{
     sync::{Arc, atomic::AtomicBool},
@@ -54,10 +56,11 @@ fn assert_result() {
 }
 
 #[cfg(target_os = "linux")]
-fn assert_allocator_exit() {
+fn assert_allocator_exit(host: &std::path::Path) {
     use std::io::{Read, Write};
     use std::process::{self, Stdio};
-    let mut child = process::Command::new(std::env::var_os("PACKAGED_WORKER").unwrap())
+    let mut child = process::Command::new(host)
+        .arg(WORKER_ARG)
         .env_clear()
         .env("EVAL_PARENT", process::id().to_string())
         .stdin(Stdio::piped())
@@ -93,12 +96,14 @@ fn assert_allocator_exit() {
 }
 
 #[test]
-#[ignore = "requires an installed worker and the matching packaged probe"]
+#[ignore = "requires PACKAGED_WORKER pointing to a packaged host"]
 fn packaged_worker() {
+    let host = std::fs::canonicalize(std::env::var_os("PACKAGED_WORKER").unwrap()).unwrap();
+    install_host(host.clone()).unwrap();
     assert!(probe());
     assert_result();
     #[cfg(target_os = "linux")]
-    assert_allocator_exit();
+    assert_allocator_exit(&host);
     assert_eq!(step(pressure()), Err(PassFailure::MemoryLimit));
     assert_reaped();
     assert_result();

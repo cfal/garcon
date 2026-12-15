@@ -3,12 +3,11 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFil
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { assembleRelease, releaseInputs, verifyRelease } from '../release-assets.js';
-import { rustBundleBinaries, sha256File, shippedRustProfile, staticBinaries } from '../rust-packaging.js';
+import { rustBundleBinaries, sha256File, shippedRustProfile, staticExecutorName } from '../rust-packaging.js';
 import { inspectArtifact, targets } from '../../native/scripts/distribution.js';
 
-const staticNames = staticBinaries('musl');
-const [staticExecutorName, staticWorkerName] = staticNames;
-const staticInventory = staticNames.flatMap(name => [name, `${name}.sha256`]);
+const muslExecutor = staticExecutorName('musl');
+const staticInventory = [muslExecutor, `${muslExecutor}.sha256`];
 
 function command(args, cwd) {
   const result = Bun.spawnSync(args, { cwd, stdout: 'pipe', stderr: 'pipe' });
@@ -34,7 +33,7 @@ const bundleFiles = {
   'bin/garcon-web.tar': 'synthetic archive',
 };
 
-async function writeStaticSum(folder, name = staticExecutorName) {
+async function writeStaticSum(folder, name = muslExecutor) {
   const digest = await sha256File(join(folder, name));
   await writeFile(join(folder, `${name}.sha256`), `${digest}  ${name}\n`);
 }
@@ -60,10 +59,9 @@ async function fixture(run) {
       }
       if (entry.kind === 'static-executor') {
         const folder = join(input, entry.artifact);
-        for (const name of staticBinaries(entry.libc)) {
-          await writeFiles(folder, { [name]: `synthetic ${name}` });
-          await writeStaticSum(folder, name);
-        }
+        const name = staticExecutorName(entry.libc);
+        await writeFiles(folder, { [name]: `synthetic ${name}` });
+        await writeStaticSum(folder, name);
         continue;
       }
       const folder = join(input, entry.artifact, 'nested');
@@ -118,7 +116,7 @@ test('assembles exact archives, preserves preview manifests, and checksums final
   expect(source).not.toContain('input/');
   for (const libc of ['glibc', 'musl']) {
     const [linux, staticExecutor] = releaseInputs('0.4.0').filter(entry => entry.libc === libc);
-    const names = staticBinaries(libc);
+    const name = staticExecutorName(libc);
     const extracted = join(options.directory, libc);
     await mkdir(extracted);
     for (const entry of [linux, staticExecutor]) {
@@ -133,11 +131,9 @@ test('assembles exact archives, preserves preview manifests, and checksums final
     expect(await readFile(join(bundle, 'bin/garcon-web.tar'), 'utf8')).toBe(bundleFiles['bin/garcon-web.tar']);
     expect(await readFile(join(bundle, 'LICENSE'), 'utf8')).toBe('Synthetic license\n');
     const executor = join(extracted, staticExecutor.artifact);
-    for (const name of names) {
-      expect((await lstat(join(executor, name))).mode & 0o777).toBe(0o755);
-      command(['sha256sum', '--check', '--strict', `${name}.sha256`], executor);
-    }
-    expect((await readdir(executor)).sort()).toEqual(['LICENSE', ...names.flatMap(name => [name, `${name}.sha256`])].sort());
+    expect((await lstat(join(executor, name))).mode & 0o777).toBe(0o755);
+    command(['sha256sum', '--check', '--strict', `${name}.sha256`], executor);
+    expect((await readdir(executor)).sort()).toEqual(['LICENSE', name, `${name}.sha256`]);
   }
   for (const mismatch of [{ sourceCommit: 'b'.repeat(40) }, { repository: 'another/project' }, { version: '0.4.1' }]) {
     await expect(verifyRelease(options.output, { ...options, ...mismatch })).rejects.toThrow('inventory or source');
@@ -161,7 +157,7 @@ test.each([
     await rm(join(bundle, 'bin/garcon-web.tar'));
   }],
   ['damaged static executor', 'Static executor checksum mismatch', async ({ executor }) => {
-    await writeFile(join(executor, staticExecutorName), 'changed');
+    await writeFile(join(executor, muslExecutor), 'changed');
   }],
 ])('stages PR distribution inputs only after verification: %s', (_name, error, plant) => fixture(async ({ directory, input }) => {
   const [bundleInput, , , staticInput] = releaseInputs('0.4.0');
@@ -192,8 +188,7 @@ test.each([
   for (const name of staticInventory) {
     expect(await readFile(join(executorDir, name))).toEqual(await readFile(join(executor, name)));
   }
-  expect((await lstat(join(executorDir, staticWorkerName))).mode & 0o777).toBe(0o755);
-  expect((await lstat(join(executorDir, staticExecutorName))).mode & 0o777).toBe(0o755);
+  expect((await lstat(join(executorDir, muslExecutor))).mode & 0o777).toBe(0o755);
 }));
 
 test.each([
@@ -234,14 +229,14 @@ test.each([
 }));
 
 test.each([
-  ['a missing worker', 'Invalid static executor artifact', async folder => rm(join(folder, staticWorkerName))],
-  ['a stale worker', 'Static executor checksum mismatch', async folder => writeFile(join(folder, staticWorkerName), 'changed')],
+  ['a missing checksum', 'Invalid static executor artifact', async folder => rm(join(folder, `${muslExecutor}.sha256`))],
+  ['an extra binary', 'Invalid static executor artifact', async folder => writeFile(join(folder, 'extra'), 'extra')],
   ['a renamed binary', 'Invalid static executor artifact', async folder => {
-    await rename(join(folder, staticExecutorName), join(folder, 'garcon-executor'));
+    await rename(join(folder, muslExecutor), join(folder, 'garcon-executor'));
   }],
-  ['a stale checksum', 'Static executor checksum mismatch', async folder => writeFile(join(folder, staticExecutorName), 'changed')],
+  ['a stale checksum', 'Static executor checksum mismatch', async folder => writeFile(join(folder, muslExecutor), 'changed')],
   ['an empty binary', 'Empty or non-regular release file', async folder => {
-    await writeFile(join(folder, staticExecutorName), '');
+    await writeFile(join(folder, muslExecutor), '');
     await writeStaticSum(folder);
   }],
 ])('rejects a static executor with %s', (_name, message, mutate) => fixture(async options => {

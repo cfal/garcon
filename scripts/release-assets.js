@@ -4,7 +4,7 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFil
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inspectArtifact, targets } from '../native/scripts/distribution.js';
 import { readReleaseVersion, releaseTag } from './release-version.js';
-import { linuxLibcs, rustBundleBinaries, sha256File, staticBinaries } from './rust-packaging.js';
+import { linuxLibcs, rustBundleBinaries, sha256File, staticExecutorName } from './rust-packaging.js';
 
 const root = resolve(import.meta.dir, '..');
 const nativePlatforms = {
@@ -107,17 +107,15 @@ export async function bundleFiles(directory) {
 }
 
 export async function staticExecutorFiles(directory, libc) {
-  const names = staticBinaries(libc);
+  const name = staticExecutorName(libc);
   const files = relativeFiles(directory, await filesUnder(directory));
-  if (!sameNames(files, names.flatMap(name => [name, `${name}.sha256`]))) {
+  if (!sameNames(files, [name, `${name}.sha256`])) {
     throw new Error('Invalid static executor artifact');
   }
-  for (const name of names) {
-    const binary = join(directory, name);
-    await regularFileInfo(binary);
-    if (await readFile(`${binary}.sha256`, 'utf8') !== `${await sha256File(binary)}  ${name}\n`) {
-      throw new Error('Static executor checksum mismatch');
-    }
+  const binary = join(directory, name);
+  await regularFileInfo(binary);
+  if (await readFile(`${binary}.sha256`, 'utf8') !== `${await sha256File(binary)}  ${name}\n`) {
+    throw new Error('Static executor checksum mismatch');
   }
   return files;
 }
@@ -202,7 +200,7 @@ export async function assembleRelease({ input, output, version, sourceCommit, re
           const destination = join(work, file);
           await mkdir(dirname(destination), { recursive: true });
           await copyFile(join(source, file), destination);
-          if (bundleExecutables.includes(file) || staticBinaries(entry.libc).includes(file)) await chmod(destination, 0o755);
+          if (bundleExecutables.includes(file) || file === staticExecutorName(entry.libc)) await chmod(destination, 0o755);
           if (file === webArchive) await chmod(destination, 0o644);
         }
         await copyFile(join(directory, 'LICENSE'), join(work, 'LICENSE'));

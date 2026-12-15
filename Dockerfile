@@ -75,10 +75,10 @@ RUN set -eu; \
         CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
         AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar; \
     fi; \
-    cargo build --locked --profile dist --bin garcon-controller --bin garcon-executor --bin garcon-cli --bin garcon-monty-worker; \
+    cargo build --locked --profile dist --bin garcon-controller --bin garcon-executor --bin garcon-cli; \
     bin=target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}dist; \
     mkdir -p dist/rust/bin; \
-    install "$bin/garcon-controller" "$bin/garcon-executor" "$bin/garcon-cli" "$bin/garcon-monty-worker" dist/rust/bin/; \
+    install "$bin/garcon-controller" "$bin/garcon-executor" "$bin/garcon-cli" dist/rust/bin/; \
     rm -rf target
 
 FROM base AS runtime
@@ -185,5 +185,5 @@ ENV SHELL=/bin/bash
 EXPOSE 8080
 
 USER garcon
-RUN garcon-cli --help > /dev/null && garcon-monty-worker --licenses > /dev/null
+RUN garcon-cli --help > /dev/null && garcon-controller --licenses > /dev/null && garcon-executor --licenses > /dev/null
 CMD ["garcon-controller"]

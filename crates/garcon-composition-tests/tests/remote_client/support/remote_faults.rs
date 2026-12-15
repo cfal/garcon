@@ -187,6 +187,7 @@ impl Fixture {
             configure(&project, &mut environment);
         }
         mark("building the worker");
+        garcon_eval_client::install_host(garcon_cases::evaluation_host()).unwrap();
         let worker = WorkerFixture::start(
             worker_link.clone(),
             ID,

@@ -1527,6 +1527,7 @@ dependencies = [
  "garcon-cli",
  "garcon-contract",
  "garcon-controller",
+ "garcon-eval-client",
  "garcon-execution",
  "garcon-executor",
  "garcon-http",
@@ -1535,6 +1536,7 @@ dependencies = [
  "garcon-js",
  "garcon-ledger",
  "garcon-link",
+ "garcon-monty-worker",
  "garcon-remote-client",
  "garcon-runtime",
  "garcon-stores",
@@ -1594,6 +1596,7 @@ dependencies = [
  "garcon-js",
  "garcon-ledger",
  "garcon-link",
+ "garcon-monty-worker",
  "garcon-outbound",
  "garcon-pull-request-reviews",
  "garcon-remote-client",
@@ -1609,7 +1612,6 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
- "tikv-jemallocator",
  "tokio",
  "tokio-util",
  "url",
@@ -1695,6 +1697,7 @@ dependencies = [
  "garcon-ipc",
  "garcon-js",
  "garcon-link",
+ "garcon-monty-worker",
  "garcon-runtime",
  "http-body-util",
  "hyper",
@@ -1703,7 +1706,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tikv-jemallocator",
  "tokio",
  "tokio-util",
  "url",
@@ -1876,15 +1878,17 @@ dependencies = [
 name = "garcon-monty-worker"
 version = "0.4.2"
 dependencies = [
+ "garcon-cases",
  "garcon-eval-client",
  "garcon-eval-protocol",
+ "libc",
  "monty",
- "monty-alloc",
  "monty-types",
  "ruff_python_ast",
  "ruff_python_parser",
  "ruff_text_size",
  "serde_json",
+ "tikv-jemallocator",
 ]
 
 [[package]]
@@ -1973,6 +1977,7 @@ dependencies = [
  "garcon-base",
  "garcon-cases",
  "garcon-contract",
+ "garcon-eval-client",
  "garcon-interface",
  "garcon-js",
  "garcon-outbound",
@@ -2000,6 +2005,7 @@ dependencies = [
 name = "garcon-script"
 version = "0.4.2"
 dependencies = [
+ "garcon-cases",
  "garcon-contract",
  "garcon-eval-client",
  "garcon-eval-protocol",
@@ -2933,15 +2939,6 @@ dependencies = [
  "unicode-normalization",
  "unicode_names2",
  "wide",
-]
-
-[[package]]
-name = "monty-alloc"
-version = "1.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8bdb8b3c73b4eb9527fb5f21a6c58b9e6725f7aeac4581c008760f0872fa561d"
-dependencies = [
- "monty-types",
 ]
 
 [[package]]

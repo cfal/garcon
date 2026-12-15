@@ -8,10 +8,40 @@ use std::{
     collections::BTreeMap,
     io::{Read, Write},
 };
+
+mod allocator;
 mod syntax;
 mod value;
-#[global_allocator]
-static ALLOC: monty_alloc::LimitedAllocator = monty_alloc::LimitedAllocator;
+
+pub fn dispatch() {
+    let sole_arg = {
+        let mut args = std::env::args_os().skip(1);
+        match (args.next(), args.next()) {
+            (arg, None) => arg,
+            _ => None,
+        }
+    };
+    if sole_arg.as_deref() == Some(std::ffi::OsStr::new(garcon_eval_client::WORKER_ARG)) {
+        drop(sole_arg);
+        run_worker();
+    }
+    allocator::disable_for_host();
+    if sole_arg.is_some_and(|arg| arg == "--licenses") {
+        print!("{}", include_str!("../../../THIRD_PARTY_NOTICES.txt"));
+        std::process::exit(0);
+    }
+    if let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize) {
+        let _ = garcon_eval_client::install_host(exe);
+    }
+}
+
+fn run_worker() -> ! {
+    if garcon_eval_client::confine().is_err() || serve().is_none() {
+        std::process::exit(1);
+    }
+    std::process::exit(0)
+}
+
 const ENTRY_FILE: &str = "entry.py";
 const PROGRAM_LIMIT: usize = 1 << 20;
 fn limit(p: Profile) -> usize {
@@ -370,11 +400,7 @@ fn serve() -> Option<()> {
     ]
     .into_iter()
     .find(|p| header(*p, pass_id) == h)?;
-    monty_alloc::set_hard_limit(monty_types::memory_limit_with_headroom(
-        Some(memory(profile)),
-        false,
-    ))
-    .ok()?;
+    allocator::arm(memory(profile))?;
     output.write_all(&h).ok()?;
     output.flush().ok()?;
     let mut engine = Engine {
@@ -459,16 +485,4 @@ fn serve() -> Option<()> {
         }
     }
     None
-}
-fn main() {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|a| a == "--licenses")
-    {
-        print!("{}", include_str!("../../../THIRD_PARTY_NOTICES.txt"));
-        return;
-    }
-    if garcon_eval_client::confine().is_err() || serve().is_none() {
-        std::process::exit(1)
-    }
 }

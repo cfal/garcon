@@ -45,6 +45,7 @@ rustix = { workspace = true, features = ["event", "fs", "pipe", "process", "try_
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
+garcon-eval-client.workspace = true
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
 tempfile.workspace = true

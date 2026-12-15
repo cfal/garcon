@@ -1335,6 +1335,8 @@ no runtime object for Local; the workspace structure tests enforce both. See
 
 ## ADR-038: Isolate Python evaluation in a fourth binary
 
+Superseded by [ADR-039](#adr-039-run-the-evaluator-in-a-child-of-each-host).
+
 The controller owns workflow replay and the executor owns chat script steps.
 Both invoke a matching `garcon-monty-worker` for one bounded pass over private
 stdio. Parsing and evaluation share the child process so a timeout or allocator
@@ -1343,3 +1345,17 @@ proposal and owns permissions, effects and durable evidence. No interpreter
 snapshot crosses a wait. The [installation contract](../cli.md#python-evaluator)
 requires a sibling executable even on standalone executor hosts. Failure to
 establish readiness disables dependent work without changing execution target.
+
+## ADR-039: Run the evaluator in a child of each host
+
+Shipping a separate evaluator required operators to keep a matching executable
+beside every controller and executor. Both hosts now link `garcon-monty-worker`
+as a library. For each pass the host resolves its own path with
+`std::env::current_exe()` and starts it with `--script-worker` as the only
+argument. The CLI has no evaluator role.
+
+The child handles one bounded pass over private stdio under confinement.
+The parent retains permission checks, host effects, cancellation and child
+cleanup. The controller owns workflow evaluation and the executor owns
+script steps. The executor link and browser contracts are unchanged.
+See the [operator guide](../cli.md#python-evaluator) for readiness checks.

@@ -89,7 +89,7 @@ describe('Docker contract', () => {
       'COPY --from=build --chmod=0644 /app/garcon-web.tar /usr/local/bin/garcon-web.tar',
       'COPY --from=rust-build /app/dist/rust/bin/ /usr/local/bin/',
     ]);
-    expect(runtime).toContain('RUN garcon-cli --help > /dev/null && garcon-monty-worker --licenses > /dev/null');
+    expect(runtime).toContain('RUN garcon-cli --help > /dev/null && garcon-controller --licenses > /dev/null && garcon-executor --licenses > /dev/null');
     expect(runtime).not.toContain('GARCON_WEB_BUILD_DIR');
     expect(runtime).not.toContain('GARCON_WEB_BUILD_FILE');
     const build = stages.find(stage => stage.startsWith('base AS build\n')) ?? '';
@@ -112,8 +112,8 @@ describe('Docker contract', () => {
     expect(rustBuild).toMatch(/^ARG CARGO_BUILD_JOBS$/m);
     expect(rustBuild).toContain('CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu');
     expect(rustBuild).toContain('CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc');
-    expect(rustBuild).toContain('cargo build --locked --profile dist --bin garcon-controller --bin garcon-executor --bin garcon-cli --bin garcon-monty-worker');
-    expect(rustBuild).toContain('install "$bin/garcon-controller" "$bin/garcon-executor" "$bin/garcon-cli" "$bin/garcon-monty-worker" dist/rust/bin/');
+    expect(rustBuild).toContain('cargo build --locked --profile dist --bin garcon-controller --bin garcon-executor --bin garcon-cli');
+    expect(rustBuild).toContain('install "$bin/garcon-controller" "$bin/garcon-executor" "$bin/garcon-cli" dist/rust/bin/');
   });
 
   test('provides a standalone worker with independent persistent state and no public listener', () => {

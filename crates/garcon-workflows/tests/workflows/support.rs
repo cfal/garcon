@@ -53,6 +53,7 @@ pub(crate) fn request_with_limit(
     scenario: Value,
     max_operations: u32,
 ) -> WorkflowSimulateRequest {
+    garcon_eval_client::install_host(garcon_cases::evaluation_host()).unwrap();
     serde_json::from_value(json!({
         "draftRevision": 1,
         "bundle": { "semanticsVersion": "garcon-workflows/3 monty-1.7.0", "entry": "main.py", "files": { "main.py": source } },

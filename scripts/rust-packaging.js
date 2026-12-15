@@ -2,11 +2,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { repoRoot } from './web-build-cache.js';
 
-export const rustBundleBinaries = ['garcon-controller', 'garcon-executor', 'garcon-cli', 'garcon-monty-worker'];
+export const rustBundleBinaries = ['garcon-controller', 'garcon-executor', 'garcon-cli'];
 export const linuxLibcs = ['glibc', 'musl'];
 export const staticExecutorName = libc => `garcon-executor-linux-x86_64-${libc}`;
-export const staticWorkerName = libc => `garcon-monty-worker-linux-x86_64-${libc}`;
-export const staticBinaries = libc => [staticExecutorName(libc), staticWorkerName(libc)];
 export const shippedRustProfile = 'dist';
 
 export function requireRustBinaries(packages, names) {
@@ -19,11 +17,11 @@ export function requireRustBinaries(packages, names) {
   return names;
 }
 
-export async function verifyWorkerLicenses(binary, cwd) {
+export async function verifyHostLicenses(binary, cwd) {
   const notices = await fs.readFile(path.join(repoRoot, 'THIRD_PARTY_NOTICES.txt'), 'utf8');
   const result = Bun.spawnSync([binary, '--licenses'], { cwd, timeout: 15000, stdout: 'pipe', stderr: 'pipe' });
   if (result.exitCode !== 0 || !notices.trim() || result.stdout.toString().trim() !== notices.trim()) {
-    throw new Error(`Installed worker notices differ: ${binary}`);
+    throw new Error(`Installed host notices differ: ${binary}`);
   }
 }
 
@@ -43,43 +41,25 @@ export async function runCargo(args) {
   return { output, exitCode: await child.exited };
 }
 
-async function buildRustBinaries(required, { profile, cargoArgs = [] }) {
+export async function buildSourceBinaries() {
   const metadata = await runCargo(['metadata', '--locked', '--no-deps', '--format-version=1']);
   if (metadata.exitCode !== 0) throw new Error('Could not read Rust workspace targets.');
-  const names = requireRustBinaries(JSON.parse(metadata.output).packages, required);
+  const names = requireRustBinaries(JSON.parse(metadata.output).packages, rustBundleBinaries);
   const { output, exitCode } = await runCargo([
-    'build', '--locked', '--profile', profile, '--message-format=json-render-diagnostics',
-    ...cargoArgs,
+    'build', '--locked', '--profile', 'release', '--message-format=json-render-diagnostics',
     ...names.flatMap((name) => ['--bin', name]),
   ]);
   if (exitCode !== 0) throw new Error('Rust executable build failed.');
 
-  const executables = new Map();
+  const executables = new Set();
   for (const line of output.trim().split('\n')) {
     const message = JSON.parse(line);
     if (message.reason === 'compiler-artifact' && message.executable
       && message.target.kind.includes('bin')) {
-      executables.set(message.target.name, message.executable);
+      executables.add(message.target.name);
     }
   }
-  return new Map(names.map((name) => {
-    const executable = executables.get(name);
-    if (!executable) throw new Error(`Cargo did not report an executable for ${name}.`);
-    return [name, executable];
-  }));
-}
-
-export async function stageRustTestWorker(profile) {
-  const worker = 'garcon-monty-worker';
-  const executables = await buildRustBinaries([worker], { profile, cargoArgs: ['--package', worker] });
-  const executable = executables.get(worker);
-  const destination = path.join(path.dirname(executable), 'deps', path.basename(executable));
-  await fs.copyFile(executable, destination);
-  await fs.chmod(destination, 0o755);
-  await verifyWorkerLicenses(destination, path.dirname(destination));
-  console.log(`Staged ${destination}`);
-}
-
-export async function buildSourceBinaries() {
-  await buildRustBinaries(rustBundleBinaries, { profile: 'release' });
+  for (const name of names) {
+    if (!executables.has(name)) throw new Error(`Cargo did not report an executable for ${name}.`);
+  }
 }

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { access, copyFile, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowStartRequest } from '../../../contract/workflow-types.js';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
@@ -19,6 +19,7 @@ import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { FakeOpenAiServer } from '../../support/fake-openai-server.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
+import { stageEvaluatorHost } from '../../support/rust-test-binary.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
@@ -966,10 +967,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
       const [binary] = executorLaunch(fileURLToPath(new URL('../../..', import.meta.url))).command;
       const suffix = process.platform === 'win32' ? '.exe' : '';
       const remoteExecutorBinary = join(root, 'garcon-executor' + suffix);
-      const workerName = 'garcon-monty-worker' + suffix;
-      const worker = join(root, workerName);
-      await copyFile(binary, remoteExecutorBinary);
-      await copyFile(join(dirname(binary), workerName), worker);
+      const suspendSelfSpawn = await stageEvaluatorHost(binary, remoteExecutorBinary);
       await withIntegrationFixture('remote-script-readiness-' + executionBackend, async fixture => {
         const { client, executionDirs, directAgents } = fixture;
         const { agentId, provider } = directAgents.openAi;
@@ -1003,7 +1001,7 @@ workflow(name="Remote readiness", run=run)`);
         await available(scripted);
         const approved = await available(producer);
         expect(await interactivePreamble(fixture)).toContain('return schedule');
-        await rename(worker, worker + '.offline');
+        const restoreSelfSpawn = await suspendSelfSpawn();
         try {
           const start: WorkflowStartRequest = {
             ...producer, requestId: crypto.randomUUID(), previewDigest: approved.previewDigest,
@@ -1021,7 +1019,7 @@ workflow(name="Remote readiness", run=run)`);
           await available(ordinary);
           expect(await interactivePreamble(fixture)).not.toContain('<garcon-script>');
         } finally {
-          await rename(worker + '.offline', worker);
+          await restoreSelfSpawn();
         }
         await available(producer);
         expect(await waitForScriptCapability(fixture, true)).toBe(instance);

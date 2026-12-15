@@ -50,8 +50,8 @@ jobs:
       - name: Install pinned scripted CLI fixtures
         run: bun install --cwd integration-tests --frozen-lockfile
 
-      - name: Stage the worker beside Rust test executables
-        run: bun scripts/stage-rust-test-worker.js ci-test
+      - name: Build the script evaluation test host
+        run: cargo build --locked --profile ci-test -p garcon-monty-worker --example garcon-eval-test-host
 
       - name: Run Rust unit tests
         shell: bash

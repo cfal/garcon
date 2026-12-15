@@ -82,6 +82,7 @@ fn simulate_topology(arguments: &[Value]) -> Result<Value, CaseError> {
 
 #[test]
 fn historical_workflow_fixtures_replay_as_synthetic_simulation_traces() {
+    garcon_eval_client::install_host(garcon_cases::evaluation_host()).unwrap();
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/simulate");
     let stats = garcon_cases::replay(corpus, |function, arguments| match function {
         "simulateTopology" => simulate_topology(arguments),

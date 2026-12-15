@@ -56,6 +56,7 @@ async fn bootstrap(
     }
     let id = timeout(LIMIT, pairing).await.unwrap().unwrap();
     wire.watch_link(&link);
+    garcon_eval_client::install_host(garcon_cases::evaluation_host()).unwrap();
     let worker = WorkerFixture::start(
         link.clone(),
         &id,

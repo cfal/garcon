@@ -383,7 +383,7 @@ or gateway replay. Full snapshots retain the 8 MiB reply bound; an oversized
 mutation acknowledgement is an unknown outcome, not proof of rejection. History
 is only the latest 200 process-local dispatch outcomes. See
 [Scheduled Prompts](../cli.md#scheduled-prompts) for inputs and recovery rules.
-The [Python evaluator](../cli.md#python-evaluator) is private to its host. CLI forwarding grants no script permissions and exposes no evaluator endpoint.
+The [Python evaluator](../cli.md#python-evaluator) runs in a private child of the controller or executor. The host handles `--licenses` locally. CLI forwarding grants no script permissions and exposes no evaluator endpoint.
 
 The published workflow schedule preview and enrollment routes are browser-only and are not forwarded. The existing enable route requires active browser authority to re-enable a workflow grant; CLI reads can still report those schedules and their workflow run IDs.
 

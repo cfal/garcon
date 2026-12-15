@@ -52,9 +52,15 @@ fn role(package: &str) -> Option<Role> {
     }
 }
 
-fn may_depend_on(from: Role, to: Role) -> bool {
+fn may_depend_on(name: &str, from: Role, to: Role) -> bool {
+    if to == Role::Evaluator {
+        return matches!(
+            name,
+            "garcon-controller" | "garcon-executor" | "garcon-composition-tests"
+        );
+    }
     match from {
-        Role::Composition => to != Role::Evaluator,
+        Role::Composition => true,
         Role::Evaluator => to == Role::Shared,
         Role::Shared | Role::Client => to == Role::Shared,
         Role::Executor => matches!(to, Role::Shared | Role::Executor),
@@ -153,7 +159,10 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
                 }
                 "garcon-monty-worker" => matches!(
                     dependency,
-                    "garcon-eval-protocol" | "garcon-eval-client" | "garcon-contract"
+                    "garcon-eval-protocol"
+                        | "garcon-eval-client"
+                        | "garcon-contract"
+                        | "garcon-cases"
                 ),
                 "garcon-workflows" => matches!(
                     dependency,
@@ -165,7 +174,11 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
                 ),
                 "garcon-script" => matches!(
                     dependency,
-                    "garcon-contract" | "garcon-js" | "garcon-eval-protocol" | "garcon-eval-client"
+                    "garcon-contract"
+                        | "garcon-js"
+                        | "garcon-eval-protocol"
+                        | "garcon-eval-client"
+                        | "garcon-cases"
                 ),
                 _ => true,
             };
@@ -180,7 +193,7 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
                 violations.push(format!("{name} depends on controller crate {dependency}"));
             }
             if let Some(to) = role(dependency)
-                && !may_depend_on(from, to)
+                && !may_depend_on(name, from, to)
             {
                 violations.push(format!(
                     "{name} ({from:?}) depends on {dependency} ({to:?})"
@@ -271,15 +284,28 @@ const MUSL_ALLOCATOR: &str = concat!(
 );
 
 fn assert_thin_main(path: &str, main: &str) {
+    let host = matches!(
+        path,
+        "garcon-executor/src/main.rs" | "garcon-controller/src/main.rs"
+    );
+    let main = if host {
+        main.strip_prefix(
+            "fn main() -> std::process::ExitCode {\n    garcon_monty_worker::dispatch();",
+        )
+        .unwrap_or_else(|| panic!("{path} must dispatch script workers before host startup"))
+    } else {
+        main
+    };
     let (before, after) = main
         .split_once(MUSL_ALLOCATOR)
         .filter(|(before, _)| before.is_empty() || before.ends_with('\n'))
         .unwrap_or((main, ""));
-    let code_lines = before
-        .lines()
-        .chain(after.lines())
-        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with("//"))
-        .count();
+    let code_lines = usize::from(host)
+        + before
+            .lines()
+            .chain(after.lines())
+            .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with("//"))
+            .count();
     assert!(
         code_lines <= 5,
         "{path} has {code_lines} lines of code; startup belongs in the library"

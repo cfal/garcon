@@ -78,13 +78,13 @@ test('server-backed PR jobs share a Rust build and verify launch receipts after 
   expect(build.if).toBeUndefined();
   expect(build.steps).toEqual(expect.arrayContaining([
     expect.objectContaining({ uses: 'Swatinem/rust-cache@v2' }),
-    expect.objectContaining({ run: 'cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli -p garcon-monty-worker' }),
+    expect.objectContaining({ run: 'cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli' }),
     expect.objectContaining({ run: 'cargo build --locked --release -p garcon-cli --example ipc-restart-probe' }),
   ]));
   const upload = build.steps.find(step => step.uses === 'actions/upload-artifact@v4');
   expect(upload.with.path.trim().split('\n')).toEqual([
     'target/release/garcon-controller', 'target/release/garcon-executor',
-    'target/release/garcon-cli', 'target/release/garcon-monty-worker', 'target/release/examples/ipc-restart-probe',
+    'target/release/garcon-cli', 'target/release/examples/ipc-restart-probe',
   ]);
   expect(workflow.jobs['lightpanda-e2e']).toMatchObject({ name: 'Lightpanda E2E', if: '${{ !cancelled() }}' });
   expect(workflow.jobs['transcript-search-scale-gate'].if).toBe('${{ !cancelled() }}');
@@ -120,7 +120,7 @@ test('Rust artifact staging restores executable permissions and fails before exp
   try {
     const output = join(directory, 'env');
     const bin = join(directory, 'target/release');
-    const binaries = ['garcon-controller', 'garcon-executor', 'garcon-cli', 'garcon-monty-worker', 'examples/ipc-restart-probe'];
+    const binaries = ['garcon-controller', 'garcon-executor', 'garcon-cli', 'examples/ipc-restart-probe'];
     mkdirSync(join(bin, 'examples'), { recursive: true });
     for (const binary of binaries.slice(0, -1)) writeFileSync(join(bin, binary), '', { mode: 0o644 });
     writeFileSync(output, '');
@@ -138,9 +138,9 @@ test('Rust artifact staging restores executable permissions and fails before exp
         GARCON_TEST_RUST_EXECUTOR_BINARY: join(bin, 'garcon-executor') }, stderr: 'pipe',
     }).exitCode;
     expect(prepare()).toBe(0);
-    rmSync(join(bin, 'garcon-monty-worker'));
+    rmSync(join(bin, 'garcon-executor'));
     expect(prepare()).not.toBe(0);
-    writeFileSync(join(bin, 'garcon-monty-worker'), '', { mode: 0o755 });
+    writeFileSync(join(bin, 'garcon-executor'), '', { mode: 0o755 });
     for (const binary of binaries) expect(statSync(join(bin, binary)).mode & 0o100).toBe(0o100);
     expect(readFileSync(output, 'utf8')).toBe([
       `GARCON_TEST_RUST_CONTROLLER_BINARY=${bin}/garcon-controller`,
@@ -194,7 +194,7 @@ test('scheduled exploration and endurance build and verify the native stack', ()
       GARCON_TEST_RUST_CLI_BINARY: expect.stringMatching(/\/target\/release\/garcon-cli$/),
     });
     const steps = lane.steps.map(step => step.run);
-    const build = steps.indexOf('cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli -p garcon-monty-worker');
+    const build = steps.indexOf('cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli');
     const run = steps.indexOf(`bun run ${command}`);
     const verify = steps.indexOf('bash scripts/verify-native-test-launches.sh');
     expect(build).toBeGreaterThanOrEqual(0);

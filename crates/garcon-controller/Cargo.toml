@@ -25,6 +25,7 @@ garcon-interface.workspace = true
 garcon-js.workspace = true
 garcon-ledger.workspace = true
 garcon-link.workspace = true
+garcon-monty-worker.workspace = true
 garcon-outbound.workspace = true
 garcon-pull-request-reviews.workspace = true
 garcon-remote-client.workspace = true
@@ -40,9 +41,6 @@ tokio.workspace = true
 tokio-util.workspace = true
 url.workspace = true
 uuid.workspace = true
-
-[target.'cfg(target_env = "musl")'.dependencies]
-tikv-jemallocator.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

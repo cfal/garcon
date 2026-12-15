@@ -14,7 +14,7 @@ Closing the editor keeps the saved draft in the Workflows library. Reopen or dup
 
 ## Setup and launch
 
-Install the [matching evaluator](cli.md#python-evaluator) on the controller and on executors running chat scripts or signal producers. Validate and simulate with live execution disabled. Both controller switches default off.
+The controller runs the [built-in evaluator](cli.md#python-evaluator) for workflow code. Signal producers and chat scripts use the evaluator on their own executor. Validate and simulate with live execution disabled. Both controller switches default off.
 
 - Set `GARCON_WORKFLOW_LIVE=1` for browser-confirmed manual starts. A closed gate reports `workflow-live-disabled`. Review every destination and launch budget. Manual forks use the approved destination settings (`ApprovedDestination`).
 - Also set `GARCON_WORKFLOW_AUTOMATIC=1` for schedule and pull request enrollment and automatic launches. Pin a publication, confirm it in the browser and use a uniform non-bypass agent permission mode with ordinary scripts Off. Automatic forks cannot exceed source authority (`SourceCeiling`).
