@@ -2,7 +2,7 @@ use std::error::Error;
 
 use garcon_js::{is_safe_integer, trim, utf16};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::{
     error_codes::ErrorCode,
@@ -93,24 +93,53 @@ pub fn auth_validation_refusal<'a>(error: &'a (dyn Error + 'static)) -> Option<P
         .map(AuthValidationError::public_refusal)
 }
 
-fn record<'a>(
-    value: &'a Value,
-    keys: &[&str],
-) -> Result<&'a Map<String, Value>, AuthValidationError> {
-    value
-        .as_object()
-        .filter(|record| record.keys().all(|key| keys.contains(&key.as_str())))
-        .ok_or_else(|| AuthValidationError::new("Unexpected authentication fields."))
+#[derive(Default)]
+struct CredentialField(String);
+
+impl<'de> Deserialize<'de> for CredentialField {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        Ok(Self(String::deserialize(input).unwrap_or_default()))
+    }
 }
 
-fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str, AuthValidationError> {
-    value
-        .as_str()
-        .filter(|text| !text.is_empty())
-        .ok_or_else(|| AuthValidationError::new(format!("{field} is required.")))
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Credentials {
+    username: CredentialField,
+    password: CredentialField,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct UsernameChange {
+    current_password: CredentialField,
+    username: CredentialField,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct PasswordChange {
+    current_password: CredentialField,
+    new_password: CredentialField,
+}
+
+fn auth_fields<T: serde::de::DeserializeOwned>(body: &Value) -> Result<T, AuthValidationError> {
+    crate::strict_json::decode(body)
+        .map_err(|_| AuthValidationError::new("Unexpected authentication fields."))
+}
+
+fn text<'a>(value: &'a str, field: &str) -> Result<&'a str, AuthValidationError> {
+    if value.is_empty() {
+        return Err(AuthValidationError::new(format!("{field} is required.")));
+    }
+    Ok(value)
 }
 
 pub fn validate_username(value: &Value) -> Result<&str, AuthValidationError> {
+    new_username(value.as_str().unwrap_or_default())
+}
+
+fn new_username(value: &str) -> Result<&str, AuthValidationError> {
     let username = trim(text(value, "Username")?);
     if username.is_empty()
         || utf16::len(username) > 64
@@ -124,6 +153,10 @@ pub fn validate_username(value: &Value) -> Result<&str, AuthValidationError> {
 }
 
 pub fn validate_password(value: &Value) -> Result<&str, AuthValidationError> {
+    new_password(value.as_str().unwrap_or_default())
+}
+
+fn new_password(value: &str) -> Result<&str, AuthValidationError> {
     let password = current_password(value)?;
     if utf16::len(password) < 8 {
         return Err(AuthValidationError::new(
@@ -133,7 +166,7 @@ pub fn validate_password(value: &Value) -> Result<&str, AuthValidationError> {
     Ok(password)
 }
 
-fn current_password(value: &Value) -> Result<&str, AuthValidationError> {
+fn current_password(value: &str) -> Result<&str, AuthValidationError> {
     let password = text(value, "Password")?;
     if utf16::len(password) > 128 {
         return Err(AuthValidationError::new(
@@ -143,44 +176,49 @@ fn current_password(value: &Value) -> Result<&str, AuthValidationError> {
     Ok(password)
 }
 
-fn field<'a>(raw: &'a Map<String, Value>, key: &str) -> &'a Value {
-    raw.get(key).unwrap_or(&Value::Null)
+impl ChangeUsernameRequest {
+    pub fn decode(value: &Value) -> Result<Self, AuthValidationError> {
+        let raw: UsernameChange = auth_fields(value)?;
+        current_password(&raw.current_password.0)?;
+        Ok(Self {
+            current_password: raw.current_password.0,
+            username: new_username(&raw.username.0)?.to_owned(),
+        })
+    }
 }
 
-pub fn parse_change_username_request(
-    value: &Value,
-) -> Result<ChangeUsernameRequest, AuthValidationError> {
-    let raw = record(value, &["currentPassword", "username"])?;
-    Ok(ChangeUsernameRequest {
-        current_password: current_password(field(raw, "currentPassword"))?.to_owned(),
-        username: validate_username(field(raw, "username"))?.to_owned(),
-    })
+impl ChangePasswordRequest {
+    pub fn decode(value: &Value) -> Result<Self, AuthValidationError> {
+        let raw: PasswordChange = auth_fields(value)?;
+        current_password(&raw.current_password.0)?;
+        new_password(&raw.new_password.0)?;
+        Ok(Self {
+            current_password: raw.current_password.0,
+            new_password: raw.new_password.0,
+        })
+    }
 }
 
-pub fn parse_change_password_request(
-    value: &Value,
-) -> Result<ChangePasswordRequest, AuthValidationError> {
-    let raw = record(value, &["currentPassword", "newPassword"])?;
-    Ok(ChangePasswordRequest {
-        current_password: current_password(field(raw, "currentPassword"))?.to_owned(),
-        new_password: validate_password(field(raw, "newPassword"))?.to_owned(),
-    })
-}
+impl LoginRequest {
+    pub fn decode(value: &Value) -> Result<Self, AuthValidationError> {
+        let raw: Credentials = auth_fields(value)?;
+        text(&raw.username.0, "Username")?;
+        current_password(&raw.password.0)?;
+        Ok(Self {
+            username: raw.username.0,
+            password: raw.password.0,
+        })
+    }
 
-pub fn parse_login_request(value: &Value) -> Result<LoginRequest, AuthValidationError> {
-    let raw = record(value, &["username", "password"])?;
-    Ok(LoginRequest {
-        username: text(field(raw, "username"), "Username")?.to_owned(),
-        password: current_password(field(raw, "password"))?.to_owned(),
-    })
-}
-
-pub fn parse_register_request(value: &Value) -> Result<LoginRequest, AuthValidationError> {
-    let raw = record(value, &["username", "password"])?;
-    Ok(LoginRequest {
-        username: validate_username(field(raw, "username"))?.to_owned(),
-        password: validate_password(field(raw, "password"))?.to_owned(),
-    })
+    pub fn decode_registration(value: &Value) -> Result<Self, AuthValidationError> {
+        let raw: Credentials = auth_fields(value)?;
+        let username = new_username(&raw.username.0)?.to_owned();
+        new_password(&raw.password.0)?;
+        Ok(Self {
+            username,
+            password: raw.password.0,
+        })
+    }
 }
 
 pub fn parse_auth_token_identity(value: &Value) -> Option<AuthTokenIdentity> {
@@ -217,7 +255,7 @@ mod tests {
 
     #[test]
     fn only_an_auth_validation_error_answers_the_auth_validation_refusal() {
-        let invalid = parse_login_request(&Value::Null).unwrap_err();
+        let invalid = LoginRequest::decode(&Value::Null).unwrap_err();
         assert_eq!(
             auth_validation_refusal(&invalid),
             Some(PublicRefusal {
@@ -234,27 +272,53 @@ mod tests {
     }
 
     #[test]
+    fn credentials_check_shape_before_fields_and_keep_login_distinct_from_registration() {
+        for body in [
+            json!({"username":null,"password":false,"extra":false}),
+            json!({"extra":false,"password":false,"username":null}),
+            json!(["user", "password"]),
+        ] {
+            assert_eq!(
+                LoginRequest::decode(&body).unwrap_err().to_string(),
+                "Unexpected authentication fields."
+            );
+        }
+        for body in [
+            json!({"password":false,"username":[]}),
+            json!({"username":[],"password":false}),
+        ] {
+            assert_eq!(
+                LoginRequest::decode(&body).unwrap_err().to_string(),
+                "Username is required."
+            );
+        }
+        let body = json!({"username":" user ","password":"x"});
+        assert_eq!(LoginRequest::decode(&body).unwrap().username, " user ");
+        assert!(LoginRequest::decode_registration(&body).is_err());
+    }
+
+    #[test]
     fn separate_credential_contracts_never_admit_a_combined_or_blank_password_update() {
         let input = json!({"currentPassword":" exact ","username":" owner "});
         assert_eq!(
-            parse_change_username_request(&input),
+            ChangeUsernameRequest::decode(&input),
             Ok(ChangeUsernameRequest {
                 current_password: " exact ".to_owned(),
                 username: "owner".to_owned()
             })
         );
         assert!(
-            parse_change_username_request(&json!({
+            ChangeUsernameRequest::decode(&json!({
                 "currentPassword":"password","username":"owner","newPassword":"password-next"
             }))
             .is_err()
         );
         assert_eq!(
-            parse_change_password_request(&json!({"currentPassword":"password","newPassword":""})),
+            ChangePasswordRequest::decode(&json!({"currentPassword":"password","newPassword":""})),
             Err(AuthValidationError::new("Password is required."))
         );
         assert!(
-            parse_change_password_request(&json!({
+            ChangePasswordRequest::decode(&json!({
                 "currentPassword":"password","newPassword":"password","confirmation":"password"
             }))
             .is_err()

@@ -2034,13 +2034,15 @@ fn auth_recordings() {
             "validateUsername" => json!(validate_username(&value).map_err(error)?),
             "validatePassword" => json!(validate_password(&value).map_err(error)?),
             "parseChangeUsernameRequest" => {
-                json!(parse_change_username_request(&value).map_err(error)?)
+                json!(ChangeUsernameRequest::decode(&value).map_err(error)?)
             }
             "parseChangePasswordRequest" => {
-                json!(parse_change_password_request(&value).map_err(error)?)
+                json!(ChangePasswordRequest::decode(&value).map_err(error)?)
             }
-            "parseLoginRequest" => json!(parse_login_request(&value).map_err(error)?),
-            "parseRegisterRequest" => json!(parse_register_request(&value).map_err(error)?),
+            "parseLoginRequest" => json!(LoginRequest::decode(&value).map_err(error)?),
+            "parseRegisterRequest" => {
+                json!(LoginRequest::decode_registration(&value).map_err(error)?)
+            }
             "parseAuthTokenIdentity" => json!(parse_auth_token_identity(&value)),
             "isAuthSessionId" => json!(is_auth_session_id(&value)),
             "new AuthValidationError" => {

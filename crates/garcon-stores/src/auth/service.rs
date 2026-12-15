@@ -5,8 +5,7 @@ use std::rc::Rc;
 use garcon_base::event_loop::microtask_hop;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_contract::auth::{
-    AuthSessionResponse, AuthUser, parse_change_password_request, parse_change_username_request,
-    parse_login_request, parse_register_request,
+    AuthSessionResponse, AuthUser, ChangePasswordRequest, ChangeUsernameRequest, LoginRequest,
 };
 use garcon_contract::error_codes::ErrorCode;
 use garcon_interface::domain_error::DomainError;
@@ -158,7 +157,7 @@ impl AuthService {
         value: &Value,
         signal: &CancellationToken,
     ) -> StoreResult<AuthSessionResponse> {
-        let input = parse_login_request(value)?;
+        let input = LoginRequest::decode(value)?;
         let _admission = self.admit()?;
         let snapshot = self.store.snapshot().await?;
         if let Some(account) = &snapshot.account
@@ -192,7 +191,7 @@ impl AuthService {
         value: &Value,
         signal: &CancellationToken,
     ) -> StoreResult<AuthSessionResponse> {
-        let input = parse_register_request(value)?;
+        let input = LoginRequest::decode_registration(value)?;
         let _admission = self.admit()?;
         let snapshot = self.store.snapshot().await?;
         if snapshot.account.is_some() {
@@ -250,11 +249,11 @@ impl AuthService {
         let value = value?;
         let (current_password, replacement) = match operation {
             CredentialOperation::Username => {
-                let input = parse_change_username_request(&value)?;
+                let input = ChangeUsernameRequest::decode(&value)?;
                 (input.current_password, input.username)
             }
             CredentialOperation::Password => {
-                let input = parse_change_password_request(&value)?;
+                let input = ChangePasswordRequest::decode(&value)?;
                 (input.current_password, input.new_password)
             }
         };

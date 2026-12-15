@@ -277,7 +277,7 @@ async fn source_failures_release_the_reader_and_do_not_poison_subsequent_request
 
 #[tokio::test]
 async fn refuses_a_lone_surrogate_in_any_field_and_keeps_replacement_text() {
-    use garcon_contract::auth::parse_register_request;
+    use garcon_contract::auth::LoginRequest;
 
     let readers = AuthBodyReaders::default();
     let signal = CancellationToken::new();
@@ -297,7 +297,10 @@ async fn refuses_a_lone_surrogate_in_any_field_and_keeps_replacement_text() {
     ] {
         let input = request(Full::new(Bytes::from_static(raw.as_bytes())));
         let body = readers.read(input, &signal).await.unwrap();
-        assert_eq!(parse_register_request(&body).unwrap().username, expected);
+        assert_eq!(
+            LoginRequest::decode_registration(&body).unwrap().username,
+            expected
+        );
     }
     for raw in [
         r#"{"username":"\uD800arity","password":"fixture-password"}"#,
