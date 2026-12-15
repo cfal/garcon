@@ -234,7 +234,7 @@ impl SessionCommands {
 
     async fn native_session_for_path_update(
         &self,
-        chat_id: &str,
+        chat_id: &ChatId,
         active: &ChatRegistryEntry,
         agents: &AgentRegistry,
     ) -> ExecutionOperationResult<Option<AgentNativeSessionRef>> {
