@@ -3,6 +3,7 @@ use std::{
     ffi::OsStr,
     io,
     process::Stdio,
+    rc::Rc,
     time::Duration,
 };
 
@@ -11,7 +12,9 @@ use base64::{
     Engine, alphabet,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
+use garcon_agents_common::shared::shared_probe::{
+    InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted,
+};
 use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
@@ -77,20 +80,46 @@ impl CodexAuthStatus {
     }
 }
 
+type ProcessEnvironment = Rc<dyn Fn() -> IndexMap<String, String>>;
+
 pub(crate) struct CodexAuthStatusResolver {
     config: CodexConfig,
     cached: RefCell<Option<CodexAuthStatus>>,
     generation: Cell<u64>,
     probe_timeout: Duration,
+    environment: ProcessEnvironment,
+    in_flight: InFlightProbes<CodexAuthStatus>,
+    timed_out: Rc<RefCell<Option<TimedOutProbe>>>,
+}
+
+#[derive(Clone)]
+struct TimedOutProbe {
+    generation: u64,
+    error: AgentIntegrationError,
 }
 
 impl CodexAuthStatusResolver {
     pub(crate) fn new(config: CodexConfig, probe_timeout: Option<Duration>) -> Self {
+        Self::with_environment(
+            config,
+            probe_timeout,
+            Rc::new(super::app_server::cli_process::process_environment),
+        )
+    }
+
+    fn with_environment(
+        config: CodexConfig,
+        probe_timeout: Option<Duration>,
+        environment: ProcessEnvironment,
+    ) -> Self {
         Self {
             config,
             cached: RefCell::default(),
             generation: Cell::new(0),
             probe_timeout: probe_timeout.unwrap_or(AUTH_STATUS_TIMEOUT),
+            environment,
+            in_flight: Rc::default(),
+            timed_out: Rc::default(),
         }
     }
 
@@ -114,12 +143,13 @@ impl CodexAuthStatusResolver {
         &self,
         signal: &CancellationToken,
     ) -> ExecutorResult<CodexAuthStatus> {
-        self.invalidate();
+        self.cached.take();
         self.load(signal).await
     }
 
     pub(crate) fn invalidate(&self) {
         self.cached.take();
+        self.timed_out.take();
         self.generation.set(self.generation.get() + 1);
     }
 
@@ -135,27 +165,53 @@ impl CodexAuthStatusResolver {
     }
 
     async fn load(&self, signal: &CancellationToken) -> ExecutorResult<CodexAuthStatus> {
+        check_aborted(signal)?;
         let generation = self.generation.get();
-        let status = get_codex_auth_status(&self.config, Some(signal), self.probe_timeout).await?;
+        let probe = self.probe(generation);
+        let timed_out = self
+            .timed_out
+            .borrow()
+            .as_ref()
+            .filter(|timed_out| timed_out.generation == generation)
+            .map(|timed_out| timed_out.error.clone());
+        if let Some(error) = timed_out {
+            drop(probe);
+            return Err(error.into());
+        }
+        let status = wait_unless_aborted(probe, Some(signal)).await?;
         if self.generation.get() == generation {
             self.cached.replace(Some(status.clone()));
         }
         Ok(status)
     }
-}
 
-pub(crate) async fn get_codex_auth_status(
-    config: &CodexConfig,
-    signal: Option<&CancellationToken>,
-    timeout: Duration,
-) -> ExecutorResult<CodexAuthStatus> {
-    get_auth_status_with_environment(
-        config,
-        signal,
-        timeout,
-        super::app_server::cli_process::process_environment,
-    )
-    .await
+    fn probe(&self, generation: u64) -> SharedProbe<CodexAuthStatus> {
+        shared_probe(&self.in_flight, &generation.to_string(), || {
+            let config = self.config.clone();
+            let timeout = self.probe_timeout;
+            let environment = self.environment.clone();
+            let timed_out = self.timed_out.clone();
+            Box::pin(async move {
+                let result =
+                    get_auth_status_with_environment(&config, None, timeout, || environment())
+                        .await;
+                let error = result
+                    .as_ref()
+                    .err()
+                    .and_then(|error| error.downcast_ref::<AgentIntegrationError>())
+                    .filter(|error| error.code == Code::TIMEOUT)
+                    .cloned();
+                let mut timed_out = timed_out.borrow_mut();
+                let current = timed_out
+                    .as_ref()
+                    .is_none_or(|timed_out| timed_out.generation <= generation);
+                if current {
+                    *timed_out = error.map(|error| TimedOutProbe { generation, error });
+                }
+                result
+            })
+        })
+    }
 }
 
 async fn get_auth_status_with_environment(

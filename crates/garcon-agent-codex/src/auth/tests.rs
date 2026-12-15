@@ -118,3 +118,128 @@ async fn login_status_creates_a_private_home_even_if_launch_fails() {
         0o700
     );
 }
+
+struct ProbeFixture {
+    dir: tempfile::TempDir,
+    resolver: CodexAuthStatusResolver,
+}
+
+impl ProbeFixture {
+    fn new(timeout: Duration) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("codex-home");
+        std::fs::create_dir_all(&home).unwrap();
+        let binary = dir.path().join("fake-codex");
+        let root = dir.path().to_str().unwrap().replace('\'', "'\\''");
+        write_executable(
+            &binary,
+            format!(
+                "#!/bin/sh\necho probe >> '{root}/probes'\nif [ \"$(cat '{root}/mode')\" = hang ]; then sleep 5; fi\nsleep 0.2\necho 'Logged in using an API key'\n"
+            ),
+            0o755,
+        )
+        .unwrap();
+        let config = CodexConfig::new(Rc::new(TestEnvironment::new(vec![(
+            "CODEX_HOME",
+            home.to_str().unwrap(),
+        )])));
+        let executable = binary.to_str().unwrap().to_owned();
+        let resolver = CodexAuthStatusResolver::with_environment(
+            config,
+            Some(timeout),
+            Rc::new(move || {
+                IndexMap::from([
+                    ("GARCON_CODEX_CLI".into(), executable.clone()),
+                    ("PATH".into(), std::env::var("PATH").unwrap()),
+                ])
+            }),
+        );
+        let fixture = Self { dir, resolver };
+        fixture.set_mode("ready");
+        assert!(
+            std::process::Command::new(&binary)
+                .status()
+                .unwrap()
+                .success()
+        );
+        std::fs::remove_file(fixture.dir.path().join("probes")).unwrap();
+        fixture
+    }
+
+    fn set_mode(&self, mode: &str) {
+        std::fs::write(self.dir.path().join("mode"), mode).unwrap();
+    }
+
+    fn probes(&self) -> usize {
+        std::fs::read_to_string(self.dir.path().join("probes"))
+            .map(|probes| probes.lines().count())
+            .unwrap_or_default()
+    }
+
+    async fn refresh(&self) -> ExecutorResult<CodexAuthStatus> {
+        self.resolver.refresh(&CancellationToken::new()).await
+    }
+}
+
+fn timeout_code(result: ExecutorResult<CodexAuthStatus>) -> Code {
+    result
+        .unwrap_err()
+        .downcast_ref::<AgentIntegrationError>()
+        .unwrap()
+        .code
+}
+
+#[tokio::test]
+async fn concurrent_refreshes_share_one_login_status_probe() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = ProbeFixture::new(Duration::from_secs(5));
+            let (first, second, third) =
+                tokio::join!(fixture.refresh(), fixture.refresh(), fixture.refresh());
+            for status in [first, second, third] {
+                assert_eq!(status.unwrap().kind, CodexAuthKind::ApiKey);
+            }
+            assert_eq!(fixture.probes(), 1);
+            fixture.refresh().await.unwrap();
+            assert_eq!(fixture.probes(), 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_timed_out_probe_answers_later_refreshes_while_one_probe_retries() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = ProbeFixture::new(Duration::from_millis(400));
+            fixture.set_mode("hang");
+            assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
+
+            let started = tokio::time::Instant::now();
+            assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
+            assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
+            assert!(started.elapsed() < Duration::from_millis(200));
+
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            assert_eq!(fixture.probes(), 2);
+            fixture.set_mode("ready");
+            assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            assert_eq!(fixture.refresh().await.unwrap().kind, CodexAuthKind::ApiKey);
+            assert_eq!(fixture.probes(), 4);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn invalidate_forgets_a_timed_out_probe() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = ProbeFixture::new(Duration::from_millis(400));
+            fixture.set_mode("hang");
+            assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
+            fixture.set_mode("ready");
+            fixture.resolver.invalidate();
+            assert_eq!(fixture.refresh().await.unwrap().kind, CodexAuthKind::ApiKey);
+        })
+        .await;
+}
