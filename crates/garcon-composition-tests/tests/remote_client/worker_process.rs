@@ -1,6 +1,9 @@
 use std::{
     cell::RefCell,
-    os::unix::{fs::PermissionsExt, process::ExitStatusExt},
+    os::unix::{
+        fs::{MetadataExt, PermissionsExt},
+        process::ExitStatusExt,
+    },
     path::Path,
     process::Stdio,
     rc::Rc,
@@ -198,6 +201,48 @@ async fn a_connected_worker_shuts_down_cleanly_and_a_forced_exit_is_not_a_shutdo
         .await;
 }
 
+async fn stage_worker(source: &Path, executable: &Path) {
+    let staging = executable.with_extension("staging");
+    let status = Command::new("cp")
+        .arg(source)
+        .arg(&staging)
+        .kill_on_drop(true)
+        .status()
+        .await
+        .unwrap();
+    assert!(status.success(), "worker copy failed: {status}");
+    tokio::fs::rename(staging, executable).await.unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_workers_start_while_a_child_holds_the_previous_inode_for_writing() {
+    timeout(LIMIT, async {
+        let source = Path::new(env!("CARGO_BIN_EXE_garcon-composition-executor"));
+        let binaries = tempfile::tempdir_in(source.parent().unwrap()).unwrap();
+        let executable = binaries.path().join("garcon-executor");
+        let mut writer = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(std::fs::File::create(&executable).unwrap())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        stage_worker(source, &executable).await;
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let (mut left, mut right) = tokio::join!(
+            Worker::start_with(first.path(), worker_command_at(first.path(), &executable)),
+            Worker::start_with(second.path(), worker_command_at(second.path(), &executable)),
+        );
+        assert_ne!(left.url, right.url);
+        assert!(writer.try_wait().unwrap().is_none());
+        assert!(writer.wait().await.unwrap().success());
+        left.child.kill().await.unwrap();
+        right.child.kill().await.unwrap();
+    })
+    .await
+    .expect("concurrent worker launches timed out");
+}
+
 #[tokio::test]
 async fn evaluator_self_spawn_failure_and_recovery_are_visible_without_restarting_the_executor() {
     LocalSet::new()
@@ -207,13 +252,16 @@ async fn evaluator_self_spawn_failure_and_recovery_are_visible_without_restartin
                 let source = Path::new(env!("CARGO_BIN_EXE_garcon-composition-executor"));
                 let binaries = tempfile::tempdir_in(source.parent().unwrap()).unwrap();
                 let executable = binaries.path().join("garcon-executor");
-                tokio::fs::copy(source, &executable).await.unwrap();
+                let original = tokio::fs::metadata(source).await.unwrap();
+                stage_worker(source, &executable).await;
                 let launcher = binaries.path().join("current");
                 tokio::fs::symlink(&executable, &launcher).await.unwrap();
-                let permissions = tokio::fs::metadata(&executable)
-                    .await
-                    .unwrap()
-                    .permissions();
+                let staged = tokio::fs::metadata(&executable).await.unwrap();
+                assert_ne!(
+                    (original.dev(), original.ino()),
+                    (staged.dev(), staged.ino())
+                );
+                let permissions = staged.permissions();
                 let mut worker =
                     Worker::start_with(root.path(), worker_command_at(root.path(), &launcher))
                         .await;
@@ -242,6 +290,10 @@ async fn evaluator_self_spawn_failure_and_recovery_are_visible_without_restartin
                 tokio::fs::set_permissions(&executable, disabled)
                     .await
                     .unwrap();
+                assert_eq!(
+                    tokio::fs::metadata(source).await.unwrap().mode(),
+                    original.mode()
+                );
                 assert_eq!(client.refresh_script_evaluation().await, Some(false));
                 assert!(
                     !client
