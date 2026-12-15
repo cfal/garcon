@@ -1,12 +1,15 @@
 use std::{future::poll_fn, task::Poll};
 
 use garcon_contract::{
-    error_codes::ERROR_CODES,
+    error_codes::{ERROR_CODES, ErrorCode},
     ticket_commands::{parse_markup_ticket_mutation_payload, parse_ticket_mutation_payload},
     ticket_responses::parse_ticket_page,
-    tickets::{TICKET_LIMITS, TicketErrorCode, TicketSource},
+    tickets::{TICKET_LIMITS, Ticket, TicketComment, TicketErrorCode, TicketSource},
 };
-use garcon_interface::{domain_error::DomainError, ticket_error::ticket_error_policy};
+use garcon_interface::{
+    domain_error::DomainError,
+    ticket_error::{TicketDomainError, ticket_error_policy},
+};
 use garcon_stores::tickets::contracts::markup_ticket_context;
 
 use crate::route_error::RouteError;
@@ -388,6 +391,37 @@ async fn returns_conflict_snapshots_and_typed_policies_without_raw_storage_error
             let (status, conflict) = f.send(&request, ServerPrincipal::Local).await;
             assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
             assert_eq!(conflict["currentTicket"], created["ticket"]);
+            let ticket: Ticket = serde_json::from_value(created["ticket"].clone()).unwrap();
+            let comment = TicketComment {
+                id: "comment-synthetic".to_owned(),
+                ticket_id: ticket.id.clone(),
+                sequence: 1,
+                revision: 1,
+                body: Some("Synthetic comment".to_owned()),
+                deleted_at: None,
+                author: ticket.created_by.clone(),
+                created_at: ticket.created_at.clone(),
+                updated_at: ticket.updated_at.clone(),
+            };
+            let snapshots = ticket_error_response(Box::new(TicketDomainError::new(
+                TicketErrorCode::try_from(ErrorCode::TICKET_COMMENT_REVISION_CONFLICT).unwrap(),
+                "Synthetic conflict",
+                Some(ticket.clone()),
+                Some(comment.clone()),
+            )))
+            .unwrap();
+            assert_eq!(snapshots.status(), StatusCode::CONFLICT);
+            assert_eq!(snapshots.headers().len(), 2);
+            assert_eq!(snapshots.headers()[CONTENT_TYPE], "application/json");
+            assert_eq!(snapshots.headers()[CACHE_CONTROL], "no-store");
+            assert_eq!(
+                str::from_utf8(snapshots.body().as_deref().unwrap()).unwrap(),
+                format!(
+                    r#"{{"success":false,"error":"Synthetic conflict","errorCode":"TICKET_COMMENT_REVISION_CONFLICT","retryable":false,"currentTicket":{},"currentComment":{}}}"#,
+                    garcon_js::json::to_string(&ticket).unwrap(),
+                    garcon_js::json::to_string(&comment).unwrap(),
+                )
+            );
             for (registered, code) in ERROR_CODES.iter().filter_map(|&error| {
                 TicketErrorCode::try_from(error)
                     .ok()
@@ -395,17 +429,26 @@ async fn returns_conflict_snapshots_and_typed_policies_without_raw_storage_error
             }) {
                 let policy = ticket_error_policy(code);
                 let failure = || ticket_error(registered, "Synthetic domain error");
-                for reply in [
-                    ticket_error_response(failure().into()),
-                    RouteError::reported(Box::new(failure())).into_response(),
-                ] {
-                    let reply = reply.unwrap();
-                    assert_eq!(reply.status().as_u16(), policy.status, "{registered}");
-                    let bytes = reply.body().as_ref().expect("error JSON");
-                    let body: Value = garcon_js::json::from_slice(bytes).unwrap();
-                    assert_eq!(body["errorCode"], registered.as_str());
-                    assert_eq!(body["retryable"], policy.retryable);
-                }
+                let reply = ticket_error_response(failure().into()).unwrap();
+                assert_eq!(reply.status().as_u16(), policy.status, "{registered}");
+                assert_eq!(reply.headers().len(), 2, "{registered}");
+                assert_eq!(
+                    str::from_utf8(reply.body().as_deref().unwrap()).unwrap(),
+                    format!(
+                        r#"{{"success":false,"error":"Synthetic domain error","errorCode":"{}","retryable":{}}}"#,
+                        registered.as_str(),
+                        policy.retryable,
+                    ),
+                    "{registered}"
+                );
+                let reply = RouteError::reported(Box::new(failure()))
+                    .into_response()
+                    .unwrap();
+                assert_eq!(reply.status().as_u16(), policy.status, "{registered}");
+                let bytes = reply.body().as_ref().expect("error JSON");
+                let body: Value = garcon_js::json::from_slice(bytes).unwrap();
+                assert_eq!(body["errorCode"], registered.as_str());
+                assert_eq!(body["retryable"], policy.retryable);
             }
             let error = std::io::Error::other("PRIVATE DATABASE PATH");
             let reply = ticket_error_response(Box::new(error)).unwrap();

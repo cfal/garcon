@@ -8,7 +8,8 @@ use garcon_base::{
 };
 use garcon_contract::{error_codes::ErrorCode, tickets::TICKET_LIMITS};
 use garcon_interface::{
-    diagnostics::is_abort_error, domain_error::as_domain_error, ticket_error::TicketDomainError,
+    diagnostics::is_abort_error,
+    ticket_error::{TicketRefusal, ticket_refusal},
 };
 use garcon_js::{
     json::{MAX_JSON_DEPTH, drop_value},
@@ -65,7 +66,12 @@ pub(super) fn ticket_error_response(error: Box<dyn Error>) -> RouteResult {
 }
 
 fn ticket_route_failure(error: Box<dyn Error>) -> RouteResult {
-    let Some(domain) = as_domain_error(error.as_ref()) else {
+    let Some(TicketRefusal {
+        refusal,
+        current_ticket,
+        current_comment,
+    }) = ticket_refusal(error.as_ref())
+    else {
         create_logger("tickets").warn("Unexpected ticket request failure.");
         return RouteError::envelope(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -75,21 +81,14 @@ fn ticket_route_failure(error: Box<dyn Error>) -> RouteResult {
         )
         .into_response();
     };
-    let conflict = error.downcast_ref::<TicketDomainError>();
     let envelope = Envelope::new(
-        StatusCode::from_u16(domain.status)?,
-        domain.code.as_str(),
-        domain.message.clone(),
-        domain.retryable,
+        StatusCode::from_u16(refusal.status)?,
+        refusal.code.to_owned(),
+        refusal.message,
+        refusal.retryable,
     )
-    .with_field(
-        "currentTicket",
-        conflict.and_then(|error| error.current_ticket.as_ref()),
-    )?
-    .with_field(
-        "currentComment",
-        conflict.and_then(|error| error.current_comment.as_ref()),
-    )?;
+    .with_field("currentTicket", current_ticket)?
+    .with_field("currentComment", current_comment)?;
     RouteError::from(envelope).into_response()
 }
 
@@ -201,6 +200,7 @@ fn parse_ticket_body(bytes: &[u8]) -> Result<Value, Box<dyn Error>> {
 mod tests {
     use super::*;
     use garcon_contract::ticket_commands::parse_ticket_mutation_payload;
+    use garcon_interface::domain_error::as_domain_error;
     use serde_json::json;
 
     #[test]

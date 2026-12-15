@@ -3,6 +3,7 @@ use std::{error::Error, fmt, ops::Deref};
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::{
     error_codes::ErrorCode,
+    public_refusal::PublicRefusal,
     ticket_validation::TicketValidationError,
     tickets::{Ticket, TicketComment, TicketErrorCode},
 };
@@ -108,3 +109,28 @@ impl DiagnosticError for TicketDomainError {
         ErrorMetadata::coded(Self::NAME, self.domain.code.as_str())
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TicketRefusal<'a> {
+    pub refusal: PublicRefusal<'a>,
+    pub current_ticket: Option<&'a Ticket>,
+    pub current_comment: Option<&'a TicketComment>,
+}
+
+pub fn ticket_refusal<'a>(error: &'a (dyn Error + 'static)) -> Option<TicketRefusal<'a>> {
+    let domain = crate::domain_error::as_domain_error(error)?;
+    let conflict = error.downcast_ref::<TicketDomainError>();
+    Some(TicketRefusal {
+        refusal: PublicRefusal {
+            status: domain.status,
+            code: domain.code.as_str(),
+            message: &domain.message,
+            retryable: domain.retryable,
+        },
+        current_ticket: conflict.and_then(|error| error.current_ticket.as_ref()),
+        current_comment: conflict.and_then(|error| error.current_comment.as_ref()),
+    })
+}
+
+#[cfg(test)]
+mod tests;
