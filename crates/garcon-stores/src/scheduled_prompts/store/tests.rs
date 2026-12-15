@@ -1366,3 +1366,24 @@ async fn get_returns_only_the_prompt_with_the_requested_id() {
     assert_eq!(store.get("a").unwrap().id, "a");
     assert_eq!(store.get("missing"), None);
 }
+
+#[test]
+fn a_scheduled_prompt_error_resolves_to_its_public_refusal_and_no_other_error_does() {
+    let mut conflict = ScheduledPromptDomainError::new(
+        "SCHEDULED_PROMPT_REVISION_CONFLICT",
+        "Synthetic conflict",
+        409,
+    );
+    conflict.retryable = true;
+    assert_eq!(
+        scheduled_prompt_refusal(&conflict),
+        Some(PublicRefusal {
+            status: 409,
+            code: "SCHEDULED_PROMPT_REVISION_CONFLICT",
+            message: "Synthetic conflict",
+            retryable: true,
+        })
+    );
+    let unrelated = std::io::Error::other("Synthetic unrelated failure");
+    assert_eq!(scheduled_prompt_refusal(&unrelated), None);
+}
