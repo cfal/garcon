@@ -231,10 +231,14 @@ test.skipIf(!browserExecutablePath)(`held web preview isolates primary and recov
         await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
         await aborted;
         await client.waitForTurnTerminal(chatId, turn.turnId);
+        let resizedMoving = await advance();
+        while (resizedMoving.viewportWidth !== 640 || resizedMoving.viewportHeight !== 480) resizedMoving = await advance();
+        expect(resizedMoving.jpeg.byteLength).toBeGreaterThan(32_768);
+        expect(resizedMoving.seq).toBeGreaterThan(moving.seq);
         await mouse('up', 'Static');
         let marker = await advance();
-        while (marker.viewportWidth !== 640 || marker.jpeg.byteLength > 20_000) marker = await advance();
-        expect(marker.seq).toBeGreaterThan(moving.seq);
+        while (marker.viewportWidth !== 640 || marker.viewportHeight !== 480 || marker.jpeg.byteLength > 20_000) marker = await advance();
+        expect(marker.seq).toBeGreaterThan(resizedMoving.seq);
         expect(slow.received).toBe(1);
         leg.disconnectLeg('listener');
         await client.waitForEvent(event => event.type === 'browser-preview-retired', 'controller retired split child', { timeoutMs: 5000 });
