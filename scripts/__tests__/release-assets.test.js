@@ -31,7 +31,6 @@ async function writeBundleSums(root, files) {
 
 const bundleFiles = {
   ...Object.fromEntries(rustBundleBinaries.map(name => [`bin/${name}`, `synthetic ${name}`])),
-  'bin/garcon-cli-only/garcon-cli': 'synthetic garcon-cli',
   'bin/garcon-web.tar': 'synthetic archive',
 };
 
@@ -130,7 +129,7 @@ test('assembles exact archives, preserves preview manifests, and checksums final
     command(['sha256sum', '--check', '--strict', 'SHA256SUMS'], bundle);
     expect(await readdir(bundle)).not.toContain('web');
     expect((await lstat(join(bundle, 'bin/garcon-web.tar'))).mode & 0o777).toBe(0o644);
-    expect(await readdir(join(bundle, 'bin/garcon-cli-only'))).toEqual(['garcon-cli']);
+    expect((await readdir(join(bundle, 'bin'))).sort()).toEqual([...rustBundleBinaries, 'garcon-web.tar'].sort());
     expect(await readFile(join(bundle, 'bin/garcon-web.tar'), 'utf8')).toBe(bundleFiles['bin/garcon-web.tar']);
     expect(await readFile(join(bundle, 'LICENSE'), 'utf8')).toBe('Synthetic license\n');
     const executor = join(extracted, staticExecutor.artifact);
@@ -183,9 +182,7 @@ test.each([
   }
   expect(result.stderr.toString()).toBe('');
   expect(result.exitCode).toBe(0);
-  expect((await readdir(hostDir)).sort()).toEqual([...rustBundleBinaries, 'examples', 'garcon-cli-only'].sort());
-  expect(await readdir(join(hostDir, 'garcon-cli-only'))).toEqual(['garcon-cli']);
-  expect(await readFile(join(hostDir, 'garcon-cli-only/garcon-cli'))).toEqual(await readFile(join(hostDir, 'garcon-cli')));
+  expect((await readdir(hostDir)).sort()).toEqual([...rustBundleBinaries, 'examples'].sort());
   expect(await readFile(join(hostDir, 'examples/ipc-restart-probe'), 'utf8')).toBe('prebuilt probe');
   for (const name of rustBundleBinaries) {
     expect(await readFile(join(hostDir, name))).toEqual(await readFile(join(bundle, 'bin', name)));
@@ -217,10 +214,6 @@ test.each([
   ['a blank checksum line', 'Malformed Rust bundle SHA256SUMS', async folder => {
     const sums = await readFile(join(folder, 'SHA256SUMS'), 'utf8');
     await writeFile(join(folder, 'SHA256SUMS'), sums.replace('\n', '\n\n'));
-  }],
-  ['a stale isolated CLI', 'Mismatched bundled CLI', async folder => {
-    await writeFile(join(folder, 'bin/garcon-cli-only/garcon-cli'), 'old');
-    await writeBundleSums(folder, Object.keys(bundleFiles));
   }],
   ['a modified binary', 'checksum mismatch: bin/garcon-controller', async folder => writeFile(join(folder, 'bin/garcon-controller'), 'changed')],
   ['a missing binary', 'Invalid Rust bundle layout', async folder => {

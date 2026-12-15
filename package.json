@@ -54,7 +54,7 @@
     "test:live:claude": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:live:claude",
     "test:live:codex": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:live:codex",
     "test:live:opencode": "bun scripts/prepare-integration-binaries.js && bun run --cwd integration-tests test:live:opencode",
-    "rust:build": "bun scripts/rust-packaging.js --source",
+    "rust:build": "cargo build --locked --release",
     "rust:test": "bun scripts/stage-rust-test-worker.js dev && cargo test --locked",
     "rust:bench": "bun parity/bench.ts",
     "parity:replay:native": "bun run rust:build && bun parity/cli.ts replay --report parity/replay-report-native.md",

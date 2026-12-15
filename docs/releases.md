@@ -72,7 +72,7 @@ may still need matching shared libraries for hostname and account lookups.
 
 - `garcon-v<version>-linux-x86_64-<libc>.tar.gz`: the native Linux x64 server bundle,
   with `bin/garcon-controller`, `bin/garcon-executor`, `bin/garcon-cli`,
-  `bin/garcon-cli-only/garcon-cli`, `bin/garcon-monty-worker`, the
+  `bin/garcon-monty-worker`, the
   web app in `bin/garcon-web.tar`, a `SHA256SUMS` covering every bundle file, and
   LICENSE. Run `bin/garcon-controller` from the extracted folder; it runs the
   bundled `garcon-executor` as its Local executor and needs no Bun or Node. The bundle is smoke-tested with Bun absent from PATH.
@@ -175,8 +175,7 @@ libc, normally once a day. It is unsigned and unstable, and is never GitHub's
 latest release. Use `glibc` by default or `musl` on Alpine. The musl controller, executor and CLI
 use jemalloc. The evaluator uses `monty_alloc::LimitedAllocator` with a separate
 memory ceiling. Each archive includes `bin/garcon-monty-worker`,
-`LICENSE`, `canary-manifest.json`, `bin/garcon-cli`, and
-`bin/garcon-cli-only/garcon-cli`. Each binary has a checksum file at the archive root.
+`LICENSE`, `canary-manifest.json`, and `bin/garcon-cli`. Each binary has a checksum file at the archive root.
 
 - `garcon-linux_x86_64-<hash8>-<libc>.tar.gz`: `bin/garcon-controller`,
   `bin/garcon-executor` for its managed Local executor, and `bin/garcon-web.tar`. Start

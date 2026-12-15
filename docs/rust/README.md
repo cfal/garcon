@@ -38,10 +38,6 @@ bin="${CARGO_TARGET_DIR:-target}/release"
 ```
 
 The build places `garcon-monty-worker` beside the controller and executor.
-It also creates or refreshes `garcon-cli-only/garcon-cli` (with
-`.exe` on Windows) beside the binaries for executor PATH discovery.
-Raw `cargo build --locked --release` does not stage this copy. Run
-`bun run rust:build` after Cargo builds to avoid a missing or stale bundled CLI.
 
 If you configure `CARGO_TARGET_DIR` for the build, use an absolute path so
 both the build and subsequent commands resolve it the same way.

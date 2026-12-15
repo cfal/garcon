@@ -46,9 +46,6 @@ tokio-util = { workspace = true, features = ["rt"] }
 url.workspace = true
 uuid.workspace = true
 
-[target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["fs", "process"] }
-
 [target.'cfg(target_env = "musl")'.dependencies]
 tikv-jemallocator.workspace = true
 

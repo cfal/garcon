@@ -1320,17 +1320,6 @@ ambiguous writes using the operation's own rules.
 
 On Unix, `SIGTERM`, `SIGINT`, `SIGHUP`, and `SIGQUIT` ask the native server, controller, or executor to shut down in order. Repeating these signals does not force an exit. On Windows, Ctrl-C requests shutdown; Ctrl-Break and closing the console do not run Garcon's shutdown handler.
 
-At startup, Local and standalone executors prefer an executable `garcon-cli`
-(`garcon-cli.exe` on Windows) from the packaged `garcon-cli-only` directory
-beside the executor. Keep this directory and the public `bin/garcon-cli`
-together under a trusted install root. Missing or mismatched copies leave
-the inherited search order unchanged.
-Keep `garcon-monty-worker` beside the executor, outside `garcon-cli-only`.
-Only the CLI gets priority on `PATH`; Git and other tools keep their inherited
-search order. Set `GARCON_CLI_USE_PATH=1` on the executor (on the
-controller for Local) to keep the inherited search order. Explicit executable
-paths and later shell or provider overrides still take precedence.
-
 Controllers and executors pass the resolved `GARCON_CONFIG_DIR` and their
 explicit `GARCON_RUNTIME` to provider subprocesses and terminals. Generated
 follow-up commands and ticket retry prefixes carry that root and explicit role.

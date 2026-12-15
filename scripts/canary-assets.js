@@ -16,7 +16,7 @@ export function canaryArchives(commit) {
 }
 
 export function canaryBinaryChecksum(binary) {
-  return binary === 'bin/garcon-cli-only/garcon-cli' ? 'garcon-cli-only.sha256' : binary.slice(4) + '.sha256';
+  return binary.slice(4) + '.sha256';
 }
 
 export function canaryRoleFiles(role) {
@@ -28,7 +28,7 @@ export function canaryRoleFiles(role) {
 
 export function canaryRoleBinaries(role) {
   return [`bin/garcon-${role}`, ...(role === 'controller' ? ['bin/garcon-executor'] : []),
-    'bin/garcon-cli', 'bin/garcon-cli-only/garcon-cli', 'bin/garcon-monty-worker'];
+    'bin/garcon-cli', 'bin/garcon-monty-worker'];
 }
 
 export async function canaryChecksums(directory, archives) {

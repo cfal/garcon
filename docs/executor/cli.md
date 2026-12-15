@@ -456,18 +456,6 @@ Catalog-dependent ordinary runs need an optional expected ownership epoch. Inclu
 
 ## Process And Connection Lifetimes
 
-Managed Local and standalone workers prepend the packaged `garcon-cli-only`
-directory beside the running executor before capturing the child environment.
-It must contain only a regular executable identical to the adjacent public
-`garcon-cli` (`garcon-cli.exe` on Windows). Install both in the same trusted
-package tree; workers never stage executables in temporary storage.
-Keep `garcon-monty-worker` beside the executor, outside `garcon-cli-only`.
-Git and other tools retain their search order. Leave `PATH` alone for incomplete
-or stale bundles, extra directory entries, executor-only installs,
-non-UTF-8 bundle directories, setup failures, or when `GARCON_CLI_USE_PATH=1`.
-On Unix, prepending uses `/bin:/usr/bin` when `PATH` is unset, but preserves
-an explicitly empty path. This selects a binary, not a runtime or a grant.
-
 Construct the gateway beside `TerminalRuntime` in the worker's process scope. Prepare it before launching provider and PTY children. Replace only the active session binding inside `link.onSession`; replacing the link does not stop the private listener or rotate its local generation.
 
 Inherit the config root and explicit role, not a captured endpoint or controller generation. A long-lived shell then discovers its role's current process each time it starts a new CLI. Clear inherited workspace variables before installing worker context. Verify inheritance through each provider's environment construction and the PTY spawn path; do not introduce provider imports into core.

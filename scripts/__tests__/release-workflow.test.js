@@ -333,12 +333,12 @@ test('canary names pin an eight-digit hash and each role has only its own files'
   expect(() => canaryArchives('01234567')).toThrow('Expected a full canary commit SHA');
   expect(() => canaryRoleFiles('server')).toThrow('Unknown canary role: server');
   expect(canaryRoleFiles('controller')).toEqual(['LICENSE', 'bin/garcon-cli',
-    'bin/garcon-cli-only/garcon-cli', 'bin/garcon-controller', 'bin/garcon-executor', 'bin/garcon-monty-worker',
-    'bin/garcon-web.tar', 'canary-manifest.json', 'garcon-cli-only.sha256', 'garcon-cli.sha256', 'garcon-controller.sha256',
+    'bin/garcon-controller', 'bin/garcon-executor', 'bin/garcon-monty-worker',
+    'bin/garcon-web.tar', 'canary-manifest.json', 'garcon-cli.sha256', 'garcon-controller.sha256',
     'garcon-executor.sha256', 'garcon-monty-worker.sha256']);
   expect(canaryRoleFiles('executor')).toEqual(['LICENSE', 'bin/garcon-cli',
-    'bin/garcon-cli-only/garcon-cli', 'bin/garcon-executor', 'bin/garcon-monty-worker',
-    'canary-manifest.json', 'garcon-cli-only.sha256', 'garcon-cli.sha256', 'garcon-executor.sha256', 'garcon-monty-worker.sha256']);
+    'bin/garcon-executor', 'bin/garcon-monty-worker',
+    'canary-manifest.json', 'garcon-cli.sha256', 'garcon-executor.sha256', 'garcon-monty-worker.sha256']);
 });
 
 test('the publishing verifier rejects missing, extra, or changed assets without opening archives', async () => {
@@ -381,7 +381,6 @@ test('canary staging and extraction enforce all role files and their metadata', 
         const sums = canaryRoleFiles(role).filter(file => file.endsWith('.sha256'));
         const check = Bun.spawnSync(['sha256sum', '--check', '--strict', ...sums], { cwd: extracted });
         expect(check.exitCode, check.stderr.toString()).toBe(0);
-        expect(await readFile(join(extracted, 'bin/garcon-cli-only/garcon-cli'))).toEqual(await readFile(join(extracted, 'bin/garcon-cli')));
         const list = Bun.spawnSync(['tar', '-tzf', archive], { stdout: 'pipe' });
         expect(list.exitCode).toBe(0);
         expect(list.stdout.toString().trim().split('\n')).toEqual(canaryRoleFiles(role));

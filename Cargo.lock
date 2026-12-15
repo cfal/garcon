@@ -1700,7 +1700,6 @@ dependencies = [
  "hyper",
  "hyper-util",
  "indexmap",
- "rustix",
  "serde",
  "serde_json",
  "tempfile",

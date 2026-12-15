@@ -114,7 +114,6 @@ async function verifyControllerStartup() {
     test ! -x /usr/local/bin/garcon-web.tar
     test ! -e /app/web
     test ! -e /usr/local/bin/web
-    test ! -e /usr/local/bin/garcon-cli-only/garcon-web.tar
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
     curl -fsS http://127.0.0.1:8080/ > "$scratch/shell"

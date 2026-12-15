@@ -49,9 +49,9 @@ async function bundle(channel: string, libc: string) {
   const root = join(source, folder);
   await mkdir(download, { recursive: true });
   if (stable) await mkdir(join(home, 'releases/latest/download'), { recursive: true });
-  await mkdir(join(root, 'bin/garcon-cli-only'), { recursive: true });
+  await mkdir(join(root, 'bin'), { recursive: true });
   await writeFile(join(root, 'bin/garcon-web.tar'), channel);
-  const binaries = [...rustBundleBinaries, 'garcon-cli-only/garcon-cli'].map(name => `bin/${name}`);
+  const binaries = rustBundleBinaries.map(name => `bin/${name}`);
   for (const name of binaries) {
     await writeFile(join(root, name), archive, { mode: 0o755 });
   }
@@ -83,7 +83,7 @@ linux('installs stable by default and switches the full bundle together across c
     }
     expect(await readFile(join(current, 'bin/garcon-web.tar'), 'utf8')).toBe(channel);
     expect(await readdir(current)).not.toContain('web');
-    expect(await readdir(join(current, 'bin/garcon-cli-only'))).toEqual(['garcon-cli']);
+    expect((await readdir(join(current, 'bin'))).sort()).toEqual([...rustBundleBinaries, 'garcon-web.tar'].sort());
     expect(await readdir(bin)).not.toContain('garcon-web.tar');
     const target = await readlink(current);
     retained.set(target, channel);
@@ -137,8 +137,8 @@ linux('rejects the old stable format and incomplete cached bundles', async () =>
   expect(install().stderr.toString()).toContain('Missing web app');
   await rm(join(old, 'bin/garcon-web.tar'));
   expect(install().stderr.toString()).toContain('Missing web app');
-  await rm(join(old, 'bin/garcon-cli-only/garcon-cli'));
-  expect(install().stderr.toString()).toContain('Missing executable bin/garcon-cli-only/garcon-cli');
+  await rm(join(old, 'bin/garcon-cli'));
+  expect(install().stderr.toString()).toContain('Missing executable bin/garcon-cli');
   expect(await readFile(join(current, 'bin/garcon-web.tar'), 'utf8')).toBe('main');
 });
 
