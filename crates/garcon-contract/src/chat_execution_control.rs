@@ -1,11 +1,11 @@
 use garcon_js::{trim, utf16};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::queue_state::{
     ChatQueueState, canonical_iso_timestamp, empty_chat_queue_state, parse_chat_queue_state,
 };
-use crate::ws_value_parsing::non_negative_int;
+use crate::strict_json;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,7 +19,10 @@ pub struct ChatExecutionControlState {
 pub(crate) const MAX_CHAT_EXECUTION_CONTROL_SERVER_INSTANCE_ID_LENGTH: usize = 128;
 
 pub fn parse_execution_control_server_instance_id(value: &Value) -> Option<&str> {
-    let value = value.as_str()?;
+    server_instance_id(value.as_str()?)
+}
+
+fn server_instance_id(value: &str) -> Option<&str> {
     if value.is_empty() || utf16::len(value) > MAX_CHAT_EXECUTION_CONTROL_SERVER_INSTANCE_ID_LENGTH
     {
         return None;
@@ -36,21 +39,26 @@ pub fn empty_chat_execution_control_state(server_instance_id: &str) -> ChatExecu
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ControlFields {
+    server_instance_id: String,
+    version: u64,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    updated_at: Option<String>,
+}
+
 pub fn parse_chat_execution_control_state(value: &Value) -> Option<ChatExecutionControlState> {
-    let raw = value.as_object()?;
-    let server_instance_id =
-        parse_execution_control_server_instance_id(raw.get("serverInstanceId")?)?;
-    let queue = parse_chat_queue_state(raw.get("queue")?)?;
-    let version = non_negative_int(raw.get("version")?)?;
-    let updated_at = match raw.get("updatedAt")? {
-        Value::Null => None,
-        timestamp => Some(canonical_iso_timestamp(timestamp)?.to_owned()),
-    };
+    let fields: ControlFields = strict_json::decode(value).ok()?;
+    server_instance_id(&fields.server_instance_id)?;
+    if let Some(timestamp) = &fields.updated_at {
+        canonical_iso_timestamp(timestamp)?;
+    }
     Some(ChatExecutionControlState {
-        server_instance_id: server_instance_id.to_owned(),
-        queue,
-        version,
-        updated_at,
+        server_instance_id: fields.server_instance_id,
+        queue: parse_chat_queue_state(&value["queue"])?,
+        version: fields.version,
+        updated_at: fields.updated_at,
     })
 }
 
@@ -105,5 +113,24 @@ mod tests {
         }
         object.as_object_mut().unwrap().remove("serverInstanceId");
         assert_eq!(parse_chat_execution_control_state(&object), None);
+    }
+
+    #[test]
+    fn control_requires_a_safe_version_explicit_timestamp_and_valid_queue() {
+        let control = json!(empty_chat_execution_control_state("server-a"));
+        for (key, bad) in [
+            ("version", json!(1.5)),
+            ("version", json!(-1)),
+            ("version", json!(9_007_199_254_740_992_u64)),
+            ("updatedAt", json!("2026-01-01")),
+            ("queue", json!([])),
+        ] {
+            let mut invalid = control.clone();
+            invalid[key] = bad;
+            assert_eq!(parse_chat_execution_control_state(&invalid), None);
+        }
+        let mut missing = control;
+        missing.as_object_mut().unwrap().remove("updatedAt");
+        assert_eq!(parse_chat_execution_control_state(&missing), None);
     }
 }

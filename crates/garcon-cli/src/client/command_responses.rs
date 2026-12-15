@@ -101,9 +101,14 @@ fn parse_acceptance_base(
     })
 }
 
+#[derive(Deserialize)]
+struct StopHeader {
+    outcome: ChatStopOutcome,
+}
+
 pub(super) fn parse_stop_response(value: &Value) -> Result<AgentStopResponse, CliError> {
     let invalid = || submission_error("server returned an invalid stop response");
-    let outcome: ChatStopOutcome = strict_json::decode(&value["outcome"]).map_err(|_| invalid())?;
+    let StopHeader { outcome } = strict_json::decode(value).map_err(|_| invalid())?;
     let accepted = parse_acceptance_base(value, invalid)?;
     let control = parse_chat_execution_control_state(&value["control"])
         .ok_or_else(|| submission_error("server returned an invalid stop control state"))?;

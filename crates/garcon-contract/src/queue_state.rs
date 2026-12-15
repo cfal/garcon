@@ -168,8 +168,7 @@ static CANONICAL_ISO: LazyLock<Regex> = LazyLock::new(|| {
         .expect("canonical ISO pattern compiles")
 });
 
-pub(crate) fn canonical_iso_timestamp(value: &Value) -> Option<&str> {
-    let text = value.as_str()?;
+pub(crate) fn canonical_iso_timestamp(text: &str) -> Option<&str> {
     let captures = CANONICAL_ISO.captures(text)?;
     let year_text = captures.get(1)?.as_str();
     let year: i32 = year_text.parse().ok()?;
@@ -214,14 +213,14 @@ pub fn parse_queue_pause(value: Option<&Value>) -> Option<Option<QueuePause>> {
         let paused_at = if paused_at.is_null() {
             None
         } else {
-            Some(canonical_iso_timestamp(paused_at)?.to_owned())
+            Some(canonical_iso_timestamp(paused_at.as_str()?)?.to_owned())
         };
         QueuePauseKind::Unknown {
             entry_id: raw.get("entryId").and_then(nonempty).map(str::to_owned),
             paused_at,
         }
     } else {
-        let paused_at = canonical_iso_timestamp(paused_at)?.to_owned();
+        let paused_at = canonical_iso_timestamp(paused_at.as_str()?)?.to_owned();
         let entry_id = || {
             raw.get("entryId")?
                 .as_str()
