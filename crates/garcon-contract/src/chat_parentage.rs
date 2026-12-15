@@ -28,7 +28,7 @@ pub fn chat_lineages_equal(left: Option<&ChatLineage>, right: Option<&ChatLineag
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct LineageFields {
+pub(crate) struct LineageFields {
     source_chat_id: ChatId,
     kind: ChatLineageKind,
     transcript_view_id: String,
@@ -36,7 +36,7 @@ struct LineageFields {
 }
 
 impl LineageFields {
-    fn into_lineage(self) -> Option<ChatLineage> {
+    pub(crate) fn into_lineage(self) -> Option<ChatLineage> {
         if self.transcript_view_id.is_empty() {
             return None;
         }

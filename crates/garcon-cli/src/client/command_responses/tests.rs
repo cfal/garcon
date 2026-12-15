@@ -374,3 +374,29 @@ fn tag_outcomes_are_optional_but_never_null_and_precede_correlation() {
             .is_none()
     );
 }
+
+#[test]
+fn reports_invalid_chat_fields_in_contract_order_across_nested_objects() {
+    let mut chat = chat_entry(CHAT_ID, Value::Null);
+    chat["preview"]["firstMessage"] = Value::Null;
+    chat["activity"]["createdAt"] = json!(false);
+    chat["tags"] = json!(["valid", null]);
+    chat["modelProtocol"] = json!({"anthropic-messages": null});
+    for (name, fix) in [
+        ("modelProtocol", Value::Null),
+        ("tags", json!([])),
+        ("activity.createdAt", Value::Null),
+        ("preview.firstMessage", json!("")),
+    ] {
+        assert_eq!(
+            ChatListEntry::decode(&chat).unwrap_err().to_string(),
+            format!("Invalid chat list response: sessions[0].{name}")
+        );
+        if let Some((outer, inner)) = name.split_once('.') {
+            chat[outer][inner] = fix;
+        } else {
+            chat[name] = fix;
+        }
+    }
+    assert!(ChatListEntry::decode(&chat).is_ok());
+}

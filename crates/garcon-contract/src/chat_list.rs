@@ -1,15 +1,15 @@
 use garcon_js::OptionalNullable;
-use serde::Serialize;
-use serde_json::{Map, Value};
+use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
+use serde_json::Value;
 
 use crate::agent_integration::{AgentSettingsEnvelope, parse_agent_settings_envelope};
 use crate::api_providers::ApiProtocol;
-use crate::chat_activity::{ChatActivityStatus, is_chat_activity_status};
-use crate::chat_id::{ChatId, parse_chat_id};
-use crate::chat_modes::{PermissionMode, ThinkingMode, is_permission_mode, is_thinking_mode};
-use crate::chat_parentage::{ChatLineage, parse_chat_lineage};
+use crate::chat_activity::ChatActivityStatus;
+use crate::chat_id::ChatId;
+use crate::chat_modes::{PermissionMode, ThinkingMode};
+use crate::chat_parentage::{ChatLineage, LineageFields};
 use crate::chat_types::ChatProcessingPhase;
-use crate::executors::{ExecutorId, is_executor_id};
+use crate::executors::{ExecutorId, is_executor_id_text};
 use crate::script_permissions::ScriptPermissions;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -50,7 +50,7 @@ pub struct ChatListEntry {
     pub is_unread: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChatOrderGroup {
     Pinned,
@@ -97,94 +97,186 @@ impl ChatListEntry {
     }
 }
 
+#[derive(Default)]
+enum EntryField<T> {
+    #[default]
+    Missing,
+    Invalid,
+    Present(T),
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for EntryField<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match T::deserialize(deserializer) {
+            Ok(value) => Self::Present(value),
+            Err(_) => Self::Invalid,
+        })
+    }
+}
+
+fn field(name: &str) -> ChatListContractError {
+    ChatListContractError::Field(format!("sessions[0].{name}"))
+}
+
+impl<T> EntryField<T> {
+    fn required(self, name: &str) -> Result<T, ChatListContractError> {
+        match self {
+            Self::Present(value) => Ok(value),
+            _ => Err(field(name)),
+        }
+    }
+
+    fn optional(self, name: &str) -> Result<Option<T>, ChatListContractError> {
+        match self {
+            Self::Missing => Ok(None),
+            other => other.required(name).map(Some),
+        }
+    }
+}
+
+impl<T> EntryField<Option<T>> {
+    fn nullable(self, name: &str) -> Result<OptionalNullable<T>, ChatListContractError> {
+        match self.optional(name)? {
+            None => Ok(OptionalNullable::ABSENT),
+            Some(value) => Ok(value.into()),
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct EntryFields {
+    id: EntryField<ChatId>,
+    parent_chat: EntryField<IgnoredAny>,
+    parent_chat_id: EntryField<Option<ChatId>>,
+    lineage: EntryField<Option<LineageFields>>,
+    agent_id: EntryField<String>,
+    executor_id: EntryField<Option<String>>,
+    agent_ownership_epoch: EntryField<String>,
+    model: EntryField<Option<String>>,
+    api_provider_id: EntryField<Option<String>>,
+    model_endpoint_id: EntryField<Option<String>>,
+    model_protocol: EntryField<Option<ApiProtocol>>,
+    permission_mode: EntryField<PermissionMode>,
+    thinking_mode: EntryField<ThinkingMode>,
+    title: EntryField<String>,
+    project_path: EntryField<String>,
+    order_group: EntryField<ChatOrderGroup>,
+    tags: EntryField<Vec<String>>,
+    activity: EntryField<ActivityFields>,
+    preview: EntryField<PreviewFields>,
+    is_pinned: EntryField<bool>,
+    is_archived: EntryField<bool>,
+    is_active: EntryField<bool>,
+    is_processing: EntryField<bool>,
+    can_reload_from_native_history: EntryField<bool>,
+    is_unread: EntryField<bool>,
+    activity_status: EntryField<Option<ChatActivityStatus>>,
+    processing_phase: EntryField<Option<ChatProcessingPhase>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct ActivityFields {
+    created_at: EntryField<Option<String>>,
+    last_activity_at: EntryField<Option<String>>,
+    last_read_at: EntryField<Option<String>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct PreviewFields {
+    last_message: EntryField<String>,
+    first_message: EntryField<String>,
+}
+
 fn parse_chat_list_entry(value: &Value) -> Result<ChatListEntry, ChatListContractError> {
-    use ChatListContractError::Field;
-    let entry = value
-        .as_object()
-        .ok_or_else(|| Field("sessions[0]".into()))?;
-    let field = |name: &str| Field(format!("sessions[0].{name}"));
-    let id = parse_chat_id(&value["id"]).map_err(|_| field("id"))?;
-    if entry.contains_key("parentChat") {
+    let entry: EntryFields = crate::strict_json::decode(value)
+        .map_err(|_| ChatListContractError::Field("sessions[0]".into()))?;
+    let id = entry.id.required("id")?;
+    if !matches!(entry.parent_chat, EntryField::Missing) {
         return Err(field("parentChat is no longer supported"));
     }
-    let parent_chat_id = nullable(entry.get("parentChatId"), |parent| {
-        parse_chat_id(parent).ok().filter(|parent| *parent != id)
-    })
-    .ok_or_else(|| field("parentChatId"))?;
-    let lineage = nullable(entry.get("lineage"), |lineage| {
-        parse_chat_lineage(lineage).filter(|lineage| lineage.source_chat_id != id)
-    })
-    .ok_or_else(|| field("lineage"))?;
-    let agent_id = nonempty_string(&value["agentId"]).ok_or_else(|| field("agentId"))?;
-    let executor_id = optional_nullable(entry.get("executorId"), |id| {
-        id.as_str()
-            .filter(|_| is_executor_id(id))
-            .map(str::to_owned)
-    })
-    .ok_or_else(|| field("executorId"))?;
-    let agent_ownership_epoch = nonempty_string(&value["agentOwnershipEpoch"])
-        .ok_or_else(|| field("agentOwnershipEpoch"))?;
-    let model = nullable(entry.get("model"), nonempty_string).ok_or_else(|| field("model"))?;
-    let api_provider_id = optional_nullable(entry.get("apiProviderId"), nonempty_string)
-        .ok_or_else(|| field("apiProviderId"))?;
-    let model_endpoint_id = optional_nullable(entry.get("modelEndpointId"), nonempty_string)
-        .ok_or_else(|| field("modelEndpointId"))?;
-    let model_protocol = optional_nullable(entry.get("modelProtocol"), |protocol| {
-        match protocol.as_str()? {
-            "anthropic-messages" => Some(ApiProtocol::AnthropicMessages),
-            "openai-compatible" => Some(ApiProtocol::OpenAiCompatible),
-            _ => None,
-        }
-    })
-    .ok_or_else(|| field("modelProtocol"))?;
-    let permission_mode =
-        is_permission_mode(&value["permissionMode"]).ok_or_else(|| field("permissionMode"))?;
+    let parent_chat_id = entry.parent_chat_id.required("parentChatId")?;
+    if parent_chat_id.as_ref() == Some(&id) {
+        return Err(field("parentChatId"));
+    }
+    let lineage = entry
+        .lineage
+        .required("lineage")?
+        .map(|fields| {
+            fields
+                .into_lineage()
+                .filter(|lineage| lineage.source_chat_id != id)
+                .ok_or_else(|| field("lineage"))
+        })
+        .transpose()?;
+    let agent_id = entry.agent_id.required("agentId")?;
+    if agent_id.is_empty() {
+        return Err(field("agentId"));
+    }
+    let executor_id = entry.executor_id.nullable("executorId")?;
+    if executor_id
+        .as_deref()
+        .is_some_and(|id| !is_executor_id_text(id))
+    {
+        return Err(field("executorId"));
+    }
+    let agent_ownership_epoch = entry
+        .agent_ownership_epoch
+        .required("agentOwnershipEpoch")?;
+    if agent_ownership_epoch.is_empty() {
+        return Err(field("agentOwnershipEpoch"));
+    }
+    let model = entry.model.required("model")?;
+    if model.as_deref() == Some("") {
+        return Err(field("model"));
+    }
+    let api_provider_id = entry.api_provider_id.nullable("apiProviderId")?;
+    if api_provider_id.as_deref() == Some("") {
+        return Err(field("apiProviderId"));
+    }
+    let model_endpoint_id = entry.model_endpoint_id.nullable("modelEndpointId")?;
+    if model_endpoint_id.as_deref() == Some("") {
+        return Err(field("modelEndpointId"));
+    }
+    let model_protocol = entry.model_protocol.nullable("modelProtocol")?;
+    let permission_mode = entry.permission_mode.required("permissionMode")?;
     let script_permissions = value
         .get("scriptPermissions")
         .map(|value| serde_json::from_value(value.clone()).map_err(|_| field("scriptPermissions")))
         .transpose()?;
-    let thinking_mode =
-        is_thinking_mode(&value["thinkingMode"]).ok_or_else(|| field("thinkingMode"))?;
+    let thinking_mode = entry.thinking_mode.required("thinkingMode")?;
     let agent_settings = parse_agent_settings_envelope(&value["agentSettings"])
         .filter(|settings| settings.owner_id == agent_id)
         .ok_or_else(|| field("agentSettings"))?;
-    let title = string(&value["title"]).ok_or_else(|| field("title"))?;
-    let project_path = string(&value["projectPath"]).ok_or_else(|| field("projectPath"))?;
-    let order_group = parse_order_group(&value["orderGroup"]).ok_or_else(|| field("orderGroup"))?;
-    let tags = value["tags"]
-        .as_array()
-        .and_then(|tags| tags.iter().map(string).collect::<Option<Vec<_>>>())
-        .ok_or_else(|| field("tags"))?;
-    let activity = parse_activity(
-        value["activity"]
-            .as_object()
-            .ok_or_else(|| field("activity"))?,
-        field,
-    )?;
-    let preview = parse_preview(
-        value["preview"]
-            .as_object()
-            .ok_or_else(|| field("preview"))?,
-        field,
-    )?;
-    let boolean = |name: &str| value[name].as_bool().ok_or_else(|| field(name));
-    let is_pinned = boolean("isPinned")?;
-    let is_archived = boolean("isArchived")?;
-    let is_active = boolean("isActive")?;
-    let is_processing = boolean("isProcessing")?;
-    let can_reload_from_native_history = boolean("canReloadFromNativeHistory")?;
-    let is_unread = boolean("isUnread")?;
-    let activity_status = nullable(entry.get("activityStatus"), is_chat_activity_status)
-        .ok_or_else(|| field("activityStatus"))?;
-    let processing_phase = nullable(entry.get("processingPhase"), |phase| {
-        match phase.as_str()? {
-            "running" => Some(ChatProcessingPhase::Running),
-            "stopping" => Some(ChatProcessingPhase::Stopping),
-            "reconnecting" => Some(ChatProcessingPhase::Reconnecting),
-            _ => None,
-        }
-    })
-    .ok_or_else(|| field("processingPhase"))?;
+    let title = entry.title.required("title")?;
+    let project_path = entry.project_path.required("projectPath")?;
+    let order_group = entry.order_group.required("orderGroup")?;
+    let tags = entry.tags.required("tags")?;
+    let activity = entry.activity.required("activity")?;
+    let activity = ChatListActivity {
+        created_at: activity.created_at.required("activity.createdAt")?,
+        last_activity_at: activity
+            .last_activity_at
+            .required("activity.lastActivityAt")?,
+        last_read_at: activity.last_read_at.required("activity.lastReadAt")?,
+    };
+    let preview = entry.preview.required("preview")?;
+    let preview = ChatListPreview {
+        last_message: preview.last_message.required("preview.lastMessage")?,
+        first_message: preview.first_message.optional("preview.firstMessage")?,
+    };
+    let is_pinned = entry.is_pinned.required("isPinned")?;
+    let is_archived = entry.is_archived.required("isArchived")?;
+    let is_active = entry.is_active.required("isActive")?;
+    let is_processing = entry.is_processing.required("isProcessing")?;
+    let can_reload_from_native_history = entry
+        .can_reload_from_native_history
+        .required("canReloadFromNativeHistory")?;
+    let is_unread = entry.is_unread.required("isUnread")?;
+    let activity_status = entry.activity_status.required("activityStatus")?;
+    let processing_phase = entry.processing_phase.required("processingPhase")?;
     let processing = processing_phase.is_some();
     if is_processing != processing || is_active != processing {
         return Err(field("processing state"));
@@ -225,77 +317,6 @@ fn parse_chat_list_entry(value: &Value) -> Result<ChatListEntry, ChatListContrac
         can_reload_from_native_history,
         is_unread,
     })
-}
-
-fn parse_order_group(value: &Value) -> Option<ChatOrderGroup> {
-    match value.as_str()? {
-        "pinned" => Some(ChatOrderGroup::Pinned),
-        "orphan" => Some(ChatOrderGroup::Orphan),
-        "normal" => Some(ChatOrderGroup::Normal),
-        "archived" => Some(ChatOrderGroup::Archived),
-        _ => None,
-    }
-}
-
-fn parse_activity(
-    raw: &Map<String, Value>,
-    field: impl Fn(&str) -> ChatListContractError,
-) -> Result<ChatListActivity, ChatListContractError> {
-    Ok(ChatListActivity {
-        created_at: nullable(raw.get("createdAt"), string)
-            .ok_or_else(|| field("activity.createdAt"))?,
-        last_activity_at: nullable(raw.get("lastActivityAt"), string)
-            .ok_or_else(|| field("activity.lastActivityAt"))?,
-        last_read_at: nullable(raw.get("lastReadAt"), string)
-            .ok_or_else(|| field("activity.lastReadAt"))?,
-    })
-}
-
-fn parse_preview(
-    raw: &Map<String, Value>,
-    field: impl Fn(&str) -> ChatListContractError,
-) -> Result<ChatListPreview, ChatListContractError> {
-    let last_message = raw
-        .get("lastMessage")
-        .and_then(string)
-        .ok_or_else(|| field("preview.lastMessage"))?;
-    let first_message = match raw.get("firstMessage") {
-        Some(value) => Some(string(value).ok_or_else(|| field("preview.firstMessage"))?),
-        None => None,
-    };
-    Ok(ChatListPreview {
-        last_message,
-        first_message,
-    })
-}
-
-fn string(value: &Value) -> Option<String> {
-    value.as_str().map(str::to_owned)
-}
-
-fn nonempty_string(value: &Value) -> Option<String> {
-    value.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
-}
-
-fn nullable<T>(
-    value: Option<&Value>,
-    parse: impl FnOnce(&Value) -> Option<T>,
-) -> Option<Option<T>> {
-    match value? {
-        Value::Null => Some(None),
-        value => parse(value).map(Some),
-    }
-}
-
-fn optional_nullable<T>(
-    value: Option<&Value>,
-    parse: impl FnOnce(&Value) -> Option<T>,
-) -> Option<OptionalNullable<T>> {
-    match value {
-        None => Some(OptionalNullable::ABSENT),
-        Some(Value::Null) => Some(OptionalNullable::NULL),
-        Some(value) => parse(value).map(OptionalNullable::some),
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
