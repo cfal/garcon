@@ -15,7 +15,7 @@ use url::Url;
 use crate::{
     http_route::{invoke_raw_route, unhandled_route_error},
     http_route_types::{HttpRouteContext, RouteBody, WorkspaceWriteFence},
-    json_route::deserialize_request,
+    json_route::{InvalidRequestBody, deserialize_request},
     listener::{RequestBody, panic_child},
     test_bodies::LateBody,
 };

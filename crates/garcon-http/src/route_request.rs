@@ -16,7 +16,7 @@ use url::{Url, form_urlencoded};
 use crate::{
     http_route_types::WorkspaceWriteFence,
     json_codec::{BodyBudget, ByteLimit, JsonBody, bound_encoded_json, read_bounded_body},
-    json_route::{body_result, deserialize_request, nests_deeper_than},
+    json_route::{InvalidRequestBody, body_result, deserialize_request, nests_deeper_than},
     listener::HttpRequest,
 };
 
@@ -142,10 +142,17 @@ impl RouteRequest {
         &mut self,
         code: &'static str,
     ) -> ExecutorResult<T> {
+        Ok(self.read_json_input(code).await??)
+    }
+
+    pub(crate) async fn read_json_input<T: DeserializeOwned>(
+        &mut self,
+        code: &'static str,
+    ) -> ExecutorResult<Result<T, InvalidRequestBody>> {
         let body = self.read_json_body().await?;
         let request = deserialize_request(&body, code);
         drop_value(body);
-        Ok(request?)
+        Ok(request)
     }
 
     pub(crate) async fn read_bounded_body(

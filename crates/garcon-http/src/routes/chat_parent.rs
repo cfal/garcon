@@ -5,9 +5,7 @@ use garcon_contract::{chat_parent_contracts::SetChatParentRequest, error_codes::
 use http::{Method, StatusCode};
 
 use crate::{
-    compose_routes::RouteMap,
-    http_route_types::Route,
-    json_route::{InvalidRequestBody, json_response},
+    compose_routes::RouteMap, http_route_types::Route, json_route::json_response,
     route_error::RouteError,
 };
 
@@ -16,15 +14,11 @@ pub fn create_chat_parent_routes(service: Rc<ChatParentMutationService>) -> Rout
         let service = service.clone();
         async move {
             let input = match request
-                .read_json_request::<SetChatParentRequest>(ErrorCode::VALIDATION_FAILED.as_str())
-                .await
+                .read_json_input::<SetChatParentRequest>(ErrorCode::VALIDATION_FAILED.as_str())
+                .await?
             {
                 Ok(input) => input,
-                Err(error)
-                    if error
-                        .downcast_ref::<InvalidRequestBody>()
-                        .is_some_and(|error| !error.is_unsupported_shape()) =>
-                {
+                Err(error) if !error.is_unsupported_shape() => {
                     return RouteError::envelope(
                         StatusCode::BAD_REQUEST,
                         ErrorCode::VALIDATION_FAILED.as_str(),
@@ -33,7 +27,7 @@ pub fn create_chat_parent_routes(service: Rc<ChatParentMutationService>) -> Rout
                     )
                     .into_response();
                 }
-                Err(error) => return Err(error),
+                Err(error) => return Err(error.into()),
             };
             let authority = context.executor_authority();
             context
