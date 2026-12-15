@@ -7,7 +7,6 @@ import { parseTestArguments, selectTestFiles } from '../run-test-files.js';
 const root = resolve(import.meta.dir, '../..');
 const workflow = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/integration-tests.yml'), 'utf8'));
 const lane = workflow.jobs['chromium-e2e-shard'];
-const gate = workflow.jobs['chromium-e2e'];
 
 test('native parity requires both named OpenCode permission-limit cases in all three lanes', () => {
   const native = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-parity.yml'), 'utf8'));
@@ -63,11 +62,6 @@ test('protocol integration typechecks on exactly one required matrix leg after b
     },
   ]);
   expect(protocol.needs).toBe('build-rust');
-  expect(workflow.jobs['server-integration']).toMatchObject({
-    name: 'Server protocol integration',
-    needs: 'server-integration-lane',
-    if: '${{ always() }}',
-  });
   expect(protocol.env.GARCON_TEST_EXECUTION_BACKEND).toBe('${{ matrix.execution_backend }}');
   expect(JSON.stringify(protocol)).not.toContain('GARCON_TEST_TRACE_DIR');
   expect(JSON.stringify(protocol)).not.toContain('traces coverage');
@@ -235,17 +229,21 @@ test('Chromium diagnostics remain separate for each failing shard', () => {
   expect(upload.with.path).toBe('integration-tests/artifacts/chromium/');
 });
 
-test('stable Chromium gate always runs and rejects every non-success result', () => {
-  expect(gate.name).toBe('Chromium E2E');
-  expect(gate.needs).toBe('chromium-e2e-shard');
-  expect(gate.if).toBe('${{ always() }}');
+test.each([
+  ['server-integration', 'Server protocol integration', 'server-integration-lane', 'LANES_RESULT'],
+  ['chromium-e2e', 'Chromium E2E', 'chromium-e2e-shard', 'SHARDS_RESULT'],
+])('%s stops on workflow cancellation and rejects every non-success matrix result', (id, name, needs, variable) => {
+  const gate = workflow.jobs[id];
+  expect(gate.name).toBe(name);
+  expect(gate.needs).toBe(needs);
+  expect(gate.if).toBe('${{ !cancelled() }}');
   expect(gate['continue-on-error']).toBeUndefined();
   const step = gate.steps[0];
-  expect(step.env.SHARDS_RESULT).toBe('${{ needs.chromium-e2e-shard.result }}');
+  expect(step.env[variable]).toBe('${{ needs.' + needs + '.result }}');
   expect(step['continue-on-error']).toBeUndefined();
   for (const outcome of ['success', 'failure', 'cancelled', 'skipped', '']) {
     const result = Bun.spawnSync(['bash', '-e', '-c', step.run], {
-      env: { ...process.env, SHARDS_RESULT: outcome },
+      env: { ...process.env, [variable]: outcome },
       stdout: 'pipe', stderr: 'pipe',
     });
     expect(result.exitCode, outcome).toBe(outcome === 'success' ? 0 : 1);
