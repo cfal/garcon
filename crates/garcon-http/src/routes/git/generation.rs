@@ -17,7 +17,7 @@ use garcon_contract::{
     },
     git_error::{GitServiceError, GitServiceErrorCode},
     git_execution::ExecutionGitResult,
-    git_name::{GenerateGitNameResponse, is_generate_git_name_request},
+    git_name::{GenerateGitNameRequest, GenerateGitNameResponse},
     git_request_validation::validate_git_request,
 };
 use garcon_execution::{
@@ -44,7 +44,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body},
+    json_route::{deserialize_request, json_response, read_json_body},
     listener::HttpRequest,
     route_error::{RouteError, is_model_selection_refusal},
 };
@@ -456,12 +456,14 @@ async fn generate_name(
     body: &Value,
     signal: &CancellationToken,
 ) -> RouteResult {
-    if !is_generate_git_name_request(body) {
+    let Ok(input) =
+        deserialize_request::<GenerateGitNameRequest>(body, ErrorCode::VALIDATION_FAILED.as_str())
+    else {
         return name_refusal(
             StatusCode::BAD_REQUEST,
             "Invalid Git name suggestion request.",
         );
-    }
+    };
     let ui = settings.ui_settings();
     let Some(query) =
         resolve_on_demand_title_model_query(discovery, &ui.as_value()["chatTitle"], Some(signal))
@@ -496,8 +498,7 @@ async fn generate_name(
         },
     )
     .await?;
-    let Some(name) = suggested_name(&answer, body["previousName"].as_str().unwrap_or_default())
-    else {
+    let Some(name) = suggested_name(&answer, &input.previous_name) else {
         return name_refusal(
             StatusCode::UNPROCESSABLE_ENTITY,
             "The model did not return a usable new name.",

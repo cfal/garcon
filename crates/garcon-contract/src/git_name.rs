@@ -1,6 +1,5 @@
 use garcon_js::utf16;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 pub const GIT_NAME_DESCRIPTION_LIMIT: usize = 2_000;
 pub const GIT_NAME_LIMIT: usize = 64;
@@ -10,14 +9,32 @@ pub struct GenerateGitNameResponse {
     pub name: String,
 }
 
-pub fn is_generate_git_name_request(value: &Value) -> bool {
-    value.as_object().is_some_and(|raw| {
-        raw.keys()
-            .all(|key| matches!(key.as_str(), "description" | "previousName"))
-    }) && value["description"]
-        .as_str()
-        .is_some_and(|text| utf16::len(text) <= GIT_NAME_DESCRIPTION_LIMIT)
-        && value["previousName"]
-            .as_str()
-            .is_some_and(|text| utf16::len(text) <= GIT_NAME_LIMIT)
+#[derive(Deserialize)]
+#[serde(try_from = "NameFields")]
+pub struct GenerateGitNameRequest {
+    pub description: String,
+    pub previous_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NameFields {
+    description: String,
+    previous_name: String,
+}
+
+impl TryFrom<NameFields> for GenerateGitNameRequest {
+    type Error = &'static str;
+
+    fn try_from(fields: NameFields) -> Result<Self, Self::Error> {
+        if utf16::len(&fields.description) > GIT_NAME_DESCRIPTION_LIMIT
+            || utf16::len(&fields.previous_name) > GIT_NAME_LIMIT
+        {
+            return Err("Invalid Git name suggestion request.");
+        }
+        Ok(Self {
+            description: fields.description,
+            previous_name: fields.previous_name,
+        })
+    }
 }
