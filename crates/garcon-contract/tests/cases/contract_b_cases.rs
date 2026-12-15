@@ -2578,31 +2578,21 @@ fn ws_requests_recordings() {
             ))
         }
         _ => {
-            let value = unknown(function, args.first())?;
-            let object = value
-                .as_object()
-                .ok_or_else(|| CaseError::unhandled(function))?;
-            Ok(match function {
-                "ReconnectStateQueryRequest.fromJson" => instance_record(
-                    "ReconnectStateQueryRequest",
-                    ReconnectStateQueryRequest::from_json(object),
-                ),
-                "ChatSubscribeRequest.fromJson" => ChatSubscribeRequest::from_json(object)
-                    .map_or(Value::Null, |value| {
-                        instance_record("ChatSubscribeRequest", value)
-                    }),
-                "ChatReloadRequest.fromJson" => {
-                    instance_record("ChatReloadRequest", ChatReloadRequest::from_json(object))
-                }
-                "ChatReloadCancelRequest.fromJson" => instance_record(
-                    "ChatReloadCancelRequest",
-                    ChatReloadCancelRequest::from_json(object),
-                ),
-                "WsPingRequest.fromJson" => {
-                    instance_record("WsPingRequest", WsPingRequest::from_json(object))
-                }
+            let kind = match function {
+                "ReconnectStateQueryRequest.fromJson" => ReconnectStateQueryRequest::TYPE,
+                "ChatSubscribeRequest.fromJson" => ChatSubscribeRequest::TYPE,
+                "ChatReloadRequest.fromJson" => ChatReloadRequest::TYPE,
+                "ChatReloadCancelRequest.fromJson" => ChatReloadCancelRequest::TYPE,
+                "WsPingRequest.fromJson" => WsPingRequest::TYPE,
                 _ => return Err(CaseError::unhandled(function)),
-            })
+            };
+            let mut message = unknown(function, args.first())?.into_owned();
+            message
+                .as_object_mut()
+                .ok_or_else(|| CaseError::unhandled(function))?
+                .insert("type".into(), json!(kind));
+            let parsed = parse_client_ws_message(&message).map_err(null_client_message)?;
+            Ok(parsed.map_or(Value::Null, client_ws_message_record))
         }
     });
 }

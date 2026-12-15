@@ -2,9 +2,9 @@ use std::collections::HashSet;
 
 use garcon_js::{Number, trim};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-use crate::ws_value_parsing::non_negative_int;
+use crate::js_safe_u64::JsSafeU64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,25 +40,41 @@ fn present_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<S
     String::deserialize(deserializer).map(Some)
 }
 
-fn str_or_null(value: Option<&Value>) -> Option<String> {
-    value.and_then(Value::as_str).map(str::to_owned)
+fn optional_id<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Value::deserialize(d)?.as_str().map(str::to_owned))
+}
+
+fn ordinal<'de, D: Deserializer<'de>>(d: D) -> Result<JsSafeU64, D::Error> {
+    JsSafeU64::from_f64(f64::deserialize(d)?)
+        .ok_or_else(|| D::Error::custom("invalid replay ordinal"))
+}
+
+fn present_ordinal<'de, D: Deserializer<'de>>(d: D) -> Result<Option<JsSafeU64>, D::Error> {
+    ordinal(d).map(Some)
+}
+
+fn ping_time<'de, D: Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    Ok(Value::deserialize(d)?
+        .as_f64()
+        .filter(|n| n.is_finite())
+        .unwrap_or_default())
 }
 
 const MAX_RECONNECT_CONTROL_CHAT_IDS: usize = 256;
 
-fn reconnect_control_chat_ids(value: Option<&Value>) -> Vec<String> {
-    let Some(value) = value.and_then(Value::as_array) else {
-        return Vec::new();
+fn reconnect_control_chat_ids<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let Value::Array(value) = Value::deserialize(d)? else {
+        return Ok(Vec::new());
     };
     let mut seen = HashSet::new();
-    value
+    Ok(value
         .iter()
         .filter_map(Value::as_str)
         .map(trim)
         .filter(|id| !id.is_empty() && seen.insert(*id))
         .take(MAX_RECONNECT_CONTROL_CHAT_IDS)
         .map(str::to_owned)
-        .collect()
+        .collect())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -79,13 +95,6 @@ impl ReconnectStateQueryRequest {
             control_chat_ids,
             message_type: Self::TYPE,
         }
-    }
-
-    pub fn from_json(data: &Map<String, Value>) -> Self {
-        Self::new(
-            str_or_null(data.get("clientRequestId")),
-            reconnect_control_chat_ids(data.get("controlChatIds")),
-        )
     }
 }
 
@@ -121,27 +130,6 @@ impl ChatSubscribeRequest {
             message_type: Self::TYPE,
         }
     }
-
-    pub fn from_json(data: &Map<String, Value>) -> Option<Self> {
-        let after_ordinal = non_negative_int(data.get("afterOrdinal")?)?;
-        let view = data
-            .get("transcriptViewId")?
-            .as_str()
-            .filter(|view| !view.is_empty())?;
-        let through_ordinal = match data.get("throughOrdinal") {
-            Some(value) => {
-                Some(non_negative_int(value).filter(|through| *through >= after_ordinal)?)
-            }
-            None => None,
-        };
-        Some(Self::new(
-            str_or_null(data.get("clientRequestId")),
-            str_or_null(data.get("chatId")),
-            view.to_owned(),
-            after_ordinal,
-            through_ordinal,
-        ))
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -162,13 +150,6 @@ impl ChatReloadRequest {
             chat_id,
             message_type: Self::TYPE,
         }
-    }
-
-    pub fn from_json(data: &Map<String, Value>) -> Self {
-        Self::new(
-            str_or_null(data.get("clientRequestId")),
-            str_or_null(data.get("chatId")),
-        )
     }
 }
 
@@ -191,13 +172,6 @@ impl ChatReloadCancelRequest {
             message_type: Self::TYPE,
         }
     }
-
-    pub fn from_json(data: &Map<String, Value>) -> Self {
-        Self::new(
-            str_or_null(data.get("chatId")),
-            str_or_null(data.get("reloadRequestId")),
-        )
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -218,15 +192,6 @@ impl WsPingRequest {
             sent_at,
             message_type: Self::TYPE,
         }
-    }
-
-    pub fn from_json(data: &Map<String, Value>) -> Self {
-        let sent_at = data
-            .get("sentAt")
-            .and_then(Value::as_f64)
-            .filter(|value| value.is_finite())
-            .unwrap_or(0.0);
-        Self::new(str_or_null(data.get("clientRequestId")), Number(sent_at))
     }
 }
 
@@ -250,25 +215,105 @@ pub fn parse_client_ws_message(
     if data.is_null() {
         return Err(NullClientWsMessage);
     }
-    let Some(data) = data.as_object() else {
+    if !data["type"].is_string() {
         return Ok(None);
-    };
-    Ok(match data.get("type").and_then(Value::as_str) {
-        Some(ReconnectStateQueryRequest::TYPE) => Some(ClientWsMessage::ReconnectStateQuery(
-            ReconnectStateQueryRequest::from_json(data),
-        )),
-        Some(ChatSubscribeRequest::TYPE) => {
-            ChatSubscribeRequest::from_json(data).map(ClientWsMessage::ChatSubscribe)
-        }
-        Some(ChatReloadRequest::TYPE) => Some(ClientWsMessage::ChatReload(
-            ChatReloadRequest::from_json(data),
-        )),
-        Some(ChatReloadCancelRequest::TYPE) => Some(ClientWsMessage::ChatReloadCancel(
-            ChatReloadCancelRequest::from_json(data),
-        )),
-        Some(WsPingRequest::TYPE) => Some(ClientWsMessage::WsPing(WsPingRequest::from_json(data))),
-        _ => None,
-    })
+    }
+    Ok(ClientRequest::deserialize(data)
+        .ok()
+        .and_then(ClientRequest::into_message))
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+enum ClientRequest {
+    ReconnectStateQuery {
+        #[serde(default, deserialize_with = "optional_id")]
+        client_request_id: Option<String>,
+        #[serde(default, deserialize_with = "reconnect_control_chat_ids")]
+        control_chat_ids: Vec<String>,
+    },
+    ChatSubscribe {
+        #[serde(default, deserialize_with = "optional_id")]
+        client_request_id: Option<String>,
+        #[serde(default, deserialize_with = "optional_id")]
+        chat_id: Option<String>,
+        transcript_view_id: String,
+        #[serde(deserialize_with = "ordinal")]
+        after_ordinal: JsSafeU64,
+        #[serde(default, deserialize_with = "present_ordinal")]
+        through_ordinal: Option<JsSafeU64>,
+    },
+    ChatReload {
+        #[serde(default, deserialize_with = "optional_id")]
+        client_request_id: Option<String>,
+        #[serde(default, deserialize_with = "optional_id")]
+        chat_id: Option<String>,
+    },
+    ChatReloadCancel {
+        #[serde(default, deserialize_with = "optional_id")]
+        chat_id: Option<String>,
+        #[serde(default, deserialize_with = "optional_id")]
+        reload_request_id: Option<String>,
+    },
+    WsPing {
+        #[serde(default, deserialize_with = "optional_id")]
+        client_request_id: Option<String>,
+        #[serde(default, deserialize_with = "ping_time")]
+        sent_at: f64,
+    },
+}
+
+impl ClientRequest {
+    fn into_message(self) -> Option<ClientWsMessage> {
+        Some(match self {
+            Self::ReconnectStateQuery {
+                client_request_id,
+                control_chat_ids,
+            } => ClientWsMessage::ReconnectStateQuery(ReconnectStateQueryRequest::new(
+                client_request_id,
+                control_chat_ids,
+            )),
+            Self::ChatSubscribe {
+                client_request_id,
+                chat_id,
+                transcript_view_id,
+                after_ordinal,
+                through_ordinal,
+            } => {
+                if transcript_view_id.is_empty()
+                    || through_ordinal.is_some_and(|end| end < after_ordinal)
+                {
+                    return None;
+                }
+                ClientWsMessage::ChatSubscribe(ChatSubscribeRequest::new(
+                    client_request_id,
+                    chat_id,
+                    transcript_view_id,
+                    after_ordinal.get(),
+                    through_ordinal.map(JsSafeU64::get),
+                ))
+            }
+            Self::ChatReload {
+                client_request_id,
+                chat_id,
+            } => ClientWsMessage::ChatReload(ChatReloadRequest::new(client_request_id, chat_id)),
+            Self::ChatReloadCancel {
+                chat_id,
+                reload_request_id,
+            } => ClientWsMessage::ChatReloadCancel(ChatReloadCancelRequest::new(
+                chat_id,
+                reload_request_id,
+            )),
+            Self::WsPing {
+                client_request_id,
+                sent_at,
+            } => ClientWsMessage::WsPing(WsPingRequest::new(client_request_id, Number(sent_at))),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -404,6 +449,37 @@ mod tests {
         assert_eq!(
             json!(parse_client_ws_message(&bad).unwrap()),
             json!({"type":"ws-ping","clientRequestId":null,"sentAt":0})
+        );
+    }
+
+    #[test]
+    fn preserves_tolerant_ids_but_requires_string_tags_and_nonempty_views() {
+        let reload = json!({"type":"chat-reload","clientRequestId":[],"chatId":false});
+        assert_eq!(
+            json!(parse_client_ws_message(&reload).unwrap()),
+            json!({"type":"chat-reload","clientRequestId":null,"chatId":null})
+        );
+        assert_eq!(parse_client_ws_message(&json!({"type":0})), Ok(None));
+        let mut value = subscribe();
+        value["transcriptViewId"] = json!("");
+        assert_eq!(parse_client_ws_message(&value), Ok(None));
+        value["transcriptViewId"] = json!(" ");
+        value["afterOrdinal"] = json!(500.0);
+        assert!(parse_client_ws_message(&value).unwrap().is_some());
+    }
+
+    #[test]
+    fn accepts_replay_bounds_from_the_socket_json_reader() {
+        let raw = garcon_js::json::parse(
+            r#"{"type":"chat-subscribe","transcriptViewId":"view","afterOrdinal":10,"throughOrdinal":12}"#,
+        ).unwrap();
+        let Some(ClientWsMessage::ChatSubscribe(request)) = parse_client_ws_message(&raw).unwrap()
+        else {
+            panic!("expected subscription");
+        };
+        assert_eq!(
+            (request.after_ordinal, request.through_ordinal),
+            (10, Some(12))
         );
     }
 
