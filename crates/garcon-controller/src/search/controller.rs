@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::{HashMap, HashSet},
     error::Error,
     rc::{Rc, Weak},
@@ -146,7 +146,9 @@ impl Tail {
     }
 }
 
+#[derive(Default)]
 enum Admission {
+    #[default]
     Disabled,
     Opening {
         attempt: CancellationToken,
@@ -154,7 +156,10 @@ enum Admission {
     },
     Enabled(CancellationToken),
     Failed,
-    Closed,
+    Closed {
+        jobs_drained: bool,
+        index_released: bool,
+    },
 }
 
 impl Admission {
@@ -168,7 +173,7 @@ impl Admission {
         matches!(
             self,
             Self::Failed
-                | Self::Closed
+                | Self::Closed { .. }
                 | Self::Opening {
                     previously_failed: true,
                     ..
@@ -177,19 +182,22 @@ impl Admission {
     }
 }
 
+#[derive(Default)]
+struct SearchState {
+    admission: Admission,
+    admissions: Admissions,
+    unsubscribe: Option<Subscription>,
+    resync_tail: Option<Tail>,
+    chat_tails: HashMap<String, Tail>,
+    dirty: HashSet<String>,
+    commit_jobs: HashMap<String, LedgerKey>,
+}
+
 pub(crate) struct TranscriptSearchController {
     deps: TranscriptSearchControllerDeps,
     weak: Weak<Self>,
     lifecycle_abort: CancellationToken,
-    admission: RefCell<Admission>,
-    jobs_drained: Cell<bool>,
-    index_released: Cell<bool>,
-    admissions: RefCell<Admissions>,
-    unsubscribe: RefCell<Option<Subscription>>,
-    resync_tail: RefCell<Option<Tail>>,
-    chat_tails: RefCell<HashMap<String, Tail>>,
-    dirty: RefCell<HashSet<String>>,
-    commit_jobs: RefCell<HashMap<String, LedgerKey>>,
+    state: RefCell<SearchState>,
     ingest_pacer: IngestPacer,
     tasks: TaskTracker,
 }
@@ -200,29 +208,18 @@ impl TranscriptSearchController {
             deps,
             weak: weak.clone(),
             lifecycle_abort: CancellationToken::new(),
-            admission: RefCell::new(Admission::Disabled),
-            jobs_drained: Cell::default(),
-            index_released: Cell::default(),
-            admissions: RefCell::default(),
-            unsubscribe: RefCell::default(),
-            resync_tail: RefCell::default(),
-            chat_tails: RefCell::default(),
-            dirty: RefCell::default(),
-            commit_jobs: RefCell::default(),
+            state: RefCell::default(),
             ingest_pacer: IngestPacer::default(),
             tasks: TaskTracker::new(),
         });
         let weak = controller.weak.clone();
-        controller
-            .unsubscribe
-            .replace(Some(controller.deps.ledger.subscribe(Rc::new(
-                move |event| {
-                    if let Some(controller) = weak.upgrade() {
-                        controller.on_commit(&event);
-                    }
-                    TranscriptCommitWork::Complete(Ok(()))
-                },
-            ))));
+        let subscription = controller.deps.ledger.subscribe(Rc::new(move |event| {
+            if let Some(controller) = weak.upgrade() {
+                controller.on_commit(&event);
+            }
+            TranscriptCommitWork::Complete(Ok(()))
+        }));
+        controller.state.borrow_mut().unsubscribe = Some(subscription);
         let weak = controller.weak.clone();
         controller.deps.service.set_resync_handler(Rc::new(move || {
             let run = weak
@@ -241,15 +238,17 @@ impl TranscriptSearchController {
     async fn start(&self) -> ExecutorResult<()> {
         let attempt = self.lifecycle_abort.child_token();
         let previous = {
-            let mut admission = self.admission.borrow_mut();
+            let admission = &mut self.state.borrow_mut().admission;
             match &*admission {
-                Admission::Closed => return Err("Transcript search controller is closed".into()),
+                Admission::Closed { .. } => {
+                    return Err("Transcript search controller is closed".into());
+                }
                 Admission::Enabled(_) => return Ok(()),
                 _ => {}
             }
             let previously_failed = admission.unavailable();
             std::mem::replace(
-                &mut *admission,
+                admission,
                 Admission::Opening {
                     attempt: attempt.clone(),
                     previously_failed,
@@ -260,11 +259,11 @@ impl TranscriptSearchController {
 
         let opened = self.deps.service.enable(&attempt).await;
         let previous = {
-            let mut admission = self.admission.borrow_mut();
+            let admission = &mut self.state.borrow_mut().admission;
             if !matches!(&*admission, Admission::Opening { attempt: current, .. } if current == &attempt)
             {
                 opened?;
-                return Err(if matches!(&*admission, Admission::Closed) {
+                return Err(if matches!(&*admission, Admission::Closed { .. }) {
                     "Transcript search controller is closed"
                 } else {
                     "Transcript search admission was superseded"
@@ -276,7 +275,7 @@ impl TranscriptSearchController {
             } else {
                 Admission::Failed
             };
-            std::mem::replace(&mut *admission, next)
+            std::mem::replace(admission, next)
         };
         if let Err(error) = opened {
             previous.cancel();
@@ -308,38 +307,44 @@ impl TranscriptSearchController {
     }
 
     fn enabled(&self) -> bool {
-        matches!(&*self.admission.borrow(), Admission::Enabled(_))
+        matches!(&self.state.borrow().admission, Admission::Enabled(_))
     }
 
     fn enabled_token(&self) -> Option<CancellationToken> {
-        match &*self.admission.borrow() {
+        match &self.state.borrow().admission {
             Admission::Enabled(token) => Some(token.clone()),
             _ => None,
         }
     }
 
     async fn drain_jobs(&self) {
-        let resync = self.resync_tail.borrow().clone();
+        let resync = self.state.borrow().resync_tail.clone();
         if let Some(resync) = resync {
             resync.wait().await;
         }
-        let jobs: Vec<_> = self.chat_tails.borrow().values().cloned().collect();
+        let jobs: Vec<_> = self.state.borrow().chat_tails.values().cloned().collect();
         for job in jobs {
             job.wait().await;
         }
-        self.chat_tails.borrow_mut().clear();
-        self.dirty.borrow_mut().clear();
-        self.commit_jobs.borrow_mut().clear();
-        self.admissions.replace(Admissions::default());
+        let retired = {
+            let mut state = self.state.borrow_mut();
+            (
+                std::mem::take(&mut state.chat_tails),
+                std::mem::take(&mut state.dirty),
+                std::mem::take(&mut state.commit_jobs),
+                std::mem::take(&mut state.admissions),
+            )
+        };
+        drop(retired);
     }
 
     pub(crate) async fn disable_and_delete(&self) -> ExecutorResult<()> {
         let previous = {
-            let mut admission = self.admission.borrow_mut();
-            if matches!(&*admission, Admission::Closed) {
+            let admission = &mut self.state.borrow_mut().admission;
+            if matches!(&*admission, Admission::Closed { .. }) {
                 return Err("Transcript search controller is closed".into());
             }
-            std::mem::replace(&mut *admission, Admission::Disabled)
+            std::mem::replace(admission, Admission::Disabled)
         };
         previous.cancel();
         self.drain_jobs().await;
@@ -350,34 +355,70 @@ impl TranscriptSearchController {
         Ok(())
     }
 
+    pub(crate) fn index_released(&self) -> bool {
+        matches!(
+            self.state.borrow().admission,
+            Admission::Closed {
+                index_released: true,
+                ..
+            }
+        )
+    }
+
     pub(crate) async fn release_index(&self) -> Result<(), SearchTeardownIncomplete> {
-        if self.index_released.get() {
+        if self.index_released() {
             return Ok(());
         }
         self.seal();
         self.deps.service.close().await?;
-        self.index_released.set(true);
+        if let Admission::Closed { index_released, .. } = &mut self.state.borrow_mut().admission {
+            *index_released = true;
+        }
         Ok(())
     }
 
     pub(crate) async fn drain(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
-        if self.jobs_drained.get() {
+        if matches!(
+            self.state.borrow().admission,
+            Admission::Closed {
+                jobs_drained: true,
+                ..
+            }
+        ) {
             return Ok(());
         }
         self.seal();
         let drained = tokio::time::timeout(timeout, self.tasks.wait()).await;
         if drained.is_ok() {
             self.drain_jobs().await;
-            self.jobs_drained.set(true);
+            if let Admission::Closed { jobs_drained, .. } = &mut self.state.borrow_mut().admission {
+                *jobs_drained = true;
+            }
         }
         drained.map_err(|_| "server: transcript search drain timed out".into())
     }
 
     fn seal(&self) {
-        let previous = self.admission.replace(Admission::Closed);
-        previous.cancel();
+        let previous = {
+            let mut state = self.state.borrow_mut();
+            if matches!(state.admission, Admission::Closed { .. }) {
+                None
+            } else {
+                Some(std::mem::replace(
+                    &mut state.admission,
+                    Admission::Closed {
+                        jobs_drained: false,
+                        index_released: false,
+                    },
+                ))
+            }
+        };
+        if let Some(previous) = previous {
+            previous.cancel();
+        }
         self.lifecycle_abort.cancel();
-        drop(self.unsubscribe.take());
+        let subscription = self.state.borrow_mut().unsubscribe.take();
+        drop(subscription);
         self.tasks.close();
     }
 
