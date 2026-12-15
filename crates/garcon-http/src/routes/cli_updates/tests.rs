@@ -458,6 +458,9 @@ async fn update_refusals_validate_executor_before_agent_without_dispatch() {
         (json!({"agentId": "codex", "executorId": false}), invalid),
         (json!({"agentId": null, "executorId": "bad"}), invalid),
         (json!({"executorId": []}), invalid),
+        (json!({"agentId": 42, "executorId": false}), invalid),
+        (json!({"executorId": false, "agentId": 42}), invalid),
+        (json!({"executorId": null, "agentId": false}), missing),
         (
             json!({"agentId": "\u{feff}  ", "executorId": REMOTE}),
             missing,

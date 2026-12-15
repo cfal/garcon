@@ -3,12 +3,14 @@ use std::rc::Rc;
 use garcon_contract::{
     agent_cli_update::AgentCliUpdateRequest,
     error_codes::ErrorCode,
-    executors::{LOCAL_EXECUTOR_ID, is_executor_id_text, parse_executor_id},
+    executors::{LOCAL_EXECUTOR_ID, is_executor_id_text},
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_execution::cli_update_service::AgentCliUpdateService;
 use garcon_interface::domain_error::DomainError;
 use garcon_js::json::drop_value;
 use http::{Method, Response, StatusCode};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::{
@@ -23,26 +25,44 @@ use super::{
     usage::no_store,
 };
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInput {
+    executor_id: Option<String>,
+    #[serde(default, deserialize_with = "agent_id")]
+    agent_id: Option<NonEmptyTrimmedString>,
+}
+
+fn agent_id<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<Option<NonEmptyTrimmedString>, D::Error> {
+    Ok(NonEmptyTrimmedString::deserialize(input).ok())
+}
+
 fn start_request(body: Value) -> Result<AgentCliUpdateRequest, DomainError> {
-    let result =
-        deserialize_request::<AgentCliUpdateRequest>(&body, ErrorCode::VALIDATION_FAILED.as_str())
-            .map_err(|_| {
-                if parse_executor_id(&body["executorId"]).is_none() {
-                    DomainError::new_validation("Invalid executor ID")
-                } else {
-                    DomainError::new_validation("agentId is required")
-                }
-            });
+    let missing_agent = || DomainError::new_validation("agentId is required");
+    let invalid_executor = || DomainError::new_validation("Invalid executor ID");
+    let input = deserialize_request::<UpdateInput>(&body, ErrorCode::VALIDATION_FAILED.as_str())
+        .map_err(|_| {
+            if body.is_object() {
+                invalid_executor()
+            } else {
+                missing_agent()
+            }
+        });
     drop_value(body);
-    let request = result?;
-    if request
+    let input = input?;
+    if input
         .executor_id
         .as_deref()
         .is_some_and(|id| !is_executor_id_text(id))
     {
-        return Err(DomainError::new_validation("Invalid executor ID"));
+        return Err(invalid_executor());
     }
-    Ok(request)
+    Ok(AgentCliUpdateRequest {
+        executor_id: input.executor_id,
+        agent_id: input.agent_id.ok_or_else(missing_agent)?,
+    })
 }
 
 pub fn create_cli_update_routes(updates: Rc<AgentCliUpdateService>) -> RouteMap<Route> {
