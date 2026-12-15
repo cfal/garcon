@@ -2,8 +2,8 @@
 
 [Writing a block](garcon-script.md) · [Permission matrix](script-permissions.md#script-rules-and-defaults) · [Complete Python types](garcon_script.pyi)
 
-Use direct positional calls. In the signatures below, braces describe one
-dictionary with quoted keys. A trailing `?` marks an optional field. Omit
+The interactive API has 46 functions. Use direct positional calls.
+In the signatures below, braces describe one dictionary with quoted keys. A trailing `?` marks an optional field. Omit
 an all-optional options dictionary or pass `{}` except for `tickets.list`,
 which requires a dictionary. Optional `chat_id` defaults
 to the emitting chat. Use verified string IDs. Offsets start at zero and
@@ -45,7 +45,7 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
 ## Find and manage chats
 
 - `chat_id()` returns the emitting chat ID.
-- `children({limit?, offset?})` lists direct children.
+- `list_children({limit?, offset?})` lists direct children.
   `list_chats({filter?, limit?, offset?})` lists workspace chats, for example
   with `{"filter": "title:review"}`. Both default to 50 and return
   `{items, page}`. Items contain `chat_id, executor_id, title, agent_id,
@@ -55,7 +55,7 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
   `stopping` or `reconnecting`.
 - `rename_chat({title, chat_id?})` needs a nonblank title of at most 4,096 UTF-8
   bytes after trimming.
-  `set_tags({tags, chat_id?})` replaces all tags with a list of strings.
+  `set_chat_tags({tags, chat_id?})` replaces all tags with a list of strings.
   Each tag must normalize to a nonempty slug. Use `[]` to clear all tags.
 - `archive_chat({chat_id?})`, `unarchive_chat({chat_id?})`,
   `pin_chat({chat_id?})` and `unpin_chat({chat_id?})` change chat metadata.
@@ -125,21 +125,30 @@ query the originating executor. Both return `{executor_id, items, next_offset?}`
 with up to 25 items by default. Agent items contain `agent_id, label`.
 Model items contain `model, label, provider_id?, endpoint_id?`.
 
-- `start_agent({prompt, title?, fork?, agent_id?, executor_id?, provider_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, notify?, ref?})`
+- `start_chat({prompt, title?, fork?, agent_id?, executor_id?, provider_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, notify?, ref?})`
   starts a direct child with inherited settings by default. A single-line
   title can contain up to 120 Unicode code points. Start and resume prompts
   accept up to 48 KiB of UTF-8 text. Supply `model`
   when selecting an agent or provider. Target changes require `change_target`.
   Child [permissions](script-permissions.md) may narrow authority.
   Set `fork` to True to copy history through this request with `copy_history`.
-- `resume_agent(chat_id, prompt, {notify?, ref?})` requests another turn
+- `resume_chat(chat_id, prompt, {notify?, ref?})` requests another turn
   in a direct child. Start and resume return `{chat_id, turn_id}` on admission.
   Set `notify` to True for a separate `garcon-child-result`. Match request
   view, ordinal, call index, child and turn IDs. A missing notification
   leaves completion uncertain.
-- `stop_agent(chat_id, {remove?})` returns `{chat_id, removed}`. By default
-  the child remains. Only on explicit instruction, set `remove` to True to
-  delete the child, transcript and queued work with `remove_agent`.
+- `stop_chat(chat_id)` stops work in a direct child and keeps the chat.
+- `delete_chat(chat_id)` deletes a direct child, its transcript and queued
+  work. Use it only on explicit instruction. It requires only the
+  `delete_chat` rule, which defaults to Ask and offers no session grant.
+
+Both calls accept only the child ID and return only `{chat_id}`.
+Passing an options dictionary, even `{}`, fails.
+
+```python
+child = start_chat({"prompt": "Review the proposed changes", "notify": True})
+return child
+```
 
 ## Schedule prompts
 

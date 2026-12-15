@@ -86,18 +86,19 @@ workflow run. The result contains one ordered receipt per recipient.
 Definite partial delivery can be inspected by the workflow; uncertain
 delivery pauses it with the receipts retained. Replay does not send again.
 
-`send_message`, `resume_agent`, and `schedule` refuse existing chats in
+`send_message`, `resume_chat`, and `schedule` refuse existing chats in
 command-executing modes. Normal conversations and non-executing Notes
 remain eligible subject to the usual checks. Command execution requires a
 declared Shell action in the approved workflow.
 
-`await wf.resume_agent(chat_id, prompt)` admits a turn in an existing conversation,
+`await wf.resume_chat(chat_id, prompt)` admits a turn in an existing conversation,
 using its current settings and one launch credit. Its receipt identifies
 the chat and accepted turn, not its eventual answer.
-`await wf.stop_agent(chat_id, turn_id)` addresses that exact turn, never a replacement.
+`await wf.stop_chat(chat_id, turn_id)` addresses that exact turn, never a replacement.
 Omitting `turn_id` captures the current attempt once under the existing chat
 control rules. When idle it returns an idle receipt. An uncertain control
-is retained for inspection and is not reissued.
+is retained for inspection and is not reissued. Workflows cannot
+delete chats.
 
 Use `await wf.tickets.list(options)` or any [ticket method](garcon-script.md) with one options dictionary. Use `wf.tickets.clear` for supported patch clears. Calls
 use the browser principal who approved the run and the ticket store pinned
@@ -112,7 +113,7 @@ absolute time on a minute boundary. The call returns `schedule_id`,
 prompt is independent of the run; manage it in Schedules. An uncertain
 save retains the exact schedule ID without creating another schedule.
 
-`await wf.start_agent(declared_agent, data)` starts the declared agent with its
+`await wf.start_chat(declared_agent, data)` starts the declared agent with its
 approved settings and charges one launch. Unlike `wf.run`, it returns
 `{chat_id, turn_id}` as soon as the exact admission is recorded, not when
 the turn finishes. It returns no checkpoint. The admitted chat continues

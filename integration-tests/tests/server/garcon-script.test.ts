@@ -86,10 +86,11 @@ test('denied Python operations do not disclose missing targets or admit work', a
     const absent = fixture.newChatId();
     const run = directScripts(fixture, chatId);
     for (const [name, args] of [
-      ['start_agent', `({"prompt": "Synthetic", "executor_id": "${crypto.randomUUID()}"})`],
+      ['start_chat', `({"prompt": "Synthetic", "executor_id": "${crypto.randomUUID()}"})`],
       ['send_message', `("${absent}", "Synthetic")`],
-      ['resume_agent', `("${absent}", "Synthetic")`],
-      ['stop_agent', `("${absent}", {"remove": True})`],
+      ['resume_chat', `("${absent}", "Synthetic")`],
+      ['stop_chat', `("${absent}")`],
+      ['delete_chat', `("${absent}")`],
       ['tickets.list', '({"limit": 1})'],
       ['tickets.create', '({"title": "Synthetic"})'],
     ]) {
@@ -101,9 +102,9 @@ test('denied Python operations do not disclose missing targets or admit work', a
     }
     expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).toEqual([chatId]);
     expect(await fixture.client.get('/api/v1/tickets')).toMatchObject({ items: [] });
-    expect(fixture.fakeProviders.openAi.requests()).toHaveLength(12);
+    expect(fixture.fakeProviders.openAi.requests()).toHaveLength(14);
   }, { prepareControllerWorkspace: dirs => enableScripts(dirs, {
-    start_agent: 'deny', send_message: 'deny', resume_agent: 'deny', stop_agent: 'deny',
+    start_chat: 'deny', send_message: 'deny', resume_chat: 'deny', stop_chat: 'deny', delete_chat: 'deny',
     read_tickets: 'deny', write_tickets: 'deny',
   }) });
 }, 90_000);
@@ -118,7 +119,7 @@ test('a Python runtime failure preserves the accepted effect but discards propos
     const path = join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'script_state.json');
     const saved = await readFile(path, 'utf8');
     const result = await run([
-      'prior = children()',
+      'prior = list_children()',
       'created = tickets.create({"title": "Synthetic single write", "project": "Synthetic", "ref": "only-write"})',
       'persist["value"] = created["ticket_id"]',
       'return 1 // 0',
@@ -181,23 +182,49 @@ test('Python workspace reads feed a checked message and child controls keep sepa
       expect(pending.allowsSession).toBe(true);
       await client.post(`${policyRoute}/decision`, { chatId: parent, approvalId: pending.approvalId, decision });
     };
-    expect((await policy()).effective).toMatchObject({ resume_agent: { value: 'allow' }, change_target: { value: 'ask' } });
+    expect((await policy()).effective).toMatchObject({ resume_chat: { value: 'allow' }, change_target: { value: 'ask' } });
     const beforeResume = client.markEvents();
-    const resumed = await run(`return resume_agent("${child}", "Synthetic continue")`, approve('Resume a delegated child', 'allow-once'));
+    const resumed = await run(`return resume_chat("${child}", "Synthetic continue")`, approve('Resume a delegated child', 'allow-once'));
     const terminal = await client.waitForTurnTerminal(child, undefined, { afterIndex: beforeResume });
     expect(terminal.type).toBe('agent-run-finished');
     expect(resumed).toMatchObject({
       status: 'ok', value: { chat_id: child, turn_id: terminal.turnId },
-      effects: [{ kind: 'resume_agent', status: 'accepted', chatId: child, turnId: terminal.turnId }],
+      effects: [{ kind: 'resume_chat', status: 'accepted', chatId: child, turnId: terminal.turnId }],
     });
-    const stop = `return stop_agent("${child}", {"remove": False})`;
-    expect(await run(stop, approve('Stop a delegated child', 'allow-session'))).toMatchObject({
-      status: 'ok', effects: [{ kind: 'stop_agent', status: 'accepted', chatId: child, removed: false }],
-    });
-    expect(await run(stop)).toMatchObject({ status: 'ok', value: { chat_id: child, removed: false } });
+    const stop = `return stop_chat("${child}")`;
+    const stopped = await run(stop, approve('Stop a delegated child', 'allow-session'));
+    expect(stopped.status).toBe('ok');
+    expect(stopped.value).toEqual({ chat_id: child });
+    expect(stopped.effects).toEqual([{ callIndex: 0, kind: 'stop_chat', status: 'accepted', chatId: child }]);
+    const repeated = await run(stop);
+    expect(repeated.status).toBe('ok');
+    expect(repeated.value).toEqual({ chat_id: child });
     expect((await policy()).sessionGrants).toHaveLength(1);
+    expect(await run(`return stop_chat("${child}", {"remove": True})`)).toMatchObject({
+      status: 'error', effects: [],
+    });
+    const unrelated = fixture.newChatId();
+    const other = await client.startDirectChat({
+      chatId: unrelated, content: 'Synthetic unrelated chat', agent: directAgents.openAiResponses,
+      projectPath: executionDirs.project,
+    });
+    expect((await client.waitForTurnTerminal(unrelated, other.turnId)).type).toBe('agent-run-finished');
+    expect(await run(`return delete_chat("${unrelated}")`)).toMatchObject({
+      status: 'error', error: { code: 'CHILD_COMMAND_REFUSED', function: 'delete_chat' }, effects: [],
+    });
+    expect((await client.listChats()).sessions.some(({ id }) => id === unrelated)).toBe(true);
+    const denied = await run(`return delete_chat("${child}")`, async () => {
+      const pending = await waitForApproval(policy);
+      expect(pending.allowsSession).toBe(false);
+      expect(pending.operation.details.join(' ')).toContain(child);
+      await client.post(`${policyRoute}/decision`, { chatId: parent, approvalId: pending.approvalId, decision: 'deny' });
+    });
+    expect(denied).toMatchObject({
+      status: 'error', error: { code: 'USER_DENIED', function: 'delete_chat' }, effects: [],
+    });
+    expect((await client.listChats()).sessions.some(({ id }) => id === child)).toBe(true);
   }, { prepareControllerWorkspace: dirs => enableScripts(dirs, {
-    read_chat: 'allow', list_chats: 'allow', search_transcripts: 'allow', stop_agent: 'ask',
+    read_chat: 'allow', list_chats: 'allow', search_transcripts: 'allow', stop_chat: 'ask',
   }) });
 }, 90_000);
 
@@ -549,12 +576,13 @@ test('deleting a direct child requires separate approval and cannot use a sessio
       await start(child, parent);
       const route = '/api/v1/chats/script-permissions';
       const policy = () => fixture.client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${parent}`);
+      expect((await policy()).effective).toMatchObject({ stop_chat: { value: 'deny' }, delete_chat: { value: 'ask' } });
       const decide = (approvalId: string, decision: 'deny' | 'allow-once') =>
         fixture.client.post<ChatScriptPolicySnapshot>(`${route}/decision`, { chatId: parent, approvalId, decision });
       const remove = async (decision: 'deny' | 'allow-once') => {
         const cursor = fixture.client.markEvents();
         environment.model.scriptTurn([claudeText(
-          `<garcon-script>return stop_agent("${child}", {"remove": True})</garcon-script>`,
+          `<garcon-script>return delete_chat("${child}")</garcon-script>`,
         )]);
         let reply: Record<string, unknown> | undefined;
         environment.model.scriptTurn((request) => {
@@ -585,15 +613,16 @@ test('deleting a direct child requires separate approval and cannot use a sessio
         return reply;
       };
       expect(await remove('deny')).toMatchObject({
-        status: 'error', error: { code: 'USER_DENIED', function: 'stop_agent' }, effects: [],
+        status: 'error', error: { code: 'USER_DENIED', function: 'delete_chat' }, effects: [],
       });
-      expect(await remove('allow-once')).toMatchObject({
-        status: 'ok', effects: [{ kind: 'stop_agent', chatId: child, status: 'accepted', removed: true }],
-      });
+      const deleted = await remove('allow-once');
+      expect(deleted?.status).toBe('ok');
+      expect(deleted?.value).toEqual({ chat_id: child });
+      expect(deleted?.effects).toEqual([{ callIndex: 0, kind: 'delete_chat', chatId: child, status: 'accepted' }]);
       expect((await fixture.client.listChats()).sessions.some(({ id }) => id === child)).toBe(false);
       expect(environment.model.requests()).toHaveLength(6);
       environment.model.assertSettled();
-    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: enableScripts });
+    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: dirs => enableScripts(dirs, { stop_chat: 'deny' }) });
   } finally {
     environment.dispose();
   }
@@ -683,7 +712,7 @@ test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s ro
         expect((await request.received).body.model).toBe(directAgents.openAi.provider.model);
         const script = [
           '<garcon-script>',
-          `return start_agent({"prompt": "${childPrompt}", "agent_id": "${target.agentId}",`,
+          `return start_chat({"prompt": "${childPrompt}", "agent_id": "${target.agentId}",`,
           `  "provider_id": "${target.provider.providerId}", "model": "${target.provider.model}",`,
           `  "permission_mode": "${mode}", "ref": "${ref}"})`,
           '</garcon-script>',
@@ -702,7 +731,7 @@ test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s ro
         if (decision !== 'widen') {
           const approval = await waitForApproval(read);
           const { effective } = await read();
-          expect(effective.start_agent.value).toBe('allow');
+          expect(effective.start_chat.value).toBe('allow');
           expect(effective.change_target.value).toBe('ask');
           expect(approval.operation.summary).toBe('Start a delegated child');
           expect(approval.operation.details).toEqual(expect.arrayContaining([
@@ -720,7 +749,7 @@ test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s ro
         expect((await read()).approval).toBeNull();
         if (decision !== 'allow-once') {
           expect(result).toMatchObject({
-            status: 'error', error: { function: 'start_agent', code: decision === 'deny' ? 'USER_DENIED' : 'PERMISSION_DENIED' },
+            status: 'error', error: { function: 'start_chat', code: decision === 'deny' ? 'USER_DENIED' : 'PERMISSION_DENIED' },
             effects: [],
           });
           await expectNoLaunch();
@@ -742,7 +771,7 @@ test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s ro
         expect(terminal.type).toBe('agent-run-finished');
         expect(result).toMatchObject({
           status: 'ok', value: { chat_id: child.id, turn_id: terminal.turnId },
-          effects: [{ kind: 'start_agent', status: 'accepted', chatId: child.id, ref }],
+          effects: [{ kind: 'start_chat', status: 'accepted', chatId: child.id, ref }],
         });
         expect(childModel.requests().filter(({ lastUserText }) => lastUserText === childPrompt)).toHaveLength(1);
         expect(parentModel.requests().some(({ lastUserText }) => lastUserText === childPrompt)).toBe(false);
@@ -762,7 +791,7 @@ for (const fork of [false, true]) {
         const chatId = fixture.newChatId();
         const cursor = fixture.client.markEvents();
         environment.model.scriptTurn([claudeText(
-          `<garcon-script>return start_agent({"prompt": "Synthetic child work", "fork": ${fork ? "True" : "False"}, "permission_mode": "bypassPermissions"})</garcon-script>`,
+          `<garcon-script>return start_chat({"prompt": "Synthetic child work", "fork": ${fork ? "True" : "False"}, "permission_mode": "bypassPermissions"})</garcon-script>`,
         )]);
         let result: Record<string, unknown> | undefined;
         environment.model.scriptTurn((request) => {
@@ -784,7 +813,7 @@ for (const fork of [false, true]) {
           'scripted model receives permission refusal', { afterIndex: cursor },
         );
         expect(result).toMatchObject({
-          status: 'error', error: { code: 'PERMISSION_DENIED', function: 'start_agent' }, effects: [],
+          status: 'error', error: { code: 'PERMISSION_DENIED', function: 'start_chat' }, effects: [],
         });
         const policy = await fixture.client.get<ChatScriptPolicySnapshot>(
           `/api/v1/chats/script-permissions?chatId=${chatId}`);
@@ -810,9 +839,9 @@ test('reading children before delegation still commits state and delivers the ch
       const reply = 'Synthetic child ID received.';
       environment.model.scriptTurn([claudeText([
         '<garcon-script>',
-        'prior = children()',
+        'prior = list_children()',
         'if len(prior["items"]) != 0:\n    return "unexpected child"',
-        `child = start_agent({"prompt": "${childPrompt}", "ref": "review-child"})`,
+        `child = start_chat({"prompt": "${childPrompt}", "ref": "review-child"})`,
         'persist["id"] = child["chat_id"]',
         'return child["chat_id"]',
         '</garcon-script>',
@@ -852,7 +881,7 @@ test('reading children before delegation still commits state and delivers the ch
       expect(terminal.type).toBe('agent-run-finished');
       expect(result).toMatchObject({
         status: 'ok', value: child.id, persistStatus: 'committed',
-        effects: [{ callIndex: 1, kind: 'start_agent', status: 'accepted', ref: 'review-child', chatId: child.id, turnId: terminal.turnId }],
+        effects: [{ callIndex: 1, kind: 'start_chat', status: 'accepted', ref: 'review-child', chatId: child.id, turnId: terminal.turnId }],
       });
       const path = join(fixture.dirs.workspace, 'transcript-ledgers', parent, 'script_state.json');
       expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ version: 1, revision: 1, data: { id: child.id } });
@@ -873,7 +902,7 @@ test('a fast delegated child reports completion after the parent launch receipt'
       const cursor = fixture.client.markEvents();
       const childPrompt = 'Finish the synthetic child work immediately.';
       environment.model.scriptTurn([claudeText(
-        `<garcon-script>return start_agent({"prompt": "${childPrompt}", "notify": True, "ref": "synthetic-child"})</garcon-script>`,
+        `<garcon-script>return start_chat({"prompt": "${childPrompt}", "notify": True, "ref": "synthetic-child"})</garcon-script>`,
       )]);
       const observed: string[] = [];
       let parentReceipt: Record<string, unknown> | undefined;
@@ -913,7 +942,7 @@ test('a fast delegated child reports completion after the parent launch receipt'
       const child = (await fixture.client.listChats()).sessions.find(({ parentChatId }) => parentChatId === parent);
       if (!child) throw new Error('Delegated child was not registered');
       expect(parentReceipt).toMatchObject({
-        status: 'ok', effects: [{ kind: 'start_agent', status: 'accepted', ref: 'synthetic-child', chatId: child.id }],
+        status: 'ok', effects: [{ kind: 'start_chat', status: 'accepted', ref: 'synthetic-child', chatId: child.id }],
       });
       expect(childResult).toMatchObject({
         status: 'completed', ref: 'synthetic-child', chatId: child.id,

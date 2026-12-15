@@ -29,7 +29,7 @@ impl PrReviewFailure {
             ),
             Self::DetachedTurn => (
                 "pr-review-detached-agent",
-                "Pull request workflows cannot use start_agent. Use a managed agent run or fork so permissions and completion can be observed.",
+                "Pull request workflows cannot use start_chat. Use a managed agent run or fork so permissions and completion can be observed.",
             ),
             Self::Interrupted => (
                 "pr-review-interrupted",

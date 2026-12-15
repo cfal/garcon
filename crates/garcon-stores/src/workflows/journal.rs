@@ -44,8 +44,9 @@ use super::{
     },
     runs::{OUTSTANDING_UNKNOWN, RunState, TOTAL_SCOPE, fence_pending, run_state},
     store::{
-        Changes, Int, RESERVATION_COLUMNS, append_event, json_column, optional_json_column,
-        optional_reservation, optional_uint, reservation, rows, uint,
+        Changes, Int, RESERVATION_COLUMNS, append_event, json_column, migrate_action_rules,
+        optional_json_column, optional_reservation, optional_uint, reservation, rows,
+        stored_policy_column, uint,
     },
     timers, validation, workspace,
 };
@@ -1399,17 +1400,16 @@ fn pinned_action(
     run_id: &str,
     action_id: &str,
 ) -> FaultResult<Option<WorkflowAction>> {
-    let encoded: Option<String> = db
+    Ok(db
         .prepare_cached(
             "SELECT action.value FROM workflow_runs AS run,
                json_each(run.snapshot_json, '$.program.actions') AS action
              WHERE run.id = ? AND json_extract(action.value, '$.id') = ?",
         )?
-        .query_row([run_id, action_id], |row| row.get(0))
-        .optional()?;
-    Ok(encoded
-        .map(|encoded| garcon_js::json::from_str(&encoded))
-        .transpose()?)
+        .query_row([run_id, action_id], |row| {
+            stored_policy_column(row, 0, migrate_action_rules)
+        })
+        .optional()?)
 }
 
 pub(crate) fn decide(db: &Connection, request: &DecideRequest, now: &str) -> FaultResult<Decided> {

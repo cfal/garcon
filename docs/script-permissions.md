@@ -29,15 +29,16 @@ Cancel and Escape discard the draft. A failed save keeps the draft open.
 
 The workspace master switch and executor limits always apply. Enable Scripts
 for [Python blocks](garcon-script.md). The table shows initial rule values
-once enabled. Only `chat_id`, `persist` and `children` lack Ask support.
+once enabled. Only `chat_id`, `persist` and `list_children` lack Ask support.
 See the [API reference](garcon-script-reference.md) for arguments and results.
 
 | Rule keys | Default | Scope |
 | --- | --- | --- |
-| `chat_id`, `persist`, `children` | Allow | Identity, private state, direct child listing |
-| `start_agent`, `resume_agent`, `stop_agent`, `send_message` | Allow | Corresponding operation |
+| `chat_id`, `persist`, `list_children` | Allow | Identity, private state, direct child listing |
+| `start_chat`, `resume_chat`, `stop_chat`, `send_message` | Allow | Corresponding operation |
 | `copy_history` | Allow | Additional check for a child with `fork` and for `fork_chat` |
-| `change_target`, `remove_agent` | Ask | Change target or delete a child with `stop_agent` |
+| `change_target` | Ask | Change target |
+| `delete_chat` | Ask | Delete a direct child without requiring `stop_chat`. No session grant. |
 | `schedule` | Ask | Quick scheduling and additional check for create, update and enable |
 | `read_tickets`, `write_tickets` | Allow | Ticket queries and mutations respectively |
 | `list_chats`, `search_transcripts`, `read_chat` | Deny | Corresponding workspace query |
@@ -51,7 +52,7 @@ Unattended turns cannot use them even with Allow.
 | `add_row_other` | Append to another chat. This replaces the self rule for that target. |
 | `chat_status` | Inspect turn and queue state |
 | `discover_agents` | `list_agents`, `list_models` |
-| `manage_chats` | Rename, archive, unarchive, pin, unpin and replace tags |
+| `manage_chats` | Rename, archive, unarchive, pin, unpin and replace tags with `set_chat_tags` |
 | `read_chat_details` | Nonempty `include` also requires `read_chat` |
 | `read_schedules` | List, get and history |
 | `manage_schedules` | Disable and delete. Create, update and enable also require `schedule`. |

@@ -76,13 +76,13 @@ fn render_interactive(
             Key::WriteTickets => availability.tickets && availability.ticket_writes,
             Key::ChatId
             | Key::Persist
-            | Key::Children
-            | Key::StartAgent
-            | Key::ResumeAgent
-            | Key::StopAgent
+            | Key::ListChildren
+            | Key::StartChat
+            | Key::ResumeChat
+            | Key::StopChat
             | Key::CopyHistory
             | Key::ChangeTarget
-            | Key::RemoveAgent
+            | Key::DeleteChat
             | Key::SendMessage
             | Key::Schedule
             | Key::ListChats
@@ -152,11 +152,11 @@ mod tests {
             "return chat_id()",
             "persist['checked']",
             "return send_message",
-            "return children",
-            "return start_agent",
-            "return resume_agent",
-            "return stop_agent",
-            "'remove': True",
+            "return list_children",
+            "return start_chat",
+            "return resume_chat",
+            "return stop_chat",
+            "return delete_chat",
             "'fork': True",
             "return schedule",
             "return tickets.list",
@@ -170,6 +170,7 @@ mod tests {
             "return list_agents(",
             "return list_models(",
             "return rename_chat(",
+            "return set_chat_tags(",
             "return list_schedules(",
             "return create_schedule(",
             "return export_chat(",
@@ -183,7 +184,7 @@ mod tests {
             assert!(!no_reads.contains(marker), "leaked {marker}");
         }
         assert!(no_reads.contains("return add_row("));
-        assert!(no_reads.contains("return children"));
+        assert!(no_reads.contains("return list_children"));
         let missing = render(
             true,
             &ScriptPermissions::default(),

@@ -22,8 +22,8 @@ use garcon_contract::{
         ticket_command_outcome,
     },
     script::{
-        ScriptCall, ScriptCallResult, ScriptResumeAgent, ScriptSchedule, ScriptSendMessage,
-        ScriptStartAgent, ScriptStopAgent,
+        ScriptCall, ScriptCallResult, ScriptChildTarget, ScriptResumeChat, ScriptSchedule,
+        ScriptSendMessage, ScriptStartChat,
     },
     script_result::{ScriptChildKind, ScriptChildResult, ScriptEffect, ScriptEffectStatus},
     ticket_command_notice::ticket_command_notice_text,
@@ -137,7 +137,7 @@ impl Ports {
                 return Ok(());
             }
             GarconEdgeCommand::StartAgent(command) => (
-                ScriptCall::StartAgent(Box::new(ScriptStartAgent {
+                ScriptCall::StartChat(Box::new(ScriptStartChat {
                     prompt: command.prompt,
                     title: command.title,
                     fork: command.fork,
@@ -151,24 +151,30 @@ impl Ports {
                     notify: !command.request.asynchronous,
                     reference: Some(command.request.reference.clone()),
                 })),
-                Some(ScriptChildKind::StartAgent),
+                Some(ScriptChildKind::StartChat),
                 Some(command.request),
             ),
             GarconEdgeCommand::ResumeAgent(command) => (
-                ScriptCall::ResumeAgent(ScriptResumeAgent {
+                ScriptCall::ResumeChat(ScriptResumeChat {
                     chat_id: command.chat_id,
                     prompt: command.prompt,
                     notify: !command.request.asynchronous,
                     reference: Some(command.request.reference.clone()),
                 }),
-                Some(ScriptChildKind::ResumeAgent),
+                Some(ScriptChildKind::ResumeChat),
                 Some(command.request),
             ),
             GarconEdgeCommand::StopAgent(command) => (
-                ScriptCall::StopAgent(ScriptStopAgent {
-                    chat_id: command.chat_id,
-                    remove: command.remove,
-                }),
+                {
+                    let target = ScriptChildTarget {
+                        chat_id: command.chat_id,
+                    };
+                    if command.remove {
+                        ScriptCall::DeleteChat(target)
+                    } else {
+                        ScriptCall::StopChat(target)
+                    }
+                },
                 None,
                 None,
             ),
@@ -207,7 +213,7 @@ impl Ports {
         let detail = if let Some((kind, legacy)) = kind.zip(legacy_child) {
             let outcome = match result.answer {
                 Ok(
-                    ScriptCallResult::StartAgent(receipt) | ScriptCallResult::ResumeAgent(receipt),
+                    ScriptCallResult::StartChat(receipt) | ScriptCallResult::ResumeChat(receipt),
                 ) => AgentChildAdmissionOutcome::Accepted {
                     chat_id: receipt.chat_id.to_string(),
                 },
@@ -217,12 +223,10 @@ impl Ports {
                     .is_some_and(|effect| effect.status() == ScriptEffectStatus::Unknown) =>
                 {
                     let chat_id = match result.effect.as_ref() {
-                        Some(ScriptEffect::StartAgent { chat_id, .. }) => {
+                        Some(ScriptEffect::StartChat { chat_id, .. }) => {
                             chat_id.as_ref().map(ToString::to_string)
                         }
-                        Some(ScriptEffect::ResumeAgent { chat_id, .. }) => {
-                            Some(chat_id.to_string())
-                        }
+                        Some(ScriptEffect::ResumeChat { chat_id, .. }) => Some(chat_id.to_string()),
                         _ => None,
                     };
                     AgentChildAdmissionOutcome::OutcomeUnknown { chat_id }
@@ -440,8 +444,8 @@ fn formatted(detail: AgentCommandOutcomeNoticeDetail) -> ExecutorResult<LegacyRe
 
 fn child_detail(kind: ScriptChildKind, base: ChildResultBase) -> AgentCommandOutcomeNoticeDetail {
     AgentCommandOutcomeNoticeDetail::Child(match kind {
-        ScriptChildKind::StartAgent => AgentChildOutcomeNoticeDetail::AgentStartOutcome(base),
-        ScriptChildKind::ResumeAgent => AgentChildOutcomeNoticeDetail::AgentResumeOutcome(base),
+        ScriptChildKind::StartChat => AgentChildOutcomeNoticeDetail::AgentStartOutcome(base),
+        ScriptChildKind::ResumeChat => AgentChildOutcomeNoticeDetail::AgentResumeOutcome(base),
     })
 }
 

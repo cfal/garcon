@@ -29,13 +29,13 @@ import {
 export const SCRIPT_PERMISSION_BUILT_INS = {
 	chat_id: 'allow',
 	persist: 'allow',
-	children: 'allow',
-	start_agent: 'allow',
-	resume_agent: 'allow',
-	stop_agent: 'allow',
+	list_children: 'allow',
+	start_chat: 'allow',
+	resume_chat: 'allow',
+	stop_chat: 'allow',
 	copy_history: 'allow',
 	change_target: 'ask',
-	remove_agent: 'ask',
+	delete_chat: 'ask',
 	send_message: 'allow',
 	schedule: 'ask',
 	read_tickets: 'allow',
@@ -56,7 +56,7 @@ export const SCRIPT_PERMISSION_BUILT_INS = {
 } as const satisfies Record<ScriptPermissionKey, ScriptPermissionValue>;
 
 export function scriptPermissionSupportsAsk(key: ScriptPermissionKey): boolean {
-	return key !== 'chat_id' && key !== 'persist' && key !== 'children';
+	return key !== 'chat_id' && key !== 'persist' && key !== 'list_children';
 }
 
 function isValue(value: unknown): value is ScriptPermissionValue {

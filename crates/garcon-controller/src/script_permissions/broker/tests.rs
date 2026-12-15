@@ -31,7 +31,7 @@ impl Fixture {
                         effective: [
                             (Key::SendMessage, Value::Ask),
                             (Key::Schedule, Value::Ask),
-                            (Key::RemoveAgent, Value::Ask),
+                            (Key::DeleteChat, Value::Ask),
                             (Key::ReadChat, Value::Deny),
                         ]
                         .into_iter()
@@ -193,7 +193,7 @@ async fn legacy_approvals_and_grants_are_visible_and_revocable_from_the_chat_edi
 
     let mut remove = Box::pin(f.broker.authorize(
         &policy,
-        Fixture::operation(Key::RemoveAgent),
+        Fixture::operation(Key::DeleteChat),
         Instant::now() + APPROVAL_WAIT,
         &signal,
     ));
@@ -274,7 +274,7 @@ async fn deny_cancel_stale_and_expiry_are_distinct_and_never_leave_pending() {
     let run = |signal| {
         f.broker.authorize(
             &policy,
-            Fixture::operation(Key::RemoveAgent),
+            Fixture::operation(Key::DeleteChat),
             Instant::now() + APPROVAL_WAIT,
             signal,
         )
@@ -303,7 +303,7 @@ async fn deny_cancel_stale_and_expiry_are_distinct_and_never_leave_pending() {
     let current = f.broker.snapshot(&f.origin).unwrap();
     let mut expires = Box::pin(f.broker.authorize(
         &current,
-        Fixture::operation(Key::RemoveAgent),
+        Fixture::operation(Key::DeleteChat),
         Instant::now() + APPROVAL_WAIT,
         &denied,
     ));
@@ -510,4 +510,29 @@ async fn invalid_approval_presentation_is_refused_before_occupying_capacity() {
     }
     assert!(f.broker.views(&f.origin, &policy.stamp).0.is_none());
     assert_eq!(f.invalidations.get(), 0);
+}
+
+#[tokio::test]
+async fn delete_requires_fresh_approval_even_for_the_same_scope() {
+    let f = Fixture::new();
+    let policy = f.broker.snapshot(&f.origin).unwrap();
+    let signal = CancellationToken::new();
+    let operation = Fixture::operation(Key::DeleteChat);
+    for _ in 0..2 {
+        let mut pending = Box::pin(f.broker.authorize(
+            &policy,
+            operation.clone(),
+            Instant::now() + APPROVAL_WAIT,
+            &signal,
+        ));
+        assert!(futures::poll!(&mut pending).is_pending());
+        let approval = f.pending(&policy.stamp);
+        assert!(!approval.allows_session);
+        f.decide(&approval, ScriptApprovalDecision::AllowOnce)
+            .unwrap();
+        f.broker
+            .recheck(pending.await.unwrap(), &operation)
+            .unwrap();
+        assert!(f.broker.views(&f.origin, &policy.stamp).1.is_empty());
+    }
 }

@@ -74,7 +74,7 @@ pub(crate) struct ScriptOperation {
 
 impl ScriptOperation {
     fn session_scope(&self) -> Option<[u8; 32]> {
-        (!self.rules.contains(&ScriptPermissionKey::RemoveAgent))
+        (!self.rules.contains(&ScriptPermissionKey::DeleteChat))
             .then_some(self.session_scope_digest)
             .flatten()
     }

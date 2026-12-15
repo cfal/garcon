@@ -99,7 +99,7 @@ Child completion is a separate notification and follows the parent's receipt.
 
 Interactive Ask rules display one approval for the resolved operation. A
 session approval matches the approved arguments and target.
-Stopping and deleting a delegated child needs both permissions.
+Stopping and deleting a direct child have independent permissions.
 Deletion never offers session approval. Unattended turns cannot open approval
 cards or use interactive session approvals.
 
@@ -116,3 +116,26 @@ bytes, operation outcomes, state failures and suppressed
 follow-ups. Typed legacy operations are counted separately from Python scripts. These
 process-local logs contain no chat IDs, arguments, transcript text or state
 values.
+
+## Migrating chat calls
+
+Replace `start_agent`, `resume_agent` and `stop_agent` with `start_chat`,
+`resume_chat` and `stop_chat` in Python and rule dictionaries. Apply the
+same renames to `wf` methods, keeping their workflow arguments. Agent
+declarations, `agent_id` and `list_agents` stay the same.
+
+In interactive scripts, replace `children` with `list_children` in calls
+and rules. Replace `set_tags` with `set_chat_tags` under the existing
+`manage_chats` rule. Use `stop_chat(chat_id)` to stop work. Replace
+`stop_agent(chat_id, {"remove": True})` with `delete_chat(chat_id)`
+and rename the `remove_agent` rule to `delete_chat`. Both calls return
+only `chat_id` in a dictionary. Drop any checks for `removed`. Old Python
+names and stop options are rejected. Update saved Python snippets and
+workflow source before using them again.
+
+Garcon migrates saved workspace and chat rules when it reads them. Previously,
+deletion required both stopping and removal. The migration keeps the stricter
+choice for deletion. If a custom chat set one of those rules to Ask and
+inherited the other, deletion starts at Deny to preserve any inherited
+denial. Review `delete_chat` in the chat’s script permissions to change it.
+After migration, editing `stop_chat` has no effect on `delete_chat`.

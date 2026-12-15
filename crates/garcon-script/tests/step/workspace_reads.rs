@@ -236,7 +236,7 @@ fn workspace_calls_require_a_single_typed_dictionary_unless_optional() {
         "return chat_status({}, {})",
         "return chat_status([])",
         "return archive_chat({'chatId':'1700000000000001'})",
-        "return set_tags({'tags':[1]})",
+        "return set_chat_tags({'tags':[1]})",
         "return schedule_history({'limit':0})",
         "return fork_chat({'chat_id':'invalid'})",
     ] {
@@ -271,7 +271,7 @@ fn required_workspace_options_round_trip_as_typed_calls() {
         ("add_row", json!({"body":"sample"})),
         ("list_models", json!({"agent_id":"sample"})),
         ("rename_chat", json!({"title":"sample"})),
-        ("set_tags", json!({"tags":[]})),
+        ("set_chat_tags", json!({"tags":[]})),
         ("get_schedule", json!({"schedule_id":"job"})),
         ("create_schedule", json!({"definition":definition})),
         (
@@ -285,5 +285,24 @@ fn required_workspace_options_round_trip_as_typed_calls() {
     ] {
         let call = next(&request(&format!("return {name}({options})")));
         assert_eq!(call.function().qualified_name(), name);
+    }
+}
+
+#[test]
+fn stop_and_delete_require_matching_chat_receipts() {
+    for (name, other) in [("stop_chat", "delete_chat"), ("delete_chat", "stop_chat")] {
+        let mut script = request(&format!("return {name}('1700000000000001')"));
+        let call = next(&script);
+        assert_eq!(call.function().qualified_name(), name);
+        let mut answer = json!({"kind":name,"chat_id":"1700000000000001"});
+        remember(&mut script, &call, answer.clone());
+        done(&script, json!({"chat_id":"1700000000000001"}));
+        answer["kind"] = json!(other);
+        remember(&mut script, &call, answer.clone());
+        fails(&script, ScriptErrorCode::HistoryMismatch);
+        answer["kind"] = json!(name);
+        answer["chat_id"] = json!("1700000000000002");
+        remember(&mut script, &call, answer);
+        fails(&script, ScriptErrorCode::HistoryMismatch);
     }
 }

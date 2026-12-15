@@ -340,7 +340,7 @@ fn pr_workflows_refuse_detached_agent_start_without_dispatching() {
 worker = agent(name="worker", prompt="Inspect the sample.")
 async def run(wf, inputs):
     await wf.send_message(["1700000000000001"], "Synthetic message.")
-    return (await wf.start_agent(worker, {}))["chat_id"]
+    return (await wf.start_chat(worker, {}))["chat_id"]
 
 workflow(name="Detached review", run=run)
 "#;

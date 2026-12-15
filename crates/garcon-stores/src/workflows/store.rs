@@ -516,6 +516,26 @@ pub(crate) fn rows<T>(
         .collect::<rusqlite::Result<_>>()?)
 }
 
+pub(crate) fn migrate_action_rules(action: &mut serde_json::Value) -> bool {
+    action
+        .pointer_mut("/settings/scriptPermissions/rules")
+        .is_some_and(garcon_contract::script_permissions::migrate_stored_script_rules)
+}
+
+pub(crate) fn stored_policy_column<T: DeserializeOwned>(
+    row: &Row<'_>,
+    index: usize,
+    migrate: impl FnOnce(&mut serde_json::Value) -> bool,
+) -> rusqlite::Result<T> {
+    json_column(row, index).or_else(|error| {
+        let mut value = json_column(row, index)?;
+        if !migrate(&mut value) {
+            return Err(error);
+        }
+        serde_json::from_value(value).map_err(|_| error)
+    })
+}
+
 pub(crate) fn json_column<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
     let text: String = row.get(index)?;
     garcon_js::json::from_str(&text).map_err(|error| {

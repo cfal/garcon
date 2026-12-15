@@ -226,7 +226,7 @@ fn capture_chat_control(
 ) -> Result<WorkspaceCall, String> {
     let invalid = || format!("invalid {method} arguments");
     let chat_id = host.chat_address(first).ok_or_else(invalid)?;
-    let call = if method == "resume_agent" {
+    let call = if method == "resume_chat" {
         let Value::String(prompt) = second else {
             return Err(invalid());
         };
@@ -415,7 +415,7 @@ impl Host {
                     source,
                 });
             }
-            ("run" | "ask" | "start_agent", [Ref { key }, Data { value }])
+            ("run" | "ask" | "start_chat", [Ref { key }, Data { value }])
             | ("fork", [Ref { key }, Ref { .. }, Data { value }]) => {
                 let action = action(key)?;
                 let data = data(value)?;
@@ -429,7 +429,7 @@ impl Host {
                     ("ask", WorkflowActionKind::UserDecision) => {
                         WorkflowOperationKind::UserDecision
                     }
-                    ("start_agent", WorkflowActionKind::Agent) => WorkflowOperationKind::StartAgent,
+                    ("start_chat", WorkflowActionKind::Agent) => WorkflowOperationKind::StartAgent,
                     ("fork", WorkflowActionKind::Agent) => WorkflowOperationKind::Fork,
                     _ => return Err(invalid()),
                 };
@@ -468,10 +468,10 @@ impl Host {
             ("read_chat" | "search_transcripts", [Data { value: a }, Data { value: b }]) => {
                 capture_workspace_read(self, name, a, b)?
             }
-            ("stop_agent", [Data { value: a }]) => {
+            ("stop_chat", [Data { value: a }]) => {
                 capture_chat_control(self, name, a, &Value::Null)?
             }
-            ("resume_agent" | "stop_agent", [Data { value: a }, Data { value: b }]) => {
+            ("resume_chat" | "stop_chat", [Data { value: a }, Data { value: b }]) => {
                 capture_chat_control(self, name, a, b)?
             }
             ("send_message", [Data { value: a }, Data { value: b }]) => {

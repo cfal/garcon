@@ -350,13 +350,13 @@ async fn children_snapshot_survives_new_registrations_but_revokes_on_parent_or_p
         let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
         let request = ListChatsRequest { filter: Some(format!("parent:{SOURCE}")), offset: 0, limit: 10 };
         let query = async || {
-            let authority = workspace_authority(rule.clone(), ScriptPermissionKey::Children, &request, &signal).await.unwrap();
+            let authority = workspace_authority(rule.clone(), ScriptPermissionKey::ListChildren, &request, &signal).await.unwrap();
             authority.admit().unwrap();
             run_list(&authority, 0, (&registry, &projector), &request, Some(SOURCE), &signal).await.unwrap()
         };
 
         let prior = query().await;
-        assert!(matches!(prior.answer, Ok(ScriptCallResult::Children(page)) if page.items.is_empty()));
+        assert!(matches!(prior.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.is_empty()));
         let prior = prior.disclosure.unwrap();
         let revision = registry.ownership_revision();
         add_chat(&registry, CHILD, Some(SOURCE));
@@ -364,7 +364,7 @@ async fn children_snapshot_survives_new_registrations_but_revokes_on_parent_or_p
         assert!(prior());
 
         let current = query().await;
-        assert!(matches!(current.answer, Ok(ScriptCallResult::Children(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD));
+        assert!(matches!(current.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD));
         let current = current.disclosure.unwrap();
         add_chat(&registry, OTHER, Some(SOURCE));
         assert!(current());

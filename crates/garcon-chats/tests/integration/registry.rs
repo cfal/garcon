@@ -1145,3 +1145,58 @@ async fn blank_routing_ids_heal_in_memory_until_the_next_registry_write() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn saved_chat_rules_keep_inherited_deletion_denials_across_registry_writes() {
+    use garcon_contract::script_permissions::{
+        ExecutorScriptLimits, ScriptDefaults, ScriptPermissionKey as Key,
+        ScriptPermissionValue::Deny, ScriptTurnProfile, migrate_stored_script_defaults,
+        resolve_script_policy,
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let mut entry = json!(fixture(LOCAL));
+            entry["scriptPermissions"] = json!({
+                "mode":"custom",
+                "rules":{"remove_agent":"allow","children":"deny","resume_agent":"deny"}
+            });
+            let original = json!({"version":6,"sessions":{(LOCAL):entry}});
+            tokio::fs::write(dir.path().join("chats.json"), original.to_string())
+                .await
+                .unwrap();
+            let mut workspace = json!({"stop_agent":"deny","remove_agent":"allow"});
+            assert!(migrate_stored_script_defaults(&mut workspace));
+            let defaults: ScriptDefaults = serde_json::from_value(workspace).unwrap();
+            for _ in 0..2 {
+                let registry = ChatRegistry::open(dir.path()).await.unwrap();
+                let policy = registry.script_policy(LOCAL).unwrap().script_permissions;
+                assert_eq!(policy.mode(), ScriptPermissionMode::Custom);
+                let effective = resolve_script_policy(
+                    true,
+                    &defaults,
+                    &policy,
+                    ExecutorScriptLimits::default(),
+                    ScriptTurnProfile::Interactive,
+                );
+                for key in [
+                    Key::DeleteChat,
+                    Key::StopChat,
+                    Key::ListChildren,
+                    Key::ResumeChat,
+                ] {
+                    assert_eq!(effective[&key].value, Deny);
+                }
+                registry.flush().await.unwrap();
+                let disk = on_disk(&registry).await;
+                assert_eq!(
+                    disk["sessions"][LOCAL]["scriptPermissions"]["rules"],
+                    json!({
+                        "delete_chat":"global","list_children":"deny","resume_chat":"deny"
+                    })
+                );
+            }
+        })
+        .await;
+}

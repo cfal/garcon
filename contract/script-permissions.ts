@@ -1,6 +1,6 @@
 export const SCRIPT_PERMISSION_KEYS = [
-	'chat_id', 'persist', 'children', 'start_agent', 'resume_agent', 'stop_agent',
-	'copy_history', 'change_target', 'remove_agent', 'send_message', 'schedule',
+	'chat_id', 'persist', 'list_children', 'start_chat', 'resume_chat', 'stop_chat',
+	'copy_history', 'change_target', 'delete_chat', 'send_message', 'schedule',
 	'read_tickets', 'write_tickets', 'list_chats', 'search_transcripts', 'read_chat', 'read_chat_details',
 	'add_row', 'add_row_other', 'chat_status', 'discover_agents', 'manage_chats',
 	'read_schedules', 'manage_schedules', 'export_chat', 'fork_chat',

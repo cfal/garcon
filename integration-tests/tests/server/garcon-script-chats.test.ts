@@ -189,11 +189,11 @@ test('Python metadata changes are visible in the chat list and reversible', asyn
       expect((await client.listChats()).sessions.find(chat => chat.id === recipient)).toMatchObject(expected);
     }
     await change('rename_chat', { title: 'Synthetic report' }, { title: 'Synthetic report' });
-    await change('set_tags', { tags: ['alpha', 'beta'] }, { tags: ['alpha', 'beta'] });
+    await change('set_chat_tags', { tags: ['alpha', 'beta'] }, { tags: ['alpha', 'beta'] });
     await change('pin_chat', {}, { isPinned: true });
     await change('unpin_chat', {}, { isPinned: false });
     await change('archive_chat', {}, { isArchived: true });
     await change('unarchive_chat', {}, { isArchived: false });
-    await change('set_tags', { tags: [] }, { tags: [], title: 'Synthetic report' });
+    await change('set_chat_tags', { tags: [] }, { tags: [], title: 'Synthetic report' });
   });
 }, 120_000);

@@ -33,13 +33,13 @@ const scriptGroups = [
 	{
 		id: 'delegation', label: m.script_permissions_group_delegation,
 		rows: {
-			children: m.script_permissions_rule_children,
-			start_agent: m.script_permissions_rule_start,
-			resume_agent: m.script_permissions_rule_resume,
-			stop_agent: m.script_permissions_rule_stop,
+			list_children: m.script_permissions_rule_children,
+			start_chat: m.script_permissions_rule_start,
+			resume_chat: m.script_permissions_rule_resume,
+			stop_chat: m.script_permissions_rule_stop,
 			copy_history: m.script_permissions_rule_copy_history,
 			change_target: m.script_permissions_rule_change_target,
-			remove_agent: m.script_permissions_rule_remove,
+			delete_chat: m.script_permissions_rule_remove,
 		},
 	},
 	{

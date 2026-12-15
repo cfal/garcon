@@ -157,10 +157,10 @@ impl Operations {
     pub(crate) async fn call(&self, request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
         let result = match &request.call {
             ScriptCall::SendMessage(message) => self.send_message(&request, message).await,
-            ScriptCall::StartAgent(start) => self.start_agent(&request, start).await,
+            ScriptCall::StartChat(start) => self.start_chat(&request, start).await,
             ScriptCall::Schedule(schedule) => self.schedule_prompt(&request, schedule).await,
             ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
-            ScriptCall::Children { limit, offset } => {
+            ScriptCall::ListChildren { limit, offset } => {
                 self.list_chats(
                     &request,
                     &garcon_contract::workspace_reads::ListChatsRequest {
@@ -185,7 +185,7 @@ impl Operations {
             ScriptCall::UnarchiveChat(input) => self.unarchive_chat(&request, input).await,
             ScriptCall::PinChat(input) => self.pin_chat(&request, input).await,
             ScriptCall::UnpinChat(input) => self.unpin_chat(&request, input).await,
-            ScriptCall::SetTags(input) => self.set_tags(&request, input).await,
+            ScriptCall::SetChatTags(input) => self.set_chat_tags(&request, input).await,
             ScriptCall::ListSchedules(input) => self.list_schedules(&request, input).await,
             ScriptCall::GetSchedule(input) => self.get_schedule(&request, input).await,
             ScriptCall::ScheduleHistory(input) => self.schedule_history(&request, input).await,
@@ -202,7 +202,7 @@ impl Operations {
                 self.write_ticket(&request, reference.as_deref(), payload)
                     .await
             }
-            ScriptCall::ResumeAgent(resume) => {
+            ScriptCall::ResumeChat(resume) => {
                 self.child_control(
                     &request,
                     &resume.chat_id,
@@ -210,13 +210,13 @@ impl Operations {
                 )
                 .await
             }
-            ScriptCall::StopAgent(stop) => {
-                self.child_control(
-                    &request,
-                    &stop.chat_id,
-                    delegation::ChildControl::Stop(stop),
-                )
-                .await
+            ScriptCall::StopChat(target) => {
+                self.child_control(&request, &target.chat_id, delegation::ChildControl::Stop)
+                    .await
+            }
+            ScriptCall::DeleteChat(target) => {
+                self.child_control(&request, &target.chat_id, delegation::ChildControl::Delete)
+                    .await
             }
             _ => return ScriptHostOutcome::disabled(),
         };

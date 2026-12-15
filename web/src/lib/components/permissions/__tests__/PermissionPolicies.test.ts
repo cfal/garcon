@@ -107,7 +107,7 @@ describe('ScriptPermissionsDialog', () => {
 		expect(select('Read chat').disabled).toBe(true);
 		expect(select('Read chat').value).toBe('ask');
 		expect(within(select('Get this chat\'s ID')).queryByRole('option', { name: 'Ask' })).toBeNull();
-		await fireEvent.change(select('Start agent'), { target: { value: 'deny' } });
+		await fireEvent.change(select('Start chat'), { target: { value: 'deny' } });
 		await fireEvent.change(select('Mode'), { target: { value: 'bypass' } });
 
 		expect(screen.getAllByRole('combobox')).toHaveLength(1);
@@ -118,11 +118,11 @@ describe('ScriptPermissionsDialog', () => {
 		expect(callbacks.onSave).not.toHaveBeenCalled();
 
 		await fireEvent.change(select('Mode'), { target: { value: 'custom' } });
-		expect(select('Start agent').value).toBe('deny');
+		expect(select('Start chat').value).toBe('deny');
 		expect(select('Read chat').value).toBe('ask');
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(callbacks.onSave).toHaveBeenCalledExactlyOnceWith(
-			{ mode: 'custom', rules: { read_chat: 'ask', start_agent: 'deny' } },
+			{ mode: 'custom', rules: { read_chat: 'ask', start_chat: 'deny' } },
 			expect.any(AbortSignal),
 			undefined,
 		);
@@ -137,8 +137,8 @@ describe('ScriptPermissionsDialog', () => {
 			chatTitle: 'Synthetic chat',
 		});
 		await fireEvent.change(select('Mode'), { target: { value: 'custom' } });
-		expect(select('Delete direct child').value).toBe('global');
-		expect(within(select('Delete direct child')).getByRole('option', { name: 'Global (Ask)' })).toBeTruthy();
+		expect(select('Delete direct child chat').value).toBe('global');
+		expect(within(select('Delete direct child chat')).getByRole('option', { name: 'Global (Ask)' })).toBeTruthy();
 		expect(select('Read chat').disabled).toBe(false);
 		expect(within(select('Read chat')).getByRole('option', { name: 'Global (Deny)' })).toBeTruthy();
 		expect(within(select('Read chat')).getByRole('option', { name: 'Ask' })).toBeTruthy();
@@ -197,9 +197,10 @@ describe('workspace permission defaults', () => {
 	it('keeps an unsaved script default after failure and writes the independent Local limit', async () => {
 		const onSave = vi.fn().mockRejectedValueOnce(new Error('Synthetic settings error')).mockResolvedValue(undefined);
 		render(ScriptDefaultsEditor, {
-			rules: { stop_agent: 'ask' }, limits: { allowWorkspaceReads: false }, enabled: false, onSave,
+			rules: { stop_chat: 'deny' }, limits: { allowWorkspaceReads: false }, enabled: false, onSave,
 		});
-		expect(select('Delete direct child').value).toBe('ask');
+		expect(select('Stop chat').value).toBe('deny');
+		expect(select('Delete direct child chat').value).toBe('ask');
 		expect(select('Read chat').value).toBe('deny');
 		const details = select('Include extra categories (requires Read chat)');
 		expect(details.value).toBe('deny');
@@ -214,7 +215,7 @@ describe('workspace permission defaults', () => {
 		expect(select('Read chat').value).toBe('ask');
 		await fireEvent.click(save);
 		expect(onSave.mock.calls).toEqual(Array(2).fill([
-			{ stop_agent: 'ask', read_chat: 'ask' },
+			{ stop_chat: 'deny', read_chat: 'ask' },
 			{ allowWorkspaceReads: true },
 			true,
 		]));

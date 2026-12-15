@@ -15,6 +15,7 @@ use garcon_contract::{
         ChatPreambleSelection, PendingPreambleBoundary, normalize_chat_preamble_selection,
         normalize_pending_preamble_boundary,
     },
+    script_permissions::{ScriptPermissions, migrate_stored_script_rules},
     transcript_seed::{NativeSeedReceipt, parse_native_seed_receipt},
     trimmed_string::NonEmptyTrimmedString,
 };
@@ -211,13 +212,15 @@ pub fn normalize_chat_registry_entry(
     )?;
     assert_seed_receipt_binding(agent_session_id.as_deref(), native_seed_receipt.as_ref())?;
     let (permission_mode, thinking_mode) = normalize_registry_modes(raw);
-    let script_permissions = raw.get("scriptPermissions").map_or_else(
-        garcon_contract::script_permissions::ScriptPermissions::default,
-        |value| {
-            serde_json::from_value(value.clone())
-                .unwrap_or(garcon_contract::script_permissions::ScriptPermissions::OFF)
-        },
-    );
+    let script_permissions =
+        raw.get("scriptPermissions")
+            .map_or_else(ScriptPermissions::default, |value| {
+                let mut stored = value.clone();
+                if let Some(rules) = stored.get_mut("rules") {
+                    migrate_stored_script_rules(rules);
+                }
+                serde_json::from_value(stored).unwrap_or(ScriptPermissions::OFF)
+            });
     Ok(ChatRegistryEntry {
         executor_id,
         agent_id: agent_id.to_owned(),

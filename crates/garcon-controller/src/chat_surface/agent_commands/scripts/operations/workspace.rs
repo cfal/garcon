@@ -216,7 +216,7 @@ fn bind_list(
         .map(|item| ReturnedChat::capture(&registry, &item.chat_id, Some(&item.executor_id)))
         .collect::<ExecutorResult<Vec<_>>>()?;
     let answer = if parent.is_some() {
-        ScriptCallResult::Children(page)
+        ScriptCallResult::ListChildren(page)
     } else {
         ScriptCallResult::ListChats(page)
     };
@@ -332,7 +332,7 @@ impl Operations {
         let mut input = input.clone();
         let key = if let Some(parent) = parent {
             input.filter = Some(format!("parent:{parent}"));
-            ScriptPermissionKey::Children
+            ScriptPermissionKey::ListChildren
         } else {
             ScriptPermissionKey::ListChats
         };

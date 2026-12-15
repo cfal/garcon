@@ -85,17 +85,6 @@ pub fn render_script_preamble(
             "Append a visible note to another chat using its verified chat_id. Cross-chat permission is separate.{qualifier}\n\n~~~python\nreturn add_row({{ 'chat_id': '1700000000000002', 'body': 'Example progress note' }})\n~~~\n"
         ).ok()?;
     }
-    if available(Key::StopAgent) && available(Key::RemoveAgent) {
-        let approval = if asks(Key::StopAgent) || asks(Key::RemoveAgent) {
-            " Garcon asks for approval for the exact deletion."
-        } else {
-            ""
-        };
-        writeln!(
-            &mut examples,
-            "Delete a direct child, its transcript and queued work only on explicit request.{approval}\n\n~~~python\nreturn stop_agent('1700000000000001', {{ 'remove': True }})\n~~~\n"
-        ).ok()?;
-    }
     let persist = available(Key::Persist);
     if examples.is_empty() && !persist {
         return None;
@@ -106,17 +95,17 @@ pub fn render_script_preamble(
     if persist {
         result.push_str(PERSIST);
     }
-    if available(Key::StartAgent) && available(Key::CopyHistory) {
-        result.push_str("Set 'fork': True in start_agent only to copy the parent's transcript through this request. Copying history is separately checked.\n");
+    if available(Key::StartChat) && available(Key::CopyHistory) {
+        result.push_str("Set 'fork': True in start_chat only to copy the parent's transcript through this request. Copying history is separately checked.\n");
     }
-    if (available(Key::StartAgent) || available(Key::ResumeAgent)) && available(Key::ChangeTarget) {
+    if (available(Key::StartChat) || available(Key::ResumeChat)) && available(Key::ChangeTarget) {
         result.push_str("Changes of target or escalation when resuming a child are separately checked; do not guess a target or broaden the user's authority.\n");
     }
     if available(Key::WriteTickets) {
         result.push_str(TICKET_WRITE);
     }
-    if available(Key::StartAgent) || available(Key::ResumeAgent) {
-        result.push_str("For an admitted child turn, 'notify': True requests a separate garcon-child-result. Match its request view, ordinal, call index, child ID and turn ID. Admission is not completion. A missing callback does not mean the turn never ran.\n");
+    if available(Key::StartChat) || available(Key::ResumeChat) {
+        result.push_str("For an admitted child turn, 'notify': True requests a separate garcon-child-result. Match its request view, ordinal, call index, child chat ID and turn ID. Admission is not completion. A missing callback does not mean the turn never ran.\n");
     }
     Some(result)
 }
@@ -133,21 +122,25 @@ fn example(function: Call) -> Example {
             "('1700000000000001', 'Synthetic update')",
             "Send to a verified other chat. A delivered or queued receipt is not the recipient's answer.",
         ),
-        Call::Children => (
+        Call::ListChildren => (
             "({ 'limit': 5 })",
-            "List direct children and use the returned page information.",
+            "List direct child chats and use the returned page information.",
         ),
-        Call::StartAgent => (
+        Call::StartChat => (
             "({ 'prompt': 'Review the example changes', 'notify': True })",
-            "Start a direct child with inherited settings. Admission is not completion; notify requests a separate terminal result.",
+            "Start a direct child chat with inherited settings. Use 'notify' to request a separate result when the turn ends.",
         ),
-        Call::ResumeAgent => (
+        Call::ResumeChat => (
             "('1700000000000001', 'Continue the review', { 'notify': True })",
-            "Admit one turn in a current direct child.",
+            "Start another turn in an existing direct child chat.",
         ),
-        Call::StopAgent => (
+        Call::StopChat => (
             "('1700000000000001')",
-            "Stop a direct child without deleting it.",
+            "Stop a direct child chat without deleting it.",
+        ),
+        Call::DeleteChat => (
+            "('1700000000000001')",
+            "Delete a direct child chat, its transcript and queued work only on explicit request.",
         ),
         Call::Schedule => (
             "({ 'after': '5m', 'body': 'Check the example result' })",
@@ -186,7 +179,7 @@ fn example(function: Call) -> Example {
         ),
         Call::PinChat => ("({'chat_id': '1700000000000001'})", "Pin a chat."),
         Call::UnpinChat => ("({'chat_id': '1700000000000001'})", "Unpin a chat."),
-        Call::SetTags => (
+        Call::SetChatTags => (
             "({'tags': ['review']})",
             "Replace all tags on this chat. An empty list clears them.",
         ),
@@ -321,7 +314,7 @@ mod tests {
             "send_message",
             "read_chat(",
             "persist['checked']",
-            "start_agent",
+            "start_chat",
             "tickets.",
         ] {
             assert!(!text.contains(absent), "{absent}");
@@ -441,6 +434,19 @@ mod tests {
                 for call in ["disable_schedule(", "delete_schedule("] {
                     assert_example(&text, call, primary);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn stop_and_delete_have_independent_examples_and_approvals() {
+        use ScriptPermissionValue::{Allow, Ask, Deny};
+        for stop in [Allow, Ask, Deny] {
+            for delete in [Allow, Ask, Deny] {
+                let text = render_grants(&[(Key::StopChat, stop), (Key::DeleteChat, delete)])
+                    .unwrap_or_default();
+                assert_example(&text, "stop_chat('1700000000000001')", stop);
+                assert_example(&text, "delete_chat('1700000000000001')", delete);
             }
         }
     }

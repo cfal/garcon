@@ -15,13 +15,13 @@ mod tests;
 pub enum ScriptPermissionKey {
     ChatId,
     Persist,
-    Children,
-    StartAgent,
-    ResumeAgent,
-    StopAgent,
+    ListChildren,
+    StartChat,
+    ResumeChat,
+    StopChat,
     CopyHistory,
     ChangeTarget,
-    RemoveAgent,
+    DeleteChat,
     SendMessage,
     Schedule,
     ReadTickets,
@@ -45,13 +45,13 @@ impl ScriptPermissionKey {
     pub const ALL: [Self; 26] = [
         Self::ChatId,
         Self::Persist,
-        Self::Children,
-        Self::StartAgent,
-        Self::ResumeAgent,
-        Self::StopAgent,
+        Self::ListChildren,
+        Self::StartChat,
+        Self::ResumeChat,
+        Self::StopChat,
         Self::CopyHistory,
         Self::ChangeTarget,
-        Self::RemoveAgent,
+        Self::DeleteChat,
         Self::SendMessage,
         Self::Schedule,
         Self::ReadTickets,
@@ -72,7 +72,7 @@ impl ScriptPermissionKey {
     ];
 
     pub const fn supports_ask(self) -> bool {
-        !matches!(self, Self::ChatId | Self::Persist | Self::Children)
+        !matches!(self, Self::ChatId | Self::Persist | Self::ListChildren)
     }
 
     const fn interactive_only(self) -> bool {
@@ -100,7 +100,7 @@ impl ScriptPermissionKey {
 
     pub const fn default_value(self) -> ScriptPermissionValue {
         match self {
-            Self::ChangeTarget | Self::RemoveAgent | Self::Schedule => ScriptPermissionValue::Ask,
+            Self::ChangeTarget | Self::DeleteChat | Self::Schedule => ScriptPermissionValue::Ask,
             key if key.interactive_only() || key.is_workspace_read() => ScriptPermissionValue::Deny,
             _ => ScriptPermissionValue::Allow,
         }
@@ -518,4 +518,71 @@ pub struct ExecutorScriptPolicySnapshot {
     pub effective_cli_permissions: EffectiveCliPermissions,
     pub allow_executor_management: bool,
     pub policy_revision: String,
+}
+
+pub fn migrate_stored_script_defaults(value: &mut serde_json::Value) -> bool {
+    migrate_stored_rules(value, ScriptRuleOverride::Allow, ScriptRuleOverride::Ask)
+}
+
+pub fn migrate_stored_script_rules(value: &mut serde_json::Value) -> bool {
+    migrate_stored_rules(
+        value,
+        ScriptRuleOverride::Global,
+        ScriptRuleOverride::Global,
+    )
+}
+
+fn migrate_stored_rules(
+    value: &mut serde_json::Value,
+    default_stop: ScriptRuleOverride,
+    default_remove: ScriptRuleOverride,
+) -> bool {
+    use ScriptRuleOverride::{Allow, Ask, Deny, Global};
+    let Some(rules) = value.as_object_mut() else {
+        return false;
+    };
+    let names = [
+        ("children", "list_children"),
+        ("start_agent", "start_chat"),
+        ("resume_agent", "resume_chat"),
+        ("stop_agent", "stop_chat"),
+        ("remove_agent", "delete_chat"),
+    ];
+    if names
+        .iter()
+        .any(|(_, current)| rules.contains_key(*current))
+    {
+        return false;
+    }
+    if rules.contains_key("stop_agent") || rules.contains_key("remove_agent") {
+        let read = |key: &str, fallback| {
+            rules.get(key).map_or(Ok(fallback), |v| {
+                serde_json::from_value::<ScriptRuleOverride>(v.clone())
+            })
+        };
+        let (Ok(stop), Ok(remove)) = (
+            read("stop_agent", default_stop),
+            read("remove_agent", default_remove),
+        ) else {
+            return false;
+        };
+        if default_stop == Allow && (stop == Global || remove == Global) {
+            return false;
+        }
+        let delete = match (stop, remove) {
+            (Deny, _) | (_, Deny) | (Ask, Global) | (Global, Ask) => "deny",
+            (Global, _) | (_, Global) => "global",
+            (Ask, _) | (_, Ask) => "ask",
+            (Allow, Allow) => "allow",
+        };
+        rules.insert("remove_agent".into(), delete.into());
+    }
+    let mut changed = false;
+    for (old, new) in names {
+        if let Some(rule) = rules.remove(old) {
+            rules.insert(new.into(), rule);
+            changed = true;
+        }
+    }
+    changed
 }

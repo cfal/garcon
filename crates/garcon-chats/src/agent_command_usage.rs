@@ -101,10 +101,10 @@ enum ScriptOperationFamily {
     Start,
     Resume,
     Stop,
-    Remove,
+    Delete,
     Send,
     Schedule,
-    Children,
+    ListChildren,
     List,
     Search,
     Read,
@@ -124,13 +124,13 @@ impl From<&ScriptCall> for ScriptOperationFamily {
     fn from(call: &ScriptCall) -> Self {
         match call {
             ScriptCall::ChatId => Self::ChatId,
-            ScriptCall::StartAgent(_) => Self::Start,
-            ScriptCall::ResumeAgent(_) => Self::Resume,
-            ScriptCall::StopAgent(stop) if stop.remove => Self::Remove,
-            ScriptCall::StopAgent(_) => Self::Stop,
+            ScriptCall::StartChat(_) => Self::Start,
+            ScriptCall::ResumeChat(_) => Self::Resume,
+            ScriptCall::DeleteChat(_) => Self::Delete,
+            ScriptCall::StopChat(_) => Self::Stop,
             ScriptCall::SendMessage(_) => Self::Send,
             ScriptCall::Schedule(_) => Self::Schedule,
-            ScriptCall::Children { .. } => Self::Children,
+            ScriptCall::ListChildren { .. } => Self::ListChildren,
             ScriptCall::ListChats(_) => Self::List,
             ScriptCall::SearchTranscripts(_) => Self::Search,
             ScriptCall::ReadChat(_) => Self::Read,
@@ -142,7 +142,7 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             | ScriptCall::UnarchiveChat(_)
             | ScriptCall::PinChat(_)
             | ScriptCall::UnpinChat(_)
-            | ScriptCall::SetTags(_) => Self::ManageChats,
+            | ScriptCall::SetChatTags(_) => Self::ManageChats,
             ScriptCall::ListSchedules(_)
             | ScriptCall::GetSchedule(_)
             | ScriptCall::ScheduleHistory(_) => Self::ReadSchedules,

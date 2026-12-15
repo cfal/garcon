@@ -12,13 +12,13 @@ DirectRule = Literal["global", "allow", "deny"]
 class Rules(TypedDict):
     chat_id: NotRequired[DirectRule]
     persist: NotRequired[DirectRule]
-    children: NotRequired[DirectRule]
-    start_agent: NotRequired[Rule]
-    resume_agent: NotRequired[Rule]
-    stop_agent: NotRequired[Rule]
+    list_children: NotRequired[DirectRule]
+    start_chat: NotRequired[Rule]
+    resume_chat: NotRequired[Rule]
+    stop_chat: NotRequired[Rule]
     copy_history: NotRequired[Rule]
     change_target: NotRequired[Rule]
-    remove_agent: NotRequired[Rule]
+    delete_chat: NotRequired[Rule]
     send_message: NotRequired[Rule]
     schedule: NotRequired[Rule]
     read_tickets: NotRequired[Rule]
@@ -44,11 +44,11 @@ class CustomPermissions(TypedDict):
     mode: Literal["custom"]
     rules: NotRequired[Rules]
 
-class ResumeOptions(TypedDict):
+class ResumeChatOptions(TypedDict):
     notify: NotRequired[bool]
     ref: NotRequired[str]
 
-class StartOptions(ResumeOptions):
+class StartChatOptions(ResumeChatOptions):
     prompt: str
     title: NotRequired[str]
     fork: NotRequired[bool]
@@ -57,13 +57,10 @@ class StartOptions(ResumeOptions):
     permission_mode: NotRequired[Literal["default", "acceptEdits", "manualBypass", "bypassPermissions", "plan"]]
     script_permissions: NotRequired[PermissionPreset | CustomPermissions]
 
-class ModelStart(StartOptions):
+class StartChatWithModel(StartChatOptions):
     model: str
     agent_id: NotRequired[str]
     provider_id: NotRequired[str]
-
-class StopOptions(TypedDict):
-    remove: NotRequired[bool]
 
 class SendOptions(TypedDict):
     hide_sender: NotRequired[bool]
@@ -74,11 +71,10 @@ class ChatTarget(TypedDict):
 class ChatIdentity(TypedDict):
     chat_id: str
 
-class AgentTurn(ChatIdentity):
+class ChatTurn(ChatIdentity):
     turn_id: str
 
-class StoppedAgent(ChatIdentity):
-    removed: bool
+ChatReceipt = ChatIdentity
 
 class MessageReceipt(ChatIdentity):
     status: Literal["delivered", "queued"]
@@ -226,7 +222,7 @@ class ModelPage(TypedDict):
 class RenameOptions(ChatTarget):
     title: str
 
-class TagOptions(ChatTarget):
+class SetChatTagsOptions(ChatTarget):
     tags: list[str]
 
 class MetadataResult(ChatIdentity):
@@ -593,12 +589,13 @@ class TicketHistory(SequencePage):
     items: list[Creation | Modification | CommentActivity | LinkActivity]
 
 def chat_id() -> str: ...
-def start_agent(options: StartOptions | ModelStart, /) -> AgentTurn: ...
-def resume_agent(chat_id: str, prompt: str, options: ResumeOptions = ..., /) -> AgentTurn: ...
-def stop_agent(chat_id: str, options: StopOptions = ..., /) -> StoppedAgent: ...
+def start_chat(options: StartChatOptions | StartChatWithModel, /) -> ChatTurn: ...
+def resume_chat(chat_id: str, prompt: str, options: ResumeChatOptions = ..., /) -> ChatTurn: ...
+def stop_chat(chat_id: str, /) -> ChatReceipt: ...
+def delete_chat(chat_id: str, /) -> ChatReceipt: ...
 def send_message(recipients: str | list[str], body: str, options: SendOptions = ..., /) -> list[MessageReceipt]: ...
 def schedule(options: DelayedSchedule | TimedSchedule | DelayedRecurring | TimedRecurring, /) -> ScheduledPrompt: ...
-def children(options: PageOptions = ..., /) -> ChatPage: ...
+def list_children(options: PageOptions = ..., /) -> ChatPage: ...
 def list_chats(options: ListOptions = ..., /) -> ChatPage: ...
 def search_transcripts(query: str, options: SearchOptions = ..., /) -> SearchResult: ...
 def read_chat(chat_id: str, options: LatestRows | AroundRow = ..., /) -> ChatWindow: ...
@@ -611,7 +608,7 @@ def archive_chat(options: ChatTarget = ..., /) -> MetadataResult: ...
 def unarchive_chat(options: ChatTarget = ..., /) -> MetadataResult: ...
 def pin_chat(options: ChatTarget = ..., /) -> MetadataResult: ...
 def unpin_chat(options: ChatTarget = ..., /) -> MetadataResult: ...
-def set_tags(options: TagOptions, /) -> MetadataResult: ...
+def set_chat_tags(options: SetChatTagsOptions, /) -> MetadataResult: ...
 def export_chat(options: ExportOptions = ..., /) -> Document: ...
 def handoff(options: HandoffOptions = ..., /) -> Document: ...
 def fork_chat(options: ForkOptions, /) -> ChatIdentity: ...

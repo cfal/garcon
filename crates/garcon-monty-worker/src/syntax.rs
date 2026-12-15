@@ -5,10 +5,10 @@ use ruff_python_ast::{
 };
 use ruff_text_size::Ranged;
 use std::collections::BTreeSet;
-const SCRIPT: &str = "chat_id start_agent resume_agent stop_agent send_message schedule children list_chats search_transcripts read_chat";
+const SCRIPT: &str = "chat_id start_chat resume_chat stop_chat delete_chat send_message schedule list_children list_chats search_transcripts read_chat";
 const TICKETS: &str = "list read history create update claim release close reopen comment comment_edit comment_delete link unlink";
 const DECLARE: &str = "agent shell user_decision workflow bundled_text";
-const OPS: &str = "run fork ask start_agent resume_agent stop_agent checkpoint list_chats search_transcripts read_chat send_message schedule sleep_until parallel each each_signal collect_signals";
+const OPS: &str = "run fork ask start_chat resume_chat stop_chat checkpoint list_chats search_transcripts read_chat send_message schedule sleep_until parallel each each_signal collect_signals";
 const PURE: &str = "len range enumerate sorted sum min max abs all any zip reversed round int float bool list dict tuple";
 const METHODS: &str = "get keys values items copy update append extend insert pop remove reverse sort count index join split splitlines strip lstrip rstrip lower upper replace startswith endswith find isdigit isalpha";
 fn last_argument<'a>(args: &'a Arguments, parameters: &[&str]) -> Option<&'a Expr> {

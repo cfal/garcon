@@ -6,7 +6,7 @@ use garcon_chats::{
     agent_resume_controller::{AgentResumeFailureKind, AgentResumeRequest},
 };
 use garcon_contract::script::{
-    ScriptAgentTurn, ScriptResumeAgent, ScriptStartAgent, ScriptStopAgent, ScriptStoppedAgent,
+    ScriptChatReceipt, ScriptChatTurn, ScriptResumeChat, ScriptStartChat,
 };
 use garcon_execution::{
     agent_start_selection_service::{
@@ -22,10 +22,10 @@ use garcon_execution::{
 use super::*;
 
 impl Operations {
-    pub(super) async fn start_agent(
+    pub(super) async fn start_chat(
         &self,
         request: &ScriptHostRequest<'_>,
-        start: &ScriptStartAgent,
+        start: &ScriptStartChat,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let refuse = || {
             delegation_error(
@@ -35,7 +35,7 @@ impl Operations {
             )
         };
         let origin = &request.invocation.origin;
-        let mut keys = vec![ScriptPermissionKey::StartAgent];
+        let mut keys = vec![ScriptPermissionKey::StartChat];
         if start.fork {
             keys.push(ScriptPermissionKey::CopyHistory);
         }
@@ -221,7 +221,7 @@ impl Operations {
             .map_err(|_| refuse())?,
             session_scope_digest: Some(
                 digest(&(
-                    "start_agent",
+                    "start_chat",
                     start,
                     &approved,
                     &child,
@@ -285,7 +285,7 @@ impl Operations {
                 let disclosure = Rc::new(
                     self.approvals
                         .recheck(permit, &operation)
-                        .map_err(|error| policy_error(request.index, "start_agent", error))?,
+                        .map_err(|error| policy_error(request.index, "start_chat", error))?,
                 );
                 let disclosed: ScriptDisclosureGuard = Rc::new({
                     let approvals = self.approvals.clone();
@@ -388,7 +388,7 @@ impl Operations {
                         if let Some(permit) = notify {
                             after_result = self.children.watch(
                                 request,
-                                garcon_contract::script_result::ScriptChildKind::StartAgent,
+                                garcon_contract::script_result::ScriptChildKind::StartChat,
                                 &chat,
                                 &turn_id,
                                 start.reference.clone(),
@@ -398,7 +398,7 @@ impl Operations {
                         }
                         (accepted.start)();
                         (
-                            Ok(ScriptCallResult::StartAgent(ScriptAgentTurn {
+                            Ok(ScriptCallResult::StartChat(ScriptChatTurn {
                                 chat_id: chat.clone(),
                                 turn_id: turn_id.clone(),
                             })),
@@ -434,7 +434,7 @@ impl Operations {
                 .then_some(chat);
                 Ok(ScriptHostOutcome {
                     answer,
-                    effect: Some(ScriptEffect::StartAgent {
+                    effect: Some(ScriptEffect::StartChat {
                         call_index: request.index,
                         status,
                         reference: start.reference.clone(),
@@ -450,7 +450,7 @@ impl Operations {
 }
 
 fn delegation_error(index: u32, code: &str, message: &str) -> ScriptResultError {
-    error(index, "start_agent", code, message)
+    error(index, "start_chat", code, message)
 }
 
 fn dispatch_deadline_ms(deadline: Instant) -> f64 {
@@ -463,8 +463,9 @@ fn dispatch_deadline_ms(deadline: Instant) -> f64 {
 
 #[derive(Clone, Copy)]
 pub(super) enum ChildControl<'a> {
-    Resume(&'a ScriptResumeAgent),
-    Stop(&'a ScriptStopAgent),
+    Resume(&'a ScriptResumeChat),
+    Stop,
+    Delete,
 }
 
 impl Operations {
@@ -474,22 +475,11 @@ impl Operations {
         chat: &ChatId,
         control: ChildControl<'_>,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        let removing = matches!(control, ChildControl::Stop(stop) if stop.remove);
-        let (function, key, summary) = match control {
-            ChildControl::Resume(_) => (
-                "resume_agent",
-                ScriptPermissionKey::ResumeAgent,
-                "Resume a delegated child",
-            ),
-            ChildControl::Stop(_) => (
-                "stop_agent",
-                ScriptPermissionKey::StopAgent,
-                if removing {
-                    "Stop and delete a delegated child"
-                } else {
-                    "Stop a delegated child"
-                },
-            ),
+        let function = function_name(&request.call);
+        let summary = match control {
+            ChildControl::Resume(_) => "Resume a delegated child",
+            ChildControl::Stop => "Stop a delegated child",
+            ChildControl::Delete => "Delete a delegated child and stop any active turn",
         };
         let fail = |code, message| error(request.index, function, code, message);
         let refuse = || {
@@ -499,10 +489,7 @@ impl Operations {
             )
         };
         let origin = &request.invocation.origin;
-        let mut rules = vec![key];
-        if removing {
-            rules.push(ScriptPermissionKey::RemoveAgent);
-        }
+        let mut rules = vec![request.call.function().permission()];
         let source = self.preflight(request, &rules)?;
         let entry = self.scope.chats.get_chat(chat).ok_or_else(refuse)?;
         if !is_direct_delegated_child(&source.chat_id, chat, entry.parent_chat_id.as_deref()) {
@@ -533,7 +520,9 @@ impl Operations {
             return Err(refuse());
         }
         let stop_turn = match control {
-            ChildControl::Stop(_) => self.coordinator.capture_script_stop_turn(chat),
+            ChildControl::Stop | ChildControl::Delete => {
+                self.coordinator.capture_script_stop_turn(chat)
+            }
             ChildControl::Resume(_) => None,
         };
         let notify = if matches!(control, ChildControl::Resume(resume) if resume.notify) {
@@ -547,7 +536,7 @@ impl Operations {
             rules,
             exact_digest: digest(&(&request.call, &source_target, &target, &stop_turn))
                 .map_err(|_| refuse())?,
-            session_scope_digest: if removing {
+            session_scope_digest: if matches!(control, ChildControl::Delete) {
                 None
             } else {
                 Some(
@@ -567,7 +556,7 @@ impl Operations {
                 ))
                 .chain(match control {
                     ChildControl::Resume(resume) => Some(resume.prompt.clone()),
-                    ChildControl::Stop(_) => None,
+                    ChildControl::Stop | ChildControl::Delete => None,
                 })
                 .collect(),
             },
@@ -621,13 +610,13 @@ impl Operations {
                         Box::new(|turn| {
                             if let Some(permit) = notify {
                                 after_result = self.children.watch(
-                                    request, garcon_contract::script_result::ScriptChildKind::ResumeAgent,
+                                    request, garcon_contract::script_result::ScriptChildKind::ResumeChat,
                                     chat, turn, resume.reference.clone(), disclosed.clone(), permit,
                                 );
                             }
                         }),
                     ).await {
-                        Ok(turn) => (Ok(ScriptCallResult::ResumeAgent(ScriptAgentTurn { chat_id: chat.clone(), turn_id: turn.clone() })), ScriptEffectStatus::Accepted, Some(turn)),
+                        Ok(turn) => (Ok(ScriptCallResult::ResumeChat(ScriptChatTurn { chat_id: chat.clone(), turn_id: turn.clone() })), ScriptEffectStatus::Accepted, Some(turn)),
                         Err(error) => {
                             after_result = None;
                             let status = match error.kind {
@@ -638,44 +627,44 @@ impl Operations {
                             (Err(if status == ScriptEffectStatus::Unknown { unknown() } else { refuse() }), status, None)
                         }
                     };
-                    (answer, ScriptEffect::ResumeAgent {
+                    (answer, ScriptEffect::ResumeChat {
                         call_index: request.index, status, chat_id: chat.clone(),
                         reference: resume.reference.clone(), turn_id,
                     }, after_result)
                 }
-                ChildControl::Stop(_) if removing => {
+                ChildControl::Delete => {
                     if !guard.is_current() || self.coordinator.capture_script_stop_turn(chat) != stop_turn {
                         return Err(refuse());
                     }
                     self.handoffs.cancel_preparation(chat);
-                    let removed = self.sessions.delete_script_child_locked(
+                    let deletion = self.sessions.delete_script_child_locked(
                         chat.clone(), &self.scope.ownership, &self.scope.settings, guard,
                     ).await;
-                    let (answer, status, removed) = match removed {
-                        Ok(_) => (Ok(ScriptCallResult::StopAgent(ScriptStoppedAgent {
-                            chat_id: chat.clone(), removed: true,
-                        })), ScriptEffectStatus::Accepted, Some(true)),
+                    let (answer, status) = match deletion {
+                        Ok(_) => (Ok(ScriptCallResult::DeleteChat(ScriptChatReceipt {
+                            chat_id: chat.clone(),
+                        })), ScriptEffectStatus::Accepted),
                         Err(error) if stop_turn.is_none() && (
                             error.is::<garcon_base::keyed_lock::LockAborted>()
                             || error.is::<garcon_execution::command_validation_error::CommandValidationError>()
                         ) =>
-                            (Err(refuse()), ScriptEffectStatus::Rejected, None),
-                        Err(_) => (Err(unknown()), ScriptEffectStatus::Unknown, None),
+                            (Err(refuse()), ScriptEffectStatus::Rejected),
+                        Err(_) => (Err(unknown()), ScriptEffectStatus::Unknown),
                     };
-                    (answer, ScriptEffect::StopAgent { call_index: request.index, status, chat_id: chat.clone(), removed }, None)
+                    (answer, ScriptEffect::DeleteChat { call_index: request.index, status, chat_id: chat.clone() }, None)
                 }
-                ChildControl::Stop(_) => {
+                ChildControl::Stop => {
                     let stopped = self.coordinator.stop_script_child(chat, stop_turn, guard).await;
-                    let (answer, status, removed) = match stopped {
+                    let (answer, status) = match stopped {
                         Ok(ManagedStopOutcome::InterruptRequested | ManagedStopOutcome::AlreadyIdle) => {
-                        (Ok(ScriptCallResult::StopAgent(ScriptStoppedAgent { chat_id: chat.clone(), removed: false })), ScriptEffectStatus::Accepted, Some(false))
+                            (Ok(ScriptCallResult::StopChat(ScriptChatReceipt { chat_id: chat.clone() })), ScriptEffectStatus::Accepted)
                         }
-                        Ok(ManagedStopOutcome::NotCurrent) => (Err(refuse()), ScriptEffectStatus::Rejected, None),
+                        Ok(ManagedStopOutcome::NotCurrent) => (Err(refuse()), ScriptEffectStatus::Rejected),
                         Err(error) if error.is::<garcon_base::keyed_lock::LockAborted>() =>
-                            (Err(refuse()), ScriptEffectStatus::Rejected, None),
-                        _ => (Err(unknown()), ScriptEffectStatus::Unknown, None),
+                            (Err(refuse()), ScriptEffectStatus::Rejected),
+                        _ => (Err(unknown()), ScriptEffectStatus::Unknown),
                     };
-                    (answer, ScriptEffect::StopAgent { call_index: request.index, status, chat_id: chat.clone(), removed }, None)
+                    (answer, ScriptEffect::StopChat { call_index: request.index, status, chat_id: chat.clone() }, None)
                 }
             };
             Ok(ScriptHostOutcome { answer, effect: Some(effect), disclosure: Some(disclosed), after_result })

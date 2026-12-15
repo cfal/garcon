@@ -4,8 +4,8 @@ use super::*;
 use garcon_contract::{
     chat_tags_contracts::SetChatTagsRequest,
     script::{
-        ScriptArchiveChat, ScriptMetadataResult, ScriptPinChat, ScriptRenameChat, ScriptSetTags,
-        ScriptUnarchiveChat, ScriptUnpinChat,
+        ScriptArchiveChat, ScriptMetadataResult, ScriptPinChat, ScriptRenameChat,
+        ScriptSetChatTags, ScriptUnarchiveChat, ScriptUnpinChat,
     },
 };
 use garcon_interface::domain_error::{AssertAuthority, DomainError};
@@ -89,16 +89,16 @@ impl Operations {
         .await
     }
 
-    pub(in crate::chat_surface::agent_commands::scripts::operations) async fn set_tags(
+    pub(in crate::chat_surface::agent_commands::scripts::operations) async fn set_chat_tags(
         &self,
         request: &ScriptHostRequest<'_>,
-        input: &ScriptSetTags,
+        input: &ScriptSetChatTags,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         self.change_metadata(
             request,
             input.chat_id.as_ref(),
             Change::Tags(&input.tags),
-            ScriptCallResult::SetTags,
+            ScriptCallResult::SetChatTags,
         )
         .await
     }

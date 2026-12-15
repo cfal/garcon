@@ -348,7 +348,7 @@ mod tests {
         let cases = [
             (json!({"kind":"chat_id"}), vec![("origin", json!("forged"))]),
             (
-                json!({"kind":"start_agent", "prompt":"Example", "title":"Sample", "model":"sample", "ref":"start-1"}),
+                json!({"kind":"start_chat", "prompt":"Example", "title":"Sample", "model":"sample", "ref":"start-1"}),
                 vec![
                     ("title", json!("bad\nline")),
                     ("title", json!(" padded ")),
@@ -364,12 +364,24 @@ mod tests {
                 ],
             ),
             (
-                json!({"kind":"resume_agent", "chat_id":chat, "prompt":"Example", "notify":false}),
+                json!({"kind":"resume_chat", "chat_id":chat, "prompt":"Example", "notify":false}),
                 vec![("prompt", json!("  ")), ("ref", json!("not a ref"))],
             ),
             (
-                json!({"kind":"stop_agent", "chat_id":chat, "remove":false}),
-                vec![("chat_id", json!("not-a-chat")), ("origin", json!(chat))],
+                json!({"kind":"stop_chat", "chat_id":chat}),
+                vec![
+                    ("chat_id", json!("not-a-chat")),
+                    ("origin", json!(chat)),
+                    ("remove", json!(true)),
+                ],
+            ),
+            (
+                json!({"kind":"delete_chat", "chat_id":chat}),
+                vec![
+                    ("chat_id", json!("not-a-chat")),
+                    ("origin", json!(chat)),
+                    ("remove", json!(false)),
+                ],
             ),
             (
                 json!({"kind":"send_message", "recipients":[chat], "body":"Sample", "hide_sender":false}),
@@ -402,7 +414,7 @@ mod tests {
                 )],
             ),
             (
-                json!({"kind":"children", "limit":100, "offset":0}),
+                json!({"kind":"list_children", "limit":100, "offset":0}),
                 vec![("limit", json!(101)), ("offset", json!(u64::MAX))],
             ),
             (

@@ -44,7 +44,7 @@ impl ScriptArchiveChat {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptSetTags {
+pub struct ScriptSetChatTags {
     #[serde(
         default,
         deserialize_with = "super::present",
@@ -54,7 +54,7 @@ pub struct ScriptSetTags {
     pub tags: Vec<String>,
 }
 
-impl ScriptSetTags {
+impl ScriptSetChatTags {
     pub fn is_valid(&self) -> bool {
         script_fits_encoded(self, SCRIPT_MAX_VALUE_BYTES)
             && self
@@ -80,7 +80,7 @@ pub type ScriptArchiveChatResult = ScriptMetadataResult;
 pub type ScriptUnarchiveChatResult = ScriptMetadataResult;
 pub type ScriptPinChatResult = ScriptMetadataResult;
 pub type ScriptUnpinChatResult = ScriptMetadataResult;
-pub type ScriptSetTagsResult = ScriptMetadataResult;
+pub type ScriptSetChatTagsResult = ScriptMetadataResult;
 
 #[cfg(test)]
 mod tests {
@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn tags_require_explicit_clear() {
         let valid = |tags| {
-            ScriptSetTags {
+            ScriptSetChatTags {
                 chat_id: None,
                 tags,
             }
@@ -128,6 +128,6 @@ mod tests {
         assert!(valid(vec!["Team One".into()]));
         assert!(!valid(vec!["---".into()]));
         assert!(!valid(vec!["a".repeat(SCRIPT_MAX_VALUE_BYTES)]));
-        assert!(garcon_js::json::from_str::<ScriptSetTags>("{}").is_err());
+        assert!(garcon_js::json::from_str::<ScriptSetChatTags>("{}").is_err());
     }
 }

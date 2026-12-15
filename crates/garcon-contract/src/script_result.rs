@@ -299,8 +299,48 @@ fn decode_frame<T: serde::de::DeserializeOwned>(
     garcon_js::json::from_strict_slice(body.as_bytes()).ok()
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HistoricalResult {
+    request_view_id: String,
+    request_ordinal: u64,
+    status: ScriptResultStatus,
+    effects: Vec<ScriptValue>,
+    persist_status: ScriptPersistStatus,
+    #[serde(default = "silent", deserialize_with = "deserialize_return")]
+    value: ScriptReturn,
+    #[serde(default, deserialize_with = "present")]
+    error: Option<ScriptResultError>,
+}
+
+impl HistoricalResult {
+    fn into_envelope(self) -> Option<ScriptResultEnvelope> {
+        if self.effects.len() > SCRIPT_MAX_CALLS
+            || !script_fits_encoded(&self.effects, SCRIPT_EFFECT_BYTES)
+        {
+            return None;
+        }
+        Some(ScriptResultEnvelope {
+            request_view_id: self.request_view_id,
+            request_ordinal: self.request_ordinal,
+            status: self.status,
+            effects: self
+                .effects
+                .into_iter()
+                .map(effects::historical_effect)
+                .collect::<Option<_>>()?,
+            persist_status: self.persist_status,
+            value: self.value,
+            error: self.error,
+        })
+    }
+}
+
 pub fn parse_script_result_notice(text: &str) -> Option<(String, TranscriptNoticeDetail)> {
-    let result: ScriptResultEnvelope = decode_frame(text, OPEN, CLOSE, MAX_ENVELOPE_BYTES)?;
+    let result: ScriptResultEnvelope = decode_frame(text, OPEN, CLOSE, MAX_ENVELOPE_BYTES)
+        .or_else(|| {
+            decode_frame::<HistoricalResult>(text, OPEN, CLOSE, MAX_ENVELOPE_BYTES)?.into_envelope()
+        })?;
     if !result.is_valid() || (result.status == ScriptResultStatus::Ok && is_silent(&result.value)) {
         return None;
     }

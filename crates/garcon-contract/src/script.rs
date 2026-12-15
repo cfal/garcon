@@ -243,12 +243,13 @@ pub enum ScriptErrorCode {
 pub enum ScriptCall {
     #[serde(deserialize_with = "empty_variant")]
     ChatId,
-    StartAgent(Box<ScriptStartAgent>),
-    ResumeAgent(ScriptResumeAgent),
-    StopAgent(ScriptStopAgent),
+    StartChat(Box<ScriptStartChat>),
+    ResumeChat(ScriptResumeChat),
+    StopChat(ScriptChildTarget),
+    DeleteChat(ScriptChildTarget),
     SendMessage(ScriptSendMessage),
     Schedule(ScriptSchedule),
-    Children {
+    ListChildren {
         limit: u32,
         offset: u64,
     },
@@ -267,7 +268,7 @@ pub enum ScriptCall {
     UnarchiveChat(ScriptUnarchiveChat),
     PinChat(ScriptPinChat),
     UnpinChat(ScriptUnpinChat),
-    SetTags(ScriptSetTags),
+    SetChatTags(ScriptSetChatTags),
     ListSchedules(ScriptListSchedules),
     GetSchedule(ScriptGetSchedule),
     ScheduleHistory(ScriptScheduleHistory),
@@ -401,14 +402,15 @@ pub enum ScriptCallResult {
     ChatId {
         chat_id: String,
     },
-    StartAgent(ScriptAgentTurn),
-    ResumeAgent(ScriptAgentTurn),
-    StopAgent(ScriptStoppedAgent),
+    StartChat(ScriptChatTurn),
+    ResumeChat(ScriptChatTurn),
+    StopChat(ScriptChatReceipt),
+    DeleteChat(ScriptChatReceipt),
     SendMessage {
         recipients: Vec<ScriptMessageReceipt>,
     },
     Schedule(ScriptScheduledPrompt),
-    Children(crate::workspace_reads::ListChatsPage),
+    ListChildren(crate::workspace_reads::ListChatsPage),
     ListChats(crate::workspace_reads::ListChatsPage),
     SearchTranscripts(
         #[serde(deserialize_with = "crate::chat_search::deserialize_workspace_search")]
@@ -424,7 +426,7 @@ pub enum ScriptCallResult {
     UnarchiveChat(ScriptUnarchiveChatResult),
     PinChat(ScriptPinChatResult),
     UnpinChat(ScriptUnpinChatResult),
-    SetTags(ScriptSetTagsResult),
+    SetChatTags(ScriptSetChatTagsResult),
     ListSchedules(ScriptListSchedulesResult),
     GetSchedule(ScriptGetScheduleResult),
     ScheduleHistory(ScriptScheduleHistoryResult),

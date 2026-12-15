@@ -101,7 +101,7 @@ describe('WorkflowPreviewSummary', () => {
 	it('shows the approved child profile including denied rules and the native fork warning', () => {
 		const response = preview();
 		response.semanticsVersion = 'garcon-workflows/3 monty-1.7.0';
-		response.actions[0] = { ...response.actions[0], nativePointFork: false, scriptPermissions: { mode: 'custom', rules: { read_chat: 'deny', stop_agent: 'deny', list_chats: 'allow' } } };
+		response.actions[0] = { ...response.actions[0], nativePointFork: false, scriptPermissions: { mode: 'custom', rules: { read_chat: 'deny', stop_chat: 'deny', list_chats: 'allow' } } };
 		response.actions[1] = { ...response.actions[1], nativePointFork: true, scriptPermissions: { mode: 'off' } };
 		const warning = 'A compatible fork may carry history from an agent with fewer tool permissions into the approved destination with more permissions.';
 		response.diagnostics = [{ severity: 'warning', code: 'workflow-mixed-fork-permissions', message: warning }];
@@ -113,6 +113,6 @@ describe('WorkflowPreviewSummary', () => {
 		expect(screen.getByText('list_chats: allow')).toBeTruthy();
 		const denied = screen.getByText('Denied rules (2)').closest('details');
 		expect(denied?.textContent).toContain('read_chat: deny');
-		expect(denied?.textContent).toContain('stop_agent: deny');
+		expect(denied?.textContent).toContain('stop_chat: deny');
 	});
 });

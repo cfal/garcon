@@ -17,8 +17,8 @@ use super::{
         RunSummary, StartRunRequest, StartedRun, StopRequest, StoppedRun,
     },
     store::{
-        Changes, RESERVATION_COLUMNS, append_event, json_column, optional_json_column, reservation,
-        rows, uint,
+        Changes, RESERVATION_COLUMNS, append_event, migrate_action_rules, optional_json_column,
+        reservation, rows, stored_policy_column, uint,
     },
     validation,
 };
@@ -320,7 +320,18 @@ pub(crate) fn run_detail(db: &Connection, run_id: &str) -> FaultResult<Option<Ru
             let (_, summary) = summary(db, row)?;
             Ok(RunDetail {
                 summary,
-                snapshot: json_column(row, 12)?,
+                snapshot: stored_policy_column(row, 12, |snapshot| {
+                    let mut changed = false;
+                    if let Some(actions) = snapshot
+                        .pointer_mut("/program/actions")
+                        .and_then(serde_json::Value::as_array_mut)
+                    {
+                        for action in actions {
+                            changed |= migrate_action_rules(action);
+                        }
+                    }
+                    changed
+                })?,
                 terminal: optional_json_column(row, 13)?,
                 stopped: optional_json_column(row, 14)?,
                 abandoned: optional_json_column(row, 15)?,

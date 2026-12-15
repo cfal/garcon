@@ -9,12 +9,13 @@ use super::ScriptCall;
 #[serde(rename_all = "snake_case")]
 pub enum ScriptFunction {
     ChatId,
-    StartAgent,
-    ResumeAgent,
-    StopAgent,
+    StartChat,
+    ResumeChat,
+    StopChat,
+    DeleteChat,
     SendMessage,
     Schedule,
-    Children,
+    ListChildren,
     ListChats,
     SearchTranscripts,
     ReadChat,
@@ -27,7 +28,7 @@ pub enum ScriptFunction {
     UnarchiveChat,
     PinChat,
     UnpinChat,
-    SetTags,
+    SetChatTags,
     ListSchedules,
     GetSchedule,
     ScheduleHistory,
@@ -43,13 +44,14 @@ pub enum ScriptFunction {
 }
 
 impl ScriptFunction {
-    pub const TOP_LEVEL: [Self; 31] = [
+    pub const TOP_LEVEL: [Self; 32] = [
         Self::ChatId,
         Self::SendMessage,
-        Self::Children,
-        Self::StartAgent,
-        Self::ResumeAgent,
-        Self::StopAgent,
+        Self::ListChildren,
+        Self::StartChat,
+        Self::ResumeChat,
+        Self::StopChat,
+        Self::DeleteChat,
         Self::Schedule,
         Self::ListChats,
         Self::SearchTranscripts,
@@ -63,7 +65,7 @@ impl ScriptFunction {
         Self::UnarchiveChat,
         Self::PinChat,
         Self::UnpinChat,
-        Self::SetTags,
+        Self::SetChatTags,
         Self::ListSchedules,
         Self::GetSchedule,
         Self::ScheduleHistory,
@@ -94,12 +96,13 @@ impl ScriptFunction {
         use TicketAction as Ticket;
         match self {
             Self::ChatId => "chat_id",
-            Self::StartAgent => "start_agent",
-            Self::ResumeAgent => "resume_agent",
-            Self::StopAgent => "stop_agent",
+            Self::StartChat => "start_chat",
+            Self::ResumeChat => "resume_chat",
+            Self::StopChat => "stop_chat",
+            Self::DeleteChat => "delete_chat",
             Self::SendMessage => "send_message",
             Self::Schedule => "schedule",
-            Self::Children => "children",
+            Self::ListChildren => "list_children",
             Self::ListChats => "list_chats",
             Self::SearchTranscripts => "search_transcripts",
             Self::ReadChat => "read_chat",
@@ -112,7 +115,7 @@ impl ScriptFunction {
             Self::UnarchiveChat => "unarchive_chat",
             Self::PinChat => "pin_chat",
             Self::UnpinChat => "unpin_chat",
-            Self::SetTags => "set_tags",
+            Self::SetChatTags => "set_chat_tags",
             Self::ListSchedules => "list_schedules",
             Self::GetSchedule => "get_schedule",
             Self::ScheduleHistory => "schedule_history",
@@ -145,12 +148,13 @@ impl ScriptFunction {
         use ScriptPermissionKey as Key;
         match self {
             Self::ChatId => Key::ChatId,
-            Self::StartAgent => Key::StartAgent,
-            Self::ResumeAgent => Key::ResumeAgent,
-            Self::StopAgent => Key::StopAgent,
+            Self::StartChat => Key::StartChat,
+            Self::ResumeChat => Key::ResumeChat,
+            Self::StopChat => Key::StopChat,
+            Self::DeleteChat => Key::DeleteChat,
             Self::SendMessage => Key::SendMessage,
             Self::Schedule => Key::Schedule,
-            Self::Children => Key::Children,
+            Self::ListChildren => Key::ListChildren,
             Self::ListChats => Key::ListChats,
             Self::SearchTranscripts => Key::SearchTranscripts,
             Self::ReadChat => Key::ReadChat,
@@ -162,7 +166,7 @@ impl ScriptFunction {
             | Self::UnarchiveChat
             | Self::PinChat
             | Self::UnpinChat
-            | Self::SetTags => Key::ManageChats,
+            | Self::SetChatTags => Key::ManageChats,
             Self::ListSchedules | Self::GetSchedule | Self::ScheduleHistory => Key::ReadSchedules,
             Self::CreateSchedule
             | Self::UpdateSchedule
@@ -186,12 +190,13 @@ impl ScriptCall {
 
         match self {
             Self::ChatId => Function::ChatId,
-            Self::StartAgent(_) => Function::StartAgent,
-            Self::ResumeAgent(_) => Function::ResumeAgent,
-            Self::StopAgent(_) => Function::StopAgent,
+            Self::StartChat(_) => Function::StartChat,
+            Self::ResumeChat(_) => Function::ResumeChat,
+            Self::StopChat(_) => Function::StopChat,
+            Self::DeleteChat(_) => Function::DeleteChat,
             Self::SendMessage(_) => Function::SendMessage,
             Self::Schedule(_) => Function::Schedule,
-            Self::Children { .. } => Function::Children,
+            Self::ListChildren { .. } => Function::ListChildren,
             Self::ListChats(_) => Function::ListChats,
             Self::SearchTranscripts(_) => Function::SearchTranscripts,
             Self::ReadChat(_) => Function::ReadChat,
@@ -204,7 +209,7 @@ impl ScriptCall {
             Self::UnarchiveChat(_) => Function::UnarchiveChat,
             Self::PinChat(_) => Function::PinChat,
             Self::UnpinChat(_) => Function::UnpinChat,
-            Self::SetTags(_) => Function::SetTags,
+            Self::SetChatTags(_) => Function::SetChatTags,
             Self::ListSchedules(_) => Function::ListSchedules,
             Self::GetSchedule(_) => Function::GetSchedule,
             Self::ScheduleHistory(_) => Function::ScheduleHistory,

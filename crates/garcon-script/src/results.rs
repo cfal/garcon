@@ -16,16 +16,17 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
     use ScriptCall as Call;
     use ScriptCallResult as Answer;
     match (call, answer) {
-        (Call::StartAgent(_), Answer::StartAgent(turn)) if valid_id(&turn.turn_id) => direct(turn),
-        (Call::ResumeAgent(request), Answer::ResumeAgent(turn))
+        (Call::StartChat(_), Answer::StartChat(turn)) if valid_id(&turn.turn_id) => direct(turn),
+        (Call::ResumeChat(request), Answer::ResumeChat(turn))
             if request.chat_id == turn.chat_id && valid_id(&turn.turn_id) =>
         {
             direct(turn)
         }
-        (Call::StopAgent(request), Answer::StopAgent(stopped))
-            if request.chat_id == stopped.chat_id && request.remove == stopped.removed =>
+        (Call::StopChat(request), Answer::StopChat(receipt))
+        | (Call::DeleteChat(request), Answer::DeleteChat(receipt))
+            if request.chat_id == receipt.chat_id =>
         {
-            direct(stopped)
+            direct(receipt)
         }
         (Call::SendMessage(request), Answer::SendMessage { recipients })
             if recipients
@@ -43,7 +44,7 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(result)
         }
-        (Call::Children { limit, offset }, Answer::Children(page))
+        (Call::ListChildren { limit, offset }, Answer::ListChildren(page))
             if valid_page(page, *limit, *offset) =>
         {
             projected(page)
@@ -106,7 +107,7 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(result)
         }
-        (Call::SetTags(input), Answer::SetTags(result))
+        (Call::SetChatTags(input), Answer::SetChatTags(result))
             if matches_chat(input.chat_id.as_ref(), &result.chat_id) =>
         {
             direct(result)

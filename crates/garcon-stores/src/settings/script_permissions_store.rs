@@ -104,9 +104,9 @@ pub(super) fn legacy_script_defaults(commands: AgentCommandsFeatureSettings) -> 
     let rules = [
         (Key::ChatId, commands.chat_id_discovery),
         (Key::SendMessage, commands.send_message),
-        (Key::StartAgent, commands.start_agent),
+        (Key::StartChat, commands.start_agent),
         (Key::CopyHistory, commands.start_agent),
-        (Key::ResumeAgent, commands.resume_agent),
+        (Key::ResumeChat, commands.resume_agent),
         (Key::Schedule, commands.schedule),
         (Key::ReadTickets, commands.tickets),
         (Key::WriteTickets, commands.tickets),
@@ -348,5 +348,38 @@ mod tests {
                 assert!(!snapshot.uses_legacy_categories());
             }
         }
+    }
+
+    #[tokio::test]
+    async fn workspace_restart_preserves_saved_script_settings_and_deletion_denials() {
+        use ScriptPermissionKey as Key;
+        use ScriptPermissionValue::{Allow, Deny};
+
+        LocalSet::new().run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().to_str().unwrap();
+            let file = root.path().join("project-settings.json");
+            let mut policy = json!(WorkspaceScriptPermissions::default());
+            policy["scriptsEnabled"] = json!(true);
+            policy["localScriptLimits"]["allowWorkspaceReads"] = json!(true);
+            policy["scriptDefaults"] = json!({
+                "stop_agent":"deny", "remove_agent":"allow", "start_agent":"deny", "schedule":"allow"
+            });
+            std::fs::write(&file, json!({"scriptPermissions":policy}).to_string()).unwrap();
+            for _ in 0..2 {
+                let store = SettingsStore::open(path, Default::default()).await.unwrap();
+                let snapshot = store.script_policy().unwrap();
+                assert!(snapshot.scripts_enabled);
+                assert!(snapshot.local_script_limits.allow_workspace_reads);
+                for key in [Key::StopChat, Key::DeleteChat, Key::StartChat] {
+                    assert_eq!(snapshot.script_defaults.get(key), Deny);
+                }
+                assert_eq!(snapshot.script_defaults.get(Key::Schedule), Allow);
+            }
+            let saved: serde_json::Value = garcon_js::json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+            let rules = &saved["scriptPermissions"]["scriptDefaults"];
+            assert_eq!(rules["delete_chat"], "deny");
+            assert!(rules.get("remove_agent").is_none());
+        }).await;
     }
 }

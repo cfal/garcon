@@ -26,7 +26,7 @@ pub enum ScriptEffectStatus {
     deny_unknown_fields
 )]
 pub enum ScriptEffect {
-    StartAgent {
+    StartChat {
         call_index: u32,
         status: ScriptEffectStatus,
         #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
@@ -36,7 +36,7 @@ pub enum ScriptEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,
     },
-    ResumeAgent {
+    ResumeChat {
         call_index: u32,
         status: ScriptEffectStatus,
         #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
@@ -45,12 +45,15 @@ pub enum ScriptEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,
     },
-    StopAgent {
+    StopChat {
         call_index: u32,
         status: ScriptEffectStatus,
         chat_id: ChatId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        removed: Option<bool>,
+    },
+    DeleteChat {
+        call_index: u32,
+        status: ScriptEffectStatus,
+        chat_id: ChatId,
     },
     SendMessage {
         call_index: u32,
@@ -131,9 +134,10 @@ impl From<InterAgentMessageResult> for ScriptMessageEffect {
 impl ScriptEffect {
     pub fn status(&self) -> ScriptEffectStatus {
         match self {
-            Self::StartAgent { status, .. }
-            | Self::ResumeAgent { status, .. }
-            | Self::StopAgent { status, .. }
+            Self::StartChat { status, .. }
+            | Self::ResumeChat { status, .. }
+            | Self::StopChat { status, .. }
+            | Self::DeleteChat { status, .. }
             | Self::SendMessage { status, .. }
             | Self::Schedule { status, .. }
             | Self::Workspace { status, .. }
@@ -143,9 +147,10 @@ impl ScriptEffect {
 
     pub fn index(&self) -> u32 {
         match self {
-            Self::StartAgent { call_index, .. }
-            | Self::ResumeAgent { call_index, .. }
-            | Self::StopAgent { call_index, .. }
+            Self::StartChat { call_index, .. }
+            | Self::ResumeChat { call_index, .. }
+            | Self::StopChat { call_index, .. }
+            | Self::DeleteChat { call_index, .. }
             | Self::SendMessage { call_index, .. }
             | Self::Schedule { call_index, .. }
             | Self::Workspace { call_index, .. }
@@ -177,7 +182,7 @@ impl ScriptEffect {
                             | Function::UnarchiveChat
                             | Function::PinChat
                             | Function::UnpinChat
-                            | Function::SetTags
+                            | Function::SetChatTags
                             | Function::CreateSchedule
                             | Function::UpdateSchedule
                             | Function::EnableSchedule
@@ -186,7 +191,7 @@ impl ScriptEffect {
                             | Function::ForkChat
                     )
             }
-            Self::StartAgent {
+            Self::StartChat {
                 reference,
                 chat_id,
                 turn_id,
@@ -198,7 +203,7 @@ impl ScriptEffect {
                     && (status != Accepted || chat_id.is_some() && turn_id.is_some())
                     && (chat_id.is_some() || turn_id.is_none())
             }
-            Self::ResumeAgent {
+            Self::ResumeChat {
                 reference, turn_id, ..
             } => {
                 status != Partial
@@ -206,9 +211,8 @@ impl ScriptEffect {
                     && turn_ok(turn_id)
                     && (status != Accepted || turn_id.is_some())
             }
-            Self::StopAgent { removed, .. } => {
+            Self::StopChat { .. } | Self::DeleteChat { .. } => {
                 matches!(status, Accepted | Rejected | Unknown)
-                    && (status == Accepted) == removed.is_some()
             }
             Self::SendMessage { recipients, .. } => {
                 use ScriptMessageEffectStatus as Recipient;
@@ -274,4 +278,36 @@ impl ScriptEffect {
             }
         }
     }
+}
+
+pub(super) fn historical_effect(value: crate::script::ScriptValue) -> Option<ScriptEffect> {
+    let mut raw = serde_json::to_value(value).ok()?;
+    let fields = raw.as_object_mut()?;
+    let kind = match fields.get("kind")?.as_str()? {
+        "start_agent" => "start_chat",
+        "resume_agent" => "resume_chat",
+        "stop_agent" => match (fields.get("status")?.as_str()?, fields.get("removed")) {
+            ("accepted", Some(serde_json::Value::Bool(removed))) => {
+                let kind = if *removed { "delete_chat" } else { "stop_chat" };
+                fields.remove("removed");
+                kind
+            }
+            ("rejected" | "unknown", None) => "stop_chat",
+            _ => return None,
+        },
+        "start_chat" | "resume_chat" | "stop_chat" | "delete_chat" => return None,
+        "workspace" => {
+            match fields.get("operation")?.as_str()? {
+                "set_tags" => {
+                    fields.insert("operation".into(), "set_chat_tags".into());
+                }
+                "set_chat_tags" => return None,
+                _ => {}
+            }
+            "workspace"
+        }
+        _ => return serde_json::from_value(raw).ok(),
+    };
+    fields.insert("kind".into(), kind.into());
+    serde_json::from_value(raw).ok()
 }

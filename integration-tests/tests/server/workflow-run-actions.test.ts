@@ -198,7 +198,7 @@ workflow(name="Existing target", inputs={"chat": "text", "prompt": "text"}, run=
     };
 
     for (const call of [
-      'resume_agent(inputs["chat"], inputs["prompt"])',
+      'resume_chat(inputs["chat"], inputs["prompt"])',
       'schedule(inputs["chat"], {"after": "4h", "busy": "skip", "body": inputs["prompt"]})',
     ]) {
       const detail = await launch(call);
@@ -214,7 +214,7 @@ workflow(name="Existing target", inputs={"chat": "text", "prompt": "text"}, run=
     expect(await client.getScheduledPrompts()).toEqual(beforeSchedules);
     expect(await Bun.file(join(fixture.executionDirs.project, marker)).exists()).toBe(false);
 
-    const idle = await launch('stop_agent(inputs["chat"])');
+    const idle = await launch('stop_chat(inputs["chat"])');
     expect(idle.result).toEqual({ chat_id: chatId, outcome: 'already-idle' });
 
     const afterIndex = client.markEvents();
@@ -224,7 +224,7 @@ workflow(name="Existing target", inputs={"chat": "text", "prompt": "text"}, run=
     });
     try {
       await client.waitForProcessing(chatId, true, { afterIndex });
-      const stopped = await launch(`stop_agent(inputs["chat"], ${JSON.stringify(first.turnId)})`);
+      const stopped = await launch(`stop_chat(inputs["chat"], ${JSON.stringify(first.turnId)})`);
       expect(stopped.result).toEqual({ chat_id: chatId, turn_id: first.turnId, outcome: 'not-current' });
     } finally {
       await Bun.write(join(fixture.executionDirs.project, 'release-turn'), 'released');
@@ -235,7 +235,7 @@ workflow(name="Existing target", inputs={"chat": "text", "prompt": "text"}, run=
 
     await client.patch('/api/v1/chats/model', { chatId, model: 'notes' });
     const cursor = client.markEvents();
-    const note = await launch('resume_agent(inputs["chat"], inputs["prompt"])');
+    const note = await launch('resume_chat(inputs["chat"], inputs["prompt"])');
     expect(note.run.status).toBe('completed');
     const receipt = note.result as { chat_id: string; turn_id: string };
     expect(receipt.chat_id).toBe(chatId);

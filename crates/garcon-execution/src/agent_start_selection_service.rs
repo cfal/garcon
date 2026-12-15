@@ -13,7 +13,7 @@ use garcon_contract::{
     executors::{ExecutorId, LOCAL_EXECUTOR_ID, effective_executor_id},
     garcon_start_agent::GarconStartAgentCommand,
     model_catalog::ModelCatalogResponse,
-    script::ScriptStartAgent,
+    script::ScriptStartChat,
     script_permissions::{
         ExecutorScriptLimits, ScriptPermissions, ScriptTurnProfile, WorkspaceScriptPolicySnapshot,
         is_script_policy_narrower, resolve_script_policy,
@@ -308,7 +308,7 @@ pub fn resolve_agent_start_selection(
 
 pub fn resolve_script_start_selection(
     catalog: &ModelCatalogResponse,
-    command: &ScriptStartAgent,
+    command: &ScriptStartChat,
     defaults: &RemoteExecutionDefaults,
     parent: &ChatRegistryEntry,
 ) -> Result<DelegatedStartSelection, StartSelectionError> {

@@ -18,7 +18,7 @@ use crate::{
 };
 
 use super::{
-    SCRIPT_MAX_VALUE_BYTES, ScriptCall, ScriptSchedule, ScriptStartAgent, accepts_script_read,
+    SCRIPT_MAX_VALUE_BYTES, ScriptCall, ScriptSchedule, ScriptStartChat, accepts_script_read,
     accepts_script_search, script_fits_encoded,
 };
 
@@ -28,9 +28,9 @@ impl ScriptCall {
             return false;
         }
         match self {
-            Self::ChatId | Self::StopAgent(_) => true,
-            Self::StartAgent(start) => valid_start(start),
-            Self::ResumeAgent(resume) => {
+            Self::ChatId | Self::StopChat(_) | Self::DeleteChat(_) => true,
+            Self::StartChat(start) => valid_start(start),
+            Self::ResumeChat(resume) => {
                 valid_text(&resume.prompt, GARCON_START_PROMPT_MAX_BYTES)
                     && resume.reference.as_deref().is_none_or(is_agent_reference)
             }
@@ -44,7 +44,7 @@ impl ScriptCall {
                     && valid_text(&message.body, GARCON_MESSAGE_BODY_MAX_BYTES)
             }
             Self::Schedule(schedule) => valid_schedule(schedule),
-            Self::Children { limit, offset } => valid_page(*limit, *offset),
+            Self::ListChildren { limit, offset } => valid_page(*limit, *offset),
             Self::ListChats(request) => {
                 valid_page(request.limit, request.offset)
                     && request
@@ -63,7 +63,7 @@ impl ScriptCall {
             Self::UnarchiveChat(input) => input.is_valid(),
             Self::PinChat(input) => input.is_valid(),
             Self::UnpinChat(input) => input.is_valid(),
-            Self::SetTags(input) => input.is_valid(),
+            Self::SetChatTags(input) => input.is_valid(),
             Self::ListSchedules(input) => input.is_valid(),
             Self::GetSchedule(input) => input.is_valid(),
             Self::ScheduleHistory(input) => input.is_valid(),
@@ -90,7 +90,7 @@ impl ScriptCall {
     }
 }
 
-fn valid_start(start: &ScriptStartAgent) -> bool {
+fn valid_start(start: &ScriptStartChat) -> bool {
     valid_text(&start.prompt, GARCON_START_PROMPT_MAX_BYTES)
         && ((start.agent_id.is_none() && start.provider_id.is_none()) || start.model.is_some())
         && start

@@ -249,3 +249,50 @@ fn cli_custom_rules_are_independent_of_scope_and_global_is_default_deny() {
             .allows(CliPermissionKey::ChatMetadata)
     );
 }
+
+#[test]
+fn old_names_are_storage_only_and_delete_is_independent_after_upgrade() {
+    for key in [
+        "start_agent",
+        "resume_agent",
+        "children",
+        "stop_agent",
+        "remove_agent",
+    ] {
+        let rules = json!({(key):"deny"});
+        assert!(from_value::<ScriptDefaults>(rules.clone()).is_err());
+        assert!(from_value::<ScriptPermissions>(json!({"mode":"custom","rules":rules})).is_err());
+    }
+    assert_eq!(Key::DeleteChat.default_value(), Ask);
+    let mut rules = json!({"stop_chat":"deny","delete_chat":"allow"});
+    assert!(!migrate_stored_script_defaults(&mut rules));
+    let defaults: ScriptDefaults = from_value(rules).unwrap();
+    assert_eq!(defaults.get(Key::StopChat), Deny);
+    assert_eq!(defaults.get(Key::DeleteChat), Allow);
+}
+
+#[test]
+fn stored_chat_rules_preserve_the_joint_stop_and_remove_requirement() {
+    for (stop, remove, expected) in [
+        ("deny", "allow", "deny"),
+        ("allow", "deny", "deny"),
+        ("ask", "allow", "ask"),
+        ("allow", "allow", "allow"),
+        ("global", "allow", "global"),
+        ("ask", "global", "deny"),
+    ] {
+        let mut rules = json!({"children":"deny","resume_agent":"ask","start_agent":"allow",
+            "stop_agent":stop,"remove_agent":remove});
+        assert!(migrate_stored_script_rules(&mut rules));
+        assert!(!migrate_stored_script_rules(&mut rules));
+        assert_eq!(
+            rules,
+            json!({"list_children":"deny","resume_chat":"ask","start_chat":"allow",
+            "stop_chat":stop,"delete_chat":expected})
+        );
+        assert!(from_value::<ScriptPermissions>(json!({"mode":"custom","rules":rules})).is_ok());
+    }
+    let mut rules = json!({"stop_agent":"deny"});
+    assert!(migrate_stored_script_rules(&mut rules));
+    assert_eq!(rules["delete_chat"], "deny");
+}

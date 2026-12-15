@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use garcon_contract::{
     chat_modes::PermissionMode,
-    script::{ScriptResumeAgent, ScriptStopAgent},
+    script::{ScriptChildTarget, ScriptResumeChat},
     script_permissions::{
         DecideScriptApprovalRequest, EffectiveScriptRule, ScriptApprovalDecision,
         ScriptPermissionValue, ScriptTurnProfile,
@@ -54,20 +54,23 @@ fn policy_errors_identify_the_denied_operation() {
     let chat_id = id("1796000000000002");
     let calls = [
         (
-            ScriptCall::ResumeAgent(ScriptResumeAgent {
+            ScriptCall::ResumeChat(ScriptResumeChat {
                 chat_id: chat_id.clone(),
                 prompt: "Continue the synthetic task".into(),
                 notify: false,
                 reference: None,
             }),
-            "resume_agent",
+            "resume_chat",
         ),
         (
-            ScriptCall::StopAgent(ScriptStopAgent {
-                chat_id,
-                remove: true,
+            ScriptCall::StopChat(ScriptChildTarget {
+                chat_id: chat_id.clone(),
             }),
-            "stop_agent",
+            "stop_chat",
+        ),
+        (
+            ScriptCall::DeleteChat(ScriptChildTarget { chat_id }),
+            "delete_chat",
         ),
     ];
     for (call, function) in calls {
@@ -76,6 +79,28 @@ fn policy_errors_identify_the_denied_operation() {
         assert_eq!(error.function.as_deref(), Some(function));
         assert_eq!(error.call_index, Some(3));
     }
+}
+
+#[test]
+fn delete_can_be_requested_when_stop_is_denied() {
+    use ScriptPermissionKey as Key;
+    use ScriptPermissionValue::{Ask, Deny};
+    let fixture = PolicyFixture::new(&[(Key::StopChat, Deny), (Key::DeleteChat, Ask)]);
+    let check = |call: ScriptCall| {
+        preflight_policy(
+            &fixture.broker,
+            &fixture.origin,
+            &[call.function().permission()],
+        )
+    };
+    let target = || ScriptChildTarget {
+        chat_id: id("1796000000000002"),
+    };
+    assert_eq!(
+        check(ScriptCall::StopChat(target())),
+        Err(ScriptPolicyError::PermissionDenied)
+    );
+    assert!(check(ScriptCall::DeleteChat(target())).is_ok());
 }
 
 struct PolicyFixture {
@@ -144,12 +169,12 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
     use ScriptPermissionKey as Key;
     use ScriptPermissionValue::{Allow, Ask, Deny};
     let mut fixture = PolicyFixture::new(&[
-        (Key::StartAgent, Allow),
+        (Key::StartChat, Allow),
         (Key::CopyHistory, Deny),
         (Key::ChangeTarget, Deny),
-        (Key::ResumeAgent, Allow),
-        (Key::StopAgent, Ask),
-        (Key::RemoveAgent, Deny),
+        (Key::ResumeChat, Allow),
+        (Key::StopChat, Ask),
+        (Key::DeleteChat, Deny),
         (Key::SendMessage, Deny),
         (Key::ReadTickets, Deny),
         (Key::WriteTickets, Deny),
@@ -157,13 +182,13 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
     let check = |fixture: &PolicyFixture, rules: &[ScriptPermissionKey]| {
         preflight_policy(&fixture.broker, &fixture.origin, rules)
     };
-    assert!(check(&fixture, &[Key::StartAgent]).is_ok());
-    assert!(check(&fixture, &[Key::StopAgent]).is_ok());
+    assert!(check(&fixture, &[Key::StartChat]).is_ok());
+    assert!(check(&fixture, &[Key::StopChat]).is_ok());
     for rules in [
-        &[Key::StartAgent, Key::CopyHistory][..],
-        &[Key::StartAgent, Key::ChangeTarget],
-        &[Key::ResumeAgent, Key::ChangeTarget],
-        &[Key::StopAgent, Key::RemoveAgent],
+        &[Key::StartChat, Key::CopyHistory][..],
+        &[Key::StartChat, Key::ChangeTarget],
+        &[Key::ResumeChat, Key::ChangeTarget],
+        &[Key::DeleteChat],
         &[Key::SendMessage],
         &[Key::ReadTickets],
         &[Key::WriteTickets],
@@ -174,14 +199,14 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
         );
     }
     fixture.origin.profile = ScriptTurnProfile::Unattended;
-    assert!(check(&fixture, &[Key::StartAgent]).is_ok());
+    assert!(check(&fixture, &[Key::StartChat]).is_ok());
     assert_eq!(
-        check(&fixture, &[Key::StopAgent]),
+        check(&fixture, &[Key::StopChat]),
         Err(ScriptPolicyError::PermissionDenied)
     );
     fixture.origin.profile = ScriptTurnProfile::EmitOnly;
     assert_eq!(
-        check(&fixture, &[Key::StartAgent]),
+        check(&fixture, &[Key::StartChat]),
         Err(ScriptPolicyError::PermissionDenied)
     );
     assert_eq!(fixture.notices.get(), 0);
