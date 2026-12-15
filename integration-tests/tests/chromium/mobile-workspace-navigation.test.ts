@@ -111,6 +111,10 @@ test('keeps primary mobile tabs compact and opens secondary views from the chat 
     }
     await page.keyboard.press('Escape');
     await settings.waitFor({ state: 'detached' });
+    const drawer = page.getByRole('dialog', { name: 'Chats', exact: true });
+    await drawer.waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached' });
     const expectedTabs = ['Menu', 'Chat', 'Git', 'Files', 'Terminal', 'Workflows', 'Browser'];
     await navigation.getByRole('button', { name: 'Terminal', exact: true }).waitFor();
     expect(await tabLabels()).toEqual(expectedTabs);
