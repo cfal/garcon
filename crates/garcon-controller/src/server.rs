@@ -122,7 +122,6 @@ pub struct Controller {
     cli_listener: RunningListener<Result<(), garcon_http::cli_listener::CloseError>>,
     resources: ControllerResources,
     lease: Rc<ControllerLease>,
-    lease_lost: CancellationToken,
     fatal_shutdown: CancellationToken,
     shutting_down: Rc<Cell<bool>>,
     logger: Rc<dyn Logger>,
@@ -216,8 +215,6 @@ impl Controller {
             mut resources,
         } = options;
         resources.timer_resolution = Some(Rc::new(HighResolutionTimerGuard::acquire()));
-        let lease_lost = CancellationToken::new();
-        let lost = lease_lost.clone();
         let fatal_shutdown = CancellationToken::new();
         let fatal = fatal_shutdown.clone();
         let lease_logger = create_logger("server");
@@ -225,7 +222,6 @@ impl Controller {
             Path::new(&config.config_dir),
             Path::new(&config.workspace_dir),
             Rc::new(move |error| {
-                lost.cancel();
                 fatal.cancel();
                 lease_logger.error(&format!("Workspace lease was compromised: {error}"));
             }),
@@ -354,7 +350,6 @@ impl Controller {
             cli_listener,
             resources: startup.resources,
             lease: startup.lease,
-            lease_lost,
             fatal_shutdown,
             shutting_down,
             logger,
@@ -367,10 +362,6 @@ impl Controller {
             .as_ref()
             .expect("workspace features were initialized")
             .reviews()
-    }
-
-    pub async fn lease_lost(&self) {
-        self.lease_lost.cancelled().await;
     }
 
     pub fn fatal_shutdown_token(&self) -> CancellationToken {
