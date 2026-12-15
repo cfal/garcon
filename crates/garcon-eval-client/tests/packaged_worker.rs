@@ -99,7 +99,7 @@ fn assert_allocator_exit(host: &std::path::Path) {
 #[ignore = "requires PACKAGED_WORKER pointing to a packaged host"]
 fn packaged_worker() {
     let host = std::fs::canonicalize(std::env::var_os("PACKAGED_WORKER").unwrap()).unwrap();
-    install_host(host.clone()).unwrap();
+    install_host(&host).unwrap();
     assert!(probe());
     assert_result();
     #[cfg(target_os = "linux")]

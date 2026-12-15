@@ -25,7 +25,7 @@ fn main() {
         assert!(args.next().is_none());
         return worker(&exe, mode);
     }
-    install_host(exe.clone()).unwrap();
+    install_host(&exe).unwrap();
     match exe.file_stem().unwrap().to_str().unwrap() {
         "driver" => {
             assert!(mode.is_none());

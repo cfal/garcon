@@ -7,7 +7,7 @@ use super::*;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn dispatches_every_declared_method() {
-    garcon_eval_client::install_host(garcon_cases::evaluation_host()).unwrap();
+    garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
     use garcon_contract::{gh::GH_METHODS, git::GIT_METHODS};
     use garcon_link::session_transport::{SessionTransport, SessionTransportOptions};
     use serde_json::json;

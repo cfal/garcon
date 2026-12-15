@@ -10,7 +10,7 @@ use garcon_script::Interrupt;
 use serde_json::{Value, json};
 
 fn step(request: &ScriptStepRequest, interrupt: &Interrupt) -> ScriptStepReply {
-    garcon_eval_client::install_host(garcon_cases::evaluation_host()).unwrap();
+    garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
     garcon_script::step(request, interrupt).expect("script evaluator")
 }
 

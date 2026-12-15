@@ -74,7 +74,7 @@ struct Worker(Box<dyn EvaluatorPass>);
 #[cfg(windows)]
 impl Worker {
     fn new(profile: Profile) -> Self {
-        garcon_eval_client::install_host(garcon_cases::evaluation_host()).unwrap();
+        garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         Self(garcon_eval_client::open(profile, deadline, Default::default()).unwrap())
     }

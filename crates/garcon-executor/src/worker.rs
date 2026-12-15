@@ -1500,7 +1500,7 @@ mod tests {
 
     #[tokio::test]
     async fn shared_runtime_api_returns_stable_services_and_notifies_disposal_once() {
-        garcon_eval_client::install_host(garcon_cases::evaluation_host()).unwrap();
+        garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
         LocalSet::new()
             .run_until(async {
                 let project = tempfile::tempdir().unwrap();
@@ -1609,7 +1609,7 @@ mod tests {
 
     impl ManagedPair {
         async fn connect(root: &str, named: &str) -> Self {
-            garcon_eval_client::install_host(garcon_cases::evaluation_host()).unwrap();
+            garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
             let secret = create_executor_secret().unwrap();
             let mut options = WebSocketLinkOptions::new(LinkRole::Worker, secret.clone());
             options.no_tls = true;
@@ -1857,7 +1857,7 @@ mod tests {
     }
 
     async fn verify_worker_credentials(dialer: LinkRole) {
-        garcon_eval_client::install_host(garcon_cases::evaluation_host()).unwrap();
+        garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
         LocalSet::new()
             .run_until(async {
                 let secret = create_executor_secret().unwrap();

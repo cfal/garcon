@@ -1,6 +1,7 @@
 use super::{install_host, open, platform, probe};
 use garcon_eval_protocol::{PassFailure, Profile};
 use std::io::{self, Read, Write};
+use std::path::Path;
 use std::sync::Barrier;
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
@@ -62,7 +63,7 @@ fn assert_unavailable() {
 fn host_installation_is_absolute_idempotent_and_permanent() {
     assert_unavailable();
     assert_eq!(
-        install_host("relative-host".into()),
+        install_host(Path::new("relative-host")),
         Err(PassFailure::Unavailable)
     );
     assert_unavailable();
@@ -72,18 +73,18 @@ fn host_installation_is_absolute_idempotent_and_permanent() {
     thread::scope(|scope| {
         let parallel = scope.spawn(|| {
             ready.wait();
-            install_host(host.clone())
+            install_host(&host)
         });
         ready.wait();
-        assert_eq!(install_host(host.clone()), Ok(()));
+        assert_eq!(install_host(&host), Ok(()));
         assert_eq!(parallel.join().unwrap(), Ok(()));
     });
-    assert_eq!(install_host(host.clone()), Ok(()));
+    assert_eq!(install_host(&host), Ok(()));
     assert_eq!(
-        install_host(directory.path().join("other")),
+        install_host(&directory.path().join("other")),
         Err(PassFailure::Unavailable)
     );
-    assert_eq!(install_host(host.clone()), Ok(()));
+    assert_eq!(install_host(&host), Ok(()));
     assert_unavailable();
     fs::create_dir(&host).unwrap();
     assert_unavailable();

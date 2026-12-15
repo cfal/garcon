@@ -3,7 +3,7 @@ use garcon_eval_protocol::*;
 use std::{
     collections::BTreeSet,
     io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -110,11 +110,11 @@ pub fn probe_with_cancel(cancelled: Arc<AtomicBool>) -> bool {
 
 static HOST: OnceLock<PathBuf> = OnceLock::new();
 
-pub fn install_host(path: PathBuf) -> Result<(), PassFailure> {
+pub fn install_host(path: &Path) -> Result<(), PassFailure> {
     if !path.is_absolute() {
         return Err(Unavailable);
     }
-    let installed = HOST.get_or_init(|| path.clone());
+    let installed = HOST.get_or_init(|| path.to_owned());
     if installed.as_os_str() != path.as_os_str() {
         return Err(Unavailable);
     }

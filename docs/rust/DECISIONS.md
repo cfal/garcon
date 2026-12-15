@@ -1350,9 +1350,10 @@ establish readiness disables dependent work without changing execution target.
 
 Shipping a separate evaluator required operators to keep a matching executable
 beside every controller and executor. Both hosts now link `garcon-monty-worker`
-as a library. For each pass the host resolves its own path with
-`std::env::current_exe()` and starts it with `--script-worker` as the only
-argument. The CLI has no evaluator role.
+as a library. At startup each host canonicalizes the path returned by
+`std::env::current_exe()` and registers it once. Each pass launches that
+same path with `--script-worker` as the only argument. The CLI has no
+evaluator role.
 
 The child handles one bounded pass over private stdio under confinement.
 The parent retains permission checks, host effects, cancellation and child

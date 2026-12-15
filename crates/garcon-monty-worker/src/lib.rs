@@ -31,7 +31,7 @@ pub fn dispatch() {
         std::process::exit(0);
     }
     if let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize) {
-        let _ = garcon_eval_client::install_host(exe);
+        let _ = garcon_eval_client::install_host(&exe);
     }
 }
 
