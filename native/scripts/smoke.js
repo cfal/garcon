@@ -165,20 +165,23 @@ async function managedReload(page, oldHandle) {
 
 async function assertHotkeysReachPage(remote) {
   const opened = await evaluate('return window.chooserOpenCount');
-  await remote.run(`window.nativeKeys = [];
+  const focused = await remote.run(`window.nativeKeys = [];
     const input = document.createElement('textarea');
+    input.id = 'shortcut-input';
     document.body.append(input);
     input.focus();
-    window.addEventListener('keydown', event => {
-      if (event.ctrlKey && event.key.length === 1) {
+    input.addEventListener('keydown', event => {
+      if (event.ctrlKey && event.key.length === 1 && !event.defaultPrevented && !event.isComposing) {
         event.preventDefault();
         window.nativeKeys.push((event.shiftKey ? 'ctrl+shift+' : 'ctrl+') + event.key.toLowerCase());
       }
-    }, { capture: true });`);
+    });
+    return document.activeElement === input;`);
+  assert.equal(focused, true, 'shortcut input receives focus');
   const keys = ['ctrl+r', 'ctrl+shift+s', 'ctrl+q', 'ctrl+shift+p', 'ctrl+shift+n', 'ctrl+shift+j', 'ctrl+shift+l'];
   for (const key of keys) await nativeRemoteKey(key);
   await until(async () => (await remote.run('return window.nativeKeys.length')) >= keys.length, 'workspace hotkeys reach the page');
-  assert.deepEqual(await remote.run('return window.nativeKeys'), keys);
+  assert.deepEqual(await remote.run('document.getElementById("shortcut-input").remove(); return window.nativeKeys'), keys);
   assert.equal(await evaluate('return window.chooserOpenCount'), opened, 'keys do not open the native chooser');
 }
 
