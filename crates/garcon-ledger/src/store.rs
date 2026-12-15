@@ -68,6 +68,7 @@ mod test_fixtures;
 pub(crate) use activity::run_outcome_before;
 pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
 pub use bulk::{ManagedStagedView, SeedError, StageViewInput};
+pub use cleanup::StartupCleanupError;
 #[cfg(any(test, feature = "test-support"))]
 pub use close_fault::HeldWriterStatement;
 pub use legacy_upgrade::{LegacyLedgerUpgrade, LegacyUpgradeRefusal};

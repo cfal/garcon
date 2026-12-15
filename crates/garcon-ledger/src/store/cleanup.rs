@@ -13,7 +13,10 @@ use garcon_base::{
     private_file,
 };
 
-use crate::{directories::is_chat_directory_name, fault_points, sqlite_operations::LedgerResult};
+use crate::{
+    directories::is_chat_directory_name, errors::LedgerCodecError, fault_points,
+    sqlite_operations::LedgerResult,
+};
 
 use super::{
     LOGGER, LedgerKey, TranscriptLedgerStore,
@@ -31,11 +34,51 @@ enum PhysicalRetirementFailure {
     Rename(#[source] Box<dyn Error>),
 }
 
+#[derive(Debug)]
+pub enum StartupCleanupError {
+    MissingRegistry,
+    UnretiredPath,
+    InvalidChatId(LedgerCodecError),
+    Io(io::Error),
+    Lost(tokio::task::JoinError),
+}
+
+impl std::fmt::Display for StartupCleanupError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingRegistry => formatter.write_str("Missing chats.json with existing transcript ledgers; restore the registry before starting Garcon"),
+            Self::UnretiredPath => formatter.write_str("Startup delete replay found an unretired ledger path"),
+            Self::InvalidChatId(error) => error.fmt(formatter),
+            Self::Io(error) => error.fmt(formatter),
+            Self::Lost(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl From<io::Error> for StartupCleanupError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<StartupCleanupError> for Box<dyn Error> {
+    fn from(error: StartupCleanupError) -> Self {
+        match error {
+            StartupCleanupError::MissingRegistry | StartupCleanupError::UnretiredPath => {
+                error.to_string().into()
+            }
+            StartupCleanupError::InvalidChatId(error) => error.into(),
+            StartupCleanupError::Io(error) => error.into(),
+            StartupCleanupError::Lost(error) => error.into(),
+        }
+    }
+}
+
 impl TranscriptLedgerStore {
     pub async fn remove_unregistered_chat_directories(
         &self,
         registered_chat_ids: Option<&HashSet<String>>,
-    ) -> LedgerResult<Vec<String>> {
+    ) -> Result<Vec<String>, StartupCleanupError> {
         let root = PathBuf::from(&self.state.borrow().connections.root_directory);
         let mut entries = match tokio::fs::read_dir(&root).await {
             Ok(entries) => entries,
@@ -44,7 +87,7 @@ impl TranscriptLedgerStore {
         };
         let Some(registered) = registered_chat_ids else {
             if entries.next_entry().await?.is_some() {
-                return Err("Missing chats.json with existing transcript ledgers; restore the registry before starting Garcon".into());
+                return Err(StartupCleanupError::MissingRegistry);
             }
             return Ok(Vec::new());
         };
@@ -69,7 +112,8 @@ impl TranscriptLedgerStore {
                     let _pending = pending;
                     move_orphan_to_trash(&root, &chat)
                 })
-                .await??
+                .await
+                .map_err(StartupCleanupError::Lost)??
                 {
                     removed.push(name);
                 }
@@ -146,13 +190,16 @@ impl TranscriptLedgerStore {
             .await?
     }
 
-    pub async fn confirm_startup_delete_absent(&self, chat_id: &str) -> LedgerResult<()> {
-        validate_chat_directory_name(chat_id)?;
+    pub async fn confirm_startup_delete_absent(
+        &self,
+        chat_id: &str,
+    ) -> Result<(), StartupCleanupError> {
+        validate_chat_directory_name(chat_id).map_err(StartupCleanupError::InvalidChatId)?;
         let path = Path::new(&self.state.borrow().connections.root_directory).join(chat_id);
         match tokio::fs::symlink_metadata(path).await {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error.into()),
-            Ok(_) => Err("Startup delete replay found an unretired ledger path".into()),
+            Ok(_) => Err(StartupCleanupError::UnretiredPath),
         }
     }
 
@@ -307,6 +354,10 @@ mod tests {
             TranscriptLedgerStoreOptions::default(),
         )
         .unwrap();
+        assert!(matches!(
+            store.confirm_startup_delete_absent("../other").await,
+            Err(StartupCleanupError::InvalidChatId(_))
+        ));
         let chat = "startup-orphan";
         store.confirm_startup_delete_absent(chat).await.unwrap();
         assert!(!transcript_root.join(chat).exists());
@@ -317,17 +368,23 @@ mod tests {
 
         let path = transcript_root.join(chat);
         fs::write(&path, b"synthetic conflicting entry").unwrap();
-        assert!(store.confirm_startup_delete_absent(chat).await.is_err());
+        assert!(matches!(
+            store.confirm_startup_delete_absent(chat).await,
+            Err(StartupCleanupError::UnretiredPath)
+        ));
         fs::remove_file(&path).unwrap();
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(root.path().join("missing"), &path).unwrap();
-            assert!(store.confirm_startup_delete_absent(chat).await.is_err());
+            assert!(matches!(
+                store.confirm_startup_delete_absent(chat).await,
+                Err(StartupCleanupError::UnretiredPath)
+            ));
             fs::remove_file(&path).unwrap();
             fs::remove_dir(&transcript_root).unwrap();
             fs::write(&transcript_root, b"not a directory").unwrap();
             let error = store.confirm_startup_delete_absent(chat).await.unwrap_err();
-            assert!(error.is::<io::Error>());
+            assert!(matches!(error, StartupCleanupError::Io(_)));
         }
         assert!(matches!(
             store.capture_chat_key(chat),
@@ -360,10 +417,9 @@ mod tests {
             .remove_unregistered_chat_directories(Some(&HashSet::new()))
             .await
             .unwrap_err();
-        assert_eq!(
-            failure.downcast_ref::<io::Error>().unwrap().kind(),
-            expected
-        );
+        assert!(matches!(&failure, StartupCleanupError::Io(error) if error.kind() == expected));
+        let erased: Box<dyn Error> = failure.into();
+        assert_eq!(erased.downcast_ref::<io::Error>().unwrap().kind(), expected);
         assert_eq!(fs::read(&root).unwrap(), b"not a directory");
     }
 

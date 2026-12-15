@@ -5,7 +5,7 @@ use crate::{
     errors::{LedgerError, safe_fence_diagnostic},
     input_submission::input_detail,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
-    store::LedgerAdmissionError,
+    store::{LedgerAdmissionError, StartupCleanupError},
 };
 use garcon_contract::{
     chat_activity::ChatRunOutcome,
@@ -193,6 +193,7 @@ async fn missing_registry_authority_refuses_even_trash_only_and_never_deletes() 
         .remove_unregistered_chat_directories(None)
         .await
         .unwrap_err();
+    assert!(matches!(error, StartupCleanupError::MissingRegistry));
     assert_eq!(
         error.to_string(),
         "Missing chats.json with existing transcript ledgers; restore the registry before starting Garcon"
