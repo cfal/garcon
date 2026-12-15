@@ -21,7 +21,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     env:
-      CARGO_BUILD_JOBS: 1
+      CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
