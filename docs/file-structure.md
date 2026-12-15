@@ -70,7 +70,7 @@ crates/
   garcon-base/                   Shared logging, process, concurrency and diagnostic primitives
   garcon-js/                     JavaScript-compatible JSON, numbers, strings, dates and paths
   garcon-tls/, garcon-outbound/  TLS configuration and outbound network primitives
-  garcon-xtask/                 Cargo entry point for Linux distribution packaging
+  garcon-xtask/                 Cargo entry point for Linux and Windows distribution packaging
   garcon-cases/, garcon-bench/   Recorded-case test support and benchmark workloads
   garcon-test-doubles/           Shared test doubles; a dev-dependency only
   garcon-composition-tests/      Controller, managed Local and remote composition tests; never shipped
@@ -150,3 +150,5 @@ Use direct module imports. Keep tests and private fixtures beside their owning
 concern rather than introducing barrel modules or compatibility re-exports.
 
 The opt-in ARM64 executor path uses `scripts/build-linux.sh` via xtask, `scripts/verify-arm64-executor.ts` for the single-executor archive inventory and ELF checks, and `scripts/smoke-rust-processes.js` for evaluation and connection checks.
+
+The Windows x64 opt-in path runs `scripts/build-windows.sh` from xtask. The extracted bundle smoke in `scripts/smoke-rust-bundle.js` uses `scripts/windows-dist-smoke.ts` for PE checks, managed executor identity and retirement, and the Local PTY witness.

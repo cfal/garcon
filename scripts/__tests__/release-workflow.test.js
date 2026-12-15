@@ -469,3 +469,12 @@ test('release inputs exclude the ARM smoke archive', () => {
     if (input.kind === 'static-executor') expect(input.archive).toContain('-linux-x86_64-');
   }
 });
+
+test('Windows dist smoke is absent from the release allowlist', () => {
+  const upload = workflow('rust-windows').jobs['windows-x64-dist'].steps.at(-1).with;
+  for (const input of releaseInputs('0.4.0')) {
+    expect(input.artifact).not.toBe(upload.name);
+    expect(input.archive).not.toBe(upload.path.split('/').at(-1));
+    if (input.kind === 'server-bundle') expect(input.archive).toContain('-linux-x86_64-');
+  }
+});

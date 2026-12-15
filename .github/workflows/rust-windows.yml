@@ -13,6 +13,7 @@ on:
         options:
           - windows-smoke
           - linux-aarch64-musl
+          - windows-x64-dist
 
 permissions:
   contents: read
@@ -475,4 +476,44 @@ jobs:
         with:
           name: smoke-aarch64-musl
           path: dist/smoke-aarch64-musl.tar.gz
+          if-no-files-found: error
+
+  windows-x64-dist:
+    if: github.event_name == 'workflow_dispatch' && inputs.smoke == 'windows-x64-dist'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Prepare production web archive and evaluation probe
+        run: |
+          bun install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          bun run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          bun scripts/packaged-worker-probe.js
+      - name: Build Windows x64 dist bundle
+        shell: bash
+        run: |
+          git_bash=$(cygpath -am "$BASH")
+          if [[ ${git_bash,,} != *.exe ]]; then git_bash+=.exe; fi
+          test -x "$git_bash"
+          GARCON_XTASK_BASH="$git_bash" cargo xtask dist windows-x64
+      - name: Smoke extracted Windows x64 bundle with managed Local
+        run: |
+          $zip = 'dist/smoke-windows-x64.zip'
+          Compress-Archive -Path 'dist/smoke-windows-x64/*' -DestinationPath $zip
+          $root = Join-Path $env:RUNNER_TEMP 'Windows dist'
+          Expand-Archive -LiteralPath $zip -DestinationPath $root
+          Get-FileHash $zip, 'garcon-web.tar'
+          bun scripts/smoke-rust-bundle.js $root
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-windows-x64
+          path: dist/smoke-windows-x64.zip
           if-no-files-found: error

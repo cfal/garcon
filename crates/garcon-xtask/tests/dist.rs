@@ -50,3 +50,35 @@ fn dist_forwards_arguments_from_the_workspace_and_propagates_failure() {
         assert!(lines.eq(args.iter().copied()));
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn windows_dist_bypasses_the_bash_stub_on_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let git_bash = dir.path().join("Git Bash.exe");
+    garcon_cases::fixtures::write_executable(
+        &dir.path().join("bash"),
+        "#!/bin/sh\nexit 99\n",
+        0o755,
+    )
+    .unwrap();
+    garcon_cases::fixtures::write_executable(
+        &git_bash,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\"\n",
+        0o755,
+    )
+    .unwrap();
+    let dist = |bash: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_garcon-xtask"))
+            .env("PATH", dir.path())
+            .env("GARCON_XTASK_BASH", bash)
+            .args(["dist", "windows-x64"])
+            .output()
+            .unwrap()
+    };
+    let output = dist(&git_bash);
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"scripts/build-windows.sh\nwindows-x64\n");
+    let relative = dist(std::path::Path::new("bash"));
+    assert!(String::from_utf8_lossy(&relative.stderr).contains("absolute path"));
+}

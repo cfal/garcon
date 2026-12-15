@@ -235,3 +235,7 @@ extracting or executing it.
 ## Opt-in Linux aarch64 executor verification
 
 Dispatch Rust Windows Smoke with the smoke choice `linux-aarch64-musl`. On native ARM64 Linux with musl-tools and the Rust musl target, `cargo xtask dist aarch64-musl --executor-only` writes `dist/smoke-aarch64-musl.tar.gz`. It contains the static executor, its SHA-256 file and LICENSE. The smoke checks the ELF and checksum, probes isolated script evaluation through the executor and controller themselves, and connects the extracted executor to a native controller. Published downloads and installation are unchanged.
+
+## Opt-in Windows x64 dist verification
+
+Dispatch Rust Windows Smoke with the smoke choice `windows-x64-dist`. On native x64 MSVC with Git Bash, `cargo xtask dist windows-x64` consumes a prebuilt `garcon-web.tar` and stages the controller, executor and CLI in `dist/smoke-windows-x64/bin`. The workflow passes the absolute path of the running Git Bash to xtask. For a custom Git installation, set `GARCON_XTASK_BASH` to the absolute Windows path of its bash.exe. The default is `Git/bin/bash.exe` under Program Files. The workflow archives the directory with SHA256SUMS. It expands the ZIP into a fresh path containing a space and checks PE headers, checksums, a production web asset, isolated script evaluation through both hosts, managed Local, PTY lifecycle, workspace reopen and executor retirement. The ZIP is a verification artifact only. Release assembly continues to accept the existing server targets.

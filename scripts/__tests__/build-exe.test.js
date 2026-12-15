@@ -425,3 +425,16 @@ test('ARM smoke packaging is dispatch-only and isolated from build-exe', async (
   expect(job.steps.at(-1).with.name).toBe('smoke-aarch64-musl');
   expect(JSON.stringify(await readWorkflow('build-exe'))).not.toContain('smoke-aarch64-musl');
 });
+
+test('Windows dist smoke is manual and cannot upload a release bundle', async () => {
+  const smoke = await readWorkflow('rust-windows');
+  const job = smoke.jobs['windows-x64-dist'];
+  expect(job.if).toBe("github.event_name == 'workflow_dispatch' && inputs.smoke == 'windows-x64-dist'");
+  expect(smoke.on.workflow_dispatch.inputs.smoke.default).toBe('windows-smoke');
+  const build = job.steps.find(step => step.name === 'Build Windows x64 dist bundle');
+  expect(build.shell).toBe('bash');
+  expect(build.run).toContain('git_bash=$(cygpath -am "$BASH")');
+  expect(build.run).toContain('GARCON_XTASK_BASH="$git_bash" cargo xtask dist windows-x64');
+  expect(job.steps.at(-1).with.name).toBe('smoke-windows-x64');
+  expect(JSON.stringify(await readWorkflow('build-exe'))).not.toContain('smoke-windows-x64');
+});
