@@ -40,10 +40,6 @@ pub struct LinkDialTarget {
     pub primary_session_id: Option<String>,
 }
 
-pub fn is_link_hello(value: &Value) -> bool {
-    parse_link_hello(value).is_some()
-}
-
 pub fn parse_link_hello(value: &Value) -> Option<LinkHello> {
     let fields = value.as_object()?;
     if fields.len() != 9 || fields.get("type")?.as_str()? != "hello" {
@@ -120,7 +116,7 @@ mod tests {
             "runtimeId":"runtime", "nonce":"f".repeat(64), "lane":"primary",
             "sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "primarySessionId":null,
         });
-        assert!(is_link_hello(&hello));
+        assert!(parse_link_hello(&hello).is_some());
         for (field, value) in [
             ("sessionId", json!("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA")),
             (
@@ -134,7 +130,7 @@ mod tests {
         ] {
             let mut invalid = hello.clone();
             invalid[field] = value;
-            assert!(!is_link_hello(&invalid), "{field}");
+            assert!(parse_link_hello(&invalid).is_none(), "{field}");
         }
     }
 
@@ -155,15 +151,15 @@ mod tests {
         let encoded = serde_json::to_string(&hello).unwrap();
         assert_eq!(garcon_js::json::parse(&encoded).unwrap(), frame);
         frame["role"] = json!("controller");
-        assert!(!is_link_hello(&frame));
+        assert!(parse_link_hello(&frame).is_none());
         frame["executorId"] = json!("synthetic");
         frame["sessionId"] = json!("22222222-2222-4222-8222-222222222222");
-        assert!(is_link_hello(&frame));
+        assert!(parse_link_hello(&frame).is_some());
         frame["lane"] = json!("bulk");
-        assert!(!is_link_hello(&frame));
+        assert!(parse_link_hello(&frame).is_none());
         frame["primarySessionId"] = json!("11111111-1111-4111-8111-111111111111");
-        assert!(is_link_hello(&frame));
+        assert!(parse_link_hello(&frame).is_some());
         frame["version"] = json!("\u{1F600}".repeat(65));
-        assert!(!is_link_hello(&frame));
+        assert!(parse_link_hello(&frame).is_none());
     }
 }
