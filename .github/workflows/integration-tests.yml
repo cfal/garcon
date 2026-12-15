@@ -161,7 +161,7 @@ jobs:
   server-integration:
     name: Server protocol integration
     needs: server-integration-lane
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
 
@@ -703,7 +703,7 @@ jobs:
   chromium-e2e:
     name: Chromium E2E
     needs: chromium-e2e-shard
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
 
