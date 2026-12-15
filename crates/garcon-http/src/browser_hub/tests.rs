@@ -39,6 +39,7 @@ use garcon_contract::browser::BrowserPreviewClientMessage;
 
 #[derive(Default)]
 struct FakeBrowser {
+    _retirement: Option<garcon_base::subscription::Subscription>,
     hold_resize: RefCell<Option<oneshot::Receiver<()>>>,
     widths: RefCell<Vec<u32>>,
     fail_watch: Cell<bool>,
@@ -443,12 +444,12 @@ async fn shared_watch_failure_releases_joiners_unless_demand_was_replaced() {
                     usize::from(replace)
                 );
                 assert_eq!(
-                    hub.entry(LOCAL_EXECUTOR_ID).watched.borrow().len(),
+                    hub.entry(LOCAL_EXECUTOR_ID).state.borrow().watched.len(),
                     usize::from(replace)
                 );
                 hub.message(&joined, Some(watch("t1"))).await;
                 assert_eq!(
-                    hub.entry(LOCAL_EXECUTOR_ID).watched.borrow()["t1"].viewers,
+                    hub.entry(LOCAL_EXECUTOR_ID).state.borrow().watched["t1"].viewers,
                     1
                 );
             }
@@ -602,7 +603,7 @@ async fn pending_watch_refresh_preserves_resize_but_cancels_old_registration() {
             tokio::pin!(active);
             assert!(futures::poll!(&mut active).is_pending());
             let entry = hub.entry(LOCAL_EXECUTOR_ID);
-            entry.service.take();
+            entry.disconnect();
             let (release_subscription, held) = oneshot::channel();
             browser.hold_subscription.replace(Some(held));
             let original = hub.message(&peer, Some(watch("t1")));
@@ -614,9 +615,9 @@ async fn pending_watch_refresh_preserves_resize_but_cancels_old_registration() {
             assert!(futures::poll!(&mut replacement).is_pending());
             release_subscription.send(()).unwrap();
             original.await;
-            assert!(entry.watched.borrow().is_empty());
+            assert!(entry.state.borrow().watched.is_empty());
             replacement.await;
-            assert_eq!(entry.watched.borrow()["t1"].viewers, 1);
+            assert_eq!(entry.state.borrow().watched["t1"].viewers, 1);
             release_resize.send(()).unwrap();
             active.await;
             assert_eq!(*browser.widths.borrow(), [800, 810]);
@@ -812,7 +813,7 @@ async fn pending_watch_cannot_release_another_viewer_or_count_a_replacement() {
             hub.message(&first, Some(watch("t1"))).await;
             tokio::task::yield_now().await;
             let entry = hub.entry(LOCAL_EXECUTOR_ID);
-            entry.service.take();
+            entry.disconnect();
             let (release, held) = oneshot::channel();
             browser.hold_subscription.replace(Some(held));
             let start = || {
@@ -835,15 +836,18 @@ async fn pending_watch_cannot_release_another_viewer_or_count_a_replacement() {
                 tokio::task::yield_now().await;
             }
             stop().await;
-            assert_eq!(entry.watched.borrow().get("t1").map(|d| d.viewers), Some(1));
+            assert_eq!(
+                entry.state.borrow().watched.get("t1").map(|d| d.viewers),
+                Some(1)
+            );
             let replacement = start();
             tokio::task::yield_now().await;
             release.send(()).expect("resume");
             pending.await.expect("first attempt");
             replacement.await.expect("replacement");
-            assert_eq!(entry.watched.borrow()["t1"].viewers, 2);
+            assert_eq!(entry.state.borrow().watched["t1"].viewers, 2);
             stop().await;
-            assert_eq!(entry.watched.borrow()["t1"].viewers, 1);
+            assert_eq!(entry.state.borrow().watched["t1"].viewers, 1);
         })
         .await;
 }
@@ -855,7 +859,7 @@ async fn resize_reports_executor_outcome_and_fences_superseded_requests() {
             let (_root, hub, browser) = hub().await;
             let (peer, wire) = testing::peer(1024 * 1024);
             hub.service(LOCAL_EXECUTOR_ID).await.unwrap();
-            hub.entry(LOCAL_EXECUTOR_ID).service.take();
+            hub.entry(LOCAL_EXECUTOR_ID).disconnect();
             let (release, held) = oneshot::channel();
             browser.hold_subscription.replace(Some(held));
             let submit = |id: &str, runtime: &str| {
@@ -1181,7 +1185,7 @@ async fn passive_subscription_recovers_after_busy() {
             browser.busy.set(true);
             hub.availability_changed(LOCAL_EXECUTOR_ID, ExecutorAvailability::Ready);
             tokio::time::sleep(Duration::from_secs(3)).await;
-            assert!(hub.entry(LOCAL_EXECUTOR_ID).service.borrow().is_some());
+            assert!(hub.entry(LOCAL_EXECUTOR_ID).service().is_some());
         })
         .await;
 }
@@ -1342,12 +1346,15 @@ async fn closing_socket_unwatches_hosts_independently() {
             let second = Rc::new(FakeBrowser::default());
             let remote = "22222222-2222-4222-8222-222222222222";
             let entry = hub.entry(remote);
-            entry.service.replace(Some(second.clone()));
-            entry.sink.replace(Some(Rc::new(super::HubSink {
-                hub: Rc::downgrade(&hub),
-                executor_id: remote.into(),
-                generation: entry.generation.get(),
-            })));
+            let generation = entry.state.borrow().generation;
+            entry.state.borrow_mut().subscription = super::BrowserSubscription::Active {
+                service: second.clone(),
+                sink: Rc::new(super::HubSink {
+                    hub: Rc::downgrade(&hub),
+                    executor_id: remote.into(),
+                    generation,
+                }),
+            };
             hub.message(
                 &peer,
                 Some(BrowserStreamClientMessage::BrowserWatch {
@@ -1364,7 +1371,7 @@ async fn closing_socket_unwatches_hosts_independently() {
             hub.closed(&peer);
             tokio::task::yield_now().await;
             assert!(first.hold_watch.borrow().is_none());
-            assert!(entry.watched.borrow().is_empty());
+            assert!(entry.state.borrow().watched.is_empty());
             assert_eq!(second.watches.borrow().last(), Some(&("t2".into(), false)));
             release.send(()).expect("release");
         })
@@ -1379,7 +1386,7 @@ async fn input_keeps_order_during_held_rewatch() {
             let (peer, _wire) = testing::peer(1024 * 1024);
             hub.message(&peer, Some(watch("t1"))).await;
             tokio::task::yield_now().await;
-            hub.entry(LOCAL_EXECUTOR_ID).service.take();
+            hub.entry(LOCAL_EXECUTOR_ID).disconnect();
             let (release, held) = oneshot::channel();
             browser.hold_watch.replace(Some(held));
             let send = |text: &'static str| {
@@ -1424,7 +1431,7 @@ async fn reconnect_skips_demand_removed_while_another_watch_waits() {
                 hub.message(&peer, Some(watch(id))).await;
             }
             tokio::task::yield_now().await;
-            hub.entry(LOCAL_EXECUTOR_ID).service.take();
+            hub.entry(LOCAL_EXECUTOR_ID).disconnect();
             let (release, held) = oneshot::channel();
             browser.hold_watch.replace(Some(held));
             let recovering = hub.clone();
@@ -1650,7 +1657,7 @@ async fn an_unwatch_during_a_pending_watch_leaves_the_executor_unwatched() {
                 hub.entries
                     .borrow()
                     .get(LOCAL_EXECUTOR_ID)
-                    .is_none_or(|entry| entry.watched.borrow().is_empty())
+                    .is_none_or(|entry| entry.state.borrow().watched.is_empty())
             );
         })
         .await;
@@ -2018,6 +2025,44 @@ async fn forwarded_browser_requests_answer_like_the_synthetic_requests_they_repl
                     );
                 }
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn disconnect_releases_the_service_after_invalidating_its_generation() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, hub, _) = hub().await;
+            let entry = hub.entry(LOCAL_EXECUTOR_ID);
+            let weak = Rc::downgrade(&entry);
+            let observed = Rc::new(Cell::new(false));
+            let called = observed.clone();
+            let generation = entry.state.borrow().generation;
+            let retirement = garcon_base::subscription::Subscription::new(move || {
+                let entry = weak.upgrade().unwrap();
+                assert!(
+                    entry.state.try_borrow_mut().is_ok(),
+                    "browser retirement retained the entry borrow"
+                );
+                assert!(entry.service().is_none());
+                assert!(entry.sink().is_none());
+                assert_ne!(entry.state.borrow().generation, generation);
+                called.set(true);
+            });
+            entry.state.borrow_mut().subscription = super::BrowserSubscription::Active {
+                service: Rc::new(FakeBrowser {
+                    _retirement: Some(retirement),
+                    ..Default::default()
+                }),
+                sink: Rc::new(super::HubSink {
+                    hub: Rc::downgrade(&hub),
+                    executor_id: LOCAL_EXECUTOR_ID.into(),
+                    generation,
+                }),
+            };
+            hub.availability_changed(LOCAL_EXECUTOR_ID, super::ExecutorAvailability::Offline);
+            assert!(observed.get());
         })
         .await;
 }
