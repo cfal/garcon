@@ -767,3 +767,27 @@ fn chat_command_refusals_keep_their_bytes_status_and_headers() {
         }
     }
 }
+
+#[test]
+fn recorded_start_refusals_preserve_status_and_code_before_admission() {
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../garcon-contract/tests/cases/common/chat-command-contracts");
+    let mut count = 0;
+    for line in garcon_cases::read_case_text(&corpus).unwrap().lines() {
+        let row: Value = garcon_js::json::from_str(line).unwrap();
+        if row["fn"] != "parseStartChatCommandRequest" || row["result"]["$"] != "error" {
+            continue;
+        }
+        let input =
+            garcon_cases::unknown("parseStartChatCommandRequest", row["args"].get(0)).unwrap();
+        let error = super::start::decode_start(input.into_owned()).unwrap_err();
+        let response = start_failure(error).unwrap();
+        let body: Value = garcon_js::json::from_slice(response.body().as_deref().unwrap()).unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{}", row["id"]);
+        assert_eq!(body["errorCode"], "VALIDATION_FAILED", "{}", row["id"]);
+        assert_eq!(body["success"], false);
+        assert_eq!(body["retryable"], false);
+        count += 1;
+    }
+    assert_eq!(count, 47);
+}

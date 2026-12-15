@@ -26,19 +26,23 @@ struct StartResponse {
     relationships: PartialChatRelationships,
 }
 
+pub(super) fn decode_start(
+    body: serde_json::Value,
+) -> Result<StartChatCommandRequest, Box<dyn Error>> {
+    let decoded = match garcon_contract::command_request_validation::request_record(&body) {
+        Ok(_) => typed::<StartChatBody>(&body),
+        Err(error) => Err(validation(error).into()),
+    };
+    garcon_js::json::drop_value(body);
+    Ok(StartChatCommandRequest::try_from(decoded?).map_err(validation)?)
+}
+
 pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> {
     let start = Route::shared(Default::default(), move |mut request, context| {
         let commands = commands.clone();
         async move {
             let result: RouteResult = async {
-                let body = request.read_json_body().await?;
-                let decoded =
-                    match garcon_contract::command_request_validation::request_record(&body) {
-                        Ok(_) => typed::<StartChatBody>(&body),
-                        Err(error) => Err(validation(error).into()),
-                    };
-                garcon_js::json::drop_value(body);
-                let mut input = StartChatCommandRequest::try_from(decoded?).map_err(validation)?;
+                let mut input = decode_start(request.read_json_body().await?)?;
                 if context.browser_principal().is_none() {
                     input.origin = ClientChatStartOrigin::Cli;
                 }

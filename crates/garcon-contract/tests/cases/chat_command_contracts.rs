@@ -70,14 +70,15 @@ fn main_dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
 
 #[test]
 fn chat_command_contract_cases_match() {
-    recorded_cases(
+    let stats = garcon_cases::replay_with_expected_wildcards(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/chat-command-contracts"
         ),
-        "contract/chat-command-contracts.ts",
+        47,
         main_dispatch,
     );
+    assert_eq!(stats.passed, 423);
 }
 
 #[test]
