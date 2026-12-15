@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use garcon_contract::browser::{
@@ -24,7 +25,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use super::sessions::{HeldCallOptions, RemoteSessions};
 use super::wire::{decode, encode, own_rpc_error};
 
-const AUTOMATION_TIMEOUT_MS: f64 = 120_000.0;
+const AUTOMATION_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_STREAMS_PER_TAB: usize = 2;
 const MAX_STREAMS_PER_BULK: usize =
     garcon_contract::browser::BROWSER_MAX_TABS * MAX_STREAMS_PER_TAB;
@@ -300,7 +301,6 @@ impl RemoteBrowserService {
     ) -> ExecutorResult<()> {
         use garcon_interface::errors::AgentDeliveryOutcome;
         use garcon_interface::errors::executor_disconnect::as_agent_call_error;
-        use std::time::Duration;
         let mut delay = Duration::from_millis(50);
         let id = &request.target.tab_id;
         loop {
@@ -723,15 +723,27 @@ fn refresh_actor(actor: &mut BrowserActor, policy: BrowserAgentPolicy) {
 }
 
 fn automation_options(options: Option<ExecutorCallOptions>) -> HeldCallOptions {
-    let mut options = options.unwrap_or_default();
-    options.timeout_ms.get_or_insert(AUTOMATION_TIMEOUT_MS);
-    Some(options).into()
+    HeldCallOptions::with_default_timeout(options, AUTOMATION_TIMEOUT)
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::remote_client_worker_fixture::{Worker, reply};
     use super::*;
+
+    #[test]
+    fn automation_timeout_defaults_only_when_omitted() {
+        assert_eq!(automation_options(None).timeout_ms, Some(120_000.0));
+        for timeout_ms in [0.0, 1.25, 180_000.0] {
+            let options = automation_options(Some(ExecutorCallOptions {
+                timeout_ms: Some(timeout_ms),
+                dispatch_deadline: Some(5.5),
+                ..Default::default()
+            }));
+            assert_eq!(options.timeout_ms, Some(timeout_ms));
+            assert_eq!(options.dispatch_deadline, Some(5.5));
+        }
+    }
 
     struct Frames;
     impl BrowserEventSink for Frames {

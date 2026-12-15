@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -30,7 +31,7 @@ use super::{
     wire::{decode, encode, unknown_outcome},
 };
 
-const FILE_TRANSFER_TIMEOUT_MS: f64 = 30_000.0;
+const FILE_TRANSFER_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) struct RemoteFilesService(pub Rc<RemoteSessions>);
 
@@ -151,9 +152,7 @@ impl ExecutionFilesService for RemoteFilesService {
 }
 
 fn transfer_options(options: Option<ExecutorCallOptions>) -> HeldCallOptions {
-    let mut options = options.unwrap_or_default();
-    options.timeout_ms.get_or_insert(FILE_TRANSFER_TIMEOUT_MS);
-    Some(options).into()
+    HeldCallOptions::with_default_timeout(options, FILE_TRANSFER_TIMEOUT)
 }
 
 fn decode_file_read(value: &Value, limit: usize) -> Result<ExecutionFileRead, DomainError> {

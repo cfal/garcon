@@ -60,26 +60,30 @@ pub(super) struct HeldCallOptions {
     pub instance_id: Option<String>,
 }
 
-impl Default for HeldCallOptions {
-    fn default() -> Self {
+impl HeldCallOptions {
+    pub(super) fn with_default_timeout(
+        options: Option<ExecutorCallOptions>,
+        timeout: Duration,
+    ) -> Self {
+        let options = options.unwrap_or_default();
         Self {
-            signal: None,
-            timeout_ms: Some(DEFAULT_RPC_TIMEOUT_MS as f64),
-            dispatch_deadline: None,
+            signal: options.signal,
+            timeout_ms: Some(options.timeout_ms.unwrap_or(timeout.as_millis() as f64)),
+            dispatch_deadline: options.dispatch_deadline,
             instance_id: None,
         }
     }
 }
 
+impl Default for HeldCallOptions {
+    fn default() -> Self {
+        Self::from(None)
+    }
+}
+
 impl From<Option<ExecutorCallOptions>> for HeldCallOptions {
     fn from(options: Option<ExecutorCallOptions>) -> Self {
-        let options = options.unwrap_or_default();
-        Self {
-            signal: options.signal,
-            timeout_ms: options.timeout_ms.or(Some(DEFAULT_RPC_TIMEOUT_MS as f64)),
-            dispatch_deadline: options.dispatch_deadline,
-            instance_id: None,
-        }
+        Self::with_default_timeout(options, Duration::from_millis(DEFAULT_RPC_TIMEOUT_MS))
     }
 }
 
