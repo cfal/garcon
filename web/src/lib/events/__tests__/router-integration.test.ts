@@ -187,7 +187,6 @@ function createStores(overrides: Partial<EventRouterStores> = {}): EventRouterSt
 			setCurrentChatId: vi.fn(),
 			markTurnRunning: vi.fn(),
 			clearTurnStatus: vi.fn(),
-			setLoadingStatus: vi.fn(),
 			setIsSystemChatChange: vi.fn(),
 		},
 		conversationUi: new ConversationUiState(),

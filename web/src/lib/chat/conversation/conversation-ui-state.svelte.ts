@@ -22,8 +22,12 @@ import { untrack } from 'svelte';
 
 const EMPTY_PENDING_PERMISSIONS: readonly PendingPermissionRequest[] = Object.freeze([]);
 
-function isLocalPlanExit(request: PendingPermissionRequest): boolean {
-	return request.requestedTool.type === 'exit-plan-mode-tool-use' && !request.control;
+function planExitsWithoutControls(
+	requests: readonly PendingPermissionRequest[],
+): PendingPermissionRequest[] {
+	return requests.filter(
+		(request) => request.requestedTool.type === 'exit-plan-mode-tool-use' && !request.control,
+	);
 }
 
 function pruneByChatId<T>(records: Record<string, T>, removed: (chatId: string) => boolean): Record<string, T> {
@@ -145,12 +149,7 @@ export class ConversationUiState implements ConversationUiPort {
 	}
 
 	clearTurnPermissionRequests(): void {
-		const chatId = this.activeTransientChatId;
-		if (chatId) {
-			this.clearTurnPermissionRequestsForChat(chatId);
-			return;
-		}
-		this.unassignedPendingPermissionRequests = this.unassignedPendingPermissionRequests.filter(isLocalPlanExit);
+		this.setPendingPermissionRequests(planExitsWithoutControls);
 	}
 
 	pendingPermissionsFor(chatId: string): readonly PendingPermissionRequest[] {
@@ -169,9 +168,7 @@ export class ConversationUiState implements ConversationUiPort {
 	}
 
 	clearTurnPermissionRequestsForChat(chatId: string): void {
-		this.updatePendingPermissionsForChat(chatId, (requests) =>
-			requests.filter(isLocalPlanExit),
-		);
+		this.updatePendingPermissionsForChat(chatId, planExitsWithoutControls);
 	}
 
 	setPendingViewChat(chat: PendingViewChat | null): void {
@@ -437,7 +434,7 @@ export class ConversationUiState implements ConversationUiPort {
 		const snapshot = this.getTransientFeed(chatId);
 		if (!snapshot) return;
 		const transientPermissions = pendingPermissionsFromTransientFeed(snapshot);
-		const localPlanExits = this.pendingPermissionsFor(chatId).filter(isLocalPlanExit);
+		const localPlanExits = planExitsWithoutControls(this.pendingPermissionsFor(chatId));
 		this.#setPendingPermissionsForChat(
 			chatId,
 			this.#mergePermissionRequests(localPlanExits, transientPermissions),

@@ -28,7 +28,6 @@ export interface ConversationRouterStoreDeps {
 		| 'setCurrentChatId'
 		| 'markTurnRunning'
 		| 'clearTurnStatus'
-		| 'setLoadingStatus'
 		| 'setIsSystemChatChange'
 	>;
 	conversationUi: ConversationUiPort;
@@ -124,7 +123,6 @@ export function buildRouterStores(deps: ConversationRouterStoreDeps): EventRoute
 			setCurrentChatId: (id) => deps.lifecycle.setCurrentChatId(id),
 			markTurnRunning: (chatId) => deps.lifecycle.markTurnRunning(chatId),
 			clearTurnStatus: (chatId) => deps.lifecycle.clearTurnStatus(chatId),
-			setLoadingStatus: (s) => deps.lifecycle.setLoadingStatus(s),
 			setIsSystemChatChange: (v) => deps.lifecycle.setIsSystemChatChange(v),
 		},
 		conversationUi: deps.conversationUi,
