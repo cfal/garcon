@@ -27,6 +27,7 @@ const scriptGroups = [
 		rows: {
 			chat_id: m.script_permissions_rule_chat_id,
 			persist: m.script_permissions_rule_persist,
+			add_row: m.script_permissions_rule_add_row,
 		},
 	},
 	{
@@ -62,6 +63,15 @@ const scriptGroups = [
 			list_chats: m.script_permissions_rule_list_chats,
 			search_transcripts: m.script_permissions_rule_search_transcripts,
 			read_chat: m.script_permissions_rule_read_chat,
+			read_chat_details: m.script_permissions_rule_read_chat_details,
+			add_row_other: m.script_permissions_rule_add_row_other,
+			chat_status: m.script_permissions_rule_chat_status,
+			discover_agents: m.script_permissions_rule_discover_agents,
+			manage_chats: m.script_permissions_rule_manage_chats,
+			read_schedules: m.script_permissions_rule_read_schedules,
+			manage_schedules: m.script_permissions_rule_manage_schedules,
+			export_chat: m.script_permissions_rule_export_chat,
+			fork_chat: m.script_permissions_rule_fork_chat,
 		},
 	},
 ] as const satisfies readonly PermissionGroupLabels<ScriptPermissionKey>[];

@@ -43,6 +43,16 @@ export const SCRIPT_PERMISSION_BUILT_INS = {
 	list_chats: 'deny',
 	search_transcripts: 'deny',
 	read_chat: 'deny',
+	read_chat_details: 'deny',
+	add_row: 'deny',
+	add_row_other: 'deny',
+	chat_status: 'deny',
+	discover_agents: 'deny',
+	manage_chats: 'deny',
+	read_schedules: 'deny',
+	manage_schedules: 'deny',
+	export_chat: 'deny',
+	fork_chat: 'deny',
 } as const satisfies Record<ScriptPermissionKey, ScriptPermissionValue>;
 
 export function scriptPermissionSupportsAsk(key: ScriptPermissionKey): boolean {

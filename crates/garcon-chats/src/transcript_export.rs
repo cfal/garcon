@@ -203,9 +203,27 @@ impl TranscriptExportService {
         }
     }
 
+    pub async fn document_page(
+        &self,
+        request: crate::transcript_rendering::DocumentPageRequest,
+        bytes: Vec<u8>,
+        signal: &CancellationToken,
+    ) -> LedgerResult<garcon_contract::script::ScriptExportChatResult> {
+        self.rendering.document_page(request, bytes, signal).await
+    }
+
     pub async fn export(
         &self,
         request: TranscriptExportRequest,
+        signal: &CancellationToken,
+    ) -> LedgerResult<Vec<u8>> {
+        self.export_for_page(request, None, signal).await
+    }
+
+    pub async fn export_for_page(
+        &self,
+        request: TranscriptExportRequest,
+        page: Option<&crate::transcript_rendering::DocumentPageRequest>,
         signal: &CancellationToken,
     ) -> LedgerResult<Vec<u8>> {
         let summary = self
@@ -226,27 +244,49 @@ impl TranscriptExportService {
             agent_id: chat.agent_id,
             model: chat.model,
         };
-        self.transcripts
-            .with_stored_snapshot(
-                &request.chat_id,
-                |snapshot| async move {
-                    self.rendering
-                        .render_transcript_export(
-                            TranscriptExportDocumentRequest {
-                                chat,
-                                transcript_view_id: snapshot.transcript_view_id.as_str().to_owned(),
-                                last_ordinal: snapshot.last_ordinal,
-                                generated_at: to_iso_string(self.clock.now_ms())?,
-                                format: request.format,
-                                exclusions: request.exclusions,
-                            },
-                            snapshot.rows,
-                            Some(signal),
-                        )
-                        .await
-                },
-                Some(TranscriptReadSignal::new(signal)),
-            )
-            .await
+        with_document_snapshot(
+            &self.transcripts,
+            page,
+            &request.chat_id,
+            |snapshot| async move {
+                self.rendering
+                    .render_transcript_export(
+                        TranscriptExportDocumentRequest {
+                            chat,
+                            transcript_view_id: snapshot.transcript_view_id.as_str().to_owned(),
+                            last_ordinal: snapshot.last_ordinal,
+                            generated_at: to_iso_string(self.clock.now_ms())?,
+                            format: request.format,
+                            exclusions: request.exclusions,
+                        },
+                        snapshot.rows,
+                        Some(signal),
+                    )
+                    .await
+            },
+            signal,
+        )
+        .await
+    }
+}
+
+pub(crate) async fn with_document_snapshot<T, Work>(
+    reader: &TranscriptViewReader,
+    page: Option<&crate::transcript_rendering::DocumentPageRequest>,
+    chat_id: &str,
+    work: impl FnOnce(garcon_ledger::view_reader::StoredTranscriptSnapshot) -> Work,
+    signal: &CancellationToken,
+) -> LedgerResult<T>
+where
+    Work: Future<Output = LedgerResult<T>>,
+{
+    let caller = Some(TranscriptReadSignal::new(signal));
+    match page {
+        Some(page) => {
+            reader
+                .with_stored_snapshot_through(chat_id, page.through()?, work, caller)
+                .await
+        }
+        None => reader.with_stored_snapshot(chat_id, work, caller).await,
     }
 }

@@ -43,15 +43,15 @@ impl ReadOwner {
     }
 }
 
-struct TranscriptReadCustody {
+pub(super) struct TranscriptReadCustody {
     chat: ChatId,
     key: LedgerKey,
-    view: TranscriptViewId,
+    pub(super) view: TranscriptViewId,
     owner: ReadOwner,
 }
 
 impl TranscriptReadCustody {
-    async fn capture(
+    pub(super) async fn capture(
         registry: &ChatRegistry,
         store: &Rc<TranscriptLedgerStore>,
         chat: &ChatId,
@@ -73,7 +73,11 @@ impl TranscriptReadCustody {
         (allowed() && target.is_current(registry, store)).then_some(target)
     }
 
-    fn is_current(&self, registry: &ChatRegistry, store: &TranscriptLedgerStore) -> bool {
+    pub(super) fn is_current(
+        &self,
+        registry: &ChatRegistry,
+        store: &TranscriptLedgerStore,
+    ) -> bool {
         ReadOwner::capture(registry, &self.chat).as_ref() == Some(&self.owner)
             && store
                 .capture_chat_key(&self.chat)
@@ -83,7 +87,7 @@ impl TranscriptReadCustody {
                 .is_ok_and(|view| view.is_some_and(|view| view.view_id == self.view))
     }
 
-    async fn pin(
+    pub(super) async fn pin(
         &self,
         registry: &ChatRegistry,
         store: &Rc<TranscriptLedgerStore>,
@@ -101,10 +105,30 @@ impl TranscriptReadCustody {
         .then_some(pin)
     }
 
-    fn approval_digest(
+    pub(super) fn projection_binding(
+        &self,
+        options: &impl serde::Serialize,
+    ) -> ExecutorResult<[u8; 32]> {
+        digest(&(
+            &self.chat,
+            self.key.epoch,
+            self.key.incarnation_id(),
+            self.view.as_str(),
+            &self.owner.executor_id,
+            &self.owner.epoch,
+            self.owner.revision,
+            options,
+        ))
+    }
+
+    pub(super) fn executor_id(&self) -> &str {
+        &self.owner.executor_id
+    }
+
+    pub(super) fn approval_digest(
         &self,
         registry: &ChatRegistry,
-        request: &ReadChatRequest,
+        request: &impl serde::Serialize,
     ) -> ExecutorResult<[u8; 32]> {
         digest(&(
             request,
@@ -168,8 +192,11 @@ impl Operations {
         let scope = &self.scope;
         let origin = &request.invocation.origin;
         let target_id = &input.chat_id;
-        let key = ScriptPermissionKey::ReadChat;
-        self.preflight(request, &[key])?;
+        let mut rules = vec![ScriptPermissionKey::ReadChat];
+        if !input.included_categories.is_empty() {
+            rules.push(ScriptPermissionKey::ReadChatDetails);
+        }
+        self.preflight(request, &rules)?;
         let deadline = request.budget.deadline();
         let allowed = || {
             !request.signal.is_cancelled()
@@ -195,9 +222,9 @@ impl Operations {
             .approval_digest(&scope.chats, &input)
             .map_err(|_| read_error(request.index))?;
         let authority = self
-            .authorize_workspace(
+            .authorize_workspace_rules(
                 request,
-                key,
+                rules,
                 "Read a window in the selected chat",
                 vec![
                     details,

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -60,6 +60,7 @@ pub struct SettingsStoreOptions {
 pub struct SettingsStore {
     file_path: PathBuf,
     current: RefCell<Rc<ProjectSettings>>,
+    script_authority_generation: Cell<uuid::Uuid>,
     write_lock: KeyedLock,
     persistence: Persistence,
     catalog_mutations: DetachedWrites,
@@ -112,6 +113,7 @@ impl SettingsStore {
         let store = Rc::new(Self {
             file_path,
             current: RefCell::new(Rc::new(settings)),
+            script_authority_generation: Cell::new(uuid::Uuid::new_v4()),
             write_lock: KeyedLock::new(),
             persistence: Persistence::default(),
             catalog_mutations: DetachedWrites::new(),
@@ -124,6 +126,18 @@ impl SettingsStore {
             store.write_candidate(store.snapshot(), Vec::new()).await?;
         }
         Ok(store)
+    }
+
+    pub fn script_authority_generation(&self) -> Option<String> {
+        self.confirmed_snapshot()
+            .map(|_| self.script_authority_generation.get().to_string())
+    }
+
+    fn replace_settings(&self, next: Rc<ProjectSettings>) {
+        let previous = self.current.replace(next.clone());
+        if super::script_permissions_store::script_authority_changed(&previous, &next) {
+            self.script_authority_generation.set(uuid::Uuid::new_v4());
+        }
     }
 
     pub fn snapshot(&self) -> Rc<ProjectSettings> {
@@ -149,7 +163,7 @@ impl SettingsStore {
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
                 let (settings, migrated) = read(&self.file_path).await?;
                 let settings = Rc::new(settings);
-                self.current.replace(Rc::clone(&settings));
+                self.replace_settings(Rc::clone(&settings));
                 self.pending.replace(None);
                 if migrated {
                     self.write_candidate(Rc::clone(&settings), Vec::new())
@@ -271,11 +285,11 @@ impl SettingsStore {
                     .providers
                     .extend(generation_references(&candidate, "apiProviderId"));
                 pending.notifications.extend(notifications);
-                self.current.replace(candidate);
+                self.replace_settings(candidate);
             }
             return Err(error.cause.into());
         }
-        self.current.replace(candidate);
+        self.replace_settings(candidate);
         drop(providers);
         self.publish(notifications)
     }

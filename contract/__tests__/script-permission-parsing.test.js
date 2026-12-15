@@ -11,6 +11,19 @@ import {
 	SCRIPT_PERMISSION_KEYS,
 } from '../script-permissions.ts';
 
+test('interactive script rules default to deny and accept explicit approval', () => {
+	const keys = [
+		'add_row', 'add_row_other', 'chat_status', 'discover_agents', 'manage_chats',
+		'read_schedules', 'manage_schedules', 'export_chat', 'fork_chat', 'read_chat_details',
+	];
+	for (const key of keys) {
+		expect(SCRIPT_PERMISSION_BUILT_INS[key]).toBe('deny');
+		const policy = { mode: 'custom', rules: { [key]: 'ask' } };
+		expect(parseScriptPermissions(policy)).toEqual(policy);
+		expect(parseScriptPermissions({ mode: 'custom', rules: { [key]: 'bypass' } })).toBeNull();
+	}
+});
+
 const operation = { summary: 'Start a child', details: ['Executor: Synthetic host', 'Project: /fixture'] };
 const snapshot = {
 	chatId: '1700000000000001',

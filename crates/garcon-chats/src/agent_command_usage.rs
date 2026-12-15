@@ -108,6 +108,14 @@ enum ScriptOperationFamily {
     List,
     Search,
     Read,
+    AddRow,
+    ChatStatus,
+    DiscoverAgents,
+    ManageChats,
+    ReadSchedules,
+    ManageSchedules,
+    ExportChat,
+    ForkChat,
     ReadTickets,
     WriteTickets,
 }
@@ -126,6 +134,25 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             ScriptCall::ListChats(_) => Self::List,
             ScriptCall::SearchTranscripts(_) => Self::Search,
             ScriptCall::ReadChat(_) => Self::Read,
+            ScriptCall::AddRow(_) => Self::AddRow,
+            ScriptCall::ChatStatus(_) => Self::ChatStatus,
+            ScriptCall::ListAgents(_) | ScriptCall::ListModels(_) => Self::DiscoverAgents,
+            ScriptCall::RenameChat(_)
+            | ScriptCall::ArchiveChat(_)
+            | ScriptCall::UnarchiveChat(_)
+            | ScriptCall::PinChat(_)
+            | ScriptCall::UnpinChat(_)
+            | ScriptCall::SetTags(_) => Self::ManageChats,
+            ScriptCall::ListSchedules(_)
+            | ScriptCall::GetSchedule(_)
+            | ScriptCall::ScheduleHistory(_) => Self::ReadSchedules,
+            ScriptCall::CreateSchedule(_)
+            | ScriptCall::UpdateSchedule(_)
+            | ScriptCall::EnableSchedule(_)
+            | ScriptCall::DisableSchedule(_)
+            | ScriptCall::DeleteSchedule(_) => Self::ManageSchedules,
+            ScriptCall::ExportChat(_) | ScriptCall::Handoff(_) => Self::ExportChat,
+            ScriptCall::ForkChat(_) => Self::ForkChat,
             ScriptCall::TicketRead { .. } => Self::ReadTickets,
             ScriptCall::TicketWrite { .. } => Self::WriteTickets,
         }

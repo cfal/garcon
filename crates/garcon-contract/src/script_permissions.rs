@@ -29,10 +29,20 @@ pub enum ScriptPermissionKey {
     ListChats,
     SearchTranscripts,
     ReadChat,
+    ReadChatDetails,
+    AddRow,
+    AddRowOther,
+    ChatStatus,
+    DiscoverAgents,
+    ManageChats,
+    ReadSchedules,
+    ManageSchedules,
+    ExportChat,
+    ForkChat,
 }
 
 impl ScriptPermissionKey {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 26] = [
         Self::ChatId,
         Self::Persist,
         Self::Children,
@@ -49,23 +59,49 @@ impl ScriptPermissionKey {
         Self::ListChats,
         Self::SearchTranscripts,
         Self::ReadChat,
+        Self::ReadChatDetails,
+        Self::AddRow,
+        Self::AddRowOther,
+        Self::ChatStatus,
+        Self::DiscoverAgents,
+        Self::ManageChats,
+        Self::ReadSchedules,
+        Self::ManageSchedules,
+        Self::ExportChat,
+        Self::ForkChat,
     ];
 
     pub const fn supports_ask(self) -> bool {
         !matches!(self, Self::ChatId | Self::Persist | Self::Children)
     }
 
+    const fn interactive_only(self) -> bool {
+        matches!(
+            self,
+            Self::ReadChatDetails
+                | Self::AddRow
+                | Self::AddRowOther
+                | Self::ChatStatus
+                | Self::DiscoverAgents
+                | Self::ManageChats
+                | Self::ReadSchedules
+                | Self::ManageSchedules
+                | Self::ExportChat
+                | Self::ForkChat
+        )
+    }
+
     pub const fn is_workspace_read(self) -> bool {
         matches!(
             self,
             Self::ListChats | Self::SearchTranscripts | Self::ReadChat
-        )
+        ) || (self.interactive_only() && !matches!(self, Self::AddRow))
     }
 
     pub const fn default_value(self) -> ScriptPermissionValue {
         match self {
             Self::ChangeTarget | Self::RemoveAgent | Self::Schedule => ScriptPermissionValue::Ask,
-            key if key.is_workspace_read() => ScriptPermissionValue::Deny,
+            key if key.interactive_only() || key.is_workspace_read() => ScriptPermissionValue::Deny,
             _ => ScriptPermissionValue::Allow,
         }
     }
@@ -284,7 +320,8 @@ pub fn resolve_script_policy(
             } else if key.is_workspace_read() && !limits.allow_workspace_reads {
                 Some(ScriptRuleConstraint::ExecutorLimit)
             } else if profile == ScriptTurnProfile::EmitOnly
-                || (profile == ScriptTurnProfile::Unattended && value == ScriptPermissionValue::Ask)
+                || (profile == ScriptTurnProfile::Unattended
+                    && (key.interactive_only() || value == ScriptPermissionValue::Ask))
             {
                 Some(ScriptRuleConstraint::TurnProfile)
             } else {

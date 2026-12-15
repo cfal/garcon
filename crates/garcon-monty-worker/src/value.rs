@@ -230,6 +230,20 @@ fn valid_script_arity(name: &str, arity: usize) -> bool {
         "resume_agent" | "send_message" => (2..=3).contains(&arity),
         "stop_agent" | "search_transcripts" | "read_chat" => (1..=2).contains(&arity),
         "children" | "list_chats" => arity <= 1,
-        _ => name.starts_with("tickets.") && arity == 1,
+        _ if name.starts_with("tickets.") => arity == 1,
+        _ => workspace_arity(name).is_some_and(|range| range.contains(&arity)),
+    }
+}
+
+pub(super) fn workspace_arity(name: &str) -> Option<std::ops::RangeInclusive<usize>> {
+    match name {
+        "chat_status" | "list_agents" | "archive_chat" | "unarchive_chat" | "pin_chat"
+        | "unpin_chat" | "list_schedules" | "schedule_history" | "export_chat" | "handoff" => {
+            Some(0..=1)
+        }
+        "add_row" | "list_models" | "rename_chat" | "set_tags" | "get_schedule"
+        | "create_schedule" | "update_schedule" | "enable_schedule" | "disable_schedule"
+        | "delete_schedule" | "fork_chat" => Some(1..=1),
+        _ => None,
     }
 }

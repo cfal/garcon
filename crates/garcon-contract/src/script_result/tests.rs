@@ -43,6 +43,22 @@ fn success(value: ScriptReturn) -> ScriptResultEnvelope {
 }
 
 #[test]
+fn workspace_effects_are_bound_to_mutating_operations() {
+    use crate::script::ScriptFunction;
+    let result = success(ScriptReturn::Null).with_effects(vec![ScriptEffect::Workspace {
+        call_index: 0,
+        operation: ScriptFunction::AddRow,
+        status: ScriptEffectStatus::Accepted,
+    }]);
+    let text = result.to_control_input().unwrap();
+    assert!(text.contains(r#""operation":"add_row""#));
+    assert_eq!(parse_script_result_notice(&text), Some(result.notice()));
+    for invalid in ["chat_status", "read_chat", "send_message", "unsupported"] {
+        assert!(parse_script_result_notice(&text.replace("add_row", invalid)).is_none());
+    }
+}
+
+#[test]
 fn unknown_effect_preserves_order_and_never_projects_receipt_data() {
     let mut result = ScriptResultEnvelope::failure(
         VIEW.into(),

@@ -7,10 +7,15 @@ import CliDefaultsEditor from '../CliDefaultsEditor.svelte';
 import ScriptPermissionsDialog from '../ScriptPermissionsDialog.svelte';
 import ScriptDefaultsEditor from '../ScriptDefaultsEditor.svelte';
 
+const workspaceRules = [
+	'list_chats', 'search_transcripts', 'read_chat', 'read_chat_details', 'add_row_other', 'chat_status',
+	'discover_agents', 'manage_chats', 'read_schedules', 'manage_schedules', 'export_chat', 'fork_chat',
+];
+
 function effectivePolicy(locked: boolean, saved: ScriptPermissions = { mode: 'global' }): EffectiveScriptPolicy {
 	return Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => {
 		const globalValue = SCRIPT_PERMISSION_BUILT_INS[key];
-		const constraint = locked && ['list_chats', 'search_transcripts', 'read_chat'].includes(key)
+		const constraint = locked && workspaceRules.includes(key)
 			? 'executor-limit' : undefined;
 		const override = saved.rules?.[key];
 		const value = constraint || saved.mode === 'off' ? 'deny'
@@ -48,6 +53,30 @@ function select(name: string): HTMLSelectElement {
 }
 
 describe('ScriptPermissionsDialog', () => {
+	it('allows approval for rows in this chat while the executor blocks workspace operations', async () => {
+		const callbacks = dialogCallbacks();
+		render(ScriptPermissionsDialog, {
+			...callbacks,
+			chatTitle: 'Synthetic chat',
+			saved: { mode: 'custom' },
+			effective: effectivePolicy(true),
+		});
+		const workspace = within(screen.getByRole('region', { name: 'Workspace' }));
+		const controls = workspace.getAllByRole('combobox');
+		expect(controls).toHaveLength(workspaceRules.length);
+		for (const control of controls) {
+			expect((control as HTMLSelectElement).disabled).toBe(true);
+		}
+		const row = select('Add a row to this chat');
+		expect(row.disabled).toBe(false);
+		expect(within(row).getByRole('option', { name: 'Ask' })).toBeTruthy();
+		await fireEvent.change(row, { target: { value: 'ask' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		expect(callbacks.onSave).toHaveBeenCalledExactlyOnceWith(
+			{ mode: 'custom', rules: { add_row: 'ask' } }, expect.any(AbortSignal), undefined,
+		);
+	});
+
 	it('does not resubmit an edited policy against a refreshed revision', async () => {
 		const callbacks = dialogCallbacks();
 		const { rerender } = render(ScriptPermissionsDialog, {
@@ -85,7 +114,7 @@ describe('ScriptPermissionsDialog', () => {
 		const delegation = within(screen.getByRole('region', { name: 'Delegation' }));
 		expect(delegation.queryByText('Ask')).toBeNull();
 		const workspace = within(screen.getByRole('region', { name: 'Workspace' }));
-		expect(workspace.getAllByText('Deny')).toHaveLength(3);
+		expect(workspace.getAllByText('Deny')).toHaveLength(workspaceRules.length);
 		expect(callbacks.onSave).not.toHaveBeenCalled();
 
 		await fireEvent.change(select('Mode'), { target: { value: 'custom' } });
@@ -115,7 +144,7 @@ describe('ScriptPermissionsDialog', () => {
 		expect(within(select('Read chat')).getByRole('option', { name: 'Ask' })).toBeTruthy();
 		await fireEvent.change(select('Mode'), { target: { value: 'off' } });
 		const wrapper = within(screen.getByRole('region', { name: 'This chat' }));
-		expect(wrapper.getAllByText('Deny')).toHaveLength(2);
+		expect(wrapper.getAllByText('Deny')).toHaveLength(3);
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(callbacks.onSave).toHaveBeenCalledExactlyOnceWith({ mode: 'off' }, expect.any(AbortSignal), undefined);
 	});
@@ -172,6 +201,9 @@ describe('workspace permission defaults', () => {
 		});
 		expect(select('Delete direct child').value).toBe('ask');
 		expect(select('Read chat').value).toBe('deny');
+		const details = select('Include extra categories (requires Read chat)');
+		expect(details.value).toBe('deny');
+		expect(within(details).getByRole('option', { name: 'Ask' })).toBeTruthy();
 		await fireEvent.change(select('Read chat'), { target: { value: 'ask' } });
 		await fireEvent.click(screen.getByRole('switch', { name: 'Allow workspace reads on Local' }));
 		await fireEvent.click(screen.getByRole('switch', { name: 'Enable scripts' }));

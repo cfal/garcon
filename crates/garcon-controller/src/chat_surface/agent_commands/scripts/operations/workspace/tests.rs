@@ -35,6 +35,15 @@ use crate::{
 
 use super::*;
 
+#[test]
+fn approval_preview_marks_long_details_without_splitting_utf8() {
+    let original = "界".repeat(1_000);
+    assert_eq!(approval_preview(original.clone()), original);
+    let preview = approval_preview("界".repeat(1_001));
+    assert!(preview.len() <= 3_000);
+    assert!(preview.ends_with("[preview truncated, 3003 bytes total]"));
+}
+
 const SOURCE: &str = "1796000000000500";
 const CHILD: &str = "1796000000000501";
 const OTHER: &str = "1796000000000502";

@@ -306,8 +306,13 @@ impl<Id: PartialEq> WorkflowWorkspaceCall<Id> {
                         .is_none_or(|filter| filter.len() <= MAX_WORKFLOW_CHAT_FILTER_BYTES)
             }
             Self::CaptureCheckpoint { .. } => true,
-            Self::SearchTranscripts { request } => accepts_script_search(request),
-            Self::ReadChat { request } => accepts_script_read(request),
+            Self::SearchTranscripts { request } => {
+                request.sort == crate::chat_search::ChatSearchSort::Relevance
+                    && accepts_script_search(request)
+            }
+            Self::ReadChat { request } => {
+                request.included_categories.is_empty() && accepts_script_read(request)
+            }
             Self::SendMessage { recipients, body } => {
                 (1..=MAX_GARCON_MESSAGE_RECIPIENTS).contains(&recipients.len())
                     && (1..=GARCON_MESSAGE_BODY_MAX_BYTES).contains(&body.len())
@@ -491,6 +496,35 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn interactive_transcript_options_do_not_expand_workflow_reads() {
+        use crate::chat_search::ChatSearchSort;
+        use crate::transcript_entry_categories::TranscriptEntryOptionalCategory;
+
+        let search = SearchTranscriptsRequest {
+            query: "synthetic".into(),
+            filter: None,
+            sort: ChatSearchSort::Activity,
+            offset: 0,
+            limit: 1,
+            snippet_limit: 1,
+        };
+        assert!(accepts_script_search(&search));
+        assert!(!WorkflowWorkspaceCall::<ChatId>::SearchTranscripts { request: search }.is_valid());
+
+        let read = ReadChatRequest {
+            chat_id: ChatId::parse_str("1796000000000001").unwrap(),
+            ordinal: None,
+            before: 0,
+            after: 0,
+            limit: Some(1),
+            included_categories: vec![TranscriptEntryOptionalCategory::ToolCalls],
+            transcript_view_id: None,
+        };
+        assert!(accepts_script_read(&read));
+        assert!(!WorkflowWorkspaceCall::ReadChat { request: read }.is_valid());
+    }
 
     #[test]
     fn simulated_chat_addresses_round_trip_only_in_evaluator_types() {

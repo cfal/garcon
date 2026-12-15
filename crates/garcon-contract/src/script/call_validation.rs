@@ -54,6 +54,27 @@ impl ScriptCall {
             }
             Self::SearchTranscripts(request) => accepts_script_search(request),
             Self::ReadChat(request) => accepts_script_read(request),
+            Self::AddRow(input) => input.is_valid(),
+            Self::ChatStatus(input) => input.is_valid(),
+            Self::ListAgents(input) => input.is_valid(),
+            Self::ListModels(input) => input.is_valid(),
+            Self::RenameChat(input) => input.is_valid(),
+            Self::ArchiveChat(input) => input.is_valid(),
+            Self::UnarchiveChat(input) => input.is_valid(),
+            Self::PinChat(input) => input.is_valid(),
+            Self::UnpinChat(input) => input.is_valid(),
+            Self::SetTags(input) => input.is_valid(),
+            Self::ListSchedules(input) => input.is_valid(),
+            Self::GetSchedule(input) => input.is_valid(),
+            Self::ScheduleHistory(input) => input.is_valid(),
+            Self::CreateSchedule(input) => input.is_valid(),
+            Self::UpdateSchedule(input) => input.is_valid(),
+            Self::EnableSchedule(input) => input.is_valid(),
+            Self::DisableSchedule(input) => input.is_valid(),
+            Self::DeleteSchedule(input) => input.is_valid(),
+            Self::ExportChat(input) => input.is_valid(),
+            Self::Handoff(input) => input.is_valid(),
+            Self::ForkChat(input) => input.is_valid(),
             Self::TicketWrite { reference, payload } => {
                 valid_ticket_reference(reference.as_deref())
                     && serde_json::to_value(payload).is_ok_and(|raw| {

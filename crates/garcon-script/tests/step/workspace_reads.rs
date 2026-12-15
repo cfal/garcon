@@ -162,6 +162,9 @@ fn reads_reject_scope_and_malformed_options_in_python_and_on_the_wire() {
         "return read_chat('1700000000000001', { 'ordinal': 1, 'after': 101})",
         "return read_chat('1700000000000001', { 'origin': 'forged'})",
         "return read_chat('1700000000000001', { 'included_categories': ['tools']})",
+        "return read_chat('1700000000000001', {'include': 'tools'})",
+        "return read_chat('1700000000000001', {'include': ['unknown']})",
+        "return search_transcripts('needle', {'sort': 'unknown'})",
         "return search_transcripts('needle', { 'limit': 101})",
         "return search_transcripts('needle', { 'scope': 'forged'})",
     ] {
@@ -169,7 +172,7 @@ fn reads_reject_scope_and_malformed_options_in_python_and_on_the_wire() {
     }
     for wire in [
         json!({"kind":"search_transcripts","query":"needle","sort":"relevance","limit":5,"offset":0,"snippetLimit":1,"origin":"forged"}),
-        json!({"kind":"search_transcripts","query":"needle","sort":"created","limit":5,"offset":0,"snippetLimit":1}),
+        json!({"kind":"search_transcripts","query":"needle","sort":"unknown","limit":5,"offset":0,"snippetLimit":1}),
         json!({"kind":"read_chat","chatId":"1700000000000001","origin":"forged"}),
         json!({"kind":"read_chat","chatId":"1700000000000001","ordinal":1,"limit":1}),
     ] {
@@ -177,5 +180,110 @@ fn reads_reject_scope_and_malformed_options_in_python_and_on_the_wire() {
             serde_json::from_value::<ScriptCall>(wire.clone()).is_err(),
             "{wire}"
         );
+    }
+}
+
+#[test]
+fn interactive_reads_select_categories_and_search_order() {
+    use garcon_contract::transcript_entry_categories::TranscriptEntryOptionalCategory::{
+        Reasoning, ToolCalls, ToolResults,
+    };
+    let ScriptCall::ReadChat(read) = next(&request(
+        "return read_chat('1700000000000001', {'include':['reasoning','tools','tool-calls']})",
+    )) else {
+        panic!()
+    };
+    assert_eq!(
+        read.included_categories,
+        [ToolCalls, ToolResults, Reasoning]
+    );
+    assert!(
+        garcon_script::read_chat_request("chat", Some(json!({"include":["reasoning"]}))).is_none()
+    );
+    for (name, expected) in [
+        ("activity", ChatSearchSort::Activity),
+        ("created", ChatSearchSort::Created),
+    ] {
+        let ScriptCall::SearchTranscripts(search) = next(&request(&format!(
+            "return search_transcripts('needle', {{'sort':'{name}'}})"
+        ))) else {
+            panic!()
+        };
+        assert_eq!(search.sort, expected);
+    }
+}
+
+#[test]
+fn workspace_calls_require_a_single_typed_dictionary_unless_optional() {
+    for name in [
+        "chat_status",
+        "list_agents",
+        "archive_chat",
+        "unarchive_chat",
+        "pin_chat",
+        "unpin_chat",
+        "list_schedules",
+        "schedule_history",
+        "export_chat",
+        "handoff",
+    ] {
+        let call = next(&request(&format!("return {name}()")));
+        assert_eq!(call.function().qualified_name(), name);
+    }
+    for source in [
+        "return add_row()",
+        "return list_models()",
+        "return chat_status({}, {})",
+        "return chat_status([])",
+        "return archive_chat({'chatId':'1700000000000001'})",
+        "return set_tags({'tags':[1]})",
+        "return schedule_history({'limit':0})",
+        "return fork_chat({'chat_id':'invalid'})",
+    ] {
+        fails(&request(source), ScriptErrorCode::InvalidArgument);
+    }
+}
+
+#[test]
+fn replay_checks_the_exact_operation_and_target_before_returning_plain_data() {
+    let mut script = request("return pin_chat({'chat_id':'1700000000000001'})");
+    let call = next(&script);
+    let mut answer = json!({"kind":"pin_chat","chat_id":"1700000000000001","success":true});
+    remember(&mut script, &call, answer.clone());
+    done(
+        &script,
+        json!({"chat_id":"1700000000000001","success":true}),
+    );
+    answer["kind"] = json!("unpin_chat");
+    remember(&mut script, &call, answer.clone());
+    fails(&script, ScriptErrorCode::HistoryMismatch);
+    answer["kind"] = json!("pin_chat");
+    answer["chat_id"] = json!("1700000000000002");
+    remember(&mut script, &call, answer);
+    fails(&script, ScriptErrorCode::HistoryMismatch);
+}
+
+#[test]
+fn required_workspace_options_round_trip_as_typed_calls() {
+    let definition = json!({"busy":"queue","body":"sample","schedule":{"type":"once","run_at_utc":"2030-01-01T00:00:00.000Z"}});
+    let change = json!({"schedule_id":"job","expected_revision":2});
+    for (name, options) in [
+        ("add_row", json!({"body":"sample"})),
+        ("list_models", json!({"agent_id":"sample"})),
+        ("rename_chat", json!({"title":"sample"})),
+        ("set_tags", json!({"tags":[]})),
+        ("get_schedule", json!({"schedule_id":"job"})),
+        ("create_schedule", json!({"definition":definition})),
+        (
+            "update_schedule",
+            json!({"definition":definition,"schedule_id":"job","expected_revision":2}),
+        ),
+        ("enable_schedule", change.clone()),
+        ("disable_schedule", change.clone()),
+        ("delete_schedule", change),
+        ("fork_chat", json!({"chat_id":"1700000000000001"})),
+    ] {
+        let call = next(&request(&format!("return {name}({options})")));
+        assert_eq!(call.function().qualified_name(), name);
     }
 }

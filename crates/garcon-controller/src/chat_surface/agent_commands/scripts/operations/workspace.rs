@@ -23,9 +23,37 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 
+mod discovery;
+mod exports;
+mod forks;
+mod metadata;
 mod read_chat;
+mod rows;
+mod schedules;
 #[cfg(test)]
 mod tests;
+
+fn approval_preview(mut text: String) -> String {
+    const LIMIT: usize = 3_000;
+    if text.len() > LIMIT {
+        let marker = format!("… [preview truncated, {} bytes total]", text.len());
+        text.truncate(text.floor_char_boundary(LIMIT - marker.len()));
+        text.push_str(&marker);
+    }
+    text
+}
+
+fn workspace_effect(
+    call_index: u32,
+    operation: garcon_contract::script::ScriptFunction,
+    status: ScriptEffectStatus,
+) -> ScriptEffect {
+    ScriptEffect::Workspace {
+        call_index,
+        operation,
+        status,
+    }
+}
 
 struct Authorized {
     approvals: Rc<ScriptApprovalBroker>,
@@ -374,6 +402,18 @@ impl Operations {
         details: Vec<String>,
         exact_digest: [u8; 32],
     ) -> Result<Authorized, ScriptResultError> {
+        self.authorize_workspace_rules(request, vec![key], summary, details, exact_digest)
+            .await
+    }
+
+    async fn authorize_workspace_rules(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        rules: Vec<ScriptPermissionKey>,
+        summary: &str,
+        details: Vec<String>,
+        exact_digest: [u8; 32],
+    ) -> Result<Authorized, ScriptResultError> {
         let origin = &request.invocation.origin;
         let function = function_name(&request.call);
         let source = to_policy_origin(origin).map_err(|_| {
@@ -387,10 +427,11 @@ impl Operations {
             digest(&(&request.call, exact_digest)).map_err(|_| read_error(request.index))?;
         let session_scope_digest = if matches!(
             &request.call,
-            ScriptCall::TicketWrite {
-                payload: TicketMutationPayload::CommentDelete { .. },
-                ..
-            }
+            ScriptCall::DeleteSchedule(_)
+                | ScriptCall::TicketWrite {
+                    payload: TicketMutationPayload::CommentDelete { .. },
+                    ..
+                }
         ) {
             None
         } else {
@@ -399,7 +440,7 @@ impl Operations {
         let operation = ScriptOperation {
             request_ordinal: request.invocation.ordinal,
             call_index: request.index,
-            rules: vec![key],
+            rules,
             exact_digest,
             session_scope_digest,
             presentation: ScriptApprovalPresentation {

@@ -5,6 +5,109 @@ use ScriptPermissionKey as Key;
 use ScriptPermissionValue::{Allow, Ask, Deny};
 
 #[test]
+fn interactive_extensions_require_explicit_permission_and_respect_executor_limits() {
+    let keys = [
+        Key::ReadChatDetails,
+        Key::AddRow,
+        Key::AddRowOther,
+        Key::ChatStatus,
+        Key::DiscoverAgents,
+        Key::ManageChats,
+        Key::ReadSchedules,
+        Key::ManageSchedules,
+        Key::ExportChat,
+        Key::ForkChat,
+    ];
+    let legacy = from_value(json!({
+        "mode": "custom",
+        "rules": {
+            "schedule": "allow",
+            "read_chat": "allow",
+            "send_message": "allow",
+            "copy_history": "allow"
+        }
+    }))
+    .unwrap();
+    let bypass = from_value(json!({"mode":"bypass"})).unwrap();
+    let ask = ScriptDefaults::try_from(BTreeMap::from(keys.map(|key| (key, Ask)))).unwrap();
+    let allow =
+        ScriptPermissions::custom(keys.map(|key| (key, ScriptRuleOverride::Allow)).into()).unwrap();
+    let defaults = ScriptDefaults::default();
+    let resolve = |global: &ScriptDefaults,
+                   permissions: &ScriptPermissions,
+                   allow_workspace_reads,
+                   profile| {
+        resolve_script_policy(
+            true,
+            global,
+            permissions,
+            ExecutorScriptLimits {
+                allow_workspace_reads,
+            },
+            profile,
+        )
+    };
+    let interactive = ScriptTurnProfile::Interactive;
+    let inherited = resolve(&defaults, &legacy, true, interactive);
+    let unchanged = resolve(&defaults, &bypass, true, interactive);
+    let approval = resolve(&ask, &ScriptPermissions::default(), true, interactive);
+    let bypassed = resolve(&ask, &bypass, true, interactive);
+    let limited = resolve(&defaults, &allow, false, interactive);
+    let unattended = resolve(&defaults, &allow, true, ScriptTurnProfile::Unattended);
+    for key in keys {
+        assert_eq!(inherited[&key].global_value, Deny);
+        assert_eq!(inherited[&key].value, Deny);
+        assert_eq!(unchanged[&key].value, Deny);
+        assert_eq!(approval[&key].value, Ask);
+        assert_eq!(bypassed[&key].value, Allow);
+        assert_eq!(unattended[&key].value, Deny);
+        assert_eq!(
+            unattended[&key].constraint,
+            Some(ScriptRuleConstraint::TurnProfile)
+        );
+        if key == Key::AddRow {
+            assert_eq!(limited[&key].value, Allow);
+            assert_eq!(limited[&key].constraint, None);
+        } else {
+            assert_eq!(limited[&key].value, Deny);
+            assert_eq!(
+                limited[&key].constraint,
+                Some(ScriptRuleConstraint::ExecutorLimit)
+            );
+        }
+    }
+}
+
+#[test]
+fn chat_details_require_both_read_permissions() {
+    let keys = [Key::ReadChat, Key::ReadChatDetails];
+    for (read, details, expected) in [
+        (Allow, Deny, Deny),
+        (Deny, Allow, Deny),
+        (Allow, Ask, Ask),
+        (Ask, Allow, Ask),
+        (Allow, Allow, Allow),
+    ] {
+        let defaults: ScriptDefaults = from_value(json!({
+            "read_chat": read,
+            "read_chat_details": details,
+        }))
+        .unwrap();
+        let policy = resolve_script_policy(
+            true,
+            &defaults,
+            &ScriptPermissions::default(),
+            ExecutorScriptLimits {
+                allow_workspace_reads: true,
+            },
+            ScriptTurnProfile::Interactive,
+        );
+        assert_eq!(required_script_permission(&policy, &keys), expected);
+        assert_eq!(required_script_permission(&policy, &[Key::ReadChat]), read);
+    }
+}
+
+#[test]
 fn bypass_only_replaces_global_ask_and_cannot_override_a_ceiling() {
     let global = ScriptDefaults::default();
     let bypass = from_value(json!({"mode":"bypass"})).unwrap();

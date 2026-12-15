@@ -175,6 +175,18 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         collection_revision: 8,
     };
     let version_json = json!({"store_id":"synthetic-store","collection_revision":8,"items":[]});
+    let metadata = |variant: fn(_) -> ScriptCallResult| {
+        workspace_answer(variant, json!({"chat_id":CHAT,"success":true}))
+    };
+    let schedule_write = |variant: fn(_) -> ScriptCallResult| {
+        workspace_answer(variant, json!({"revision":2,"schedule_id":"schedule-1"}))
+    };
+    let document = |variant: fn(_) -> ScriptCallResult| {
+        workspace_answer(
+            variant,
+            json!({"chat_id":CHAT,"document":"Example","total_bytes":7}),
+        )
+    };
     match call {
         ScriptCall::ChatId => (
             ScriptCallResult::ChatId {
@@ -314,6 +326,51 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
             });
             (ScriptCallResult::SearchTranscripts(Box::new(serde_json::from_value(wire).unwrap())), python)
         }
+        ScriptCall::AddRow(row) => workspace_answer(
+            ScriptCallResult::AddRow,
+            json!({"chat_id":row.chat_id.as_ref().map_or(CHAT, |id| id.as_str()),"transcript_view_id":"synthetic-view","ordinal":1,"duplicate":false}),
+        ),
+        ScriptCall::ChatStatus(_) => workspace_answer(
+            ScriptCallResult::ChatStatus,
+            json!({"chat_id":CHAT,"executor_id":"local","agent_id":"codex","phase":"idle","queue_count":0,"queue_paused":false}),
+        ),
+        ScriptCall::ListAgents(_) => workspace_answer(
+            ScriptCallResult::ListAgents,
+            json!({"executor_id":"local","items":[{"agent_id":"codex","label":"Example"}]}),
+        ),
+        ScriptCall::ListModels(_) => workspace_answer(
+            ScriptCallResult::ListModels,
+            json!({"executor_id":"local","items":[{"model":"example","label":"Example"}]}),
+        ),
+        ScriptCall::ListSchedules(_) => workspace_answer(
+            ScriptCallResult::ListSchedules,
+            json!({"revision":1,"items":[],"total":0}),
+        ),
+        ScriptCall::GetSchedule(_) => workspace_answer(
+            ScriptCallResult::GetSchedule,
+            json!({"revision":1,"schedule_id":"schedule-1","enabled":true,"definition":{"schedule":{"type":"once","run_at_utc":"2030-01-01T09:00:00.000Z"},"busy":"skip","body":"Check progress"}}),
+        ),
+        ScriptCall::ScheduleHistory(_) => workspace_answer(
+            ScriptCallResult::ScheduleHistory,
+            json!({"items":[]}),
+        ),
+        ScriptCall::ForkChat(_) => workspace_answer(
+            ScriptCallResult::ForkChat,
+            json!({"chat_id":"1700000000000002"}),
+        ),
+        ScriptCall::RenameChat(_) => metadata(ScriptCallResult::RenameChat),
+        ScriptCall::ArchiveChat(_) => metadata(ScriptCallResult::ArchiveChat),
+        ScriptCall::UnarchiveChat(_) => metadata(ScriptCallResult::UnarchiveChat),
+        ScriptCall::PinChat(_) => metadata(ScriptCallResult::PinChat),
+        ScriptCall::UnpinChat(_) => metadata(ScriptCallResult::UnpinChat),
+        ScriptCall::SetTags(_) => metadata(ScriptCallResult::SetTags),
+        ScriptCall::CreateSchedule(_) => schedule_write(ScriptCallResult::CreateSchedule),
+        ScriptCall::UpdateSchedule(_) => schedule_write(ScriptCallResult::UpdateSchedule),
+        ScriptCall::EnableSchedule(_) => schedule_write(ScriptCallResult::EnableSchedule),
+        ScriptCall::DisableSchedule(_) => schedule_write(ScriptCallResult::DisableSchedule),
+        ScriptCall::DeleteSchedule(_) => schedule_write(ScriptCallResult::DeleteSchedule),
+        ScriptCall::ExportChat(_) => document(ScriptCallResult::ExportChat),
+        ScriptCall::Handoff(_) => document(ScriptCallResult::Handoff),
         ScriptCall::ReadChat(request) => (
             ScriptCallResult::ReadChat(serde_json::from_value(json!({
                 "chatId":request.chat_id,"transcriptViewId":"synthetic-view","messages":[],"truncated":false
@@ -321,6 +378,16 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
             json!({"chat_id":request.chat_id,"transcript_view_id":"synthetic-view","messages":[],"truncated":false}),
         ),
     }
+}
+
+fn workspace_answer<T: serde::de::DeserializeOwned>(
+    result: fn(T) -> ScriptCallResult,
+    value: Value,
+) -> (ScriptCallResult, Value) {
+    (
+        result(serde_json::from_value(value.clone()).unwrap()),
+        value,
+    )
 }
 
 fn page(limit: u32, offset: u64) -> (Value, Value) {
@@ -460,8 +527,61 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         .skip(1)
         .map(|fence| fence.split_once("\n~~~").unwrap().0)
         .collect();
-    assert_eq!(examples.len(), ScriptFunction::all().count() + 3);
+    assert_eq!(examples.len(), ScriptFunction::all().count() + 5);
+    for function in ScriptFunction::all() {
+        let prefix = format!("return {}(", function.qualified_name());
+        assert!(
+            examples.iter().any(|source| source.starts_with(&prefix)),
+            "{prefix}"
+        );
+    }
+    assert!(text.contains("'include': ['tool-calls']"));
     run_examples(examples);
+}
+
+#[test]
+fn read_chat_example_replays_without_detail_permission() {
+    use garcon_contract::script::preamble::render_script_preamble;
+    use garcon_contract::script_permissions::{
+        ExecutorScriptLimits, ScriptDefaults, ScriptPermissionKey as Key,
+        ScriptPermissionValue as Value, ScriptPermissions, ScriptTurnProfile,
+        resolve_script_policy,
+    };
+
+    let profile = ScriptTurnProfile::Interactive;
+    let supported = [Key::ReadChat, Key::ReadChatDetails];
+    let render = |details| {
+        let defaults = ScriptDefaults::try_from(std::collections::BTreeMap::from([
+            (Key::ReadChat, Value::Allow),
+            (Key::ReadChatDetails, details),
+        ]))
+        .unwrap();
+        let policy = resolve_script_policy(
+            true,
+            &defaults,
+            &ScriptPermissions::default(),
+            ExecutorScriptLimits {
+                allow_workspace_reads: true,
+            },
+            profile,
+        );
+        render_script_preamble(&policy, profile, &supported).unwrap()
+    };
+    let basic = render(Value::Deny);
+    assert!(!basic.contains("'include'"));
+    let source = basic
+        .split_once("~~~python\n")
+        .unwrap()
+        .1
+        .split_once("\n~~~")
+        .unwrap()
+        .0;
+    assert!(source.starts_with("return read_chat("));
+    run_examples([source]);
+    let detailed = render(Value::Ask);
+    assert!(detailed.contains(source));
+    assert!(detailed.contains("'include': ['tool-calls']"));
+    assert_eq!(detailed.matches("asks for approval first").count(), 1);
 }
 
 #[test]

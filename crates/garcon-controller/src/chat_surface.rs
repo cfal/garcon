@@ -269,7 +269,15 @@ pub(crate) struct ChatReadStartup {
     pub ports: ChatReadPorts,
 }
 
+#[derive(Clone)]
+struct ScriptChatServices {
+    activity: Rc<ChatProcessingActivity>,
+    rows: Rc<ChatRowService>,
+    documents: artifacts::TranscriptDocuments,
+}
+
 pub(crate) struct ChatReadSurface {
+    script_services: ScriptChatServices,
     pub routes: RouteMap<Route>,
     pub projector: Rc<ChatListProjector>,
     pub reader: Rc<TranscriptViewReader>,
@@ -409,14 +417,22 @@ impl ChatReadStartup {
                 },
             )),
         });
+        let documents = self.artifacts.documents(&projector, &reader, &self.fitting);
+        let rows = Rc::new(ChatRowService {
+            registry: self.registry.clone(),
+            adoption: adoption.clone(),
+            ledger: self.transcript.service,
+            ownership_journal: self.ownership_journal,
+            chat_mutation_lock: self.chat_mutation_lock,
+            logger: self.logger,
+        });
         let routes = compose_routes([
             &self.artifacts.routes(
                 &self.registry,
                 &self.settings,
                 &metadata,
-                &projector,
+                &documents,
                 &reader,
-                &self.fitting,
             )?,
             &create_chat_list_routes(&Rc::new(ChatListRoutes {
                 registry: self.registry.clone(),
@@ -449,14 +465,7 @@ impl ChatReadStartup {
                 processing: processing.clone(),
                 resend_candidates: capture_resend_read,
             })),
-            &create_chat_row_routes(&Rc::new(ChatRowService {
-                registry: self.registry.clone(),
-                adoption: adoption.clone(),
-                ledger: self.transcript.service,
-                ownership_journal: self.ownership_journal,
-                chat_mutation_lock: self.chat_mutation_lock,
-                logger: self.logger,
-            })),
+            &create_chat_row_routes(&rows),
         ])?;
         let session_state = Rc::new(ChatSessionStateHandler {
             registry: self.registry.clone(),
@@ -471,6 +480,11 @@ impl ChatReadStartup {
             resend_candidates: resend_candidates.clone(),
         });
         Ok(ChatReadSurface {
+            script_services: ScriptChatServices {
+                activity: processing.clone(),
+                rows,
+                documents,
+            },
             routes,
             projector,
             reader,

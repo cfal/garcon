@@ -146,8 +146,11 @@ impl Scope {
 
     fn is_current(&self, origin: &ScriptInvocationOrigin) -> bool {
         let chat = origin.ledger_key.chat_id();
-        self.policy(origin.legacy)
-            .is_some_and(|policy| policy.policy_revision == origin.policy_revision)
+        self.policy(origin.legacy).is_some()
+            && self
+                .settings
+                .script_authority_generation()
+                .is_some_and(|generation| generation == origin.policy_revision)
             && !origin.lifetime.is_cancelled()
             && !origin.reply_chain.lifetime().is_cancelled()
             && !self.ownership.has_pending(chat)
@@ -198,7 +201,7 @@ impl Ports {
         garcon_execution::runtime_router::session_lifecycle::ScriptProducerOrigin,
     )> {
         let run = run?;
-        let policy = self.scope.policy(legacy)?;
+        self.scope.policy(legacy)?;
         let authority = self.scope.chats.script_policy(chat)?;
         if authority.script_permissions.mode() == ScriptPermissionMode::Off {
             return None;
@@ -223,7 +226,7 @@ impl Ports {
             } else {
                 producer.profile
             },
-            policy_revision: policy.policy_revision,
+            policy_revision: self.scope.settings.script_authority_generation()?,
             permissions: authority.script_permissions,
         };
         Some((origin, producer))
@@ -441,6 +444,8 @@ impl ChatScripts {
         scheduled: Rc<crate::scheduled_prompts::ScheduledPrompts>,
         tickets: Rc<garcon_stores::tickets::setup::TicketRuntime>,
         search: Rc<dyn garcon_chats::workspace_reads::ChatSearchDep>,
+        services: super::super::ScriptChatServices,
+        forks: Rc<garcon_execution::fork_commands::ForkCommands>,
     ) -> Self {
         let chats = execution.session_commands.support.chats.clone();
         let scope = Rc::new(Scope {
@@ -464,6 +469,13 @@ impl ChatScripts {
             coordinator: execution.runtime.coordinator.clone(),
             chains: ReplyChains::default(),
             operations: Operations {
+                agents: execution.runtime.registry.clone(),
+                chat_tags: execution.chat_tags.clone(),
+                activity: services.activity,
+                chat_rows: services.rows,
+                export_service: services.documents.export,
+                handoff_service: services.documents.handoff,
+                forks,
                 usage: usage.clone(),
                 scope,
                 approvals,

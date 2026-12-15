@@ -182,6 +182,7 @@ async fn uncertain_script_cutover_does_not_reenable_legacy_or_publish_script_aut
             .await
             .unwrap();
             let before = store.script_policy().unwrap();
+            let generation = store.script_authority_generation().unwrap();
             assert!(before.uses_legacy_categories());
             writer.failure.set(Some(true));
             assert!(
@@ -198,6 +199,7 @@ async fn uncertain_script_cutover_does_not_reenable_legacy_or_publish_script_aut
                     .is_err()
             );
             assert!(store.script_policy().is_none());
+            assert!(store.script_authority_generation().is_none());
             assert!(!store.feature_settings().agent_commands.scripts_enabled);
             assert!(
                 !store
@@ -208,6 +210,7 @@ async fn uncertain_script_cutover_does_not_reenable_legacy_or_publish_script_aut
             writer.failure.set(None);
             store.confirm_durability().await.unwrap();
             let confirmed = store.script_policy().unwrap();
+            assert_ne!(generation, store.script_authority_generation().unwrap());
             assert!(confirmed.scripts_enabled);
             assert!(
                 store

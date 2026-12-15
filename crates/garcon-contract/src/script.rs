@@ -4,12 +4,24 @@ use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
 mod call_validation;
+mod discovery;
+mod exports;
+mod forks;
 mod functions;
+mod metadata;
 mod operations;
 pub mod preamble;
+mod rows;
+mod schedules;
 mod value;
+pub use discovery::*;
+pub use exports::*;
+pub use forks::*;
 pub use functions::ScriptFunction;
+pub use metadata::*;
 pub use operations::*;
+pub use rows::*;
+pub use schedules::*;
 pub use value::{ScriptObject, ScriptValue, object_depth_is_valid};
 
 pub const SCRIPT_VERSION: u32 = 2;
@@ -246,6 +258,27 @@ pub enum ScriptCall {
         crate::workspace_reads::SearchTranscriptsRequest,
     ),
     ReadChat(#[serde(deserialize_with = "read_chat")] crate::workspace_reads::ReadChatRequest),
+    AddRow(ScriptAddRow),
+    ChatStatus(ScriptChatStatus),
+    ListAgents(ScriptListAgents),
+    ListModels(ScriptListModels),
+    RenameChat(ScriptRenameChat),
+    ArchiveChat(ScriptArchiveChat),
+    UnarchiveChat(ScriptUnarchiveChat),
+    PinChat(ScriptPinChat),
+    UnpinChat(ScriptUnpinChat),
+    SetTags(ScriptSetTags),
+    ListSchedules(ScriptListSchedules),
+    GetSchedule(ScriptGetSchedule),
+    ScheduleHistory(ScriptScheduleHistory),
+    CreateSchedule(ScriptCreateSchedule),
+    UpdateSchedule(ScriptUpdateSchedule),
+    EnableSchedule(ScriptEnableSchedule),
+    DisableSchedule(ScriptDisableSchedule),
+    DeleteSchedule(ScriptDeleteSchedule),
+    ExportChat(ScriptExportChat),
+    Handoff(ScriptHandoff),
+    ForkChat(ScriptForkChat),
     TicketWrite {
         #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
         reference: Option<String>,
@@ -270,7 +303,6 @@ fn ticket_mutation<'de, D: Deserializer<'de>>(
 pub fn accepts_script_search(input: &crate::workspace_reads::SearchTranscriptsRequest) -> bool {
     use crate::chat_search::{
         CHAT_SEARCH_MAX_OFFSET, CHAT_SEARCH_MAX_PAGE_SIZE, CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT,
-        ChatSearchSort,
     };
     input.query.len() <= 16 << 10
         && input.query.encode_utf16().count() <= 4096
@@ -279,7 +311,6 @@ pub fn accepts_script_search(input: &crate::workspace_reads::SearchTranscriptsRe
             .filter
             .as_ref()
             .is_none_or(|filter| filter.len() <= 4096)
-        && input.sort == ChatSearchSort::Relevance
         && input.offset <= CHAT_SEARCH_MAX_OFFSET
         && (1..=CHAT_SEARCH_MAX_PAGE_SIZE).contains(&u64::from(input.limit))
         && (1..=CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT).contains(&(input.snippet_limit as usize))
@@ -295,8 +326,15 @@ fn search_transcripts<'de, D: Deserializer<'de>>(
 }
 
 pub fn accepts_script_read<Id>(input: &crate::workspace_reads::ReadChatRequest<Id>) -> bool {
+    use crate::transcript_entry_categories::{
+        TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES, canonical_transcript_entry_optional_categories,
+    };
     use crate::workspace_reads::READ_CHAT_MAX_CONTEXT;
-    input.included_categories.is_empty()
+    input.included_categories.len() <= TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES.len()
+        && input.included_categories
+            == canonical_transcript_entry_optional_categories(
+                input.included_categories.iter().copied(),
+            )
         && input.transcript_view_id.as_ref().is_none_or(|view| {
             !view.trim().is_empty() && view.len() <= 512 && !view.chars().any(char::is_control)
         })
@@ -377,6 +415,27 @@ pub enum ScriptCallResult {
         Box<crate::chat_search::ChatSearchResponse>,
     ),
     ReadChat(crate::workspace_reads::ReadChatWindow),
+    AddRow(ScriptAddRowResult),
+    ChatStatus(ScriptChatStatusResult),
+    ListAgents(ScriptListAgentsResult),
+    ListModels(ScriptListModelsResult),
+    RenameChat(ScriptRenameChatResult),
+    ArchiveChat(ScriptArchiveChatResult),
+    UnarchiveChat(ScriptUnarchiveChatResult),
+    PinChat(ScriptPinChatResult),
+    UnpinChat(ScriptUnpinChatResult),
+    SetTags(ScriptSetTagsResult),
+    ListSchedules(ScriptListSchedulesResult),
+    GetSchedule(ScriptGetScheduleResult),
+    ScheduleHistory(ScriptScheduleHistoryResult),
+    CreateSchedule(ScriptCreateScheduleResult),
+    UpdateSchedule(ScriptUpdateScheduleResult),
+    EnableSchedule(ScriptEnableScheduleResult),
+    DisableSchedule(ScriptDisableScheduleResult),
+    DeleteSchedule(ScriptDeleteScheduleResult),
+    ExportChat(ScriptExportChatResult),
+    Handoff(ScriptHandoffResult),
+    ForkChat(ScriptForkChatResult),
     TicketWrite(crate::garcon_ticket_result::TicketMutationReceipt),
     TicketList(crate::tickets::TicketPage),
     TicketRead(Box<crate::tickets::TicketDetail>),

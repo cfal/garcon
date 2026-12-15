@@ -65,6 +65,11 @@ pub enum ScriptEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         next_run_at: Option<String>,
     },
+    Workspace {
+        call_index: u32,
+        status: ScriptEffectStatus,
+        operation: crate::script::ScriptFunction,
+    },
     TicketWrite {
         call_index: u32,
         status: ScriptEffectStatus,
@@ -131,6 +136,7 @@ impl ScriptEffect {
             | Self::StopAgent { status, .. }
             | Self::SendMessage { status, .. }
             | Self::Schedule { status, .. }
+            | Self::Workspace { status, .. }
             | Self::TicketWrite { status, .. } => *status,
         }
     }
@@ -142,11 +148,13 @@ impl ScriptEffect {
             | Self::StopAgent { call_index, .. }
             | Self::SendMessage { call_index, .. }
             | Self::Schedule { call_index, .. }
+            | Self::Workspace { call_index, .. }
             | Self::TicketWrite { call_index, .. } => *call_index,
         }
     }
 
     pub(super) fn is_valid(&self) -> bool {
+        use crate::script::ScriptFunction as Function;
         use ScriptEffectStatus::*;
         if self.index() as usize >= SCRIPT_MAX_CALLS {
             return false;
@@ -159,6 +167,25 @@ impl ScriptEffect {
         };
         let turn_ok = |value: &Option<String>| value.as_deref().is_none_or(is_command_uuid);
         match self {
+            Self::Workspace { operation, .. } => {
+                matches!(status, Accepted | Rejected | Unknown)
+                    && matches!(
+                        operation,
+                        Function::AddRow
+                            | Function::RenameChat
+                            | Function::ArchiveChat
+                            | Function::UnarchiveChat
+                            | Function::PinChat
+                            | Function::UnpinChat
+                            | Function::SetTags
+                            | Function::CreateSchedule
+                            | Function::UpdateSchedule
+                            | Function::EnableSchedule
+                            | Function::DisableSchedule
+                            | Function::DeleteSchedule
+                            | Function::ForkChat
+                    )
+            }
             Self::StartAgent {
                 reference,
                 chat_id,

@@ -127,6 +127,7 @@ impl Gate<'_> {
     }
     fn bind(&mut self, name: &str, symbol: Symbol) -> bool {
         if pinned(name)
+            || self.interactive_workspace_call(name)
             || self
                 .symbol(name)
                 .is_some_and(|prior| prior != Symbol::Variable || symbol != Symbol::Variable)
@@ -181,6 +182,9 @@ impl Gate<'_> {
                 names.insert(k.value.to_str()) && self.callback(&item.value, arity)
             })
     }
+    fn interactive_workspace_call(&self, name: &str) -> bool {
+        self.profile == Profile::Interactive && value::workspace_arity(name).is_some()
+    }
     fn host(&mut self, c: &ruff_python_ast::ExprCall) -> bool {
         let name = self.text(c.func.as_ref()).to_owned();
         let start = c.func.start().to_usize();
@@ -194,7 +198,8 @@ impl Gate<'_> {
         let ticket = name
             .strip_prefix("tickets.")
             .is_some_and(|x| has(TICKETS, x));
-        let script = self.profile == Profile::Interactive && (has(SCRIPT, &name) || ticket);
+        let script = self.profile == Profile::Interactive
+            && (has(SCRIPT, &name) || ticket || self.interactive_workspace_call(&name));
         let emit = self.profile == Profile::EmitOnly && name == "emit_signal";
         if script || emit {
             if !c.arguments.keywords.is_empty() {
@@ -403,6 +408,7 @@ impl<'a> Visitor<'a> for Gate<'_> {
                         && !self.callback_sites.remove(&e.start().to_usize())
                     || n.ctx != ExprContext::Load && !self.bind(x, Symbol::Variable)
                     || has(SCRIPT, x)
+                    || self.interactive_workspace_call(x)
                     || has(DECLARE, x)
                     || has("tickets emit_signal", x)
                     || x == "persist" && !self.persist

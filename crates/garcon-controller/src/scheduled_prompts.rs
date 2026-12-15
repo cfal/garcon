@@ -249,6 +249,22 @@ impl ScheduledPrompts {
         Rc::new(ScheduledAgentCommands(self.scheduler.clone()))
     }
 
+    pub(crate) fn script_scheduler(&self) -> &Rc<ScheduledPromptScheduler> {
+        &self.scheduler
+    }
+
+    pub(crate) fn script_revision(&self) -> u64 {
+        self.store.revision()
+    }
+
+    pub(crate) fn has_schedule_grant(&self, id: &str) -> bool {
+        self.store.has_workflow_prompt(id) || self.store.has_workflow_grant(id)
+    }
+
+    pub(crate) fn script_schedule(&self, id: &str) -> Option<ScheduledPrompt> {
+        self.store.get(id).filter(|_| !self.has_schedule_grant(id))
+    }
+
     pub(crate) async fn schedule_script_prompt(
         &self,
         request: ScheduleForChatRequest,

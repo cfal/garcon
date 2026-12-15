@@ -17,7 +17,7 @@ use garcon_contract::{
 };
 use garcon_interface::domain_error::{AssertAuthority, DomainError};
 use garcon_js::{OptionalNullable, json::Opaque};
-use garcon_ledger::store::{LedgerPin, TranscriptReadSignal};
+use garcon_ledger::store::{LedgerKey, LedgerPin, TranscriptLedgerStore, TranscriptReadSignal};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -107,6 +107,22 @@ struct ForkSelection {
     fidelity: ForkFidelity,
 }
 
+async fn pin_script_fork_source(
+    store: &Rc<TranscriptLedgerStore>,
+    key: &LedgerKey,
+    signal: TranscriptReadSignal<'_>,
+    authority: &AssertAuthority,
+) -> ExecutionOperationResult<LedgerPin> {
+    signal.check()?;
+    let pin = store
+        .probe_existing_pinned(key)
+        .await?
+        .ok_or_else(|| DomainError::new_validation("The approved fork source is unavailable"))?;
+    signal.check()?;
+    authority()?;
+    Ok(pin)
+}
+
 impl ForkCommands {
     pub async fn capture_current_native_checkpoint(
         self: &Rc<Self>,
@@ -171,6 +187,55 @@ impl ForkCommands {
         cancel: CancellationToken,
     ) -> ExecutionOperationResult<ForkChatResponse> {
         self.fork_chat_with_authority(input, cancel, None).await
+    }
+
+    pub async fn fork_script_chat(
+        self: &Rc<Self>,
+        source_key: LedgerKey,
+        chat_id: ChatId,
+        allow_handoff_fork: bool,
+        cancel: CancellationToken,
+        authority: AssertAuthority,
+    ) -> ExecutionOperationResult<()> {
+        let source_chat_id = ChatId::parse_str(source_key.chat_id())?;
+        let keys = [source_chat_id.clone(), chat_id.clone()];
+        let this = self.clone();
+        self.session
+            .support
+            .with_chat_mutation_locks(&keys, move |_| async move {
+                if this.fork.ownership.has_pending(&chat_id)
+                    || this.fork.ownership.has_pending(&source_chat_id)
+                {
+                    return Err(DomainError::new_ownership_transfer_pending().into());
+                }
+                let signal = TranscriptReadSignal::new(&cancel);
+                let _pin = pin_script_fork_source(
+                    &this.session.transcripts,
+                    &source_key,
+                    signal,
+                    &authority,
+                )
+                .await?;
+                let input = ForkChatCommandRequest {
+                    source_chat_id,
+                    chat_id,
+                    up_to_ordinal: None,
+                    transcript_view_id: None,
+                    allow_handoff_fork: Some(allow_handoff_fork),
+                    client_request_id: None,
+                };
+                let mut selection = this
+                    .validate_fork(&input, false, None, Some(signal))
+                    .await?;
+                if !allow_handoff_fork {
+                    selection.fidelity = ForkFidelity::RequiredNativeWhole;
+                }
+                selection
+                    .create(&this.fork, signal, None, Some(&authority))
+                    .await?;
+                Ok(())
+            })
+            .await
     }
 
     pub async fn fork_chat_with_authority(
@@ -934,5 +999,58 @@ impl DirectInputPreparation for ForkRunPreparation {
         }
         self.native_cleanup.replace(None);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod script_fork_tests {
+    use super::*;
+    use crate::fork_chat::tests::{ForkMode, fixture};
+
+    #[tokio::test]
+    async fn evicted_script_source_is_reopened_before_authority_and_released_on_refusal() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let (fork, _, source) = fixture(root.path(), ForkMode::Native, true).await;
+                let store = fork.ledger;
+                let key = store.capture_chat_key(&source.id).unwrap();
+                let discovery = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                let approved = store.high_watermark(&source.id).unwrap();
+                drop(discovery);
+                store.evict_if_idle(&key).await.unwrap();
+                assert!(store.high_watermark(&source.id).is_err());
+                let allowed = Rc::new(Cell::new(true));
+                let authority: AssertAuthority = Rc::new({
+                    let store = store.clone();
+                    let allowed = allowed.clone();
+                    let id = source.id.clone();
+                    move || {
+                        assert_eq!(store.high_watermark(&id).unwrap(), approved);
+                        if allowed.get() {
+                            Ok(())
+                        } else {
+                            Err(DomainError::new_validation("Revoked"))
+                        }
+                    }
+                });
+                let cancel = CancellationToken::new();
+                let signal = TranscriptReadSignal::new(&cancel);
+                let pin = pin_script_fork_source(&store, &key, signal, &authority)
+                    .await
+                    .unwrap();
+                store.evict_if_idle(&key).await.unwrap();
+                assert!(store.high_watermark(&source.id).is_ok());
+                drop(pin);
+                allowed.set(false);
+                assert!(
+                    pin_script_fork_source(&store, &key, signal, &authority)
+                        .await
+                        .is_err()
+                );
+                store.evict_if_idle(&key).await.unwrap();
+                assert!(store.high_watermark(&source.id).is_err());
+            })
+            .await;
     }
 }

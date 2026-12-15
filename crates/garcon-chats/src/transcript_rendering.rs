@@ -1,3 +1,6 @@
+mod document_page;
+pub use document_page::DocumentPageRequest;
+use garcon_contract::script::ScriptExportChatResult;
 use std::{cell::OnceCell, path::PathBuf};
 
 use garcon_base::task_worker::{TaskFailure, TaskWorker, TaskWorkerResult};
@@ -19,12 +22,14 @@ pub struct TranscriptRenderingWorker {
 }
 
 enum RenderTask {
+    Page(DocumentPageRequest, Vec<u8>),
     Export(TranscriptExportDocumentRequest),
     Share(ShareSnapshotHeader, u64, RenderShareRows),
     Upgrade(String, ShareSnapshotFormat, Vec<u8>),
 }
 
 enum Rendered {
+    Page(Option<ScriptExportChatResult>),
     Export(Vec<u8>),
     Share(Option<Box<RenderedShareSnapshot>>),
 }
@@ -35,6 +40,7 @@ fn render(
     stop: &CancellationToken,
 ) -> Result<Rendered, TaskFailure> {
     match task {
+        RenderTask::Page(request, bytes) => request.extract(bytes, stop).map(Rendered::Page),
         RenderTask::Export(request) => {
             render_stored_export(request, rows, stop).map(Rendered::Export)
         }
@@ -77,6 +83,22 @@ impl TranscriptRenderingWorker {
 
     pub fn bind_share_persistence(&self, persistence: Persistence) {
         let _ = self.share_persistence.set(persistence);
+    }
+
+    pub(crate) async fn document_page(
+        &self,
+        request: DocumentPageRequest,
+        bytes: Vec<u8>,
+        signal: &CancellationToken,
+    ) -> TaskWorkerResult<ScriptExportChatResult> {
+        match self
+            .worker
+            .run(RenderTask::Page(request, bytes), Vec::new(), Some(signal))
+            .await?
+        {
+            Rendered::Page(page) => page.ok_or_else(|| document_page::stale_document().into()),
+            _ => Err("Transcript rendering worker sent an invalid result".into()),
+        }
     }
 
     pub async fn render_transcript_export(

@@ -167,6 +167,18 @@ async fn legacy_approvals_and_grants_are_visible_and_revocable_from_the_chat_edi
         panic!("Expected one visible legacy session grant");
     };
     assert!(f.broker.views(&stale, &policy.stamp).1.is_empty());
+    let interactive = f.broker.snapshot(&f.origin).unwrap();
+    assert_eq!(
+        f.broker.matching_grant(&interactive, &operation).as_ref(),
+        Some(&grant.grant_id)
+    );
+    for key in [Key::ReadSchedules, Key::ManageSchedules] {
+        assert!(
+            f.broker
+                .matching_grant(&interactive, &Fixture::operation(key))
+                .is_none()
+        );
+    }
     f.broker
         .revoke(RevokeScriptGrantRequest {
             chat_id: editor.chat_id.clone(),

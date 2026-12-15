@@ -86,7 +86,17 @@ fn render_interactive(
             | Key::SendMessage
             | Key::Schedule
             | Key::ListChats
-            | Key::ReadChat => true,
+            | Key::ReadChat
+            | Key::ReadChatDetails
+            | Key::AddRow
+            | Key::AddRowOther
+            | Key::ChatStatus
+            | Key::DiscoverAgents
+            | Key::ManageChats
+            | Key::ReadSchedules
+            | Key::ManageSchedules
+            | Key::ExportChat
+            | Key::ForkChat => true,
         })
         .collect::<Vec<_>>();
     render_script_preamble(policy, profile, &supported)
@@ -104,8 +114,18 @@ mod tests {
     #[test]
     fn interactive_guidance_intersects_current_limits_permissions_and_available_services() {
         let defaults = ScriptDefaults::try_from(std::collections::BTreeMap::from([
+            (Key::AddRow, Value::Ask),
+            (Key::AddRowOther, Value::Ask),
+            (Key::ChatStatus, Value::Ask),
+            (Key::DiscoverAgents, Value::Ask),
+            (Key::ManageChats, Value::Ask),
+            (Key::ReadSchedules, Value::Ask),
+            (Key::ManageSchedules, Value::Ask),
+            (Key::ExportChat, Value::Ask),
+            (Key::ForkChat, Value::Ask),
             (Key::ListChats, Value::Ask),
             (Key::ReadChat, Value::Ask),
+            (Key::ReadChatDetails, Value::Ask),
             (Key::SearchTranscripts, Value::Ask),
         ]))
         .unwrap();
@@ -128,6 +148,7 @@ mod tests {
         };
         let all = render(true, &ScriptPermissions::default(), available()).unwrap();
         for marker in [
+            "return add_row(",
             "return chat_id()",
             "persist['checked']",
             "return send_message",
@@ -138,9 +159,6 @@ mod tests {
             "'remove': True",
             "'fork': True",
             "return schedule",
-            "return list_chats",
-            "return search_transcripts",
-            "return read_chat",
             "return tickets.list",
             "return tickets.create",
         ] {
@@ -148,12 +166,23 @@ mod tests {
         }
         let no_reads = render(false, &ScriptPermissions::default(), available()).unwrap();
         for marker in [
+            "return chat_status(",
+            "return list_agents(",
+            "return list_models(",
+            "return rename_chat(",
+            "return list_schedules(",
+            "return create_schedule(",
+            "return export_chat(",
+            "return handoff(",
+            "return fork_chat(",
             "return list_chats",
             "return search_transcripts",
             "return read_chat",
         ] {
+            assert!(all.contains(marker), "missing {marker}");
             assert!(!no_reads.contains(marker), "leaked {marker}");
         }
+        assert!(no_reads.contains("return add_row("));
         assert!(no_reads.contains("return children"));
         let missing = render(
             true,

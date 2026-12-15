@@ -1,3 +1,4 @@
+use garcon_contract::chat_id::ChatId;
 use garcon_contract::chat_search::ChatSearchResponse;
 use garcon_contract::chat_types::ChatMessage;
 use garcon_contract::garcon_ticket_result::TicketMutationReceipt;
@@ -59,6 +60,121 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         }
         (Call::ReadChat(request), Answer::ReadChat(window)) if window.matches_request(request) => {
             read_window_data(window)
+        }
+        (Call::AddRow(input), Answer::AddRow(result))
+            if result.is_valid() && matches_chat(input.chat_id.as_ref(), &result.chat_id) =>
+        {
+            direct(result)
+        }
+        (Call::ChatStatus(input), Answer::ChatStatus(result))
+            if result.is_valid() && matches_chat(input.chat_id.as_ref(), &result.chat_id) =>
+        {
+            direct(result)
+        }
+        (Call::ListAgents(input), Answer::ListAgents(result))
+            if result.is_valid()
+                && discovery_page(
+                    input.limit,
+                    input.offset,
+                    result.items.len(),
+                    result.next_offset,
+                ) =>
+        {
+            direct(result)
+        }
+        (Call::ListModels(input), Answer::ListModels(result))
+            if result.is_valid()
+                && discovery_page(
+                    input.limit,
+                    input.offset,
+                    result.items.len(),
+                    result.next_offset,
+                ) =>
+        {
+            direct(result)
+        }
+        (Call::RenameChat(input), Answer::RenameChat(result))
+            if matches_chat(input.chat_id.as_ref(), &result.chat_id) =>
+        {
+            direct(result)
+        }
+        (Call::ArchiveChat(input), Answer::ArchiveChat(result))
+        | (Call::UnarchiveChat(input), Answer::UnarchiveChat(result))
+        | (Call::PinChat(input), Answer::PinChat(result))
+        | (Call::UnpinChat(input), Answer::UnpinChat(result))
+            if matches_chat(input.chat_id.as_ref(), &result.chat_id) =>
+        {
+            direct(result)
+        }
+        (Call::SetTags(input), Answer::SetTags(result))
+            if matches_chat(input.chat_id.as_ref(), &result.chat_id) =>
+        {
+            direct(result)
+        }
+        (Call::ListSchedules(input), Answer::ListSchedules(result))
+            if input
+                .limit
+                .is_none_or(|limit| result.items.len() <= limit as usize)
+                && result.items.len()
+                    <= result
+                        .total
+                        .saturating_sub(input.offset.unwrap_or_default() as usize) =>
+        {
+            direct(result)
+        }
+        (Call::GetSchedule(input), Answer::GetSchedule(result))
+            if input.schedule_id == result.schedule_id && result.definition.is_valid() =>
+        {
+            direct(result)
+        }
+        (Call::ScheduleHistory(input), Answer::ScheduleHistory(result))
+            if input
+                .limit
+                .is_none_or(|limit| result.items.len() <= limit as usize)
+                && input
+                    .schedule_id
+                    .as_ref()
+                    .is_none_or(|id| result.items.iter().all(|item| &item.schedule_id == id)) =>
+        {
+            direct(result)
+        }
+        (Call::CreateSchedule(_), Answer::CreateSchedule(result))
+            if valid_id(&result.schedule_id) =>
+        {
+            direct(result)
+        }
+        (Call::UpdateSchedule(input), Answer::UpdateSchedule(result))
+            if input.schedule_id == result.schedule_id =>
+        {
+            direct(result)
+        }
+        (Call::EnableSchedule(input), Answer::EnableSchedule(result))
+        | (Call::DisableSchedule(input), Answer::DisableSchedule(result))
+        | (Call::DeleteSchedule(input), Answer::DeleteSchedule(result))
+            if input.schedule_id == result.schedule_id =>
+        {
+            direct(result)
+        }
+        (Call::ExportChat(input), Answer::ExportChat(result))
+            if matches_chat(input.chat_id.as_ref(), &result.chat_id)
+                && input
+                    .limit_bytes
+                    .is_none_or(|limit| result.document.len() <= limit as usize)
+                && result.document.len() as u64 <= result.total_bytes =>
+        {
+            direct(result)
+        }
+        (Call::Handoff(input), Answer::Handoff(result))
+            if matches_chat(input.chat_id.as_ref(), &result.chat_id)
+                && input
+                    .limit_bytes
+                    .is_none_or(|limit| result.document.len() <= limit as usize)
+                && result.document.len() as u64 <= result.total_bytes =>
+        {
+            direct(result)
+        }
+        (Call::ForkChat(input), Answer::ForkChat(result)) if input.chat_id != result.chat_id => {
+            direct(result)
         }
         (Call::TicketWrite { .. }, Answer::TicketWrite(receipt)) => projected(receipt),
         (
@@ -179,6 +295,22 @@ pub(crate) fn plain_data(value: &Json, depth: usize) -> bool {
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
+}
+
+fn matches_chat(target: Option<&ChatId>, actual: &str) -> bool {
+    target.is_none_or(|id| id.as_str() == actual)
+}
+
+fn discovery_page(
+    limit: Option<u32>,
+    offset: Option<u32>,
+    count: usize,
+    next: Option<u32>,
+) -> bool {
+    limit.is_none_or(|limit| count <= limit as usize)
+        && next.is_none_or(|next| {
+            count > 0 && offset.unwrap_or_default().checked_add(count as u32) == Some(next)
+        })
 }
 
 fn valid_page(list: &ListChatsPage, limit: u32, offset: u64) -> bool {

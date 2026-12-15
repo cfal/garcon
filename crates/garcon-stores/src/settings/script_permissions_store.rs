@@ -62,6 +62,22 @@ impl SettingsStore {
     }
 }
 
+pub(super) fn script_authority_changed(previous: &ProjectSettings, next: &ProjectSettings) -> bool {
+    if previous.features != next.features
+        || previous.script_policy_configured() != next.script_policy_configured()
+    {
+        return true;
+    }
+    if previous.script_permissions == next.script_permissions {
+        return false;
+    }
+    let before = policy(previous);
+    let after = policy(next);
+    before.scripts_enabled != after.scripts_enabled
+        || before.script_defaults != after.script_defaults
+        || before.local_script_limits != after.local_script_limits
+}
+
 fn project(settings: &ProjectSettings) -> WorkspaceScriptPolicySnapshot {
     let policy = policy(settings);
     WorkspaceScriptPolicySnapshot {
@@ -119,6 +135,31 @@ mod tests {
             local_script_limits: snapshot.local_script_limits,
             cli_defaults: snapshot.cli_defaults.clone(),
         }
+    }
+
+    #[tokio::test]
+    async fn reloading_master_switch_changes_fences_prior_authority_at_the_same_editor_revision() {
+        let root = tempfile::tempdir().unwrap();
+        let settings = SettingsStore::open(root.path(), Default::default())
+            .await
+            .unwrap();
+        let initial = settings.script_policy().unwrap();
+        let generation = settings.script_authority_generation().unwrap();
+        for enabled in [false, true] {
+            let before = settings.script_authority_generation().unwrap();
+            tokio::fs::write(
+                root.path().join("project-settings.json"),
+                json!({"features":{"agentCommands":{"enabled":enabled}}}).to_string(),
+            )
+            .await
+            .unwrap();
+            settings.reload().await.unwrap();
+            let current = settings.script_policy().unwrap();
+            assert_eq!(current.policy_revision, initial.policy_revision);
+            assert_eq!(current.master_enabled, enabled);
+            assert_ne!(before, settings.script_authority_generation().unwrap());
+        }
+        assert_ne!(generation, settings.script_authority_generation().unwrap());
     }
 
     #[tokio::test]
@@ -180,6 +221,7 @@ mod tests {
                 let path = root.path().to_str().unwrap();
                 let settings = SettingsStore::open(path, Default::default()).await.unwrap();
                 let initial = settings.script_policy().unwrap();
+                let generation = settings.script_authority_generation().unwrap();
                 let cli_saved = settings
                     .set_script_policy(SetWorkspaceScriptPermissionsRequest {
                         cli_defaults: CliDefaults {
@@ -192,6 +234,7 @@ mod tests {
                     .await
                     .unwrap();
                 assert!(cli_saved.uses_legacy_categories());
+                assert_eq!(generation, settings.script_authority_generation().unwrap());
                 let persisted: serde_json::Value = garcon_js::json::from_slice(
                     &std::fs::read(root.path().join("project-settings.json")).unwrap(),
                 )

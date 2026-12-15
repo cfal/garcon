@@ -295,7 +295,7 @@ impl Authority {
         );
         Some(CurrentScriptPolicy {
             stamp: ScriptPolicyStamp {
-                workspace_generation: workspace.policy_revision,
+                workspace_generation: self.settings.script_authority_generation()?,
                 executor_generation,
                 chat_generation: chat.revision,
             },
