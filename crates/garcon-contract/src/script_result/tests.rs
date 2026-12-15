@@ -34,23 +34,10 @@ fn child_terminal_frame_is_correlated_and_projects_no_output() {
             ..
         }
     ));
-    for (kind, current, old) in [
-        (ScriptChildKind::StartChat, "start_chat", "start_agent"),
-        (ScriptChildKind::ResumeChat, "resume_chat", "resume_agent"),
-    ] {
-        let frame = ScriptChildResult {
-            kind,
-            ..result.clone()
-        }
-        .to_control_input()
-        .unwrap();
-        assert!(frame.contains(current));
-        assert_eq!(
-            parse_script_child_result_notice(&frame.replace(current, old)),
-            parse_script_child_result_notice(&frame)
-        );
-        assert!(parse_script_child_result_notice(&frame.replace(current, "delete_chat")).is_none());
-    }
+    assert!(encoded.contains("start_chat"));
+    assert!(
+        parse_script_child_result_notice(&encoded.replace("start_chat", "delete_chat")).is_none()
+    );
     let duplicated = encoded.replace("\"callIndex\":0", "\"callIndex\":0,\"callIndex\":1");
     assert!(parse_script_child_result_notice(&duplicated).is_none());
 }
@@ -70,8 +57,6 @@ fn workspace_effects_are_bound_to_mutating_operations() {
     let text = result.to_control_input().unwrap();
     assert!(text.contains(r#""operation":"add_row""#));
     assert_eq!(parse_script_result_notice(&text), Some(result.notice()));
-    let tags = text.replace("add_row", "set_tags");
-    assert_eq!(parse_script_result_notice(&tags), Some(result.notice()));
     for invalid in ["chat_status", "read_chat", "send_message", "unsupported"] {
         assert!(parse_script_result_notice(&text.replace("add_row", invalid)).is_none());
     }
@@ -113,13 +98,6 @@ fn unknown_effect_preserves_order_and_never_projects_receipt_data() {
     let text = result.to_control_input().unwrap();
     let (summary, detail) = parse_script_result_notice(&text).unwrap();
     assert_eq!(summary, "Script outcome is unknown.");
-    assert!(text.contains("start_chat"));
-    for old in ["start_agent", "resume_agent"] {
-        assert_eq!(
-            parse_script_result_notice(&text.replace("start_chat", old)),
-            Some(result.notice())
-        );
-    }
     assert!(matches!(
         detail,
         TranscriptNoticeDetail::ScriptOutcome {
@@ -133,20 +111,6 @@ fn unknown_effect_preserves_order_and_never_projects_receipt_data() {
             .unwrap()
             .contains("private ref")
     );
-    let old = text.replace("start_chat", "stop_agent");
-    let old = old
-        .replace(r#""ref":"private ref","#, "")
-        .replace(r#","turnId":"41a9eae5-d032-4acd-97d9-411408afc8af""#, "");
-    for status in ["unknown", "rejected"] {
-        let frame = old.replace("accepted", status);
-        assert_eq!(parse_script_result_notice(&frame), Some(result.notice()));
-        assert!(
-            parse_script_result_notice(
-                &frame.replace(r#""callIndex":0"#, r#""callIndex":0,"removed":false"#)
-            )
-            .is_none()
-        );
-    }
     result.effects.swap(0, 1);
     assert!(result.to_control_input().is_none());
 }
@@ -230,12 +194,11 @@ fn failure_summary_exposes_only_bounded_code_and_line() {
 }
 
 #[test]
-fn stop_and_delete_have_distinct_receipts_and_import_old_stop_outcomes() {
+fn stop_and_delete_have_distinct_chat_only_receipts() {
     let chat_id = crate::chat_id::ChatId::parse_str("1796000000000001").unwrap();
-    for (kind, removed, effect) in [
+    for (kind, effect) in [
         (
             "stop_chat",
-            false,
             ScriptEffect::StopChat {
                 call_index: 0,
                 status: ScriptEffectStatus::Accepted,
@@ -244,7 +207,6 @@ fn stop_and_delete_have_distinct_receipts_and_import_old_stop_outcomes() {
         ),
         (
             "delete_chat",
-            true,
             ScriptEffect::DeleteChat {
                 call_index: 0,
                 status: ScriptEffectStatus::Accepted,
@@ -257,24 +219,8 @@ fn stop_and_delete_have_distinct_receipts_and_import_old_stop_outcomes() {
         assert!(text.contains(kind));
         assert!(!text.contains("removed"));
         assert_eq!(parse_script_result_notice(&text), Some(result.notice()));
-        let old = text.replace(kind, "stop_agent");
-        let receipt = old.replace(
-            r#""callIndex""#,
-            &format!(r#""removed":{removed},"callIndex""#),
-        );
-        assert_eq!(parse_script_result_notice(&receipt), Some(result.notice()));
-        let body = receipt
-            .strip_prefix(OPEN)
-            .unwrap()
-            .strip_suffix(CLOSE)
-            .unwrap();
-        assert!(garcon_js::json::from_str::<ScriptResultEnvelope>(body).is_err());
         for invalid in [
-            old,
-            receipt.replace("stop_agent", kind),
-            receipt.replace(&removed.to_string(), "null"),
-            receipt.replace("removed", "remove"),
-            receipt.replace("accepted", "rejected"),
+            text.replace(r#""callIndex""#, r#""removed":true,"callIndex""#),
             text.replace("chatId", "turnId"),
         ] {
             assert!(parse_script_result_notice(&invalid).is_none());

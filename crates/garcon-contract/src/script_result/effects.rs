@@ -279,35 +279,3 @@ impl ScriptEffect {
         }
     }
 }
-
-pub(super) fn historical_effect(value: crate::script::ScriptValue) -> Option<ScriptEffect> {
-    let mut raw = serde_json::to_value(value).ok()?;
-    let fields = raw.as_object_mut()?;
-    let kind = match fields.get("kind")?.as_str()? {
-        "start_agent" => "start_chat",
-        "resume_agent" => "resume_chat",
-        "stop_agent" => match (fields.get("status")?.as_str()?, fields.get("removed")) {
-            ("accepted", Some(serde_json::Value::Bool(removed))) => {
-                let kind = if *removed { "delete_chat" } else { "stop_chat" };
-                fields.remove("removed");
-                kind
-            }
-            ("rejected" | "unknown", None) => "stop_chat",
-            _ => return None,
-        },
-        "start_chat" | "resume_chat" | "stop_chat" | "delete_chat" => return None,
-        "workspace" => {
-            match fields.get("operation")?.as_str()? {
-                "set_tags" => {
-                    fields.insert("operation".into(), "set_chat_tags".into());
-                }
-                "set_chat_tags" => return None,
-                _ => {}
-            }
-            "workspace"
-        }
-        _ => return serde_json::from_value(raw).ok(),
-    };
-    fields.insert("kind".into(), kind.into());
-    serde_json::from_value(raw).ok()
-}

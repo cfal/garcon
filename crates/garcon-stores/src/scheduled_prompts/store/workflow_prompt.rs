@@ -20,20 +20,9 @@ pub struct WorkflowPromptGrant {
     pub ownership_epoch: String,
     pub executor_id: String,
     pub permission_mode: PermissionMode,
-    #[serde(deserialize_with = "stored_script_permissions")]
     pub script_permissions: ScriptPermissions,
     pub policy_revision: String,
     pub api_provider_id: Option<String>,
-}
-
-fn stored_script_permissions<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<ScriptPermissions, D::Error> {
-    let mut profile = serde_json::Value::deserialize(deserializer)?;
-    if let Some(rules) = profile.get_mut("rules") {
-        garcon_contract::script_permissions::migrate_stored_script_rules(rules);
-    }
-    serde_json::from_value(profile).map_err(serde::de::Error::custom)
 }
 
 impl WorkflowPromptGrant {

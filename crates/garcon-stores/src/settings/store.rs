@@ -346,14 +346,7 @@ async fn read(file_path: &Path) -> StoreResult<(ProjectSettings, bool)> {
                         code: None,
                     }));
                 }
-                let mut raw = value.into_value();
-                let renamed = raw
-                    .pointer_mut("/scriptPermissions/scriptDefaults")
-                    .is_some_and(
-                        garcon_contract::script_permissions::migrate_stored_script_defaults,
-                    );
-                let (settings, migrated) = sanitize_project_settings(&Opaque::from(raw));
-                Ok((settings, migrated || renamed))
+                Ok(sanitize_project_settings(&value))
             },
         )
         .await?)

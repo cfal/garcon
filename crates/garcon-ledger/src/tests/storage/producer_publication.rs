@@ -451,7 +451,7 @@ async fn imported_script_child_completion_preserves_correlation_without_the_outp
         "requestViewId": VIEW,
         "requestOrdinal": 72,
         "callIndex": 0,
-        "kind": "start_agent",
+        "kind": "start_chat",
         "chatId": "1796000000000001",
         "turnId": "11111111-1111-4111-8111-111111111112",
         "status": "completed",

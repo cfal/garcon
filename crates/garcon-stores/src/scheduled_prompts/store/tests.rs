@@ -1051,11 +1051,6 @@ async fn rejects_mismatched_persisted_workflow_prompt_consent_without_claiming_a
             json!("bypassPermissions"),
         ),
         (
-            "legacy custom script rules",
-            "/workflowPrompts/workflow-prompt/scriptPermissions",
-            json!({"mode":"custom","rules":{"stop_agent":"deny"}}),
-        ),
-        (
             "scripts not off",
             "/workflowPrompts/workflow-prompt/scriptPermissions/mode",
             json!("global"),

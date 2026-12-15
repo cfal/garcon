@@ -55,8 +55,8 @@ pub fn parse_script_child_result_notice(text: &str) -> Option<(String, Transcrip
         .map(|(key, value)| Some((key, serde_json::to_value(value).ok()?)))
         .collect::<Option<serde_json::Map<String, Value>>>()?;
     let kind = match raw.remove("kind")?.as_str()? {
-        "start_chat" | "start_agent" => "agent-start-outcome",
-        "resume_chat" | "resume_agent" => "agent-resume-outcome",
+        "start_chat" => "agent-start-outcome",
+        "resume_chat" => "agent-resume-outcome",
         _ => return None,
     };
     if !is_command_uuid(raw.remove("turnId")?.as_str()?)

@@ -933,54 +933,6 @@ fn reconciliation_refuses_a_stale_abandonment() {
 }
 
 #[test]
-fn historical_action_permissions_load_without_rewriting_the_snapshot() {
-    let workspace = tempfile::tempdir().unwrap();
-    let harness = Harness::open(workspace.path());
-    let mut launch = snapshot(5);
-    let original_rules = json!({"stop_agent":"deny","remove_agent":"allow"});
-    launch.inputs.insert("rules".into(), original_rules.clone());
-    harness.start_with(launch.clone());
-    harness.close();
-
-    let path = workspace.path().join(WORKFLOW_DATABASE_FILE);
-    let mut stored = serde_json::to_value(&launch).unwrap();
-    stored["program"]["actions"][1]["settings"]["scriptPermissions"] =
-        json!({"mode":"custom","rules":original_rules});
-    let encoded = serde_json::to_string(&stored).unwrap();
-    rusqlite::Connection::open(&path)
-        .unwrap()
-        .execute(
-            "UPDATE workflow_runs SET snapshot_json = ? WHERE id = ?",
-            rusqlite::params![encoded, RUN],
-        )
-        .unwrap();
-
-    let harness = Harness::open(workspace.path());
-    let detail = harness
-        .block(harness.journal.run(RUN.into()))
-        .unwrap()
-        .unwrap();
-    launch.program.actions[1].settings.script_permissions = Some(
-        serde_json::from_value(
-            json!({"mode":"custom","rules":{"stop_chat":"deny","delete_chat":"deny"}}),
-        )
-        .unwrap(),
-    );
-    assert_eq!(detail.snapshot, launch);
-    harness.close();
-
-    let unchanged: String = rusqlite::Connection::open(path)
-        .unwrap()
-        .query_row(
-            "SELECT snapshot_json FROM workflow_runs WHERE id = ?",
-            [RUN],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(unchanged, encoded);
-}
-
-#[test]
 fn signal_items_are_keyed_per_producer_and_close_once() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
