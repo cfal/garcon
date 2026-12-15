@@ -2,35 +2,110 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_base::errors::abort_error;
+use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::pull_request_reviews::{
     PullRequestReviewMutationResponse, PullRequestReviewRecoveryResponse,
     PullRequestReviewRepository, PullRequestReviewRun, PullRequestReviewRunDetail,
     PullRequestReviewRunDetailResponse, PullRequestReviewRunMutationResponse,
     PullRequestReviewRunsResponse, PullRequestReviewsSnapshot,
 };
+use garcon_contract::request_json::RequestJson;
 use garcon_interface::{diagnostics::is_abort_error, resources::ExecutorResult};
-use garcon_js::{Number, is_safe_integer, json::as_number, parse_iso_timestamp, utf16};
+use garcon_js::{
+    Number, OptionalNullable, is_safe_integer, json::as_number, parse_iso_timestamp, utf16,
+};
 use garcon_stores::pull_request_reviews::{errors::review_invalid, store::ReviewRunCursor};
 use http::{Method, StatusCode};
-use serde::Serialize;
-use serde_json::{Map, Value};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal},
-    json_route::{json_response, read_json_body},
+    json_route::{deserialize_request, json_response, read_json_body},
     route_error::RouteError,
 };
 
-fn object(raw: &Value) -> ExecutorResult<&Map<String, Value>> {
-    raw.as_object()
-        .ok_or_else(|| review_invalid("A JSON object is required").into())
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewInput {
+    #[serde(default, deserialize_with = "identifier")]
+    id: OptionalNullable<String>,
+    #[serde(default, deserialize_with = "identifier")]
+    run_id: OptionalNullable<String>,
+    #[serde(default, deserialize_with = "identifier")]
+    repository_id: OptionalNullable<String>,
+    #[serde(default, deserialize_with = "confirmation")]
+    confirm: bool,
+    #[serde(default, deserialize_with = "review_number")]
+    number: Option<Number>,
+    #[serde(default, deserialize_with = "repository_value")]
+    repository: Value,
 }
 
-fn field_id<'a>(object: &'a Map<String, Value>, field: &str) -> ExecutorResult<&'a str> {
-    required_id(object.get(field).and_then(Value::as_str), field)
+fn identifier<'de, D: Deserializer<'de>>(input: D) -> Result<OptionalNullable<String>, D::Error> {
+    Ok(String::deserialize(input).ok().into())
+}
+
+fn confirmation<'de, D: Deserializer<'de>>(input: D) -> Result<bool, D::Error> {
+    Ok(bool::deserialize(input).unwrap_or(false))
+}
+
+fn repository_value<'de, D: Deserializer<'de>>(input: D) -> Result<Value, D::Error> {
+    RequestJson::deserialize(input).map(RequestJson::into_value)
+}
+
+fn review_number<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Number>, D::Error> {
+    Ok(positive_number(Some(
+        RequestJson::deserialize(input)?.as_value(),
+    )))
+}
+
+impl ReviewInput {
+    fn read(raw: &Value) -> ExecutorResult<Self> {
+        deserialize_request(
+            raw,
+            ErrorCode::PULL_REQUEST_REVIEW_VALIDATION_FAILED.as_str(),
+        )
+        .map_err(|_| review_invalid("A JSON object is required").into())
+    }
+
+    fn run_id(&self) -> ExecutorResult<&str> {
+        required_id(self.run_id.as_deref(), "runId")
+    }
+
+    fn confirmed_run(&self) -> ExecutorResult<&str> {
+        if !self.confirm {
+            return Err(
+                review_invalid("Abandoning an unresolved post requires confirmation.").into(),
+            );
+        }
+        self.run_id()
+    }
+
+    fn id(&self) -> ExecutorResult<&str> {
+        required_id(self.id.as_deref(), "id")
+    }
+
+    fn repository_id(&self) -> ExecutorResult<&str> {
+        required_id(self.repository_id.as_deref(), "repositoryId")
+    }
+
+    fn scan_target(&self) -> ExecutorResult<Option<&str>> {
+        (!self.repository_id.is_absent())
+            .then(|| self.repository_id())
+            .transpose()
+    }
+
+    fn review_target(&self) -> ExecutorResult<(&str, Number)> {
+        Ok((
+            self.repository_id()?,
+            self.number
+                .ok_or_else(|| review_invalid("number is required"))?,
+        ))
+    }
 }
 
 fn required_id<'a>(value: Option<&'a str>, field: &str) -> ExecutorResult<&'a str> {
@@ -40,6 +115,10 @@ fn required_id<'a>(value: Option<&'a str>, field: &str) -> ExecutorResult<&'a st
 }
 
 fn required_number(value: Option<&Value>) -> ExecutorResult<Number> {
+    positive_number(value).ok_or_else(|| review_invalid("number is required").into())
+}
+
+fn positive_number(value: Option<&Value>) -> Option<Number> {
     let number = match value {
         Some(Value::String(text))
             if text
@@ -57,7 +136,6 @@ fn required_number(value: Option<&Value>) -> ExecutorResult<Number> {
     number
         .filter(|&number| is_safe_integer(number) && number > 0.0)
         .map(Number)
-        .ok_or_else(|| review_invalid("number is required").into())
 }
 
 fn page_cursor(value: Option<&str>) -> ExecutorResult<Option<ReviewRunCursor>> {
@@ -307,33 +385,23 @@ async fn handle(
     let query_id = |name| required_id(query(name).as_deref(), name).map(str::to_owned);
     let reply = match action {
         Abandon => {
-            let body = object(raw)?;
-            if body.get("confirm").and_then(Value::as_bool) != Some(true) {
-                return Err(
-                    review_invalid("Abandoning an unresolved post requires confirmation.").into(),
-                );
-            }
             return result(
                 ok,
                 reviews
-                    .abandon_post(request, field_id(body, "runId")?)
+                    .abandon_post(request, ReviewInput::read(raw)?.confirmed_run()?)
                     .await?,
             );
         }
         Snapshot => json_response(ok, &reviews.snapshot(request).await?)?,
         Connect | Update => {
-            let body = object(raw)?;
+            let body = ReviewInput::read(raw)?;
             let (status, (repository, snapshot)) = if matches!(action, Connect) {
                 (StatusCode::CREATED, reviews.connect(request, raw).await?)
             } else {
                 (
                     ok,
                     reviews
-                        .update(
-                            request,
-                            field_id(body, "id")?,
-                            body.get("repository").unwrap_or(&Value::Null),
-                        )
+                        .update(request, body.id()?, &body.repository)
                         .await?,
                 )
             };
@@ -353,17 +421,13 @@ async fn handle(
         }
         Remove => {
             let snapshot = reviews
-                .remove(request, field_id(object(raw)?, "id")?)
+                .remove(request, ReviewInput::read(raw)?.id()?)
                 .await?;
             json_response(ok, &mutation(snapshot))?
         }
         Scan => {
-            let body = object(raw)?;
-            let id = body
-                .contains_key("repositoryId")
-                .then(|| field_id(body, "repositoryId"))
-                .transpose()?;
-            reviews.scan(request, id).await?;
+            let body = ReviewInput::read(raw)?;
+            reviews.scan(request, body.scan_target()?).await?;
             json_response(
                 StatusCode::ACCEPTED,
                 &serde_json::json!({ "success": true }),
@@ -379,16 +443,11 @@ async fn handle(
             )?
         }
         Review => {
-            let body = object(raw)?;
+            let body = ReviewInput::read(raw)?;
+            let (repository, number) = body.review_target()?;
             return result(
                 StatusCode::CREATED,
-                reviews
-                    .review(
-                        request,
-                        field_id(body, "repositoryId")?,
-                        required_number(body.get("number"))?,
-                    )
-                    .await?,
+                reviews.review(request, repository, number).await?,
             );
         }
         Detail => json_response(
@@ -405,7 +464,7 @@ async fn handle(
         )?,
         Stop => {
             let snapshot = reviews
-                .stop_run(request, field_id(object(raw)?, "runId")?)
+                .stop_run(request, ReviewInput::read(raw)?.run_id()?)
                 .await?;
             json_response(ok, &mutation(snapshot))?
         }
@@ -413,7 +472,7 @@ async fn handle(
             return result(
                 ok,
                 reviews
-                    .post_run(request, field_id(object(raw)?, "runId")?)
+                    .post_run(request, ReviewInput::read(raw)?.run_id()?)
                     .await?,
             );
         }
@@ -426,6 +485,37 @@ mod parsing_tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn review_mutations_preserve_presence_and_refusal_order() {
+        assert!(ReviewInput::read(&json!([])).is_err());
+        let missing = ReviewInput::read(&json!({})).unwrap();
+        assert_eq!(missing.scan_target().unwrap(), None);
+        assert_eq!(missing.repository, Value::Null);
+        let invalid = ReviewInput::read(&json!({
+            "confirm":"true", "runId":42, "number":"01", "repositoryId":null
+        }))
+        .unwrap();
+        assert_eq!(
+            invalid.confirmed_run().unwrap_err().to_string(),
+            "Abandoning an unresolved post requires confirmation."
+        );
+        assert_eq!(
+            invalid.review_target().unwrap_err().to_string(),
+            "repositoryId is required"
+        );
+        assert!(invalid.scan_target().is_err());
+        let valid = ReviewInput::read(&json!({
+            "confirm":true, "runId":" run ", "number":"2", "repositoryId":"repo",
+            "id":"id", "repository":{"name":"name"}
+        }))
+        .unwrap();
+        assert_eq!(valid.confirmed_run().unwrap(), " run ");
+        assert_eq!(valid.review_target().unwrap(), ("repo", Number(2.0)));
+        assert_eq!(valid.scan_target().unwrap(), Some("repo"));
+        assert_eq!(valid.id().unwrap(), "id");
+        assert_eq!(valid.repository, json!({"name":"name"}));
+    }
 
     #[test]
     fn requires_a_canonical_positive_safe_integer() {
