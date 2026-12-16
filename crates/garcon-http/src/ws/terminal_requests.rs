@@ -14,7 +14,7 @@ pub(super) fn read_browser_terminal_message(
     raw: &Value,
 ) -> Result<Option<TerminalStreamClientMessage>, InvalidRequestBody> {
     use TerminalStreamClientPayload::*;
-    let (payload, attachment_id) = match raw.get("type").and_then(Value::as_str) {
+    let (payload, attachment_id) = match super::message_type(raw) {
         Some("terminal-input") => {
             let body: InputBody = read_body(raw)?;
             (

@@ -4,7 +4,7 @@ use bytes::Bytes;
 use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::panic_containment::contain_sync;
-use garcon_contract::browser::{BrowserStreamClientMessage, is_browser_stream_client_message_type};
+use garcon_contract::browser::{BROWSER_STREAM_CLIENT_MESSAGE_TYPES, BrowserStreamClientMessage};
 use garcon_contract::ws_events::{
     ClientRequestErrorCode, ClientRequestErrorMessage, SessionWsMessage, WsFaultMessage,
     WsPongMessage,
@@ -163,7 +163,8 @@ impl PrimaryHandler {
     }
 
     async fn handle_raw(&self, peer: &Rc<PrimaryPeer>, raw: &Value) -> Option<Reply> {
-        if raw["type"] == "browser-preview-ticket-request" {
+        let kind = super::message_type(raw);
+        if kind == Some("browser-preview-ticket-request") {
             let Ok(BrowserPreviewControlClientMessage::BrowserPreviewTicketRequest { request_id }) =
                 BrowserPreviewControlClientMessage::deserialize(raw)
             else {
@@ -191,7 +192,7 @@ impl PrimaryHandler {
                 return None;
             }
         }
-        if is_browser_stream_client_message_type(&raw["type"]) {
+        if kind.is_some_and(|name| BROWSER_STREAM_CLIENT_MESSAGE_TYPES.contains(&name)) {
             if let Some(browser) = &self.browser {
                 browser
                     .message(peer, BrowserStreamClientMessage::deserialize(raw).ok())
@@ -204,8 +205,7 @@ impl PrimaryHandler {
 }
 
 fn activity_message_type(raw: &Value) -> &str {
-    raw["type"]
-        .as_str()
+    super::message_type(raw)
         .filter(|name| {
             matches!(name.as_bytes(), [first, rest @ ..] if first.is_ascii_lowercase()
                 && rest.len() < 64
@@ -285,19 +285,25 @@ fn missing_chat(request_type: &str, id: Option<String>) -> Reply {
 
 fn malformed_request(raw: &Value) -> Option<Reply> {
     let ty = ChatSubscribeRequest::TYPE;
-    if raw.get("type").and_then(Value::as_str) != Some(ty) {
+    if super::message_type(raw) != Some(ty) {
         return None;
     }
-    let field = |name| {
-        raw.get(name)
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-    };
-    let Some(id) = field("clientRequestId") else {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Correlation {
+        #[serde(default, deserialize_with = "identifier")]
+        client_request_id: Option<String>,
+        #[serde(default, deserialize_with = "identifier")]
+        chat_id: Option<String>,
+    }
+    fn identifier<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+        Ok(nonempty(String::deserialize(input).ok()))
+    }
+    let correlation = Correlation::deserialize(raw).ok()?;
+    let Some(id) = correlation.client_request_id else {
         return Some(Reply::fault("chat-subscribe requires a clientRequestId"));
     };
-    let Some(chat_id) = field("chatId") else {
+    let Some(chat_id) = correlation.chat_id else {
         return Some(missing_chat(ty, Some(id)));
     };
     Some(Reply::request_error(
@@ -426,6 +432,11 @@ mod tests {
             assert_eq!(activity_message_type(&json!({"type": name})), "unknown");
         }
         assert_eq!(activity_message_type(&json!([])), "unknown");
+        assert_eq!(activity_message_type(&json!(["ws-ping"])), "unknown");
+        assert_eq!(
+            activity_message_type(&json!({"type": ["ws-ping"]})),
+            "unknown"
+        );
     }
 
     #[test]

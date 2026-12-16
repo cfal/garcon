@@ -26,3 +26,15 @@ pub struct BroadcastTopic(&'static str);
 
 pub const CHAT_TOPIC: BroadcastTopic = BroadcastTopic("chat");
 pub const BROWSER_TOPIC: BroadcastTopic = BroadcastTopic("browser");
+
+fn message_type(raw: &serde_json::Value) -> Option<&str> {
+    #[derive(serde::Deserialize)]
+    struct Header<'a> {
+        #[serde(rename = "type")]
+        kind: &'a str,
+    }
+    raw.as_object()?;
+    <Header as serde::Deserialize>::deserialize(raw)
+        .ok()
+        .map(|header| header.kind)
+}
