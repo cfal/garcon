@@ -8,7 +8,7 @@ import { BrowserPreview } from './browser-preview.js';
 import { startupLauncher, waitForMarker } from './browser-startup.js';
 import { withTimeout } from './deferred.js';
 import { observePending } from './executor-bulk-fixture.js';
-import type { GarconTestClient } from './garcon-client.js';
+import type { GarconTestClient, RequestTimeoutOptions } from './garcon-client.js';
 import { withIntegrationFixture, type IntegrationDiagnostics, type IntegrationFixture, type IntegrationFixtureOptions } from './integration-fixture.js';
 import { rejectionOf } from './promise-assertions.js';
 import { waitForStableState } from './wait-for-stable-state.js';
@@ -16,13 +16,13 @@ import { waitForStableState } from './wait-for-stable-state.js';
 const tabs = '/api/v1/browser/tabs';
 const timeoutMessage = 'POST /api/v1/browser/tabs did not respond within 20000 ms';
 
-export async function openPreviewPair(client: GarconTestClient, origin: string) {
+export async function openPreviewPair(client: GarconTestClient, origin: string, options?: RequestTimeoutOptions) {
   const executorId = client.executorId;
   const watches = [];
   for (const path of ['one', 'two']) {
     const { runtimeId, tab } = await client.post<BrowserTabResponse>(tabs, {
       executorId, url: `${origin}/${path}`,
-    });
+    }, options);
     watches.push({ executorId, runtimeId, tabId: tab.tabId, watchId: crypto.randomUUID() });
   }
   const preview = await BrowserPreview.connect(client);
@@ -82,7 +82,7 @@ async function removeLateTabs(client: GarconTestClient, directory: string, open:
 async function delayedOpen(fixture: IntegrationFixture, directory: string, origin: string, open: 1 | 2) {
   const { client } = fixture;
   const ticket = spyOn(client, 'previewTicket');
-  const attempt = observePending(openPreviewPair(client, origin));
+  const attempt = observePending(openPreviewPair(client, origin, { requestTimeoutMs: 20_000 }));
   try {
     if (open === 1) {
       await waitForMarker(join(directory, 'Browser.getVersion.held'), 19_000);

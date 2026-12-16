@@ -225,6 +225,7 @@ export interface GarconTestClientOptions {
   requestTimeoutMs?: number;
 }
 
+export type RequestTimeoutOptions = Pick<GarconTestClientOptions, 'requestTimeoutMs'>;
 type RequestTraceOptions = { trace?: 'omit' };
 
 export type CommittedUserInputMessage = ChatMessagesMessage;
@@ -232,6 +233,7 @@ export type CommittedUserInputMessage = ChatMessagesMessage;
 const WEB_SOCKET_OPEN = 1;
 const WEB_SOCKET_CLOSED = 3;
 const REQUEST_TIMEOUT_MS = 20_000;
+const BROWSER_PAGE_LOAD_TIMEOUT_MS = 45_000;
 const SAFE_DIAGNOSTIC_STRING_KEYS = new Set([
   'agentid',
   'code',
@@ -360,7 +362,7 @@ export class GarconTestClient {
   readonly #authToken: string | null;
   readonly #createWebSocket: (url: string, protocols: string[]) => GarconWebSocket;
   readonly #redactSensitiveDiagnostics: boolean;
-  readonly #requestTimeoutMs: number;
+  readonly #requestTimeoutMs: number | undefined;
   readonly #startupRevisions: StartupPreferencesRevisions | undefined;
   readonly #exchanges: HttpExchange[] = [];
   readonly #eventRecords: EventRecord[] = [];
@@ -379,7 +381,7 @@ export class GarconTestClient {
     this.#authToken = options.authToken ?? null;
     this.#createWebSocket = options.createWebSocket ?? ((url, protocols) => new WebSocket(url, protocols));
     this.#redactSensitiveDiagnostics = options.redactSensitiveDiagnostics === true;
-    this.#requestTimeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+    this.#requestTimeoutMs = options.requestTimeoutMs;
     this.#startupRevisions = options.startupPreferences;
   }
 
@@ -393,17 +395,24 @@ export class GarconTestClient {
     return this.#baseUrl;
   }
 
-  fetch(path: string, init: RequestInit = {}): Promise<Response> {
+  fetch(path: string, init: RequestInit = {}, options: RequestTimeoutOptions = {}): Promise<Response> {
     if (!path.startsWith('/') || path.startsWith('//')) throw new Error('Fixture requests require an app-relative path');
+    const base = new URL(this.#baseUrl);
     const url = new URL(this.#baseUrl + path);
-    if (url.origin !== new URL(this.#baseUrl).origin) throw new Error('Fixture requests must stay on the controller origin');
+    if (url.origin !== base.origin) throw new Error('Fixture requests must stay on the controller origin');
     const headers = new Headers(init.headers);
     if (this.#authToken && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${this.#authToken}`);
-    const timeout = AbortSignal.timeout(this.#requestTimeoutMs);
+    const basePath = base.pathname.replace(/\/$/, '');
+    const method = (init.method ?? 'GET').toUpperCase();
+    const pageLoad = method === 'POST'
+      && (url.pathname === `${basePath}/api/v1/browser/tabs` || url.pathname === `${basePath}/api/v1/browser/tabs/navigate`);
+    const timeoutMs = options.requestTimeoutMs ?? this.#requestTimeoutMs
+      ?? (pageLoad ? BROWSER_PAGE_LOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
+    const timeout = AbortSignal.timeout(timeoutMs);
     const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-    return fetch(url, { ...init, headers, signal }).catch((error: unknown) => {
+    return fetch(url, { ...init, method, headers, signal }).catch((error: unknown) => {
       if (!timeout.aborted || init.signal?.aborted) throw error;
-      throw new Error(`${init.method ?? 'GET'} ${url.pathname} did not respond within ${this.#requestTimeoutMs} ms`, { cause: error });
+      throw new Error(`${method} ${url.pathname} did not respond within ${timeoutMs} ms`, { cause: error });
     });
   }
 
@@ -1332,8 +1341,8 @@ export class GarconTestClient {
     return this.request<T>('GET', path);
   }
 
-  post<T>(path: string, body: unknown): Promise<T> {
-    return this.request<T>('POST', path, body);
+  post<T>(path: string, body: unknown, options?: RequestTimeoutOptions): Promise<T> {
+    return this.request<T>('POST', path, body, options);
   }
 
   put<T>(path: string, body: unknown): Promise<T> {
@@ -1356,8 +1365,8 @@ export class GarconTestClient {
     })), this.#redactSensitiveDiagnostics), null, 2);
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const { response, parsed } = await this.requestRaw(method, path, body);
+  private async request<T>(method: string, path: string, body?: unknown, options?: RequestTimeoutOptions): Promise<T> {
+    const { response, parsed } = await this.requestRaw(method, path, body, options);
     if (!response.ok) throw new GarconApiError(response.status, parsed, method, path);
     return parsed as T;
   }
@@ -1366,12 +1375,13 @@ export class GarconTestClient {
     method: string,
     path: string,
     body?: unknown,
+    options?: RequestTimeoutOptions,
   ): Promise<{ response: Response; parsed: unknown }> {
     const response = await this.fetch(path, {
       method,
       headers: body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    }, options);
     const parsed = await responseBody(response);
     this.#exchanges.push({
       method,

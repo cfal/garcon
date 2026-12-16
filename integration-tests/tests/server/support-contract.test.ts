@@ -119,6 +119,17 @@ class ControlledWebSocket extends EventTarget {
   }
 }
 
+function requestTestClient(baseUrl: string, requestTimeoutMs?: number) {
+  return GarconTestClient.connect(baseUrl, {
+    createWebSocket: () => {
+      const socket = new ControlledWebSocket();
+      socket.close = () => socket.finishClose();
+      return socket;
+    },
+    requestTimeoutMs,
+  });
+}
+
 function captureSetupArtifact() {
   let path = '';
   let cleanupPath = '';
@@ -274,6 +285,95 @@ describe('integration support contracts', () => {
     } finally {
       environment.dispose();
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('browser page loads use the web deadline while explicit request timeouts take precedence', async () => {
+    const server = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      fetch: request => Response.json({ method: request.method, pathname: new URL(request.url).pathname }),
+    });
+    const timer = spyOn(AbortSignal, 'timeout');
+    const tabs = '/api/v1/browser/tabs';
+    try {
+      for (const requestTimeoutMs of [undefined, 12_345, 20_000, 60_000]) {
+        const client = await requestTestClient(server.url.origin + '/tools/preview', requestTimeoutMs);
+        try {
+          for (const [method, path, expected, pathname] of [
+            ['POST', tabs, 45_000],
+            ['POST', tabs + '/navigate', 45_000],
+            ['post', tabs + '?executorId=local', 45_000],
+            ['PoSt', tabs + '/navigate?executorId=local', 45_000],
+            ['POST', '/../api/v1/browser/tabs', 20_000, '/tools/api/v1/browser/tabs'],
+            ['POST', '/../preview/api/v1/browser/tabs', 45_000, '/tools/preview/api/v1/browser/tabs'],
+            ['POST', '/../api/v1/browser/tabs/navigate', 20_000, '/tools/api/v1/browser/tabs/navigate'],
+            ['POST', '/../preview/api/v1/browser/tabs/navigate', 45_000, '/tools/preview/api/v1/browser/tabs/navigate'],
+            ['GET', tabs, 20_000],
+            ['DELETE', tabs, 20_000],
+            ['PUT', tabs, 20_000],
+            ['GET', tabs + '/navigate', 20_000],
+            ['POST', tabs + '/automate', 20_000],
+            ['POST', tabs + '/dialog', 20_000],
+            ['POST', tabs + '/extra', 20_000],
+            ['POST', tabs + '/', 20_000],
+            ['POST', tabs + '/control', 20_000],
+            ['POST', tabs + '/navigate/other', 20_000],
+            ['POST', '/api/v1/api-providers', 20_000],
+          ] as const) {
+            timer.mockClear();
+            const response = await client.fetch(path, { method });
+            expect(await response.json()).toEqual({
+              method: method.toUpperCase(),
+              pathname: pathname ?? '/tools/preview' + path.split('?')[0],
+            });
+            expect(timer.mock.calls).toEqual([[requestTimeoutMs ?? expected]]);
+          }
+          for (const override of [750, 20_000, 65_000]) {
+            timer.mockClear();
+            await client.post(tabs, {}, { requestTimeoutMs: override });
+            expect(timer.mock.calls).toEqual([[override]]);
+          }
+          timer.mockClear();
+          await client.get(tabs);
+          expect(timer.mock.calls).toEqual([[requestTimeoutMs ?? 20_000]]);
+        } finally {
+          await client.close();
+        }
+      }
+    } finally {
+      timer.mockRestore();
+      server.stop(true);
+    }
+  });
+
+  test('browser page loads preserve caller cancellation and report the selected deadline', async () => {
+    const arrived = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const server = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      async fetch() {
+        arrived.resolve();
+        await release.promise;
+        return Response.json({});
+      },
+    });
+    const client = await requestTestClient(server.url.origin);
+    try {
+      const cancel = new AbortController();
+      const path = '/api/v1/browser/tabs/navigate?executorId=local';
+      const pending = client.fetch(path, { method: 'POST', signal: cancel.signal });
+      await arrived.promise;
+      cancel.abort();
+      expect(await rejectionOf(pending)).toMatchObject({ name: 'AbortError' });
+      const delayed = client.fetch(path, { method: 'PoSt', body: '{}' }, { requestTimeoutMs: 50 });
+      expect(await rejectionOf(delayed)).toMatchObject({
+        message: 'POST /api/v1/browser/tabs/navigate did not respond within 50 ms',
+      });
+      expect(() => client.fetch('//other.invalid/api/v1/browser/tabs', { method: 'POST' })).toThrow('app-relative');
+    } finally {
+      release.resolve();
+      await client.close();
+      server.stop(true);
     }
   });
 
