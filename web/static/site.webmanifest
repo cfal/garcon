@@ -8,17 +8,17 @@
 	"orientation": "any",
 	"icons": [
 		{
-			"src": "./icons/icon-192.f1d0ac0eeeb7.png",
+			"src": "./icons/icon-192.24b909dd8906.png",
 			"sizes": "192x192",
 			"type": "image/png"
 		},
 		{
-			"src": "./icons/icon-512.f6870a9c2dc5.png",
+			"src": "./icons/icon-512.78fb72665f08.png",
 			"sizes": "512x512",
 			"type": "image/png"
 		},
 		{
-			"src": "./icons/icon-maskable-512.f2dcc1f04239.png",
+			"src": "./icons/icon-maskable-512.2426afa77694.png",
 			"sizes": "512x512",
 			"type": "image/png",
 			"purpose": "maskable"

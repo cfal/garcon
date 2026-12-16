@@ -1,9 +1,11 @@
 import { cp, mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launcherIcon } from './launcher-icon.js';
 
 const root = resolve(import.meta.dir, '..');
 const output = resolve(root, 'dist');
-const icon = resolve(root, '../web/static/icons/icon-512.f6870a9c2dc5.png');
+const icon = fileURLToPath(launcherIcon);
 await mkdir(output, { recursive: true });
 const result = await Bun.build({
   entrypoints: [resolve(root, 'src/main.js')],

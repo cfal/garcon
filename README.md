@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/garcon-fork-tail-forest.svg" alt="" width="96" />
+  <img src="docs/brand/garcon-jade.png" alt="" width="156" />
 </p>
 <h1 align="center">Garcon</h1>
 
