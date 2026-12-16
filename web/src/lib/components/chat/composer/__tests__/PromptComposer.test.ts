@@ -153,6 +153,46 @@ describe('PromptComposer focus', () => {
 		expect(screen.queryByText('/compact')).toBeNull();
 	});
 
+	it('refreshes the current remote chat catalog independently of the displayed destination', async () => {
+		const catalog = conversationalCatalog();
+		const current = catalog.forExecutor(remoteExecutor.id);
+		const refreshCurrent = vi.spyOn(current, 'refreshIfStale').mockResolvedValue();
+		const refreshTarget = vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id, executionExecutorId: 'local',
+			executors: [localExecutor, remoteExecutor], catalog,
+		});
+		await waitFor(() => expect(refreshTarget).toHaveBeenCalled());
+		refreshCurrent.mockClear();
+		current.invalidate();
+		await waitFor(() => expect(refreshCurrent).toHaveBeenCalled());
+	});
+
+	it('holds commands when only the destination catalog is loaded', async () => {
+		const catalog = conversationalCatalog();
+		catalog.forExecutor(remoteExecutor.id).lastValidatedAt = Date.now();
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		vi.spyOn(catalog.forExecutor(remoteExecutor.id), 'refreshIfStale').mockResolvedValue();
+		const onsubmit = vi.fn();
+		const onSteerPreferredSubmit = vi.fn();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: 'local', executionExecutorId: remoteExecutor.id,
+			executors: [localExecutor, remoteExecutor], catalog, onsubmit, onSteerPreferredSubmit,
+		});
+		const input = screen.getByRole('textbox');
+		for (const text of ['/fork', '/compact', '/handoff next', '/steer next', '/in 5m   echo hi  ', '/tag add test']) {
+			await fireEvent.input(input, { target: { value: text } });
+			expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled).toBe(true);
+			await fireEvent.keyDown(input, { key: 'Enter' });
+			await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+		}
+		expect(onsubmit).not.toHaveBeenCalled();
+		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+		await fireEvent.input(input, { target: { value: 'Ordinary input' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onsubmit).toHaveBeenCalledOnce();
+	});
+
 	it('keeps controller commands available when the displayed agent catalog entry is missing', async () => {
 		const catalog = conversationalCatalog();
 		vi.spyOn(catalog.forExecutor(remoteExecutor.id), 'refreshIfStale').mockResolvedValue();

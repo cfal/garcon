@@ -72,6 +72,7 @@
 	interface Props {
 		recallPrompts?: readonly RecallPrompt[];
 		selectedExecutorId?: string;
+		executionExecutorId?: string;
 		executors?: readonly ExecutorSnapshot[];
 		catalog?: ModelCatalogStore;
 		selectedChatId?: string;
@@ -118,6 +119,7 @@
 	let {
 		recallPrompts = [],
 		selectedExecutorId = 'local',
+		executionExecutorId,
 		executors: executorSnapshots,
 		catalog,
 		selectedChatId = 'chat-1',
@@ -324,7 +326,7 @@
 	});
 
 	$effect(() => {
-		agent.executorId = selectedExecutorId;
+		agent.executorId = executionExecutorId ?? selectedExecutorId;
 		agent.projectPath = executionProjectPath ?? '';
 		agent.setAgentId(executionAgentId ?? selectedAgentId);
 		agent.setThinkingMode(selectedThinkingMode);

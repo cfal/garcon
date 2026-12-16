@@ -6347,6 +6347,30 @@ describe('ConversationSessionController', () => {
 			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
 		});
 
+		it.each(['pending', 'queued'] as const)('holds chat commands without owner metadata beside a %s switch', async stage => {
+			const { deps, controller } = literalChatWithFutureAgent(stage);
+			const destination = deps.modelCatalog.getAgent('codex')!;
+			deps.modelCatalog.getAgent.mockImplementation(id => id === 'codex' ? destination : null);
+			deps.modelCatalog.supportsFork.mockReturnValue(false);
+			deps.modelCatalog.supportsSteering.mockReturnValue(false);
+			const pending = controller.pendingAgentHandoff('chat-1');
+			for (const text of ['/fork', '/compact', '/handoff next', '/steer next', '/in 5m   echo hi  ', '/rename title']) {
+				deps.composerState.inputText = text;
+				expect(await controller.submitForChat('chat-1')).toBe('no-op');
+				expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('no-op');
+				expect(deps.composerState.inputText).toBe(text);
+				expect(controller.pendingAgentHandoff('chat-1')).toBe(pending);
+			}
+			expect(mockScheduleChatPrompt).not.toHaveBeenCalled();
+			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+			expect(deps.sessions.renameChat).not.toHaveBeenCalled();
+
+			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+			deps.composerState.inputText = 'Ordinary input';
+			expect(await controller.submitForChat('chat-1')).toBe('accepted');
+			expect(mockCreateQueuedInput).toHaveBeenCalledWith(expect.objectContaining({ content: 'Ordinary input' }));
+		});
+
 		it('allows chat commands when the pending catalog disappears', async () => {
 			const { deps, controller } = busyController();
 			pickCodex(controller);

@@ -59,7 +59,7 @@ import { ApiError } from '$lib/api/client.js';
 import { CommandOutcomeUnknownError } from './idempotent-command.js';
 import { resolveConversationModelSelection } from './conversation-model-selection.js';
 import { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selection.js';
-import { isChatExecutionCommand, isClearCommand, isControllerSlashCommand } from '$lib/chat/composer/slash-commands.js';
+import { chatCommandTarget, isClearCommand, isControllerSlashCommand } from '$lib/chat/composer/slash-commands.js';
 import type {
 	SessionControllerDeps,
 	SessionTranscriptLoadTarget,
@@ -598,17 +598,19 @@ export class ConversationSessionController {
 		let selection: Parameters<typeof isCustomProviderSelectionAvailable>[1] & {
 			executorId?: string | null;
 		} = selected;
-		const chatCommand = owner?.executionPolicy === 'conversation' &&
-			isChatExecutionCommand(text, chatCatalog.supportsFork(selected.agentId));
+		const chatCommand = isDraft ? null : chatCommandTarget(
+			text, owner?.executionPolicy, chatCatalog.supportsFork(selected.agentId),
+		);
+		if (chatCommand === 'unavailable') return 'no-op';
 		if (isDraft && startup) selection = startup;
-		else if (!chatCommand && deps.sessions.selectedChatId === chatId) selection = deps.agentState;
+		else if (chatCommand !== 'executor' && deps.sessions.selectedChatId === chatId) selection = deps.agentState;
 		const executorId = selection.executorId ?? 'local';
 		const agent = deps.modelCatalogForExecutor(executorId).getAgent(selection.agentId ?? '');
 
 		const inheritsQueuedOwner = () =>
 			!chatCommand && deps.sessions.selectedChatId === chatId && this.inheritsQueuedOwner(chatId);
 		const commandAgent = isDraft ? agent : owner;
-		const controllerCommand = owner && isControllerSlashCommand(text, owner.executionPolicy);
+		const controllerCommand = chatCommand === 'controller';
 		if (!agent && !controllerCommand && !inheritsQueuedOwner())
 			return isDraft && source === 'automatic-start' ? rejectUnavailableDraftStart(deps, chatId) : 'no-op';
 

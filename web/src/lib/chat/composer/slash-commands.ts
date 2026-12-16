@@ -243,10 +243,20 @@ export function isControllerSlashCommand(input: string, policy: 'conversation' |
 		parseScheduleInCommand(input).kind !== 'not-command';
 }
 
-export function isChatExecutionCommand(input: string, supportsFork: boolean): boolean {
-	return parseSteerCommand(input).kind !== 'not-command' ||
-		(supportsFork && parseForkCommand(input) !== null) ||
+export function chatCommandTarget(
+	input: string,
+	policy: 'conversation' | 'literal' | undefined,
+	supportsFork: boolean,
+): 'controller' | 'executor' | 'unavailable' | null {
+	if (!input.trimStart().startsWith('/')) return null;
+	if (isClearCommand(input)) return 'controller';
+	if (isControllerSlashCommand(input, policy)) return policy ? 'controller' : 'unavailable';
+	if (policy === 'literal') return null;
+	const executionCommand = parseSteerCommand(input).kind !== 'not-command' ||
+		((!policy || supportsFork) && parseForkCommand(input) !== null) ||
 		parseHandoffCommand(input) !== null || parseCompactCommand(input) !== null;
+	if (!executionCommand) return null;
+	return policy ? 'executor' : 'unavailable';
 }
 
 export function isClearCommand(input: string): boolean {

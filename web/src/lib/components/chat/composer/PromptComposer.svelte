@@ -58,9 +58,7 @@
 	import {
 		applySlashCommand,
 		findSlashCommandTrigger,
-		isChatExecutionCommand,
-		isControllerSlashCommand,
-		isClearCommand,
+		chatCommandTarget,
 		parseSnippetCommand,
 	} from '$lib/chat/composer/slash-commands.js';
 	import { cn } from '$lib/utils/cn';
@@ -116,11 +114,10 @@
 	const executors = getExecutors();
 	const activeModel = activeComposerModel();
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(agentState.executorId));
-	const chatCatalog = $derived(
-		sessions.selectedChat && sessions.selectedChat.status !== 'draft'
-			? rootModelCatalog.forExecutor(sessions.selectedChat.executorId)
-			: modelCatalog,
+	const chatExecutorId = $derived(
+		sessions.selectedChat?.status === 'running' ? sessions.selectedChat.executorId ?? 'local' : null,
 	);
+	const chatCatalog = $derived(chatExecutorId ? rootModelCatalog.forExecutor(chatExecutorId) : modelCatalog);
 	const executionAgent = $derived(modelCatalog.getAgent(agentState.agentId));
 	const conversationInput = $derived(Boolean(executionAgent && executionAgent.executionPolicy !== 'literal'));
 	const executionKey = $derived(JSON.stringify([agentState.executorId, agentState.agentId, executionAgent?.executionPolicy]));
@@ -133,11 +130,20 @@
 	const providerAvailable = $derived(isCustomProviderSelectionAvailable(modelCatalog, agentState));
 	const filesAvailable = $derived(executors.filesAvailable(agentState.executorId));
 
-	$effect(() => {
-		if (!sessions.selectedChatId || !executors.isReady(agentState.executorId)) return;
-		const catalog = modelCatalog;
+	function refreshCatalog(catalog: typeof modelCatalog, executorId: string) {
+		if (!executors.isReady(executorId)) return;
 		void catalog.version;
 		untrack(() => void catalog.refreshIfStale());
+	}
+
+	$effect(() => {
+		if (sessions.selectedChatId && chatExecutorId) refreshCatalog(chatCatalog, chatExecutorId);
+	});
+
+	$effect(() => {
+		if (sessions.selectedChatId && (!chatExecutorId || chatCatalog !== modelCatalog)) {
+			refreshCatalog(modelCatalog, agentState.executorId);
+		}
 	});
 	const notifications = getNotifications();
 	const preambles = getPreambles();
@@ -613,16 +619,11 @@
 	const canFormat = $derived(
 		isVisible && isPresented && !isDisabled && !promptTransformPending && !ui.composerEditorOpen,
 	);
-	const controllerCommand = $derived.by(() => {
-		if (sessions.selectedChat?.status !== 'running') return false;
-		if (isClearCommand(composerState.inputText)) return true;
-		return chatAgent !== null && isControllerSlashCommand(composerState.inputText, chatAgent.executionPolicy);
-	});
-	const commandChat = $derived(
-		sessions.selectedChat?.status === 'running' && chatAgent?.executionPolicy === 'conversation' &&
-		isChatExecutionCommand(composerState.inputText, chatCatalog.supportsFork(capabilityAgentId))
-			? sessions.selectedChat : null,
+	const commandTarget = $derived(sessions.selectedChat?.status === 'running'
+		? chatCommandTarget(composerState.inputText, chatAgent?.executionPolicy, chatCatalog.supportsFork(capabilityAgentId))
+		: null,
 	);
+	const commandChat = $derived(commandTarget === 'executor' ? sessions.selectedChat : null);
 	const targetUnavailable = $derived(commandChat
 		? !executors.isReady(commandChat.executorId ?? 'local') || !chatCatalog.isValidated ||
 			!isCustomProviderSelectionAvailable(chatCatalog, commandChat)
@@ -633,7 +634,7 @@
 		executors.isReady(agentState.executorId) && !modelCatalog.isValidated && !modelCatalog.error,
 	);
 	const sendTitle = $derived.by(() => {
-		if (controllerCommand || commandChat) return m.chat_composer_send_message();
+		if (commandTarget) return m.chat_composer_send_message();
 		if (modelsLoading && !inheritsQueuedOwner) return m.chat_composer_loading_models();
 		if (requiresQueuedSubmission) return m.chat_composer_queue_message();
 		return m.chat_composer_send_message();
@@ -642,7 +643,8 @@
 	const canSubmit = $derived(
 		canSubmitComposer(
 			isDisabled || attachmentError !== null || directAdmissionPending || promptTransformPending ||
-				(!controllerCommand && (restoringQueuedSettings || missingSession !== undefined || targetUnavailable)),
+				commandTarget === 'unavailable' ||
+				(commandTarget !== 'controller' && (restoringQueuedSettings || missingSession !== undefined || targetUnavailable)),
 			composerState.inputText,
 			composerState.images.length,
 		),
