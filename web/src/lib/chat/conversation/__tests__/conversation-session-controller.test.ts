@@ -6247,6 +6247,34 @@ describe('ConversationSessionController', () => {
 			};
 		}
 
+		it.each([
+			['pending', 'bypass'],
+			['pending', 'approve-edits'],
+			['pending', 'bypass-new'],
+			['queued', 'bypass'],
+			['queued', 'bypass-new'],
+		] as const)(
+			'keeps the %s permission mode when exiting the running plan with %s',
+			async (stage, choice) => {
+				const { deps, controller } = busyController({ permissionMode: 'plan' });
+				if (stage === 'pending') {
+					pickCodex(controller);
+				} else {
+					deps.conversationUi.getExecutionControl.mockReturnValue(
+						controlWithQueue({ entries: [switchingEntry('codex')] }),
+					);
+					controller.reconcileDisplayedSelection();
+				}
+				deps.conversationUi.previousPermissionMode = 'acceptEdits';
+				const displayedMode = deps.agentState.permissionMode;
+				controller.handleExitPlanModeForChat('chat-1', 'permission-1', choice, 'Synthetic plan');
+				await flushPromises();
+
+				expect(deps.conversationUi.finishPlanModeForChat).toHaveBeenCalledWith('chat-1');
+				expect(deps.agentState.permissionMode).toBe(displayedMode);
+			},
+		);
+
 		it('keeps a busy pick pending and shows it in the composer selection', async () => {
 			const { deps, controller } = busyController();
 			pickCodex(controller);

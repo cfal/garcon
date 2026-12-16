@@ -14,7 +14,10 @@ use garcon_contract::{
     executors::effective_executor_id,
     trimmed_string::NonEmptyTrimmedString,
 };
-use garcon_interface::domain_error::as_domain_error;
+use garcon_interface::{
+    domain_error::as_domain_error,
+    errors::{AgentDeliveryOutcome, executor_disconnect::as_agent_call_error},
+};
 use garcon_js::OptionalNullable;
 use garcon_remote_client::{directory::AgentDirectory, executor_manager::ExecutorManager};
 use tokio_util::sync::CancellationToken;
@@ -236,7 +239,9 @@ impl QueuedHandoffs {
                 let Some(source) = this.support.chats.get_chat(&chat) else {
                     return Ok(false);
                 };
-                let control = coordinator.read_chat_execution_control(&chat).await?;
+                let Some(control) = coordinator.read_queued_handoff_control(&chat).await? else {
+                    return Ok(false);
+                };
                 let Some(entry) = next_queued_turn(&control).filter(|entry| entry.id == entry_id)
                 else {
                     return Ok(true);
@@ -301,7 +306,10 @@ impl QueuedHandoffs {
                                 .borrow_mut()
                                 .insert(chat.to_string(), WaitingOn::Recovery);
                             Ok(false)
-                        } else if domain.is_some_and(|error| error.retryable)
+                        } else if (domain.is_some_and(|error| error.retryable)
+                            || as_agent_call_error(error.as_ref()).is_some_and(|call| {
+                                call.outcome != AgentDeliveryOutcome::Rejected
+                            }))
                             && this.wait_for_executor(&chat, &entry_id, &executor)
                         {
                             Ok(false)

@@ -7,6 +7,7 @@ import { expectedCarriedInput } from '../../support/carried-context.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { remoteLaneBackends } from '../../support/execution-backend.js';
+import { controllerToWorkerDirection } from '../../support/executor-bulk-fixture.js';
 import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 
 describe('native queued agent handoff', () => {
@@ -602,7 +603,7 @@ describe('native queued agent handoff', () => {
 });
 
 for (const executionBackend of remoteLaneBackends()) {
-  for (const edit of ['delete', 'move', 'disable', 'reconnect'] as const) {
+  for (const edit of ['delete', 'move', 'disable', 'reconnect', 'disconnect during validation'] as const) {
     test(`reevaluates an offline queued handoff after ${edit} (${executionBackend})`, async () => {
       let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
       try {
@@ -628,22 +629,31 @@ for (const executionBackend of remoteLaneBackends()) {
                 }),
               });
             const offline = await switchTo(directAgents.anthropic, executorId, executionDirs.project, 'must wait for the worker');
-            const healthy = edit === 'disable' || edit === 'reconnect' ? null : await switchTo(source, 'local', dirs.project, 'healthy replacement');
+            const reconnect = edit === 'reconnect' || edit === 'disconnect during validation';
+            const healthy = edit === 'disable' || reconnect ? null : await switchTo(source, 'local', dirs.project, 'healthy replacement');
             const cursor = client.markEvents();
             if (!proxy) throw new Error('Expected a remote executor connection');
             const refused = proxy.refuseConnections();
+            if (edit === 'disconnect during validation') {
+              const primary = proxy.capture(1);
+              const direction = controllerToWorkerDirection(executionBackend);
+              primary.hold(direction === 'toTarget' ? 'fromTarget' : 'toTarget');
+              const before = primary.received[direction];
+              held.releaseText('first Local answer');
+              await primary.waitForBytes(direction, before + 128);
+            }
             proxy.disconnect();
             await refused;
-            held.releaseText('first Local answer');
+            if (edit !== 'disconnect during validation') held.releaseText('first Local answer');
             await client.waitForTurnTerminal(chatId, started.turnId);
             const waitLog = `Waiting for executor ${executorId} before dispatching ${chatId}/${offline.entryId}`;
-            const deadline = performance.now() + 20_000;
+            const deadline = performance.now() + 35_000;
             while (!fixture.garcon.logs.some(line => line.includes(waitLog)) && performance.now() < deadline) {
               await Bun.sleep(10);
             }
             expect(fixture.garcon.logs.some(line => line.includes(waitLog))).toBe(true);
             expect((await client.getExecutionControl(chatId)).queue.pause).toBeNull();
-            if (edit === 'reconnect') {
+            if (reconnect) {
               proxy.acceptConnections();
               await client.waitForEventCount(
                 (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished' && event.chatId === chatId,

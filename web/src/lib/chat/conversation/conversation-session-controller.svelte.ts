@@ -179,6 +179,7 @@ export class ConversationSessionController {
 				return queue;
 			},
 			executionSelectionForChat: (chatId) => this.#executionSelectionForChat(chatId),
+			showsActiveAgentSettings: (chatId) => agentTarget.showsActiveAgentSettings(chatId),
 		});
 		this.#settings = new ConversationSettingsController({
 			get sessions() {

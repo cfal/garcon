@@ -207,6 +207,33 @@ fn dispatch_fixture_with_controls(
 }
 
 #[tokio::test]
+async fn shutdown_while_reading_handoff_control_finishes_dispatch_without_reserving() {
+    use crate::types::ChatExecutionCommands;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let chat = "1700000000000001";
+            let log = Rc::new(DispatchLog::default());
+            let coordinator = dispatch_fixture(log.clone());
+            let mut hold = Box::pin(coordinator.controls.with_control(chat, |_| {
+                std::future::pending::<ExecutionOperationResult<()>>()
+            }));
+            assert!(futures::poll!(&mut hold).is_pending());
+            let owner = coordinator.clone();
+            coordinator.track_dispatch(Box::pin(async move {
+                if owner.read_queued_handoff_control(chat).await?.is_some() {
+                    owner.reserve_transcript_snapshot(chat)?;
+                }
+                Ok(())
+            }));
+            coordinator.begin_shutdown();
+            drop(hold);
+            coordinator.wait_for_dispatches().await.unwrap();
+            assert!(log.0.borrow().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn shutdown_while_waiting_for_queue_control_suppresses_handoff_failure() {
     use crate::{
         chat_execution_control_repository::{

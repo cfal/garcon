@@ -212,6 +212,14 @@ impl ChatExecutionCoordinator {
         Ok(true)
     }
 
+    pub(crate) async fn read_queued_handoff_control(
+        &self,
+        chat: &str,
+    ) -> ExecutionOperationResult<Option<StoredChatExecutionControlState>> {
+        let control = self.read_chat_execution_control(chat).await?;
+        Ok((!self.shutting_down()).then_some(control))
+    }
+
     pub(crate) async fn fail_queued_handoff(
         &self,
         chat: &str,
