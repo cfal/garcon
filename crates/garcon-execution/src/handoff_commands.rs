@@ -501,36 +501,19 @@ pub(crate) async fn commit_promptless_handoff(
         )
     };
     let target = if guard.queue_entry.is_some() {
-        retry_after_session_loss(
+        let target = retry_after_session_loss(
             resolve,
             Some(SessionLossRetrySignal {
                 token: &signal,
                 reason: &|| LockAborted.into(),
             }),
         )
-        .await?
+        .await?;
+        crate::queued_handoffs::assert_pinned_target(&handoff.target, &target)?;
+        target
     } else {
         resolve().await?
     };
-    if guard.queue_entry.is_some() && target.project_path != handoff.target.project_path {
-        return Err(validation(
-            ErrorCode::PROJECT_UNAVAILABLE,
-            "The queued handoff folder resolves to a different location. Remove the queued message and choose its folder again.",
-            409,
-        ).into());
-    }
-    if guard.queue_entry.is_some()
-        && crate::queued_handoffs::pinned_settings_differ(
-            &handoff.target,
-            &crate::queued_handoffs::pinned_target(target.clone()),
-        )
-    {
-        return Err(validation(
-            ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
-            "The queued handoff's pinned execution settings no longer resolve. Remove the queued message and choose its settings again.",
-            409,
-        ).into());
-    }
     let preparation = service.create_preparation(HandoffPreparationInput {
         chat_id: chat.clone(),
         client_request_id,

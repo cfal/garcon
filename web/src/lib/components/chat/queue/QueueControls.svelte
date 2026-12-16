@@ -6,6 +6,7 @@
 	import {
 		canSteerQueuedEntry,
 		queuedOwnerSwitches,
+		type QueueOwnerSelection,
 	} from '$lib/chat/conversation/effective-agent-owner.js';
 	import { CHAT_DOCK_SURFACE_CLASS } from '$lib/chat/conversation/chat-max-width.js';
 	import { isQueuedInputDragData } from './queued-input-dnd.js';
@@ -43,7 +44,7 @@
 		) => Promise<void>;
 		announcementsEnabled?: boolean;
 
-		currentOwner?: Parameters<typeof canSteerQueuedEntry>[1];
+		currentOwner?: QueueOwnerSelection | null;
 		ownerLabel?: (owner: QueueEntryOwner) => string;
 	}
 

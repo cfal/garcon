@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 use crate::control_projection::ClientQueueEntry;
 use crate::control_state::{
     MAX_CONTROL_INPUT_ENTRIES, MAX_QUEUED_ATTACHMENT_BYTES, MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES,
-    MAX_STORED_APPLIED_QUEUE_COMMANDS, StoredAppliedQueueCommand, StoredChatExecutionControlState,
-    StoredControlInput, StoredControlInputEntry, StoredQueueCommandOperation, StoredQueueEntry,
-    StoredQueueEntryStatus, StoredQueueSubmissionIdentity, clone_stored_chat_execution_control,
-    has_pending_turn_input, queued_attachment_bytes, to_client_queue_entry,
+    MAX_STORED_APPLIED_QUEUE_COMMANDS, QueueOwnerPlan, StoredAppliedQueueCommand,
+    StoredChatExecutionControlState, StoredControlInput, StoredControlInputEntry,
+    StoredQueueCommandOperation, StoredQueueEntry, StoredQueueEntryStatus,
+    StoredQueueSubmissionIdentity, clone_stored_chat_execution_control, has_pending_turn_input,
+    queued_attachment_bytes, to_client_queue_entry,
 };
 
 pub struct TransitionContext<'a> {
@@ -140,7 +141,7 @@ pub struct ObservedQueueEntry {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueueEntryInput {
-    pub owner: Option<crate::control_state::QueueOwnerPlan>,
+    pub owner: Option<QueueOwnerPlan>,
     pub content: String,
     pub images: Vec<AgentCommandImage>,
     pub command: Option<QueueCommandIdentity>,
@@ -149,7 +150,7 @@ pub struct QueueEntryInput {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueuedSteerInput {
-    pub owner: Option<crate::control_state::QueueOwnerPlan>,
+    pub owner: Option<QueueOwnerPlan>,
     pub content: String,
     pub command: Option<QueueCommandIdentity>,
     pub submission: Option<StoredQueueSubmissionIdentity>,
@@ -370,25 +371,13 @@ fn insert_queue_entry(
     images: &[AgentCommandImage],
     command: Option<&QueueCommandIdentity>,
     submission: Option<&StoredQueueSubmissionIdentity>,
-    (kind, plan): (
-        QueueEntryKind,
-        Option<&crate::control_state::QueueOwnerPlan>,
-    ),
+    (kind, plan): (QueueEntryKind, Option<&QueueOwnerPlan>),
     context: &TransitionContext<'_>,
 ) -> ControlTransition<QueueMutationValue> {
-    let owner = plan.map(|plan| &plan.entry);
     let mut next = clone_stored_chat_execution_control(current);
     if let Some(identity) = submission
-        && let Some((entry, submitted)) = next.entries.iter().find_map(|entry| {
-            entry
-                .submission
-                .as_ref()
-                .filter(|submitted| {
-                    submitted.client_message_id == identity.client_message_id
-                        && submitted.transcript_view_id == identity.transcript_view_id
-                })
-                .map(|submitted| (entry, submitted))
-        })
+        && let Some((entry, submitted)) =
+            next.queued_submission(&identity.transcript_view_id, &identity.client_message_id)
     {
         if entry.content != content
             || entry.images != images
@@ -430,7 +419,7 @@ fn insert_queue_entry(
         created_at: context.now.to_owned(),
         updated_at: context.now.to_owned(),
         submission: submission.cloned(),
-        owner: owner.cloned().map(Box::new),
+        owner: plan.map(|plan| Box::new(plan.entry.clone())),
     };
     let value = mutation(&entry, false);
     if let Some(pin) = plan.and_then(|plan| plan.pin_inherited.as_ref()) {

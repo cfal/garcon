@@ -197,11 +197,7 @@ export class ConversationSessionController {
 			get agentSwitch() {
 				return agentSwitch;
 			},
-			pendingAgentSelection: {
-				patch: (chatId, patch) => agentTarget.patchPending(chatId, patch),
-				locksExecutionSettings: (chatId) => agentTarget.executionSettingsLocked(chatId),
-				showsActiveAgentSettings: (chatId) => agentTarget.showsActiveAgentSettings(chatId),
-			},
+			pendingAgentSelection: agentTarget,
 		});
 	}
 
@@ -595,91 +591,79 @@ export class ConversationSessionController {
 			(!isDraft || !startup || (!startup.firstMessage?.trim() && !startup.initialImages?.length))
 		)
 			return 'no-op';
+		const commandTarget = isDraft
+			? null
+			: chatCommandTarget(text, owner?.executionPolicy, chatCatalog.supportsFork(selected.agentId));
+		if (commandTarget === 'unavailable') return 'no-op';
+
+		const isSelected = deps.sessions.selectedChatId === chatId;
 		let selection: Parameters<typeof isCustomProviderSelectionAvailable>[1] & {
 			executorId?: string | null;
 		} = selected;
-		const chatCommand = isDraft ? null : chatCommandTarget(
-			text, owner?.executionPolicy, chatCatalog.supportsFork(selected.agentId),
-		);
-		if (chatCommand === 'unavailable') return 'no-op';
 		if (isDraft && startup) selection = startup;
-		else if (chatCommand !== 'executor' && deps.sessions.selectedChatId === chatId) selection = deps.agentState;
+		else if (commandTarget !== 'executor' && isSelected) selection = deps.agentState;
+
 		const executorId = selection.executorId ?? 'local';
-		const agent = deps.modelCatalogForExecutor(executorId).getAgent(selection.agentId ?? '');
-
-		const inheritsQueuedOwner = () =>
-			!chatCommand && deps.sessions.selectedChatId === chatId && this.inheritsQueuedOwner(chatId);
-		const commandAgent = isDraft ? agent : owner;
-		const controllerCommand = chatCommand === 'controller';
-		if (!agent && !controllerCommand && !inheritsQueuedOwner())
-			return isDraft && source === 'automatic-start' ? rejectUnavailableDraftStart(deps, chatId) : 'no-op';
-
-		const literal = agent?.executionPolicy === 'literal';
-		const contentMode = literal ? 'literal' as const : undefined;
-		const contentFormat = literal && agent ? literalInputFormat(agent.inputFormatByModel, selection.model ?? '') : undefined;
-
-		const handoff =
-			!isDraft && deps.sessions.selectedChatId === chatId ? this.pendingAgentHandoff(chatId) : null;
-		const capturedSelection = {
-			model: literal && !handoff ? selection.model ?? undefined : undefined,
-
-
-			expectedAgentId: (isDraft ? selection.agentId : selected.agentId) ?? undefined,
-			expectedAgentOwnershipEpoch: selected.agentOwnershipEpoch ?? undefined,
-		};
-		if (
-			!controllerCommand &&
-			(this.restoringQueuedSettings(chatId) || this.recovery.missing(chatId) ||
-				((!deps.canSubmitToExecutor(executorId) ||
-					!isCustomProviderSelectionAvailable(deps.modelCatalogForExecutor(executorId), selection)) &&
-					!inheritsQueuedOwner()))
-		) {
-			return selected.status === 'draft' && source === 'automatic-start'
-				? rejectUnavailableDraftStart(deps, chatId)
-				: 'no-op';
+		const catalog = deps.modelCatalogForExecutor(executorId);
+		const agent = catalog.getAgent(selection.agentId ?? '');
+		if (commandTarget !== 'controller') {
+			const blocked = this.restoringQueuedSettings(chatId) || this.recovery.missing(chatId);
+			const targetReady = agent && deps.canSubmitToExecutor(executorId) &&
+				isCustomProviderSelectionAvailable(catalog, selection);
+			const inheritsQueuedOwner = commandTarget === null && isSelected && this.inheritsQueuedOwner(chatId);
+			if (blocked || (!targetReady && !inheritsQueuedOwner)) {
+				return isDraft && source === 'automatic-start' ? rejectUnavailableDraftStart(deps, chatId) : 'no-op';
+			}
 		}
 		if (!text.trim() && submissionImages.length === 0) return 'no-op';
 		const previousText = draft.text;
 		const previousImages = [...draft.attachments];
+		const literal = agent?.executionPolicy === 'literal';
+		const handoff = !isDraft && isSelected ? this.pendingAgentHandoff(chatId) : null;
+		const submission = {
+			chatId,
+			chat: selected,
+			startup,
+			contentMode: literal ? 'literal' as const : undefined,
+			contentFormat: literal ? literalInputFormat(agent.inputFormatByModel, selection.model ?? '') : undefined,
+			model: literal && !handoff ? selection.model ?? undefined : undefined,
+			expectedAgentId: (isDraft ? selection.agentId : selected.agentId) ?? undefined,
+			expectedAgentOwnershipEpoch: selected.agentOwnershipEpoch ?? undefined,
+			previousText,
+			previousImages,
+			ownsComposer,
+		};
+		const commandAgent = isDraft ? agent : owner;
+		const literalCommand = commandAgent?.executionPolicy === 'literal';
 		const slash = literal && source === 'automatic-start'
 			? { kind: 'continue' as const, content: text }
 			: this.#slashCommands.dispatchSubmission({
-			chatId,
-			chat: selected,
-			text: commandAgent?.executionPolicy === 'literal' ? text : text.trim(),
-			images: [...submissionImages],
-			ownsComposer,
-			executionPolicy: commandAgent?.executionPolicy,
-			expectedSelection: commandAgent?.executionPolicy === 'literal' ? {
-				agentId: commandAgent.id,
-				agentOwnershipEpoch: selected.agentOwnershipEpoch,
-				model: (this.#agentTarget.showsActiveAgentSettings(chatId) ? selection : selected).model ?? null,
-			} : undefined,
-		});
+				chatId,
+				chat: selected,
+				text: literalCommand ? text : text.trim(),
+				images: [...submissionImages],
+				ownsComposer,
+				executionPolicy: commandAgent?.executionPolicy,
+				expectedSelection: literalCommand ? {
+					agentId: commandAgent.id,
+					agentOwnershipEpoch: selected.agentOwnershipEpoch,
+					model: (this.#agentTarget.showsActiveAgentSettings(chatId) ? selection : selected).model ?? null,
+				} : undefined,
+			});
 		if (slash.kind === 'handled') return slash.outcome;
 		if (slash.kind === 'steer') {
 			return submitSteerRoute(deps, this.#acceptedInputs, {
-				...capturedSelection,
-				contentMode,
-				contentFormat,
-				chatId,
-				chat: selected,
-				startup,
+				...submission,
 				text: text.trim(),
 				content: slash.content,
 				images: [],
-				previousText,
-				previousImages,
-				ownsComposer,
 				composerRevisionAfterClear: null,
 			});
 		}
 		text = literal ? slash.content : slash.content.trim();
 		if (isDraft && !startup) return rejectMissingDraftStartup(deps, chatId);
 
-		const captured = isDraft ? null : this.#agentTarget.captureQueueDestination(
-			selected, deps.sessions.selectedChatId === chatId,
-		);
+		const captured = isDraft ? null : this.#agentTarget.captureQueueDestination(selected, isSelected);
 		const activeTurn = selected.status === 'running' && selected.isProcessing;
 		let directAdmission: DirectAdmissionBarrier | null = null;
 		if (!activeTurn) {
@@ -743,18 +727,10 @@ export class ConversationSessionController {
 			}
 
 			const context = {
-				...capturedSelection,
-				contentMode,
-				contentFormat,
-				chatId,
-				chat: selected,
-				startup,
+				...submission,
 				text,
 				content: text,
 				images: imagePayload,
-				previousText,
-				previousImages,
-				ownsComposer,
 				composerRevisionAfterClear,
 				...(carried ? { handoff: carried.request } : {}),
 			};
@@ -787,7 +763,6 @@ export class ConversationSessionController {
 			return 'no-op';
 		}
 		if (isClearCommand(deps.composerState.inputText)) return this.submitForChat(chatId);
-
 
 		if (this.#agentTarget.nextMessageChangesOwner(chatId)) return this.submitForChat(chatId);
 		const agent = deps.modelCatalogForExecutor(deps.agentState.executorId).getAgent(deps.agentState.agentId);

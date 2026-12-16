@@ -291,40 +291,20 @@ impl ChatExecutionControlOperations {
                 create_queue_entry(&current, input, context)
             })?;
             if matches!(&transition.outcome, TransitionOutcome::Ok { value } if !value.duplicate) {
-                if let Some(expected) = input
-                    .submission
-                    .as_ref()
-                    .and_then(|id| id.expected_queue_destination.as_ref())
-                {
-                    let durable = self.host.current_queue_owner(chat_id).ok_or_else(|| {
-                        crate::command_support::validation(
-                            ErrorCode::SESSION_NOT_FOUND,
-                            "Session not found",
-                            404,
-                        )
-                    })?;
-                    assert_queue_destination(expected, &current, &durable).map_err(|error| {
-                        QueueEntryMutationError::new(
-                            QueueEntryMutationCode::StaleDestination,
-                            error.to_string(),
-                            &current,
-                        )
-                    })?;
-                }
+                self.assert_queue_destination(chat_id, input, &current)?;
                 self.assert_supported_queue_order(chat_id, &current, &transition.next)?;
-            }
-            if matches!(&transition.outcome, TransitionOutcome::Ok { value } if !value.duplicate)
-                && !input
+                let needs_handoff = input
                     .owner
                     .as_ref()
-                    .is_some_and(|plan| self.host.queued_owner_differs(chat_id, &plan.entry))
-            {
-                self.project_admission
-                    .assert_available(chat_id, admission_deadline)
-                    .await?;
-                if !input.images.is_empty() {
-                    self.attachment_admission
-                        .assert_supported(chat_id, &input.images)?;
+                    .is_some_and(|plan| self.host.queued_owner_differs(chat_id, &plan.entry));
+                if !needs_handoff {
+                    self.project_admission
+                        .assert_available(chat_id, admission_deadline)
+                        .await?;
+                    if !input.images.is_empty() {
+                        self.attachment_admission
+                            .assert_supported(chat_id, &input.images)?;
+                    }
                 }
             }
             let Committed { value, control, .. } =
@@ -533,6 +513,36 @@ impl ChatExecutionControlOperations {
         .await
     }
 
+    fn assert_queue_destination(
+        &self,
+        chat_id: &str,
+        input: &QueueEntryInput,
+        current: &Control,
+    ) -> ExecutionOperationResult<()> {
+        let Some(expected) = input
+            .submission
+            .as_ref()
+            .and_then(|submission| submission.expected_queue_destination.as_ref())
+        else {
+            return Ok(());
+        };
+        let durable = self.host.current_queue_owner(chat_id).ok_or_else(|| {
+            crate::command_support::validation(
+                ErrorCode::SESSION_NOT_FOUND,
+                "Session not found",
+                404,
+            )
+        })?;
+        assert_queue_destination(expected, current, &durable).map_err(|error| {
+            QueueEntryMutationError::new(
+                QueueEntryMutationCode::StaleDestination,
+                error.to_string(),
+                current,
+            )
+            .into()
+        })
+    }
+
     fn assert_supported_queue_order(
         &self,
         chat_id: &str,
@@ -640,9 +650,8 @@ impl ChatExecutionControlOperations {
     ) -> ExecutionOperationResult<ControlChangeResult> {
         self.pause_if(chat_id, |current| {
             !current.entries.is_empty()
-                && !next_queued_turn(current)
-                    .and_then(|entry| entry.owner.as_deref())
-                    .is_some_and(|owner| self.host.queued_owner_differs(chat_id, owner))
+                && next_queued_turn(current)
+                    .is_none_or(|entry| self.owner_matches_chat(chat_id, entry))
                 && current
                     .entries
                     .iter()
@@ -759,7 +768,7 @@ impl ChatExecutionControlOperations {
         self.reserve(chat_id, input, reserve_pending_steer).await
     }
 
-    pub(crate) fn can_steer_owner(&self, chat_id: &str, entry: &StoredQueueEntry) -> bool {
+    pub(crate) fn owner_matches_chat(&self, chat_id: &str, entry: &StoredQueueEntry) -> bool {
         !entry
             .owner
             .as_deref()
@@ -776,7 +785,7 @@ impl ChatExecutionControlOperations {
         if current
             .entries
             .iter()
-            .any(|entry| entry.id == input.entry_id && !self.can_steer_owner(chat_id, entry))
+            .any(|entry| entry.id == input.entry_id && !self.owner_matches_chat(chat_id, entry))
         {
             return Err(DomainError::new(
                 ErrorCode::OPERATION_UNSUPPORTED,

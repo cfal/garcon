@@ -619,17 +619,28 @@
 	const canFormat = $derived(
 		isVisible && isPresented && !isDisabled && !promptTransformPending && !ui.composerEditorOpen,
 	);
-	const commandTarget = $derived(sessions.selectedChat?.status === 'running'
-		? chatCommandTarget(composerState.inputText, chatAgent?.executionPolicy, chatCatalog.supportsFork(capabilityAgentId))
-		: null,
-	);
-	const commandChat = $derived(commandTarget === 'executor' ? sessions.selectedChat : null);
-	const targetUnavailable = $derived(commandChat
-		? !executors.isReady(commandChat.executorId ?? 'local') || !chatCatalog.isValidated ||
-			!isCustomProviderSelectionAvailable(chatCatalog, commandChat)
-		: !inheritsQueuedOwner && (!executionAgent || !executors.isReady(agentState.executorId) ||
-			!modelCatalog.isValidated || !providerAvailable),
-	);
+	const commandTarget = $derived.by(() => {
+		if (sessions.selectedChat?.status !== 'running') return null;
+		return chatCommandTarget(
+			composerState.inputText,
+			chatAgent?.executionPolicy,
+			chatCatalog.supportsFork(capabilityAgentId),
+		);
+	});
+	const targetBlocked = $derived.by(() => {
+		if (commandTarget === 'unavailable') return true;
+		if (commandTarget === 'controller') return false;
+		if (restoringQueuedSettings || missingSession !== undefined) return true;
+		const chat = sessions.selectedChat;
+		if (commandTarget === 'executor' && chat) {
+			return !executors.isReady(chat.executorId ?? 'local') ||
+				!chatCatalog.isValidated ||
+				!isCustomProviderSelectionAvailable(chatCatalog, chat);
+		}
+		if (inheritsQueuedOwner) return false;
+		return !executionAgent || !executors.isReady(agentState.executorId) ||
+			!modelCatalog.isValidated || !providerAvailable;
+	});
 	const modelsLoading = $derived(
 		executors.isReady(agentState.executorId) && !modelCatalog.isValidated && !modelCatalog.error,
 	);
@@ -642,9 +653,7 @@
 
 	const canSubmit = $derived(
 		canSubmitComposer(
-			isDisabled || attachmentError !== null || directAdmissionPending || promptTransformPending ||
-				commandTarget === 'unavailable' ||
-				(commandTarget !== 'controller' && (restoringQueuedSettings || missingSession !== undefined || targetUnavailable)),
+			attachmentError !== null || directAdmissionPending || promptTransformPending || targetBlocked,
 			composerState.inputText,
 			composerState.images.length,
 		),

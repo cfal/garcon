@@ -1,8 +1,7 @@
 import { isExecutorId } from './executors.js';
-import type { ApiProtocol } from './api-providers.js';
-import { parseAgentSettingsEnvelope, type AgentSettingsEnvelope } from './agent-integration.js';
-import { isPermissionMode, isThinkingMode, type PermissionMode, type ThinkingMode } from './chat-modes.js';
-
+import type { AgentHandoffTarget } from './chat-command-contracts.js';
+import { parseAgentSettingsEnvelope } from './agent-integration.js';
+import { isPermissionMode, isThinkingMode } from './chat-modes.js';
 
 export type QueueEntryKind = 'turn' | 'steer';
 
@@ -11,18 +10,8 @@ export interface QueueEntryAttachment {
   mimeType: string;
 }
 
-
-export interface QueueEntryOwner {
-  agentId: string;
+export interface QueueEntryOwner extends AgentHandoffTarget {
   executorId: string;
-  projectPath?: string;
-  model: string;
-  apiProviderId?: string | null;
-  modelEndpointId?: string | null;
-  modelProtocol?: ApiProtocol | null;
-  permissionMode?: PermissionMode;
-  thinkingMode?: ThinkingMode;
-  agentSettings?: AgentSettingsEnvelope;
 }
 
 export interface QueueEntry {
@@ -94,15 +83,12 @@ function parseQueueEntryOwner(value: unknown): QueueEntryOwner | null {
   if (item.projectPath !== undefined && typeof item.projectPath !== 'string') return null;
   if (item.permissionMode !== undefined && !isPermissionMode(item.permissionMode)) return null;
   if (item.thinkingMode !== undefined && !isThinkingMode(item.thinkingMode)) return null;
-  for (const field of ['apiProviderId', 'modelEndpointId'] as const) {
-    if (item[field] !== undefined && item[field] !== null && typeof item[field] !== 'string') return null;
-  }
-  const modelProtocol = item.modelProtocol;
-  if (modelProtocol !== undefined && modelProtocol !== null
-    && modelProtocol !== 'anthropic-messages' && modelProtocol !== 'openai-compatible') return null;
+  const { apiProviderId, modelEndpointId, modelProtocol } = item;
+  if (apiProviderId != null && typeof apiProviderId !== 'string') return null;
+  if (modelEndpointId != null && (typeof modelEndpointId !== 'string' || apiProviderId == null)) return null;
+  if (modelProtocol != null && modelProtocol !== 'anthropic-messages' && modelProtocol !== 'openai-compatible') return null;
   const agentSettings = item.agentSettings === undefined ? undefined : parseAgentSettingsEnvelope(item.agentSettings);
   if (agentSettings === null || (agentSettings && agentSettings.ownerId !== agentId)) return null;
-  if (item.modelEndpointId != null && item.apiProviderId == null) return null;
   return {
     agentId,
     executorId: item.executorId,
@@ -110,8 +96,8 @@ function parseQueueEntryOwner(value: unknown): QueueEntryOwner | null {
     model: item.model,
     ...(item.permissionMode === undefined ? {} : { permissionMode: item.permissionMode }),
     ...(item.thinkingMode === undefined ? {} : { thinkingMode: item.thinkingMode }),
-    ...(item.apiProviderId === undefined ? {} : { apiProviderId: (item.apiProviderId as string | null)?.trim() ?? null }),
-    ...(item.modelEndpointId === undefined ? {} : { modelEndpointId: (item.modelEndpointId as string | null)?.trim() ?? null }),
+    ...(apiProviderId === undefined ? {} : { apiProviderId: apiProviderId?.trim() ?? null }),
+    ...(modelEndpointId === undefined ? {} : { modelEndpointId: modelEndpointId?.trim() ?? null }),
     ...(modelProtocol === undefined ? {} : { modelProtocol }),
     ...(agentSettings ? { agentSettings } : {}),
   };

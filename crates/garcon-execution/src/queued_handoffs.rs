@@ -11,7 +11,7 @@ use garcon_contract::{
     },
     chat_id::ChatId,
     error_codes::ErrorCode,
-    executors::effective_executor_id,
+    executors::{LOCAL_EXECUTOR_ID, effective_executor_id},
     trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::{
@@ -105,14 +105,9 @@ impl QueuedHandoffs {
             self.support.chats.get_chat(&input.chat_id).ok_or_else(|| {
                 validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404)
             })?;
-        let entries = &control.entries;
-
-        if let Some(entry) = entries.iter().find(|entry| {
-            entry.submission.as_ref().is_some_and(|submission| {
-                submission.client_message_id == input.client_message_id
-                    && submission.transcript_view_id == input.transcript_view_id
-            })
-        }) {
+        if let Some((entry, _)) =
+            control.queued_submission(&input.transcript_view_id, &input.client_message_id)
+        {
             return Ok(entry.owner.as_deref().cloned().map(|entry| QueueOwnerPlan {
                 entry,
                 pin_inherited: None,
@@ -192,18 +187,16 @@ impl QueuedHandoffs {
                 .as_deref()
                 .or(followed.executor_id.as_deref()),
         );
-        let same_executor = followed.executor_id.as_deref() == Some(executor.as_str());
-        if same_executor {
-            if request.target.project_path.is_none() {
-                request.target.project_path = followed.project_path.clone();
+        if request.target.project_path.is_none() {
+            if followed.executor_id.as_deref() != Some(executor.as_str()) {
+                return Err(validation(
+                    ErrorCode::VALIDATION_FAILED,
+                    "A queued handoff to another executor must name its folder.",
+                    400,
+                )
+                .into());
             }
-        } else if request.target.project_path.is_none() {
-            return Err(validation(
-                ErrorCode::VALIDATION_FAILED,
-                "A queued handoff to another executor must name its folder.",
-                400,
-            )
-            .into());
+            request.target.project_path = followed.project_path.clone();
         }
         request.target.executor_id = Some(executor);
         let signal = self.handoffs.shutdown_signal();
@@ -256,70 +249,23 @@ impl QueuedHandoffs {
                 if coordinator.owns_execution(&chat) {
                     return Ok(true);
                 }
-                let executor = effective_executor_id(target.executor_id.as_deref());
                 let reservation = coordinator.reserve_transcript_snapshot(&chat)?;
-                let result = async {
-                    if coordinator.retire_committed_handoff_input(&chat, entry).await? {
-                        return Ok(true);
-                    }
-                    if coordinator.shutting_down() {
-                        return Ok(false);
-                    }
-                    if !destination_differs_from_chat(target, &source) {
-                        return Err(validation(
-                            ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
-                            "The queued message's pinned model or permissions differ from the current settings. Restore its settings or remove the queued message.",
-                            409,
-                        ).into());
-                    }
-                    if this.wait_for_executor(&chat, &entry_id, &executor) {
-                        return Ok(false);
-                    }
-                    commit_promptless_handoff(PromptlessHandoff {
-                        support: &this.support,
-                        coordinator: &coordinator,
-                        service: &this.handoffs,
-                        chat_id: chat.clone(),
-                        client_request_id: uuid::Uuid::new_v4().to_string(),
-                        request: SelectionRequest::Switch(Box::new(AgentHandoffRequest {
-                            target: target.clone(),
-                            expected_agent_ownership_epoch: source.agent_ownership_epoch.clone(),
-                        })),
-                        signal: this.handoffs.shutdown_signal(),
-                        deadline,
-                        queue_entry: Some(entry_id.clone()),
-                    })
-                    .await
-                    .map(|()| true)
-                }
-                .await;
+                let result = this
+                    .commit_reserved(&coordinator, &chat, &source, entry, target, deadline)
+                    .await;
                 let proceed = match result {
                     Ok(ready) => Ok(ready),
                     Err(_) if coordinator.shutting_down() => Ok(false),
                     Err(error) if error.is::<QueuedHandoffSuperseded>() => Ok(true),
-                    Err(error) => {
-                        let domain = as_domain_error(error.as_ref());
-                        if domain.is_some_and(|error| {
-                            error.code == ErrorCode::OWNERSHIP_TRANSFER_PENDING
-                        }) {
-                            this.waiting
-                                .borrow_mut()
-                                .insert(chat.to_string(), WaitingOn::Recovery);
-                            Ok(false)
-                        } else if (domain.is_some_and(|error| error.retryable)
-                            || as_agent_call_error(error.as_ref()).is_some_and(|call| {
-                                call.outcome != AgentDeliveryOutcome::Rejected
-                            }))
-                            && this.wait_for_executor(&chat, &entry_id, &executor)
-                        {
-                            Ok(false)
-                        } else {
-                            coordinator
-                                .fail_queued_handoff(&chat, entry, error.as_ref())
-                                .await
-                                .map(|paused| !paused)
-                        }
+                    Err(error)
+                        if this.wait_after_failure(&chat, &entry.id, target, error.as_ref()) =>
+                    {
+                        Ok(false)
                     }
+                    Err(error) => coordinator
+                        .fail_queued_handoff(&chat, entry, error.as_ref())
+                        .await
+                        .map(|paused| !paused),
                 };
                 coordinator
                     .release_transcript_snapshot(&reservation)
@@ -329,7 +275,74 @@ impl QueuedHandoffs {
             .await
     }
 
-    fn wait_for_executor(&self, chat: &str, entry: &str, executor: &str) -> bool {
+    async fn commit_reserved(
+        &self,
+        coordinator: &Rc<ChatExecutionCoordinator>,
+        chat: &ChatId,
+        source: &ChatRegistryEntry,
+        entry: &StoredQueueEntry,
+        target: &AgentHandoffTarget,
+        deadline: f64,
+    ) -> ExecutionOperationResult<bool> {
+        if coordinator
+            .retire_committed_handoff_input(chat, entry)
+            .await?
+        {
+            return Ok(true);
+        }
+        if coordinator.shutting_down() {
+            return Ok(false);
+        }
+        if !destination_differs_from_chat(target, source) {
+            return Err(validation(
+                ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
+                "The queued message's pinned model or permissions differ from the current settings. Restore its settings or remove the queued message.",
+                409,
+            ).into());
+        }
+        if self.wait_for_executor(chat, &entry.id, target) {
+            return Ok(false);
+        }
+        commit_promptless_handoff(PromptlessHandoff {
+            support: &self.support,
+            coordinator,
+            service: &self.handoffs,
+            chat_id: chat.clone(),
+            client_request_id: uuid::Uuid::new_v4().to_string(),
+            request: SelectionRequest::Switch(Box::new(AgentHandoffRequest {
+                target: target.clone(),
+                expected_agent_ownership_epoch: source.agent_ownership_epoch.clone(),
+            })),
+            signal: self.handoffs.shutdown_signal(),
+            deadline,
+            queue_entry: Some(entry.id.clone()),
+        })
+        .await?;
+        Ok(true)
+    }
+
+    fn wait_after_failure(
+        &self,
+        chat: &str,
+        entry: &str,
+        target: &AgentHandoffTarget,
+        error: &(dyn std::error::Error + 'static),
+    ) -> bool {
+        let domain = as_domain_error(error);
+        if domain.is_some_and(|error| error.code == ErrorCode::OWNERSHIP_TRANSFER_PENDING) {
+            self.waiting
+                .borrow_mut()
+                .insert(chat.to_owned(), WaitingOn::Recovery);
+            return true;
+        }
+        let retryable = domain.is_some_and(|error| error.retryable)
+            || as_agent_call_error(error)
+                .is_some_and(|call| call.outcome != AgentDeliveryOutcome::Rejected);
+        retryable && self.wait_for_executor(chat, entry, target)
+    }
+
+    fn wait_for_executor(&self, chat: &str, entry: &str, target: &AgentHandoffTarget) -> bool {
+        let executor = target.executor_id.as_deref().unwrap_or(LOCAL_EXECUTOR_ID);
         if self.manager.is_ready(executor)
             || !self
                 .manager
@@ -416,7 +429,28 @@ impl QueuedHandoffs {
     }
 }
 
-pub(crate) fn pinned_target(target: ResolvedAgentHandoffTarget) -> AgentHandoffTarget {
+pub(crate) fn assert_pinned_target(
+    pinned: &AgentHandoffTarget,
+    resolved: &ResolvedAgentHandoffTarget,
+) -> ExecutionOperationResult<()> {
+    if resolved.project_path != pinned.project_path {
+        return Err(validation(
+            ErrorCode::PROJECT_UNAVAILABLE,
+            "The queued handoff folder resolves to a different location. Remove the queued message and choose its folder again.",
+            409,
+        ).into());
+    }
+    if pinned_settings_differ(pinned, &pinned_target(resolved.clone())) {
+        return Err(validation(
+            ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
+            "The queued handoff's pinned execution settings no longer resolve. Remove the queued message and choose its settings again.",
+            409,
+        ).into());
+    }
+    Ok(())
+}
+
+fn pinned_target(target: ResolvedAgentHandoffTarget) -> AgentHandoffTarget {
     AgentHandoffTarget {
         executor_id: target.executor_id.as_option().cloned(),
         project_path: target.project_path,
@@ -526,10 +560,7 @@ pub(crate) fn owner_differs_from_chat(
         || pinned_settings_differ(owner, &current_owner(chat))
 }
 
-pub(crate) fn pinned_settings_differ(
-    pinned: &AgentHandoffTarget,
-    actual: &AgentHandoffTarget,
-) -> bool {
+fn pinned_settings_differ(pinned: &AgentHandoffTarget, actual: &AgentHandoffTarget) -> bool {
     pinned.model != actual.model
         || (!pinned.api_provider_id.is_absent() && pinned.api_provider_id != actual.api_provider_id)
         || (!pinned.model_endpoint_id.is_absent()

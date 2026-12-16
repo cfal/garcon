@@ -130,6 +130,23 @@ fn positive_revision(value: &Value) -> Option<u64> {
     non_negative_int(value).filter(|value| *value > 0)
 }
 
+fn parse_queue_entry_owner(value: &Value) -> Option<AgentHandoffTarget> {
+    let owner = value.as_object()?;
+    owner.get("executorId")?.as_str()?;
+    let model = owner.get("model")?.as_str()?;
+    for field in [
+        "projectPath",
+        "permissionMode",
+        "thinkingMode",
+        "agentSettings",
+    ] {
+        if owner.get(field).is_some_and(Value::is_null) {
+            return None;
+        }
+    }
+    parse_agent_handoff_target(owner, model).ok()
+}
+
 fn parse_queue_entry(value: &Value) -> Option<QueueEntry> {
     let item = value.as_object()?;
     let id = item
@@ -153,22 +170,7 @@ fn parse_queue_entry(value: &Value) -> Option<QueueEntry> {
         .map(parse_queue_entry_attachment)
         .collect::<Option<_>>()?;
     let owner = match item.get("owner") {
-        Some(value) => {
-            let owner = value.as_object()?;
-            owner.get("executorId")?.as_str()?;
-            if [
-                "projectPath",
-                "permissionMode",
-                "thinkingMode",
-                "agentSettings",
-            ]
-            .iter()
-            .any(|field| owner.get(*field).is_some_and(Value::is_null))
-            {
-                return None;
-            }
-            Some(parse_agent_handoff_target(owner, owner.get("model")?.as_str()?).ok()?)
-        }
+        Some(value) => Some(parse_queue_entry_owner(value)?),
         None => None,
     };
     Some(QueueEntry {

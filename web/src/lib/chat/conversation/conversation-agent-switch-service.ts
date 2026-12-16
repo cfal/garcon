@@ -94,6 +94,10 @@ export class ConversationAgentSwitchService {
 		if (!durable || durable.id !== chatId) return;
 		const isDraft = this.deps.sessions.isDraft(chatId);
 		const ownershipEpoch = durable.agentOwnershipEpoch;
+		const stillCurrent = () =>
+			version === this.#selectionVersion &&
+			this.deps.sessions.selectedChat?.id === chatId &&
+			this.deps.sessions.selectedChat.agentOwnershipEpoch === ownershipEpoch;
 		const durableExecutorId = effectiveExecutorId(durable.executorId);
 		const executorId = effectiveExecutorId(next.executorId ?? this.deps.agentState.executorId);
 		const pending = isDraft ? null : this.deps.currentPendingHandoff(chatId);
@@ -102,21 +106,24 @@ export class ConversationAgentSwitchService {
 		const baseExecutorId = effectiveExecutorId(
 			isDraft ? this.deps.agentState.executorId : base.executorId,
 		);
-		let agentId = next.agentId;
-		let modelValue = next.modelValue;
+		const switchingExecutor = executorId !== baseExecutorId;
+		let { agentId, modelValue } = next;
 		let projectPath = base.projectPath ?? durable.projectPath;
-		if (!isDraft && this.#returnsToEffectiveOwner(
-			chatId,
-			{ agentId, executorId, projectPath: executorId === baseExecutorId ? projectPath : undefined },
-			next.source === 'executor' ? undefined : modelValue,
-		)) return;
+		if (
+			!isDraft &&
+			this.#returnsToEffectiveOwner(
+				chatId,
+				{ agentId, executorId, projectPath: switchingExecutor ? undefined : projectPath },
+				next.source === 'executor' ? undefined : modelValue,
+			)
+		) return;
 
 		let model: ResolvedModelSelection;
 		const chooseFolder = !isDraft &&
 			executorId === durableExecutorId &&
 			projectPath === durable.projectPath &&
 			this.deps.projectUnavailable(chatId);
-		if (executorId !== baseExecutorId || chooseFolder) {
+		if (switchingExecutor || chooseFolder) {
 			if (executorId === durableExecutorId) projectPath = durable.projectPath;
 			const current = this.deps.agentState;
 			const catalog = this.deps.modelCatalogForExecutor(current.executorId);
@@ -148,13 +155,7 @@ export class ConversationAgentSwitchService {
 			if (!resolved) return;
 			model = resolved;
 		}
-		if (
-			version !== this.#selectionVersion ||
-			!projectPath ||
-			this.deps.sessions.selectedChat?.id !== chatId ||
-			this.deps.sessions.selectedChat.agentOwnershipEpoch !== ownershipEpoch
-		)
-			return;
+		if (!projectPath || !stillCurrent()) return;
 
 		const draftNow = this.deps.sessions.isDraft(chatId);
 		if (!draftNow && this.#returnsToEffectiveOwner(chatId, { agentId, executorId, projectPath }, modelValue)) return;
@@ -183,38 +184,22 @@ export class ConversationAgentSwitchService {
 			throw new Error('Literal execution agents cannot receive handoffs. Start a new chat instead.');
 		}
 		const { projectPath: destinationProjectPath, ...target } = selection;
-
-		const namesFolder =
-			executorId !== durableExecutorId || destinationProjectPath !== durable.projectPath;
-		const handoff: AgentHandoffRequest = {
-			target: { ...target, ...(namesFolder ? { projectPath: destinationProjectPath } : {}) },
+		const request: AgentHandoffRequest = {
+			target: { ...target, projectPath: destinationProjectPath },
 			expectedAgentOwnershipEpoch: ownershipEpoch,
 		};
-
-
-		const deferred = {
-			request: {
-				target: { ...target, executorId, projectPath: destinationProjectPath },
-				expectedAgentOwnershipEpoch: ownershipEpoch,
-			},
-			selection,
-		};
-
-
+		const deferred = { request, selection };
 		if (this.deps.currentPendingHandoff(chatId) || this.deps.handoffMustWait(chatId)) {
 			this.deps.pendingHandoffs.set(chatId, deferred);
 			return;
 		}
-		try {
-			await this.deps.commitHandoff(chatId, handoff);
-		} catch (error) {
 
+		const sameFolder = executorId === durableExecutorId && destinationProjectPath === durable.projectPath;
+		try {
+			await this.deps.commitHandoff(chatId, sameFolder ? { ...request, target } : request);
+		} catch (error) {
 			if (!(error instanceof ApiError) || error.errorCode !== 'AGENT_HANDOFF_REQUIRES_IDLE') throw error;
-			if (version === this.#selectionVersion &&
-				this.deps.sessions.selectedChat?.id === chatId &&
-				this.deps.sessions.selectedChat.agentOwnershipEpoch === ownershipEpoch) {
-				this.deps.pendingHandoffs.set(chatId, deferred);
-			}
+			if (stillCurrent()) this.deps.pendingHandoffs.set(chatId, deferred);
 		}
 	}
 
