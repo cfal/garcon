@@ -7,6 +7,7 @@ use garcon_agents_common::{
         UsageSpeed, parse_timestamp_ms,
     },
 };
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{
     Number, is_safe_integer,
@@ -17,30 +18,42 @@ use serde_json::{Value, json};
 
 const FORK_COPY_MAX_GAP: Duration = Duration::from_secs(1);
 
+fn state_integer<E: serde::de::Error>(number: Number) -> Result<i64, E> {
+    if is_safe_integer(number.0) {
+        Ok(number.0 as i64)
+    } else {
+        Err(E::custom("expected a safe integer in Codex usage state"))
+    }
+}
+
 fn fork_anchor<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
     Option::<Number>::deserialize(deserializer)?
-        .map(|number| {
-            if is_safe_integer(number.0) {
-                Ok(number.0 as i64)
-            } else {
-                Err(serde::de::Error::custom("invalid fork timestamp"))
-            }
-        })
+        .map(state_integer)
         .transpose()
+}
+
+fn baseline_count<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+    state_integer(Number::deserialize(deserializer)?)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct CodexTokenUsage {
-    input_tokens: f64,
-    cached_input_tokens: f64,
-    cache_write_input_tokens: f64,
-    output_tokens: f64,
-    reasoning_output_tokens: f64,
-    total_tokens: f64,
+    #[serde(deserialize_with = "baseline_count")]
+    input_tokens: i64,
+    #[serde(deserialize_with = "baseline_count")]
+    cached_input_tokens: i64,
+    #[serde(deserialize_with = "baseline_count")]
+    cache_write_input_tokens: i64,
+    #[serde(deserialize_with = "baseline_count")]
+    output_tokens: i64,
+    #[serde(deserialize_with = "baseline_count")]
+    reasoning_output_tokens: i64,
+    #[serde(deserialize_with = "baseline_count")]
+    total_tokens: i64,
 }
 
 impl CodexTokenUsage {
-    fn fields(self) -> [f64; 6] {
+    fn fields(self) -> [i64; 6] {
         [
             self.input_tokens,
             self.cached_input_tokens,
@@ -55,7 +68,7 @@ impl CodexTokenUsage {
         (self
             .fields()
             .into_iter()
-            .all(|n| n >= 0.0 && is_safe_integer(n))
+            .all(|n| (0..=JsSafeU64::MAX.get() as i64).contains(&n))
             && self.cached_input_tokens + self.cache_write_input_tokens <= self.input_tokens
             && self.reasoning_output_tokens <= self.output_tokens
             && self.total_tokens >= self.input_tokens + self.output_tokens)
@@ -101,22 +114,23 @@ fn read_token_usage(value: &Value) -> Option<CodexTokenUsage> {
     if !value.is_object() {
         return None;
     }
-    let input = as_number(&value["input_tokens"])?;
-    let output = as_number(&value["output_tokens"])?;
+    let count = |field: &Value| Some(JsSafeU64::from_f64(as_number(field)?)?.get() as i64);
+    let input = count(&value["input_tokens"])?;
+    let output = count(&value["output_tokens"])?;
     let number_or = |key, default| {
         let field = &value[key];
         if field.is_null() {
             Some(default)
         } else {
-            as_number(field)
+            count(field)
         }
     };
     CodexTokenUsage {
         input_tokens: input,
-        cached_input_tokens: number_or("cached_input_tokens", 0.0)?,
-        cache_write_input_tokens: number_or("cache_write_input_tokens", 0.0)?,
+        cached_input_tokens: number_or("cached_input_tokens", 0)?,
+        cache_write_input_tokens: number_or("cache_write_input_tokens", 0)?,
         output_tokens: output,
-        reasoning_output_tokens: number_or("reasoning_output_tokens", 0.0)?,
+        reasoning_output_tokens: number_or("reasoning_output_tokens", 0)?,
         total_tokens: number_or("total_tokens", input + output)?,
     }
     .valid()
@@ -125,12 +139,12 @@ fn read_token_usage(value: &Value) -> Option<CodexTokenUsage> {
 fn combine_usage(
     left: Option<CodexTokenUsage>,
     right: CodexTokenUsage,
-    sign: f64,
+    operation: fn(i64, i64) -> i64,
 ) -> Option<CodexTokenUsage> {
-    let left = left.map_or([0.0; 6], CodexTokenUsage::fields);
+    let left = left.map_or([0; 6], CodexTokenUsage::fields);
     let right = right.fields();
     let [input, cached, write, output, reasoning, total] =
-        std::array::from_fn(|i| left[i] + sign * right[i]);
+        std::array::from_fn(|i| operation(left[i], right[i]));
     CodexTokenUsage {
         input_tokens: input,
         cached_input_tokens: cached,
@@ -199,12 +213,13 @@ fn usage_record(
         session_id: session_id.into(),
         totals: NativeUsageTokenTotals {
             uncached_input_tokens: Number(
-                usage.input_tokens - usage.cached_input_tokens - usage.cache_write_input_tokens,
+                (usage.input_tokens - usage.cached_input_tokens - usage.cache_write_input_tokens)
+                    as f64,
             ),
-            cached_input_tokens: Number(usage.cached_input_tokens),
-            cache_write_tokens: Number(usage.cache_write_input_tokens),
-            output_tokens: Number(usage.output_tokens),
-            reasoning_tokens: Number(usage.reasoning_output_tokens),
+            cached_input_tokens: Number(usage.cached_input_tokens as f64),
+            cache_write_tokens: Number(usage.cache_write_input_tokens as f64),
+            output_tokens: Number(usage.output_tokens as f64),
+            reasoning_tokens: Number(usage.reasoning_output_tokens as f64),
         },
         cache_write_1h_tokens: Number(0.0),
         speed: speed.unwrap_or(UsageSpeed::Standard),
@@ -237,7 +252,7 @@ fn parse_usage_record(
     if model.is_empty() {
         return Some(UsageLine::Malformed(MalformedUsage { timestamp_ms }));
     }
-    if usage.input_tokens + usage.output_tokens == 0.0 {
+    if usage.input_tokens + usage.output_tokens == 0 {
         return None;
     }
     let speed = if state.turn.is_some() {
@@ -385,7 +400,7 @@ pub fn parse_codex_usage_line(line: &str, state: &mut CodexUsageState) -> Option
             && !has_cumulative
             && signature != state.last_usage_signature
         {
-            state.last_cumulative_usage = combine_usage(previous, last, 1.0);
+            state.last_cumulative_usage = combine_usage(previous, last, std::ops::Add::add);
         }
         state.last_usage_signature = signature;
         return None;
@@ -400,7 +415,7 @@ pub fn parse_codex_usage_line(line: &str, state: &mut CodexUsageState) -> Option
     if has_cumulative && cumulative.is_none() {
         return malformed;
     }
-    if last.input_tokens + last.output_tokens == 0.0 {
+    if last.input_tokens + last.output_tokens == 0 {
         state.last_usage_signature = None;
         return None;
     }
@@ -415,7 +430,7 @@ pub fn parse_codex_usage_line(line: &str, state: &mut CodexUsageState) -> Option
     if let Some(cumulative) = cumulative {
         let restarted = cumulative == last;
         let reconciled = match previous {
-            None => combine_usage(Some(cumulative), last, -1.0).is_some(),
+            None => combine_usage(Some(cumulative), last, std::ops::Sub::sub).is_some(),
             Some(previous) => cumulative
                 .fields()
                 .into_iter()
@@ -430,7 +445,7 @@ pub fn parse_codex_usage_line(line: &str, state: &mut CodexUsageState) -> Option
         if state.last_usage_signature.as_ref() == Some(&signature) {
             return None;
         }
-        let Some(advanced) = combine_usage(previous, last, 1.0) else {
+        let Some(advanced) = combine_usage(previous, last, std::ops::Add::add) else {
             return malformed;
         };
         state.last_cumulative_usage = Some(advanced);
@@ -499,5 +514,27 @@ mod tests {
         assert!(consume_fork_copy(&mut state, -1001, None));
         assert!(!consume_fork_copy(&mut state, -1, None));
         assert_eq!(state.fork_copy_anchor_ms, None);
+    }
+
+    #[test]
+    fn rejects_unsafe_token_sums_and_negative_deltas() {
+        let usage =
+            |input, output| read_token_usage(&json!({"input_tokens":input,"output_tokens":output}));
+        let max = JsSafeU64::MAX.as_f64();
+        let largest = usage(max, 0.0).unwrap();
+        let one = usage(1.0, -0.0).unwrap();
+        assert!(usage(max, 1.0).is_none());
+        assert!(usage(1.5, 0.0).is_none());
+        assert!(combine_usage(Some(largest), one, std::ops::Add::add).is_none());
+        assert!(combine_usage(Some(one), largest, std::ops::Sub::sub).is_none());
+        let mut baseline = json!(one);
+        baseline["input_tokens"] = json!(-1.0);
+        let previous: CodexTokenUsage = serde_json::from_value(baseline).unwrap();
+        assert_eq!(
+            combine_usage(Some(previous), one, std::ops::Add::add)
+                .unwrap()
+                .input_tokens,
+            0
+        );
     }
 }
