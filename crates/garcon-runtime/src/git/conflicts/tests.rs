@@ -510,3 +510,15 @@ async fn parses_compare_output_for_paths_containing_tabs() {
         })
         .await;
 }
+
+#[test]
+fn oversized_conflicts_keep_the_reported_byte_length_without_content() {
+    let size = Number((MAX_CONFLICT_CONTENT_BYTES + 1) as f64);
+    let content = too_large_conflict_content(size);
+    assert_eq!(content.byte_length, size);
+    assert!(content.truncated);
+    assert_eq!(
+        content.limit_reason,
+        Some(GitConflictContentLimitReason::ContentTooLarge)
+    );
+}

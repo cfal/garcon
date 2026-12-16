@@ -39,10 +39,10 @@ fn empty_conflict_content() -> GitConflictContent {
     }
 }
 
-fn too_large_conflict_content(byte_length: f64) -> GitConflictContent {
+fn too_large_conflict_content(byte_length: Number) -> GitConflictContent {
     GitConflictContent {
         truncated: true,
-        byte_length: Number(byte_length),
+        byte_length,
         limit_reason: Some(GitConflictContentLimitReason::ContentTooLarge),
         ..empty_conflict_content()
     }
@@ -126,7 +126,7 @@ async fn read_stage_blob(
         .await?;
         let byte_length = trim(&size.stdout).parse::<f64>().unwrap_or(f64::NAN);
         if byte_length.is_finite() && byte_length > MAX_CONFLICT_CONTENT_BYTES as f64 {
-            return Ok(too_large_conflict_content(byte_length));
+            return Ok(too_large_conflict_content(Number(byte_length)));
         }
         let output = run_git(project, vec!["show".into(), object], opts)
             .await?
@@ -194,8 +194,8 @@ async fn read_working_conflict_content(
     let result = async {
         let (mut handle, stats) = open_working_conflict_file(project, file, signal).await?;
         let content = async {
-            let mut byte_length = stats.revision.size as f64;
-            if byte_length <= MAX_CONFLICT_CONTENT_BYTES as f64 {
+            let mut byte_length = stats.revision.size;
+            if byte_length <= MAX_CONFLICT_CONTENT_BYTES as i128 {
                 let mut buffer = vec![0; MAX_CONFLICT_CONTENT_BYTES + 1];
                 let mut size = 0;
                 while size < buffer.len() {
@@ -213,9 +213,11 @@ async fn read_working_conflict_content(
                         size,
                     ));
                 }
-                byte_length = (size as f64).max(stat_handle(&handle).await?.revision.size as f64);
+                byte_length = (size as i128).max(stat_handle(&handle).await?.revision.size);
             }
-            Ok::<_, Box<dyn std::error::Error>>(too_large_conflict_content(byte_length))
+            Ok::<_, Box<dyn std::error::Error>>(too_large_conflict_content(Number(
+                byte_length as f64,
+            )))
         }
         .await;
         close_file(handle).await?;
