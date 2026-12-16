@@ -1068,7 +1068,7 @@ test('start_chat with notify inherits a non-default provider route while provide
     const callbackFollowUp = model.holdNext({ lastUserTextIncludes: '<garcon-child-result>' });
     const launchCursor = client.markEvents();
     const resumed = await client.runDirectChat({
-      chatId: parent, content: 'Launch inherited child.', projectPath: executionDirs.project, agent: route,
+      chatId: parent, content: 'Launch inherited child.', agent: route,
     });
     expect((await launchRequest.received).body.model).toBe(route.provider.model);
     expect(launchRequest.releaseText(
