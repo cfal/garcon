@@ -22,9 +22,12 @@ fn request(source: &Path, cutoff_line: Option<f64>) -> ForkJsonlRequest {
 }
 
 async fn fork(request: ForkJsonlRequest) -> ExecutorResult<ForkJsonlOutcome> {
-    fork_jsonl_transcript_with(request, &ManualClock::new(1_000), || {
-        "synthetic-target".to_owned()
-    })
+    fork_jsonl_transcript_inner(
+        request,
+        &ManualClock::new(1_000),
+        || "synthetic-target".to_owned(),
+        &mut EventLoopSteps::new("fork-jsonl"),
+    )
     .await
 }
 

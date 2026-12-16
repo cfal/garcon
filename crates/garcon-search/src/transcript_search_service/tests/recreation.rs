@@ -30,7 +30,7 @@ async fn settle(service: &TranscriptSearchService) {
             && service.deletions.is_empty()
             && service.filesystem.is_empty()
             && service.recreations.is_empty()
-            && !service.recreation_pending.get()
+            && !service.state.borrow().recreation_pending
     })
     .await;
 }
@@ -371,7 +371,7 @@ impl Recreation {
         #[cfg(unix)]
         assert_ne!(file_identity(&service.db_path), self.identity);
         assert!(self.old_readers.iter().all(|old| !old.available()));
-        assert!(!service.recreation_pending.get());
+        assert!(!service.state.borrow().recreation_pending);
         self.indexer_epoch = service.indexer.worker().unwrap().epoch();
         let db = rusqlite::Connection::open(&service.db_path).unwrap();
         assert_eq!(
@@ -440,7 +440,7 @@ impl Recreation {
             service.indexer.worker().unwrap().epoch(),
             self.indexer_epoch
         );
-        assert!(!service.recreation_pending.get());
+        assert!(!service.state.borrow().recreation_pending);
         service.close().await.unwrap();
         assert!(service.recreations.is_empty());
     }
@@ -577,7 +577,7 @@ async fn a_failed_recreation_admission_stops_the_workers_it_admitted_before_retr
             eventually(|| index.recreation_failed()).await;
             index.assert_nothing_runs();
             assert_eq!(index.resyncs.get(), 0);
-            assert!(index.service.recreation_pending.get());
+            assert!(index.service.state.borrow().recreation_pending);
             index.assert_recreated_once(3).await;
             assert_eq!(index.indexer_epoch, 3);
             index.assert_serves_without_another_recreation().await;
@@ -603,7 +603,7 @@ async fn closing_during_a_recreation_aborts_its_admissions_and_leaves_nothing_ru
                 .unwrap();
             index.assert_nothing_runs();
             assert!(index.service.recreations.is_empty());
-            assert!(!index.service.recreation_pending.get());
+            assert!(!index.service.state.borrow().recreation_pending);
             let search_directory = index.service.search_directory.clone();
             let listing = || {
                 let mut files: Vec<_> = std::fs::read_dir(&search_directory)
@@ -634,11 +634,11 @@ async fn disabling_and_enabling_during_a_recreation_backoff_still_recreates_the_
             let error = service.delete_chat(CHAT.into()).await.unwrap_err();
             assert_eq!(error.to_string(), SEARCH_INDEX_CORRUPT);
             eventually(|| index.recreation_failed()).await;
-            assert!(service.recreation_pending.get());
+            assert!(service.state.borrow().recreation_pending);
 
             service.disable_and_delete(&index.signal).await.unwrap();
             assert!(service.recreations.is_empty());
-            assert!(!service.recreation_pending.get());
+            assert!(!service.state.borrow().recreation_pending);
             assert!(!service.db_path.exists());
 
             service.enable(&index.signal).await.unwrap();
@@ -651,7 +651,7 @@ async fn disabling_and_enabling_during_a_recreation_backoff_still_recreates_the_
             assert_eq!(error.to_string(), SEARCH_INDEX_CORRUPT);
             eventually(|| {
                 index.resyncs.get() == 1
-                    && !service.recreation_pending.get()
+                    && !service.state.borrow().recreation_pending
                     && everything_runs(service)
             })
             .await;
@@ -761,7 +761,7 @@ async fn closing_during_a_recreation_backoff_drains_the_recreation() {
                 .unwrap()
                 .unwrap();
             assert!(index.service.recreations.is_empty());
-            assert!(!index.service.recreation_pending.get());
+            assert!(!index.service.state.borrow().recreation_pending);
             index.assert_nothing_runs();
             assert_eq!(index.resyncs.get(), 0);
         })
@@ -834,7 +834,7 @@ async fn an_aborted_disable_during_a_recreation_backoff_still_drains_the_recreat
                 Err(SearchServiceError::Aborted)
             ));
             assert!(index.service.recreations.is_empty());
-            assert!(!index.service.recreation_pending.get());
+            assert!(!index.service.state.borrow().recreation_pending);
             index.service.enable(&index.signal).await.unwrap();
             assert!(index.service.indexer.worker().is_some());
             index.service.close().await.unwrap();
@@ -915,7 +915,7 @@ async fn an_enable_dropped_at_any_point_leaves_no_unsupervised_worker() {
                     let signal = CancellationToken::new();
                     let completed = poll_then_drop(service.enable(&signal), polls).await;
                     settle(&service).await;
-                    if service.enabled.get() {
+                    if service.state.borrow().enabled {
                         assert!(everything_runs(&service), "after {polls} polls");
                     } else {
                         assert!(service.indexer.worker().is_none(), "after {polls} polls");
@@ -944,7 +944,7 @@ async fn an_enable_dropped_at_any_point_leaves_no_unsupervised_worker() {
                                 .unwrap()
                                 .unwrap();
                         }
-                        assert_eq!(service.phase_override.get(), None);
+                        assert_eq!(service.state.borrow().phase_override, None);
                         assert_eq!(service.status().phase, TranscriptSearchPhase::Disabled);
                         if invalid_file {
                             assert!(std::fs::read(&service.db_path).map_or(true, |bytes| {
@@ -1122,7 +1122,7 @@ async fn a_close_waits_for_a_disable_admitted_before_it_to_remove_the_index() {
                 .unwrap();
             assert!(!service.search_directory.exists());
             assert!(nothing_runs(service));
-            assert!(service.torn_down.get());
+            assert!(service.torn_down());
         })
         .await;
 }
@@ -1138,7 +1138,7 @@ async fn a_close_resumes_a_teardown_that_failed_once_before_reporting_success() 
                 .await
                 .unwrap()
                 .unwrap();
-            assert!(service.torn_down.get());
+            assert!(service.torn_down());
             assert!(nothing_runs(service));
             assert!(service.chat_states().await.is_err());
             settle(service).await;
@@ -1163,13 +1163,13 @@ async fn a_close_whose_teardown_cannot_finish_reports_it_and_the_next_close_comp
                     .unwrap_err();
                 assert_eq!(error.to_string(), "SEARCH_TEARDOWN_INCOMPLETE");
             }
-            assert!(!service.torn_down.get());
+            assert!(!service.torn_down());
             assert!(service.indexer.current_worker().is_some());
             timeout(Duration::from_secs(10), service.close())
                 .await
                 .unwrap()
                 .unwrap();
-            assert!(service.torn_down.get());
+            assert!(service.torn_down());
             assert!(nothing_runs(service));
             settle(service).await;
         })
@@ -1190,9 +1190,9 @@ async fn a_recreation_dropped_before_its_first_poll_clears_the_pending_flag() {
                     );
                 })
                 .await;
-            assert!(service.recreation_pending.get());
+            assert!(service.state.borrow().recreation_pending);
             drop(detached);
-            assert!(!service.recreation_pending.get());
+            assert!(!service.state.borrow().recreation_pending);
             assert!(service.recreations.is_empty());
             assert_eq!(service.chat_states().await.unwrap().len(), 2);
             service.disable_and_delete(&index.signal).await.unwrap();

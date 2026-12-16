@@ -597,6 +597,7 @@ pub async fn initial_commit(project: &str) -> ExecutorResult<GitMutationResult> 
 }
 
 pub async fn commit(
+    lock: &garcon_base::keyed_lock::KeyedLock,
     request: &CommitOptions,
     index_environment: &TemporaryGitIndexEnvironment,
 ) -> ExecutorResult<GitCommitResult> {
@@ -613,7 +614,7 @@ pub async fn commit(
             return Err(invalid("Pathspecs must resolve inside the project root.").into());
         }
     }
-    with_repository_mutation(project, || async {
+    with_repository_mutation(lock, project, || async {
         if !requires_whole_index_commit(project).await? {
             let result =
                 commit_selected_files(project, &request.message, &request.files, index_environment)
@@ -1017,10 +1018,13 @@ pub async fn delete_untracked(request: &FileOptions) -> ExecutorResult<GitMutati
     })
 }
 
-pub async fn commit_index(request: &CommitIndexOptions) -> ExecutorResult<GitMutationResult> {
+pub async fn commit_index(
+    lock: &garcon_base::keyed_lock::KeyedLock,
+    request: &CommitIndexOptions,
+) -> ExecutorResult<GitMutationResult> {
     let project = &request.project_path;
     assert_git_repository(project, None).await?;
-    with_repository_mutation(project, || async {
+    with_repository_mutation(lock, project, || async {
         let output = run_git(
             project,
             args(["commit", "-m", &request.message]),

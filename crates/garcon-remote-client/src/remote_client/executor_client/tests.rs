@@ -140,3 +140,54 @@ async fn an_aborted_ticket_default_lookup_reports_the_abort_reason() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn session_unsubscription_can_reenter_the_disposed_client() {
+    use super::{
+        ExecutionRuntimeApi, ExecutorAvailability, RemoteExecutorClient,
+        RemoteExecutorClientOptions, SessionWatch, Subscription, WebSocketLink,
+    };
+    use garcon_link::{link_handshake::LinkRole, websocket_link::WebSocketLinkOptions};
+
+    LocalSet::new()
+        .run_until(async {
+            let mut options = WebSocketLinkOptions::new(LinkRole::Controller, "A".repeat(43));
+            options.executor_id = Some("executor".into());
+            let client = RemoteExecutorClient::new(
+                "executor".into(),
+                WebSocketLink::new(options).unwrap(),
+                RemoteExecutorClientOptions {
+                    reconnect_grace_ms: 1000,
+                    expected_inventory: None,
+                    report_error: Rc::new(|_| {}),
+                    setup_rpc: Rc::new(|_| {}),
+                    logger: Rc::new(garcon_base::log::create_logger("fixture")),
+                },
+            )
+            .unwrap();
+            let weak = Rc::downgrade(&client);
+            let calls = Rc::new(Cell::new(0));
+            let observed = calls.clone();
+            let previous = std::mem::replace(
+                &mut client.state.borrow_mut().watch,
+                SessionWatch::Installing,
+            );
+            let watch = Subscription::new(move || {
+                drop(previous);
+                let client = weak.upgrade().unwrap();
+                assert!(
+                    client.state.try_borrow_mut().is_ok(),
+                    "session cleanup retained the client borrow"
+                );
+                assert!(matches!(client.state.borrow().watch, SessionWatch::Retired));
+                assert_eq!(client.availability(), ExecutorAvailability::Disposed);
+                client.cancel_timer(RpcLane::Bulk);
+                observed.set(observed.get() + 1);
+            });
+            client.state.borrow_mut().watch = SessionWatch::Listening(watch);
+            client.dispose().await.unwrap();
+            client.dispose().await.unwrap();
+            assert_eq!(calls.get(), 1);
+        })
+        .await;
+}

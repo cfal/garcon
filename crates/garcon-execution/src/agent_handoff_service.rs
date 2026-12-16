@@ -640,9 +640,9 @@ fn retry_delay(attempt: usize) -> Duration {
     Duration::from_millis((25_u64 << attempt.min(6)).min(1000))
 }
 
-fn operation_id(chat: &str, request: &str) -> String {
+fn operation_id(chat: &ChatId, request: &str) -> String {
     let mut digest = Sha256::new();
-    digest.update(chat);
+    digest.update(chat.as_str());
     digest.update([0_u8]);
     digest.update(request);
     format!("agent-handoff:{:x}", digest.finalize())

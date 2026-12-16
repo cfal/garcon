@@ -44,14 +44,7 @@ const THREAD_LOCALS: [(&str, &[&str]); 37] = [
     ("garcon-outbound", &[]),
     ("garcon-pull-request-reviews", &[]),
     ("garcon-remote-client", &[]),
-    (
-        "garcon-runtime",
-        &[
-            "files/service.rs:SAVE_LOCKS,ACTIVE_CONTENT_OPERATIONS",
-            "git/repository_coordination.rs:MUTATIONS",
-            "git/runtime.rs:PROCESS",
-        ],
-    ),
+    ("garcon-runtime", &[]),
     ("garcon-script", &[]),
     ("garcon-search", &[]),
     ("garcon-stores", &[]),

@@ -152,8 +152,6 @@ pub struct WorkflowIntent<T> {
     pub data_digest: Option<String>,
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
 struct PayloadTooLarge(String);
 
 pub trait BoundedPayload {
@@ -191,15 +189,15 @@ bounded_payloads! {
     WorkflowBudgetPreviewRequest => |_body| [],
 }
 
-fn check_payloads(body: &impl BoundedPayload) -> Result<(), SendError> {
+fn oversized_payload(body: &impl BoundedPayload) -> serde_json::Result<Option<PayloadTooLarge>> {
     for (name, data) in body.payloads() {
         if serde_json::to_vec(data)?.len() > MAX_PAYLOAD_BYTES {
-            return Err(Box::new(PayloadTooLarge(format!(
+            return Ok(Some(PayloadTooLarge(format!(
                 "Workflow {name} can be at most {MAX_PAYLOAD_BYTES} bytes."
             ))));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 #[async_trait(?Send)]
@@ -482,11 +480,7 @@ impl Transport<'_> {
         &self,
         request: HttpRequest,
     ) -> ExecutorResult<T> {
-        self.decode(request, |body: T| {
-            check_payloads(&body)?;
-            Ok(body)
-        })
-        .await
+        self.decode(request, Ok).await
     }
 
     async fn intent<T: DeserializeOwned + Serialize + BoundedPayload + Send + 'static>(
@@ -494,7 +488,6 @@ impl Transport<'_> {
         request: HttpRequest,
     ) -> ExecutorResult<WorkflowIntent<T>> {
         self.decode(request, |body: T| {
-            check_payloads(&body)?;
             let digest = workflow_json_digest(serde_json::to_value(&body)?);
             let data_digest = body.digested().map(workflow_data_digest);
             Ok(WorkflowIntent {
@@ -508,7 +501,7 @@ impl Transport<'_> {
 
     async fn decode<T, U, F>(&self, request: HttpRequest, finish: F) -> ExecutorResult<U>
     where
-        T: DeserializeOwned,
+        T: DeserializeOwned + BoundedPayload,
         U: Send + 'static,
         F: FnOnce(T) -> Result<U, SendError> + Send + 'static,
     {
@@ -518,18 +511,23 @@ impl Transport<'_> {
                 body,
                 ErrorCode::WORKFLOW_VALIDATION_FAILED.as_str(),
                 self.access.signal(),
-                finish,
+                move |body: T| {
+                    if let Some(too_large) = oversized_payload(&body)? {
+                        return Ok(Err(too_large));
+                    }
+                    finish(body).map(Ok)
+                },
             )
             .await
-            .map_err(|error| match error.downcast::<PayloadTooLarge>() {
-                Ok(too_large) => DomainError::new(
+            .map_err(codec_failure)?
+            .map_err(|too_large| {
+                DomainError::new(
                     ErrorCode::WORKFLOW_REQUEST_TOO_LARGE,
                     too_large.0,
                     413,
                     false,
                 )
-                .into(),
-                Err(error) => codec_failure(error),
+                .into()
             })
     }
 

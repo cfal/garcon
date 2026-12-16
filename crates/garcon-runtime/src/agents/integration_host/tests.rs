@@ -288,3 +288,38 @@ async fn environment_reads_and_credentials_are_bound_to_the_injected_host() {
         .unwrap();
     assert_eq!(credential.value, "synthetic credential");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn new_storage_directories_are_private_through_legacy_claims() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let store = storage(root.path());
+    put(&root.path().join("sessions/nested/log"), "fixture").await;
+    let claim = store
+        .claim_legacy_workspace_directory("sessions")
+        .await
+        .unwrap();
+    assert_eq!(claim.moved, 1);
+    let base = root.path().join("agent-data");
+    for directory in [
+        base.clone(),
+        base.join("alpha"),
+        base.join("alpha/sessions"),
+        base.join("alpha/sessions/nested"),
+    ] {
+        assert_eq!(
+            fs::metadata(&directory).await.unwrap().permissions().mode() & 0o777,
+            0o700,
+            "{directory:?}"
+        );
+    }
+    fs::set_permissions(&base, std::fs::Permissions::from_mode(0o750))
+        .await
+        .unwrap();
+    store.directory("sessions").await.unwrap();
+    assert_eq!(
+        fs::metadata(base).await.unwrap().permissions().mode() & 0o777,
+        0o750
+    );
+}

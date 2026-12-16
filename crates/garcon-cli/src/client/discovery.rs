@@ -1,12 +1,15 @@
 use std::{path::Path, time::Duration};
 
-use garcon_contract::{cli_runtime_paths::RuntimeSelection, server_runtime::parse_cli_context};
+use garcon_contract::{
+    cli_runtime_paths::RuntimeSelection, server_runtime::parse_cli_context, strict_json,
+};
 use garcon_ipc::{Endpoint, Error, Generation, RuntimeKind};
 use http::{HeaderMap, Method};
+use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    client::ipc_http,
+    client::{ErrorReply, ipc_http},
     errors::{CliError, CliErrorPhase, CliExitCode},
 };
 
@@ -111,6 +114,21 @@ pub async fn discover_runtime(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ContextEndpoint {
+    role: String,
+    endpoint_generation: String,
+}
+
+impl ContextEndpoint {
+    fn matches(value: &serde_json::Value, role: RuntimeKind, generation: &str) -> bool {
+        strict_json::decode::<Self>(value).is_ok_and(|endpoint| {
+            endpoint.role == runtime_name(role) && endpoint.endpoint_generation == generation
+        })
+    }
+}
+
 async fn connect_runtime(
     endpoint: Endpoint,
 ) -> Result<RuntimeConnection, Box<dyn std::error::Error>> {
@@ -128,21 +146,15 @@ async fn connect_runtime(
         let status = response.head.status();
         let text = response.text().await?;
         let value: serde_json::Value = garcon_js::json::from_str(&text).unwrap_or_default();
-        let detail = value
-            .get("error")
-            .and_then(serde_json::Value::as_str)
+        let detail = ErrorReply::decode(&value)
+            .error
             .map(|message| format!(": {message}"))
             .unwrap_or_default();
         return Err(format!("CLI context unavailable (HTTP {}){detail}", status.as_u16()).into());
     }
     let text = response.text().await?;
     let value: serde_json::Value = garcon_js::json::from_str(&text)?;
-    if value.get("role").and_then(serde_json::Value::as_str) != Some(runtime_name(endpoint.role()))
-        || value
-            .get("endpointGeneration")
-            .and_then(serde_json::Value::as_str)
-            != Some(generation.to_string().as_str())
-    {
+    if !ContextEndpoint::matches(&value, endpoint.role(), &generation.to_string()) {
         return Err("CLI context does not match the selected role and endpoint generation".into());
     }
     let context = parse_cli_context(&value)?;
@@ -154,4 +166,35 @@ async fn connect_runtime(
         default_executor_id: context.default_executor_id,
         workspace_name: context.workspace_name,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn requires_the_selected_role_and_exact_endpoint_generation() {
+        let endpoint = json!({"role":"executor","endpointGeneration":"01","workspaceName":null});
+        assert!(ContextEndpoint::matches(
+            &endpoint,
+            RuntimeKind::Executor,
+            "01"
+        ));
+        assert!(!ContextEndpoint::matches(
+            &endpoint,
+            RuntimeKind::Controller,
+            "01"
+        ));
+        assert!(!ContextEndpoint::matches(
+            &endpoint,
+            RuntimeKind::Executor,
+            "1"
+        ));
+        assert!(!ContextEndpoint::matches(
+            &json!(["executor", "01"]),
+            RuntimeKind::Executor,
+            "01"
+        ));
+    }
 }

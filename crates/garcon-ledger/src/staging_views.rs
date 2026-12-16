@@ -11,9 +11,9 @@ use crate::{
     connection_entry::LedgerDatabase,
     contracts::{LedgerRow, LedgerRowDraft, TranscriptViewId},
     directories::LedgerFormat,
-    errors::LedgerError,
+    errors::{LedgerCodecError, LedgerError},
     ledger_v4::{NewRow, TailInserter},
-    sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
+    sqlite_operations::{LedgerResult, StorageError, as_error, bind_ordinal, read_stored_row},
 };
 
 mod managed_batch;
@@ -24,6 +24,21 @@ pub(crate) use state::{StagingAbandoned, StagingViews, warn_staging_cleanup_defe
 const BULK_READ_ROWS: usize = 1000;
 const BULK_READ_BYTES: usize = 4 * 1024 * 1024;
 
+#[derive(Debug)]
+pub enum DraftError {
+    Codec(LedgerCodecError),
+    Ledger(LedgerError),
+}
+
+impl From<DraftError> for Box<dyn std::error::Error> {
+    fn from(error: DraftError) -> Self {
+        match error {
+            DraftError::Codec(error) => error.into(),
+            DraftError::Ledger(error) => error.into(),
+        }
+    }
+}
+
 pub struct EncodedDraft<'a> {
     pub draft: &'a LedgerRowDraft,
     pub encoded: EncodedLedgerDraft,
@@ -31,7 +46,11 @@ pub struct EncodedDraft<'a> {
 }
 
 impl EncodedDraft<'_> {
-    fn materialize(&self, view: &TranscriptViewId, ordinal: u64) -> LedgerResult<LedgerRow> {
+    fn materialize(
+        &self,
+        view: &TranscriptViewId,
+        ordinal: u64,
+    ) -> Result<LedgerRow, LedgerCodecError> {
         materialize_staged_row(
             view,
             ordinal,
@@ -39,7 +58,6 @@ impl EncodedDraft<'_> {
             &self.encoded,
             self.user_input.as_ref(),
         )
-        .map_err(as_error)
     }
 }
 
@@ -47,7 +65,7 @@ pub(crate) fn encoded_payload_bytes(rows: &[EncodedDraft<'_>]) -> usize {
     rows.iter().map(|row| row.encoded.payload_json.len()).sum()
 }
 
-pub fn encode_drafts(drafts: &[LedgerRowDraft]) -> LedgerResult<Vec<EncodedDraft<'_>>> {
+pub fn encode_drafts(drafts: &[LedgerRowDraft]) -> Result<Vec<EncodedDraft<'_>>, DraftError> {
     let mut client_message_ids = HashSet::new();
     drafts
         .iter()
@@ -58,16 +76,15 @@ pub fn encode_drafts(drafts: &[LedgerRowDraft]) -> LedgerResult<Vec<EncodedDraft
 fn encode_draft<'a>(
     draft: &'a LedgerRowDraft,
     client_message_ids: &mut HashSet<String>,
-) -> LedgerResult<EncodedDraft<'a>> {
-    let (encoded, user_input) = encode_draft_for_staging(draft)?;
+) -> Result<EncodedDraft<'a>, DraftError> {
+    let (encoded, user_input) = encode_draft_for_staging(draft).map_err(DraftError::Codec)?;
     if let Some(id) = &encoded.client_message_id
         && !id.is_empty()
         && !client_message_ids.insert(id.clone())
     {
-        return Err(LedgerError::Schema(
+        return Err(DraftError::Ledger(LedgerError::Schema(
             "Transcript view contains duplicate client message IDs".into(),
-        )
-        .into());
+        )));
     }
     Ok(EncodedDraft {
         draft,
@@ -80,7 +97,7 @@ pub fn materialize_rows(
     view_id: &TranscriptViewId,
     rows: &[EncodedDraft<'_>],
     first_ordinal: u64,
-) -> LedgerResult<Vec<LedgerRow>> {
+) -> Result<Vec<LedgerRow>, LedgerCodecError> {
     rows.iter()
         .enumerate()
         .map(|(index, row)| row.materialize(view_id, first_ordinal + index as u64))
@@ -146,9 +163,9 @@ fn insert_rows<'a>(
 pub(crate) fn promote_staging_view(
     db: &Connection,
     view_id: &TranscriptViewId,
-) -> LedgerResult<()> {
+) -> Result<(), StorageError> {
     let changes = db.prepare_cached("UPDATE transcript_views SET status = 'current' WHERE status = 'staging' AND view_id = ?")
-        .and_then(|mut statement| statement.execute([view_id.as_str()])).map_err(as_error)?;
+        .and_then(|mut statement| statement.execute([view_id.as_str()])).map_err(StorageError::sqlite)?;
     if changes != 1 {
         return Err(LedgerError::Schema("Transcript staging promotion failed".into()).into());
     }

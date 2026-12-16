@@ -128,17 +128,20 @@ impl TranscriptSearchService {
     }
 
     pub async fn close(self: &Rc<Self>) -> Result<(), SearchTeardownIncomplete> {
-        if self.torn_down.get() {
+        if self.torn_down() {
             return Ok(());
         }
-        let existing = self
-            .closing
-            .borrow()
-            .clone()
-            .filter(|done| !done.is_cancelled());
+        let existing = match &self.state.borrow().teardown {
+            super::Teardown::Closing(done) if !done.is_cancelled() => Some(done.clone()),
+            _ => None,
+        };
         let done = existing.unwrap_or_else(|| {
             let done = CancellationToken::new();
-            self.closing.replace(Some(done.clone()));
+            let previous = std::mem::replace(
+                &mut self.state.borrow_mut().teardown,
+                super::Teardown::Closing(done.clone()),
+            );
+            drop(previous);
             let service = self.clone();
             let settled = done.clone();
             spawn_started(self.close_tasks.track_future(async move {
@@ -148,7 +151,7 @@ impl TranscriptSearchService {
             done
         });
         done.cancelled().await;
-        if self.torn_down.get() {
+        if self.torn_down() {
             return Ok(());
         }
         self.logger.error(
@@ -174,7 +177,7 @@ impl TranscriptSearchService {
         for slot in &self.readers.slots {
             slot.worker.retire();
         }
-        self.phase_override.set(None);
+        self.state.borrow_mut().phase_override = None;
         self.publish_status();
     }
 
@@ -184,7 +187,7 @@ impl TranscriptSearchService {
         if self.sealed.is_cancelled() {
             return Err(SearchServiceError::Closed);
         }
-        if self.enabled.get() {
+        if self.state.borrow().enabled {
             return Ok(());
         }
         self.settle_recreations().await;
@@ -200,8 +203,7 @@ impl TranscriptSearchService {
             .await
             .map_err(std::io::Error::other)??;
 
-        self.phase_override
-            .set(Some(TranscriptSearchPhase::Opening));
+        self.state.borrow_mut().phase_override = Some(TranscriptSearchPhase::Opening);
         self.note_status();
         let abandoned = defer(|| self.abandon_opening());
         let opened = async {
@@ -222,9 +224,9 @@ impl TranscriptSearchService {
         .await;
         match opened {
             Ok(recreated) => {
-                self.lifetime.replace(CancellationToken::new()).cancel();
-                self.enabled.set(true);
-                self.phase_override.set(None);
+                self.renew_lifetime(CancellationToken::new());
+                self.state.borrow_mut().enabled = true;
+                self.state.borrow_mut().phase_override = None;
                 self.set_last_error(None);
                 self.watch_workers();
                 abandoned.disarm();
@@ -245,7 +247,7 @@ impl TranscriptSearchService {
                 Ok(())
             }
             Err(error) => {
-                self.phase_override.set(Some(TranscriptSearchPhase::Failed));
+                self.state.borrow_mut().phase_override = Some(TranscriptSearchPhase::Failed);
                 self.set_last_error(Some("SEARCH_INDEX_ADMISSION_FAILED".into()));
                 self.stop_workers().await;
                 abandoned.disarm();
@@ -259,11 +261,11 @@ impl TranscriptSearchService {
         if self.sealed.is_cancelled() {
             return Err(SearchServiceError::Closed);
         }
-        self.enabled.set(false);
+        self.state.borrow_mut().enabled = false;
         self.lifecycle_token().cancel();
         let _lifecycle = self.lifecycle.lock().await;
         self.settle_filesystem().await;
-        self.enabled.set(false);
+        self.state.borrow_mut().enabled = false;
         self.lifecycle_token().cancel();
         self.clear_counts_retry();
         self.reject_ingest();
@@ -290,7 +292,7 @@ impl TranscriptSearchService {
     }
 
     async fn close_index(self: &Rc<Self>) {
-        self.enabled.set(false);
+        self.state.borrow_mut().enabled = false;
         self.sealed.cancel();
         self.lifecycle_token().cancel();
         self.deletions.close();
@@ -306,7 +308,7 @@ impl TranscriptSearchService {
         self.stop_workers().await;
         self.recreations.close();
         self.recreations.wait().await;
-        self.torn_down.set(true);
+        self.state.borrow_mut().teardown = super::Teardown::Complete;
     }
 
     async fn admit(self: &Rc<Self>, role: Role, signal: &CancellationToken) -> SearchResult<bool> {
@@ -455,7 +457,7 @@ impl TranscriptSearchService {
     }
 
     async fn resync(self: &Rc<Self>, life: &CancellationToken) -> bool {
-        let handler = self.resync_handler.borrow().clone();
+        let handler = self.state.borrow().resync_handler.clone();
         let Some(handler) = handler else {
             return true;
         };
@@ -479,10 +481,10 @@ impl TranscriptSearchService {
     }
 
     pub(super) fn request_recreation(self: &Rc<Self>, reason: IndexRecreation) {
-        if !self.running() || self.recreation_pending.get() {
+        if !self.running() || self.state.borrow().recreation_pending {
             return;
         }
-        self.recreation_pending.set(true);
+        self.state.borrow_mut().recreation_pending = true;
         self.note_status();
         let mut generation = self.lifecycle_token();
         let weak = Rc::downgrade(self);
@@ -490,7 +492,7 @@ impl TranscriptSearchService {
             let weak = weak.clone();
             move || {
                 if let Some(service) = weak.upgrade() {
-                    service.recreation_pending.set(false);
+                    service.state.borrow_mut().recreation_pending = false;
                 }
             }
         });
@@ -555,7 +557,7 @@ impl TranscriptSearchService {
             return Ok(None);
         }
         let life = CancellationToken::new();
-        self.lifetime.replace(life.clone()).cancel();
+        self.renew_lifetime(life.clone());
         *generation = life.clone();
         self.clear_counts_retry();
         self.reject_ingest();

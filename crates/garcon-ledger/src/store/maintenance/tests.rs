@@ -678,12 +678,13 @@ async fn a_corrupt_tail_found_by_maintenance_fences_the_chat() {
                 .execute("DELETE FROM transcript_rows WHERE id & 4294967295 = 10", [])
                 .unwrap();
             let error = store.maintain_if_idle(&key).await.unwrap_err();
+            assert_eq!(error.to_string(), format!("Transcript ledger is fenced for chat {CHAT}"));
             assert!(
                 matches!(
-                    error.downcast_ref::<crate::errors::LedgerError>(),
-                    Some(crate::errors::LedgerError::Fenced { .. })
+                    &error,
+                    MaintenanceError::Access(StoreAccessError::Fenced { chat_id, .. }) if chat_id == CHAT
                 ),
-                "{error}"
+                "{error:?}"
             );
             let _pin = store.pin_installed(&key).unwrap();
             assert!(store.append(CHAT, &view, &[input("refused")]).is_err());

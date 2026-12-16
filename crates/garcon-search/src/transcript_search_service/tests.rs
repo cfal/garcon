@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::VecDeque,
     error::Error,
     future::ready,
@@ -807,11 +808,11 @@ async fn deletion_overtakes_queued_builds_without_stealing_the_active_chat() {
             });
             let owner = service.clone();
             let second = tokio::task::spawn_local(async move { owner.sync_chat(queued).await });
-            eventually(|| service.ingest.borrow().queued() == 2).await;
+            eventually(|| service.state.borrow().ingest.queued() == 2).await;
             let owner = service.clone();
             let deletion =
                 tokio::task::spawn_local(async move { owner.delete_chat(OTHER.into()).await });
-            eventually(|| service.ingest.borrow().queued() == 3).await;
+            eventually(|| service.state.borrow().ingest.queued() == 3).await;
             release.send(()).unwrap();
             assert_eq!(
                 first.await.unwrap().unwrap_err().to_string(),
@@ -1735,8 +1736,8 @@ async fn a_panicked_ingest_job_fails_alone_and_the_queue_drains() {
                 tokio::join!(service.sync_chat(panicking), service.sync_chat(following));
             assert!(matches!(first, Err(SearchServiceError::Unavailable)));
             second.unwrap();
-            assert_eq!(service.ingest.borrow().queued(), 0);
-            assert!(service.ingest.borrow().progress.is_none());
+            assert_eq!(service.state.borrow().ingest.queued(), 0);
+            assert!(service.state.borrow().ingest.progress.is_none());
             let states = service.chat_states().await.unwrap();
             let state = states.iter().find(|state| state.chat_id == CHAT).unwrap();
             assert_eq!(state.indexed_through, 1);
@@ -1813,13 +1814,13 @@ async fn a_dropped_ingest_drain_releases_its_claims() {
                 async move { service.sync_chat(request).await }
             });
             at_source.await.unwrap();
-            assert_eq!(service.ingest.borrow().queued(), 1);
+            assert_eq!(service.state.borrow().ingest.queued(), 1);
             release
         })
         .await;
     drop(first);
-    assert_eq!(service.ingest.borrow().queued(), 0);
-    assert!(service.ingest.borrow().progress.is_none());
+    assert_eq!(service.state.borrow().ingest.queued(), 0);
+    assert!(service.state.borrow().ingest.progress.is_none());
 
     LocalSet::new()
         .run_until(async {
@@ -1862,3 +1863,28 @@ impl SearchLogs for RecordingLogger {
 }
 
 mod recreation;
+
+#[test]
+fn replacing_the_resync_handler_allows_cleanup_to_reenter_search() {
+    let dir = directory();
+    let service = service(dir.path(), Rc::new(RecordingLogger::default()));
+    let weak = Rc::downgrade(&service);
+    let observed = Rc::new(Cell::new(false));
+    let called = observed.clone();
+    let cleanup = garcon_base::subscription::Subscription::new(move || {
+        let service = weak.upgrade().unwrap();
+        assert!(
+            service.state.try_borrow_mut().is_ok(),
+            "handler replacement retained the search borrow"
+        );
+        assert!(service.state.borrow().resync_handler.is_some());
+        service.set_resync_handler(Rc::new(|| Box::pin(ready(Ok(())))));
+        called.set(true);
+    });
+    service.set_resync_handler(Rc::new(move || {
+        let _guard = &cleanup;
+        Box::pin(ready(Ok(())))
+    }));
+    service.set_resync_handler(Rc::new(|| Box::pin(ready(Ok(())))));
+    assert!(observed.get());
+}

@@ -310,10 +310,6 @@ impl TranscriptLedgerService {
         Ok(())
     }
 
-    pub async fn wait_for_trash_removals(&self) {
-        self.store.wait_for_trash_removals().await;
-    }
-
     fn clear_prepared_inputs(&self, chat_id: &str) {
         self.prepared_inputs
             .borrow_mut()

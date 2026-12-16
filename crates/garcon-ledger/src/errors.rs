@@ -311,7 +311,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        blocks::{BlockExtent, open_block},
+        blocks::{BlockDecoder, BlockExtent},
         codec::{StoredLedgerRow, decode_ledger_row, decode_stored_ledger_row},
         producer_lease::ProducerLease,
         sqlite_operations::{get_transaction_rollback_failure, run_query},
@@ -442,15 +442,16 @@ mod tests {
         };
         let corrupt_block = || {
             LedgerCodecError::from(
-                open_block(
-                    BlockExtent {
-                        start_ordinal: 1,
-                        end_ordinal: 1,
-                        raw_bytes: 32,
-                    },
-                    &[0],
-                )
-                .unwrap_err(),
+                BlockDecoder::default()
+                    .open(
+                        BlockExtent {
+                            start_ordinal: 1,
+                            end_ordinal: 1,
+                            raw_bytes: 32,
+                        },
+                        &[0],
+                    )
+                    .unwrap_err(),
             )
         };
         let cases: [(Box<dyn Error>, &str, Option<&str>); 12] = [

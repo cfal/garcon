@@ -198,6 +198,21 @@ exit "$failed"`;
     && step.shell === 'bash' && step.run?.trimEnd() === commands)).toHaveLength(1);
 });
 
+test('native Windows CI runs all three provider CLI update custody witnesses', () => {
+  const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-windows.yml'), 'utf8'));
+  const commands = `log="$RUNNER_TEMP/cli-update-custody.log"
+suite=cli_update::cli_update_service::custody
+cargo test --locked -p garcon-agents-common --lib "$suite::" >"$log" 2>&1 || { cat "$log"; exit 1; }
+cat "$log"
+for case in leader_exit cancellation timeout; do
+  grep -Fxq "test \${suite}::\${case}_sweeps_descendants ... ok" "$log"
+done
+grep -q '^test result: ok\\. 3 passed; 0 failed; 0 ignored;' "$log"`;
+  expect(jobs['windows-smoke'].steps.filter(step => step.if === undefined
+    && step.name === 'Test provider CLI update descendant custody'
+    && step.shell === 'bash' && step.run?.trimEnd() === commands)).toHaveLength(1);
+});
+
 test('native Windows CI runs both provider server custody witnesses', () => {
   const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-windows.yml'), 'utf8'));
   const commands = String.raw`log="$RUNNER_TEMP/codex-custody.log"

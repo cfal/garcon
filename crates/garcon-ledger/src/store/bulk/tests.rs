@@ -425,8 +425,8 @@ async fn managed_seed_keeps_order_and_deduplicates_across_batches() {
         let mut rows: Vec<_> = (0..501).map(managed_row).collect();
         rows.push(rows[0].clone());
         assert!(matches!(
-            store.seed_current_view(&key, seed(&rows)).await.unwrap_err().downcast_ref(),
-            Some(LedgerError::Schema(message)) if message.contains("duplicate client message IDs")
+            store.seed_current_view(&key, seed(&rows)).await,
+            Err(SeedError::Draft(crate::staging_views::DraftError::Ledger(LedgerError::Schema(message)))) if message.contains("duplicate client message IDs")
         ));
         assert_eq!(store.existing_current_view("ledger").unwrap(), None);
         rows.pop();
@@ -440,9 +440,12 @@ async fn managed_seed_keeps_order_and_deduplicates_across_batches() {
             .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
         assert_eq!(persisted, (0..501).map(|id| (id + 1, format!("client-{id}"))).collect::<Vec<_>>());
         let invalid = [managed_row(0), managed_row(0)];
-        assert!(store.seed_current_view(&key, seed(&invalid)).await.is_err());
+        assert!(matches!(
+            store.seed_current_view(&key, seed(&invalid)).await,
+            Err(SeedError::Draft(crate::staging_views::DraftError::Ledger(LedgerError::Schema(_))))
+        ));
         let invalid_boundary = InitializeViewInput { content_start_ordinal: 3, ..seed(&[]) };
-        assert!(store.seed_current_view(&key, invalid_boundary).await.is_err());
+        assert!(matches!(store.seed_current_view(&key, invalid_boundary).await, Err(SeedError::Codec(_))));
         assert_eq!(store.existing_current_view("ledger").unwrap(), Some(view));
         drop(query);
         drop(db);
@@ -600,6 +603,7 @@ async fn staging_and_seed_commit_failures_preserve_visibility_with_or_without_a_
                             )
                             .await
                             .err()
+                            .map(Box::<dyn std::error::Error>::from)
                     } else {
                         store
                             .stage_view_for_key(
@@ -872,7 +876,7 @@ async fn each_seed_refusal_erases_to_the_box_its_source_built() {
                 ),
                 (
                     "work",
-                    SeedError::Work(schema("synthetic encode refusal")),
+                    SeedError::Work(LedgerError::Schema("synthetic encode refusal".into()).into()),
                     schema("synthetic encode refusal"),
                 ),
             ];

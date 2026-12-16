@@ -21,9 +21,9 @@ use super::*;
 use crate::git::review_document_service::GitReviewDocumentOperations;
 use crate::git::{
     comparison::ComparisonOperations, git_fixture::GitFixture,
-    operation_context::with_git_operation, review_diff_batch::GitReviewDiffBatchContext,
+    review_diff_batch::GitReviewDiffBatchContext,
     review_document_registry::GitReviewDocumentRegistry,
-    temporary_index::TemporaryGitIndexEnvironment,
+    temporary_index::TemporaryGitIndexEnvironment, tests::with_git_operation,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]

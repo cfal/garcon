@@ -111,17 +111,32 @@ impl InputQueue {
 
 type Broadcast = Rc<dyn Fn(&Bytes)>;
 
+#[derive(Default)]
 struct ExecutorEntry {
-    service: RefCell<Option<Rc<dyn ExecutionBrowserService>>>,
-    sink: RefCell<Option<Rc<HubSink>>>,
+    state: RefCell<ExecutorState>,
     subscribing: tokio::sync::Mutex<()>,
-    inputs: RefCell<HashMap<String, Weak<InputQueue>>>,
-    readiness: Cell<u64>,
-    subscribed_before: Cell<bool>,
-    generation: Cell<u64>,
-    watched: RefCell<IndexMap<String, WatchDemand>>,
-    holders: RefCell<HashMap<String, BrowserHolder>>,
-    runtime_id: RefCell<Option<String>>,
+}
+
+#[derive(Default)]
+enum BrowserSubscription {
+    #[default]
+    Initial,
+    Disconnected,
+    Active {
+        service: Rc<dyn ExecutionBrowserService>,
+        sink: Rc<HubSink>,
+    },
+}
+
+#[derive(Default)]
+struct ExecutorState {
+    subscription: BrowserSubscription,
+    inputs: HashMap<String, Weak<InputQueue>>,
+    readiness: u64,
+    generation: u64,
+    watched: IndexMap<String, WatchDemand>,
+    holders: HashMap<String, BrowserHolder>,
+    runtime_id: Option<String>,
 }
 
 struct WatchDemand {
@@ -141,12 +156,41 @@ impl WatchDemand {
 }
 
 impl ExecutorEntry {
+    fn service(&self) -> Option<Rc<dyn ExecutionBrowserService>> {
+        match &self.state.borrow().subscription {
+            BrowserSubscription::Active { service, .. } => Some(service.clone()),
+            _ => None,
+        }
+    }
+
+    fn sink(&self) -> Option<Rc<HubSink>> {
+        match &self.state.borrow().subscription {
+            BrowserSubscription::Active { sink, .. } => Some(sink.clone()),
+            _ => None,
+        }
+    }
+
+    fn disconnect(&self) {
+        let previous = {
+            let mut state = self.state.borrow_mut();
+            state.generation += 1;
+            for demand in state.watched.values_mut() {
+                demand.attempt.take();
+            }
+            if matches!(state.subscription, BrowserSubscription::Initial) {
+                return;
+            }
+            std::mem::replace(&mut state.subscription, BrowserSubscription::Disconnected)
+        };
+        drop(previous);
+    }
+
     fn pending_watch(
         &self,
         tab_id: &str,
         attempt: &Rc<()>,
     ) -> Option<(BrowserWatchRequest, Rc<HubSink>)> {
-        let watched = self.watched.borrow();
+        let watched = &self.state.borrow().watched;
         let demand = watched
             .get(tab_id)
             .filter(|demand| demand.is_pending(attempt))?;
@@ -158,15 +202,15 @@ impl ExecutorEntry {
         let Some(requested) = requested else {
             return false;
         };
-        self.watched
-            .borrow()
+        let state = self.state.borrow();
+        state
+            .watched
             .get(tab_id)
             .and_then(|watch| watch.runtime_id.as_deref())
             .is_some_and(|id| id != requested)
-            || self.service.borrow().is_some()
-                && self
+            || matches!(state.subscription, BrowserSubscription::Active { .. })
+                && state
                     .runtime_id
-                    .borrow()
                     .as_deref()
                     .is_some_and(|id| id != requested)
     }
@@ -207,7 +251,7 @@ struct ResizeQueue {
 
 impl ResizeQueue {
     fn retired(&self) -> bool {
-        self.entry.readiness.get() != self.readiness
+        self.entry.state.borrow().readiness != self.readiness
     }
 
     fn fail_retired(&self, socket: &PrimaryPeer, active: Resize) {
@@ -434,18 +478,21 @@ impl BrowserHub {
             return Err(DomainError::new_validation("A valid executorId is required.").into());
         }
         let existing = self.entries.borrow().get(executor_id).cloned();
-        if let Some(service) = existing.and_then(|entry| entry.service.borrow().clone()) {
+        if let Some(service) = existing.and_then(|entry| entry.service()) {
             return Ok(service);
         }
         let runtime = self.executors.require_executor(executor_id)?;
         let entry = self.entry(executor_id);
         let _subscribing = entry.subscribing.lock().await;
-        if let Some(service) = entry.service.borrow().clone() {
+        if let Some(service) = entry.service() {
             return Ok(service);
         }
         let service = runtime.get_browser_service(None).await?;
-        let generation = entry.generation.get() + 1;
-        entry.generation.set(generation);
+        let generation = {
+            let mut state = entry.state.borrow_mut();
+            state.generation += 1;
+            state.generation
+        };
         let sink = Rc::new(HubSink {
             hub: Rc::downgrade(self),
             executor_id: executor_id.to_owned(),
@@ -454,7 +501,7 @@ impl BrowserHub {
         let inventory = service
             .subscribe(Rc::clone(&sink) as Rc<dyn BrowserEventSink>, None)
             .await?;
-        if entry.generation.get() != generation {
+        if entry.state.borrow().generation != generation {
             return Err(DomainError::new(
                 ErrorCode::BROWSER_UNAVAILABLE,
                 "The executor disconnected while its browser was being subscribed.",
@@ -464,13 +511,15 @@ impl BrowserHub {
             .into());
         }
         let replaced = entry
-            .runtime_id
+            .state
             .borrow()
+            .runtime_id
             .as_ref()
             .is_some_and(|id| id != &inventory.runtime_id);
         let retired: Vec<_> = entry
-            .watched
+            .state
             .borrow()
+            .watched
             .keys()
             .filter(|tab| replaced || !inventory.tabs.iter().any(|item| &item.tab_id == *tab))
             .cloned()
@@ -478,25 +527,32 @@ impl BrowserHub {
         for tab in retired {
             self.forget_tab(executor_id, &tab);
         }
-        entry.service.replace(Some(Rc::clone(&service)));
-        entry.runtime_id.replace(Some(inventory.runtime_id));
-        entry.holders.replace(
-            inventory
+        let previous = {
+            let mut state = entry.state.borrow_mut();
+            state.runtime_id = Some(inventory.runtime_id);
+            state.holders = inventory
                 .tabs
                 .into_iter()
                 .map(|tab| (tab.tab_id, tab.holder))
-                .collect(),
-        );
-        entry.sink.replace(Some(Rc::clone(&sink)));
+                .collect();
+            std::mem::replace(
+                &mut state.subscription,
+                BrowserSubscription::Active {
+                    service: service.clone(),
+                    sink: sink.clone(),
+                },
+            )
+        };
         drop(_subscribing);
-        if entry.subscribed_before.replace(true) {
+        if !matches!(previous, BrowserSubscription::Initial) {
             self.publish(&BrowserStreamServerMessage::BrowserRuntimeChanged {
                 executor_id: executor_id.to_owned(),
             });
         }
         let watched: Vec<_> = entry
-            .watched
+            .state
             .borrow_mut()
+            .watched
             .iter_mut()
             .map(|(tab, demand)| {
                 let attempt = Rc::new(());
@@ -510,17 +566,17 @@ impl BrowserHub {
             spawn_local(async move {
                 let generation = sink.generation;
                 for (tab_id, attempt) in watched {
-                    if entry.generation.get() != generation {
+                    if entry.state.borrow().generation != generation {
                         break;
                     }
                     let Some((mut request, frames)) = entry.pending_watch(&tab_id, &attempt) else {
                         continue;
                     };
                     let rewatched = service.watch(request.clone(), frames).await;
-                    if entry.generation.get() != generation {
+                    if entry.state.borrow().generation != generation {
                         break;
                     }
-                    if !entry.watched.borrow().contains_key(&tab_id) {
+                    if !entry.state.borrow().watched.contains_key(&tab_id) {
                         request.watching = false;
                         let _ = service.watch(request, sink.clone()).await;
                         continue;
@@ -539,20 +595,7 @@ impl BrowserHub {
             self.entries
                 .borrow_mut()
                 .entry(executor_id.to_owned())
-                .or_insert_with(|| {
-                    Rc::new(ExecutorEntry {
-                        service: RefCell::default(),
-                        sink: RefCell::default(),
-                        subscribing: tokio::sync::Mutex::new(()),
-                        inputs: RefCell::default(),
-                        readiness: Cell::default(),
-                        subscribed_before: Cell::new(false),
-                        generation: Cell::new(0),
-                        watched: RefCell::default(),
-                        holders: RefCell::default(),
-                        runtime_id: RefCell::default(),
-                    })
-                }),
+                .or_default(),
         )
     }
 
@@ -560,7 +603,7 @@ impl BrowserHub {
         self.entries
             .borrow()
             .get(executor_id)
-            .is_some_and(|entry| entry.generation.get() == generation)
+            .is_some_and(|entry| entry.state.borrow().generation == generation)
     }
 
     fn availability_changed(
@@ -568,9 +611,18 @@ impl BrowserHub {
         executor_id: &str,
         availability: ExecutorAvailability,
     ) {
-        if let Some(entry) = self.entries.borrow().get(executor_id) {
-            entry.readiness.set(entry.readiness.get() + 1);
-            for queue in entry.inputs.borrow().values().filter_map(Weak::upgrade) {
+        let entry = self.entries.borrow().get(executor_id).cloned();
+        if let Some(entry) = entry {
+            let queues = {
+                let mut state = entry.state.borrow_mut();
+                state.readiness += 1;
+                state
+                    .inputs
+                    .values()
+                    .filter_map(Weak::upgrade)
+                    .collect::<Vec<_>>()
+            };
+            for queue in queues {
                 queue.invalidate();
             }
         }
@@ -579,17 +631,13 @@ impl BrowserHub {
             ExecutorAvailability::Reconnecting | ExecutorAvailability::Offline => {
                 let entry = self.entries.borrow().get(executor_id).cloned();
                 if let Some(entry) = entry {
-                    for demand in entry.watched.borrow_mut().values_mut() {
-                        demand.attempt.take();
-                    }
-                    entry.service.borrow_mut().take();
-                    entry.sink.borrow_mut().take();
-                    entry.generation.set(entry.generation.get() + 1);
+                    entry.disconnect();
                 }
             }
             ExecutorAvailability::Disposed => {
-                if let Some(entry) = self.entries.borrow_mut().shift_remove(executor_id) {
-                    entry.generation.set(entry.generation.get() + 1);
+                let removed = self.entries.borrow_mut().shift_remove(executor_id);
+                if let Some(entry) = removed {
+                    entry.state.borrow_mut().generation += 1;
                 }
                 for viewer in self.viewers.borrow().values() {
                     viewer
@@ -604,10 +652,10 @@ impl BrowserHub {
     fn subscribe_later(self: &Rc<Self>, executor_id: String) {
         let hub = Rc::downgrade(self);
         let entry = self.entry(&executor_id);
-        let ready = entry.readiness.get();
+        let ready = entry.state.borrow().readiness;
         spawn_local(async move {
             let mut delay = Duration::from_millis(100);
-            while entry.readiness.get() == ready {
+            while entry.state.borrow().readiness == ready {
                 let Some(current) = hub.upgrade() else {
                     return;
                 };
@@ -639,8 +687,9 @@ impl BrowserHub {
             BrowserEvent::TabUpdated { runtime_id, tab } => {
                 let previous = self.entries.borrow().get(executor_id).and_then(|entry| {
                     entry
-                        .holders
+                        .state
                         .borrow_mut()
+                        .holders
                         .insert(tab.tab_id.clone(), tab.holder)
                 });
                 if tab.holder != BrowserHolder::User
@@ -672,9 +721,15 @@ impl BrowserHub {
     }
 
     fn invalidate_input(&self, executor_id: &str, tab_id: &str) {
-        if let Some(entry) = self.entries.borrow().get(executor_id)
-            && let Some(queue) = entry.inputs.borrow().get(tab_id).and_then(Weak::upgrade)
-        {
+        let queue = self.entries.borrow().get(executor_id).and_then(|entry| {
+            entry
+                .state
+                .borrow()
+                .inputs
+                .get(tab_id)
+                .and_then(Weak::upgrade)
+        });
+        if let Some(queue) = queue {
             queue.invalidate();
         }
     }
@@ -683,8 +738,8 @@ impl BrowserHub {
         self.invalidate_input(executor_id, tab_id);
         let entry = self.entries.borrow().get(executor_id).cloned();
         if let Some(entry) = entry {
-            entry.holders.borrow_mut().remove(tab_id);
-            entry.watched.borrow_mut().shift_remove(tab_id);
+            entry.state.borrow_mut().holders.remove(tab_id);
+            entry.state.borrow_mut().watched.shift_remove(tab_id);
         }
         let key = (executor_id.to_owned(), tab_id.to_owned());
         for viewer in self.viewers.borrow().values() {
@@ -701,12 +756,12 @@ impl BrowserHub {
         let Some(entry) = self.entries.borrow().get(executor_id).cloned() else {
             return;
         };
-        let watched = entry.watched.borrow();
-        let Some(demand) = watched.get(&frame.tab_id) else {
+        let state = entry.state.borrow();
+        let Some(demand) = state.watched.get(&frame.tab_id) else {
             return;
         };
         if demand.runtime_id.as_deref() != Some(&frame.runtime_id)
-            || entry.runtime_id.borrow().as_deref() != Some(&frame.runtime_id)
+            || state.runtime_id.as_deref() != Some(&frame.runtime_id)
             || frame.seq > BROWSER_MAX_FRAME_SEQ
             || demand
                 .latest
@@ -721,6 +776,7 @@ impl BrowserHub {
             return;
         };
         demand.latest.replace(Some(encoded));
+        drop(state);
         for viewer in self.viewers.borrow().values() {
             if viewer
                 .tabs
@@ -801,7 +857,7 @@ impl BrowserHub {
                 }
                 let entry = self.entry(&executor_id);
                 let (queue, drain) = {
-                    let mut inputs = entry.inputs.borrow_mut();
+                    let inputs = &mut entry.state.borrow_mut().inputs;
                     inputs.retain(|_, queue| queue.strong_count() > 0);
                     let existing = inputs.get(&tab_id).and_then(Weak::upgrade);
                     let drain = existing.is_none();
@@ -928,8 +984,9 @@ impl BrowserHub {
                 return;
             }
             let entry = self.entry(&active.executor_id);
+            let readiness = entry.state.borrow().readiness;
             let queue = Rc::new(ResizeQueue {
-                readiness: entry.readiness.get(),
+                readiness,
                 entry,
                 pending: RefCell::default(),
             });
@@ -964,7 +1021,12 @@ impl BrowserHub {
                 Err(error) => Err(error),
                 Ok(_)
                     if active.request.target.runtime_id.as_ref().is_some_and(|id| {
-                        self.entry(&active.executor_id).runtime_id.borrow().as_ref() != Some(id)
+                        self.entry(&active.executor_id)
+                            .state
+                            .borrow()
+                            .runtime_id
+                            .as_ref()
+                            != Some(id)
                     }) =>
                 {
                     Err(DomainError::new(
@@ -1052,10 +1114,15 @@ impl BrowserHub {
             }
             if slot.counted {
                 slot.watch_id.clone_from(&watch_id);
-                if let Some(demand) = self.entry(&executor_id).watched.borrow().get(&tab_id) {
-                    socket
-                        .browser_preview
-                        .watch(key, watch_id, demand.latest.clone());
+                let latest = self
+                    .entry(&executor_id)
+                    .state
+                    .borrow()
+                    .watched
+                    .get(&tab_id)
+                    .map(|demand| demand.latest.clone());
+                if let Some(latest) = latest {
+                    socket.browser_preview.watch(key, watch_id, latest);
                 }
                 return;
             }
@@ -1112,15 +1179,15 @@ impl BrowserHub {
             return;
         }
         let entry = self.entry(&executor_id);
-        let runtime_id = runtime_id.or_else(|| entry.runtime_id.borrow().clone());
-        let Some(sink) = entry.sink.borrow().clone() else {
+        let runtime_id = runtime_id.or_else(|| entry.state.borrow().runtime_id.clone());
+        let Some(sink) = entry.sink() else {
             viewer.tabs.borrow_mut().shift_remove(&key);
             return;
         };
         viewer.tabs.borrow_mut()[&key].counted = true;
         let attempt = Rc::new(());
-        let frames = {
-            let mut watched = entry.watched.borrow_mut();
+        let (frames, latest, first) = {
+            let watched = &mut entry.state.borrow_mut().watched;
             let demand = watched
                 .entry(tab_id.clone())
                 .or_insert_with(|| WatchDemand {
@@ -1131,24 +1198,26 @@ impl BrowserHub {
                     latest: Rc::default(),
                 });
             demand.viewers += 1;
-            socket
-                .browser_preview
-                .watch(key.clone(), watch_id, demand.latest.clone());
-            if demand.viewers > 1 {
-                return;
-            }
-            demand.frames.clone()
+            (
+                demand.frames.clone(),
+                demand.latest.clone(),
+                demand.viewers == 1,
+            )
         };
+        socket.browser_preview.watch(key.clone(), watch_id, latest);
+        if !first {
+            return;
+        }
         let request = watch_request(&tab_id, runtime_id, true);
-        let generation = entry.generation.get();
+        let generation = entry.state.borrow().generation;
         let result = service.watch(request, frames.clone()).await;
         if socket.principal_expired() || !socket.is_open() {
             self.closed(socket);
         }
-        if entry.generation.get() != generation {
+        if entry.state.borrow().generation != generation {
             return;
         }
-        if !entry.watched.borrow().contains_key(&tab_id) {
+        if !entry.state.borrow().watched.contains_key(&tab_id) {
             let _ = service
                 .watch(watch_request(&tab_id, None, false), frames)
                 .await;
@@ -1169,7 +1238,7 @@ impl BrowserHub {
             return;
         };
         {
-            let mut watched = entry.watched.borrow_mut();
+            let watched = &mut entry.state.borrow_mut().watched;
             let Some(demand) = watched
                 .get_mut(tab_id)
                 .filter(|demand| demand.is_pending(attempt))
@@ -1212,29 +1281,29 @@ impl BrowserHub {
             if transient {
                 let delay = retry_delay.unwrap_or(Duration::from_millis(100));
                 let next = Rc::new(());
-                if let Some(demand) = entry.watched.borrow_mut().get_mut(tab_id) {
+                if let Some(demand) = entry.state.borrow_mut().watched.get_mut(tab_id) {
                     demand.attempt = Some(next.clone());
                 }
                 let hub = Rc::downgrade(self);
-                let generation = entry.generation.get();
+                let generation = entry.state.borrow().generation;
                 let executor_id = executor_id.to_owned();
                 let tab_id = tab_id.to_owned();
                 spawn_local(async move {
                     tokio::time::sleep(delay).await;
-                    if entry.generation.get() != generation {
+                    if entry.state.borrow().generation != generation {
                         return;
                     }
                     let Some((request, frames)) = entry.pending_watch(&tab_id, &next) else {
                         return;
                     };
-                    let Some(service) = entry.service.borrow().clone() else {
+                    let Some(service) = entry.service() else {
                         return;
                     };
                     let result = service.watch(request, frames).await;
-                    if entry.generation.get() != generation {
+                    if entry.state.borrow().generation != generation {
                         return;
                     }
-                    if !entry.watched.borrow().contains_key(&tab_id) {
+                    if !entry.state.borrow().watched.contains_key(&tab_id) {
                         Self::stop_if_unwatched(entry, &tab_id).await;
                     } else if let Some(hub) = hub.upgrade() {
                         hub.settle_watch(
@@ -1248,11 +1317,11 @@ impl BrowserHub {
                 });
                 return;
             }
-            entry.watched.borrow_mut().shift_remove(tab_id);
-            let generation = entry.generation.get();
+            entry.state.borrow_mut().watched.shift_remove(tab_id);
+            let generation = entry.state.borrow().generation;
             let retired = tab_id.to_owned();
             spawn_local(async move {
-                if entry.generation.get() == generation {
+                if entry.state.borrow().generation == generation {
                     Self::stop_if_unwatched(entry, &retired).await;
                 }
             });
@@ -1277,7 +1346,7 @@ impl BrowserHub {
     fn release_watch(&self, executor_id: &str, tab_id: &str) -> Option<Rc<ExecutorEntry>> {
         let entry = self.entries.borrow().get(executor_id).cloned()?;
         let last = {
-            let mut watched = entry.watched.borrow_mut();
+            let watched = &mut entry.state.borrow_mut().watched;
             match watched.get_mut(tab_id) {
                 Some(demand) if demand.viewers > 1 => {
                     demand.viewers -= 1;
@@ -1294,11 +1363,11 @@ impl BrowserHub {
     }
 
     async fn stop_if_unwatched(entry: Rc<ExecutorEntry>, tab_id: &str) {
-        if entry.watched.borrow().contains_key(tab_id) {
+        if entry.state.borrow().watched.contains_key(tab_id) {
             return;
         }
-        let service = entry.service.borrow().clone();
-        let frames = entry.sink.borrow().clone();
+        let service = entry.service();
+        let frames = entry.sink();
         if let (Some(service), Some(frames)) = (service, frames) {
             let _ = service
                 .watch(watch_request(tab_id, None, false), frames)
@@ -1348,9 +1417,9 @@ impl BrowserHub {
         viewer.tabs.borrow_mut().clear();
         for (executor_id, tab_id) in keys {
             if let Some(entry) = self.release_watch(&executor_id, &tab_id) {
-                let generation = entry.generation.get();
+                let generation = entry.state.borrow().generation;
                 spawn_local(async move {
-                    if entry.generation.get() == generation {
+                    if entry.state.borrow().generation == generation {
                         Self::stop_if_unwatched(entry, &tab_id).await;
                     }
                 });

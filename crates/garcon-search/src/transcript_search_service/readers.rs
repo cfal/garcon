@@ -153,7 +153,7 @@ impl TranscriptSearchService {
     }
 
     fn try_reader(self: &Rc<Self>) -> Option<ReaderLease> {
-        if self.recreation_pending.get() {
+        if self.state.borrow().recreation_pending {
             return None;
         }
         self.readers
@@ -215,7 +215,7 @@ impl TranscriptSearchService {
         }
         let depth = self.readers.waiters.borrow().len();
         if depth >= MAX_QUEUED_READERS {
-            self.latency.borrow_mut().record_rejected_busy();
+            self.state.borrow_mut().latency.record_rejected_busy();
             self.warn(
                 "Transcript search queue overflow",
                 "SEARCH_INDEX_BUSY",
@@ -234,7 +234,7 @@ impl TranscriptSearchService {
         tokio::select! { biased;
             () = optional_abort(admission) => Err(SearchServiceError::Aborted),
             () = execution.cancelled() => {
-                self.latency.borrow_mut().record_timed_out();
+                self.state.borrow_mut().latency.record_timed_out();
                 Err(SearchServiceError::Timeout)
             }
             received = receive => received.unwrap_or(Err(SearchServiceError::Unavailable)),
@@ -245,7 +245,7 @@ impl TranscriptSearchService {
         self: &Rc<Self>,
         request: TranscriptSearchRequest<'_>,
     ) -> SearchResult<SearchIndexResult> {
-        if !self.running() || self.recreation_pending.get() {
+        if !self.running() || self.state.borrow().recreation_pending {
             return Err(SearchServiceError::Unavailable);
         }
         if request
@@ -278,7 +278,7 @@ impl TranscriptSearchService {
             Err(WorkerError::Aborted | WorkerError::Timeout(_))
         ) {
             drop(lease);
-            self.latency.borrow_mut().record_timed_out();
+            self.state.borrow_mut().latency.record_timed_out();
             self.warn_timeout(&request, admission, framing, executing.elapsed());
             return Err(SearchServiceError::Timeout);
         }
@@ -327,11 +327,14 @@ impl TranscriptSearchService {
             return Err(SearchServiceError::InvalidResponse);
         }
         let completed = Instant::now();
-        self.latency.borrow_mut().record_served(QueryLatencySample {
-            admission_ms: milliseconds(admission),
-            execution_ms: milliseconds(completed - executing),
-            total_ms: milliseconds(completed - started),
-        });
+        self.state
+            .borrow_mut()
+            .latency
+            .record_served(QueryLatencySample {
+                admission_ms: milliseconds(admission),
+                execution_ms: milliseconds(completed - executing),
+                total_ms: milliseconds(completed - started),
+            });
         Ok(result)
     }
 

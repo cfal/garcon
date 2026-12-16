@@ -251,6 +251,69 @@ function redactedFailure(error: unknown, artifact: string | null, diagnostics: s
   return result;
 }
 
+type SetupPhase =
+  | 'directories'
+  | 'fake-providers'
+  | 'workspace'
+  | 'backend'
+  | 'connect'
+  | 'ping'
+  | 'openai-provider'
+  | 'openai-responses-provider'
+  | 'anthropic-provider'
+  | 'update-settings'
+  | 'settings-event';
+
+function setupFailure(error: unknown) {
+  if (error instanceof GarconApiError) {
+    return { kind: 'http', ...httpFailureIdentity(error.status, error.body) };
+  }
+  const timeout = error instanceof Error
+    && /^POST \/api\/v1\/api-providers did not respond within (\d+) ms$/.exec(error.message);
+  return timeout ? { kind: 'timeout', timeoutMs: Number(timeout[1]) } : { kind: 'error' };
+}
+
+class FixtureSetupDiagnostics {
+  readonly #phases: Array<{ phase: SetupPhase; startedAt: number }> = [];
+
+  begin(phase: SetupPhase): void {
+    this.#phases.push({ phase, startedAt: performance.now() });
+  }
+
+  async report(
+    error: unknown,
+    executionBackend: ExecutionBackend,
+    backend: ExecutionBackendFixture | null,
+    controller: GarconProcess | null,
+    client: GarconTestClient | null,
+  ): Promise<void> {
+    const failedAt = performance.now();
+    const phases = this.#phases.map(({ phase, startedAt }, index) => ({
+      phase,
+      elapsedMs: (this.#phases[index + 1]?.startedAt ?? failedAt) - startedAt,
+    }));
+    const diagnostic = {
+      executionBackend,
+      failedPhase: phases.at(-1)?.phase,
+      failure: setupFailure(error),
+      phases,
+      controller: controller && {
+        running: controller.isRunning,
+        logLineCount: controller.diagnosticLogs.length,
+      },
+      workerLogLineCount: backend?.diagnosticLogs.length,
+      client: client && {
+        httpStatuses: client.exchanges().map(({ status }) => status),
+        websocketEventCount: client.markEvents(),
+      },
+    };
+    const path = join(ARTIFACT_ROOT, `fixture-setup-${crypto.randomUUID()}.json`);
+    await mkdir(ARTIFACT_ROOT, { recursive: true });
+    await writeFile(path, JSON.stringify(diagnostic, null, 2));
+    console.error(`Integration diagnostics: ${path}`);
+  }
+}
+
 export class IntegrationFixture {
   readonly dirs: IntegrationDirectories;
   readonly executionDirs: IntegrationDirectories;
@@ -322,40 +385,54 @@ export class IntegrationFixture {
   }
 
   static async create(options: IntegrationFixtureOptions = {}): Promise<IntegrationFixture> {
-    const root = await mkdtemp(join(tmpdir(), 'garcon-integration-'));
-    const configDir = join(root, 'config');
-    const dirs: IntegrationDirectories = {
-      root,
-      config: configDir,
-      workspace: options.namedWorkspace
-        ? join(configDir, `workspace-${options.namedWorkspace}`)
-        : join(root, 'workspace'),
-      project: join(root, 'project'),
-      home: join(root, 'home'),
-    };
-    await Promise.all(Object.values(dirs).map((directory) => mkdir(directory, { recursive: true })));
     const backendKind = options.executionBackend ?? executionBackend();
-    const executorReadiness = options.executorReadiness ?? (options.observeStartupEvents ? 'primary' : 'primary-and-bulk');
-    const waitForSearchStartup = !options.observeStartupEvents && !!process.env.GARCON_TEST_TRACE_DIR;
-    const workerConfigDir = options.sharedConfigRoot ? configDir : join(root, 'worker-config');
-    const executionDirs: IntegrationDirectories = backendKind === 'local' ? dirs : {
-      ...dirs,
-      project: options.projectRoots === 'separate' ? join(root, 'worker-project') : dirs.project,
-      config: workerConfigDir,
-      workspace: join(workerConfigDir, 'executor'),
-      home: join(root, 'worker-home'),
-    };
-    await Promise.all(Object.values(executionDirs).map((directory) => mkdir(directory, { recursive: true })));
-
-    const fakeProviders = {
-      openAi: FakeOpenAiServer.start(),
-      openAiResponses: FakeOpenAiResponsesServer.start(),
-      anthropic: FakeAnthropicServer.start(),
-    };
+    const setupDiagnostics = new FixtureSetupDiagnostics();
+    const cleanup: Array<() => void | Promise<void>> = [];
     let garcon: GarconProcess | null = null;
     let client: GarconTestClient | null = null;
     let backend: ExecutionBackendFixture | null = null;
     try {
+      setupDiagnostics.begin('directories');
+      const root = await mkdtemp(join(tmpdir(), 'garcon-integration-'));
+      cleanup.push(() => rm(root, { recursive: true, force: true }));
+      const configDir = join(root, 'config');
+      const dirs: IntegrationDirectories = {
+        root,
+        config: configDir,
+        workspace: options.namedWorkspace
+          ? join(configDir, `workspace-${options.namedWorkspace}`)
+          : join(root, 'workspace'),
+        project: join(root, 'project'),
+        home: join(root, 'home'),
+      };
+      const executorReadiness = options.executorReadiness ?? (options.observeStartupEvents ? 'primary' : 'primary-and-bulk');
+      const waitForSearchStartup = !options.observeStartupEvents && !!process.env.GARCON_TEST_TRACE_DIR;
+      const workerConfigDir = options.sharedConfigRoot ? configDir : join(root, 'worker-config');
+      const executionDirs: IntegrationDirectories = backendKind === 'local' ? dirs : {
+        ...dirs,
+        project: options.projectRoots === 'separate' ? join(root, 'worker-project') : dirs.project,
+        config: workerConfigDir,
+        workspace: join(workerConfigDir, 'executor'),
+        home: join(root, 'worker-home'),
+      };
+      const directories = new Set([...Object.values(dirs), ...Object.values(executionDirs)]);
+      const created = await Promise.allSettled([...directories].map(directory => mkdir(directory, { recursive: true })));
+      for (const result of created) {
+        if (result.status === 'rejected') throw result.reason;
+      }
+      const afterStop = options.afterGarconStop;
+      if (afterStop) cleanup.push(() => afterStop(executionDirs));
+
+      setupDiagnostics.begin('fake-providers');
+      const openAi = FakeOpenAiServer.start();
+      cleanup.push(() => openAi.stop());
+      const openAiResponses = FakeOpenAiResponsesServer.start();
+      cleanup.push(() => openAiResponses.stop());
+      const anthropic = FakeAnthropicServer.start();
+      cleanup.push(() => anthropic.stop());
+      const fakeProviders = { openAi, openAiResponses, anthropic };
+
+      setupDiagnostics.begin('workspace');
       const resolvedEnvironment = options.resolveServerEnvironment?.(executionDirs) ?? {};
       await options.prepareControllerWorkspace?.(dirs);
       await options.prepareWorkspace?.(executionDirs);
@@ -380,9 +457,11 @@ export class IntegrationFixture {
           isolatedEnvironment(executionDirs.home, executionEnvironment),
         );
       }
+      setupDiagnostics.begin('backend');
       backend = new ExecutionBackendFixture(
         backendKind, executionDirs, executionEnvironment, options.interceptExecutorConnection, options.remoteExecutorBinary,
       );
+      cleanup.push(() => backend?.stop());
       const started = await backend.start({
         repoRoot: REPO_ROOT,
         configDir: dirs.config,
@@ -395,17 +474,24 @@ export class IntegrationFixture {
         redactEnvironmentValues: options.redactSensitiveDiagnostics,
       }, executorReadiness);
       garcon = started;
+      cleanup.push(() => started.stop());
+      setupDiagnostics.begin('connect');
       client = await GarconTestClient.connect(garcon.baseUrl, {
         authToken: garcon.authToken,
         executorId: backend.executorId,
         redactSensitiveDiagnostics: options.redactSensitiveDiagnostics,
         beforeConnect: waitForSearchStartup ? (client) => settleSearchStartup(started, client) : undefined,
       });
+      cleanup.push(() => client?.close());
+      setupDiagnostics.begin('ping');
       await client.ping();
+      setupDiagnostics.begin('openai-provider');
       const openAiProvider = await client.createOpenAiProvider(fakeProviders.openAi.baseUrl);
+      setupDiagnostics.begin('openai-responses-provider');
       const openAiResponsesProvider = await client.createOpenAiResponsesProvider(
         fakeProviders.openAiResponses.baseUrl,
       );
+      setupDiagnostics.begin('anthropic-provider');
       const anthropicProvider = await client.createAnthropicProvider(fakeProviders.anthropic.baseUrl);
       const directAgents = {
         openAi: directAgent(
@@ -424,6 +510,7 @@ export class IntegrationFixture {
       const titleAgent = directAgents[options.chatTitleAgent ?? 'openAi'];
       const hasExplicitTitleAgent = options.chatTitleAgent !== undefined;
       const setupCursor = client.markEvents();
+      setupDiagnostics.begin('update-settings');
       const setup = await client.updateSettings({
         ui: {
           chatTitle: options.chatTitleEnabled || hasExplicitTitleAgent ? {
@@ -438,6 +525,7 @@ export class IntegrationFixture {
           } : { enabled: false },
         },
       });
+      setupDiagnostics.begin('settings-event');
       await client.waitForEvent(
         (event): event is SettingsChangedMessage => event.type === 'settings-changed'
           && event.settings.version === setup.settings.version,
@@ -467,19 +555,15 @@ export class IntegrationFixture {
         extraDiagnostics: options.extraDiagnostics ? () => options.extraDiagnostics!(executionDirs) : undefined,
       });
     } catch (error) {
-      await client?.close().catch(() => undefined);
-      await garcon?.stop().catch(() => undefined);
-      await backend?.stop().catch(() => undefined);
-      fakeProviders.openAi.stop();
-      fakeProviders.openAiResponses.stop();
-      fakeProviders.anthropic.stop();
-      const cleanupError = await options.afterGarconStop?.(executionDirs).then(
-        () => null,
-        (hookError: unknown) => hookError,
-      ) ?? null;
-      if (!cleanupError) await rm(root, { recursive: true, force: true });
-      if (cleanupError) {
-        throw new AggregateError([error, cleanupError], 'Integration fixture creation failed.');
+      await setupDiagnostics.report(error, backendKind, backend, garcon, client).catch(() => {
+        console.error('Could not write integration fixture setup diagnostics.');
+      });
+      for (const release of cleanup.reverse()) {
+        try {
+          await release();
+        } catch {
+          console.error('Integration fixture setup cleanup failed.');
+        }
       }
       throw error;
     }

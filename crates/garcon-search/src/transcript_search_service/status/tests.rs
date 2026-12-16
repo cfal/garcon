@@ -200,8 +200,9 @@ async fn finish_retry_shutdown(
     shutdown: impl Future<Output = ()>,
 ) {
     let retry = service
-        .status
+        .state
         .borrow()
+        .status
         .retry
         .clone()
         .expect("shutdown must start with an armed count retry");
@@ -365,8 +366,9 @@ async fn run_publication_schedule(sample: bool, stage: &Cell<&'static str>) {
     } else {
         Some(
             service
-                .status
+                .state
                 .borrow()
+                .status
                 .emit
                 .clone()
                 .expect("progress must be pending"),
@@ -409,7 +411,7 @@ async fn run_publication_schedule(sample: bool, stage: &Cell<&'static str>) {
         "timestamp alone changed the snapshot"
     );
     assert!(
-        service.status.borrow().emit.is_none(),
+        service.state.borrow().status.emit.is_none(),
         "unchanged status armed a timer"
     );
     advance_to(start + Duration::from_millis(1250)).await;
@@ -479,7 +481,7 @@ async fn inline_count_snapshot_includes_progress_before_first_row() {
                 take_inline_counts().is_none(),
                 "counts did not complete inline"
             );
-            let progress = service.ingest.borrow().progress.unwrap();
+            let progress = service.state.borrow().ingest.progress.unwrap();
             assert_eq!((progress.position, progress.total), (0, 2));
             assert_eq!(
                 service.status().active_chat,
@@ -830,7 +832,7 @@ async fn a_failed_count_readback_never_publishes_ready_before_retry() {
                 .expect("retry fixture closed before delivering the request");
             assert!(matches!(retry.request, IndexerRequest::StatusSnapshot));
             assert!(!records.borrow().contains(&TranscriptSearchPhase::Ready));
-            assert!(service.status.borrow().counts_dirty);
+            assert!(service.state.borrow().status.counts_dirty);
             retry
                 .reply
                 .send
@@ -842,7 +844,7 @@ async fn a_failed_count_readback_never_publishes_ready_before_retry() {
                 ))
                 .unwrap();
             eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
-            assert!(!service.status.borrow().counts_dirty);
+            assert!(!service.state.borrow().status.counts_dirty);
             service.close().await.unwrap();
         })
         .await;
@@ -881,13 +883,13 @@ async fn a_panicked_status_refresh_releases_active_and_retries_with_the_latest_n
             service.enable(&CancellationToken::new()).await.unwrap();
             service.begin_resync(0).unwrap().complete().unwrap();
             eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
-            eventually(|| !service.status.borrow().active).await;
+            eventually(|| !service.state.borrow().status.active).await;
             let (failed, failure) = oneshot::channel();
             let weak_service = Rc::downgrade(&service);
             probe.0.set(Some(Box::new(move || {
                 let service = weak_service.upgrade().unwrap();
                 let state = {
-                    let status = service.status.borrow();
+                    let status = &service.state.borrow().status;
                     (status.active, status.counts_dirty, status.retry.is_some())
                 };
                 let next_note = service.set_catalog_chat_total(3);
@@ -904,7 +906,7 @@ async fn a_panicked_status_refresh_releases_active_and_retries_with_the_latest_n
                 next_note.unwrap();
             }
             eventually(|| totals.borrow().last() == Some(&3)).await;
-            assert!(!service.status.borrow().counts_dirty);
+            assert!(!service.state.borrow().status.counts_dirty);
             service.close().await.unwrap();
         })
         .await;
@@ -927,7 +929,7 @@ async fn a_panicking_status_listener_does_not_starve_later_listeners() {
             service.begin_resync(0).unwrap().complete().unwrap();
             eventually(|| phases.borrow().last() == Some(&TranscriptSearchPhase::Ready)).await;
             assert_eq!(phases.borrow()[0], TranscriptSearchPhase::Opening);
-            assert!(!service.status.borrow().active);
+            assert!(!service.state.borrow().status.active);
             service.close().await.unwrap();
         })
         .await;
@@ -985,11 +987,11 @@ async fn a_dropped_status_refresh_releases_active() {
         .run_until(async {
             service.enable(&CancellationToken::new()).await.unwrap();
             service.note_durable();
-            assert!(service.status.borrow().active);
+            assert!(service.state.borrow().status.active);
         })
         .await;
     drop(first);
-    assert!(!service.status.borrow().active);
+    assert!(!service.state.borrow().status.active);
     LocalSet::new().run_until(service.close()).await.unwrap();
 }
 
@@ -1059,9 +1061,9 @@ async fn a_corrupt_query_during_a_count_retry_publishes_degraded_across_failed_r
             let dir = directory();
             let logs = Rc::new(RecordingLogger::default());
             let service = ready_corrupt_service(&dir, logs.clone()).await;
-            service.status.borrow_mut().counts_dirty = true;
+            service.state.borrow_mut().status.counts_dirty = true;
             service.schedule_retry();
-            assert!(service.status.borrow().retry.is_some());
+            assert!(service.state.borrow().status.retry.is_some());
             let error = service
                 .search(search_request(CORRUPT_CHAT, 1, &CancellationToken::new()))
                 .await

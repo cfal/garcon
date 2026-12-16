@@ -53,6 +53,12 @@ impl From<StorageError> for Box<dyn Error> {
     }
 }
 
+impl From<std::convert::Infallible> for StorageError {
+    fn from(error: std::convert::Infallible) -> Self {
+        match error {}
+    }
+}
+
 impl From<SqliteError> for StorageError {
     fn from(error: SqliteError) -> Self {
         Self::Sqlite(error)

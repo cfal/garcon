@@ -15,8 +15,7 @@ use tokio::{fs, time::timeout};
 use super::*;
 use crate::fault_points::PREFETCH_LOADING;
 use crate::git::{
-    comparison::ComparisonOperations, diff_engine::DiffEngine,
-    operation_context::with_git_operation,
+    comparison::ComparisonOperations, diff_engine::DiffEngine, tests::with_git_operation,
 };
 use garcon_base::panic_containment::test_fault;
 

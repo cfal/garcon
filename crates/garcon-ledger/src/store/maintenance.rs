@@ -11,7 +11,8 @@ use crate::{
     connection_setup::{
         OFF_LOOP_BUSY_TIMEOUT, rehydrate_checked_out_connection, restore_checked_out_writer,
     },
-    failure_fences::{StagedWriteError, compromises_storage, staged_write_error},
+    errors::LedgerError,
+    failure_fences::{StagedWriteError, StoreAccessError, compromises_storage, staged_write_error},
     fault_points,
     ledger_v4::{MaintenanceStep, maintenance_step, truncate_large_wal},
     sqlite_operations::{LedgerResult, as_error},
@@ -25,6 +26,20 @@ pub(crate) enum MaintenanceWake {
     Now(LedgerKey),
     At(tokio::time::Instant),
     Idle,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MaintenanceError {
+    #[error("{0}")]
+    Access(StoreAccessError<LedgerError>),
+    #[error(transparent)]
+    Lost(#[from] tokio::task::JoinError),
+}
+
+impl From<StoreAccessError<LedgerError>> for MaintenanceError {
+    fn from(error: StoreAccessError<LedgerError>) -> Self {
+        Self::Access(error)
+    }
 }
 
 enum StepOutcome {
@@ -44,13 +59,23 @@ impl TranscriptLedgerStore {
         }
     }
 
-    pub async fn maintain_if_idle(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<bool> {
-        let Some(ticket) = self.try_begin_maintenance_checkout(key)? else {
+    pub async fn maintain_if_idle(
+        self: &Rc<Self>,
+        key: &LedgerKey,
+    ) -> Result<bool, MaintenanceError> {
+        let Some(ticket) = self
+            .try_begin_maintenance_checkout(key)
+            .map_err(StoreAccessError::Admission)?
+        else {
             return Ok(false);
         };
-        let (ticket, entry) = self.take_reserved_writer(ticket).await?;
+        let (ticket, entry) = self
+            .take_reserved_writer(ticket)
+            .await
+            .map_err(StoreAccessError::widen)?;
         let Some(entry) = entry else {
-            self.cancel_checkout(ticket)?;
+            self.cancel_checkout(ticket)
+                .map_err(StoreAccessError::Admission)?;
             return Ok(false);
         };
         let job = tokio::task::spawn_blocking(move || {
@@ -102,10 +127,11 @@ impl TranscriptLedgerStore {
                         store.schedule_passive_checkpoint(due);
                         Ok(true)
                     }
-                    Err(error) => store.finish_return_lost(ticket, error).map_err(Into::into),
+                    Err(error) => store.finish_return_lost(ticket, error).map_err(StoreAccessError::widen),
                 }
             })
             .await?
+            .map_err(MaintenanceError::Access)
     }
 }
 

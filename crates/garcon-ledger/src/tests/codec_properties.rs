@@ -19,7 +19,7 @@ use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 
 use crate::blocks::{
-    BLOCK_MAX_PAYLOAD_BYTES, BLOCK_MAX_ROWS, BlockEncoder, BlockRowRef, open_block,
+    BLOCK_MAX_PAYLOAD_BYTES, BLOCK_MAX_ROWS, BlockDecoder, BlockEncoder, BlockRowRef,
 };
 use crate::codec::{
     EncodedLedgerDraft, StoredLedgerRow, decode_cloned_stored_rows, decode_ledger_row,
@@ -889,7 +889,9 @@ fn sealed_rows_round_trip(drafts: &[LedgerRowDraft], start: u64) -> Result<(), T
     let payload_bytes: usize = rows.iter().map(|row| row.payload_json.len()).sum();
     prop_assume!(rows.len() == 1 || payload_bytes <= BLOCK_MAX_PAYLOAD_BYTES);
     let block = BlockEncoder::new().unwrap().seal(start, &rows).unwrap();
-    let reopened = open_block(block.extent, &block.payload_zstd).unwrap();
+    let reopened = BlockDecoder::default()
+        .open(block.extent, &block.payload_zstd)
+        .unwrap();
     prop_assert_eq!(reopened.len(), stored.len());
     for (index, (row, original)) in reopened.into_iter().zip(&stored).enumerate() {
         let rebuilt = StoredLedgerRow {

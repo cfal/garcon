@@ -381,7 +381,7 @@ impl Executor {
         options: ExecutorOptions,
         classes: &[&dyn AgentIntegrationClass],
     ) -> ExecutorResult<Self> {
-        let executor = Self::build_unstarted(options, classes)?;
+        let executor = Self::build_unstarted(options, classes, &WorkerCoordination::default())?;
         executor.api.integrations.start().await?;
         Ok(executor)
     }
@@ -389,6 +389,7 @@ impl Executor {
     fn build_unstarted(
         options: ExecutorOptions,
         classes: &[&dyn AgentIntegrationClass],
+        coordination: &WorkerCoordination,
     ) -> ExecutorResult<Self> {
         let instance_id = Uuid::new_v4().to_string();
         let integrations = match options.integrations {
@@ -432,6 +433,7 @@ impl Executor {
             })
             .transpose()?;
         let files = FilesService::new(FilesServiceOptions {
+            coordination: coordination.files.clone(),
             executor_id: options.executor_id.clone(),
             project_base_path: options.project_base_path.clone(),
             home_directory,
@@ -455,16 +457,19 @@ impl Executor {
         });
         let terminal_runtime = TerminalRuntime::new(terminal_options);
         let terminals = Rc::new(terminal_runtime.service(&options.executor_id)?);
-        let git = Rc::new(GitRuntime::new(GitRuntimeOptions {
-            scope: GitExecutorScope {
-                executor_id: options.executor_id.clone(),
-                instance_id: instance_id.clone(),
+        let git = Rc::new(GitRuntime::with_coordination(
+            GitRuntimeOptions {
+                scope: GitExecutorScope {
+                    executor_id: options.executor_id.clone(),
+                    instance_id: instance_id.clone(),
+                },
+                project_base_path: projects.project_base_path.clone(),
+                child_environment: options.child_environment,
+                review_registry: Some(Rc::new(GitReviewDocumentRegistry::new(Default::default()))),
+                assert_available: Some(available),
             },
-            project_base_path: projects.project_base_path.clone(),
-            child_environment: options.child_environment,
-            review_registry: Some(Rc::new(GitReviewDocumentRegistry::new(Default::default()))),
-            assert_available: Some(available),
-        }));
+            coordination.git.clone(),
+        ));
         let info = ExecutorInfo {
             executor_id: options.executor_id,
             instance_id,
@@ -626,7 +631,14 @@ enum WorkerRole {
     ManagedLocal { user_shell: String },
 }
 
+#[derive(Default)]
+struct WorkerCoordination {
+    files: Rc<garcon_runtime::files::service::FileCoordination>,
+    git: Rc<garcon_runtime::git::runtime::GitCoordination>,
+}
+
 struct Worker {
+    coordination: WorkerCoordination,
     link: Rc<WebSocketLink>,
     role: WorkerRole,
     project_base_path: String,
@@ -678,6 +690,7 @@ impl Worker {
         data_dir: String,
     ) -> Rc<Self> {
         Rc::new(Self {
+            coordination: WorkerCoordination::default(),
             link,
             role,
             project_base_path,
@@ -840,6 +853,7 @@ impl Worker {
                 integrations: Some(self.integration_options()),
             },
             &default_agent_integrations(),
+            &self.coordination,
         )
     }
 
@@ -1426,9 +1440,12 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let executor =
-                    Executor::build_unstarted(local_options(root.path().to_str().unwrap()), &[])
-                        .unwrap();
+                let executor = Executor::build_unstarted(
+                    local_options(root.path().to_str().unwrap()),
+                    &[],
+                    &WorkerCoordination::default(),
+                )
+                .unwrap();
                 let api = &executor.api;
                 assert_eq!(api.script_probe.refresh(None, |_| true).await, Some(true));
                 api.script_probe.invalidate();
@@ -1463,9 +1480,12 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let executor =
-                    Executor::build_unstarted(local_options(root.path().to_str().unwrap()), &[])
-                        .unwrap();
+                let executor = Executor::build_unstarted(
+                    local_options(root.path().to_str().unwrap()),
+                    &[],
+                    &WorkerCoordination::default(),
+                )
+                .unwrap();
                 let api = &executor.api;
                 let (release, blocked) = tokio::sync::oneshot::channel();
                 let (stopped, exited) = tokio::sync::oneshot::channel();
@@ -1597,6 +1617,30 @@ mod tests {
                     error.downcast_ref::<NamedError>().unwrap().name,
                     "AbortError"
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn replacement_executors_use_their_workers_files_and_git_coordination() {
+        garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let path = root.path().to_str().unwrap();
+                let mut options =
+                    WebSocketLinkOptions::new(LinkRole::Worker, create_executor_secret().unwrap());
+                options.no_tls = true;
+                let link = WebSocketLink::new(options).unwrap();
+                let worker = Worker::new(link.clone(), path.into(), path.into(), Vec::new().into());
+                let id = "22222222-2222-4222-8222-222222222222";
+                let first = worker.build_executor(id).unwrap();
+                let replacement = worker.build_executor(id).unwrap();
+                assert_eq!(Rc::strong_count(&worker.coordination.files), 3);
+                assert_eq!(Rc::strong_count(&worker.coordination.git), 3);
+                first.api.dispose().await.unwrap();
+                replacement.api.dispose().await.unwrap();
+                link.dispose().await;
             })
             .await;
     }

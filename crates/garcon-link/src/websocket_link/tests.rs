@@ -3238,7 +3238,8 @@ async fn bulk_replacement_discards_the_unacknowledged_reply_to_a_consumed_save()
                 let saved = within(answer).await.unwrap().unwrap();
                 assert_eq!(saved.as_value()["revision"], "saved-revision");
                 eventually(|| old.transport.channel.queued_frames() == 1).await;
-                let queued = old.transport.channel.first_queued_frame_for_test().unwrap();
+                let queued = old.transport.channel.only_queued_frame();
+                assert_eq!(old.transport.channel.queued_bytes(), queued.len());
                 assert_eq!(
                     garcon_js::json::from_str::<Value>(&queued).unwrap(),
                     json!({"type":"reply-ack","ids":[id]}),

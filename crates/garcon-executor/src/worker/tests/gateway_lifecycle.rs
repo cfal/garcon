@@ -106,11 +106,13 @@ fn install_held_file_save(
             ..local_options(data_dir)
         },
         &[],
+        &worker.coordination,
     )?;
     let api = Rc::get_mut(&mut executor.api).unwrap();
     let lifetime = api.lifetime.clone();
     let barrier = RefCell::new(Some((entered, resume)));
     api.files = Rc::new(FilesService::new(FilesServiceOptions {
+        coordination: worker.coordination.files.clone(),
         project_base_path: data_dir.to_owned(),
         executor_id: HELD_EXECUTOR.into(),
         assert_available: Some(Rc::new(move |options| lifetime.available(options))),
@@ -359,6 +361,7 @@ async fn worker_keeps_its_lease_until_an_admitted_native_fork_commits() {
             let executor = Executor::build_unstarted(
                 ExecutorOptions { executor_id: HELD_EXECUTOR.into(), ..local_options(data_dir) },
                 &[&class],
+                &worker.coordination,
             )?;
             worker.executor.replace(Some(executor));
             Ok(())

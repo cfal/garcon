@@ -10,6 +10,22 @@ use crate::{
     store::{InitializeViewInput, TranscriptLedgerStoreOptions},
 };
 
+#[test]
+fn activity_admission_distinguishes_retirement_from_shutdown() {
+    let reads = ActivityReads::default();
+    reads.retiring.borrow_mut().push("chat".into());
+    assert!(matches!(
+        reads.require_admission_open("chat"),
+        Err(ActivityAdmissionError::Retired)
+    ));
+    reads.require_admission_open("other").unwrap();
+    reads.sealed.set(true);
+    assert!(matches!(
+        reads.require_admission_open("chat"),
+        Err(ActivityAdmissionError::Closed)
+    ));
+}
+
 #[tokio::test]
 async fn activity_captures_the_ordinal_before_queueing_and_close_retires_pending_reads() {
     tokio::task::LocalSet::new()

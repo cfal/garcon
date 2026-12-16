@@ -224,7 +224,7 @@ impl TranscriptLedgerStore {
     pub(in crate::store) fn try_begin_idle_checkout(
         &self,
         key: &LedgerKey,
-    ) -> LedgerResult<Option<CheckoutTicket>> {
+    ) -> Result<Option<CheckoutTicket>, Admission> {
         let mut state = self.state.borrow_mut();
         let cache = &mut state.connections;
         let residency = &cache.residency;
@@ -237,7 +237,6 @@ impl TranscriptLedgerStore {
             .residency
             .start_checkout(key, CheckoutReason::EvictIdle)
             .map(Some)
-            .map_err(Into::into)
     }
 
     pub(in crate::store) fn maintenance_candidate(
@@ -274,7 +273,7 @@ impl TranscriptLedgerStore {
     pub(in crate::store) fn try_begin_maintenance_checkout(
         &self,
         key: &LedgerKey,
-    ) -> LedgerResult<Option<CheckoutTicket>> {
+    ) -> Result<Option<CheckoutTicket>, Admission> {
         let mut state = self.state.borrow_mut();
         let ready = state
             .connections
@@ -295,7 +294,6 @@ impl TranscriptLedgerStore {
             .residency
             .start_checkout(key, CheckoutReason::Maintain)
             .map(Some)
-            .map_err(Into::into)
     }
 
     pub(in crate::store) fn suspend_maintenance(&self, key: &LedgerKey) {

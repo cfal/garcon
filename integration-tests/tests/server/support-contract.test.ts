@@ -1,5 +1,6 @@
 import { describe, expect, mock, spyOn, test } from 'bun:test';
 import { access, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import * as filesystem from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
@@ -29,14 +30,14 @@ import { DEFAULT_REMOTE_FEATURE_SETTINGS, type RemoteSettingsSnapshot } from '..
 import { StartupPreferencesObserver, StartupPreferencesRevisions } from '../../support/startup-preferences-observer.js';
 import { ExecutionBackendFixture, reusableListenPort } from '../../support/execution-backend.js';
 import {
-  formatProcessLogs, pumpLines, redactSensitiveEnvironmentText, type ProcessLogLine,
+  type GarconProcess, formatProcessLogs, pumpLines, redactSensitiveEnvironmentText, type ProcessLogLine,
 } from '../../support/garcon-process.js';
 import { fakeAnthropicRequestHeaders } from '../../support/anthropic-test-contract.js';
 import {
   createCodexRolloutFileName,
   parseCodexRolloutFileName,
 } from '../../support/codex-rollout-filename.js';
-import { fakeOpenAiRequestHeaders } from '../../support/openai-test-contract.js';
+import { INTEGRATION_OPENAI_API_KEY, fakeOpenAiRequestHeaders } from '../../support/openai-test-contract.js';
 import {
   stopLightpandaChild,
   type LightpandaStopChild,
@@ -114,6 +115,24 @@ class ControlledWebSocket extends EventTarget {
     this.readyState = 3;
     this.dispatchEvent(new CloseEvent('close', { code: 1000, reason: 'test complete' }));
   }
+}
+
+function captureSetupArtifact() {
+  let path = '';
+  const root = fileURLToPath(new URL('../../artifacts/server', import.meta.url));
+  const log = console.error;
+  const report = spyOn(console, 'error').mockImplementation((...args) => {
+    const match = /^Integration diagnostics: (.+)$/.exec(args[0]);
+    if (match && dirname(match[1]) === root) path = match[1];
+    else log(...args);
+  });
+  return {
+    get path() { return path; },
+    async dispose() {
+      report.mockRestore();
+      if (path) await rm(path, { force: true });
+    },
+  };
 }
 
 function anthropicStreamText(body: string): string {
@@ -379,6 +398,7 @@ describe('integration support contracts', () => {
       new Error('Execution backend launched before path validation'),
     );
     const executorEnvironment: Record<string, string> = {};
+    const artifact = captureSetupArtifact();
     try {
       expect(await throwingRejectionOf(createIntegrationFixture({
         executionBackend: 'remote-controller-dials',
@@ -392,6 +412,7 @@ describe('integration support contracts', () => {
       expect(start).not.toHaveBeenCalled();
     } finally {
       start.mockRestore();
+      await artifact.dispose();
     }
   });
 
@@ -429,9 +450,127 @@ describe('integration support contracts', () => {
     expect(await rejectionOf(access(root))).toMatchObject({ code: 'ENOENT' });
   }, 120_000);
 
+  test('reports a delayed provider setup before closing the partial fixture', async () => {
+    const secret = 'synthetic-private-fixture-value';
+    const requests: string[] = [];
+    const delayed = new Deferred<Response>();
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch(request) {
+        requests.push(`${request.method} ${new URL(request.url).pathname}`);
+        return requests.length === 1
+          ? Response.json({ id: 'provider', endpoints: [{ id: 'endpoint' }], private: secret })
+          : delayed.promise;
+      },
+    });
+    let socket!: ControlledWebSocket;
+    const client = await GarconTestClient.connect(server.url.origin, {
+      authToken: secret,
+      createWebSocket: () => {
+        socket = new ControlledWebSocket();
+        return socket;
+      },
+      requestTimeoutMs: 150,
+    });
+    const stop = mock(async () => {});
+    const start = spyOn(ExecutionBackendFixture.prototype, 'start').mockResolvedValue({
+      baseUrl: server.url.origin, authToken: secret, diagnosticLogs: [secret], isRunning: true, stop,
+    } as unknown as GarconProcess);
+    const backendStop = spyOn(ExecutionBackendFixture.prototype, 'stop');
+    const connectClient = spyOn(GarconTestClient, 'connect').mockResolvedValue(client);
+    const artifact = captureSetupArtifact();
+    const providerStops = [
+      spyOn(FakeOpenAiServer.prototype, 'stop'),
+      spyOn(FakeOpenAiResponsesServer.prototype, 'stop'),
+      spyOn(FakeAnthropicServer.prototype, 'stop'),
+    ];
+    let root = '';
+    let writtenBeforeClose = false;
+    const responses = spyOn(client, 'createOpenAiResponsesProvider');
+    const ping = spyOn(client, 'ping').mockResolvedValue({} as Awaited<ReturnType<GarconTestClient['ping']>>);
+    socket.close = () => {
+      writtenBeforeClose = existsSync(artifact.path);
+      socket.finishClose();
+    };
+    try {
+      const failure = await rejectionOf(createIntegrationFixture({
+        executionBackend: 'local',
+        serverEnvironment: { TEST_TOKEN: secret },
+        extraDiagnostics: () => ({ secret }),
+        afterGarconStop: async (dirs) => { root = dirs.root; },
+      }));
+      expect(requests).toEqual(['POST /api/v1/api-providers', 'POST /api/v1/api-providers']);
+      expect(responses).toHaveBeenCalledTimes(1);
+      const providerRequest = responses.mock.results[0].value;
+      if (!(providerRequest instanceof Promise)) throw new Error('Expected a provider request promise');
+      expect(failure).toBe(await rejectionOf(providerRequest));
+      expect((failure as Error).message).toBe('POST /api/v1/api-providers did not respond within 150 ms');
+      expect(socket.readyState).toBe(3);
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(backendStop).toHaveBeenCalledTimes(1);
+      for (const providerStop of providerStops) expect(providerStop).toHaveBeenCalledTimes(1);
+      expect(root).not.toBe('');
+      expect(await rejectionOf(access(root))).toMatchObject({ code: 'ENOENT' });
+      expect(writtenBeforeClose).toBe(true);
+      const contents = await readFile(artifact.path, 'utf8');
+      expect(contents).not.toContain(secret);
+      expect(contents).not.toContain(root);
+      expect(contents).not.toContain(INTEGRATION_OPENAI_API_KEY);
+      const diagnostic = JSON.parse(contents);
+      expect(diagnostic).toMatchObject({
+        executionBackend: 'local',
+        failedPhase: 'openai-responses-provider',
+        failure: { kind: 'timeout', timeoutMs: 150 },
+        controller: { running: true, logLineCount: 1 },
+        client: { httpStatuses: [200] },
+      });
+      expect(diagnostic.phases.at(-2).phase).toBe('openai-provider');
+      expect(diagnostic.phases.at(-1).phase).toBe(diagnostic.failedPhase);
+      expect(diagnostic.phases.at(-1).elapsedMs).toBeGreaterThan(0);
+    } finally {
+      for (const spy of [start, backendStop, connectClient, responses, ping, ...providerStops]) {
+        spy.mockRestore();
+      }
+      delayed.resolve(new Response());
+      server.stop(true);
+      await artifact.dispose();
+    }
+  });
+
+  test('releases partially started providers when diagnostics and cleanup hooks fail', async () => {
+    const original = new Error('synthetic private setup detail');
+    const start = spyOn(FakeOpenAiResponsesServer, 'start').mockImplementation(() => { throw original; });
+    const stop = spyOn(FakeOpenAiServer.prototype, 'stop');
+    const write = spyOn(filesystem, 'writeFile').mockRejectedValueOnce(new Error('synthetic private write detail'));
+    const report = spyOn(console, 'error').mockImplementation(() => {});
+    let root = '';
+    try {
+      const failure = await rejectionOf(createIntegrationFixture({
+        executionBackend: 'local',
+        redactSensitiveDiagnostics: true,
+        afterGarconStop: async (dirs) => {
+          root = dirs.root;
+          throw new Error('synthetic private hook detail');
+        },
+      }));
+      expect(failure).toBe(original);
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(write.mock.calls[0][1]).toContain('"failedPhase": "fake-providers"');
+      expect(write.mock.calls[0][1]).not.toContain(original.message);
+      expect(JSON.stringify(report.mock.calls)).not.toContain('synthetic private');
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(root).not.toBe('');
+      expect(await rejectionOf(access(root))).toMatchObject({ code: 'ENOENT' });
+    } finally {
+      for (const spy of [start, stop, write, report]) spy.mockRestore();
+    }
+  });
+
   test('runs cleanup after a failed fixture creation', async () => {
     const hookCalls: string[] = [];
     let creationError: unknown;
+    const artifact = captureSetupArtifact();
     try {
       await createIntegrationFixture({
         prepareWorkspace: async (directories) => {
@@ -444,6 +583,8 @@ describe('integration support contracts', () => {
       });
     } catch (error) {
       creationError = error;
+    } finally {
+      await artifact.dispose();
     }
     expect((creationError as Error).message).toContain('deliberate create failure');
     expect(hookCalls).toHaveLength(2);

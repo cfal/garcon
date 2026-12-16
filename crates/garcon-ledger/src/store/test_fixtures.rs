@@ -154,7 +154,9 @@ impl TranscriptLedgerStore {
         input: InitializeViewInput<'_>,
     ) -> LedgerResult<TranscriptView> {
         let key = self.register_chat_key(chat_id)?;
-        self.seed_current_view(&key, input).await
+        self.seed_current_view(&key, input)
+            .await
+            .map_err(Into::into)
     }
 
     pub async fn stage_view_for_test(

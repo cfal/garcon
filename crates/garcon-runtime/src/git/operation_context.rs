@@ -105,19 +105,6 @@ pub(super) fn git_operation_timeout_from_ms(milliseconds: f64) -> Duration {
     Duration::try_from_secs_f64(seconds).unwrap_or(MIN_OPERATION_TIMEOUT)
 }
 
-pub async fn with_git_operation<T, Fut>(
-    root: &str,
-    caller: Option<&AbortSignal>,
-    timeout: Option<Duration>,
-    mutation: bool,
-    operation: impl FnOnce(CancellationToken) -> Fut,
-) -> ExecutorResult<T>
-where
-    Fut: Future<Output = ExecutorResult<T>>,
-{
-    with_git_operation_with_environment(root, caller, timeout, mutation, None, operation).await
-}
-
 pub async fn with_git_operation_with_environment<T, Fut>(
     root: &str,
     caller: Option<&AbortSignal>,
@@ -330,6 +317,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
+    use crate::git::tests::with_git_operation;
 
     #[tokio::test(start_paused = true)]
     async fn huge_finite_timeouts_have_a_bounded_deadline() {

@@ -229,7 +229,10 @@ impl AgentScopedStorage for ScopedStorage {
 
     async fn directory(&self, namespace: &str) -> ExecutorResult<String> {
         assert_namespace(namespace)?;
-        fs::create_dir_all(native::dirname(&self.root_directory)).await?;
+        garcon_base::private_file::async_directory_builder()
+            .recursive(true)
+            .create(native::dirname(&self.root_directory))
+            .await?;
         ensure_directory_without_symlink(self.root_directory.as_ref()).await?;
 
         let root = realpath(&self.root_directory).await?;
@@ -336,7 +339,9 @@ async fn ensure_directory_without_symlink(path: &Path) -> ExecutorResult<()> {
     if let Some(metadata) = metadata_or_none(path).await? {
         return assert_directory_without_symlink(path, &metadata);
     }
-    Ok(fs::create_dir(path).await?)
+    Ok(garcon_base::private_file::async_directory_builder()
+        .create(path)
+        .await?)
 }
 
 async fn move_directory_contents(

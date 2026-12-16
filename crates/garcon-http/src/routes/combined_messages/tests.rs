@@ -12,7 +12,9 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage, ToolUseChatMessage},
-    chat_view::{TranscriptMessage, TranscriptPage, TranscriptReadPurpose},
+    chat_view::{
+        TranscriptMessage, TranscriptPage, TranscriptReadPurpose, parse_transcript_messages,
+    },
     error_codes::ErrorCode,
     transcript_anchor_page::{TranscriptAnchorPageStatus, TranscriptAnchorRequest},
 };
@@ -277,9 +279,18 @@ async fn serializes_a_complete_interval_wider_than_the_former_row_and_payload_li
     assert_eq!(page["watermarkOrdinal"], 652);
     assert_eq!(page["lastOrdinal"], 652);
     assert_eq!(page["endOrdinal"], 653);
-    let messages = page["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 651);
-    assert_eq!(messages.last().unwrap()["ordinal"], 652);
+    let messages = parse_transcript_messages(&page["messages"])
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        messages
+            .iter()
+            .map(|message| message.ordinal)
+            .collect::<Vec<_>>(),
+        (2..=652)
+            .map(|ordinal| Number(f64::from(ordinal)))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[tokio::test]

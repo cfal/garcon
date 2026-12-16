@@ -8,11 +8,13 @@ use tokio::{
 };
 
 use super::installer_environment::Environment;
-use crate::lifecycle::process_control::spawn_in_own_session;
 #[cfg(unix)]
-use crate::lifecycle::process_control::{TerminationSignal, signal_group};
+use crate::lifecycle::process_control::{TerminationSignal, signal_group, spawn_in_own_session};
+#[cfg(windows)]
+use crate::lifecycle::process_group::{ProcessGroupChild, warn_sweep_failure};
 use crate::spawn_failure::spawn_failure_in_async;
 
+#[cfg(unix)]
 const KILL_GRACE: Duration = Duration::from_secs(1);
 const MAX_PARTIAL_LINE_CHARS: usize = 4_096;
 
@@ -57,7 +59,11 @@ pub async fn run_bounded_command(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = match spawn_in_own_session(&mut command) {
+    #[cfg(unix)]
+    let launched = spawn_in_own_session(&mut command);
+    #[cfg(windows)]
+    let launched = ProcessGroupChild::spawn(command).await;
+    let mut child = match launched {
         Ok(child) => child,
         Err(error) => {
             let path = options
@@ -68,22 +74,27 @@ pub async fn run_bounded_command(
             return Err(spawn_failure_in_async(executable, path, error).await);
         }
     };
+    #[cfg(unix)]
     let pid = child
         .id()
         .ok_or_else(|| io::Error::other("Child did not report a process ID"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| io::Error::other("Missing child stdout pipe"))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| io::Error::other("Missing child stderr pipe"))?;
+    #[cfg(unix)]
+    let (stdout, stderr, wait) = (child.stdout.take(), child.stderr.take(), child.wait());
+    #[cfg(windows)]
+    let job_guard = child.unwind_guard();
+    #[cfg(windows)]
+    let (stdout, stderr, wait) = (
+        child.take_stdout(),
+        child.take_stderr(),
+        child.reap(warn_sweep_failure),
+    );
+    let stdout = stdout.ok_or_else(|| io::Error::other("Missing child stdout pipe"))?;
+    let stderr = stderr.ok_or_else(|| io::Error::other("Missing child stderr pipe"))?;
     let completion = async {
         tokio::try_join!(
             collect(stdout, options.max_output_bytes, options.on_line),
             collect(stderr, options.max_output_bytes, options.on_line),
-            child.wait(),
+            wait,
         )
     };
     tokio::pin!(completion);
@@ -93,13 +104,21 @@ pub async fn run_bounded_command(
         result = &mut completion => result?,
         () = tokio::time::sleep(options.timeout) => {
             timed_out = true;
-            terminate_tree(pid, options.env)?;
-            tokio::select! {
-                biased;
-                result = &mut completion => result?,
-                () = tokio::time::sleep(KILL_GRACE) => {
-                    kill_group(pid);
-                    completion.await?
+            #[cfg(windows)]
+            {
+                drop(job_guard);
+                completion.await?
+            }
+            #[cfg(unix)]
+            {
+                signal_command(pid, TerminationSignal::Sigterm);
+                tokio::select! {
+                    biased;
+                    result = &mut completion => result?,
+                    () = tokio::time::sleep(KILL_GRACE) => {
+                        signal_command(pid, TerminationSignal::Sigkill);
+                        completion.await?
+                    }
                 }
             }
         }
@@ -125,32 +144,10 @@ fn exit_code(status: std::process::ExitStatus) -> Option<i32> {
     status.code()
 }
 
-fn terminate_tree(pid: u32, _env: &Environment) -> io::Result<()> {
-    #[cfg(unix)]
+#[cfg(unix)]
+fn signal_command(pid: u32, signal: TerminationSignal) {
     if let Ok(pid) = i32::try_from(pid) {
-        let _ = signal_group(pid, TerminationSignal::Sigterm);
-    }
-    #[cfg(windows)]
-    {
-        let mut killer = Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .env_clear()
-            .envs(_env)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
-        tokio::spawn(async move {
-            let _ = killer.wait().await;
-        });
-    }
-    Ok(())
-}
-
-fn kill_group(_pid: u32) {
-    #[cfg(unix)]
-    if let Ok(pid) = i32::try_from(_pid) {
-        let _ = signal_group(pid, TerminationSignal::Sigkill);
+        let _ = signal_group(pid, signal);
     }
 }
 

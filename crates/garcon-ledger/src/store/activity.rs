@@ -50,10 +50,18 @@ impl Default for ActivityReads {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+enum ActivityAdmissionError {
+    #[error("Ledger activity is closed")]
+    Closed,
+    #[error("Ledger activity read was retired")]
+    Retired,
+}
+
 impl ActivityReads {
-    fn require_admission_open(&self, chat_id: &str) -> LedgerResult<()> {
+    fn require_admission_open(&self, chat_id: &str) -> Result<(), ActivityAdmissionError> {
         if self.sealed.get() {
-            return Err("Ledger activity is closed".into());
+            return Err(ActivityAdmissionError::Closed);
         }
         if self
             .retiring
@@ -61,12 +69,12 @@ impl ActivityReads {
             .iter()
             .any(|id| id.as_ref() == chat_id)
         {
-            return Err("Ledger activity read was retired".into());
+            return Err(ActivityAdmissionError::Retired);
         }
         Ok(())
     }
 
-    fn admit(&self, chat_id: &str) -> LedgerResult<ActivityRead> {
+    fn admit(&self, chat_id: &str) -> Result<ActivityRead, DomainError> {
         let mut active = self.active.borrow_mut();
         active.retain(|job| {
             !job.cancel.is_cancelled()
@@ -82,8 +90,7 @@ impl ActivityReads {
                 "Ledger activity capacity is full. Try again later.",
                 503,
                 true,
-            )
-            .into());
+            ));
         }
         let job = Rc::new(ActivityJob {
             chat_id: chat_id.into(),
@@ -192,16 +199,16 @@ impl TranscriptLedgerStore {
             Ok((entry.next_ordinal, entry.database_path(), entry.format))
         })?;
         let admission = self.activity_reads.admit(chat_id)?;
-        let retired = || -> Box<dyn Error> {
+        let retired = || {
             if self.activity_reads.sealed.get() || epoch != self.anchor_read_epoch.get() {
-                "Ledger activity is closed".into()
+                ActivityAdmissionError::Closed
             } else {
-                "Ledger activity read was retired".into()
+                ActivityAdmissionError::Retired
             }
         };
         let permit = tokio::select! {
             biased;
-            () = admission.0.cancel.cancelled() => return Err(retired()),
+            () = admission.0.cancel.cancelled() => return Err(retired().into()),
             permit = self.activity_reads.worker.clone().acquire_owned() => permit?,
         };
         let view_name = view_id.as_str().to_owned();
@@ -250,7 +257,7 @@ impl TranscriptLedgerStore {
         });
         let result = receive.await?;
         if admission.0.cancel.is_cancelled() {
-            return Err(retired());
+            return Err(retired().into());
         }
         let (result, path) = result?;
         if test_fault::reach_cancellable(
@@ -261,7 +268,7 @@ impl TranscriptLedgerStore {
         .await
         .is_none()
         {
-            return Err(retired());
+            return Err(retired().into());
         }
         if epoch != self.anchor_read_epoch.get() {
             return Err(LedgerError::BulkOperationAbandoned {

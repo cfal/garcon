@@ -187,7 +187,11 @@ impl OwnershipLedger for OwnershipTranscript {
                     .as_ref()
                     .is_some_and(|ids| !ids.contains(chat_id)) =>
             {
-                return self.store.confirm_startup_delete_absent(chat_id).await;
+                return self
+                    .store
+                    .confirm_startup_delete_absent(chat_id)
+                    .await
+                    .map_err(Into::into);
             }
             Err(error) => return Err(error.into()),
         };

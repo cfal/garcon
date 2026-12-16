@@ -21,6 +21,7 @@ use super::worktrees::{self, ProjectPathAllowed, WorktreeOperations};
 use super::{commit_history, conflicts, discard, file_history, stashes, status};
 
 pub(super) struct GitOperations {
+    pub(super) coordination: Rc<super::runtime::GitCoordination>,
     registry: Rc<GitReviewDocumentRegistry>,
     diff: DiffEngine,
     comparisons: ComparisonOperations,
@@ -31,12 +32,14 @@ pub(super) struct GitOperations {
 
 impl GitOperations {
     pub(super) fn new(
+        coordination: Rc<super::runtime::GitCoordination>,
         registry: Option<Rc<GitReviewDocumentRegistry>>,
         boundary: Rc<dyn ProjectPathAllowed>,
     ) -> Self {
         let registry =
             registry.unwrap_or_else(|| Rc::new(GitReviewDocumentRegistry::new(Default::default())));
         Self {
+            coordination,
             diff: DiffEngine::new(registry.clone()),
             comparisons: ComparisonOperations::new(registry.clone(), Some(boundary.clone())),
             documents: GitReviewDocumentOperations::new(registry.clone()),
@@ -77,7 +80,7 @@ methods! {
         status::initial_commit(&r.project_path).await
     };
     commit(CommitOptions) -> GitCommitResult = Commit, None, |ops, r, _c| {
-        status::commit(&r, &ops.temporary_index).await
+        status::commit(&ops.coordination.mutations, &r, &ops.temporary_index).await
     };
     get_branches(ProjectOptions) -> GitBranchesResult = GetBranches, None, |_ops, r, c| {
         status::get_branches(&r.project_path, c.signal).await
@@ -205,8 +208,8 @@ methods! {
     remove_worktree(RemoveWorktreeOptions) -> GitMutationResult = RemoveWorktree, None, |_ops, r, _c| {
         worktrees::remove_worktree(&r).await
     };
-    commit_index(CommitIndexOptions) -> GitMutationResult = CommitIndex, None, |_ops, r, _c| {
-        status::commit_index(&r).await
+    commit_index(CommitIndexOptions) -> GitMutationResult = CommitIndex, None, |ops, r, _c| {
+        status::commit_index(&ops.coordination.mutations, &r).await
     };
     stage_paths(StagePathsOptions) -> GitMutationResult = StagePaths, None, |_ops, r, _c| {
         status::stage_paths(&r).await

@@ -688,3 +688,37 @@ async fn client_chat_ids_advance_through_clock_reversal_without_affecting_other_
     assert_eq!(first.create_chat_id().unwrap().as_str(), "8000000000000001");
     assert!(second.create_chat_id().unwrap().as_str() < "8000000000000000");
 }
+
+#[tokio::test]
+async fn malformed_error_fields_do_not_discard_valid_siblings() {
+    let mut runtime = FakeRuntime::start().await;
+    let client = runtime.client().await;
+    for (body, code, detail, retry) in [
+        (
+            json!({"errorCode": [], "error": "busy", "retryable": false}),
+            None,
+            Some("busy"),
+            false,
+        ),
+        (
+            json!({"errorCode":"BUSY", "error":{}, "retryable":"false"}),
+            Some("BUSY"),
+            None,
+            true,
+        ),
+        (json!(["busy", "BUSY", false]), None, None, true),
+    ] {
+        let (result, _) = runtime
+            .serve(
+                [Reply::json(503, body)],
+                client.chat_catalog(&catalog_request(), None),
+            )
+            .await;
+        let Err(GarconClientError::Http(error)) = result else {
+            panic!("expected HTTP error");
+        };
+        assert_eq!(error.error_code.as_deref(), code);
+        assert_eq!(error.response_error.as_deref(), detail);
+        assert_eq!(error.retryable, retry);
+    }
+}

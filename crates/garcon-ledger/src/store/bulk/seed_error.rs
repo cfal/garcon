@@ -7,7 +7,8 @@ use crate::{
     blocking_store::LedgerOpenerError,
     errors::{LedgerCodecError, LedgerError},
     failure_fences::StoreAccessError,
-    staging_views::StagingAbandoned,
+    sqlite_operations::StorageError,
+    staging_views::{DraftError, StagingAbandoned},
     store::{
         CurrentViewError, LedgerAdmissionError, LegacyUpgradeRefusal, PinAcquireError,
         ProbeFailure, StoreClosed, WritablePinError,
@@ -15,7 +16,7 @@ use crate::{
 };
 
 #[derive(Debug)]
-pub(crate) enum SeedError<E> {
+pub enum SeedError<E = Infallible> {
     Caller(E),
     Aborted(Box<dyn Error>),
     Closed,
@@ -24,7 +25,9 @@ pub(crate) enum SeedError<E> {
         chat_id: String,
         cause: Box<dyn Error>,
     },
-    Abandoned(StagingAbandoned),
+    Abandoned {
+        chat_id: String,
+    },
     NotInitialized {
         chat_id: String,
     },
@@ -39,7 +42,8 @@ pub(crate) enum SeedError<E> {
     Clock(InvalidTimeValue),
     LegacyUpgrade(LegacyUpgradeRefusal),
     Lost(JoinError),
-    Work(Box<dyn Error>),
+    Draft(DraftError),
+    Work(StorageError),
 }
 
 impl SeedError<Infallible> {
@@ -49,7 +53,7 @@ impl SeedError<Infallible> {
             Self::Closed => SeedError::Closed,
             Self::Admission(error) => SeedError::Admission(error),
             Self::Fenced { chat_id, cause } => SeedError::Fenced { chat_id, cause },
-            Self::Abandoned(abandoned) => SeedError::Abandoned(abandoned),
+            Self::Abandoned { chat_id } => SeedError::Abandoned { chat_id },
             Self::NotInitialized { chat_id } => SeedError::NotInitialized { chat_id },
             Self::StaleView {
                 chat_id,
@@ -66,12 +70,13 @@ impl SeedError<Infallible> {
             Self::Clock(error) => SeedError::Clock(error),
             Self::LegacyUpgrade(refusal) => SeedError::LegacyUpgrade(refusal),
             Self::Lost(error) => SeedError::Lost(error),
+            Self::Draft(error) => SeedError::Draft(error),
             Self::Work(error) => SeedError::Work(error),
         }
     }
 }
 
-impl<W: Into<Box<dyn Error>>, E> From<StoreAccessError<W>> for SeedError<E> {
+impl<W: Into<StorageError>, E> From<StoreAccessError<W>> for SeedError<E> {
     fn from(error: StoreAccessError<W>) -> Self {
         match error {
             StoreAccessError::Closed => Self::Closed,
@@ -79,6 +84,12 @@ impl<W: Into<Box<dyn Error>>, E> From<StoreAccessError<W>> for SeedError<E> {
             StoreAccessError::Fenced { chat_id, cause } => Self::Fenced { chat_id, cause },
             StoreAccessError::Work(error) => Self::Work(error.into()),
         }
+    }
+}
+
+impl<E> From<LedgerError> for SeedError<E> {
+    fn from(error: LedgerError) -> Self {
+        Self::Work(error.into())
     }
 }
 
@@ -90,7 +101,9 @@ impl<E> From<LedgerAdmissionError> for SeedError<E> {
 
 impl<E> From<StagingAbandoned> for SeedError<E> {
     fn from(abandoned: StagingAbandoned) -> Self {
-        Self::Abandoned(abandoned)
+        Self::Abandoned {
+            chat_id: abandoned.chat_id,
+        }
     }
 }
 
@@ -148,7 +161,7 @@ impl<E: Into<Box<dyn Error>>> From<SeedError<E>> for Box<dyn Error> {
             SeedError::Fenced { chat_id, cause } => {
                 Box::new(LedgerError::Fenced { chat_id, cause })
             }
-            SeedError::Abandoned(abandoned) => abandoned.into(),
+            SeedError::Abandoned { chat_id } => StagingAbandoned { chat_id }.into(),
             SeedError::NotInitialized { chat_id } => {
                 LedgerError::ViewNotInitialized { chat_id }.into()
             }
@@ -168,7 +181,8 @@ impl<E: Into<Box<dyn Error>>> From<SeedError<E>> for Box<dyn Error> {
             SeedError::Clock(error) => error.into(),
             SeedError::LegacyUpgrade(refusal) => refusal.into(),
             SeedError::Lost(error) => error.into(),
-            SeedError::Work(error) => error,
+            SeedError::Draft(error) => error.into(),
+            SeedError::Work(error) => error.into(),
         }
     }
 }

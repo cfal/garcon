@@ -95,6 +95,9 @@ grep -q __atomic_fetch_add atomic-probe
 `, { mode: 0o755 });
     await writeFile(join(cwd, 'uname'), '#!/bin/sh\necho aarch64\n', { mode: 0o755 });
     await writeFile(join(cwd, 'LICENSE'), 'synthetic license');
+    const usage = run(['musl', '--unknown']);
+    expect(usage.exitCode).not.toBe(0);
+    expect(usage.stderr.toString()).toContain('bash scripts/build-linux.sh aarch64-musl --executor-only');
     expect(run(['aarch64-musl']).exitCode).not.toBe(0);
     expect(run(['aarch64-musl', '--executor-only']).exitCode).toBe(0);
     const contents = Bun.spawnSync(['tar', '-tzf', 'dist/smoke-aarch64-musl.tar.gz'], { cwd });

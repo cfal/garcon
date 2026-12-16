@@ -21,7 +21,6 @@ use tokio::{fs, task::LocalSet};
 
 use crate::git::{
     git_fixture::GitFixture,
-    operation_context::with_git_operation,
     review_diff_batch::{GitReviewDiffBatchContext, load_review_diff_batches},
     review_document_registry::{
         GitReviewDocumentRegistry, GitReviewDocumentSource, RegisterGitReviewDocumentInput,
@@ -29,6 +28,7 @@ use crate::git::{
     },
     runtime::{GitRuntime, GitRuntimeOptions},
     temporary_index::TemporaryGitIndexEnvironment,
+    tests::with_git_operation,
     working_path_token::{WorkingPathTokenInputs, capture_working_path_tokens},
     working_tree_comparison::{create_untracked_summary_budget, summarize_untracked_file},
 };

@@ -68,6 +68,7 @@ impl WorkerFixture {
                 integrations: Some(worker.integration_options()),
             },
             &[&class],
+            &worker.coordination,
         )?;
         worker.executor.replace(Some(executor));
         let session = worker.on_session().map_err(own_rpc_error)?;

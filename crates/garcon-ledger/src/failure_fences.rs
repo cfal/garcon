@@ -7,8 +7,8 @@ use crate::{
     connection_entry::ConnectionEntry,
     errors::{LedgerCodecError, LedgerError, UndecodableLedgerRowError},
     sqlite_operations::{
-        LedgerResult, QueryFailure, SqliteError, TransactionFailure, as_error,
-        get_transaction_rollback_failure, is_query_failure,
+        LedgerResult, QueryFailure, SqliteError, StorageError, TransactionFailure, TransactionStep,
+        as_error, get_transaction_rollback_failure, is_query_failure,
     },
     store::{LedgerAdmissionError, StoreClosed},
 };
@@ -54,6 +54,19 @@ pub enum StoreAccessError<E> {
         cause: Box<dyn Error>,
     },
     Work(E),
+}
+
+impl<E: fmt::Display> fmt::Display for StoreAccessError<E> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Closed => StoreClosed.fmt(formatter),
+            Self::Admission(error) => error.fmt(formatter),
+            Self::Fenced { chat_id, .. } => {
+                write!(formatter, "Transcript ledger is fenced for chat {chat_id}")
+            }
+            Self::Work(error) => error.fmt(formatter),
+        }
+    }
 }
 
 impl<E> StoreAccessError<E> {
@@ -123,6 +136,43 @@ pub trait FenceClass: Into<Box<dyn Error>> {
     fn normalized(self) -> Self;
 
     fn class(&self) -> FailureClass;
+}
+
+impl FenceClass for StorageError {
+    fn normalized(self) -> Self {
+        self
+    }
+
+    fn class(&self) -> FailureClass {
+        let (domain, read_unsafe) = match self {
+            Self::Ledger(_) => (true, false),
+            Self::Codec(error) => (error.is_domain_error(), false),
+            Self::Sqlite(error) => (false, sqlite_corrupt(error)),
+            Self::Query(_) => (false, true),
+            Self::Transaction(transaction) => {
+                let cause = match &transaction.cause {
+                    TransactionStep::Work(error) => error.class(),
+                    TransactionStep::Begin(error) | TransactionStep::Commit(error) => {
+                        FailureClass {
+                            domain: false,
+                            read_unsafe: sqlite_corrupt(error),
+                        }
+                    }
+                };
+                let Some(rollback) = &transaction.rollback_failure else {
+                    return cause;
+                };
+                (false, cause.read_unsafe || sqlite_corrupt(rollback))
+            }
+            Self::Undecodable(_) | Self::BlockRead(_) | Self::Block(_) | Self::Io(_) => {
+                (false, false)
+            }
+        };
+        FailureClass {
+            domain,
+            read_unsafe,
+        }
+    }
 }
 
 impl FenceClass for Box<dyn Error> {
@@ -358,7 +408,13 @@ fn is_sqlite_corruption_failure(error: &(dyn Error + 'static)) -> bool {
     }
     error
         .downcast_ref::<SqliteError>()
-        .and_then(|error| error.diagnostic_metadata().code)
+        .is_some_and(sqlite_corrupt)
+}
+
+fn sqlite_corrupt(error: &SqliteError) -> bool {
+    error
+        .diagnostic_metadata()
+        .code
         .is_some_and(|code| code == "SQLITE_CORRUPT" || code.starts_with("SQLITE_CORRUPT_"))
 }
 

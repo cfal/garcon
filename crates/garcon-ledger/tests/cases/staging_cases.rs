@@ -1,15 +1,12 @@
-use std::error::Error;
-
 use garcon_base::errors::DiagnosticError;
 use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_contract::chat_types::UserMessage;
-use garcon_interface::diagnostics::error_metadata;
 use garcon_js::json::from_slice;
 use garcon_ledger::{
     contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
-    errors::{LedgerCodecError, LedgerError},
+    errors::LedgerCodecError,
     input_submission::input_detail,
-    staging_views::{encode_drafts, materialize_rows},
+    staging_views::{DraftError, encode_drafts, materialize_rows},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -51,16 +48,17 @@ fn draft(item: FixtureDraft) -> LedgerRowDraft {
     }
 }
 
-fn error_case(error: Box<dyn Error>) -> CaseError {
-    let error = error.as_ref();
-    let name = if let Some(error) = error.downcast_ref::<LedgerError>() {
-        error.diagnostic_metadata().name
-    } else if let Some(error) = error.downcast_ref::<LedgerCodecError>() {
-        error.diagnostic_metadata().name
-    } else {
-        error_metadata(error).name
-    };
-    CaseError::new(name, error.to_string())
+fn codec_error(error: LedgerCodecError) -> CaseError {
+    CaseError::new(error.diagnostic_metadata().name, error.to_string())
+}
+
+fn draft_error(error: DraftError) -> CaseError {
+    match error {
+        DraftError::Codec(error) => codec_error(error),
+        DraftError::Ledger(error) => {
+            CaseError::new(error.diagnostic_metadata().name, error.to_string())
+        }
+    }
 }
 
 fn serialize(value: impl Serialize) -> Result<Value, CaseError> {
@@ -76,19 +74,19 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
     let rows: Vec<_> = rows.into_iter().map(draft).collect();
     match function {
         "encodeStagedDraftsFixture" => {
-            let rows = encode_drafts(&rows).map_err(error_case)?;
+            let rows = encode_drafts(&rows).map_err(draft_error)?;
             serialize(rows.into_iter().map(|row| row.encoded).collect::<Vec<_>>())
         }
         "materializeStagedDraftsFixture" => {
             let view = text(function, args.get(1))?
                 .ok_or_else(|| CaseError::undeliverable("expected view ID"))?;
-            let view = transcript_view_id(view).map_err(|error| error_case(Box::new(error)))?;
+            let view = transcript_view_id(view).map_err(codec_error)?;
             let ordinal = args
                 .get(2)
                 .and_then(Value::as_u64)
                 .ok_or_else(|| CaseError::undeliverable("expected unsigned ordinal"))?;
-            let rows = encode_drafts(&rows).map_err(error_case)?;
-            serialize(materialize_rows(&view, &rows, ordinal).map_err(error_case)?)
+            let rows = encode_drafts(&rows).map_err(draft_error)?;
+            serialize(materialize_rows(&view, &rows, ordinal).map_err(codec_error)?)
         }
         _ => Err(CaseError::unhandled(function)),
     }

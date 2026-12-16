@@ -119,11 +119,15 @@ fn empty_counts() -> SearchStatusCounts {
 
 impl TranscriptSearchService {
     pub fn status(&self) -> TranscriptSearchStatusV1 {
-        self.status.borrow().last.clone()
+        self.state.borrow().status.last.clone()
     }
 
     pub fn on_status_changed(&self, listener: SearchStatusListener) -> Subscription {
-        self.status.borrow().listeners.subscribe_unique(listener)
+        self.state
+            .borrow()
+            .status
+            .listeners
+            .subscribe_unique(listener)
     }
 
     pub fn begin_resync(
@@ -134,7 +138,7 @@ impl TranscriptSearchService {
             return Err(SearchServiceError::ResyncInvariant);
         }
         let id = {
-            let mut status = self.status.borrow_mut();
+            let status = &mut self.state.borrow_mut().status;
             status.next_resync += 1;
             let id = status.next_resync;
             status.catalog_total = total_chats;
@@ -159,7 +163,7 @@ impl TranscriptSearchService {
             return Err(SearchServiceError::ResyncInvariant);
         }
         {
-            let mut status = self.status.borrow_mut();
+            let status = &mut self.state.borrow_mut().status;
             if status.catalog_total == total_chats {
                 return Ok(());
             }
@@ -176,7 +180,7 @@ impl TranscriptSearchService {
             "SEARCH_RESYNC_FAILED"
         };
         {
-            let mut status = self.status.borrow_mut();
+            let status = &mut self.state.borrow_mut().status;
             status.catalog_current = false;
             status.last_error = Some(code.into());
         }
@@ -184,12 +188,12 @@ impl TranscriptSearchService {
     }
 
     pub(super) fn set_last_error(&self, code: Option<String>) {
-        self.status.borrow_mut().last_error = code;
+        self.state.borrow_mut().status.last_error = code;
     }
 
     pub(super) fn reset_status(&self) {
-        self.ingest.borrow_mut().progress = None;
-        let mut status = self.status.borrow_mut();
+        self.state.borrow_mut().ingest.progress = None;
+        let status = &mut self.state.borrow_mut().status;
         status.catalog_total = 0;
         status.catalog_current = false;
         status.counts = empty_counts();
@@ -199,30 +203,34 @@ impl TranscriptSearchService {
     }
 
     pub(super) fn forget_index_counts(&self) {
-        let mut status = self.status.borrow_mut();
+        let status = &mut self.state.borrow_mut().status;
         status.counts = empty_counts();
         status.counts_dirty = false;
         status.counts_revision = status.counts_revision.wrapping_add(1);
     }
 
     pub(super) fn clear_counts_retry(&self) {
-        let mut status = self.status.borrow_mut();
-        status.retry_step = 0;
-        if let Some(retry) = status.retry.take() {
+        let retry = {
+            let status = &mut self.state.borrow_mut().status;
+            status.retry_step = 0;
+            status.retry.take()
+        };
+        if let Some(retry) = retry {
             retry.cancel();
         }
     }
 
     pub(super) fn clear_status_timers(&self) {
         self.clear_counts_retry();
-        if let Some(emit) = self.status.borrow_mut().emit.take() {
+        let emit = self.state.borrow_mut().status.emit.take();
+        if let Some(emit) = emit {
             emit.cancel();
         }
     }
 
     pub(super) fn note_durable(self: &Rc<Self>) {
         {
-            let mut status = self.status.borrow_mut();
+            let status = &mut self.state.borrow_mut().status;
             status.counts_dirty = true;
             status.counts_revision = status.counts_revision.wrapping_add(1);
         }
@@ -230,18 +238,19 @@ impl TranscriptSearchService {
     }
 
     pub(super) fn note_status(self: &Rc<Self>) {
-        if self.recreation_pending.get() {
-            self.status.borrow_mut().dirty = false;
+        if self.state.borrow().recreation_pending {
+            self.state.borrow_mut().status.dirty = false;
             self.publish_status();
             return;
         }
+        let running = self.running();
         let refresh = {
-            let mut status = self.status.borrow_mut();
+            let status = &mut self.state.borrow_mut().status;
             status.dirty = true;
             if status.active || status.retry.is_some() {
                 return;
             }
-            if !self.running() {
+            if !running {
                 status.counts_dirty = false;
             }
             if status.counts_dirty {
@@ -262,9 +271,9 @@ impl TranscriptSearchService {
                 let service = Rc::downgrade(self);
                 move || {
                     if let Some(service) = service.upgrade()
-                        && let Ok(mut status) = service.status.try_borrow_mut()
+                        && let Ok(mut state) = service.state.try_borrow_mut()
                     {
-                        status.active = false;
+                        state.status.active = false;
                     }
                 }
             });
@@ -275,7 +284,7 @@ impl TranscriptSearchService {
                     Ok(()) => release.disarm(),
                     Err(report) => {
                         release.run_now();
-                        if service.status.borrow().counts_dirty {
+                        if service.state.borrow().status.counts_dirty {
                             service.schedule_retry();
                         }
                         report.log_agent(
@@ -294,24 +303,25 @@ impl TranscriptSearchService {
     async fn refresh_status(self: &Rc<Self>, life: &CancellationToken) {
         loop {
             if life.is_cancelled() {
-                self.status.borrow_mut().active = false;
+                self.state.borrow_mut().status.active = false;
                 if !self.sealed.is_cancelled() {
                     self.note_status();
                 }
                 return;
             }
-            if self.recreation_pending.get() {
+            if self.state.borrow().recreation_pending {
                 {
-                    let mut status = self.status.borrow_mut();
+                    let status = &mut self.state.borrow_mut().status;
                     status.active = false;
                     status.dirty = false;
                 }
                 self.publish_status();
                 return;
             }
+            let running = self.running();
             let snapshot = {
-                let mut status = self.status.borrow_mut();
-                if !self.running() {
+                let status = &mut self.state.borrow_mut().status;
+                if !running {
                     status.counts_dirty = false;
                 }
                 status.counts_dirty.then_some(status.counts_revision)
@@ -319,22 +329,22 @@ impl TranscriptSearchService {
             if let Some(revision) = snapshot {
                 let event = tokio::select! { biased;
                     () = life.cancelled() => {
-                        self.status.borrow_mut().active = false;
+                        self.state.borrow_mut().status.active = false;
                         if !self.sealed.is_cancelled() { self.note_status(); }
                         return;
                     }
                     reply = self.read_status_snapshot() => reply,
                 };
                 test_fault::maybe_panic("search.status_refresh");
-                if self.recreation_pending.get() {
+                if self.state.borrow().recreation_pending {
                     continue;
                 }
                 let Ok(IndexerEvent::Status { counts }) = event else {
-                    self.status.borrow_mut().active = false;
+                    self.state.borrow_mut().status.active = false;
                     self.schedule_retry();
                     return;
                 };
-                let mut status = self.status.borrow_mut();
+                let status = &mut self.state.borrow_mut().status;
                 if revision != status.counts_revision {
                     continue;
                 }
@@ -342,9 +352,9 @@ impl TranscriptSearchService {
                 status.counts = counts;
                 status.retry_step = 0;
             }
-            self.status.borrow_mut().dirty = false;
+            self.state.borrow_mut().status.dirty = false;
             self.publish_status();
-            let mut status = self.status.borrow_mut();
+            let status = &mut self.state.borrow_mut().status;
             if !status.dirty && !status.counts_dirty {
                 status.active = false;
                 break;
@@ -361,14 +371,16 @@ impl TranscriptSearchService {
     }
 
     fn schedule_retry(self: &Rc<Self>) {
+        let running = self.running();
+        let lifetime = self.lifecycle_token();
         let (timer, deadline) = {
-            let mut status = self.status.borrow_mut();
-            if status.retry.is_some() || !self.running() || self.indexer.worker().is_none() {
+            let status = &mut self.state.borrow_mut().status;
+            if status.retry.is_some() || !running || self.indexer.worker().is_none() {
                 return;
             }
             let delay = COUNTS_RETRY_DELAYS[status.retry_step];
             status.retry_step = (status.retry_step + 1).min(COUNTS_RETRY_DELAYS.len() - 1);
-            let timer = self.lifecycle_token().child_token();
+            let timer = lifetime.child_token();
             status.retry = Some(timer.clone());
             (timer, Instant::now() + delay)
         };
@@ -380,7 +392,7 @@ impl TranscriptSearchService {
                 () = timer.cancelled() => {},
                 () = sleep_until(deadline) => {
                     if let Some(service) = weak.upgrade() {
-                        service.status.borrow_mut().retry.take();
+                        service.state.borrow_mut().status.retry.take();
                         service.note_status();
                     }
                 }
@@ -389,14 +401,16 @@ impl TranscriptSearchService {
     }
 
     pub(super) fn publish_status(self: &Rc<Self>) {
+        let now = self.clock.now_ms();
         let immediate = {
-            let mut status = self.status.borrow_mut();
-            let ingest = self.ingest.borrow();
+            let mut state = self.state.borrow_mut();
+            let phase = self.phase(&state);
+            let super::ServiceState { status, ingest, .. } = &mut *state;
             let counts = status.counts;
             let accounted = counts.indexed + counts.pending + counts.failed;
             let mut content = TranscriptSearchStatusV1 {
                 version: 1,
-                phase: self.phase(&status, ingest.queued()),
+                phase,
                 chats: TranscriptSearchChatCounts {
                     total: status.catalog_total,
                     indexed: counts.indexed,
@@ -415,11 +429,10 @@ impl TranscriptSearchService {
                 return;
             }
             let immediate = content.phase != status.last.phase;
-            content.updated_at = match to_iso_string(self.clock.now_ms()) {
+            content.updated_at = match to_iso_string(now) {
                 Ok(time) => time,
                 Err(error) => {
-                    drop(ingest);
-                    drop(status);
+                    drop(state);
                     self.logger
                         .error(&format!("unhandled rejection (non-fatal): {error}"), None);
                     return;
@@ -431,7 +444,8 @@ impl TranscriptSearchService {
             immediate
         };
         if immediate {
-            if let Some(emit) = self.status.borrow_mut().emit.take() {
+            let emit = self.state.borrow_mut().status.emit.take();
+            if let Some(emit) = emit {
                 emit.cancel();
             }
             self.emit_status();
@@ -440,17 +454,17 @@ impl TranscriptSearchService {
         }
     }
 
-    fn phase(&self, status: &Status, jobs: usize) -> TranscriptSearchPhase {
+    fn phase(&self, state: &super::ServiceState) -> TranscriptSearchPhase {
         use TranscriptSearchPhase::*;
-        if self.sealed.is_cancelled()
-            || (!self.enabled.get() && self.phase_override.get().is_none())
-        {
+        let status = &state.status;
+        let jobs = state.ingest.queued();
+        if self.sealed.is_cancelled() || (!state.enabled && state.phase_override.is_none()) {
             return Disabled;
         }
-        if let Some(phase) = self.phase_override.get() {
+        if let Some(phase) = state.phase_override {
             return phase;
         }
-        if self.recreation_pending.get()
+        if state.recreation_pending
             || self.indexer.worker().is_none()
             || self
                 .readers
@@ -476,7 +490,7 @@ impl TranscriptSearchService {
 
     fn schedule_emit(self: &Rc<Self>) {
         let timer = {
-            let mut status = self.status.borrow_mut();
+            let status = &mut self.state.borrow_mut().status;
             if status.emit.is_some() || self.sealed.is_cancelled() {
                 return;
             }
@@ -490,7 +504,7 @@ impl TranscriptSearchService {
                 () = timer.cancelled() => {},
                 () = sleep(COALESCE) => {
                     if let Some(service) = weak.upgrade() {
-                        service.status.borrow_mut().emit.take();
+                        service.state.borrow_mut().status.emit.take();
                         service.emit_status();
                     }
                 }
@@ -500,7 +514,7 @@ impl TranscriptSearchService {
 
     fn emit_status(&self) {
         let snapshot = {
-            let mut status = self.status.borrow_mut();
+            let status = &mut self.state.borrow_mut().status;
             if !status.emit_pending {
                 return;
             }
@@ -542,7 +556,7 @@ impl TranscriptSearchService {
                 )),
             );
         }
-        let listeners = self.status.borrow().listeners.clone();
+        let listeners = self.state.borrow().status.listeners.clone();
         for listener in listeners.iter_live() {
             if let Err(report) = contain_sync("search.status_listener", || listener(&snapshot)) {
                 report.log_agent(
@@ -561,7 +575,7 @@ impl TranscriptSearchResyncScope {
             return Ok(());
         };
         {
-            let mut status = service.status.borrow_mut();
+            let status = &mut service.state.borrow_mut().status;
             let Some(resync) = status.resync.as_mut().filter(|scope| scope.id == self.id) else {
                 return Ok(());
             };
@@ -579,7 +593,7 @@ impl TranscriptSearchResyncScope {
             return Ok(());
         };
         {
-            let mut status = service.status.borrow_mut();
+            let status = &mut service.state.borrow_mut().status;
             let Some(resync) = status.resync.as_ref().filter(|scope| scope.id == self.id) else {
                 return Ok(());
             };
@@ -599,7 +613,7 @@ impl TranscriptSearchResyncScope {
             return;
         };
         {
-            let mut status = service.status.borrow_mut();
+            let status = &mut service.state.borrow_mut().status;
             if !status
                 .resync
                 .as_ref()

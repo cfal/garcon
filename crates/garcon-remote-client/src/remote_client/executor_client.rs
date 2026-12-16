@@ -126,26 +126,45 @@ struct ScriptProbe {
     result: Shared<LocalBoxFuture<'static, bool>>,
 }
 
+enum SessionWatch {
+    Installing,
+    Listening(Subscription),
+    Retired,
+}
+
+struct ClientState {
+    watch: SessionWatch,
+    integrations: Option<Integrations>,
+    connection: Option<Rc<ExecutorRpcConnection>>,
+    instance_id: Option<String>,
+    primary_reconnect: Option<CancellationToken>,
+    bulk_reconnect: Option<CancellationToken>,
+    bulk_activated: bool,
+    script_ready: Option<bool>,
+    script_probe: std::rc::Weak<ScriptProbe>,
+    bulk_status: ExecutorBulkStatus,
+}
+
+impl ClientState {
+    fn timer(&mut self, lane: RpcLane) -> &mut Option<CancellationToken> {
+        match lane {
+            RpcLane::Primary => &mut self.primary_reconnect,
+            RpcLane::Bulk => &mut self.bulk_reconnect,
+        }
+    }
+}
+
 struct RemoteExecutorClient {
+    state: RefCell<ClientState>,
     id: String,
     link: Rc<WebSocketLink>,
     options: RemoteExecutorClientOptions,
     sessions: Rc<RemoteSessions>,
-    integrations: RefCell<Option<Integrations>>,
-    connection: RefCell<Option<Rc<ExecutorRpcConnection>>>,
-    instance_id: RefCell<Option<String>>,
     parked_primary: Rc<ParkedRpcCalls>,
     parked_bulk: Rc<ParkedRpcCalls>,
-    primary_reconnect: RefCell<Option<CancellationToken>>,
-    bulk_reconnect: RefCell<Option<CancellationToken>>,
-    bulk_activated: Cell<bool>,
-    script_ready: Cell<Option<bool>>,
     script_unavailable: ListenerSet<dyn Fn(&str)>,
-    script_probe: RefCell<std::rc::Weak<ScriptProbe>>,
-    bulk_status: RefCell<ExecutorBulkStatus>,
     availability_listeners: ListenerSet<dyn Fn(ExecutorAvailability)>,
     bulk_listeners: ListenerSet<dyn Fn(ExecutorBulkStatus)>,
-    unsubscribe: RefCell<Option<Subscription>>,
     projects: Rc<RemoteProjects>,
     files: Rc<RemoteFilesService>,
     git: Rc<RemoteGitServices>,
@@ -170,24 +189,26 @@ impl RemoteExecutorClient {
             terminals: Rc::new(RemoteTerminalService::new(sessions.clone())),
             browser: Rc::new(RemoteBrowserService::new(sessions.clone())),
             sessions,
-            integrations: RefCell::default(),
-            connection: RefCell::default(),
-            instance_id: RefCell::default(),
+            state: RefCell::new(ClientState {
+                watch: SessionWatch::Installing,
+                integrations: None,
+                connection: None,
+                instance_id: None,
+                primary_reconnect: None,
+                bulk_reconnect: None,
+                bulk_activated: false,
+                script_ready: None,
+                script_probe: Default::default(),
+                bulk_status: ExecutorBulkStatus {
+                    availability: ExecutorBulkAvailability::Offline,
+                    last_error: None,
+                },
+            }),
             parked_primary: Rc::default(),
             parked_bulk: Rc::default(),
-            primary_reconnect: RefCell::default(),
-            bulk_reconnect: RefCell::default(),
-            bulk_activated: Cell::new(false),
-            script_ready: Cell::new(None),
             script_unavailable: ListenerSet::default(),
-            script_probe: RefCell::default(),
-            bulk_status: RefCell::new(ExecutorBulkStatus {
-                availability: ExecutorBulkAvailability::Offline,
-                last_error: None,
-            }),
             availability_listeners: ListenerSet::default(),
             bulk_listeners: ListenerSet::default(),
-            unsubscribe: RefCell::default(),
         });
         let weak = Rc::downgrade(&client);
         let unsubscribe = client
@@ -199,7 +220,7 @@ impl RemoteExecutorClient {
                 Ok(())
             }))
             .map_err(own_rpc_error)?;
-        client.unsubscribe.replace(Some(unsubscribe));
+        client.state.borrow_mut().watch = SessionWatch::Listening(unsubscribe);
         Ok(client)
     }
 
@@ -230,7 +251,12 @@ impl RemoteExecutorClient {
                 ..Default::default()
             },
         )?;
-        self.connection.replace(Some(connection.clone()));
+        let previous = self
+            .state
+            .borrow_mut()
+            .connection
+            .replace(connection.clone());
+        drop(previous);
         let weak = Rc::downgrade(self);
         let candidate = Rc::downgrade(&connection);
         let failure = transport.on_failure(Rc::new(move |_| {
@@ -337,15 +363,16 @@ impl RemoteExecutorClient {
             .describe(&rpc.transport, reply.as_ref())
             .map_err(Rc::from)?;
         if self
-            .instance_id
+            .state
             .borrow()
+            .instance_id
             .as_ref()
             .is_some_and(|id| id != &info.instance_id)
             && self.availability() == ExecutorAvailability::Reconnecting
         {
             self.abandon_bindings();
         }
-        let initial = self.integrations.borrow().is_none();
+        let initial = self.state.borrow().integrations.is_none();
         let integrations = self.candidate_integrations(manifests).map_err(Rc::from)?;
         let backing = Rc::new(RemoteSessionBacking {
             rpc: rpc.clone(),
@@ -361,7 +388,12 @@ impl RemoteExecutorClient {
         test_fault::reach(CANDIDATE_INITIALIZED, &backing.info.project_base_path).await;
         self.assert_candidate(connection)?;
         if initial {
-            self.integrations.replace(Some(integrations.clone()));
+            let previous = self
+                .state
+                .borrow_mut()
+                .integrations
+                .replace(integrations.clone());
+            drop(previous);
         }
         let session = Rc::downgrade(&backing);
         let client = Rc::downgrade(self);
@@ -375,7 +407,15 @@ impl RemoteExecutorClient {
             {
                 let integration = frame.binding["integrationId"]
                     .as_str()
-                    .and_then(|id| client.integrations.borrow().as_ref()?.get(id).cloned())
+                    .and_then(|id| {
+                        client
+                            .state
+                            .borrow()
+                            .integrations
+                            .as_ref()?
+                            .get(id)
+                            .cloned()
+                    })
                     .ok_or_else(|| {
                         Rc::new(SessionInstallError("Unknown producer integration")) as SessionError
                     })?;
@@ -394,12 +434,10 @@ impl RemoteExecutorClient {
         reconciled?;
         self.assert_candidate(connection)?;
         stage.set("activate");
-        self.instance_id
-            .replace(Some(backing.info.instance_id.clone()));
-        cancel_timer(&self.primary_reconnect);
-        self.script_ready
-            .set(Some(backing.info.services.script_evaluation));
-        self.script_probe.take();
+        self.state.borrow_mut().instance_id = Some(backing.info.instance_id.clone());
+        self.cancel_timer(RpcLane::Primary);
+        self.state.borrow_mut().script_ready = Some(backing.info.services.script_evaluation);
+        self.state.borrow_mut().script_probe = Default::default();
         self.sessions.set_backing(RpcLane::Primary, Some(backing));
         self.set_availability(ExecutorAvailability::Ready);
         self.assert_candidate(connection)?;
@@ -411,7 +449,7 @@ impl RemoteExecutorClient {
         primary: &Rc<RemoteSessionBacking>,
         bulk: &Rc<RemoteSessionBacking>,
     ) -> Rc<ScriptProbe> {
-        let mut active = self.script_probe.borrow_mut();
+        let active = &mut self.state.borrow_mut().script_probe;
         if let Some(probe) = active.upgrade()
             && probe.result.peek().is_none()
             && probe
@@ -543,8 +581,7 @@ impl RemoteExecutorClient {
     }
 
     fn candidate_integrations(&self, manifests: ManifestMap) -> ExecutorResult<Integrations> {
-        let existing = self.integrations.borrow();
-        if let Some(existing) = existing.as_ref() {
+        if let Some(existing) = self.state.borrow().integrations.as_ref() {
             if existing.len() != manifests.len() {
                 return Err(ExecutorConfigurationError(INVENTORY_CHANGED.into()).into());
             }
@@ -577,8 +614,9 @@ impl RemoteExecutorClient {
     fn owns_connection(&self, candidate: &Rc<ExecutorRpcConnection>) -> bool {
         self.availability() != ExecutorAvailability::Disposed
             && self
-                .connection
+                .state
                 .borrow()
+                .connection
                 .as_ref()
                 .is_some_and(|active| Rc::ptr_eq(active, candidate))
     }
@@ -595,7 +633,7 @@ impl RemoteExecutorClient {
 
     fn begin_reconnecting(self: &Rc<Self>) {
         self.set_availability(ExecutorAvailability::Reconnecting);
-        self.arm_timer(&self.primary_reconnect, |client| {
+        self.arm_timer(RpcLane::Primary, |client| {
             if client.availability() == ExecutorAvailability::Reconnecting {
                 client.abandon_bindings();
             }
@@ -603,16 +641,17 @@ impl RemoteExecutorClient {
     }
 
     fn abandon_bindings(&self) {
-        cancel_timer(&self.primary_reconnect);
+        self.cancel_timer(RpcLane::Primary);
         self.retire_integrations();
         self.parked_primary.reject_all();
         self.parked_bulk.reject_all();
-        cancel_timer(&self.bulk_reconnect);
+        self.cancel_timer(RpcLane::Bulk);
         self.set_availability(ExecutorAvailability::Offline);
     }
 
     fn retire_integrations(&self) {
-        if let Some(integrations) = self.integrations.borrow().as_ref() {
+        let integrations = self.state.borrow().integrations.clone();
+        if let Some(integrations) = integrations {
             for integration in integrations.values() {
                 integration.retire();
             }
@@ -636,22 +675,22 @@ impl RemoteExecutorClient {
                     info: primary.info.clone(),
                 })),
             );
-            cancel_timer(&self.bulk_reconnect);
+            self.cancel_timer(RpcLane::Bulk);
             self.browser.bulk_ready(rpc);
-        } else if previous.is_some() && self.bulk_reconnect.borrow().is_none() {
-            self.arm_timer(&self.bulk_reconnect, |client| {
-                client.bulk_reconnect.take();
+        } else if previous.is_some() && self.state.borrow().bulk_reconnect.is_none() {
+            self.arm_timer(RpcLane::Bulk, |client| {
+                client.state.borrow_mut().bulk_reconnect.take();
                 client.link.fence_bulk();
                 client.parked_bulk.reject_all();
             });
         }
         let availability = match status.phase {
             BulkPhase::Ready => {
-                self.bulk_activated.set(true);
+                self.state.borrow_mut().bulk_activated = true;
                 ExecutorBulkAvailability::Ready
             }
             BulkPhase::Offline => ExecutorBulkAvailability::Offline,
-            _ if self.bulk_activated.get() => ExecutorBulkAvailability::Reconnecting,
+            _ if self.state.borrow().bulk_activated => ExecutorBulkAvailability::Reconnecting,
             _ => ExecutorBulkAvailability::Connecting,
         };
         let last_error = if availability == ExecutorBulkAvailability::Ready {
@@ -664,23 +703,31 @@ impl RemoteExecutorClient {
                     code: "EXECUTOR_BULK_UNAVAILABLE".into(),
                     message: failure_reason(Failure::Error(error.as_ref())),
                 })
-                .or_else(|| self.bulk_status.borrow().last_error.clone())
+                .or_else(|| self.state.borrow().bulk_status.last_error.clone())
         };
         let next = ExecutorBulkStatus {
             availability,
             last_error,
         };
-        if self.bulk_status.replace(next.clone()) != next {
+        let previous = std::mem::replace(&mut self.state.borrow_mut().bulk_status, next.clone());
+        if previous != next {
             self.bulk_listeners
                 .iter_live()
                 .for_each(|listener| listener(next.clone()));
         }
     }
 
-    fn arm_timer(self: &Rc<Self>, slot: &RefCell<Option<CancellationToken>>, expired: fn(&Self)) {
-        cancel_timer(slot);
+    fn cancel_timer(&self, lane: RpcLane) {
+        let timer = self.state.borrow_mut().timer(lane).take();
+        if let Some(stop) = timer {
+            stop.cancel();
+        }
+    }
+
+    fn arm_timer(self: &Rc<Self>, lane: RpcLane, expired: fn(&Self)) {
+        self.cancel_timer(lane);
         let stop = CancellationToken::new();
-        slot.replace(Some(stop.clone()));
+        *self.state.borrow_mut().timer(lane) = Some(stop.clone());
         let delay = Duration::from_millis(self.options.reconnect_grace_ms);
         let client = Rc::downgrade(self);
         tokio::task::spawn_local(async move {
@@ -732,11 +779,11 @@ impl ManagedRemoteExecutor for RemoteExecutorClient {
                 if !self.sessions.owns_script_sessions(&primary, &bulk) {
                     return None;
                 }
-                let Some(active) = self.script_probe.borrow().upgrade() else {
-                    return self.script_ready.get();
+                let Some(active) = self.state.borrow().script_probe.upgrade() else {
+                    return self.state.borrow().script_ready;
                 };
                 if Rc::ptr_eq(&probe, &active) {
-                    self.script_ready.set(Some(ready));
+                    self.state.borrow_mut().script_ready = Some(ready);
                     return Some(ready);
                 }
                 probe = active;
@@ -749,8 +796,9 @@ impl ManagedRemoteExecutor for RemoteExecutorClient {
     }
 
     fn inventory(&self) -> Option<RemoteExecutorInventory> {
-        self.integrations
+        self.state
             .borrow()
+            .integrations
             .as_ref()
             .map(|integrations| RemoteExecutorInventory {
                 integrations: integrations
@@ -761,12 +809,13 @@ impl ManagedRemoteExecutor for RemoteExecutorClient {
     }
 
     fn bulk_status(&self) -> ExecutorBulkStatus {
-        self.bulk_status.borrow().clone()
+        self.state.borrow().bulk_status.clone()
     }
 
     fn diagnostics(&self) -> Option<RpcConnectionDiagnostics> {
-        self.connection
+        self.state
             .borrow()
+            .connection
             .as_ref()
             .map(|connection| connection.diagnostics())
     }
@@ -777,13 +826,17 @@ impl ManagedRemoteExecutor for RemoteExecutorClient {
 
     fn worker_process_exited(&self, expected_instance_id: Option<&str>) -> bool {
         if self.availability() == ExecutorAvailability::Disposed
-            || expected_instance_id
-                .is_some_and(|expected| self.instance_id.borrow().as_deref() != Some(expected))
+            || expected_instance_id.is_some_and(|expected| {
+                self.state.borrow().instance_id.as_deref() != Some(expected)
+            })
         {
             return false;
         }
-        self.instance_id.take();
-        let connection = self.connection.take();
+        let connection = {
+            let mut state = self.state.borrow_mut();
+            state.instance_id = None;
+            state.connection.take()
+        };
         self.terminals.disconnect();
         self.sessions.set_backing(RpcLane::Primary, None);
         self.sessions.set_backing(RpcLane::Bulk, None);
@@ -813,7 +866,7 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
     async fn get_info(&self, options: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
         check_cancelled(options)?;
         let mut info = (*self.sessions.latest()?.info).clone();
-        info.services.script_evaluation = self.script_ready.get().unwrap_or(false);
+        info.services.script_evaluation = self.state.borrow().script_ready.unwrap_or(false);
         Ok(info)
     }
 
@@ -846,7 +899,7 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
             .filter(|session| session.rpc.active())
             .cloned()
             .ok_or_else(|| not_dispatched("Script step requires an active primary session"))?;
-        if self.script_ready.get() != Some(true) {
+        if self.state.borrow().script_ready != Some(true) {
             return Err(not_dispatched("Script evaluation is unavailable.").into());
         }
         if primary.info.instance_id != expected_instance_id {
@@ -869,7 +922,7 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
             instance_id: Some(expected_instance_id.to_owned()),
         };
         let mut bulk = self.sessions.acquire(RpcLane::Bulk, &held_options).await?;
-        if self.script_ready.get() != Some(true)
+        if self.state.borrow().script_ready != Some(true)
             || !self.sessions.owns_script_sessions(&primary, &bulk.backing)
         {
             return Err(not_dispatched("Script step session retired before dispatch").into());
@@ -894,10 +947,10 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
         if current
             && let Err(error) = &reply
             && garcon_link::script_protocol::evaluator_unavailable(error.as_ref())
-            && self.script_ready.get() == Some(true)
+            && self.state.borrow().script_ready == Some(true)
         {
-            self.script_ready.set(None);
-            self.script_probe.take();
+            self.state.borrow_mut().script_ready = None;
+            self.state.borrow_mut().script_probe = Default::default();
             for listener in self.script_unavailable.iter_live() {
                 listener(expected_instance_id);
             }
@@ -939,8 +992,9 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
     ) -> ExecutorResult<Rc<AgentIntegration>> {
         check_cancelled(options)?;
         self.sessions.latest()?;
-        self.integrations
+        self.state
             .borrow()
+            .integrations
             .as_ref()
             .and_then(|integrations| integrations.get(agent_id))
             .map(|integration| integration.api())
@@ -1025,13 +1079,16 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
         if self.availability() == ExecutorAvailability::Disposed {
             return Ok(());
         }
-        cancel_timer(&self.primary_reconnect);
+        self.cancel_timer(RpcLane::Primary);
         self.set_availability(ExecutorAvailability::Disposed);
-        drop(self.unsubscribe.take());
+        let watch = std::mem::replace(&mut self.state.borrow_mut().watch, SessionWatch::Retired);
+        if let SessionWatch::Listening(subscription) = watch {
+            drop(subscription);
+        }
         self.terminals.disconnect();
         self.sessions.set_backing(RpcLane::Primary, None);
         self.sessions.set_backing(RpcLane::Bulk, None);
-        cancel_timer(&self.bulk_reconnect);
+        self.cancel_timer(RpcLane::Bulk);
         self.parked_primary.close();
         self.parked_bulk.close();
         self.retire_integrations();
@@ -1058,12 +1115,6 @@ fn same_manifest(expected: &IntegrationManifest, incoming: &IntegrationManifest)
     let mut incoming = incoming.clone();
     incoming.scope = expected.scope.clone();
     expected == &incoming
-}
-
-fn cancel_timer(slot: &RefCell<Option<CancellationToken>>) {
-    if let Some(stop) = slot.take() {
-        stop.cancel();
-    }
 }
 
 fn check_cancelled(options: Option<ExecutorCallOptions>) -> ExecutorResult<()> {

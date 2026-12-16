@@ -382,3 +382,46 @@ async fn reads_a_native_session_lookup_only_from_a_body_with_a_chat_id() {
         assert_eq!(requests.len(), 1, "{body}");
     }
 }
+
+#[tokio::test]
+async fn search_settings_require_success_and_the_requested_value_without_retrying() {
+    let mut runtime = FakeRuntime::start().await;
+    let client = runtime.client().await;
+    let settings = json!({"version":1,"features":{"transcriptSearch":{"enabled":true}}});
+    let accepted = json!({"success":true,"settings":settings,"extra":true});
+    let (result, requests) = runtime
+        .serve(
+            [Reply::ok(accepted.clone())],
+            client.set_transcript_search_enabled(true, None),
+        )
+        .await;
+    assert!(result.unwrap().features.transcript_search.enabled);
+    assert_eq!(requests.len(), 1);
+    for invalid in [
+        amended(&accepted, "/success", Some(json!(false))),
+        amended(&accepted, "/success", None),
+        amended(&accepted, "/settings", None),
+        amended(
+            &accepted,
+            "/settings/features/transcriptSearch/enabled",
+            Some(json!(false)),
+        ),
+        json!([true, settings]),
+    ] {
+        let (result, requests) = runtime
+            .serve(
+                [Reply::ok(invalid)],
+                client.set_transcript_search_enabled(true, None),
+            )
+            .await;
+        assert_eq!(
+            failure(result),
+            (
+                CliErrorPhase::ChatSearch,
+                UNKNOWN_OUTCOME.into(),
+                CliExitCode::ConnectionFailure
+            )
+        );
+        assert_eq!(requests.len(), 1);
+    }
+}

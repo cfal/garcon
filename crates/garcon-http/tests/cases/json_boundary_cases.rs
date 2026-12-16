@@ -1,4 +1,4 @@
-use std::{cell::RefCell, convert::Infallible, error::Error, rc::Rc};
+use std::{cell::RefCell, convert::Infallible, rc::Rc};
 
 use bytes::Bytes;
 use garcon_base::{
@@ -12,14 +12,12 @@ use garcon_contract::{
     chat_types::UserMessage,
 };
 use garcon_http::route_error::malformed_json_response;
-use garcon_interface::diagnostics::error_metadata;
 use garcon_js::{Number, json};
 use garcon_ledger::{
     codec::{StoredLedgerRow, decode_ledger_row},
     contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
-    errors::{LedgerCodecError, LedgerError},
     input_submission::input_detail,
-    staging_views::{encode_drafts, materialize_rows},
+    staging_views::{DraftError, encode_drafts, materialize_rows},
 };
 use garcon_link::{
     message_session::{SessionError, SessionSocket},
@@ -161,15 +159,8 @@ fn rpc(body: Body) -> Value {
     outcome
 }
 
-fn ledger_error(error: &(dyn Error + 'static)) -> Value {
-    let name = if let Some(error) = error.downcast_ref::<LedgerCodecError>() {
-        error.diagnostic_metadata().name
-    } else if let Some(error) = error.downcast_ref::<LedgerError>() {
-        error.diagnostic_metadata().name
-    } else {
-        error_metadata(error).name
-    };
-    json!({ "name": name, "error": error.to_string() })
+fn ledger_error(error: &impl DiagnosticError) -> Value {
+    json!({ "name": error.diagnostic_metadata().name, "error": error.to_string() })
 }
 
 fn stored_ledger(body: Body) -> Value {
@@ -241,12 +232,13 @@ async fn staged_attachment(body: Body) -> Result<Value, CaseError> {
     }];
     let encoded = match encode_drafts(&drafts) {
         Ok(encoded) => encoded,
-        Err(error) => return Ok(ledger_error(error.as_ref())),
+        Err(DraftError::Codec(error)) => return Ok(ledger_error(&error)),
+        Err(DraftError::Ledger(error)) => return Ok(ledger_error(&error)),
     };
     let view = transcript_view_id(VIEW).unwrap();
     let rows = match materialize_rows(&view, &encoded, 1) {
         Ok(rows) => rows,
-        Err(error) => return Ok(ledger_error(error.as_ref())),
+        Err(error) => return Ok(ledger_error(&error)),
     };
     let value =
         json::to_value(&rows[0]).map_err(|error| CaseError::undeliverable(error.to_string()))?;

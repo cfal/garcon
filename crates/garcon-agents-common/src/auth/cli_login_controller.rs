@@ -857,10 +857,6 @@ fn browser_auth_from_stripped(output: &str) -> Option<AgentDeviceAuthInfo> {
     })
 }
 
-pub fn parse_browser_auth(raw: &str) -> Option<AgentDeviceAuthInfo> {
-    browser_auth_from_stripped(&strip_ansi(raw))
-}
-
 fn default_login_environment() -> IndexMap<OsString, OsString> {
     let mut env: IndexMap<_, _> = std::env::vars_os().collect();
     for (key, value) in [
