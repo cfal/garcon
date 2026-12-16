@@ -415,6 +415,8 @@ fn emit_only_has_no_host_operations_and_enforces_batch_size() {
         "delete_chat('1700000000000001')",
         "tickets.list(limit=1)",
         "persist['x'] = True",
+        "emit_signal(signal='s', key='k', data={})",
+        "emit_signal(**{'signal': 's'})",
     ] {
         script.source = forbidden.into();
         assert_failed(&script, ScriptErrorCode::Syntax);

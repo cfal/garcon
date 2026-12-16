@@ -626,6 +626,10 @@ fn check<'a>(
         position.locate(source, e.location.start().to_usize());
         Code::Syntax
     })?;
+    if let Some(error) = parsed.unsupported_syntax_errors().first() {
+        position.locate(source, error.range.start().to_usize());
+        return Err(Code::Syntax);
+    }
     let mut gate = Gate {
         source,
         lines: std::iter::once(0)

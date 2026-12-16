@@ -139,8 +139,31 @@ fn rejects() {
         "return 2**80",
         "x=[]\nx.append(x)\nreturn x",
         "return hash(3)",
+        "def f(a):\n    return a\nreturn f(**{'a': 1})",
+        "return dict(**{'a': 1})",
+        "d = {}\nd.update(**{'a': 1})",
     ] {
         assert!(matches!(run(source), Event::Failed { .. }), "{source}")
+    }
+    for (source, line, column) in [
+        ("return tickets.create((title)='Synthetic')", 1, 23),
+        ("return start_chat((prompt)='Review')", 1, 19),
+        (
+            "tickets.create('ok')\nif False:\n    start_chat((prompt)='Review')",
+            3,
+            16,
+        ),
+    ] {
+        let event = run(source);
+        assert!(
+            matches!(
+                &event,
+                Event::Failed { diagnostic }
+                    if diagnostic.code == DiagnosticCode::Syntax
+                        && (diagnostic.line, diagnostic.column) == (line, column)
+            ),
+            "{source}: {event:?}"
+        );
     }
     assert!(matches!(
         run("return ['abc' * 1024] * 40"),
@@ -236,11 +259,34 @@ fn persisted_root_and_ticket_clear() {
             }
         }
     ));
-    let event = run("return tickets.update('T1', 1, patch={'assignee':tickets.clear})");
+    let mut w = Worker::new(Profile::Interactive);
+    let event = w.start(
+        "patch = {'assignee': tickets.clear, 'parent_id': tickets.clear}\ntickets.update('T1', 1, patch=patch)\nreturn patch['assignee'] is tickets.clear and patch['parent_id'] is tickets.clear",
+    );
     assert!(
-        matches!(&event,Event::Call{request} if request.args==[Argument::Patch{value:json!({"ticket_id":"T1","expected_revision":1,"patch":{}}),clear:vec!["assignee".into()]}]),
+        matches!(
+            &event,
+            Event::Call { request }
+                if request.args == [Argument::Patch {
+                    value: json!({"ticket_id": "T1", "expected_revision": 1, "patch": {}}),
+                    clear: vec!["assignee".into(), "parent_id".into()],
+                }]
+        ),
         "{event:?}"
     );
+    let finished = w.send(Command::Reply {
+        call: 1,
+        value: HostValue::Data { value: json!({}) },
+    });
+    assert!(
+        matches!(
+            &finished,
+            Event::Finished { output }
+                if matches!(output.as_ref(), PassOutput::Interactive { value, .. } if value == &json!(true))
+        ),
+        "{finished:?}"
+    );
+    w.end();
 }
 #[test]
 fn emit() {
@@ -1055,6 +1101,31 @@ fn traceback_columns_follow_original_unicode_after_rewrites() {
     }
     let line = "return list_chats(filter=str('é'), limit={}[0])";
     check_failure_column(run(line), 1, line);
+    let unpack_line = "return start_chat('é', **{'title': 'x'}, notify={}[0])";
+    check_failure_column(run(unpack_line), 1, unpack_line);
+    let col0_line = "**{'filter':'é界'},limit=5%2+{}[0])";
+    check_failure_column(
+        run(&format!("return list_chats(\n{col0_line}")),
+        2,
+        col0_line,
+    );
+    let lib = library(
+        "col0",
+        &format!("def run_list():\n    return list_chats(\n{col0_line}"),
+        "run_list",
+    );
+    let lib_event = with_libraries("return run_list()", vec![lib], None);
+    assert!(
+        matches!(
+            &lib_event,
+            Event::Failed { diagnostic }
+                if diagnostic.code == DiagnosticCode::Runtime
+                    && diagnostic.file == "col0.py"
+                    && diagnostic.line == 3
+                    && diagnostic.column == 29
+        ),
+        "{lib_event:?}"
+    );
 }
 fn check_failure_column(event: Event, number: u32, line: &str) {
     let Event::Failed { diagnostic } = event else {
@@ -1115,6 +1186,21 @@ fn unpack_before_named_keywords_preserves_evaluation_order() {
         }]),
         "{event:?}"
     );
+    let col0 = run("extra = {'prompt': 'ok'}\nreturn start_chat(\n**extra,\nnotify=True,\n)");
+    assert!(
+        matches!(&col0, Event::Call { request } if request.args == [Argument::Data {
+            value: json!({"prompt": "ok", "notify": true})
+        }]),
+        "{col0:?}"
+    );
+    let two_unpacks =
+        run("a = {'prompt': 'ok'}\nb = {'notify': True}\nreturn start_chat(**a, **b)");
+    assert!(
+        matches!(&two_unpacks, Event::Call { request } if request.args == [Argument::Data {
+            value: json!({"prompt": "ok", "notify": true})
+        }]),
+        "{two_unpacks:?}"
+    );
 }
 
 #[test]
@@ -1122,6 +1208,9 @@ fn failed_unpack_prevents_later_host_calls() {
     for source in [
         "return start_chat(**{}['missing'], prompt=tickets.create('unexpected')['ticket_id'])",
         "bad = 1\nreturn start_chat(**bad, prompt=tickets.create('unexpected')['ticket_id'])",
+        "return start_chat(notify=True, **1, prompt=tickets.create('unexpected')['ticket_id'])",
+        "return start_chat(**{1: 'a'}, prompt=tickets.create('unexpected')['ticket_id'])",
+        "x = {'model': 'm'}\nreturn start_chat('a', **x, **x, title=tickets.create('unexpected')['ticket_id'])",
     ] {
         let event = run(source);
         assert!(
@@ -1149,6 +1238,23 @@ fn a_nested_keyword_error_keeps_its_own_location_after_a_host_reply() {
         "{event:?}"
     );
     worker.end();
+
+    let mut outer = Worker::new(Profile::Interactive);
+    let inner = outer.start("return start_chat(\n    chat_id(),\n    prompt='dup',\n)");
+    assert!(matches!(inner, Event::Call { .. }));
+    let event = outer.send(Command::Reply {
+        call: 1,
+        value: HostValue::Data {
+            value: json!("1700000000000001"),
+        },
+    });
+    assert!(
+        matches!(&event, Event::Failed { diagnostic }
+            if diagnostic.code == DiagnosticCode::InvalidArgument
+                && (diagnostic.line, diagnostic.column) == (1, 8)),
+        "{event:?}"
+    );
+    outer.end();
 }
 
 #[test]

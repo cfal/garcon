@@ -74,33 +74,40 @@ test('Python binds ticket arguments before writing and keeps nested patches inta
   await withIntegrationFixture('garcon-script-arguments', async fixture => {
     const run = directScripts(fixture, fixture.newChatId());
     for (const [source, code] of [
-      ['tickets.create(ref="missing-title")', 'INVALID_ARGUMENT'],
-      ['tickets.create("Synthetic", "extra")', 'INVALID_ARGUMENT'],
-      ['tickets.create("Synthetic", title="duplicate")', 'INVALID_ARGUMENT'],
-      ['tickets.create(title="Synthetic", title="duplicate")', 'SYNTAX'],
-      ['tickets.create(title="Synthetic", unexpected=True)', 'INVALID_ARGUMENT'],
-      ['tickets.create({"title": "Legacy"})', 'INVALID_ARGUMENT'],
-      ['start_chat(**{}["missing"], prompt=tickets.create("Unexpected")["ticket_id"])', 'RUNTIME'],
-      ['tickets.list({})', 'INVALID_ARGUMENT'],
+      ['return tickets.create(ref="missing-title")', 'INVALID_ARGUMENT'],
+      ['return tickets.create("Synthetic", "extra")', 'INVALID_ARGUMENT'],
+      ['return tickets.create("Synthetic", title="duplicate")', 'INVALID_ARGUMENT'],
+      ['return tickets.create(title="Synthetic", title="duplicate")', 'SYNTAX'],
+      ['return tickets.create((title)="Synthetic")', 'SYNTAX'],
+      ['return tickets.create(title="Synthetic", unexpected=True)', 'INVALID_ARGUMENT'],
+      ['return tickets.create({"title": "Legacy"})', 'INVALID_ARGUMENT'],
+      ['return start_chat(**{}["missing"], prompt=tickets.create("Unexpected")["ticket_id"])', 'RUNTIME'],
+      ['x = {"model": "m"}\nreturn start_chat("a", **x, **x, title=tickets.create("Unexpected")["ticket_id"])', 'RUNTIME'],
+      ['return start_chat(**{1: "bad"}, prompt=tickets.create("Unexpected")["ticket_id"])', 'RUNTIME'],
+      ['return tickets.list({})', 'INVALID_ARGUMENT'],
     ]) {
-      expect(await run(`return ${source}`)).toMatchObject({ status: 'error', error: { code }, effects: [] });
+      expect(await run(source)).toMatchObject({ status: 'error', error: { code }, effects: [] });
     }
     expect(await fixture.client.get('/api/v1/tickets')).toMatchObject({ items: [] });
     const result = await run([
       'owner = {"kind": "chat", "chat_id": chat_id()}',
-      'created = tickets.create("Synthetic", assignee=owner, project="Synthetic", ref="create")',
-      'patch = {"title": "Updated", "assignee": tickets.clear}',
+      'a = {"project": "Synthetic"}',
+      'b = {"ref": "create"}',
+      'created = tickets.create("Synthetic", assignee=owner, **a, **b)',
+      'patch = {"title": "Updated", "assignee": tickets.clear, "parent_id": tickets.clear}',
       'updated = tickets.update(created["ticket_id"], patch=patch, expected_revision=created["revision"], ref="update")',
-      'return tickets.read(ticket_id=updated["ticket_id"])["ticket"]',
+      'kept = patch["assignee"] is tickets.clear and patch["parent_id"] is tickets.clear',
+      'return {"ticket": tickets.read(ticket_id=updated["ticket_id"])["ticket"], "kept": kept}',
     ].join('\n'));
     expect(result).toMatchObject({
-      status: 'ok', value: { id: 'G-1', revision: 2, title: 'Updated' },
+      status: 'ok', value: { kept: true, ticket: { id: 'G-1', revision: 2, title: 'Updated' } },
       effects: [
         { kind: 'ticket_write', callIndex: 1, ref: 'create', status: 'accepted' },
         { kind: 'ticket_write', callIndex: 2, ref: 'update', status: 'accepted' },
       ],
     });
-    expect(result.value).not.toHaveProperty('assignee');
+    expect((result.value as { ticket: Record<string, unknown> }).ticket).not.toHaveProperty('assignee');
+    expect((result.value as { ticket: Record<string, unknown> }).ticket).not.toHaveProperty('parent_id');
   }, { prepareControllerWorkspace: prepareScriptWorkspace() });
 }, 90_000);
 
@@ -1016,6 +1023,90 @@ test('a fast delegated child reports completion after the parent launch receipt'
   } finally {
     environment.dispose();
   }
+}, 90_000);
+
+test('start_chat with notify inherits a non-default provider route while provider_id alone fails before launch', async () => {
+  await withIntegrationFixture('garcon-script-notify-inherit', async ({ client, directAgents, executionDirs, fakeProviders, newChatId }) => {
+    const parent = newChatId();
+    const baseRoute = directAgents.openAiResponses;
+    const selectedModel = 'integration-responses-secondary';
+    await client.put(`/api/v1/api-providers?id=${baseRoute.provider.providerId}`, {
+      endpoint: {
+        id: baseRoute.provider.endpointId,
+        models: [
+          { value: baseRoute.provider.model, label: 'Integration Responses Echo' },
+          { value: selectedModel, label: 'Integration Responses Secondary' },
+        ],
+      },
+    });
+    const route = { ...baseRoute, provider: { ...baseRoute.provider, model: selectedModel } };
+    const model = fakeProviders.openAiResponses;
+    const cursor = client.markEvents();
+    const invalidRequest = model.holdNext({ lastUserText: 'Reject missing model.' });
+    const invalidFollowUp = model.holdNext({ lastUserTextIncludes: '<garcon-script-result>' });
+    const started = await client.startDirectChat({
+      chatId: parent, content: 'Reject missing model.', projectPath: executionDirs.project, agent: route,
+    });
+    expect((await invalidRequest.received).body.model).toBe(route.provider.model);
+    expect(invalidRequest.releaseText(
+      `<garcon-script>return start_chat("Review", provider_id="${route.provider.providerId}")</garcon-script>`,
+    )).toBe(true);
+    expect((await client.waitForTurnTerminal(parent, started.turnId, { afterIndex: cursor })).type).toBe('agent-run-finished');
+    const invalidResult = resultFromModelInput((await withTimeout(invalidFollowUp.received, 15_000, () => 'Missing invalid start_chat result')).lastUserText);
+    expect(invalidResult).toMatchObject({
+      status: 'error', error: { code: 'INVALID_ARGUMENT' }, effects: [],
+    });
+    const afterInvalid = client.markEvents();
+    expect(invalidFollowUp.releaseText('Rejected missing model.')).toBe(true);
+    expect((await client.waitForTurnTerminal(parent, undefined, { afterIndex: afterInvalid })).type).toBe('agent-run-finished');
+    expect((await client.listChats()).sessions.map(chat => chat.id)).toEqual([parent]);
+
+    const childPrompt = 'Review the inherited route.';
+    const launchRequest = model.holdNext({ lastUserText: 'Launch inherited child.' });
+    const receiptFollowUp = model.holdNext({ lastUserTextIncludes: '<garcon-script-result>' });
+    const childRequest = model.holdNext({ lastUserText: childPrompt });
+    const callbackFollowUp = model.holdNext({ lastUserTextIncludes: '<garcon-child-result>' });
+    const launchCursor = client.markEvents();
+    const resumed = await client.runDirectChat({
+      chatId: parent, content: 'Launch inherited child.', projectPath: executionDirs.project, agent: route,
+    });
+    expect((await launchRequest.received).body.model).toBe(route.provider.model);
+    expect(launchRequest.releaseText(
+      `<garcon-script>return start_chat("${childPrompt}", notify=True, ref="inherited-child")</garcon-script>`,
+    )).toBe(true);
+    expect((await client.waitForTurnTerminal(parent, resumed.turnId, { afterIndex: launchCursor })).type).toBe('agent-run-finished');
+    const receiptInput = await withTimeout(receiptFollowUp.received, 15_000, () => 'Missing inherited start_chat receipt');
+    const receipt = resultFromModelInput(receiptInput.lastUserText);
+    const receiptCursor = client.markEvents();
+    expect(receiptFollowUp.releaseText('Launch receipt noted.')).toBe(true);
+    expect((await client.waitForTurnTerminal(parent, undefined, { afterIndex: receiptCursor })).type).toBe('agent-run-finished');
+
+    expect((await withTimeout(childRequest.received, 15_000, () => 'Missing inherited child request')).body.model).toBe(route.provider.model);
+    expect(childRequest.releaseText('Inherited child done.')).toBe(true);
+    const callbackInput = await withTimeout(callbackFollowUp.received, 15_000, () => 'Missing inherited child callback');
+    const callbackMatch = /<garcon-child-result>\s*(\{[^\n]*\})\s*<\/garcon-child-result>/u.exec(callbackInput.lastUserText);
+    if (!callbackMatch) throw new Error('Invalid inherited child callback');
+    const callbackCursor = client.markEvents();
+    expect(callbackFollowUp.releaseText('Callback noted.')).toBe(true);
+    expect((await client.waitForTurnTerminal(parent, undefined, { afterIndex: callbackCursor })).type).toBe('agent-run-finished');
+
+    const children = (await client.listChats()).sessions.filter(({ parentChatId }) => parentChatId === parent);
+    expect(children).toHaveLength(1);
+    const child = children[0]!;
+    const { chat } = await client.getChatSnapshot(child.id);
+    expect(effectiveExecutorId(chat.executorId)).toBe(client.executorId);
+    expect(chat).toMatchObject({
+      agentId: route.agentId, apiProviderId: route.provider.providerId, modelEndpointId: route.provider.endpointId,
+      modelProtocol: route.provider.protocol, model: route.provider.model,
+    });
+    expect(receipt).toMatchObject({
+      status: 'ok', effects: [{ kind: 'start_chat', status: 'accepted', ref: 'inherited-child', chatId: child.id }],
+    });
+    expect(JSON.parse(callbackMatch[1])).toMatchObject({
+      status: 'completed', ref: 'inherited-child', chatId: child.id,
+      output: { availability: 'available', text: 'Inherited child done.' },
+    });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
 }, 90_000);
 
 async function waitForScriptCapability({ client }: IntegrationFixture, expected: boolean) {

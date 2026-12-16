@@ -116,37 +116,77 @@ fn rejects_invalid_unused_code_and_declarations() {
 
 #[test]
 fn validates_host_arguments_in_unused_functions() -> Result<(), String> {
-    let source = |call: &str| format!("def hidden(): return {call}\n{FILE}");
+    let source = |call: &str| format!("def hidden(x, k): return {call}\n{FILE}");
     for call in [
         "start_chat(title='Review', prompt='Check')",
         "start_chat(**{'prompt': 'Check'})",
         "start_chat(**{'prompt': 'Check', 'notify': True})",
         "start_chat('Check', notify=True)",
+        "start_chat('Check', model='m')",
         "start_chat('Check', agent_id='agent', **args)",
+        "start_chat(**{k: 'Check'})",
+        "start_chat(**{'prompt': {}, k: 'Review'})",
         "read_chat('1700000000000001', before=2, **args)",
+        "add_row('x', type='custom', color='abcdef')",
+        "add_row('x', type='custom', **args)",
+        "add_row('x', **{'type': 'info', k: 'custom', 'color': 'abcdef'})",
+        "add_row('x', type='info')",
         "create_schedule(**args)",
+        "create_schedule(after='5m', end_at='later', **args)",
         "create_schedule(at='2028-02-01T00:00:00Z', every='2h')",
         "tickets.list(before_number=2, expected_collection_revision=1)",
+        "tickets.list(before_number=1, **args)",
+        "tickets.read('G-1', comment_limit=0)",
+        "tickets.read('G-1', before_comment_sequence=1, **args)",
+        "tickets.read('G-1', before_comment_sequence=2, expected_collection_revision=1, **{'comment_limit': 0, k: 1})",
         "get_turn('1700000000000001', limit_bytes=100, turn_id='t')",
+        "tickets.update('G-1', 1, {'title': 'x'})",
         "tickets.update(patch={'assignee': tickets.clear}, expected_revision=1, ticket_id='G-1')",
     ] {
         parse_library(&source(call))?;
     }
     for call in [
         "start_chat(title='Review')",
+        "start_chat({'prompt': 'Review'})",
+        "start_chat(prompt={'prompt': 'Review'})",
+        "tickets.create({'title': 'x'})",
+        "list_models({'agent_id': 'codex'})",
+        "add_row({'body': 'x'})",
+        "add_row('x', type='custom')",
+        "add_row('x', type='info', color='abcdef')",
+        "add_row('x', type='info', color='abcdef', **args)",
+        "add_row('x', **{k: 'custom', 'type': 'info'}, color='abcdef')",
+        "add_row('x', type='info', **{k: 'custom'}, color='abcdef')",
+        "add_row('x', type='unknown')",
+        "start_chat(**{k: 'Review', 'prompt': {}})",
+        "tickets.read('G-1', before_comment_sequence=2, expected_collection_revision=1, **{k: 1, 'comment_limit': 0})",
         "start_chat('Check', agent_id='agent')",
         "start_chat('Check', **{'provider_id': 'provider'})",
         "start_chat(**[])",
+        "start_chat(**[x])",
+        "start_chat(**(x,))",
+        "start_chat(**[y for y in x])",
+        "start_chat(**(x == 1))",
+        "start_chat(**(-x))",
         "start_chat(**{1: 'Check'})",
+        "start_chat('Check', **{(x,): 'v'})",
+        "start_chat('Check', **{[x]: 'v'})",
+        "start_chat('Check', **{{'a': x}: 'v'})",
+        "start_chat('Check', **{k: True, 'bad': 1})",
+        "start_chat('Check', **{k: True, 'prompt': 'dup'})",
         "create_schedule()",
         "create_schedule(after='1m', end_at='later')",
         "create_schedule(after='1m', at='later', **args)",
         "update_schedule('abc', 1, body='missing timing')",
+        "update_schedule('job', 1, after='5m', at='later', **args)",
+        "update_schedule('job', 1, after='5m', end_at='later')",
         "read_chat('1700000000000001', before=2)",
         "read_chat('1700000000000001', limit=3, ordinal=3)",
         "read_chat('1700000000000001', limit=3, after=1, **args)",
         "tickets.list(before_number=1)",
         "tickets.read('G-1', before_comment_sequence=1)",
+        "tickets.read('G-1', before_comment_sequence=2, expected_collection_revision=1, comment_limit=0)",
+        "tickets.close('G-1', 1)",
         "start_chat(**{})",
         "list_children(**{'bad': 1})",
         "start_chat('one', **{'prompt': 'two'})",
@@ -186,9 +226,24 @@ preamble(name='Demo', groups={'default': {'exports': [report]}})"#;
         "body, prefix=label, prefix=ending",
         "body, prefix=label, other=ending",
         "body, prefix=unknown",
+        "**args",
+        "**{'text': body, 'prefix': label}",
     ] {
         assert!(use_helper(args).is_err(), "{args}");
     }
+    let kwonly = parse_library(
+        "def kwonly(*, flag=True):\n    return flag\ndef use():\n    return [kwonly(), kwonly(flag=False)]\npreamble(name='Demo', groups={'default': {'exports': [kwonly, use]}})",
+    )?;
+    assert_eq!(
+        kwonly.groups["default"].signatures,
+        ["kwonly(*, flag=...)", "use()"]
+    );
+    assert!(
+        parse_library(
+            "def kwonly(*, flag=True):\n    return flag\ndef bad():\n    return kwonly(True)\npreamble(name='Demo', groups={'default': {'exports': [bad]}})",
+        )
+        .is_err()
+    );
     for invalid in ["chat_id()", "missing", "{'x': 1, 'x': 2}"] {
         assert!(parse_library(&source.replace("'private'", invalid)).is_err());
     }

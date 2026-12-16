@@ -278,6 +278,10 @@ impl ScriptFunction {
         self.accepts_binding(0, fields.keys().map(String::as_str), false)
     }
 
+    pub(crate) fn required_accepts_dict(self, name: &str) -> bool {
+        self == Self::Ticket(TicketAction::Update) && name == "patch"
+    }
+
     pub(crate) fn accepts_binding<'a>(
         self,
         positional: usize,

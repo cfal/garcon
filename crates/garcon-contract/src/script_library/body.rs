@@ -1,9 +1,10 @@
 use super::{BTreeSet, Definition, Expr, Library, Stmt, Symbols, span};
-use crate::script::ScriptFunction;
+use crate::{script::ScriptFunction, ticket_commands::TicketAction};
 use ruff_python_ast::{
-    ExprContext, Operator, UnaryOp,
+    ExprContext, Number, Operator, UnaryOp,
     visitor::{self, Visitor},
 };
+use std::collections::BTreeMap;
 
 const PURE: &str = "len range enumerate sorted sum min max abs all any zip reversed round int float bool list dict tuple";
 const METHODS: &str = "get keys values items copy update append extend insert pop remove reverse sort count index join split splitlines strip lstrip rstrip lower upper replace startswith endswith find isdigit isalpha";
@@ -55,35 +56,128 @@ fn literal(expr: &Expr) -> bool {
     }
 }
 
+fn non_mapping(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::List(_)
+            | Expr::Tuple(_)
+            | Expr::ListComp(_)
+            | Expr::StringLiteral(_)
+            | Expr::NumberLiteral(_)
+            | Expr::BooleanLiteral(_)
+            | Expr::NoneLiteral(_)
+            | Expr::Compare(_)
+            | Expr::UnaryOp(_)
+            | Expr::Attribute(_)
+    )
+}
+
+fn non_string_key(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::List(_)
+            | Expr::Tuple(_)
+            | Expr::ListComp(_)
+            | Expr::Dict(_)
+            | Expr::DictComp(_)
+            | Expr::NumberLiteral(_)
+            | Expr::BooleanLiteral(_)
+            | Expr::NoneLiteral(_)
+            | Expr::Compare(_)
+            | Expr::UnaryOp(_)
+            | Expr::Attribute(_)
+    )
+}
+
+fn is_dict_expr(expr: &Expr) -> bool {
+    matches!(expr, Expr::Dict(_) | Expr::DictComp(_))
+}
+
+fn is_zero(expr: &Expr) -> bool {
+    match expr {
+        Expr::NumberLiteral(number) => match &number.value {
+            Number::Int(value) => value.as_u64() == Some(0),
+            Number::Float(value) => *value == 0.0,
+            Number::Complex { .. } => false,
+        },
+        Expr::UnaryOp(unary) if matches!(unary.op, UnaryOp::UAdd | UnaryOp::USub) => {
+            is_zero(&unary.operand)
+        }
+        _ => false,
+    }
+}
+
 fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments) -> bool {
-    let mut supplied = BTreeSet::new();
+    let required = function.required_parameters();
+    if args.args.len() > required.len()
+        || required
+            .iter()
+            .zip(&args.args)
+            .any(|(param, expr)| is_dict_expr(expr) && !function.required_accepts_dict(param))
+    {
+        return false;
+    }
+    let mut supplied: BTreeMap<&str, Option<&Expr>> = BTreeMap::new();
     let mut dynamic = false;
     for keyword in &args.keywords {
         match (&keyword.arg, &keyword.value) {
-            (Some(name), _) => {
-                if !supplied.insert(name.as_str()) {
+            (Some(name), value) => {
+                if supplied.insert(name.as_str(), Some(value)).is_some() {
                     return false;
                 }
             }
             (None, Expr::Dict(dict)) => {
-                for item in &dict.items {
+                let last_dynamic = dict
+                    .items
+                    .iter()
+                    .rposition(|item| !matches!(item.key, Some(Expr::StringLiteral(_))));
+                for (index, item) in dict.items.iter().enumerate() {
                     let Some(Expr::StringLiteral(key)) = &item.key else {
-                        if item.key.as_ref().is_some_and(literal) {
+                        if item.key.as_ref().is_none_or(non_string_key) {
                             return false;
                         }
                         dynamic = true;
                         continue;
                     };
-                    if !supplied.insert(key.value.to_str()) {
+                    let value = last_dynamic
+                        .is_none_or(|position| index > position)
+                        .then_some(&item.value);
+                    if supplied.insert(key.value.to_str(), value).is_some() {
                         return false;
                     }
                 }
             }
-            (None, expr) if literal(expr) => return false,
+            (None, expr) if non_mapping(expr) => return false,
             (None, _) => dynamic = true,
         }
     }
-    function.accepts_binding(args.args.len(), supplied.iter().copied(), dynamic)
+    if supplied.iter().any(|(key, value)| {
+        required.contains(key)
+            && value.is_some_and(is_dict_expr)
+            && !function.required_accepts_dict(key)
+    }) || !function.accepts_binding(args.args.len(), supplied.keys().copied(), dynamic)
+    {
+        return false;
+    }
+    match function {
+        ScriptFunction::AddRow => match supplied.get("type").copied().flatten() {
+            Some(Expr::StringLiteral(kind)) => match kind.value.to_str() {
+                "custom" => dynamic || supplied.contains_key("color"),
+                "notice" | "info" | "error" => !supplied.contains_key("color"),
+                _ => false,
+            },
+            _ => true,
+        },
+        ScriptFunction::Ticket(TicketAction::Read) => {
+            !(supplied.contains_key("before_comment_sequence")
+                && supplied
+                    .get("comment_limit")
+                    .copied()
+                    .flatten()
+                    .is_some_and(is_zero))
+        }
+        _ => true,
+    }
 }
 
 fn accepts_helper_call(

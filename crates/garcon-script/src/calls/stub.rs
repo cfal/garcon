@@ -2,6 +2,36 @@ use super::ScriptFunction;
 use ruff_python_ast::{Expr, Stmt, StmtFunctionDef};
 use std::collections::{BTreeMap, BTreeSet};
 
+const STUB: &str = include_str!("../../../../docs/garcon_script.pyi");
+
+fn name_of(expr: &Expr) -> Option<&str> {
+    match expr {
+        Expr::Name(name) => Some(name.id.as_str()),
+        _ => None,
+    }
+}
+
+fn literal_strings(expr: &Expr) -> Option<Vec<&str>> {
+    let Expr::Subscript(subscript) = expr else {
+        return None;
+    };
+    if name_of(&subscript.value) != Some("Literal") {
+        return None;
+    }
+    match subscript.slice.as_ref() {
+        Expr::StringLiteral(value) => Some(vec![value.value.to_str()]),
+        Expr::Tuple(tuple) => tuple
+            .elts
+            .iter()
+            .map(|elt| match elt {
+                Expr::StringLiteral(value) => Some(value.value.to_str()),
+                _ => None,
+            })
+            .collect(),
+        _ => None,
+    }
+}
+
 fn collect_signatures<'a>(
     body: &'a [Stmt],
     prefix: &str,
@@ -78,23 +108,80 @@ fn check_signatures(function: ScriptFunction, signatures: &[&StmtFunctionDef]) {
             .chain(supplied.iter().copied())
             .map(|key| (key.to_owned(), serde_json::Value::Null))
             .collect();
-        let matches_stub = variants.iter().any(|(required, allowed)| {
-            required.is_subset(&supplied) && supplied.is_subset(allowed)
-        });
+        let matches = variants
+            .iter()
+            .filter(|(required, allowed)| {
+                required.is_subset(&supplied) && supplied.is_subset(allowed)
+            })
+            .count();
         assert_eq!(
-            function.accepts_fields(&fields),
-            matches_stub,
+            matches,
+            usize::from(function.accepts_fields(&fields)),
             "{name} {supplied:?}"
         );
     }
 }
 
+fn param_annotation<'a>(def: &'a StmtFunctionDef, param: &str) -> Option<&'a Expr> {
+    def.parameters
+        .args
+        .iter()
+        .chain(&def.parameters.kwonlyargs)
+        .find(|arg| arg.parameter.name.as_str() == param)
+        .and_then(|arg| arg.parameter.annotation.as_deref())
+}
+
+fn return_type(def: &StmtFunctionDef) -> Option<&str> {
+    def.returns.as_deref().and_then(name_of)
+}
+
+fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>) {
+    assert_eq!(return_type(signatures["chat_id"][0]), Some("str"));
+    for def in &signatures["start_chat"] {
+        assert_eq!(
+            param_annotation(def, "prompt").and_then(name_of),
+            Some("str")
+        );
+        assert_eq!(
+            param_annotation(def, "notify").and_then(name_of),
+            Some("bool")
+        );
+        assert_eq!(return_type(def), Some("ChatTurn"));
+    }
+    let add_row = &signatures["add_row"];
+    assert_eq!(add_row.len(), 2);
+    assert_eq!(
+        param_annotation(add_row[0], "type").and_then(literal_strings),
+        Some(vec!["notice", "info", "error"])
+    );
+    assert!(param_annotation(add_row[0], "color").is_none());
+    assert_eq!(return_type(add_row[0]), Some("AddedRow"));
+    assert_eq!(
+        param_annotation(add_row[1], "color").and_then(name_of),
+        Some("str")
+    );
+    assert_eq!(
+        param_annotation(add_row[1], "type").and_then(literal_strings),
+        Some(vec!["custom"])
+    );
+    assert_eq!(return_type(add_row[1]), Some("AddedRow"));
+    for def in &signatures["tickets.list"] {
+        assert_eq!(return_type(def), Some("TicketPage"));
+    }
+    let close = signatures["tickets.close"][0];
+    assert_eq!(
+        param_annotation(close, "resolution").and_then(name_of),
+        Some("Resolution")
+    );
+    assert_eq!(return_type(close), Some("TicketReceipt"));
+}
+
 #[test]
 fn public_stub_signatures_match_interactive_calls() {
-    let stub = ruff_python_parser::parse_module(include_str!("../../../../docs/garcon_script.pyi"))
-        .unwrap();
+    let stub = ruff_python_parser::parse_module(STUB).unwrap();
     let mut signatures = BTreeMap::new();
     collect_signatures(&stub.syntax().body, "", &mut signatures);
+    check_typed_annotations(&signatures);
     for function in ScriptFunction::all() {
         let name = function.qualified_name();
         assert_eq!(ScriptFunction::from_qualified_name(name), Some(function));

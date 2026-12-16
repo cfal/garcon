@@ -408,6 +408,10 @@ fn host_calls_reject_options_dictionaries_and_misbound_keywords_before_dispatch(
         "return start_chat('hello', 'title')",
         "return start_chat('hello', prompt='other')",
         "return start_chat('hello', **{'unexpected': 'name'})",
+        "return start_chat('hello', provider_id='openai')",
+        "return start_chat(None)",
+        "return start_chat('hello', title=None)",
+        "return start_chat('hello', line=1, column=2, name='x', required=[], args=1, kwargs=2, result=3)",
         "return resume_chat('1700000000000001', 'more', {'notify': True})",
         "return get_turn('1700000000000001', 'a', 1)",
         "return chat_id(chat_id='1700000000000001')",
@@ -415,13 +419,28 @@ fn host_calls_reject_options_dictionaries_and_misbound_keywords_before_dispatch(
         "return list_children({'limit': 1})",
         "return create_schedule({'after': '5m'})",
         "return tickets.list({})",
+        "return tickets.list(before_number=5)",
+        "return tickets.read('G-1', before_comment_sequence=5)",
+        "return tickets.close('G-1', 1)",
         "return tickets.create({'title': 'example'})",
+        "return tickets.update('G-1', 3, {'assignee': None})",
         "return tickets.update('G-1', 3, {'title': 'new'}, 'ref')",
         "return tickets.update('G-1', 3, patch={'title': 'new'}, ticket_id='G-1')",
         "return tickets.update('G-1', 3, title='new')",
     ] {
         fails(&request(source), ScriptErrorCode::InvalidArgument);
     }
+    let call = next(&request("return start_chat('hello', model='gpt-5')"));
+    assert!(
+        matches!(
+            &call,
+            ScriptCall::StartChat(start)
+                if start.agent_id.is_none()
+                    && start.provider_id.is_none()
+                    && start.model.as_deref() == Some("gpt-5")
+        ),
+        "{call:?}"
+    );
 }
 
 #[test]
