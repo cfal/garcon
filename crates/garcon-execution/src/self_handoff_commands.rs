@@ -385,7 +385,7 @@ fn continuation_entry(
 }
 
 async fn compensate_continuation(
-    chat: &str,
+    chat: &ChatId,
     delete: impl Future<Output = ExecutionOperationResult<()>>,
     remove_placement: impl AsyncFnOnce() -> ExecutionOperationResult<()>,
     remove_name: impl AsyncFnOnce() -> ExecutionOperationResult<()>,
@@ -397,7 +397,7 @@ async fn compensate_continuation(
 }
 
 async fn best_effort(
-    chat: &str,
+    chat: &ChatId,
     step: &str,
     work: impl Future<Output = ExecutionOperationResult<()>>,
 ) -> bool {
@@ -423,7 +423,7 @@ mod tests {
     async fn finishes_clearing_the_name_after_the_placement_removal_fails() {
         let effects = std::cell::RefCell::new(Vec::new());
         compensate_continuation(
-            "1111111111111112",
+            &ChatId::parse_str("1111111111111112").unwrap(),
             async {
                 effects.borrow_mut().push("delete");
                 Ok(())
