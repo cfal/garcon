@@ -134,6 +134,8 @@ def _g_checked(line, column, fn):
 
 def _g_script_site(line, column, name, required):
     def invoke(*args, **kwargs):
+        _g_location[1] = column
+        _g_location[0] = line
         if len(args) > len(required):
             _g_fail("invalid")
         for i in range(len(args)):
@@ -141,8 +143,11 @@ def _g_script_site(line, column, name, required):
             if key in kwargs:
                 _g_fail("invalid")
             kwargs[key] = args[i]
-        return _g_call("script", name, None, [kwargs])
-    return _g_checked(line, column, invoke)
+        result = _g_call("script", name, None, [kwargs])
+        _g_location[0] = 1
+        _g_location[1] = 1
+        return result
+    return invoke
 
 def _g_emit(*args):
     return _g_call("emit", "emit_signal", None, args)

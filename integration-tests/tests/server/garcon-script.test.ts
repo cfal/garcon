@@ -80,6 +80,7 @@ test('Python binds ticket arguments before writing and keeps nested patches inta
       ['tickets.create(title="Synthetic", title="duplicate")', 'SYNTAX'],
       ['tickets.create(title="Synthetic", unexpected=True)', 'INVALID_ARGUMENT'],
       ['tickets.create({"title": "Legacy"})', 'INVALID_ARGUMENT'],
+      ['start_chat(**{}["missing"], prompt=tickets.create("Unexpected")["ticket_id"])', 'RUNTIME'],
       ['tickets.list({})', 'INVALID_ARGUMENT'],
     ]) {
       expect(await run(`return ${source}`)).toMatchObject({ status: 'error', error: { code }, effects: [] });

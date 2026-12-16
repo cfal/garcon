@@ -275,13 +275,49 @@ impl ScriptFunction {
     }
 
     pub fn accepts_fields(self, fields: &serde_json::Map<String, serde_json::Value>) -> bool {
-        let required = self.required_parameters();
+        self.accepts_binding(0, fields.keys().map(String::as_str), false)
+    }
+
+    pub(crate) fn accepts_binding<'a>(
+        self,
+        positional: usize,
+        keywords: impl Iterator<Item = &'a str> + Clone,
+        dynamic: bool,
+    ) -> bool {
+        let Some(unbound) = self.required_parameters().get(positional..) else {
+            return false;
+        };
         let optional = self.optional_parameters();
-        required.iter().all(|name| fields.contains_key(*name))
-            && fields.keys().all(|key| {
-                let name = key.as_str();
-                required.contains(&name) || optional.contains(&name)
-            })
+        let has = |key: &str| keywords.clone().any(|name| name == key);
+        let can_supply = |key: &str| dynamic || has(key);
+        if !keywords
+            .clone()
+            .all(|key| unbound.contains(&key) || optional.contains(&key))
+            || !unbound.iter().all(|key| can_supply(key))
+        {
+            return false;
+        }
+        match self {
+            Self::StartChat => can_supply("model") || !(has("agent_id") || has("provider_id")),
+            Self::ReadChat => {
+                if has("limit") {
+                    !(has("ordinal") || has("before") || has("after"))
+                } else {
+                    can_supply("ordinal") || !(has("before") || has("after"))
+                }
+            }
+            Self::CreateSchedule | Self::UpdateSchedule => {
+                !(has("at") && has("after"))
+                    && (can_supply("every") || (!has("end_at") && (has("at") || has("after"))))
+            }
+            Self::Ticket(TicketAction::List) => {
+                !has("before_number") || can_supply("expected_collection_revision")
+            }
+            Self::Ticket(TicketAction::Read) => {
+                !has("before_comment_sequence") || can_supply("expected_collection_revision")
+            }
+            _ => true,
+        }
     }
 
     pub fn name(self) -> &'static str {

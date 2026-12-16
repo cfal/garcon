@@ -196,6 +196,20 @@ impl Gate<'_> {
         let (line, column) = self.coordinates(start);
         format!("_g_checked({line},{column},{function})")
     }
+    fn preserve_keyword_order(&mut self, args: &Arguments) {
+        let mut unpacks = args
+            .keywords
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| k.arg.is_none());
+        if let Some((index, unpack)) = unpacks.next()
+            && index + 1 < args.keywords.len()
+            && unpacks.next().is_none()
+        {
+            let start = unpack.start().to_usize();
+            self.edits.push((start, start, "**{}, ".into()));
+        }
+    }
     fn host(&mut self, c: &ruff_python_ast::ExprCall) -> bool {
         let name = self.text(c.func.as_ref()).to_owned();
         let start = c.func.start().to_usize();
@@ -211,11 +225,14 @@ impl Gate<'_> {
         if self.profile == Profile::Interactive
             && let Some(function) = ScriptFunction::from_qualified_name(&name)
         {
+            self.preserve_keyword_order(&c.arguments);
+            let mut keys = BTreeSet::new();
             for keyword in &c.arguments.keywords {
-                if keyword.arg.is_none()
-                    && let Expr::Dict(options) = &keyword.value
-                {
-                    let mut keys = BTreeSet::new();
+                if let Some(key) = &keyword.arg {
+                    if !keys.insert(key.as_str()) {
+                        self.fail(c);
+                    }
+                } else if let Expr::Dict(options) = &keyword.value {
                     for item in &options.items {
                         if let Some(Expr::StringLiteral(key)) = &item.key
                             && !keys.insert(key.value.to_str())

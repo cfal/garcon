@@ -22,17 +22,15 @@ use garcon_contract::workspace_reads::{
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
-use std::collections::VecDeque;
 
 #[cfg(test)]
 mod stub;
 
-pub(crate) fn parse_call(function: ScriptFunction, mut args: VecDeque<Json>) -> Option<ScriptCall> {
+pub(crate) fn parse_call(
+    function: ScriptFunction,
+    mut fields: Map<String, Json>,
+) -> Option<ScriptCall> {
     use ScriptFunction as Function;
-    if args.len() != 1 {
-        return None;
-    }
-    let mut fields = record(args.pop_front()?)?;
     if !function.accepts_fields(&fields) {
         return None;
     }

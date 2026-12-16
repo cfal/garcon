@@ -436,6 +436,10 @@ fn interactive_calls_reject_retired_names_and_invalid_options() {
         "return handoff()",
         "return schedule({'after':'5m'})",
         "return create_schedule(**{'after': '5m', 'after': '10m'})",
+        "return create_schedule(after='5m', **{'after': '10m'})",
+        "return create_schedule(**{'after': '5m'}, after='10m')",
+        "return create_schedule(**{'after': '5m'}, **{'after': '10m'})",
+        "if False:\n    create_schedule(after='5m', **{'after': '10m'})\nreturn True",
     ] {
         fails(&request(source), ScriptErrorCode::Syntax);
     }

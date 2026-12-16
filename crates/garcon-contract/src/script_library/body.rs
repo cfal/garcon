@@ -56,9 +56,6 @@ fn literal(expr: &Expr) -> bool {
 }
 
 fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments) -> bool {
-    let Some(unbound) = function.required_parameters().get(args.args.len()..) else {
-        return false;
-    };
     let mut supplied = BTreeSet::new();
     let mut dynamic = false;
     for keyword in &args.keywords {
@@ -71,6 +68,9 @@ fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments
             (None, Expr::Dict(dict)) => {
                 for item in &dict.items {
                     let Some(Expr::StringLiteral(key)) = &item.key else {
+                        if item.key.as_ref().is_some_and(literal) {
+                            return false;
+                        }
                         dynamic = true;
                         continue;
                     };
@@ -79,14 +79,11 @@ fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments
                     }
                 }
             }
+            (None, expr) if literal(expr) => return false,
             (None, _) => dynamic = true,
         }
     }
-    let optional = function.optional_parameters();
-    supplied
-        .iter()
-        .all(|key| unbound.contains(key) || optional.contains(key))
-        && (dynamic || unbound.iter().all(|key| supplied.contains(key)))
+    function.accepts_binding(args.args.len(), supplied.iter().copied(), dynamic)
 }
 
 fn accepts_helper_call(

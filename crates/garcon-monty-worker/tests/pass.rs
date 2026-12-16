@@ -1105,6 +1105,53 @@ fn with_libraries(
 }
 
 #[test]
+fn unpack_before_named_keywords_preserves_evaluation_order() {
+    let event = run(
+        "values = ['body', '1700000000000002']\nreturn send_message(**{'recipients': values.pop()}, body=values.pop())",
+    );
+    assert!(
+        matches!(&event, Event::Call { request } if request.args == [Argument::Data {
+            value: json!({"recipients": "1700000000000002", "body": "body"})
+        }]),
+        "{event:?}"
+    );
+}
+
+#[test]
+fn failed_unpack_prevents_later_host_calls() {
+    for source in [
+        "return start_chat(**{}['missing'], prompt=tickets.create('unexpected')['ticket_id'])",
+        "bad = 1\nreturn start_chat(**bad, prompt=tickets.create('unexpected')['ticket_id'])",
+    ] {
+        let event = run(source);
+        assert!(
+            matches!(&event, Event::Failed { diagnostic } if diagnostic.code == DiagnosticCode::Runtime),
+            "{source}: {event:?}"
+        );
+    }
+}
+
+#[test]
+fn a_nested_keyword_error_keeps_its_own_location_after_a_host_reply() {
+    let mut worker = Worker::new(Profile::Interactive);
+    let first = worker.start("return start_chat(chat_id(),\n    title=str([]))");
+    assert!(matches!(first, Event::Call { .. }));
+    let event = worker.send(Command::Reply {
+        call: 1,
+        value: HostValue::Data {
+            value: json!("1700000000000001"),
+        },
+    });
+    assert!(
+        matches!(&event, Event::Failed { diagnostic }
+            if diagnostic.code == DiagnosticCode::InvalidArgument
+                && (diagnostic.line, diagnostic.column) == (2, 11)),
+        "{event:?}"
+    );
+    worker.end();
+}
+
+#[test]
 fn keyword_binding_preserves_evaluation_order_and_the_callers_mapping() {
     let mut worker = Worker::new(Profile::Interactive);
     let first = worker.start(

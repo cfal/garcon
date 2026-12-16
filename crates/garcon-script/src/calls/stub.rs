@@ -24,7 +24,7 @@ fn collect_signatures<'a>(
 fn check_signatures(function: ScriptFunction, signatures: &[&StmtFunctionDef]) {
     let name = function.qualified_name();
     let mut keywords = BTreeSet::new();
-    let mut always_required: BTreeSet<_> = function.optional_parameters().iter().copied().collect();
+    let mut variants = Vec::new();
     for signature in signatures {
         let overloaded = matches!(signature.decorator_list.as_slice(), [decorator]
             if matches!(&decorator.expression, Expr::Name(n) if n.id.as_str() == "overload"));
@@ -48,26 +48,45 @@ fn check_signatures(function: ScriptFunction, signatures: &[&StmtFunctionDef]) {
             })
             .collect();
         assert_eq!(required, function.required_parameters(), "{name}");
+        let mut allowed = BTreeSet::new();
+        let mut required = BTreeSet::new();
         for arg in &params.kwonlyargs {
             assert!(arg.parameter.annotation.is_some(), "{name}");
-            keywords.insert(arg.parameter.name.as_str());
+            let key = arg.parameter.name.as_str();
+            keywords.insert(key);
+            assert!(allowed.insert(key), "{name} repeats {key}");
+            if let Some(default) = arg.default.as_deref() {
+                assert!(matches!(default, Expr::EllipsisLiteral(_)), "{name} {key}");
+            } else {
+                required.insert(key);
+            }
         }
-        always_required.retain(|key| {
-            params
-                .kwonlyargs
-                .iter()
-                .any(|arg| arg.parameter.name.as_str() == *key && arg.default.is_none())
-        });
+        variants.push((required, allowed));
     }
-    assert!(
-        always_required.is_empty(),
-        "{name} requires {always_required:?}"
-    );
-    assert_eq!(
-        keywords,
-        function.optional_parameters().iter().copied().collect(),
-        "{name}"
-    );
+    let options = function.optional_parameters();
+    assert_eq!(keywords, options.iter().copied().collect(), "{name}");
+    for mask in 0..(1 << options.len()) {
+        let supplied = options
+            .iter()
+            .enumerate()
+            .filter_map(|(i, key)| (mask & (1 << i) != 0).then_some(*key))
+            .collect::<BTreeSet<_>>();
+        let fields = function
+            .required_parameters()
+            .iter()
+            .copied()
+            .chain(supplied.iter().copied())
+            .map(|key| (key.to_owned(), serde_json::Value::Null))
+            .collect();
+        let matches_stub = variants.iter().any(|(required, allowed)| {
+            required.is_subset(&supplied) && supplied.is_subset(allowed)
+        });
+        assert_eq!(
+            function.accepts_fields(&fields),
+            matches_stub,
+            "{name} {supplied:?}"
+        );
+    }
 }
 
 #[test]
