@@ -7,6 +7,12 @@ use crate::test_support::{
     stored_repository, until,
 };
 
+impl ReviewRunner {
+    pub(crate) fn timer_armed_for_test(&self, id: &str) -> bool {
+        self.timers.borrow().contains_key(id)
+    }
+}
+
 const WAIT: Duration = Duration::from_secs(5);
 
 #[tokio::test]
