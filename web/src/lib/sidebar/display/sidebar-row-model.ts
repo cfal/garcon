@@ -287,7 +287,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 		if (input.sortMode === 'recent') {
 			const difference =
 				Number(right.status === 'draft') - Number(left.status === 'draft') ||
-				forest.branches.get(b)!.activity - forest.branches.get(a)!.activity;
+				forest.branches.get(b)!.sortActivity - forest.branches.get(a)!.sortActivity;
 			if (difference)
 				return band === 'pinned' && input.pinnedInsertPosition === 'bottom'
 					? -difference

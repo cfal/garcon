@@ -450,12 +450,14 @@ describe('event router integration', () => {
 		'updates a background chat activity status to %s through normalize + filter + handler',
 		(activityStatus) => {
 			const stores = createStores();
+			const activeOrderAt = activityStatus === 'working' ? TS : undefined;
 			renderRouterWithRawMessages(
-				[{ type: 'chat-activity-updated', chatId: 'chat-b', activityStatus }],
+				[{ type: 'chat-activity-updated', chatId: 'chat-b', activityStatus, activeOrderAt }],
 				stores,
 			);
 			expect(stores.sessions.patchChat).toHaveBeenCalledExactlyOnceWith('chat-b', {
 				activityStatus,
+				activeOrderAt,
 			});
 			expect(stores.lifecycle.markTurnRunning).not.toHaveBeenCalled();
 		},

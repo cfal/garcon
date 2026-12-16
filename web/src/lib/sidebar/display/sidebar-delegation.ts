@@ -5,6 +5,7 @@ export interface SidebarBranch {
 	parentId: string | null;
 	children: string[];
 	activity: number;
+	sortActivity: number;
 	descendants: number;
 	unread: number;
 	processing: number;
@@ -28,10 +29,15 @@ export function buildSidebarDelegationForest(
 	const branches = new Map<string, SidebarBranch>();
 	for (const chat of byId.values()) {
 		const parent = options.nestDelegatedChats ? chat.parentChatId : null;
+		const activity = chatActivityTimeMs(chat);
+		const sortActivity = chat.isProcessing && chat.activeOrderAt
+			? chatActivityTimeMs({ id: chat.id, createdAt: chat.createdAt, lastActivityAt: chat.activeOrderAt })
+			: activity;
 		branches.set(chat.id, {
 			parentId: parent && byId.has(parent) ? parent : null,
 			children: [],
-			activity: chatActivityTimeMs(chat),
+			activity,
+			sortActivity,
 			descendants: 0,
 			unread: Number(chat.isUnread),
 			processing: Number(chat.isProcessing),
@@ -103,6 +109,7 @@ export function buildSidebarDelegationForest(
 		if (branch.parentId === null) continue;
 		const parent = branches.get(branch.parentId)!;
 		parent.activity = Math.max(parent.activity, branch.activity);
+		parent.sortActivity = Math.max(parent.sortActivity, branch.sortActivity);
 		parent.descendants += branch.descendants + 1;
 		parent.unread += branch.unread;
 		parent.processing += branch.processing;

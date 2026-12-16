@@ -54,6 +54,7 @@ export interface ChatSessionRecord {
 	isProcessing: boolean;
 	processingPhase: ChatProcessingPhase | null;
 	activityStatus: ChatActivityStatus | null;
+	activeOrderAt?: string;
 	canReloadFromNativeHistory: boolean;
 	isUnread: boolean;
 	status: ChatStatus;
