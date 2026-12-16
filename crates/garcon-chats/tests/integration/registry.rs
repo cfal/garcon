@@ -1111,6 +1111,12 @@ async fn a_prepared_removal_of_an_absent_chat_changes_nothing() {
                     .await
                     .unwrap()
             );
+            assert!(
+                !registry
+                    .remove_chat_prepared(&format!(" {LOCAL}"), ChatRemovalReason::UserDeletion)
+                    .await
+                    .unwrap()
+            );
             assert!(!prepared.get(), "an absent chat is never prepared");
             assert!(registry.has_chat(LOCAL));
         })

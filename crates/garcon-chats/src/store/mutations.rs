@@ -552,23 +552,27 @@ impl ChatRegistry {
             return self.remove_chat(chat_id, reason);
         };
         self.persistence.check()?;
-        let Some((id, incarnation)) = self.removal_target(chat_id) else {
-            return Ok(false);
+        let (id, incarnation) = {
+            let state = self.state.borrow();
+            let Some((id, stored)) = state.snapshot.sessions.get_key_value(chat_id) else {
+                return Ok(false);
+            };
+            (id.clone(), stored.incarnation.clone())
         };
-        let prepared = prepare(id).await;
-        if self
-            .removal_target(chat_id)
-            .is_none_or(|(_, current)| !Rc::ptr_eq(&current, &incarnation))
-        {
+        let prepared = prepare(id.clone()).await;
+        if !self.is_removal_target(&id, &incarnation) {
             return Ok(false);
         }
-        self.remove_chat_with(chat_id, reason, prepared)
+        self.remove_chat_with(&id, reason, prepared)
     }
 
-    fn removal_target(&self, chat_id: &str) -> Option<(ChatId, Rc<()>)> {
-        let state = self.state.borrow();
-        let (id, stored) = state.snapshot.sessions.get_key_value(chat_id)?;
-        Some((id.clone(), stored.incarnation.clone()))
+    fn is_removal_target(&self, chat_id: &ChatId, incarnation: &Rc<()>) -> bool {
+        self.state
+            .borrow()
+            .snapshot
+            .sessions
+            .get(chat_id)
+            .is_some_and(|stored| Rc::ptr_eq(&stored.incarnation, incarnation))
     }
 
     fn remove_chat_with(
