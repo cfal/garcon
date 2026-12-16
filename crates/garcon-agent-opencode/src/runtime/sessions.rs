@@ -476,7 +476,16 @@ impl OpenCodeRuntime {
         }
         .await;
         test_fault::maybe_panic("opencode.session_abort.settle");
-        session.borrow_mut().aborting = Some(false);
+        {
+            let mut data = session.borrow_mut();
+            if data.turn != *turn {
+                return false;
+            }
+            data.aborting = Some(false);
+            if !runtime.is_current_session(id, session) || data.status != SessionStatus::Running {
+                return false;
+            }
+        }
         if let Err(failure) = result {
             let message = "OpenCode session abort failed";
             let fields = log_fields([
@@ -492,16 +501,11 @@ impl OpenCodeRuntime {
         {
             let mut data = session.borrow_mut();
             data.provider_work_requires_quiescence = false;
-            if !runtime.is_current_session(id, session)
-                || data.status != SessionStatus::Running
-                || data.turn != *turn
-            {
-                return false;
-            }
             data.status = SessionStatus::Aborted;
             data.deferred_terminal = None;
             data.last_activity_at = runtime.now();
         }
+        runtime.steering.stage_pending_cleanup(session);
         runtime.routes.retire_turn(turn);
         runtime.decisions.cancel_for_session(id, "aborted");
         let operation = turn.borrow().operation.clone();

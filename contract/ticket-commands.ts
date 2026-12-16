@@ -38,10 +38,6 @@ export type TicketMutationPayload =
   | { readonly action: 'link' | 'unlink'; readonly ticketId: string; readonly expectedRevision: number;
       readonly targetId: string; readonly targetRevision: number; readonly kind: TicketLinkKind };
 
-export type MarkupTicketMutationPayload =
-  | Exclude<TicketMutationPayload, { readonly action: 'create' }>
-  | { readonly action: 'create'; readonly input: TicketCreateFields & { readonly project?: string } };
-
 export interface HttpTicketMutationRequest {
   readonly requestId: string;
   readonly expectedStoreId: string;
@@ -90,7 +86,7 @@ function nullableTicketId(value: unknown): string | null {
   return value === null ? null : ticketId(value);
 }
 
-export function parseMarkupTicketMutationPayload(value: unknown): MarkupTicketMutationPayload {
+export function parseTicketMutationPayload(value: unknown): TicketMutationPayload {
   const raw = ticketRecord(value, ['action', 'input', 'ticketId', 'expectedRevision', 'patch',
     'resolution', 'comment', 'body', 'commentId', 'targetId', 'targetRevision', 'kind']);
   if (raw.action === 'create') {
@@ -103,7 +99,7 @@ export function parseMarkupTicketMutationPayload(value: unknown): MarkupTicketMu
       labels: input.labels === undefined ? [] : ticketLabels(input.labels),
       assignee: input.assignee === undefined ? null : nullableOwner(input.assignee),
       parentId: input.parentId === undefined ? null : nullableTicketId(input.parentId),
-      ...(input.project !== undefined ? { project: ticketProject(input.project) } : {}),
+      project: ticketProject(input.project),
     } };
   }
   const target = ticketId(raw.ticketId);
@@ -142,12 +138,6 @@ export function parseMarkupTicketMutationPayload(value: unknown): MarkupTicketMu
     default:
       return ticketInvalid('Unknown ticket mutation.');
   }
-}
-
-export function parseTicketMutationPayload(value: unknown): TicketMutationPayload {
-  const payload = parseMarkupTicketMutationPayload(value);
-  if (payload.action !== 'create') return payload;
-  return { action: 'create', input: { ...payload.input, project: ticketProject(payload.input.project) } };
 }
 
 export function parseHttpTicketMutationRequest(value: unknown): HttpTicketMutationRequest {

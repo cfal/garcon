@@ -931,7 +931,7 @@ by reload, continuation/fork seeding, and adoption.
 | Kind | Writer | Rendered |
 | --- | --- | --- |
 | `user-input` | core | yes |
-| `notice` | core, including `add-row`, chat-ID discovery, and accepted producer advisories | yes, except the ledger-private chat-ID request row |
+| `notice` | core, including `add-row`, chat-ID discovery, and accepted producer advisories | yes, except ledger-private request notices |
 | `agent-switch` | core | yes |
 | `permission-resolved` | core | specialized |
 | `provider-row` | integration | yes |
@@ -967,10 +967,9 @@ Kind semantics:
   `{type: 'carryover-migration-quarantine', artifactId, errorCode}`; it has no
   action. The typed detail is how the frozen projection preserves this notice
   while dropping ordinary notices, because the loss cannot be repaired by
-  Reload. Every chat-ID request also creates the ledger-private support detail
-  `{type: 'chat-id-request'}` at the marker timestamp. It is dropped by the
-  server presentation boundary and enters no public or conversational fold,
-  but remains native-activity evidence. Accepted disclosure uses the shared
+  Reload. The private `script-request` and `chat-id-request` notices remain
+  native-activity evidence. The server presentation boundary excludes both
+  from public and conversational folds. Accepted disclosure uses the shared
   `{type: 'chat-id-disclosure'}` detail; disabled or failed delivery uses
   `{type: 'chat-id-discovery-failure', reason}`. Those outcome notices are
   presentation-only diagnostics: they render, replay, share, and export, but
@@ -1003,13 +1002,39 @@ Kind semantics:
   explicit provider-specific message type from `contract/chat-types.ts`). An
   `ErrorMessage` is presentation-only even though its integration provenance
   keeps it in this row kind; every other provider row is conversational.
-  Streaming deltas are overlay, never rows. Core recognizes only an assistant
-  message beginning exactly with `<garcon-get-chat-id />`, removes that prefix
-  and leading remainder whitespace before append, and omits the provider row
-  when no non-whitespace remainder exists. The original `providerMeta` remains
-  attached to a cleaned row. Each marker appends a ledger-private
-  `chat-id-request` notice after its cleaned remainder in the same batch.
-  Marker recognition invokes discovery delivery only after that batch commits.
+  Streaming deltas are overlay, never rows. Live publication and native import
+  apply the same rules to each finalized assistant message without structured
+  questions. Retired action tags are inert and stay visible as ordinary text
+  wherever the assistant text is retained.
+  - Core checks for an unfenced, line-start Script candidate first. A single
+    `<garcon-script>…</garcon-script>` frame belongs at either edge of the
+    message on its own line or lines. Once the Script parser recognizes a
+    candidate, even an invalid or mixed frame produces one private
+    `script-request` notice and skips chat-ID extraction for that row.
+    Structural framing errors and mixed frames discard the entire row's text.
+    An unfenced line starting with another Garcon tag outside the frame
+    can trigger this rule even when that tag is inert.
+    A correctly framed Script preserves adjacent prose even if source
+    validation fails. The notice never stores the source.
+  - Otherwise, core strips the exact `<garcon-get-chat-id />` prefix at
+    offset zero and leading whitespace after it, repeating for further
+    prefixes. It also strips exact markers on their own unindented trailing
+    lines, trimming whitespace from the end before each match. An open
+    Markdown code fence or a malformed action envelope recognized by the
+    boundary scanner shields a trailing marker. Inline examples remain text.
+    All matched markers in one row produce one private `chat-id-request`
+    notice. Separate rows keep separate requests.
+  - The same batch stores any nonempty assistant remainder with its original
+    `providerMeta`, followed by the private request notice at the provider
+    timestamp. With no remainder, only the notice is stored. Native import
+    reconstructs these rows without dispatch. Live processing starts after
+    commit. The Script driver merges Scripts and chat-ID requests routed
+    through it in request ordinal order. Category-based chat-ID discovery
+    uses its separate delivery path.
+  - Managed runs retain the request evidence and suppress chat-ID dispatch
+    on both paths. Managed Scripts follow the managed policy. In emit-only
+    workflow runs the ordinary Script driver also skips dispatch. The workflow
+    observer handles committed Script requests and rejects mixed frames.
 - `session`: a newly established native session for this chat. `detail`
   holds `agentSessionId`, encoded native-session ref, seed receipt. The
   latest session row at or after the view's `content_start_ordinal` is
@@ -1249,14 +1274,23 @@ CREATE TRIGGER transcript_view_storage_cleanup AFTER DELETE ON transcript_views 
 - The lookup tables are written in the transaction that appends the row:
   every client message ID (submission idempotency, with the same
   `SQLITE_CONSTRAINT_UNIQUE` on a duplicate), every `session` row, every
-  ticket-command outcome with a string request view and an integral request
-  ordinal, every preamble boundary proof, and a run-outcome marker for every
-  `user-input`, provider `user-message` and `run-ended` row. The view's
-  `last_provider_activity_*` columns record the newest provider-activity row.
-  Facts are derived from the typed row data with the same predicates the
-  version 3 `json_extract` queries used, and a parity test checks each query
-  against that SQL on the same rows. The current session, a submission, a
-  ticket outcome and a boundary proof use indexed lookups and decode at
+  ticket-command or marked Script outcome with a string request view and an
+  integral request ordinal, every preamble boundary proof, and a run-outcome
+  marker for every `user-input`, provider `user-message` and `run-ended` row.
+  The view's `last_provider_activity_*` columns record the newest provider
+  activity row.
+  Only the parent Script result receives the private `ticketSource: true`
+  marker when a ticket write was accepted or its outcome is unknown. Public
+  projection removes the marker. Child completions and imported Script results
+  carry no marker. Older unmarked Script results cannot reliably be
+  distinguished from child completions, so there is no backfill.
+  Script source lookup applies only to V4. The store rejects transcript
+  appends to a legacy ledger, and writable admission requires migration to
+  V4 first. The read-only legacy lookup therefore uses its existing index
+  for historical `ticket-command-outcome` notices only.
+  For legacy rows, a parity test checks the typed lookup predicates against
+  the version 3 `json_extract` queries on the same rows. The current session,
+  a submission, a ticket outcome and a boundary proof use indexed lookups and decode at
   most one block to validate a hit. Selection revisions are filtered within
   the ownership epoch. The provider watermark is a column read, and
   `last_run_outcome` is one indexed marker query at any watermark.
@@ -2238,7 +2272,7 @@ presentation-only in every consumer fold.
 | `user-input` | yes | yes | candidate | yes, excluding current-prompt rows | yes | yes |
 | conversational `provider-row` | yes | yes | candidate | yes | yes | yes |
 | error `provider-row` | yes | no | no | no | yes | yes |
-| ledger-private `chat-id-request` notice | no | no | no | no | no | no |
+| ledger-private request notice | no | no | no | no | no | no |
 | typed `preamble-application` notice | yes | no | no | no | yes | yes |
 | typed `preamble-selection-changed` notice | yes | no | no | no | yes | yes |
 | every other `notice` | yes | no | no | no | yes | yes |
@@ -2252,8 +2286,8 @@ server event and enters no ledger page, replay, search result, preview, share,
 model context, carryover, or export.
 
 - **Rendering** shows conversational rows, public notices, provider errors,
-  and specialized permission rows; the ledger-private chat-ID request notice
-  is filtered at this shared server boundary. Turn state derives from
+  and specialized permission rows. The shared server boundary filters out
+  private request notices. Turn state derives from
   `run-ended` rows and live execution state. Late content renders in observed
   order.
 - **Search** indexes conversational content only, keyed
@@ -2313,7 +2347,7 @@ model context, carryover, or export.
   watermark and folds raw ledger rows into export entries. It includes
   `user-input`, every rendered `provider-row`, every public `notice`,
   `agent-switch`, permission lifecycle, and `run-ended`; it excludes the
-  ledger-private chat-ID request and support-only `session` rows. Entry objects
+  private request notices and support-only `session` rows. Entry objects
   contain the durable ordinal and projected message or
   sanitized terminal detail, never `providerMeta`, so storage-private metadata
   and native refs/paths are unreachable to renderers by construction. A raw
@@ -2415,10 +2449,10 @@ One strict rule, single mode:
 The provider watermark is the latest native-evidence row for that session:
 `provider-row`, `session`, provider-origin `run-ended`, integration-emitted
 permission rows, user inputs without a `clientMessageId`, and notices that
-record native activity. These include chat-ID requests, disclosures and
-disabled discovery, inter-agent sends and received messages, agent and
-ticket command requests, and command rejection inputs. Start, resume,
-schedule and ticket outcomes count only with `nativeResultInput: true`.
+record native activity. These include Script requests, chat-ID requests,
+disclosures and disabled discovery, received inter-agent messages, historical
+send, agent and ticket requests, and command rejection inputs. Start, resume,
+schedule, ticket and Script outcomes count only with `nativeResultInput: true`.
 The chat-ID request carries the marker's provider timestamp; disclosure
 reconstructs a provider-native control input; disabled discovery is
 synchronously anchored to the same request. Other user inputs and notices,
@@ -2618,10 +2652,9 @@ are unaffected because they are self-contained snapshots.
 
 Native import treats an exact synthetic chat-ID disclosure input as server
 control rather than user conversation and reconstructs a typed disclosure
-notice at its provider timestamp. It applies the same assistant request-marker
-canonicalization and reconstructs the ledger-private request row without
-dispatching control. A marker-only native entry therefore remains hidden
-provider evidence without fabricating an outcome.
+notice at its provider timestamp. Import follows the same Script-first
+assistant rules as live publication. A request-only entry remains hidden
+provider evidence without dispatch or a fabricated outcome.
 Live success and failure notices start from the requesting provider row's
 timestamp and clamp forward to the current provider watermark so asynchronous
 delivery cannot regress it. A manual Reload reconstructs success from the exact
@@ -3403,7 +3436,7 @@ The catalog cites this revision, but its inventory is not repeated here.
   `{requestId, incarnation}` payload as the sole public UUID, while an encode
   assertion proves the durable key remains `incarnation`.
 - **Read folds**: the section 9 matrix as executable assertions per surface;
-  the ledger-private chat-ID request is hidden from every public and
+  private request notices are hidden from every public and
   conversational fold, while ordinary, CLI, and producer advisories remain
   notice rows; provider errors
   remain presentation-only provider rows, and rendered notice and error titles

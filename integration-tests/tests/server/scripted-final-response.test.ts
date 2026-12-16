@@ -1,12 +1,11 @@
+import { admission, childResult, enableAgentScripts } from '../../support/agent-scripts.js';
 import { cliConnectionArguments, spawnCli } from '../../support/cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
 import { parseAgentTurnReceipt } from '../../../contract/agent-turn-receipt.js';
-import { parseGarconCommandResult } from '../../../contract/garcon-command-results.js';
-import { escapeGarconXmlText } from '../../../contract/garcon-command-envelope.js';
 import { CODEX_MODELS } from '../../../contract/models.js';
 import type { StartChatCommandRequest } from '../../../contract/chat-command-contracts.js';
-import type { AgentRunFinishedMessage } from '../../../contract/ws-events.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { startupPhases } from '../../support/delegated-start-progress.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
@@ -24,9 +23,30 @@ import { startScriptedOpenCodeTestEnvironment, scriptedOpenCodeStartRequest } fr
 interface FinalResponseEnvironment {
   options: IntegrationFixtureOptions;
   start(input: { chatId: string; projectPath: string; command: string }): StartChatCommandRequest;
-  script(commentary: string, final: string): void;
+  script(commentary: string, final: string, onAdmission?: (input: string) => void): void;
+  reply(response: (input: string) => string): void;
   settled(): void;
   dispose(): void | Promise<void>;
+}
+
+function scriptChild<T>(enqueue: (turn: (request: { lastUserText: string }) => Promise<T[]>) => void,
+  text: (value: string) => T, progress: T[], onAdmission?: (input: string) => void) {
+  if (!onAdmission) {
+    enqueue(async () => progress);
+    return;
+  }
+  const admitted = Promise.withResolvers<void>();
+  const respond = async ({ lastUserText }: { lastUserText: string }) => {
+    if (lastUserText.includes('<garcon-script-result>')) {
+      onAdmission(lastUserText);
+      admitted.resolve();
+      return [text('Synthetic acknowledgment observed.')];
+    }
+    await admitted.promise;
+    return progress;
+  };
+  enqueue(respond);
+  enqueue(respond);
 }
 
 async function environmentFor(agent: string): Promise<FinalResponseEnvironment> {
@@ -34,24 +54,27 @@ async function environmentFor(agent: string): Promise<FinalResponseEnvironment> 
     const model = CODEX_MODELS.DEFAULT;
     const environment = await startScriptedCodexTestEnvironment({ model });
     return { options: environment, start: (input) => ({ ...liveCodexStartRequest(input), model }),
-      script(commentary, final) {
-        environment.model.scriptTurn([{ ...codexAssistantMessage(commentary), phase: 'commentary' },
-          codexExecCommandCall('synthetic_tool', 'printf synthetic')]);
+      reply: response => environment.model.scriptTurn(request => [codexAssistantMessage(response(request.lastUserText))]),
+      script(commentary, final, onAdmission) {
+        scriptChild(turn => environment.model.scriptTurn(turn), codexAssistantMessage, [{ ...codexAssistantMessage(commentary), phase: 'commentary' },
+          codexExecCommandCall('synthetic_tool', 'printf synthetic')], onAdmission);
         environment.model.scriptTurn([{ ...codexAssistantMessage(final), phase: 'final_answer' }]);
       }, settled: () => environment.model.assertSettled(), dispose: () => environment.dispose() };
   }
   if (agent === 'claude') {
     const environment = await startScriptedClaudeTestEnvironment();
     return { options: environment, start: (input) => ({ ...liveClaudeStartRequest(input), model: 'haiku' }),
-      script(commentary, final) {
-        environment.model.scriptTurn([claudeText(commentary), claudeToolUse('synthetic_tool', 'Bash', { command: 'printf synthetic' })]);
+      reply: response => environment.model.scriptTurn(request => [claudeText(response(request.lastUserText))]),
+      script(commentary, final, onAdmission) {
+        scriptChild(turn => environment.model.scriptTurn(turn), claudeText, [claudeText(commentary), claudeToolUse('synthetic_tool', 'Bash', { command: 'printf synthetic' })], onAdmission);
         environment.model.scriptTurn([claudeText(final)]);
       }, settled: () => environment.model.assertSettled(), dispose: () => environment.dispose() };
   }
   const environment = agent === 'pi' ? startScriptedPiTestEnvironment() : startScriptedOpenCodeTestEnvironment();
   return { options: environment, start: agent === 'pi' ? scriptedPiStartRequest : scriptedOpenCodeStartRequest,
-    script(commentary, final) {
-      environment.model.scriptTurn([chatCompletionsText(commentary), chatCompletionsToolUse('synthetic_tool', 'bash', { command: 'printf synthetic' })]);
+    reply: response => environment.model.scriptTurn(request => [chatCompletionsText(response(request.lastUserText))]),
+    script(commentary, final, onAdmission) {
+      scriptChild(turn => environment.model.scriptTurn(turn), chatCompletionsText, [chatCompletionsText(commentary), chatCompletionsToolUse('synthetic_tool', 'bash', { command: 'printf synthetic' })], onAdmission);
       environment.model.scriptTurn([chatCompletionsText(final)]);
     }, settled: () => environment.model.assertSettled(), dispose: () => environment.dispose() };
 }
@@ -100,53 +123,65 @@ for (const agent of ['claude', 'codex', 'pi', 'opencode']) {
     } finally { await environment.dispose(); }
   }, 120_000);
 
-  (agent !== 'opencode' || process.platform === 'linux' ? test : test.skip)(`${agent} markup start and resume return finals without commentary`, async () => {
+  (agent !== 'opencode' || process.platform === 'linux' ? test : test.skip)(`${agent} script start and resume return finals without commentary`, async () => {
     const environment = await environmentFor(agent);
+    let failure: unknown;
     try {
-      await withCliFixture(`${agent}-markup-final-response`, async (fixture) => {
+      await withCliFixture(`${agent}-script-final-response`, async (fixture) => {
+        await enableAgentScripts(fixture, { start_chat: 'allow', resume_chat: 'allow' });
         const parent = fixture.newChatId();
-        const parentAgent = fixture.directAgents.openAiResponses;
-        const parentModel = fixture.fakeProviders.openAiResponses;
-        let emission = parentModel.holdNext({ lastUserText: 'Synthetic delegation request.' });
-        const started = environment.start({ chatId: fixture.newChatId(), projectPath: fixture.executionDirs.project, command: 'Synthetic child task.' });
-        await fixture.client.startChat({
-          ...fixture.client.directStartRequest({ chatId: parent, projectPath: fixture.executionDirs.project,
-            agent: parentAgent, content: 'Synthetic delegation request.' }),
-          permissionMode: 'bypassPermissions',
-        });
-        await emission.received;
-        let child = '';
+        const cursor = fixture.client.markEvents();
+        environment.reply(() => '<garcon-script>return start_chat("Synthetic child task.", ref="final-start", notify=True)</garcon-script>');
+        const turns: ReturnType<typeof admission>[] = [];
         for (const mode of ['start', 'resume']) {
           const final = `Synthetic ${mode} final A.\n\nSynthetic final B.`;
           const commentary = `Synthetic ${mode} progress excluded from the result.`;
-          const childEvents = fixture.client.markEvents();
-          environment.script(commentary, final);
-          const ack = parentModel.holdNext({ lastUserTextIncludes: 'status="accepted"' });
-          const result = parentModel.holdNext({ lastUserTextIncludes: 'status="completed"' });
-          emission.releaseText(mode === 'start'
-            ? `<garcon-start-agent ref="final-start" agent="${agent}" model="${escapeGarconXmlText(started.model)}" reasoning-effort="${started.thinkingMode}">Synthetic child task.</garcon-start-agent>`
-            : `<garcon-resume-agent ref="final-resume" chat-id="${child}">Synthetic child follow-up.</garcon-resume-agent>`);
-          const admission = parseGarconCommandResult((await ack.received).lastUserText);
-          if (admission?.status !== 'accepted' || !('chatId' in admission)) throw new Error('Missing child admission');
-          child = admission.chatId;
-          ack.releaseText('Synthetic acknowledgment observed.');
-          await fixture.client.waitForEvent((event): event is AgentRunFinishedMessage =>
-            event.type === 'agent-run-finished' && event.chatId === child,
-          'delegated child turn completed', { afterIndex: childEvents, timeoutMs: 60_000 });
-          const terminal = parseGarconCommandResult((await result.received).lastUserText);
-          expect(terminal).toMatchObject({ status: 'completed', chatId: child,
-            output: { availability: 'available', completeness: 'complete', text: final } });
-          const transcript = assistantContents((await fixture.client.getMessages(child)).messages);
-          expect(transcript).toContain(commentary);
-          expect(transcript).toContain(final);
-          expect(await startupPhases(fixture, child)).toEqual(['preparing-context', 'starting-agent', 'started']);
-          emission = result;
+          environment.script(commentary, final, input => {
+            turns.push(admission(input, `final-${mode}`, `${mode}_chat`));
+          });
+          environment.reply(input => {
+            const admitted = turns.at(-1);
+            if (!admitted) throw new Error('Missing child admission');
+            expect(childResult(input)).toMatchObject({ ...admitted, status: 'completed',
+              output: { availability: 'available', completeness: 'complete', text: final } });
+            return mode === 'start'
+              ? `<garcon-script>return resume_chat("${admitted.chatId}", "Synthetic child follow-up.", ref="final-resume", notify=True)</garcon-script>`
+              : 'Synthetic final results observed.';
+          });
         }
-        const cursor = fixture.client.markEvents();
-        emission.releaseText('Synthetic final results observed.');
-        await fixture.client.waitForProcessing(parent, false, { afterIndex: cursor });
+        await fixture.client.startChat(environment.start({ chatId: parent, projectPath: fixture.executionDirs.project,
+          command: 'Synthetic delegation request.' }));
+        const answer = await fixture.client.waitForEvent((event): event is ChatMessagesMessage =>
+          event.type === 'chat-messages' && event.chatId === parent && event.messages.some(({ message }) =>
+            (message.type === 'assistant-message' && message.content === 'Synthetic final results observed.')
+            || (message.type === 'transcript-notice' && message.detail?.type === 'script-outcome' && message.detail.status !== 'ok')),
+        'final child callback acknowledged', { afterIndex: cursor, timeoutMs: 90_000 });
+        expect(answer.messages.map(row => row.message)).toContainEqual(expect.objectContaining({
+          type: 'assistant-message', content: 'Synthetic final results observed.',
+        }));
+        await fixture.client.waitForTurnTerminal(parent, undefined, { afterIndex: fixture.client.events().indexOf(answer) + 1 });
+        expect(turns).toHaveLength(2);
+        const child = turns[0]!.chatId;
+        expect(turns[1]!.chatId).toBe(child);
+        expect(turns[1]!.turnId).not.toBe(turns[0]!.turnId);
+        const transcript = assistantContents((await fixture.client.getMessages(child)).messages);
+        for (const mode of ['start', 'resume']) {
+          expect(transcript).toContain(`Synthetic ${mode} progress excluded from the result.`);
+          expect(transcript).toContain(`Synthetic ${mode} final A.\n\nSynthetic final B.`);
+        }
+        expect(await startupPhases(fixture, child)).toEqual(['preparing-context', 'starting-agent', 'started']);
         environment.settled();
       }, environment.options);
-    } finally { await environment.dispose(); }
+    } catch (error) {
+      failure = error;
+      throw error;
+    } finally {
+      try {
+        await environment.dispose();
+      } catch (cleanup) {
+        if (!failure) throw cleanup;
+        throw new AggregateError([failure, cleanup], 'Scripted delegation and fixture cleanup failed');
+      }
+    }
   }, 120_000);
 }

@@ -1,16 +1,13 @@
 use garcon_base::interactive_deadline::interactive_deadline_at;
 use garcon_chats::agent_start_controller::{
-    AcceptedAgentStart, AgentStartCommands, AgentStartFailure, AgentStartRequest,
-    AgentStartSnapshot,
+    AcceptedAgentStart, AgentStartFailure, AgentStartRequest, AgentStartSnapshot,
 };
 use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     error_codes::ErrorCode,
     start_selection::{ResolvedModelSelection, ResolvedStartSelection},
 };
-use garcon_execution::{
-    command_ledger::command_ledger_key, start_commands::DelegatedStartCommands,
-};
+use garcon_execution::command_ledger::command_ledger_key;
 use garcon_interface::domain_error::DomainError;
 use tokio_util::task::TaskTracker;
 
@@ -78,7 +75,6 @@ async fn submit_snapshot(
     view: &TranscriptViewId,
 ) -> Result<AcceptedAgentStart, AgentStartFailure> {
     let commands = &controller.chats().execution.start_commands;
-    let delegated = DelegatedStartCommands::new(commands.clone(), TaskTracker::new());
     let request = AgentStartRequest {
         selection: ResolvedStartSelection {
             model_selection: ResolvedModelSelection {
@@ -115,8 +111,20 @@ async fn submit_snapshot(
         .chat_mutation_lock
         .run_exclusive_many(&[&source, &target], || async {
             let deadline = interactive_deadline_at((commands.support.now)());
-            delegated
-                .submit_agent_command_start_locked(request, &signal, deadline)
+            commands
+                .submit_script_start_locked(
+                    request,
+                    garcon_execution::start_commands::ApprovedScriptStart {
+                        permissions: Default::default(),
+                        guard: ScriptControlCheck::new(|| true),
+                        preambles: Vec::new(),
+                        reference: None,
+                        exact_target_approval: false,
+                    },
+                    &signal,
+                    deadline,
+                    TaskTracker::new(),
+                )
                 .await
         })
         .await

@@ -12,6 +12,7 @@ use crate::{
     },
     directories::LEGACY_LEDGER_FILENAME,
     errors::LedgerError,
+    garcon_command_request::script_request_notice,
     ledger_v4::queries::TICKET_OUTCOME_LOOKUP_SQL,
     sqlite_operations::LedgerResult,
     store::{LedgerAdmissionError, StageViewInput, TranscriptLedgerStore, TranscriptReadSignal},
@@ -752,6 +753,97 @@ async fn migrates_schema_v1_transactionally_on_lazy_open_without_rewriting_row_a
         assert_eq!(version, 3);
     }
 })
+        .await;
+}
+
+#[tokio::test]
+async fn resolves_only_the_parent_ticket_write_even_when_a_child_finishes_first() {
+    use crate::{
+        presentation::ledger_row_to_message,
+        service::{TranscriptLedgerService, TranscriptNoticeInput},
+    };
+    use garcon_contract::{
+        chat_types::ChatMessage,
+        script::ScriptReturn,
+        script_result::{
+            ScriptEffect, ScriptEffectStatus, ScriptPersistStatus, ScriptResultEnvelope,
+        },
+    };
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let view = "11111111-1111-4111-8111-111111111111";
+            let view_id = transcript_view_id(view).unwrap();
+            let _pin = initialize(&store, CHAT_ID, view, &[script_request_notice(AT)]).await;
+            let ledger = TranscriptLedgerService::new(store.clone(), Default::default());
+            let result = ScriptResultEnvelope::success(
+                view.into(),
+                1,
+                ScriptReturn::Silent,
+                ScriptPersistStatus::Unchanged,
+            )
+            .with_effects(vec![ScriptEffect::TicketWrite {
+                call_index: 0,
+                status: ScriptEffectStatus::Accepted,
+                reference: None,
+                receipt: Some(
+                    garcon_contract::garcon_ticket_result::TicketMutationReceipt {
+                        store_id: view.into(),
+                        ticket_id: "G-1".into(),
+                        revision: 1,
+                        status: garcon_contract::tickets::TicketStatus::Open,
+                        collection_revision: 1,
+                        comment: None,
+                        related_ticket: None,
+                    },
+                ),
+            }]);
+            let (_, detail) = result.notice();
+            ledger
+                .append_notice(
+                    CHAT_ID,
+                    &view_id,
+                    TranscriptNoticeInput {
+                        title: Some("Garcon Script child"),
+                        content: "Script child completed.",
+                        detail: Some(&detail),
+                        at: None,
+                    },
+                )
+                .unwrap();
+            let reader = reader(&store);
+            let source = TicketSource {
+                chat_id: CHAT_ID.into(),
+                transcript_view_id: view.into(),
+                ordinal: 1,
+            };
+            assert_eq!(
+                reader.resolve_ticket_source(&source, None).unwrap(),
+                TicketSourceResolution::OutcomeUnavailable {
+                    chat_id: CHAT_ID.into()
+                }
+            );
+            let parent = ledger
+                .append_script_outcome(CHAT_ID, &view_id, &result)
+                .unwrap();
+            assert_eq!(
+                reader.resolve_ticket_source(&source, None).unwrap(),
+                TicketSourceResolution::Found {
+                    target: TicketSource {
+                        ordinal: parent.ordinal,
+                        ..source
+                    }
+                }
+            );
+            let rows = store.current_rows(CHAT_ID).unwrap();
+            assert!(ledger_row_to_message(CHAT_ID, &rows[0]).is_none());
+            let Some(ChatMessage::Notice(message)) = ledger_row_to_message(CHAT_ID, &parent) else {
+                panic!("Missing public Script notice");
+            };
+            assert_eq!(message.detail, Some(detail));
+        })
         .await;
 }
 

@@ -1,10 +1,7 @@
 import { normalizeGarconCommandBody } from './garcon-command-text.js';
-import { SCHEDULED_PROMPT_MAX_LENGTH } from './scheduled-prompts.js';
 import { TICKET_ACTIONS, type TicketAction } from './ticket-commands.js';
 
 export const GARCON_COMMAND_ENVELOPE_MAX_BYTES = 64 * 1024;
-export const GARCON_SCHEDULE_NAME = 'garcon-schedule';
-export const GARCON_ELEMENT_PREFIX = '<garcon-';
 const encoder = new TextEncoder();
 const INVALID_TEXT_CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u;
 const MARKDOWN_FENCE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)\r?$/;
@@ -31,7 +28,7 @@ export interface GarconEnvelopeSpan {
   readonly end: number | null;
 }
 
-export function garconEnvelopeCommandAt(content: string, start: number): GarconEnvelopeCommand | null {
+function garconEnvelopeCommandAt(content: string, start: number): GarconEnvelopeCommand | null {
   for (const command of GARCON_ENVELOPE_COMMANDS) {
     const prefix = `<garcon-${command}`;
     if (content.startsWith(prefix, start) && /[\s/>]|^$/.test(content[start + prefix.length] ?? '')) return command;
@@ -69,8 +66,25 @@ export class GarconEnvelopeScanner {
     return span;
   }
 
-  spans(start: number, end: number, isRemovedEnvelope: (span: GarconEnvelopeSpan) => boolean) {
-    return scanGarconEnvelopeSpans(this, start, end, isRemovedEnvelope);
+  shieldsTrailingMarker(start: number, end: number): boolean {
+    let opaqueThrough = start;
+    let fence: { character: string; length: number } | null = null;
+    let cursor = start;
+    while (cursor < end) {
+      const newline = this.content.indexOf('\n', cursor);
+      const lineEnd = newline < 0 ? end : Math.min(newline, end);
+      const delimiter = MARKDOWN_FENCE.exec(this.content.slice(cursor, lineEnd));
+      if (delimiter) {
+        if (!fence) fence = { character: delimiter[1][0], length: delimiter[1].length };
+        else if (delimiter[1][0] === fence.character && delimiter[1].length >= fence.length && !delimiter[2].trim()) fence = null;
+      } else if (!fence && cursor >= opaqueThrough) {
+        const span = this.spanAt(cursor, end);
+        if (span?.end === null) return true;
+        if (span) opaqueThrough = span.end;
+      }
+      cursor = lineEnd + 1;
+    }
+    return fence !== null;
   }
 }
 
@@ -232,51 +246,6 @@ function opaqueMarkupEnd(content: string, start: number, end: number): number | 
   return closeAt < 0 || closeAt + close.length > end ? null : closeAt + close.length;
 }
 
-function scanGarconEnvelopeSpans(
-  scanner: GarconEnvelopeScanner, start: number, end: number,
-  isRemovedEnvelope: (span: GarconEnvelopeSpan) => boolean,
-): {
-  readonly spans: readonly GarconEnvelopeSpan[];
-  readonly openFence: boolean;
-} {
-  const content = scanner.content;
-  const spans: GarconEnvelopeSpan[] = [];
-  let cursor = start;
-  let opaqueThrough = start;
-  let fence: { character: string; length: number } | null = null;
-  while (cursor < end) {
-    const nextLine = content.indexOf('\n', cursor);
-    const lineEnd = nextLine < 0 ? end : Math.min(nextLine, end);
-    const line = content.slice(cursor, lineEnd);
-    const delimiter = MARKDOWN_FENCE.exec(line);
-    if (delimiter) {
-      if (!fence) fence = { character: delimiter[1][0], length: delimiter[1].length };
-      else if (delimiter[1][0] === fence.character && delimiter[1].length >= fence.length && !delimiter[2].trim()) fence = null;
-    } else if (!fence && cursor >= opaqueThrough) {
-      const span = scanner.spanAt(cursor, end);
-      if (span) {
-        spans.push(span);
-        if (span.end === null) return { spans, openFence: false };
-        if (!isRemovedEnvelope(span)) {
-          opaqueThrough = span.end;
-          cursor = lineEnd + 1;
-          continue;
-        }
-        cursor = span.end;
-        if (cursor === end) break;
-        if (content[cursor] === '\n') cursor += 1;
-        else {
-          const followingLine = content.indexOf('\n', cursor);
-          cursor = followingLine < 0 ? end : followingLine + 1;
-        }
-        continue;
-      }
-    }
-    cursor = lineEnd + 1;
-  }
-  return { spans, openFence: fence !== null };
-}
-
 export function decodeGarconXmlText(value: string): string | null {
   if (!value.isWellFormed() || value.includes('<') || INVALID_TEXT_CONTROLS.test(value)) return null;
   if (/&(?!(?:amp|lt|gt|quot|apos);)/u.test(value)) return null;
@@ -308,7 +277,7 @@ function scanGarconEnvelopeOpener(content: string, start: number, end: number): 
   return null;
 }
 
-export function garconEnvelopeOpenerEnd(content: string, start = 0): number {
+function garconEnvelopeOpenerEnd(content: string, start = 0): number {
   const opener = scanGarconEnvelopeOpener(content, start, content.length);
   return opener?.complete ? opener.end : -1;
 }
@@ -333,18 +302,6 @@ export function parseGarconXmlEnvelope(
   return body === null ? null : { ...envelope, body };
 }
 
-export function parseGarconPromptEnvelope(
-  content: string,
-  name: 'garcon-start-agent' | 'garcon-resume-agent',
-  allowedAttributes: readonly string[],
-): GarconCommandEnvelope | null {
-  const envelope = parseGarconEnvelopeFrame(content, name, allowedAttributes);
-  if (!envelope || INVALID_TEXT_CONTROLS.test(envelope.body)) return null;
-  const boundary = scanGarconEnvelopeSpanAt(content, 0, content.length);
-  if (!boundary?.completeFraming || boundary.end !== content.length) return null;
-  return { ...envelope, body: normalizeGarconCommandBody(envelope.body) };
-}
-
 function parseGarconEnvelopeFrame(
   content: string,
   name: string,
@@ -353,10 +310,7 @@ function parseGarconEnvelopeFrame(
   const prefix = `<${name}`;
   if (!content.startsWith(prefix)) return null;
   if (!content.isWellFormed()) return null;
-  const tooLong = name === GARCON_SCHEDULE_NAME
-    ? content.length > SCHEDULED_PROMPT_MAX_LENGTH
-    : encoder.encode(content).byteLength > GARCON_COMMAND_ENVELOPE_MAX_BYTES;
-  if (tooLong) return null;
+  if (encoder.encode(content).byteLength > GARCON_COMMAND_ENVELOPE_MAX_BYTES) return null;
   const openerEnd = garconEnvelopeOpenerEnd(content);
   if (openerEnd < 0) return null;
   const opener = content.slice(prefix.length, openerEnd - 1);

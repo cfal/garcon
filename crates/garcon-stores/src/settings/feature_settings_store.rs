@@ -77,8 +77,7 @@ mod tests {
     }
 
     fn default_commands() -> Value {
-        json!({"enabled": true, "chatIdDiscovery": true, "sendMessage": true, "startAgent": true,
-            "resumeAgent": true, "schedule": true, "tickets": true})
+        json!({"enabled": true, "chatIdDiscovery": true, "tickets": true})
     }
 
     #[tokio::test]
@@ -191,7 +190,7 @@ mod tests {
     async fn persists_the_complete_agent_command_settings_and_emits_one_remote_change() {
         let mut commands = default_commands();
         commands["chatIdDiscovery"] = json!(false);
-        commands["sendMessage"] = json!(false);
+        commands["tickets"] = json!(false);
         assert_feature_change(
             SettingsFeaturePatch {
                 transcript_search: None,
@@ -200,11 +199,7 @@ mod tests {
                     scripts_enabled: false,
                     script_policy_configured: false,
                     chat_id_discovery: false,
-                    send_message: false,
-                    start_agent: true,
-                    resume_agent: true,
-                    schedule: true,
-                    tickets: true,
+                    tickets: false,
                 }),
             },
             json!({"transcriptSearch":{"enabled":false},"agentCommands":commands}),

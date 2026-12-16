@@ -11,7 +11,6 @@ use crate::garcon_command_envelope::{
     escape_garcon_xml_text, parse_garcon_command_envelope, positive_decimal,
 };
 use crate::garcon_command_results::AgentCommandCorrelation;
-use crate::garcon_ticket_command::is_ticket_read_action;
 use crate::ticket_commands::{TICKET_ACTIONS, TicketAction};
 use crate::ticket_query::parse_ticket_list_query;
 use crate::ticket_responses::{parse_ticket_detail, parse_ticket_history_page, parse_ticket_page};
@@ -300,7 +299,11 @@ fn request_identity(value: &Value) -> Result<TicketResultIdentity, TicketValidat
     let Some(command) = value["command"].as_str().and_then(TicketAction::from_wire) else {
         return ticket_invalid("Invalid ticket result command.");
     };
-    let reference = if value.get("ref").is_none() && is_ticket_read_action(&value["command"]) {
+    let reference = if value.get("ref").is_none()
+        && matches!(
+            command,
+            TicketAction::List | TicketAction::Read | TicketAction::History
+        ) {
         None
     } else {
         Some(ticket_ref(&value["ref"])?.to_owned())

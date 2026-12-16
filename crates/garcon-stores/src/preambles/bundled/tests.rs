@@ -5,7 +5,6 @@ use garcon_contract::{
     garcon_commands::extract_garcon_commands,
     preambles::{normalize_preamble, normalize_preamble_definition_input, render_preamble_content},
     template_tokens::{RuntimeTemplateValues, TEMPLATE_VALIDATION_VALUES},
-    ticket_commands::TICKET_ACTIONS,
 };
 use serde_json::{Value, json};
 
@@ -42,7 +41,6 @@ fn example_commands(title: &str) -> Vec<Value> {
             });
             let result =
                 extract_garcon_commands(&message).expect("example parsed as Garcon commands");
-            assert!(result.issues.is_empty(), "{example}: {:?}", result.issues);
             assert!(result.message.is_none(), "{example}: {:?}", result.message);
             result
                 .commands
@@ -53,20 +51,13 @@ fn example_commands(title: &str) -> Vec<Value> {
 }
 
 #[test]
-fn defines_six_valid_unique_disabled_global_entries_within_the_shared_budget() {
+fn defines_two_valid_unique_disabled_global_entries_within_the_shared_budget() {
     let entries = definitions().unwrap();
     assert!(
         entries
             .iter()
             .map(|entry| entry.definition.title.as_str())
-            .eq([
-                "Garcon: Chat identity",
-                "Garcon: Inter-chat messages",
-                "Garcon: Delegated agents",
-                "Garcon: Scheduled prompts",
-                "Garcon: Tickets",
-                "Garcon: Captain",
-            ])
+            .eq(["Garcon: Chat identity", "Garcon: Captain",])
     );
     assert_eq!(
         entries
@@ -97,69 +88,12 @@ fn defines_six_valid_unique_disabled_global_entries_within_the_shared_budget() {
 }
 
 #[test]
-fn teaches_chat_identity_and_message_commands_accepted_by_the_current_grammar() {
+fn teaches_only_identity_bootstrap_and_script_actions() {
     assert_eq!(
         example_commands("Garcon: Chat identity"),
         [json!({"type":"get-chat-id"})]
     );
-    assert_eq!(
-        example_commands("Garcon: Inter-chat messages"),
-        [json!({
-            "type":"send-message","recipients":[CHAT,"1000000000000002"],
-            "hideSender":false,"body":"Build status requested.",
-        })]
-    );
-}
-
-#[test]
-fn teaches_inherited_delegation_resume_stop_and_removal_commands() {
-    let commands = example_commands("Garcon: Delegated agents");
-    assert!(
-        commands
-            .iter()
-            .map(|command| command["type"].as_str().unwrap())
-            .eq(["start-agent", "resume-agent", "stop-agent", "stop-agent"])
-    );
-    for field in ["agentId", "providerId", "model", "reasoningEffort"] {
-        assert_eq!(commands[0].get(field), Some(&Value::Null), "{field}");
-    }
-    assert_eq!(
-        commands[0]["prompt"],
-        "Inspect the requested code, including List<String> and checks && build, and report findings."
-    );
-    assert_eq!(commands[3]["remove"], true);
-}
-
-#[test]
-fn preserves_the_literal_chat_id_token_while_teaching_valid_schedules() {
-    let definition = bundled("Garcon: Scheduled prompts");
-    assert_eq!(definition.content.matches(r"\{{chat_id}}").count(), 2);
-    let rendered = render_preamble_content(&definition.content, &VALUES).unwrap();
-    assert!(!rendered.contains(&format!("for {CHAT}")));
-    assert_eq!(rendered.matches("{{chat_id}}").count(), 2);
-    let commands = example_commands("Garcon: Scheduled prompts");
-    assert!(
-        commands
-            .iter()
-            .map(|command| command["type"].as_str().unwrap())
-            .eq(["schedule"; 3])
-    );
-    assert_eq!(commands[2]["intervalMinutes"], 1_440);
-    assert_eq!(
-        commands[2]["body"],
-        "Send the daily status for {{chat_id}}."
-    );
-}
-
-#[test]
-fn teaches_every_ticket_command_accepted_by_the_current_grammar() {
-    let commands = example_commands("Garcon: Tickets");
-    let mut actions: Vec<_> = commands
-        .iter()
-        .filter_map(|command| command["payload"]["action"].as_str())
-        .collect();
-    actions.sort_unstable();
-    let mut expected = TICKET_ACTIONS.to_vec();
-    expected.sort_unstable();
-    assert_eq!(actions, expected);
+    let captain = bundled("Garcon: Captain");
+    assert!(captain.content.contains("<garcon-get-chat-id />"));
+    assert!(captain.content.contains("<garcon-script>"));
 }

@@ -4,7 +4,7 @@ use serde_json::Value;
 use crate::{
     garcon_agent_result::{
         AgentChildOutcome, AgentChildOutcomeNoticeDetail, AgentChildTerminalOutcome,
-        GARCON_AGENT_OUTPUT_MAX_BYTES, parse_agent_child_outcome,
+        GARCON_AGENT_OUTPUT_MAX_BYTES, parse_child_outcome_fields,
     },
     garcon_command_results::is_command_uuid,
     script::{SCRIPT_MAX_CALLS, ScriptValue},
@@ -75,7 +75,7 @@ pub fn parse_script_child_result_notice(text: &str) -> Option<(String, Transcrip
     raw.insert("type".into(), kind.into());
     raw.insert("async".into(), false.into());
     raw.insert("ref".into(), "script-notification".into());
-    let base = match parse_agent_child_outcome(&raw.into())? {
+    let base = match parse_child_outcome_fields(&raw.into())? {
         AgentChildOutcomeNoticeDetail::AgentStartOutcome(base)
         | AgentChildOutcomeNoticeDetail::AgentResumeOutcome(base) => base,
     };

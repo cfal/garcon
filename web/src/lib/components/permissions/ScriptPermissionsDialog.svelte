@@ -13,6 +13,7 @@
 	import {
 		scriptPermissionGroups,
 		scriptPermissionModes,
+		scriptRuleLockReason,
 		type ScriptMode,
 	} from './script-permission-editor';
 
@@ -57,7 +58,7 @@
 	}
 
 	function changeRule(key: ScriptPermissionKey, choice: ScriptRuleOverride): void {
-		if (mode !== 'custom' || !effective || effective[key].constraint) return;
+		if (mode !== 'custom' || !effective || scriptRuleLockReason(effective[key].constraint)) return;
 		const next = { ...rules };
 		if (choice === 'global') delete next[key];
 		else next[key] = choice;
@@ -96,6 +97,11 @@
 			<p role="status" class="text-sm">{m.common_loading()}</p>
 		{/if}
 		{#if mode && effective}
+			{#if effective.chat_id.constraint === 'workspace-disabled'}
+				<p class="text-sm">{m.script_permissions_master_disabled()}</p>
+			{:else if Object.values(effective).some((rule) => rule.constraint === 'workspace-disabled')}
+				<p class="text-sm">{m.script_permissions_workspace_disabled()}</p>
+			{/if}
 			<PermissionEditor
 				mode={{ value: mode, options: scriptPermissionModes() }}
 				{groups}

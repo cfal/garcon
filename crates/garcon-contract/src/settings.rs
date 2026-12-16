@@ -364,15 +364,7 @@ pub struct TranscriptSearchFeatureSettings {
     pub enabled: bool,
 }
 
-pub const AGENT_COMMAND_SETTING_KEYS: [&str; 7] = [
-    "enabled",
-    "chatIdDiscovery",
-    "sendMessage",
-    "startAgent",
-    "resumeAgent",
-    "schedule",
-    "tickets",
-];
+pub const AGENT_COMMAND_SETTING_KEYS: [&str; 3] = ["enabled", "chatIdDiscovery", "tickets"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -383,10 +375,6 @@ pub struct AgentCommandsFeatureSettings {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub script_policy_configured: bool,
     pub chat_id_discovery: bool,
-    pub send_message: bool,
-    pub start_agent: bool,
-    pub resume_agent: bool,
-    pub schedule: bool,
     pub tickets: bool,
 }
 
@@ -404,10 +392,6 @@ pub const DEFAULT_REMOTE_FEATURE_SETTINGS: RemoteFeatureSettings = RemoteFeature
         scripts_enabled: false,
         script_policy_configured: false,
         chat_id_discovery: true,
-        send_message: true,
-        start_agent: true,
-        resume_agent: true,
-        schedule: true,
         tickets: true,
     },
 };
@@ -871,10 +855,6 @@ pub fn normalize_remote_feature_settings(value: &Value) -> RemoteFeatureSettings
                 .and_then(Value::as_bool)
                 .unwrap_or_default(),
             chat_id_discovery: chat_id_discovery.and_then(Value::as_bool).unwrap_or(true),
-            send_message: enabled("sendMessage"),
-            start_agent: enabled("startAgent"),
-            resume_agent: enabled("resumeAgent"),
-            schedule: enabled("schedule"),
             tickets: enabled("tickets"),
         },
     }
@@ -1119,36 +1099,28 @@ mod tests {
             Value::Null,
             json!(0),
         ] {
-            let commands = normalize_remote_feature_settings(
-                &json!({"agentCommands":{"tickets":value,"schedule":false}}),
-            )
-            .agent_commands;
+            let commands =
+                normalize_remote_feature_settings(&json!({"agentCommands":{"tickets":value}}))
+                    .agent_commands;
             assert_eq!(commands.tickets, value.as_bool().unwrap_or(true));
-            assert!(!commands.schedule);
         }
     }
 
     #[test]
-    fn normalizes_the_independent_resume_gate_without_changing_start_or_send_authority() {
-        for value in [
-            json!(true),
-            json!(false),
-            json!("false"),
-            Value::Null,
-            json!(0),
-        ] {
-            let commands = normalize_remote_feature_settings(&json!({"agentCommands":{
-                "resumeAgent":value,"startAgent":false,"sendMessage":false
-            }}))
-            .agent_commands;
-            assert_eq!(commands.resume_agent, value.as_bool().unwrap_or(true));
-            assert!(!commands.start_agent);
-            assert!(!commands.send_message);
-        }
+    fn retired_action_settings_do_not_change_the_public_projection() {
+        let features = normalize_remote_feature_settings(&json!({"agentCommands":{
+            "sendMessage":false,"startAgent":false,"resumeAgent":false,"schedule":false
+        }}));
+        assert_eq!(
+            json!(features.agent_commands),
+            json!({
+                "enabled":true,"chatIdDiscovery":true,"tickets":true
+            })
+        );
     }
 
     #[test]
-    fn projects_script_policy_configuration_even_when_lua_is_disabled() {
+    fn projects_script_policy_configuration_even_when_scripts_are_disabled() {
         for flag in [json!(true), json!(false), json!("true"), Value::Null] {
             let projection = normalize_remote_feature_settings(&json!({
                 "agentCommands": { "scriptPolicyConfigured": flag },
@@ -1171,14 +1143,12 @@ mod tests {
             normalize_remote_feature_settings(&Value::Null),
             DEFAULT_REMOTE_FEATURE_SETTINGS
         );
-        let normalized = normalize_remote_feature_settings(
-            &json!({"agentCommands":{"enabled":false,"sendMessage":false}}),
-        );
+        let normalized =
+            normalize_remote_feature_settings(&json!({"agentCommands":{"enabled":false}}));
         assert_eq!(
             normalized.agent_commands,
             AgentCommandsFeatureSettings {
                 enabled: false,
-                send_message: false,
                 ..DEFAULT_REMOTE_FEATURE_SETTINGS.agent_commands
             }
         );

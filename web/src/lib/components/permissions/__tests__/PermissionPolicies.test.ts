@@ -95,6 +95,92 @@ describe('ScriptPermissionsDialog', () => {
 		);
 	});
 
+	it('keeps custom rules editable when the master switch disables scripts and chat ID discovery', () => {
+		const effective = effectivePolicy(false);
+		for (const key of SCRIPT_PERMISSION_KEYS) {
+			effective[key] = { ...effective[key], value: 'deny', constraint: 'workspace-disabled' };
+		}
+		render(ScriptPermissionsDialog, {
+			...dialogCallbacks(),
+			chatTitle: 'Synthetic chat',
+			saved: { mode: 'custom' },
+			effective,
+		});
+		expect(screen.getByText(/neither scripts nor chat ID discovery can run/)).toBeTruthy();
+		expect(screen.queryByText(/only chat ID discovery can take effect/)).toBeNull();
+		expect(select("Get this chat's ID").disabled).toBe(false);
+		expect(select('Start chat').disabled).toBe(false);
+	});
+
+	it.each([
+		{ inherited: 'deny', override: 'allow' },
+		{ inherited: 'allow', override: 'deny' },
+	] as const)('previews chat ID from Global $inherited to Custom $override while scripts are off', async ({ inherited, override }) => {
+		const callbacks = dialogCallbacks();
+		const effective = effectivePolicy(false);
+		effective.chat_id = { value: inherited, globalValue: inherited };
+		for (const key of SCRIPT_PERMISSION_KEYS) {
+			if (key !== 'chat_id') effective[key] = { ...effective[key], value: 'deny', constraint: 'workspace-disabled' };
+		}
+		render(ScriptPermissionsDialog, {
+			...callbacks,
+			chatTitle: 'Synthetic chat',
+			saved: { mode: 'global' },
+			effective,
+		});
+		expect(screen.getByText(/only chat ID discovery can take effect/)).toBeTruthy();
+		await fireEvent.change(select('Mode'), { target: { value: 'custom' } });
+		expect(select('Start chat').disabled).toBe(false);
+		await fireEvent.change(select('Start chat'), { target: { value: 'allow' } });
+		const name = "Get this chat's ID";
+		const discovery = select(name);
+		expect(discovery.disabled).toBe(false);
+		expect(discovery.value).toBe('global');
+		function expectPreview(value: 'allow' | 'deny') {
+			const description = value === 'allow' ? 'Effective: Allow' : 'Effective: Deny';
+			expect(screen.getByRole('combobox', { name, description })).toBe(discovery);
+			expect(screen.getAllByText('Effective: Deny')).toHaveLength(
+				value === 'allow' ? SCRIPT_PERMISSION_KEYS.length - 1 : SCRIPT_PERMISSION_KEYS.length,
+			);
+		}
+		expectPreview(inherited);
+		await fireEvent.change(discovery, { target: { value: override } });
+		expectPreview(override);
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		expect(callbacks.onSave).toHaveBeenCalledExactlyOnceWith(
+			{ mode: 'custom', rules: { start_chat: 'allow', chat_id: override } },
+			expect.any(AbortSignal),
+			undefined,
+		);
+	});
+
+	it('reflects the workspace master switch turning off while the dialog stays open', async () => {
+		const callbacks = dialogCallbacks();
+		const props = {
+			...callbacks,
+			chatTitle: 'Synthetic chat',
+			saved: { mode: 'custom' as const, rules: { start_chat: 'ask' as const } },
+			effective: effectivePolicy(true),
+		};
+		const { rerender } = render(ScriptPermissionsDialog, props);
+		expect(screen.queryByText(/neither scripts nor chat ID discovery can run/)).toBeNull();
+		await fireEvent.change(select('Start chat'), { target: { value: 'allow' } });
+		const disabled = effectivePolicy(false);
+		for (const key of SCRIPT_PERMISSION_KEYS) {
+			disabled[key] = { ...disabled[key], value: 'deny', constraint: 'workspace-disabled' };
+		}
+		await rerender({ ...props, effective: disabled });
+		expect(screen.getByText(/neither scripts nor chat ID discovery can run/)).toBeTruthy();
+		expect(select('Start chat').disabled).toBe(false);
+		expect(select('Start chat').value).toBe('allow');
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		expect(callbacks.onSave).toHaveBeenCalledExactlyOnceWith(
+			{ mode: 'custom', rules: { start_chat: 'allow' } },
+			expect.any(AbortSignal),
+			undefined,
+		);
+	});
+
 	it('does not resubmit an edited policy against a refreshed revision', async () => {
 		const callbacks = dialogCallbacks();
 		const { rerender } = render(ScriptPermissionsDialog, {

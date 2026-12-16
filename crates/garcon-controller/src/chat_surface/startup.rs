@@ -242,10 +242,7 @@ pub(crate) async fn start_chat_surface(
             return Err(error);
         }
     };
-    let agent_commands = Rc::new(AgentCommandRuntime::new(
-        #[cfg(test)]
-        workspace,
-    ));
+    let agent_commands = Rc::new(AgentCommandRuntime::new());
     let opened = open_chat_stores(
         &foundation,
         OpenChatStores {
@@ -611,7 +608,6 @@ impl StartedChatSurface {
     }
     pub(crate) fn bind_agent_commands(
         &mut self,
-        clock: Rc<dyn Clock>,
         chat_ids: Rc<ChatIdAllocator>,
         scheduled: &Rc<ScheduledPrompts>,
         tickets: Rc<TicketRuntime>,
@@ -624,7 +620,6 @@ impl StartedChatSurface {
                 ownership: self.ownership.clone(),
                 store: self.execution.start_commands.transcript_store.clone(),
                 ledger: self.ledger.clone(),
-                clock,
                 chat_ids,
                 scheduled,
                 tickets,

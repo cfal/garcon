@@ -88,7 +88,6 @@ impl Fixture {
             executor_id: "executor-a".into(),
             turn_id: "turn-a".into(),
             profile: ScriptTurnProfile::Interactive,
-            legacy: false,
         };
         Self {
             broker,
@@ -162,13 +161,11 @@ async fn allow_once_requires_the_identical_resolved_call() {
 }
 
 #[tokio::test]
-async fn legacy_approvals_and_grants_are_visible_and_revocable_from_the_chat_editor() {
+async fn approvals_and_grants_are_visible_and_revocable_from_the_chat_editor() {
     let f = Fixture::new();
-    let mut legacy = f.origin.clone();
-    legacy.legacy = true;
     let mut editor = f.origin.clone();
     editor.turn_id.clear();
-    let policy = f.broker.snapshot(&legacy).unwrap();
+    let policy = f.broker.snapshot(&f.origin).unwrap();
     let operation = Fixture::operation(Key::Schedule);
     let signal = CancellationToken::new();
     let mut pending = Box::pin(f.broker.authorize(
@@ -190,7 +187,7 @@ async fn legacy_approvals_and_grants_are_visible_and_revocable_from_the_chat_edi
     let (pending, grants) = f.broker.views(&editor, &policy.stamp);
     assert!(pending.is_none());
     let [grant] = grants.as_slice() else {
-        panic!("Expected one visible legacy session grant");
+        panic!("Expected one visible session grant");
     };
     assert!(f.broker.views(&stale, &policy.stamp).1.is_empty());
     let interactive = f.broker.snapshot(&f.origin).unwrap();
@@ -648,17 +645,15 @@ async fn exact_target_ignores_an_existing_policy_grant() {
 }
 
 #[tokio::test]
-async fn exact_target_refuses_denied_legacy_and_unattended_starts_but_resume_uses_policy() {
+async fn exact_target_refuses_denied_and_unattended_starts_but_resume_uses_policy() {
     use ScriptTurnProfile::{Interactive, Unattended};
-    for (value, profile, legacy) in [
-        (Value::Deny, Interactive, false),
-        (Value::Allow, Interactive, true),
-        (Value::Allow, Unattended, false),
-        (Value::Ask, Unattended, false),
+    for (value, profile) in [
+        (Value::Deny, Interactive),
+        (Value::Allow, Unattended),
+        (Value::Ask, Unattended),
     ] {
         let mut f = Fixture::with_change_target(value);
         f.origin.profile = profile;
-        f.origin.legacy = legacy;
         let policy = f.broker.snapshot(&f.origin).unwrap();
         let signal = CancellationToken::new();
         let deadline = Instant::now() + APPROVAL_WAIT;

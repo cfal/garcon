@@ -94,27 +94,59 @@ fn project(settings: &ProjectSettings) -> WorkspaceScriptPolicySnapshot {
 fn policy(settings: &ProjectSettings) -> WorkspaceScriptPermissions {
     let mut policy = settings.script_permissions.clone().unwrap_or_default();
     if !settings.script_policy_configured() {
-        policy.script_defaults = legacy_script_defaults(settings.features.agent_commands);
+        policy.script_defaults =
+            initial_script_defaults(settings.features.agent_commands, |_, key| {
+                policy.script_defaults.get(key) == ScriptPermissionValue::Deny
+            });
     }
     policy
 }
 
-pub(super) fn legacy_script_defaults(commands: AgentCommandsFeatureSettings) -> ScriptDefaults {
+const RETIRED_ACTIONS: [(&str, ScriptPermissionKey); 7] = [
+    ("sendMessage", ScriptPermissionKey::SendMessage),
+    ("startAgent", ScriptPermissionKey::StartChat),
+    ("startAgent", ScriptPermissionKey::CopyHistory),
+    ("resumeAgent", ScriptPermissionKey::ResumeChat),
+    ("resumeAgent", ScriptPermissionKey::StopChat),
+    ("resumeAgent", ScriptPermissionKey::DeleteChat),
+    ("schedule", ScriptPermissionKey::Schedule),
+];
+
+pub(super) fn migrate_action_denials(
+    saved: &mut Option<WorkspaceScriptPermissions>,
+    commands: AgentCommandsFeatureSettings,
+    raw: &serde_json::Value,
+) {
+    let needs_migration = RETIRED_ACTIONS
+        .iter()
+        .filter_map(|(field, _)| raw[*field].as_bool())
+        .any(|enabled| !enabled || saved.is_some());
+    if !needs_migration {
+        return;
+    }
+
+    let policy = saved.get_or_insert_with(WorkspaceScriptPermissions::default);
+    policy.script_defaults =
+        initial_script_defaults(commands, |field, key| match raw[field].as_bool() {
+            Some(enabled) => !enabled,
+            None => policy.script_defaults.get(key) == ScriptPermissionValue::Deny,
+        });
+}
+
+fn initial_script_defaults(
+    commands: AgentCommandsFeatureSettings,
+    denied: impl Fn(&str, ScriptPermissionKey) -> bool,
+) -> ScriptDefaults {
     use ScriptPermissionKey as Key;
-    let rules = [
-        (Key::ChatId, commands.chat_id_discovery),
-        (Key::SendMessage, commands.send_message),
-        (Key::StartChat, commands.start_agent),
-        (Key::CopyHistory, commands.start_agent),
-        (Key::ResumeChat, commands.resume_agent),
-        (Key::Schedule, commands.schedule),
-        (Key::ReadTickets, commands.tickets),
-        (Key::WriteTickets, commands.tickets),
-    ]
-    .into_iter()
-    .filter_map(|(key, enabled)| (!enabled).then_some((key, ScriptPermissionValue::Deny)))
-    .collect::<std::collections::BTreeMap<_, _>>();
-    ScriptDefaults::try_from(rules).unwrap_or_default()
+    let actions = RETIRED_ACTIONS
+        .into_iter()
+        .filter_map(|(field, key)| denied(field, key).then_some(key));
+    ScriptDefaults::denied(
+        actions
+            .chain((!commands.chat_id_discovery).then_some(Key::ChatId))
+            .chain((!commands.tickets).then_some(Key::ReadTickets))
+            .chain((!commands.tickets).then_some(Key::WriteTickets)),
+    )
 }
 
 #[cfg(test)]
@@ -160,6 +192,200 @@ mod tests {
             assert_ne!(before, settings.script_authority_generation().unwrap());
         }
         assert_ne!(generation, settings.script_authority_generation().unwrap());
+    }
+
+    #[tokio::test]
+    async fn retired_denials_survive_cleanup_cli_only_saves_and_restart_without_opt_in() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let file = root.path().join("project-settings.json");
+                std::fs::write(
+                    &file,
+                    json!({"features":{"agentCommands":{
+                        "enabled":false,"chatIdDiscovery":false,"tickets":false,
+                        "sendMessage":false,"startAgent":false,"resumeAgent":false,"schedule":false,
+                        "scriptsEnabled":true
+                    }}})
+                    .to_string(),
+                )
+                .unwrap();
+                let settings = SettingsStore::open(root.path(), Default::default())
+                    .await
+                    .unwrap();
+                let initial = settings.script_policy().unwrap();
+                assert!(!initial.master_enabled);
+                assert!(!initial.script_policy_configured);
+                assert!(!initial.scripts_enabled);
+                use ScriptPermissionKey as Key;
+                for key in [
+                    Key::SendMessage,
+                    Key::StartChat,
+                    Key::CopyHistory,
+                    Key::ResumeChat,
+                    Key::StopChat,
+                    Key::DeleteChat,
+                    Key::Schedule,
+                    Key::ChatId,
+                    Key::ReadTickets,
+                    Key::WriteTickets,
+                ] {
+                    assert_eq!(
+                        initial.script_defaults.get(key),
+                        ScriptPermissionValue::Deny,
+                        "{key:?}"
+                    );
+                }
+                let disk: serde_json::Value =
+                    garcon_js::json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+                assert_eq!(
+                    disk["features"]["agentCommands"],
+                    json!({
+                        "enabled":false,"chatIdDiscovery":false,"tickets":false
+                    })
+                );
+                assert_eq!(disk["scriptPolicyConfigured"], false);
+                let reopened = SettingsStore::open(root.path(), Default::default())
+                    .await
+                    .unwrap();
+                assert_eq!(reopened.script_policy().unwrap(), initial);
+                let saved = reopened
+                    .set_script_policy(SetWorkspaceScriptPermissionsRequest {
+                        cli_defaults: CliDefaults {
+                            rules: [(CliPermissionKey::ChatMetadata, CliPermissionValue::Allow)]
+                                .into(),
+                            ..Default::default()
+                        },
+                        ..request(&initial)
+                    })
+                    .await
+                    .unwrap();
+                assert!(!saved.script_policy_configured);
+                assert_eq!(saved.script_defaults, initial.script_defaults);
+                let again = SettingsStore::open(root.path(), Default::default())
+                    .await
+                    .unwrap();
+                assert_eq!(again.script_policy().unwrap(), saved);
+                let adopted = again
+                    .set_script_policy(SetWorkspaceScriptPermissionsRequest {
+                        configure_script_policy: true,
+                        ..request(&saved)
+                    })
+                    .await
+                    .unwrap();
+                assert!(adopted.script_policy_configured);
+                assert_eq!(adopted.script_defaults, initial.script_defaults);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn live_action_flags_override_stale_cli_only_defaults_across_restart() {
+        use ScriptPermissionKey as Key;
+
+        let cached = WorkspaceScriptPermissions {
+            script_defaults: ScriptDefaults::denied([
+                Key::SendMessage,
+                Key::StartChat,
+                Key::CopyHistory,
+                Key::ResumeChat,
+                Key::StopChat,
+                Key::DeleteChat,
+                Key::Schedule,
+            ]),
+            cli_defaults: CliDefaults {
+                rules: [(CliPermissionKey::ChatMetadata, CliPermissionValue::Allow)].into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (commands, expected) in [
+            (
+                json!({"sendMessage":true,"startAgent":true,"resumeAgent":true,"schedule":true}),
+                ScriptDefaults::default(),
+            ),
+            (
+                json!({"sendMessage":true,"startAgent":true,"resumeAgent":false}),
+                ScriptDefaults::denied([
+                    Key::ResumeChat,
+                    Key::StopChat,
+                    Key::DeleteChat,
+                    Key::Schedule,
+                ]),
+            ),
+            (
+                json!({"sendMessage":true,"startAgent":true,"schedule":true}),
+                ScriptDefaults::denied([Key::ResumeChat, Key::StopChat, Key::DeleteChat]),
+            ),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::write(
+                root.path().join("project-settings.json"),
+                json!({
+                    "features":{"agentCommands":commands},
+                    "scriptPolicyConfigured":false,
+                    "scriptPermissions":cached
+                })
+                .to_string(),
+            )
+            .unwrap();
+            for _ in 0..2 {
+                let settings = SettingsStore::open(root.path(), Default::default())
+                    .await
+                    .unwrap();
+                let snapshot = settings.script_policy().unwrap();
+                assert!(!snapshot.script_policy_configured);
+                assert!(!snapshot.scripts_enabled);
+                assert_eq!(snapshot.script_defaults, expected);
+                assert_eq!(snapshot.cli_defaults, cached.cli_defaults);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn enabled_retired_flags_do_not_create_a_script_policy() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("project-settings.json");
+        std::fs::write(
+            &path,
+            json!({"features":{"agentCommands":{
+                "sendMessage":true,"startAgent":true,"resumeAgent":true,"schedule":true
+            }}})
+            .to_string(),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let settings = SettingsStore::open(root.path(), Default::default())
+                .await
+                .unwrap();
+            assert!(settings.snapshot().script_permissions.is_none());
+            let disk: serde_json::Value =
+                garcon_js::json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert!(disk.get("scriptPermissions").is_none());
+            assert!(disk.get("scriptPolicyConfigured").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn explicit_script_policy_takes_precedence_over_retired_fields() {
+        let root = tempfile::tempdir().unwrap();
+        let policy = WorkspaceScriptPermissions::default();
+        std::fs::write(
+            root.path().join("project-settings.json"),
+            json!({
+                "features":{"agentCommands":{"startAgent":false,"resumeAgent":false,"schedule":false}},
+                "scriptPolicyConfigured":true, "scriptPermissions":policy
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let settings = SettingsStore::open(root.path(), Default::default())
+            .await
+            .unwrap();
+        let snapshot = settings.script_policy().unwrap();
+        assert!(snapshot.script_policy_configured);
+        assert!(!snapshot.scripts_enabled);
+        assert_eq!(snapshot.script_defaults, policy.script_defaults);
     }
 
     #[tokio::test]
@@ -261,7 +487,6 @@ mod tests {
                 let legacy = settings.script_policy().unwrap();
                 assert!(legacy.uses_legacy_categories());
                 assert!(!settings.feature_settings().agent_commands.tickets);
-                assert!(settings.feature_settings().agent_commands.schedule);
                 assert_eq!(
                     legacy
                         .script_defaults

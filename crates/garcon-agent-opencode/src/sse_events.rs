@@ -257,6 +257,10 @@ fn sdk_frame_data(chunk: &[u8]) -> Option<Value> {
     Some(garcon_js::json::parse(&data).unwrap_or_else(|_| Value::String(data)))
 }
 
+pub(crate) fn is_final_finish(finish: Option<&str>) -> bool {
+    !matches!(finish, None | Some("" | "tool-calls" | "unknown"))
+}
+
 pub fn open_code_assistant_terminal(event: &SseEvent) -> Option<OpenCodeAssistantTerminal> {
     if event.kind != "message.updated" {
         return None;
@@ -292,9 +296,7 @@ pub fn open_code_assistant_terminal(event: &SseEvent) -> Option<OpenCodeAssistan
             error: Some("OpenCode session failed".to_owned()),
         });
     }
-    if finish
-        .is_none_or(|finish| finish.is_empty() || finish == "tool-calls" || finish == "unknown")
-    {
+    if !is_final_finish(finish) {
         return None;
     }
     Some(OpenCodeAssistantTerminal::Finished { message_id })

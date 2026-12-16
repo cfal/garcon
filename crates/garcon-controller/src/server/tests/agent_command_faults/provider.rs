@@ -18,6 +18,7 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::{AssistantMessage, ChatMessage, ToolUseChatMessage},
     project_resolution::ProjectResolution,
+    script::{ScriptStepReply, ScriptStepRequest},
     tickets::TicketProjectDefault,
 };
 use garcon_interface::{
@@ -88,7 +89,7 @@ pub(in crate::server::tests) struct Local {
     file_mention_failure: Rc<Cell<Option<&'static str>>>,
     project_inspect: Option<Rc<dyn Fn()>>,
     files: Option<Rc<dyn ExecutionFilesService>>,
-    ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
+    script_evaluation: bool,
 }
 
 impl Local {
@@ -106,7 +107,7 @@ impl Local {
             file_mention_failure: provider.file_mention_failure.clone(),
             project_inspect: None,
             files: None,
-            ticket_default: provider.ticket_default.clone(),
+            script_evaluation: false,
         }
     }
 
@@ -120,7 +121,7 @@ impl Local {
             file_mention_failure: Rc::default(),
             project_inspect: None,
             files: None,
-            ticket_default: Rc::default(),
+            script_evaluation: false,
         }
     }
 
@@ -144,6 +145,11 @@ impl Local {
 
     pub(super) fn with_files(mut self, files: Rc<dyn ExecutionFilesService>) -> Self {
         self.files = Some(files);
+        self
+    }
+
+    pub(super) fn with_script_evaluation(mut self) -> Self {
+        self.script_evaluation = true;
         self
     }
 
@@ -287,9 +293,31 @@ impl ExecutionRuntimeApi for Local {
                 terminals: false,
                 directory_creation: false,
                 browser: false,
-                script_evaluation: false,
+                script_evaluation: self.script_evaluation,
             },
         })
+    }
+
+    async fn step_script(
+        &self,
+        expected_instance_id: &str,
+        request: ScriptStepRequest,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<ScriptStepReply> {
+        assert!(self.script_evaluation);
+        assert_eq!(expected_instance_id, INSTANCE);
+        let signal = options
+            .and_then(|options| options.signal)
+            .unwrap_or_default();
+        let interrupt = garcon_script::Interrupt::new();
+        let _cancel = interrupt.cancel_on_drop();
+        let worker = interrupt.clone();
+        tokio::select! {
+            result = tokio::task::spawn_blocking(move || garcon_script::step(&request, &worker)) => {
+                result?.map_err(|failure| format!("Fixture script step failed: {failure:?}").into())
+            }
+            () = signal.cancelled() => Err(garcon_base::errors::abort_error()),
+        }
     }
 
     async fn get_agent_integration(
@@ -314,7 +342,6 @@ impl ExecutionRuntimeApi for Local {
             project_resolutions: self.project_resolutions.clone(),
             file_mention_failure: self.file_mention_failure.clone(),
             before_inspect: self.project_inspect.clone(),
-            ticket_default: self.ticket_default.borrow().clone(),
         }))
     }
 
@@ -370,31 +397,21 @@ impl ExecutionRuntimeApi for Local {
     }
 }
 
-type TicketDefault =
-    dyn Fn(
-        TicketProjectDefaultRequest,
-        Option<ExecutorCallOptions<AbortSignal>>,
-    ) -> futures::future::LocalBoxFuture<'static, ExecutorResult<TicketProjectDefault>>;
-
 struct Project {
     delay: std::time::Duration,
     project_resolutions: Rc<RefCell<VecDeque<String>>>,
     file_mention_failure: Rc<Cell<Option<&'static str>>>,
     before_inspect: Option<Rc<dyn Fn()>>,
-    ticket_default: Option<Rc<TicketDefault>>,
 }
 
 #[async_trait(?Send)]
 impl ExecutionProjectService for Project {
     async fn ticket_project_default(
         &self,
-        request: TicketProjectDefaultRequest,
-        options: Option<ExecutorCallOptions<AbortSignal>>,
+        _: TicketProjectDefaultRequest,
+        _: Option<ExecutorCallOptions<AbortSignal>>,
     ) -> ExecutorResult<TicketProjectDefault> {
-        match &self.ticket_default {
-            Some(resolve) => resolve(request, options).await,
-            None => Err("Fixture does not infer ticket projects".into()),
-        }
+        Err("Fixture does not infer ticket projects".into())
     }
 
     async fn inspect(
@@ -444,7 +461,6 @@ pub(in crate::server::tests) struct Provider {
     pub(super) project_delay: Rc<Cell<std::time::Duration>>,
     pub(super) project_resolutions: Rc<RefCell<VecDeque<String>>>,
     pub(super) file_mention_failure: Rc<Cell<Option<&'static str>>>,
-    pub(super) ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
     pub(super) request_permission: Cell<bool>,
     pub(super) before_permission_response: Cell<Option<PermissionResponseObserver>>,
     pub(super) decisions: RefCell<Vec<AgentPermissionRespondRequest>>,
@@ -453,6 +469,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) forks: RefCell<Vec<AgentNativeForkRequest>>,
     pub(super) steering_enabled: Cell<bool>,
     pub(super) steer_available: Cell<bool>,
+    pub(super) steer_barrier: Cell<Option<(Barrier, oneshot::Sender<()>)>>,
     pub(super) steer_outcome_unknown: Cell<bool>,
     pub(super) steers: RefCell<Vec<AgentSteerRequest>>,
     pub(super) abort_count: Cell<usize>,
@@ -1038,6 +1055,11 @@ impl AgentSteering for Provider {
                 outcome: AgentSteerFailureOutcome::Unknown,
                 message: "Synthetic steer transport closed".into(),
             });
+        }
+        if let Some(((entered, release), accepted)) = self.steer_barrier.take() {
+            entered.send(()).unwrap();
+            release.await?;
+            accepted.send(()).unwrap();
         }
         Ok(AgentSteerResult::Accepted)
     }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  AGENT_COMMAND_SETTING_KEYS,
   normalizeAgentSwitchCompactionUiSettings,
   normalizeChatTitleUiSettings,
   normalizeCommitMessageUiSettings,
@@ -24,56 +25,58 @@ describe('generation settings contracts', () => {
     }
   });
 
-  it('normalizes the independent ticket command gate', () => {
-    for (const tickets of [true, false, 'false', null, 0]) {
-      const commands = normalizeRemoteFeatureSettings({ agentCommands: { tickets, schedule: false } }).agentCommands;
-      expect(commands.tickets).toBe(typeof tickets === 'boolean' ? tickets : true);
-      expect(commands.schedule).toBe(false);
+  it('ignores retired action settings without authorizing scripts or configuring a policy', () => {
+    expect(AGENT_COMMAND_SETTING_KEYS).toEqual(['enabled', 'chatIdDiscovery', 'tickets']);
+    for (const value of [true, false]) {
+      const agentCommands = {
+        enabled: true, chatIdDiscovery: false,
+        sendMessage: value, startAgent: value, resumeAgent: value, schedule: value,
+      };
+      expect(normalizeRemoteFeatureSettings({ agentCommands }).agentCommands)
+        .toStrictEqual({ enabled: true, chatIdDiscovery: false, tickets: true });
     }
   });
+
+  it('keeps the ticket write gate independent of script configuration', () => {
+    for (const tickets of [true, false, 'false', null, 0]) {
+      const commands = normalizeRemoteFeatureSettings({
+        agentCommands: { tickets, scriptsEnabled: true, scriptPolicyConfigured: true },
+      }).agentCommands;
+      expect(commands.tickets).toBe(typeof tickets === 'boolean' ? tickets : true);
+      expect(commands.scriptsEnabled).toBe(true);
+      expect(commands.scriptPolicyConfigured).toBe(true);
+    }
+  });
+
   it('reads the script rollout gate only when the controller explicitly enabled it', () => {
     for (const scriptsEnabled of [false, true, null, 'true', 1]) {
       const commands = normalizeRemoteFeatureSettings({ agentCommands: { scriptsEnabled } }).agentCommands;
       expect(commands.scriptsEnabled).toBe(scriptsEnabled === true ? true : undefined);
     }
   });
-  it('keeps configured legacy policy visible with Python disabled', () => {
+
+  it('keeps configured script policy visible with scripts disabled', () => {
     for (const scriptPolicyConfigured of [false, true, null, 'true', 1]) {
       const commands = normalizeRemoteFeatureSettings({ agentCommands: { scriptsEnabled: false, scriptPolicyConfigured } }).agentCommands;
       expect(commands.scriptPolicyConfigured).toBe(scriptPolicyConfigured === true ? true : undefined);
       expect(commands.scriptsEnabled).toBeUndefined();
     }
   });
-  it('normalizes the independent resume gate without changing start or send authority', () => {
-    for (const resumeAgent of [false, true, null, 'false', 0]) {
-      const commands = normalizeRemoteFeatureSettings({ agentCommands: { resumeAgent, startAgent: false, sendMessage: false } }).agentCommands;
-      expect(commands.resumeAgent).toBe(typeof resumeAgent === 'boolean' ? resumeAgent : true);
-      expect(commands.startAgent).toBe(false);
-      expect(commands.sendMessage).toBe(false);
-    }
-  });
+
   it('defaults agent commands to enabled and normalizes partial command settings', () => {
     expect(normalizeRemoteFeatureSettings(undefined)).toEqual({
       transcriptSearch: { enabled: false },
       agentCommands: {
         enabled: true,
         chatIdDiscovery: true,
-        sendMessage: true,
-        startAgent: true,
-        resumeAgent: true,
-        schedule: true,
         tickets: true,
       },
     });
     expect(normalizeRemoteFeatureSettings({
-      agentCommands: { enabled: false, sendMessage: false },
+      agentCommands: { enabled: false },
     }).agentCommands).toEqual({
       enabled: false,
       chatIdDiscovery: true,
-      sendMessage: false,
-      startAgent: true,
-      resumeAgent: true,
-      schedule: true,
       tickets: true,
     });
   });
@@ -84,10 +87,6 @@ describe('generation settings contracts', () => {
     }).agentCommands).toEqual({
       enabled: true,
       chatIdDiscovery: false,
-      sendMessage: true,
-      startAgent: true,
-      resumeAgent: true,
-      schedule: true,
       tickets: true,
     });
     expect(normalizeRemoteFeatureSettings({

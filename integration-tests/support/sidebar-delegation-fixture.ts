@@ -1,7 +1,8 @@
-import type { ChatMessagesMessage } from '../../contract/ws-events.js';
+import { enableAgentScripts, script, scriptResult } from './agent-scripts.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 
 export async function createSidebarDelegationFixture(fixture: IntegrationFixture) {
+  await enableAgentScripts(fixture, { start_chat: 'allow' });
   const roots = [fixture.newChatId(), fixture.newChatId()];
   const children: string[][] = [];
   for (const [index, root] of roots.entries()) {
@@ -13,18 +14,17 @@ export async function createSidebarDelegationFixture(fixture: IntegrationFixture
       chatId: root, content: prompt, projectPath: fixture.dirs.project, agent: fixture.directAgents.openAi,
     });
     await held.received;
-    held.releaseText(refs.map((ref) => `<garcon-start-agent ref="${ref}" async="true" title="Synthetic ${ref} child">Synthetic ${ref} task.</garcon-start-agent>`).join('\n'));
+    held.releaseText(script(`return [${refs.map(ref => `start_chat("Synthetic ${ref} task.", ref="${ref}", title="Synthetic ${ref} child")`).join(', ')}]`));
+    const receipt = await fixture.fakeProviders.openAi.waitForRequest({
+      matchesLastUserText: text => text.startsWith('<garcon-script-result>')
+        && scriptResult(text).effects[0]?.ref === refs[0],
+    });
+    const result = scriptResult(receipt.lastUserText);
+    if (result.status !== 'ok' || result.effects.length !== refs.length) throw new Error('Missing sidebar delegations');
     const ids: string[] = [];
-    for (const ref of refs) {
-      const event = await fixture.client.waitForEvent(
-        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === root
-          && event.messages.some(({ message }) => message.type === 'transcript-notice'
-            && message.detail?.type === 'agent-start-outcome' && message.detail.ref === ref && message.detail.status === 'accepted'),
-        `sidebar delegation ${ref}`, { afterIndex: cursor },
-      );
-      const detail = event.messages.flatMap(({ message }) => message.type === 'transcript-notice'
-        && message.detail?.type === 'agent-start-outcome' && message.detail.ref === ref ? [message.detail] : [])[0];
-      if (detail?.status !== 'accepted') throw new Error('Missing synthetic child');
+    for (const [index, detail] of result.effects.entries()) {
+      if (detail.kind !== 'start_chat' || detail.status !== 'accepted' || detail.ref !== refs[index]
+        || typeof detail.chatId !== 'string') throw new Error('Missing synthetic child');
       ids.push(detail.chatId);
       await fixture.client.waitForTurnTerminal(detail.chatId, undefined, { afterIndex: cursor });
     }

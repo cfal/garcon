@@ -1,6 +1,5 @@
 import { TICKET_ACTIONS, type TicketAction } from './ticket-commands.js';
 import type { AgentCommandCorrelation } from './garcon-command-results.js';
-import { isTicketReadAction, type GarconTicketCommand } from './garcon-ticket-command.js';
 import { parseTicketListQuery } from './ticket-query.js';
 import { normalizeStoredTicketOutcome, normalizeStoredTicketResult } from './ticket-stored.js';
 import { escapeGarconXmlText, parseGarconCommandEnvelope } from './garcon-command-envelope.js';
@@ -33,17 +32,8 @@ function parseNoticeContext(command: TicketAction, value: unknown): TicketNotice
   return {};
 }
 
-export function ticketCommandContext(command: GarconTicketCommand): TicketNoticeContext | undefined {
-  const payload = command.payload;
-  if (payload.action === 'list') {
-    const filters = Object.fromEntries(FILTER_KEYS.filter((key) => payload.query[key] !== undefined)
-      .map((key) => [key, payload.query[key]]));
-    return parseNoticeContext('list', { filters });
-  }
-  if (payload.action === 'link' || payload.action === 'unlink') {
-    return { link: { kind: payload.kind, targetId: payload.targetId } };
-  }
-  return undefined;
+function isTicketReadAction(action: TicketAction): boolean {
+  return action === 'list' || action === 'read' || action === 'history';
 }
 
 export interface TicketMutationReceipt {

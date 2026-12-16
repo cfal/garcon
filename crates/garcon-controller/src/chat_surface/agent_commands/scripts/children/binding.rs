@@ -51,6 +51,22 @@ impl TurnBinding {
         !scope.ownership.has_pending(&self.child) && self.matches(&scope.chats, &scope.store)
     }
 
+    pub(in crate::chat_surface::agent_commands::scripts) fn is_deleted(
+        &self,
+        scope: &Scope,
+    ) -> bool {
+        self.deleted_from(&scope.chats, &scope.store)
+    }
+
+    fn deleted_from(&self, registry: &ChatRegistry, store: &TranscriptLedgerStore) -> bool {
+        !registry.has_chat(&self.child)
+            && store
+                .capture_chat_key(&self.child)
+                .as_ref()
+                .ok()
+                .is_none_or(|key| key == &self.key)
+    }
+
     fn matches(&self, registry: &ChatRegistry, store: &TranscriptLedgerStore) -> bool {
         registry.parent_revision(&self.child) == Some(self.parent_revision)
             && store.capture_chat_key(&self.child).as_ref().ok() == Some(&self.key)
@@ -141,10 +157,28 @@ mod tests {
                 let reattached = queued(capture());
                 assert!(reattached.is_current());
                 store.delete_chat(&original_key).await.unwrap();
+                assert!(!fresh.deleted_from(&registry, &store));
+                registry
+                    .remove_chat(&child, garcon_chats::store::ChatRemovalReason::UserDeletion)
+                    .unwrap();
+                assert!(fresh.deleted_from(&registry, &store));
                 let replacement = store.register_chat_key(&child).unwrap();
                 assert_ne!(original_key, replacement);
+                assert!(!fresh.deleted_from(&registry, &store));
                 assert!(!fresh.matches(&registry, &store));
                 assert!(!reattached.is_current());
+                let mut recreated = NewChatRegistryEntry::new(
+                    child.clone(),
+                    "claude".into(),
+                    "synthetic-model".into(),
+                    "/synthetic".into(),
+                    ChatPreambleSelection {
+                        revision: 0,
+                        ordered_preamble_ids: Vec::new(),
+                    },
+                );
+                recreated.entry.parent_chat_id = Some(parent.clone());
+                assert!(registry.add_chat(recreated).unwrap());
                 assert!(queued(capture()).is_current());
                 registry.drain().await;
             })

@@ -126,7 +126,6 @@ async fn workspace_authority(
         executor_id: "local".into(),
         turn_id: "source-turn".into(),
         profile: ScriptTurnProfile::Interactive,
-        legacy: false,
     };
     let approvals = Rc::new(ScriptApprovalBroker::new(
         Rc::new(move |_| {

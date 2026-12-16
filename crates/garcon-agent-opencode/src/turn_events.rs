@@ -7,12 +7,14 @@ use std::rc::Rc;
 use garcon_agents_common::execution::runtime_events::{AgentRuntimeEvent, AgentRuntimeOperation};
 use garcon_base::log::AgentLogger;
 use garcon_contract::chat_modes::PermissionMode;
-use garcon_js::utf16;
+use garcon_js::{json::is_truthy, utf16};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 
 use super::prompt_response::TurnFinalResponse;
-use super::sse_events::{OpenCodeAssistantTerminal, SseEvent, is_compaction_assistant};
+use super::sse_events::{
+    OpenCodeAssistantTerminal, SseEvent, is_compaction_assistant, is_final_finish,
+};
 use crate::logging::log_fields;
 
 pub struct TurnContextData {
@@ -22,6 +24,8 @@ pub struct TurnContextData {
     pub manual_compaction_boundary_published: bool,
     pub provider_message_id: Option<String>,
     pub provider_prompt_part_id: String,
+    pub prompt_returned: bool,
+    latest_step: Option<AssistantStep>,
     pub provider_prompt_request_completed: bool,
     pub provider_steering_delivery_unconfirmed: bool,
     pub last_retry_notice_key: Option<String>,
@@ -36,6 +40,76 @@ pub struct TurnContextData {
     pub published_part_ids: IndexSet<String>,
     pub message_roles: IndexMap<String, String>,
     pub assistant_part_types: IndexMap<String, String>,
+}
+
+struct AssistantStep {
+    id: String,
+    created: Option<u64>,
+    finished: bool,
+    tools: IndexSet<String>,
+}
+
+impl TurnContextData {
+    pub(crate) fn assistant_stopped(&self) -> bool {
+        let Some(step) = &self.latest_step else {
+            return false;
+        };
+        match self.assistant_terminals.get(&step.id) {
+            Some(
+                OpenCodeAssistantTerminal::Failed { .. }
+                | OpenCodeAssistantTerminal::Aborted { .. },
+            ) => true,
+            _ => {
+                step.finished
+                    && step.tools.is_empty()
+                    && self.pending_steering_message_ids.is_empty()
+            }
+        }
+    }
+
+    fn observe_step(&mut self, id: &str, info: &Value) {
+        let created = info["time"]["created"].as_u64();
+        let finished = is_final_finish(info["finish"].as_str());
+        if let Some(step) = &mut self.latest_step {
+            if id == step.id {
+                step.finished |= finished;
+                step.created = step.created.or(created);
+                return;
+            }
+            if self.assistant_message_ids.contains(id)
+                || matches!((created, step.created), (Some(next), Some(current)) if (next, id) < (current, step.id.as_str()))
+            {
+                return;
+            }
+        }
+        self.latest_step = Some(AssistantStep {
+            id: id.to_owned(),
+            created,
+            finished,
+            tools: IndexSet::new(),
+        });
+    }
+
+    fn observe_tool(&mut self, message_id: &str, part: &Value) {
+        let Some(step) = self
+            .latest_step
+            .as_mut()
+            .filter(|step| step.id == message_id)
+        else {
+            return;
+        };
+        let Some(id) = part["id"].as_str().filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let state = &part["state"];
+        if is_truthy(&part["metadata"]["providerExecuted"])
+            || (state["status"] == "error" && state["metadata"]["interrupted"] == true)
+        {
+            step.tools.shift_remove(id);
+        } else {
+            step.tools.insert(id.to_owned());
+        }
+    }
 }
 
 impl fmt::Debug for TurnContextData {
@@ -173,6 +247,8 @@ pub fn create_open_code_turn_context(
         manual_compaction_boundary_published: false,
         provider_message_id: None,
         provider_prompt_part_id: create_open_code_prompt_part_id(new_id),
+        prompt_returned: false,
+        latest_step: None,
         provider_prompt_request_completed: false,
         provider_steering_delivery_unconfirmed: false,
         last_retry_notice_key: None,
@@ -215,15 +291,10 @@ pub fn observe_open_code_steering_part(
         return None;
     }
     let session = session.borrow();
-    if !session
-        .turn
-        .borrow()
-        .provider_steering_part_ids
-        .contains(part_id)
-    {
+    let mut turn = session.turn.borrow_mut();
+    if !turn.provider_steering_part_ids.shift_remove(part_id) {
         return None;
     }
-    let mut turn = session.turn.borrow_mut();
     turn.provider_continuation_message_ids
         .insert(message_id.to_owned());
     turn.pending_steering_message_ids
@@ -333,6 +404,9 @@ pub fn open_code_event_belongs_to_turn(
                 turn.assistant_message_ids.insert(message_id.to_owned());
                 return true;
             }
+            if !turn.automatic_compaction_message_ids.contains(message_id) {
+                turn.observe_step(message_id, info);
+            }
             turn.assistant_message_ids.insert(message_id.to_owned());
             turn.pending_steering_message_ids
                 .retain(|pending| utf16::cmp(pending, parent_id) == Ordering::Greater);
@@ -356,11 +430,17 @@ pub fn open_code_event_belongs_to_turn(
                 }
                 return false;
             }
-            let turn = turn.borrow();
-            if !message_id.is_empty() && turn.observed_user_message_ids.contains(message_id) {
+            let mut turn = turn.borrow_mut();
+            if message_id.is_empty()
+                || turn.observed_user_message_ids.contains(message_id)
+                || !turn.assistant_message_ids.contains(message_id)
+            {
                 return false;
             }
-            !message_id.is_empty() && turn.assistant_message_ids.contains(message_id)
+            if part["type"] == "tool" {
+                turn.observe_tool(message_id, part);
+            }
+            true
         }
         "message.part.delta" => event
             .property("messageID")

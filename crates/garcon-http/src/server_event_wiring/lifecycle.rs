@@ -931,10 +931,7 @@ impl ServerEventWiring {
                 Some(outcome),
             ),
         ))?;
-        self.mark_public_terminal(chat_id, turn, interruption)
-            .await?;
-        microtask_hop().await;
-        Ok(())
+        self.mark_public_terminal(chat_id, turn, interruption).await
     }
 
     #[expect(
@@ -983,9 +980,7 @@ impl ServerEventWiring {
                 turn.and_then(|turn| turn.upstream_request_id.clone()),
             )))?;
         }
-        self.mark_public_terminal(chat_id, turn, None).await?;
-        microtask_hop().await;
-        Ok(())
+        self.mark_public_terminal(chat_id, turn, None).await
     }
 
     async fn settle_command(
@@ -1046,7 +1041,6 @@ impl ServerEventWiring {
             self.command_ledger()?
                 .mark_public_terminal(chat_id, turn_id, interruption)
                 .await?;
-            microtask_hop().await;
         }
         Ok(())
     }

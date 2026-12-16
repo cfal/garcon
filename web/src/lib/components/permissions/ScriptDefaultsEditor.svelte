@@ -6,11 +6,11 @@
 	import PermissionEditor from './PermissionEditor.svelte';
 	import { scriptDefaultGroups } from './script-permission-editor';
 
-	let { rules, limits, enabled, migrating = false, onSave }: {
+	let { rules, limits, enabled, initialSetup = false, onSave }: {
 		rules: ScriptDefaults;
 		limits: ExecutorScriptLimits;
 		enabled: boolean;
-		migrating?: boolean;
+		initialSetup?: boolean;
 		onSave: (rules: ScriptDefaults, limits: ExecutorScriptLimits, enabled: boolean) => Promise<void>;
 	} = $props();
 
@@ -22,6 +22,7 @@
 	const changed = $derived(
 		Object.keys(changes).length > 0 || readOverride !== undefined || enabledOverride !== undefined,
 	);
+	const canSave = $derived(!saving && (initialSetup || changed));
 	const reads = $derived(readOverride ?? limits.allowWorkspaceReads);
 	const groups = $derived(scriptDefaultGroups({ ...rules, ...changes }));
 	const id = $props.id();
@@ -33,7 +34,7 @@
 
 	async function save(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
-		if ((!changed && !migrating) || saving) return;
+		if (!canSave) return;
 		saving = true;
 		error = null;
 		try {
@@ -50,8 +51,8 @@
 </script>
 
 <form class="min-w-0 space-y-3 border-t border-border pt-3" onsubmit={save}>
-	{#if migrating}
-		<p class="text-sm">{m.script_permissions_migrate_categories()}</p>
+	{#if initialSetup}
+		<p class="text-sm">{m.script_permissions_discovery_rule({ rule: m.script_permissions_rule_chat_id() })}</p>
 	{/if}
 	<div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
 		<label class="min-w-0 text-sm" for={`${id}-enabled`}>{m.script_permissions_enable()}</label>
@@ -85,8 +86,14 @@
 				{m.common_cancel()}
 			</Button>
 		{/if}
-		<Button type="submit" disabled={(!changed && !migrating) || saving}>
-			{saving ? m.common_saving() : migrating ? m.script_permissions_apply_defaults() : m.common_save()}
+		<Button type="submit" disabled={!canSave}>
+			{#if saving}
+				{m.common_saving()}
+			{:else if initialSetup}
+				{m.script_permissions_apply_defaults()}
+			{:else}
+				{m.common_save()}
+			{/if}
 		</Button>
 	</div>
 </form>

@@ -82,7 +82,7 @@ pub(super) async fn capture_gate() {
                 1,
                 logs.clone(),
                 &provider,
-                |local| local,
+                Local::with_script_evaluation,
             )
             .await;
             let measured = std::panic::AssertUnwindSafe(async {

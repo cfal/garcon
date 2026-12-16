@@ -63,6 +63,45 @@ fn workspace_effects_are_bound_to_mutating_operations() {
 }
 
 #[test]
+fn ticket_source_requires_a_possible_ticket_write() {
+    use ScriptEffectStatus::{Accepted, Rejected, Unknown};
+    assert!(!success(ScriptReturn::Silent).may_have_written_ticket());
+    for (status, expected) in [(Accepted, true), (Unknown, true), (Rejected, false)] {
+        let result = ScriptResultEnvelope::failure(
+            VIEW.into(),
+            72,
+            ScriptResultError {
+                phase: ScriptErrorPhase::Host,
+                code: "SCRIPT_FAILED".into(),
+                message: "Synthetic failure.".into(),
+                line: None,
+                call_index: None,
+                function: None,
+            },
+            ScriptPersistStatus::Discarded,
+        )
+        .with_effects(vec![ScriptEffect::TicketWrite {
+            call_index: 0,
+            status,
+            reference: None,
+            receipt: (status == Accepted).then(|| {
+                crate::garcon_ticket_result::TicketMutationReceipt {
+                    store_id: VIEW.into(),
+                    ticket_id: "G-1".into(),
+                    revision: 1,
+                    status: crate::tickets::TicketStatus::Open,
+                    collection_revision: 1,
+                    comment: None,
+                    related_ticket: None,
+                }
+            }),
+        }]);
+        assert!(result.is_valid());
+        assert_eq!(result.may_have_written_ticket(), expected);
+    }
+}
+
+#[test]
 fn unknown_effect_preserves_order_and_never_projects_receipt_data() {
     let mut result = ScriptResultEnvelope::failure(
         VIEW.into(),
@@ -111,6 +150,7 @@ fn unknown_effect_preserves_order_and_never_projects_receipt_data() {
             .unwrap()
             .contains("private ref")
     );
+    assert!(!result.may_have_written_ticket());
     result.effects.swap(0, 1);
     assert!(result.to_control_input().is_none());
 }

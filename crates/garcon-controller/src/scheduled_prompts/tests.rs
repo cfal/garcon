@@ -249,25 +249,24 @@ async fn due_schedules_dispatch_through_the_composed_commands_under_the_real_cro
             let fixture = fixture().await;
             let created = fixture
                 .scheduled
-                .agent_scheduler()
-                .schedule_for_chat(ScheduleForChatRequest {
-                    chat_id: CHAT.into(),
-                    first_run: ScheduleForChatFirstRun::At {
-                        at_utc: FIRST.into(),
+                .script_scheduler()
+                .schedule_for_chat_checked(
+                    &ScheduleForChatRequest {
+                        chat_id: CHAT.into(),
+                        first_run: ScheduleForChatFirstRun::At {
+                            at_utc: FIRST.into(),
+                        },
+                        interval_minutes: Some(60),
+                        end_at_utc: None,
+                        busy_behavior: ScheduledPromptBusyBehavior::Queue,
+                        prompt: PROMPT.into(),
                     },
-                    interval_minutes: Some(60),
-                    end_at_utc: None,
-                    busy_behavior: ScheduledPromptBusyBehavior::Queue,
-                    prompt: PROMPT.into(),
-                })
-                .await;
-            let created = match created {
-                Ok(created) => created,
-                Err(AgentScheduleError::OutcomeUnknown { schedule_id, .. }) => {
-                    panic!("outcome unknown for {schedule_id}")
-                }
-                Err(AgentScheduleError::Failed(error)) => panic!("{error}"),
-            };
+                    None,
+                    || Ok(()),
+                )
+                .await
+                .unwrap()
+                .scheduled_prompt;
             assert_eq!(
                 created.target,
                 ScheduledPromptTarget::ExistingChat(ExistingChatScheduledPromptTarget {
@@ -408,18 +407,12 @@ async fn start_held_dispatch(fixture: &mut Fixture, started: Instant) {
         prompt: PROMPT.into(),
     };
     cron_drain_phase(started, "fixture ready; creating schedule");
-    match fixture
+    fixture
         .scheduled
-        .agent_scheduler()
-        .schedule_for_chat(request)
+        .script_scheduler()
+        .schedule_for_chat_checked(&request, None, || Ok(()))
         .await
-    {
-        Ok(_) => {}
-        Err(AgentScheduleError::OutcomeUnknown { schedule_id, .. }) => {
-            panic!("outcome unknown for {schedule_id}")
-        }
-        Err(AgentScheduleError::Failed(error)) => panic!("{error}"),
-    }
+        .unwrap();
     cron_drain_phase(started, "schedule durable");
     fixture.clock.set(date_parse(FIRST).unwrap());
     cron_drain_phase(started, "clock due; waiting for durable claim and dispatch");

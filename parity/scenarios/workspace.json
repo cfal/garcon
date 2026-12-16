@@ -1506,7 +1506,7 @@
         "json": {
           "features": {
             "agentCommands": {
-              "schedule": "yes"
+              "tickets": "yes"
             }
           }
         }
@@ -1845,7 +1845,6 @@
         "json": {
           "features": {
             "agentCommands": {
-              "schedule": false,
               "tickets": false
             }
           }
@@ -1877,7 +1876,6 @@
               "enabled": false
             },
             "agentCommands": {
-              "schedule": true,
               "tickets": true
             }
           }

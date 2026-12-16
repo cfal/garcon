@@ -214,7 +214,7 @@ fn notice_type(detail: &Value) -> Option<&str> {
 
 fn ticket_outcome(data: &LedgerRowData) -> Option<TicketOutcomeKey<'_>> {
     let detail = other_notice_detail(data)?;
-    if notice_type(detail) != Some("ticket-command-outcome") {
+    if !crate::ticket_outcome_query::is_ticket_source_outcome(detail) {
         return None;
     }
     let request_view_id = detail.get("requestViewId")?.as_str()?;

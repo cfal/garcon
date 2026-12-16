@@ -33,14 +33,8 @@ use std::{
 };
 
 use futures::FutureExt;
-use garcon_base::{
-    detached_failures::DetachedFailures, log::create_logger, panic_containment::test_fault,
-    path_boundary::realpath,
-};
+use garcon_base::{detached_failures::DetachedFailures, log::create_logger};
 use garcon_chats::{
-    agent_command_replies::{
-        AgentCommandControl, ServerControlDisposition, ServerControlInput, ServerControlReceipt,
-    },
     native_activity::{
         NativeActivityBinding, NativeTranscriptActivity, NativeTranscriptActivityOptions,
     },
@@ -55,13 +49,15 @@ use garcon_contract::{
     transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_execution::{
-    agent_command_ports::AgentCommandQueue,
     chat_execution_coordinator::ChatExecutionCoordinator,
     command_ledger::CommandLedgerStatus,
+    control_input_delivery::ControlInputSignal,
+    control_state::{ScriptControlCheck, StoredControlInput, StoredControlReceipt},
     transcript_mutation::{
         ReloadIntegrations, TranscriptMutationCoordinator, TranscriptMutationRegistry,
     },
     types::ChatExecutionCommands,
+    types::ServerControlDisposition,
 };
 use garcon_interface::{
     execution_runtime::ExecutionRuntimeApi,
@@ -85,11 +81,7 @@ use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    config::ServerConfig,
-    fault_points::{AGENT_COMMAND_REQUEST, AGENT_COMMAND_TURN_TERMINAL_WAIT},
-    test_support::WatchdogPhases,
-};
+use crate::{config::ServerConfig, test_support::WatchdogPhases};
 
 use super::{
     Controller, ControllerResources, ControllerTestHooks, bind_listener, config,
@@ -101,7 +93,7 @@ const CHAT: &str = "1111111111111111";
 const AT: &str = "2030-01-01T00:00:00.000Z";
 const RESULT_AT: &str = "2030-01-01T00:01:00.000Z";
 const WAIT: Duration = Duration::from_secs(10);
-const START: &str = "<garcon-start-agent ref=\"task\" agent=\"test\" model=\"synthetic-model\" title=\"Synthetic task\">Synthetic task.</garcon-start-agent>";
+const RETIRED_START: &str = "<garcon-start-agent ref=\"task\" agent=\"test\" model=\"synthetic-model\" title=\"Synthetic task\">Synthetic task.</garcon-start-agent>";
 
 fn fixture_writer(store: &TranscriptLedgerStore, chat: &str) -> LedgerResult<LedgerPin> {
     Ok(store.pin_installed(&store.capture_chat_key(chat)?)?)
@@ -501,13 +493,77 @@ fn notice_value(row: &LedgerRow) -> Option<Value> {
     }
 }
 
+async fn start_script_child(controller: &Controller, parent: &str, view: &TranscriptViewId) {
+    use garcon_base::interactive_deadline::interactive_deadline_at;
+    use garcon_chats::agent_start_controller::AgentStartRequest;
+    use garcon_contract::{
+        executors::effective_executor_id,
+        start_selection::{ResolvedModelSelection, ResolvedStartSelection},
+    };
+    use tokio_util::task::TaskTracker;
+
+    let commands = &controller.chats().execution.start_commands;
+    let source = commands.support.chats.get_chat(parent).unwrap();
+    let executor = effective_executor_id(source.executor_id.as_option().map(String::as_str));
+    let child = format!("2{}", &parent[1..]);
+    let request = AgentStartRequest {
+        selection: ResolvedStartSelection {
+            model_selection: ResolvedModelSelection {
+                model: source.model.clone(),
+                api_provider_id: None,
+                model_endpoint_id: None,
+                model_protocol: None,
+            },
+            permission_mode: source.permission_mode,
+            thinking_mode: source.thinking_mode,
+            agent_settings: source.agent_settings_by_id[&source.agent_id].clone(),
+        },
+        agent_id: &source.agent_id,
+        executor_id: &executor,
+        chat_id: &child,
+        parent_chat_id: parent,
+        source_view_id: view,
+        client_request_id: format!("script-start-{child}"),
+        client_message_id: format!("script-message-{child}"),
+        command: "Synthetic task.",
+        project_path: &source.project_path,
+        title: Some("Synthetic task"),
+        transcript_snapshot: None,
+    };
+    let signal = CancellationToken::new();
+    let accepted = commands
+        .support
+        .chat_mutation_lock
+        .run_exclusive_many(
+            &[&format!("chat:{parent}"), &format!("chat:{child}")],
+            || async {
+                commands
+                    .submit_script_start_locked(
+                        request,
+                        garcon_execution::start_commands::ApprovedScriptStart {
+                            permissions: Default::default(),
+                            guard: ScriptControlCheck::new(|| true),
+                            preambles: Vec::new(),
+                            reference: None,
+                            exact_target_approval: false,
+                        },
+                        &signal,
+                        interactive_deadline_at((commands.support.now)()),
+                        TaskTracker::new(),
+                    )
+                    .await
+            },
+        )
+        .await
+        .unwrap_or_else(|failure| panic!("script start failed: {}", failure.cause));
+    (accepted.start)();
+}
+
 #[tokio::test]
 async fn releases_accepted_child_work_after_the_parent_sqlite_ledger_becomes_read_fenced() {
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::open(false).await;
-            let scope = realpath(fixture._root.path()).await.unwrap();
-            let terminal_waits = test_fault::count(AGENT_COMMAND_TURN_TERMINAL_WAIT, &scope);
             let (enter, entered) = oneshot::channel();
             fixture.provider.start.set(Some(enter));
             let (release, held) = oneshot::channel();
@@ -531,14 +587,13 @@ async fn releases_accepted_child_work_after_the_parent_sqlite_ledger_becomes_rea
                     Ok(())
                 }
             });
-            fixture.publish(START);
+            start_script_child(&fixture.controller, CHAT, &fixture.view).await;
             let child = timeout(WAIT, entered)
                 .await
                 .expect("accepted child was not released after parent read fence")
                 .unwrap();
             assert!(fenced.get());
             let surface = fixture.controller.chats();
-            assert_eq!(terminal_waits.count(), 1);
             let lock = &surface
                 .execution
                 .session_commands
@@ -574,7 +629,6 @@ async fn releases_accepted_child_work_after_the_parent_sqlite_ledger_becomes_rea
             drop(subscription);
             release.send(()).unwrap();
             fixture.execution().wait_for_dispatches().await.unwrap();
-            assert_eq!(terminal_waits.count(), 1);
             fixture.close().await;
         })
         .await;
@@ -586,7 +640,7 @@ async fn preserves_committed_failure(interrupt: bool) {
     fixture.provider.start.set(Some(enter));
     let (release, held) = oneshot::channel();
     fixture.provider.start_release.set(Some(held));
-    fixture.publish(START);
+    start_script_child(&fixture.controller, CHAT, &fixture.view).await;
     let child = timeout(WAIT, entered).await.unwrap().unwrap();
     fixture
         .ledger
@@ -654,7 +708,7 @@ async fn delegated_startup_notice_uses_the_committed_failure_without_its_diagnos
                     )
                     .into())
                 })));
-            fixture.publish(START);
+            start_script_child(&fixture.controller, CHAT, &fixture.view).await;
             let chat = timeout(WAIT, child).await.unwrap().unwrap();
             timeout(WAIT, fixture.execution().wait_for_dispatches())
                 .await
@@ -716,7 +770,22 @@ async fn interrupt_active_turn_preserves_startup_failure_committed_before_notifi
         .await;
 }
 
-async fn drops_old_view(receipt: Option<ServerControlReceipt>) {
+fn received_message_receipt() -> StoredControlReceipt {
+    StoredControlReceipt {
+        title: "Synthetic receipt".into(),
+        content: "Received message.".into(),
+        detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived { from_chat_id: None }),
+    }
+}
+
+fn control_signal(token: &CancellationToken) -> ControlInputSignal<'_> {
+    ControlInputSignal {
+        token,
+        reason: &garcon_base::errors::abort_error,
+    }
+}
+
+async fn drops_old_view(receipt: Option<StoredControlReceipt>) {
     let fixture = Fixture::open(true).await;
     *fixture.provider.history.borrow_mut() =
         vec![imported("assistant-message", AT, "Imported reply.")];
@@ -739,18 +808,17 @@ async fn drops_old_view(receipt: Option<ServerControlReceipt>) {
             .control_entries
             .is_empty()
     );
-    let queue = AgentCommandQueue(execution.clone());
     let signal = CancellationToken::new();
-    let old = queue
+    let old = execution
         .deliver_server_control_input(
             CHAT,
-            ServerControlInput {
+            StoredControlInput {
                 content: "Old view result.".into(),
-                transcript_view_id: fixture.view.clone(),
+                transcript_view_id: fixture.view.as_str().into(),
                 created_at: AT.into(),
                 receipt,
             },
-            &signal,
+            control_signal(&signal),
         )
         .await
         .unwrap();
@@ -782,16 +850,16 @@ async fn drops_old_view(receipt: Option<ServerControlReceipt>) {
     fixture.provider.resume_barrier.set(Some((entered, held)));
     let (idle, drained) = oneshot::channel();
     let _listener = idle_once(execution, idle);
-    queue
+    execution
         .deliver_server_control_input(
             CHAT,
-            ServerControlInput {
+            StoredControlInput {
                 content: "Current view result.".into(),
-                transcript_view_id: replacement.view_id,
+                transcript_view_id: replacement.view_id.as_str().into(),
                 created_at: AT.into(),
                 receipt: None,
             },
-            &signal,
+            control_signal(&signal),
         )
         .await
         .unwrap();
@@ -831,13 +899,7 @@ async fn drops_an_old_view_control_enqueued_after_reload_checks_the_queue_with_n
 #[tokio::test]
 async fn drops_an_old_view_control_enqueued_after_reload_checks_the_queue_with_received_receipt() {
     LocalSet::new()
-        .run_until(drops_old_view(Some(ServerControlReceipt {
-            title: "Synthetic receipt".into(),
-            content: "Received message.".into(),
-            detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
-                from_chat_id: None,
-            }),
-        })))
+        .run_until(drops_old_view(Some(received_message_receipt())))
         .await;
 }
 
@@ -846,12 +908,16 @@ async fn reload_preserves_original_request_addresses_and_trailing_result_evidenc
  {
     LocalSet::new().run_until(async {
         let fixture = Fixture::open(true).await;
-        let scope = realpath(fixture._root.path()).await.unwrap();
-        let requests = test_fault::fail_all(AGENT_COMMAND_REQUEST, &scope);
-        let command = format!("{START}\n<garcon-schedule every=\"5m\" />\n<garcon-resume-agent ref=\"followup\" chat-id=\"2222222222222222\">Follow up.</garcon-resume-agent>");
+        let command = format!("{RETIRED_START}\n<garcon-schedule every=\"5m\" />\n<garcon-resume-agent ref=\"followup\" chat-id=\"2222222222222222\">Follow up.</garcon-resume-agent>");
         fixture.notice(&fixture.view, AT, None);
         fixture.publish(&command);
-        assert_eq!(requests.count(), 3);
+        fixture.ledger.drain_commit_notifications().await;
+        let published = fixture.rows(CHAT).unwrap();
+        assert!(matches!(&published.last().unwrap().data,
+            LedgerRowData::ProviderRow { message: ChatMessage::Assistant(row) } if row.content == command
+        ));
+        assert_eq!(fixture.provider.start_count.get(), 0);
+        assert!(fixture.provider.resumed.borrow().is_empty());
         let outcomes = [
             (json!({ "type":"agent-start-outcome", "ref":"task", "async":false, "status":"completed", "chatId":"2222222222222222", "requestViewId":fixture.view, "requestOrdinal":3, "output":{"availability":"available","completeness":"complete","text":"Synthetic start answer with A & B."} }), "Start agent"),
             (json!({ "type":"agent-schedule-outcome", "status":"failed", "reason":"limit-reached", "requestViewId":fixture.view, "requestOrdinal":4 }), "Schedule prompt"),
@@ -870,7 +936,7 @@ async fn reload_preserves_original_request_addresses_and_trailing_result_evidenc
                 fixture.rows(CHAT).unwrap()
             };
             let requests: Vec<_> = rows.iter().filter(|row| notice_value(row).is_some_and(|detail| detail["type"].as_str().is_some_and(|kind| kind.ends_with("-request")))).map(|row| row.ordinal).collect();
-            assert_eq!(requests, [2, 3, 4]);
+            assert!(requests.is_empty());
             let notices = serde_json::to_value(ledger_rows_to_transcript_messages(CHAT, &rows)).unwrap();
             for (detail, title) in &outcomes {
                 assert!(notices.as_array().unwrap().iter().any(|entry| entry["message"]["detail"] == *detail && entry["message"]["title"] == *title), "missing imported command outcome {detail}");
@@ -899,7 +965,6 @@ async fn reload_preserves_original_request_addresses_and_trailing_result_evidenc
             tokio::task::yield_now().await;
             assert_eq!(warnings.borrow().len(), 1);
         }
-        assert_eq!(requests.count(), 3);
         fixture.close().await;
     }).await;
 }

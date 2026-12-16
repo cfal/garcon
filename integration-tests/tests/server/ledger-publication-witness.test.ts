@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 import { AssistantMessage, TranscriptNoticeMessage, UserMessage } from '../../../contract/chat-types.js';
-import type { AgentChildOutcomeNoticeDetail } from '../../../contract/garcon-agent-result.js';
 import { AgentRunFinishedMessage, ChatMessagesMessage, ChatProcessingUpdatedMessage } from '../../../contract/ws-events.js';
 import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import { decodeStoredLedgerRow, encodeLedgerDraft, ledgerRowsToTranscriptMessages,
@@ -129,10 +128,9 @@ for (const { name, failure, mutate } of badHistories) {
 }
 
 test('child edge accepts earlier child idle but rejects parent result before the child terminal', () => {
-  const admission = { type: 'agent-start-outcome', ref: 'child', async: false,
-    requestViewId: view, requestOrdinal: 1, status: 'accepted', chatId: otherChat } as const;
-  const interrupted = { ...admission, status: 'interrupted', reason: 'user-stop',
-    output: { availability: 'unavailable', reason: 'no-final-response' } } satisfies AgentChildOutcomeNoticeDetail;
+  const admission = { requestViewId: view, requestOrdinal: 1, chatId: otherChat };
+  const interrupted = { type: 'script-outcome', requestViewId: view, requestOrdinal: 1,
+    status: 'error', code: 'CHILD_INTERRUPTED', effectCount: 1 } as const;
   const edge = { socket: 'observer', parent: chat, admission, childView: otherView, endOrdinal: 2,
     turnId: 'child-turn', clientRequestId: 'child-request' };
   const row = new ChatMessagesMessage(otherChat, otherView, [], 2, 2, [], edge.turnId);
@@ -142,6 +140,11 @@ test('child edge accepts earlier child idle but rejects parent result before the
   expect(assertInterruptedChildEdge({ ...edge, events: [row, idle, terminal, result, idle] })).toEqual(interrupted);
   expect(() => assertInterruptedChildEdge({ ...edge, events: [row, idle, result, terminal, idle] }))
     .toThrow(/child terminal before linked parent result/);
-  expect(() => assertInterruptedChildEdge({ ...edge, events: [row, terminal, idle, result, idle] }))
-    .toThrow(/linked parent result before follow-up child idle/);
+  expect(assertInterruptedChildEdge({ ...edge, events: [row, terminal, idle, result] })).toEqual(interrupted);
+  expect(() => assertInterruptedChildEdge({ ...edge, events: [row, idle, terminal, result] }))
+    .toThrow(/child idle after terminal/);
+  const unrelated = new ChatMessagesMessage(chat, view, [{ ordinal: 2, message: new TranscriptNoticeMessage(at,
+    'Other interruption', { ...interrupted, requestOrdinal: 9 }) }], 2, 2, []);
+  expect(() => assertInterruptedChildEdge({ ...edge, events: [row, terminal, unrelated, idle] }))
+    .toThrow(/linked parent result identity/);
 });

@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { SCRIPT_PERMISSION_BUILT_INS } from '$shared/script-permission-parsing';
 import { SCRIPT_PERMISSION_KEYS, type ChatScriptPolicySnapshot } from '$shared/script-permissions';
-import { ScriptPolicySession } from '../script-policy-session.svelte';
+import { ScriptPolicySession, usesScriptPolicy } from '../script-policy-session.svelte';
 
 const target = {
 	chatId: '1700000000000001',
@@ -27,6 +27,22 @@ function snapshot(policyRevision: string, approvalId?: string): ChatScriptPolicy
 		sessionGrants: [],
 	};
 }
+
+it('drops script permission policy when the workspace master switch turns off', () => {
+	const commands = {
+		enabled: true,
+		chatIdDiscovery: true,
+		tickets: true,
+		scriptsEnabled: false,
+		scriptPolicyConfigured: false,
+	};
+	expect(usesScriptPolicy(commands, 'global')).toBe(false);
+	expect(usesScriptPolicy({ ...commands, scriptsEnabled: true }, 'global')).toBe(true);
+	expect(usesScriptPolicy({ ...commands, scriptPolicyConfigured: true }, 'global')).toBe(true);
+	expect(usesScriptPolicy(commands, 'custom')).toBe(true);
+	expect(usesScriptPolicy({ ...commands, enabled: false, scriptsEnabled: true, scriptPolicyConfigured: true }, 'custom')).toBe(false);
+	expect(usesScriptPolicy(undefined, 'custom')).toBe(false);
+});
 
 it('coalesces invalidations during a read and skips the obsolete response', async () => {
 	const previous = Promise.withResolvers<ChatScriptPolicySnapshot>();

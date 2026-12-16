@@ -188,6 +188,66 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode steering', () =
     }
   }, 120_000);
 
+  test('accepts sequential steers across text stops in the same running turn', async () => {
+    const { model } = requireEnvironment();
+    await withIntegrationFixture('opencode-steer-sequential', async (fixture) => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      const prompt = marker('SEQUENTIAL_PROMPT');
+      const replies = [marker('FIRST_REPLY'), marker('SECOND_REPLY'), marker('FINAL_REPLY')];
+      const requestCursor = model.markRequests();
+      const steps = replies.slice(0, 2).map((reply, index) => ({
+        held: model.scriptHeldTurn([chatCompletionsText(reply)]),
+        input: {
+          chatId,
+          clientRequestId: crypto.randomUUID(),
+          clientMessageId: crypto.randomUUID(),
+          content: marker(`SEQUENTIAL_STEER_${index}`),
+        },
+      }));
+      model.scriptTurn([chatCompletionsText(replies[2]!)]);
+      const cursor = client.markEvents();
+      try {
+        const active = await client.startChat(scriptedOpenCodeStartRequest({
+          chatId, projectPath: fixture.dirs.project, command: prompt,
+        }));
+        const inputs = [prompt];
+        for (const { held, input } of steps) {
+          const request = await held.requested;
+          expect(request.userTexts).toEqual(inputs);
+          const afterIndex = client.markEvents();
+          const identity = { chatId, clientRequestId: input.clientRequestId, turnId: active.turnId };
+          expect(await client.steer(input)).toMatchObject({ ...identity, status: 'accepted' });
+          expect(await client.steer(input)).toMatchObject({ ...identity, status: 'duplicate' });
+          const committed = await client.waitForCommittedUserInput(chatId, input.content, {
+            afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+          });
+          expect(committed.messages).toMatchObject([{
+            message: { type: 'user-message', content: input.content, metadata: { clientMessageId: input.clientMessageId } },
+          }]);
+          inputs.push(input.content);
+          held.release();
+        }
+
+        expect(await client.waitForTurnTerminal(chatId, active.turnId, {
+          afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        })).toMatchObject({ type: 'agent-run-finished', outcome: 'finished', turnId: active.turnId });
+        const requests = model.requestsSince(requestCursor);
+        expect(requests.map(request => request.userTexts)).toEqual([inputs.slice(0, 1), inputs.slice(0, 2), inputs]);
+        expect(new Set(requests.map(request => request.id)).size).toBe(3);
+        const transcript = await client.getMessages(chatId);
+        expect(userContents(transcript.messages)).toEqual(inputs);
+        expect(assistantContents(transcript.messages)).toEqual(replies);
+        expect(client.eventsSince(cursor).filter(event =>
+          (event.type === 'agent-run-finished' || event.type === 'agent-run-failed') && event.chatId === chatId,
+        )).toHaveLength(1);
+        model.assertSettled();
+      } finally {
+        for (const { held } of steps) held.release();
+      }
+    }, withScriptedOpenCode());
+  }, 120_000);
+
   test('batches concurrent FIFO steers after a held reply without a restart', async () => {
     const testEnvironment = requireEnvironment();
     const bootstrapPrompt = marker('BATCH_BOOTSTRAP_PROMPT');

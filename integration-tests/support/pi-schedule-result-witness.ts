@@ -1,6 +1,6 @@
 import { expect } from 'bun:test';
 import { basename, dirname, join } from 'node:path';
-import { garconCommandResultContent } from '../../contract/garcon-command-results.js';
+import { enableAgentScripts, scriptResult } from './agent-scripts.js';
 import type { ChatMessagesMessage } from '../../contract/ws-events.js';
 import { decodeStoredLedgerRow, ledgerRowsToTranscriptMessages } from './ledger-fixture.js';
 import { userContents } from './chat-assertions.js';
@@ -12,7 +12,7 @@ import { startPiScheduleSettlementHold } from './pi-schedule-settlement-hold.js'
 import { scheduledPromptRenameHold } from './scheduled-prompt-rename-hold.js';
 import { scriptedPiStartRequest, startScriptedPiTestEnvironment } from './scripted-pi.js';
 
-const command = '<garcon-schedule every="5m" busy="skip" />';
+const command = '<garcon-script>return create_schedule(every="5m", busy="skip")</garcon-script>';
 const answer = 'Synthetic result acknowledged.';
 
 export async function witnessPiScheduleResult() {
@@ -27,6 +27,7 @@ export async function witnessPiScheduleResult() {
   try {
     if (reverse || order === 'qualify-terminal-first') settlement = await startPiScheduleSettlementHold(environment);
     await withIntegrationFixture('pi-scripted-agent-commands', async fixture => {
+      await enableAgentScripts(fixture, { schedule: 'allow', manage_schedules: 'allow' }, { allowWorkspaceReads: true });
       const { client } = fixture;
       const source = fixture.newChatId();
       const target = join(fixture.dirs.workspace, 'scheduled-prompts.json');
@@ -50,7 +51,7 @@ export async function witnessPiScheduleResult() {
           event.type === 'chat-messages' && event.chatId === source && predicate(event),
         description, { afterIndex, timeoutMs: 15_000 });
       const notice = () => message(event => event.messages.some(({ message }) =>
-        message.type === 'transcript-notice' && message.detail?.type === 'agent-schedule-outcome'), 'Pi schedule outcome');
+        message.type === 'transcript-notice' && message.detail?.type === 'script-outcome'), 'Pi schedule outcome');
       const waitForParkedSettlement = async () => {
         const frame = await withTimeout(settlement!.entered, 15_000, () => 'Pi did not emit the held agent_settled line');
         expect(JSON.parse(frame.toString()).type).toBe('agent_settled');
@@ -104,9 +105,9 @@ export async function witnessPiScheduleResult() {
         const original = await terminal();
         const published = await notice();
         const outcomeRow = published.messages.find(({ message }) =>
-          message.type === 'transcript-notice' && message.detail?.type === 'agent-schedule-outcome');
+          message.type === 'transcript-notice' && message.detail?.type === 'script-outcome');
         const outcome = outcomeRow?.message.type === 'transcript-notice' ? outcomeRow.message.detail : null;
-        if (!outcomeRow || outcome?.type !== 'agent-schedule-outcome' || outcome.status !== 'created') {
+        if (!outcomeRow || outcome?.type !== 'script-outcome' || outcome.status !== 'ok') {
           throw new Error('Missing typed Pi schedule creation outcome');
         }
         const acknowledgment = await message(event => event.messages.some(({ message }) =>
@@ -129,20 +130,29 @@ export async function witnessPiScheduleResult() {
         ]);
         expect(events.indexOf(original)).toBeLessThan(events.indexOf(finished[0]!));
         expect(events.indexOf(followUp)).toBeLessThan(events.indexOf(finished[1]!));
-        expect(outcome).toMatchObject({ requestViewId: durable.viewId, requestOrdinal: 3 });
+        expect(outcome).toMatchObject({ requestViewId: durable.viewId, requestOrdinal: 3, effectCount: 1 });
         expect(transcript).toMatchObject({ chatId: source, transcriptViewId: durable.viewId, lastOrdinal: 7 });
         expect(transcript.messages.filter(({ message }) => message.type === 'transcript-notice'
-          && message.detail?.type === 'agent-schedule-outcome')).toEqual([outcomeRow]);
+          && message.detail?.type === 'script-outcome')).toEqual([outcomeRow]);
         expect(userContents(transcript.messages)).toEqual([start.command]);
-        expect(JSON.stringify(transcript.messages)).not.toContain('<garcon-schedule');
-        const result = garconCommandResultContent(outcome);
-        expect(delivered?.endsWith(result)).toBe(true);
-        expect(delivered?.split(result)).toHaveLength(2);
+        expect(JSON.stringify(transcript.messages)).not.toContain('<garcon-script');
+        const result = scriptResult(delivered!);
+        const value = result.value as { schedule_id?: unknown; next_run_at?: unknown } | undefined;
+        const scheduleId = value?.schedule_id;
+        if (typeof scheduleId !== 'string' || !scheduleId) throw new Error('Missing accepted schedule ID');
+        const nextRunAt = value?.next_run_at;
+        if (typeof nextRunAt !== 'string' || !nextRunAt) throw new Error('Missing accepted schedule time');
+        if (candidateId !== undefined) expect(scheduleId).toBe(candidateId);
+        expect(result.effects).toHaveLength(1);
+        expect(result).toMatchObject({ requestViewId: durable.viewId, requestOrdinal: 3, status: 'ok',
+          effects: [{ kind: 'workspace', operation: 'create_schedule', status: 'accepted', callIndex: 0 }],
+          value: { schedule_id: scheduleId, next_run_at: nextRunAt, revision: 1 } });
+        expect(delivered?.endsWith('</garcon-script-result>')).toBe(true);
+        expect(delivered?.split('<garcon-script-result>')).toHaveLength(2);
         const schedule = {
-          id: outcome.scheduleId, target: expectedTarget,
-          schedule: { intervalMinutes: 5 }, prompt: '<garcon-schedule-action />',
+          id: scheduleId, target: expectedTarget,
+          schedule: { type: 'recurring', intervalMinutes: 5, nextRunAt }, prompt: '<garcon-schedule-action />',
         };
-        if (candidateId !== undefined) expect(outcome.scheduleId).toBe(candidateId);
         expect(schedules.prompts).toMatchObject([schedule]);
         expect((await installed()).prompts).toMatchObject([schedule]);
         expect(rows.map(row => row.ordinal)).toEqual([1, 2, 3, 4, 5, 6, 7]);

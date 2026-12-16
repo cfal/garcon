@@ -31,6 +31,13 @@ pub(crate) const TICKET_OUTCOME_QUERY_SQL: &str = "
   ORDER BY ordinal ASC LIMIT 1
 ";
 
+pub(crate) const TICKET_SOURCE_MARKER: &str = "ticketSource";
+
+pub(crate) fn is_ticket_source_outcome(detail: &serde_json::Value) -> bool {
+    detail["type"] == "ticket-command-outcome"
+        || (detail["type"] == "script-outcome" && detail[TICKET_SOURCE_MARKER] == true)
+}
+
 pub(crate) fn find_ticket_outcome_ordinal(
     database: LedgerDatabase<'_>,
     view_id: &str,
@@ -57,7 +64,7 @@ pub(crate) fn find_ticket_outcome_ordinal(
         detail: LedgerNoticeDetail::Other(detail),
         ..
     } = row.data
-        && detail["type"] == "ticket-command-outcome"
+        && is_ticket_source_outcome(detail.as_value())
         && detail["requestViewId"] == view_id
         && as_number(&detail["requestOrdinal"]) == Some(request_ordinal as f64)
     {

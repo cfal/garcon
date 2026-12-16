@@ -73,16 +73,20 @@ fn control(occurrence: &str) -> ChatTransientControlAction {
     }
 }
 
+fn assistant_row(content: &str) -> AgentProducedRow {
+    AgentProducedRow {
+        message: ChatMessage::Assistant(AssistantMessage {
+            timestamp: AT.into(),
+            content: content.into(),
+            questions: None,
+        }),
+        provider_meta: None,
+    }
+}
+
 fn rows(content: &str) -> AgentProducerEvent {
     AgentProducerEvent::Rows {
-        rows: vec![AgentProducedRow {
-            message: ChatMessage::Assistant(AssistantMessage {
-                timestamp: AT.into(),
-                content: content.into(),
-                questions: None,
-            }),
-            provider_meta: None,
-        }],
+        rows: vec![assistant_row(content)],
     }
 }
 
@@ -122,9 +126,7 @@ async fn native_fixture(root: &Path, write: bool) -> Value {
                 clock: Some(Rc::new(ManualClock::new(date_parse(AT).unwrap()))),
                 server_instance_id: Some(INSTANCE.into()),
                 command_sink: Some(Rc::new(move |event| {
-                    let GarconCommandDispatch::ChatIdRequest { chat_id, run_id, .. } = event else {
-                        panic!("Unexpected command in fixture")
-                    };
+                    let GarconCommandDispatch::ChatIdRequest { chat_id, run_id, .. } = event;
                     commands.borrow_mut().push(json!({
                         "type":"chat-id", "runId":run_id,
                         "ordinal":command_store.high_watermark(chat_id)?.ordinal,

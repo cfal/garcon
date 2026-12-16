@@ -1,5 +1,6 @@
+import { parseTicketMutationReceipt } from '../../contract/garcon-ticket-result.js';
+import { enableAgentScripts, script, scriptResult } from './agent-scripts.js';
 import { expect } from 'bun:test';
-import { parseGarconTicketResult } from '../../contract/garcon-ticket-result.js';
 import { parseTicketHistoryPage } from '../../contract/ticket-responses.js';
 import { parseTicketSourceResolution } from '../../contract/ticket-source-navigation.js';
 import type { TicketSource } from '../../contract/tickets.js';
@@ -13,6 +14,7 @@ export function resolveTicketSource(fixture: IntegrationFixture, source: TicketS
 }
 
 export async function createTicketSource(fixture: IntegrationFixture, laterRows = 0) {
+  await enableAgentScripts(fixture, { write_tickets: 'allow' });
   const chatId = fixture.newChatId();
   const content = 'Synthetic source navigation instruction.';
   const initial = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
@@ -20,17 +22,15 @@ export async function createTicketSource(fixture: IntegrationFixture, laterRows 
   const turn = await fixture.client.startDirectChat({ chatId, content,
     projectPath: fixture.dirs.project, agent: fixture.directAgents.openAi });
   await initial.received;
-  initial.releaseText('<garcon-ticket-create ref="synthetic-source">{"title":"Synthetic source ticket","project":"Release"}</garcon-ticket-create>');
+  initial.releaseText(script('return tickets.create("Synthetic source ticket", ref="synthetic-source", project="Release")'));
   await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
   const request = await acknowledgment.received;
-  const result = parseGarconTicketResult(request.lastUserText);
-  if (!result || result.status !== 'ok' || !('revision' in result.data)) {
-    throw new Error('Missing synthetic ticket mutation receipt');
-  }
+  const result = scriptResult(request.lastUserText);
+  expect(result).toMatchObject({ status: 'ok', effects: [{ kind: 'ticket_write', ref: 'synthetic-source', status: 'accepted' }] });
+  const ticketId = parseTicketMutationReceipt(result.effects[0]?.receipt).ticketId;
   const cursor = fixture.client.markEvents();
   acknowledgment.releaseText('Synthetic source acknowledgment.');
   expect((await fixture.client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
-  const ticketId = result.data.ticketId;
   const history = parseTicketHistoryPage(await fixture.client.get(`/api/v1/tickets/history?ticketId=${ticketId}`));
   const source = history.items[0]?.source;
   if (!source) throw new Error('Missing synthetic ticket source');

@@ -375,6 +375,15 @@ impl ExecutorManager {
         if self.quiescing.get() || !self.is_ready(executor_id) {
             return false;
         }
+        #[cfg(any(test, feature = "test-support"))]
+        if executor_id == LOCAL_EXECUTOR_ID && self.local.link().is_none() {
+            return self
+                .local
+                .info
+                .borrow()
+                .as_ref()
+                .is_some_and(|info| info.services.script_evaluation);
+        }
         self.managed_executor(executor_id).is_some_and(|executor| {
             executor.bulk_status().availability == ExecutorBulkAvailability::Ready
         })

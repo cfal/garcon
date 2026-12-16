@@ -177,7 +177,7 @@ impl TicketService {
     ) -> Result<Option<TicketWriteResult>> {
         let permit = self.db.reserve(signal).await?;
         check()?;
-        self.admit(context)?;
+        self.check_mutation_admission(context)?;
         let context = context.clone();
         permit
             .read(move |store| store.read(|database| read_operation(database, &context)))
@@ -244,10 +244,10 @@ impl TicketService {
         check: impl FnOnce() -> CallerResult<Guard>,
     ) -> Result<TicketWriteResult> {
         context.caller = validate_ticket_caller(context.caller)?;
-        self.admit(&context)?;
+        self.check_mutation_admission(&context)?;
         let permit = self.db.reserve(signal).await?;
         let guard = check()?;
-        self.admit(&context)?;
+        self.check_mutation_admission(&context)?;
         let payload = match prepare() {
             Ok(payload) => payload,
             Err(error) => {
@@ -462,7 +462,7 @@ impl TicketReader {
 }
 
 impl TicketService {
-    fn admit(&self, context: &TicketMutationContext) -> Result<()> {
+    pub fn check_mutation_admission(&self, context: &TicketMutationContext) -> Result<()> {
         if context.expected_store_id != self.store_id() {
             return Err(ticket_error(
                 ErrorCode::TICKET_STORE_CHANGED,

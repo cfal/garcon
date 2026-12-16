@@ -44,6 +44,7 @@ struct Fake {
     host_outcomes: RefCell<VecDeque<ScriptHostOutcome>>,
     calls: Cell<usize>,
     deny_chat_id: Cell<bool>,
+    disclosures: Cell<usize>,
     finish_gate: RefCell<Option<Rc<Notify>>>,
     persist: Cell<bool>,
     host_approval_wait: Cell<Duration>,
@@ -76,14 +77,13 @@ impl ScriptInvocationPorts for Fake {
             .unwrap_or_else(ScriptHostOutcome::disabled)
     }
 
-    async fn legacy(
+    async fn disclose_chat_id(
         &self,
         _: &ScriptInvocation,
-        _: garcon_contract::garcon_commands::GarconEdgeCommand,
-        _: &ScriptBudget,
         _: &CancellationToken,
     ) -> ExecutorResult<()> {
-        Err("No legacy command expected in this fixture".into())
+        self.disclosures.set(self.disclosures.get() + 1);
+        Ok(())
     }
 
     async fn step(
@@ -796,7 +796,7 @@ fn origin(run: &str) -> ScriptInvocationOrigin {
         lifetime: CancellationToken::new(),
         reply_chain: Rc::default(),
         managed: false,
-        legacy: false,
+        kind: ScriptInvocationKind::Python,
         profile: ScriptTurnProfile::Interactive,
         policy_revision: "1".into(),
         permissions: ScriptPermissions::default(),
@@ -823,6 +823,30 @@ async fn wait_for(ports: &Fake, ready: impl Fn() -> bool) {
     })
     .await
     .expect("script task progressed");
+}
+
+#[tokio::test]
+async fn chat_id_bootstrap_only_discloses_allowed_ids_without_evaluating_python() {
+    LocalSet::new()
+        .run_until(async {
+            for denied in [true, false] {
+                let ports = Rc::new(Fake::default());
+                ports.deny_chat_id.set(denied);
+                let scripts = ScriptInvocations::new(ports.clone());
+                let mut chat = origin("bootstrap");
+                assert!(!scripts.enqueue_chat_id(&chat, 1, ""));
+                chat.kind = ScriptInvocationKind::ChatId;
+                assert!(!scripts.enqueue(&chat, 2, "", Ok("return True")));
+                assert!(scripts.enqueue_chat_id(&chat, 3, ""));
+                scripts.tasks.close();
+                scripts.drain().await;
+                assert_eq!(ports.disclosures.get(), usize::from(!denied));
+                assert!(ports.requests.borrow().is_empty());
+                assert_eq!(ports.calls.get(), 0);
+                assert!(ports.results.borrow().is_empty());
+            }
+        })
+        .await;
 }
 
 #[tokio::test]

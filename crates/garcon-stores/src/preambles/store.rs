@@ -26,14 +26,14 @@ use tokio::fs;
 use crate::{
     catalog_timestamp::CatalogTimestamp,
     revisioned_catalog::{
-        CatalogPolicy, RevisionedCatalog, map_catalog_write_error, reordered_by_id,
+        CatalogPolicy, MAX_REVISION, RevisionedCatalog, map_catalog_write_error, reordered_by_id,
         serialize_pretty_json_bytes,
     },
 };
 
 use super::{
     Result,
-    bundled::BundledPreambleDefinition,
+    bundled::{self, BundledPreambleDefinition},
     catalog_budget::composition_violation,
     errors::{PreambleDomainError, assert_catalog_composition},
 };
@@ -451,7 +451,19 @@ impl PreambleStore {
             })?);
         }
 
-        let (revision, missing, install) = self.catalog.with_state(|file| {
+        let (revision, missing, install, retired, replacements) = self.catalog.with_state(|file| {
+            let mut retired = Vec::new();
+            let mut replacements = Vec::new();
+            for (index, entry) in file.preambles.iter().enumerate() {
+                if bundled::retired_stock(entry) {
+                    retired.push(entry.id.clone());
+                } else if let Some(definition) = bundled::refresh_stock(entry, &normalized)
+                    && let Ok(updated_at) = CatalogTimestamp::new(installed_at_ms)
+                        .and_then(|at| at.monotonic_iso_after(&entry.updated_at))
+                {
+                    replacements.push((index, definition, updated_at));
+                }
+            }
             let known: HashSet<_> = file
                 .preambles
                 .iter()
@@ -459,13 +471,32 @@ impl PreambleStore {
                 .chain(file.retired_preamble_ids.iter().map(String::as_str))
                 .collect();
             normalized.retain(|preamble| !known.contains(preamble.id.as_str()));
-            let slots = (PREAMBLE_MAX_COUNT - file.preambles.len())
+            let slots = (PREAMBLE_MAX_COUNT - file.preambles.len() + retired.len())
                 .min(PREAMBLE_ID_LIFETIME_MAX_COUNT - file.lifetime_id_count());
-            (file.revision, normalized.len(), normalized.len().min(slots))
+            (
+                file.revision,
+                normalized.len(),
+                normalized.len().min(slots),
+                retired,
+                replacements,
+            )
         });
+        if revision == MAX_REVISION {
+            return Ok(BundledPreambleInstallResult {
+                installed: 0,
+                deferred: missing,
+            });
+        }
         normalized.truncate(install);
-        if install > 0 {
+        if install > 0 || !retired.is_empty() || !replacements.is_empty() {
             self.mutate(revision, retain, move |file| {
+                for (index, definition, updated_at) in replacements {
+                    let entry = &mut file.preambles[index];
+                    entry.updated_at = updated_at;
+                    entry.definition = definition;
+                }
+                file.preambles.retain(|entry| !retired.contains(&entry.id));
+                file.retired_preamble_ids.extend(retired);
                 file.preambles.extend(normalized);
                 Ok(())
             })

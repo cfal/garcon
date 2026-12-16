@@ -1604,6 +1604,7 @@ dependencies = [
  "garcon-outbound",
  "garcon-pull-request-reviews",
  "garcon-remote-client",
+ "garcon-script",
  "garcon-search",
  "garcon-stores",
  "garcon-test-doubles",

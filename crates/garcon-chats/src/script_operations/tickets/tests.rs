@@ -20,12 +20,34 @@ fn source(ordinal: u64, call_index: u32) -> TicketOperationSource<'static> {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The origin, immutable call and admission callbacks belong to distinct owners"
+)]
+async fn write(
+    service: &TicketService,
+    source: TicketOperationSource<'_>,
+    reference: Option<&str>,
+    payload: MarkupTicketMutationPayload,
+    signal: &CancellationToken,
+    check: impl Fn() -> ExecutorResult<()>,
+    admit: impl FnOnce() -> ExecutorResult<()>,
+    resolve_project: impl AsyncFnOnce() -> ExecutorResult<String>,
+) -> Result<TicketMutationReceipt, TicketOperationError> {
+    let prepared = prepare_write(service, source, reference, payload, signal, &check).await?;
+    finish_write(prepared, check, admit, resolve_project).await
+}
+
 async fn open(path: &Path) -> TicketService {
+    open_with_commands(path, Rc::new(Cell::new(true))).await
+}
+
+async fn open_with_commands(path: &Path, enabled: Rc<Cell<bool>>) -> TicketService {
     TicketService::open(
         path,
         TicketServiceOptions {
             chat_exists: Rc::new(|id| id == CHAT),
-            commands_enabled: Rc::new(|| true),
+            commands_enabled: Rc::new(move || enabled.get()),
             on_invalidated: None,
             clock: Rc::new(SystemClock),
         },
@@ -53,6 +75,97 @@ async fn list(service: &TicketService) -> garcon_contract::tickets::TicketPage {
         panic!("expected a ticket list");
     };
     page
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn disabled_ticket_commands_refuse_a_fresh_create_before_project_inference() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let service = open_with_commands(dir.path(), Rc::new(Cell::new(false))).await;
+            let token = CancellationToken::new();
+            let result = prepare_write(
+                &service,
+                source(1, 0),
+                Some("fresh"),
+                create("Synthetic ticket", None),
+                &token,
+                || Ok(()),
+            )
+            .await;
+            assert!(matches!(
+                result,
+                Err(TicketOperationError::Refused {
+                    code: ErrorCode::TICKET_COMMANDS_DISABLED,
+                    ..
+                })
+            ));
+            service.close().await;
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn disabling_ticket_commands_before_finish_hides_receipts_and_conflicts() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let enabled = Rc::new(Cell::new(true));
+            let service = open_with_commands(dir.path(), enabled.clone()).await;
+            let token = CancellationToken::new();
+            let receipt = write(
+                &service,
+                source(1, 0),
+                Some("sample-ref"),
+                create("Synthetic ticket", None),
+                &token,
+                || Ok(()),
+                || Ok(()),
+                async || Ok("Synthetic project".into()),
+            )
+            .await
+            .unwrap();
+            for title in ["Synthetic ticket", "Changed content"] {
+                enabled.set(true);
+                let prepared = prepare_write(
+                    &service,
+                    source(2, 0),
+                    Some("sample-ref"),
+                    create(title, None),
+                    &token,
+                    || Ok(()),
+                )
+                .await
+                .unwrap();
+                assert!(prepared.is_recovery());
+                enabled.set(false);
+                let admitted = Cell::new(false);
+                let result = finish_write(
+                    prepared,
+                    || Ok(()),
+                    || {
+                        admitted.set(true);
+                        Ok(())
+                    },
+                    async || panic!("recovery must not resolve a project"),
+                )
+                .await;
+                assert!(admitted.get());
+                assert!(matches!(
+                    result,
+                    Err(TicketOperationError::Refused {
+                        code: ErrorCode::TICKET_COMMANDS_DISABLED,
+                        ..
+                    })
+                ));
+            }
+            assert_eq!(
+                list(&service).await.version.collection_revision,
+                receipt.collection_revision
+            );
+            service.close().await;
+        })
+        .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -88,6 +201,35 @@ async fn explicit_refs_replay_legacy_receipts_after_restart_before_project_io() 
                 .unwrap();
             service.close().await;
             let service = open(path).await;
+            for title in ["Synthetic ticket", "Changed content"] {
+                let prepared = prepare_write(
+                    &service,
+                    source(18, 0),
+                    Some("sample-ref"),
+                    create(title, None),
+                    &token,
+                    || Ok(()),
+                )
+                .await
+                .unwrap();
+                assert!(prepared.is_recovery());
+                assert!(!prepared.needs_project());
+                let denied = finish_write(
+                    prepared,
+                    || Ok(()),
+                    || Err(abort_error()),
+                    async || panic!("recovery must not resolve a project"),
+                )
+                .await
+                .unwrap_err();
+                assert!(matches!(
+                    denied,
+                    TicketOperationError::Refused {
+                        code: ErrorCode::REQUEST_CANCELLED,
+                        ..
+                    }
+                ));
+            }
             let consumed = Cell::new(0);
             let replay = write(
                 &service,

@@ -158,13 +158,12 @@ async fn patches_transcript_search_only_with_a_boolean_setting() {
 async fn merges_a_partial_agent_command_patch_without_losing_sibling_settings() {
     LocalSet::new()
         .run_until(async {
-            let f = Workspace::seeded(json!({"features":{"agentCommands":{"sendMessage":false}}}))
-                .await;
+            let f =
+                Workspace::seeded(json!({"features":{"agentCommands":{"tickets":false}}})).await;
             let settings = f
                 .success(json!({"features":{"agentCommands":{"chatIdDiscovery":false}}}))
                 .await;
-            let expected = json!({"enabled":true,"chatIdDiscovery":false,"sendMessage":false,
-                "startAgent":true,"resumeAgent":true,"schedule":true,"tickets":true});
+            let expected = json!({"enabled":true,"chatIdDiscovery":false,"tickets":false});
             assert_eq!(settings["features"]["agentCommands"], expected);
             assert_eq!(
                 read_json(&f.settings_file()).await["features"]["agentCommands"],
@@ -192,7 +191,7 @@ async fn persists_both_feature_toggles_in_one_mutation() {
             assert_eq!(
                 features["agentCommands"],
                 json!({"enabled":false,"chatIdDiscovery":true,
-                    "sendMessage":true,"startAgent":true,"resumeAgent":true,"schedule":true,"tickets":true})
+                    "tickets":true})
             );
             f.server.shutdown().await.unwrap();
         })

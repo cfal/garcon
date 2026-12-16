@@ -167,7 +167,7 @@ describe('remote settings sections', () => {
 		expect(screen.getByLabelText('Command pattern')).toBeTruthy();
 	});
 
-	it('persists agent command settings while the parent hides and restores them', async () => {
+	it('preserves chat ID discovery across master switch changes without enabling scripts', async () => {
 		const store = new RemoteSettingsStore();
 		store.applySnapshot(makeRemoteSettingsSnapshot());
 		setTestRemoteSettingsStore(store);
@@ -176,71 +176,91 @@ describe('remote settings sections', () => {
 
 		const parent = screen.getByRole('switch', { name: 'Enable agent commands' });
 		expect(parent.getAttribute('aria-checked')).toBe('true');
-		expect(screen.getByText(/Allows agents to discover chat IDs/)).toBeTruthy();
+		expect(screen.getByText(/Controls chat ID auto-discovery, Garcon Script and agent ticket changes/)).toBeTruthy();
 		expect(
 			screen.getByRole('link', { name: 'Learn more in Garcon Skills' }).getAttribute('href'),
 		).toBe('https://github.com/cfal/garcon-skills');
 		expect(screen.getByRole('switch', { name: 'Enable chat ID auto-discovery' })).toBeTruthy();
-		expect(screen.getByRole('switch', { name: 'Enable send message' })).toBeTruthy();
 
-		await fireEvent.click(screen.getByRole('switch', { name: 'Enable send message' }));
+		await fireEvent.click(screen.getByRole('switch', { name: 'Enable chat ID auto-discovery' }));
 
 		await waitFor(() => {
 			expect(updateRemoteSettings).toHaveBeenCalledWith({
-				features: { agentCommands: { sendMessage: false } },
+				features: { agentCommands: { chatIdDiscovery: false } },
 			});
-			expect(store.snapshot?.features.agentCommands.sendMessage).toBe(false);
+			expect(store.snapshot?.features.agentCommands.chatIdDiscovery).toBe(false);
 		});
 
 		await fireEvent.click(parent);
 		await waitFor(() => {
 			expect(store.snapshot?.features.agentCommands.enabled).toBe(false);
-			expect(screen.queryByRole('switch', { name: 'Enable send message' })).toBeNull();
+			expect(screen.queryByRole('switch', { name: 'Enable chat ID auto-discovery' })).toBeNull();
 		});
-		expect(store.snapshot?.features.agentCommands.sendMessage).toBe(false);
+		expect(store.snapshot?.features.agentCommands.chatIdDiscovery).toBe(false);
 
 		await fireEvent.click(parent);
 		await waitFor(() => {
-			expect(store.snapshot?.features.agentCommands.enabled).toBe(true);
+			expect(store.snapshot?.features.agentCommands).toEqual({ enabled: true, chatIdDiscovery: false, tickets: true });
 			expect(
-				screen.getByRole('switch', { name: 'Enable send message' }).getAttribute('aria-checked'),
+				screen.getByRole('switch', { name: 'Enable chat ID auto-discovery' }).getAttribute('aria-checked'),
 			).toBe('false');
 		});
 	});
 
-	it('keeps agent command state unchanged when saving fails', async () => {
+	it('restores chat ID discovery when saving fails', async () => {
 		const store = new RemoteSettingsStore();
 		store.applySnapshot(makeRemoteSettingsSnapshot());
 		setTestRemoteSettingsStore(store);
 		vi.mocked(updateRemoteSettings).mockRejectedValueOnce(new Error('Settings are unavailable.'));
 		render(RemoteSettingsSectionTestHost);
 
-		const toggle = screen.getByRole('switch', { name: 'Enable send message' });
+		const toggle = screen.getByRole('switch', { name: 'Enable chat ID auto-discovery' });
 		await fireEvent.click(toggle);
 
 		expect((await screen.findByRole('alert')).textContent).toContain('Settings are unavailable.');
 		expect(toggle.getAttribute('aria-checked')).toBe('true');
-		expect(store.snapshot?.features.agentCommands.sendMessage).toBe(true);
+		expect(store.snapshot?.features.agentCommands.chatIdDiscovery).toBe(true);
 	});
 
-	it.each([
-		['startAgent', 'Enable start agent'],
-		['resumeAgent', 'Enable child lifecycle commands'],
-		['schedule', 'Enable scheduling'],
-		['tickets', 'Enable ticket commands'],
-	] as const)('persists the %s command gate', async (key, name) => {
+	it.each([false, true])('shows only the applicable chat ID control with configured policy %s', (configured) => {
 		const store = new RemoteSettingsStore();
-		store.applySnapshot(makeRemoteSettingsSnapshot());
+		store.applySnapshot(makeRemoteSettingsSnapshot({
+			features: {
+				transcriptSearch: { enabled: false },
+				agentCommands: { enabled: true, chatIdDiscovery: true, tickets: true, scriptPolicyConfigured: configured },
+			},
+		}));
+		setTestRemoteSettingsStore(store);
+		render(RemoteSettingsSectionTestHost);
+		const discovery = screen.queryByRole('switch', { name: 'Enable chat ID auto-discovery' });
+		expect(discovery === null).toBe(configured);
+		expect(screen.getByText('Script defaults')).toBeTruthy();
+		for (const name of [
+			'Enable send message', 'Enable start agent', 'Enable child lifecycle commands',
+			'Enable scheduling',
+		]) {
+			expect(screen.queryByRole('switch', { name })).toBeNull();
+		}
+		expect(updateRemoteSettings).not.toHaveBeenCalled();
+	});
+
+	it.each([false, true])('persists ticket changes independently of script policy configuration %s', async (configured) => {
+		const store = new RemoteSettingsStore();
+		store.applySnapshot(makeRemoteSettingsSnapshot({
+			features: {
+				transcriptSearch: { enabled: false },
+				agentCommands: { enabled: true, chatIdDiscovery: false, tickets: true, scriptPolicyConfigured: configured },
+			},
+		}));
 		setTestRemoteSettingsStore(store);
 		mockRemoteSettingsUpdate(store);
 		render(RemoteSettingsSectionTestHost);
-		await fireEvent.click(screen.getByRole('switch', { name }));
-		await waitFor(() => {
-			expect(updateRemoteSettings).toHaveBeenCalledWith({
-				features: { agentCommands: { [key]: false } },
-			});
-			expect(store.snapshot?.features.agentCommands[key]).toBe(false);
+		await fireEvent.click(screen.getByRole('switch', { name: 'Allow agent ticket changes' }));
+		await waitFor(() => expect(store.snapshot?.features.agentCommands.tickets).toBe(false));
+		expect(updateRemoteSettings).toHaveBeenCalledExactlyOnceWith({
+			features: { agentCommands: { tickets: false } },
 		});
+		expect(store.snapshot?.features.agentCommands.scriptsEnabled).toBeUndefined();
 	});
 
 	it('retries a failed Telegram setup link and resolves it without exposing a chat ID field', async () => {

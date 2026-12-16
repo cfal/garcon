@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ERROR_CODES } from '../error-codes.js';
 import { TICKET_LIMITS, ticketAssigneeQuery } from '../tickets.js';
-import { parseHttpTicketMutationRequest, parseTicketMutationPayload, parseMarkupTicketMutationPayload } from '../ticket-commands.js';
+import { parseHttpTicketMutationRequest, parseTicketMutationPayload } from '../ticket-commands.js';
 import { parseTicketCommentsQuery, parseTicketHistoryQuery, parseTicketListQuery, parseTicketReadQuery, ticketQueryParams } from '../ticket-query.js';
 import { ticketActor, ticketBody, ticketCommentBody, ticketId, ticketLabels, ticketProject, ticketRef, ticketTitle, ticketUuid,
   parseTicketAssigneeQuery } from '../ticket-validation.js';
@@ -41,11 +41,8 @@ describe('ticket contracts', () => {
     expect(() => parseTicketErrorCode(ERROR_CODES.find(code => !code.startsWith('TICKET_')))).toThrow();
   });
 
-  test('separates transport envelopes and preserves omitted markup project', () => {
+  test('requires a project and separates HTTP request fields from mutation data', () => {
     const payload = { action: 'create', input: { title: '  A ticket  ' } };
-    const markup = parseMarkupTicketMutationPayload(payload);
-    expect(markup.input).not.toHaveProperty('project');
-    expect(markup.input.title).toBe('A ticket');
     expect(() => parseTicketMutationPayload(payload)).toThrow();
     const request = { requestId: REQUEST, expectedStoreId: STORE,
       payload: { ...payload, input: { ...payload.input, project: '  Arbitrary release  ' } } };
@@ -53,7 +50,8 @@ describe('ticket contracts', () => {
     for (const changes of [{ expectedStoreId: undefined }, { requestId: 'meaningful-ref' }, { actor: 'forged' }, { ref: 'ref' }]) {
       expect(() => parseHttpTicketMutationRequest({ ...request, ...changes })).toThrow();
     }
-    expect(() => parseMarkupTicketMutationPayload({ ...payload, requestId: REQUEST })).toThrow();
+    expect(parseTicketMutationPayload(request.payload).input.title).toBe('A ticket');
+    expect(() => parseTicketMutationPayload({ ...request.payload, requestId: REQUEST })).toThrow();
   });
 
   test('normalizes labels and rejects duplicate, invalid, or oversized input', () => {

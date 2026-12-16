@@ -68,7 +68,7 @@ fn reads_the_expected_bundled_definitions() {
     use sha2::{Digest, Sha256};
     assert_eq!(
         format!("{:x}", Sha256::digest(include_bytes!("../bundled.json"))),
-        "f58fdcdabd1c63b5396f82910ed0986b5c239945ce96f9180240afe3a1e54c3a"
+        "e800efc7c49ec382de9ea2969fb065d1527abc689a5333dd6149adf48d043901"
     );
 }
 
@@ -105,7 +105,7 @@ async fn installs_bundled_preambles_into_a_fresh_workspace_and_leaves_them_uncha
 }
 
 #[tokio::test]
-async fn script_opt_in_seed_preserves_legacy_entries_and_does_not_restore_a_retired_marker() {
+async fn script_opt_in_seed_preserves_existing_entries_and_does_not_restore_a_retired_marker() {
     use crate::preambles::setup::install_opt_in_script_preamble;
     LocalSet::new()
         .run_until(async {
@@ -131,6 +131,7 @@ async fn script_opt_in_seed_preserves_legacy_entries_and_does_not_restore_a_reti
             );
             let entry = enabled.preambles.last().unwrap();
             assert_eq!(entry.id, bundled::SCRIPT_PREAMBLE_ID);
+            assert_eq!(entry.definition.title, "Garcon: Script");
             assert!(!entry.definition.enabled);
             let restarted = initialize_preamble_store(workspace, &clock, None)
                 .await

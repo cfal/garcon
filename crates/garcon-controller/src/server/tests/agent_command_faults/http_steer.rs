@@ -238,3 +238,142 @@ async fn post_steer_does_not_duplicate_command_boundary_delivery_logging() {
     assert_eq!(failures.len(), 1, "{stderr}");
     assert!(failures[0].contains("[commands:steer]"), "{stderr}");
 }
+
+#[tokio::test]
+async fn deleting_a_chat_during_chat_id_steering_fences_late_acceptance() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = config(root.path()).workspace_dir;
+            tokio::fs::create_dir_all(&workspace).await.unwrap();
+            crate::workspace_version::open_workspace(&workspace)
+                .await
+                .unwrap();
+            tokio::fs::write(
+                workspace.join("project-settings.json"),
+                json!({
+                    "scriptPermissions": {
+                        "scriptsEnabled":true, "scriptDefaults":{"chat_id":"allow"},
+                        "localScriptLimits":{"allowWorkspaceReads":false},
+                        "cliDefaults":{"rules":{}, "scope":"this-executor"}
+                    }
+                })
+                .to_string(),
+            )
+            .await
+            .unwrap();
+
+            let provider = Rc::new(Provider::default());
+            provider.steering_enabled.set(true);
+            provider.steer_available.set(true);
+            let (held, run) = oneshot::channel();
+            provider.held_terminal.set(Some(held));
+            let (submitted, steering) = oneshot::channel();
+            let (release, pending) = oneshot::channel();
+            let (accepted, returned) = oneshot::channel();
+            provider
+                .steer_barrier
+                .set(Some(((submitted, pending), accepted)));
+            let f = Fixture::open_in(root, true, provider.clone(), None, None).await;
+            let (status, _, response) = f
+                .http(
+                    "POST",
+                    "run",
+                    json!({
+                        "chatId":CHAT, "transcriptViewId":f.view.as_str(),
+                        "clientRequestId":"discover", "clientMessageId":"discover-message",
+                        "command":"Synthetic active turn",
+                    }),
+                )
+                .await;
+            assert_eq!(status, 202, "{response}");
+            let run = timeout(WAIT, run).await.unwrap().unwrap();
+            run.rows("<garcon-get-chat-id />").unwrap();
+            timeout(WAIT, steering)
+                .await
+                .expect("chat ID reply was not submitted as a direct steer")
+                .unwrap();
+            assert_eq!(
+                provider.steers.borrow()[0].input,
+                format!("<garcon-chat-id>{CHAT}</garcon-chat-id>")
+            );
+
+            let (idle, settled) = oneshot::channel();
+            let _listener = idle_once(f.execution(), idle);
+            run.finish().unwrap();
+            timeout(WAIT, settled).await.unwrap().unwrap();
+            let registry = f.controller.chats().registry();
+            let entry = registry.get_chat(CHAT).unwrap();
+            let key = f.store.capture_chat_key(CHAT).unwrap();
+            let (status, response) = timeout(
+                WAIT,
+                http_runs::request_json_at(
+                    &f.controller,
+                    "DELETE",
+                    "/chats",
+                    &json!({"chatId":CHAT}),
+                ),
+            )
+            .await
+            .expect("chat deletion waited for the pending steer");
+            assert_eq!(status, 200, "{response}");
+            assert!(!registry.has_chat(CHAT));
+            assert!(!f.db.exists());
+
+            let pin = seed_fixture_writer(&f.store, CHAT).await;
+            assert!(key != f.store.capture_chat_key(CHAT).unwrap());
+            f.store
+                .initialize_current_view(
+                    CHAT,
+                    InitializeViewInput {
+                        view_id: Some(f.view.clone()),
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .unwrap();
+            assert!(
+                registry
+                    .add_chat(NewChatRegistryEntry {
+                        id: ChatId::parse_str(CHAT).unwrap(),
+                        entry,
+                    })
+                    .unwrap()
+            );
+            registry.flush().await.unwrap();
+            timeout(WAIT, async {
+                let mut browser = transcript_publication::Browser::connect(&f.controller).await;
+                browser
+                    .send(json!({
+                        "type":"chat-subscribe","chatId":CHAT,"clientRequestId":"replacement",
+                        "transcriptViewId":f.view.as_str(),"afterOrdinal":0,
+                    }))
+                    .await;
+                let subscribed = browser
+                    .next_matching(&["chat-subscribed", "client-request-error"])
+                    .await;
+                assert_eq!(subscribed["type"], "chat-subscribed", "{subscribed}");
+                assert_eq!(subscribed["throughOrdinal"], 0);
+                release.send(()).unwrap();
+                returned.await.unwrap();
+                f.ledger.drain_commit_notifications().await;
+                f.controller
+                    .chats()
+                    .wiring_for_test()
+                    .wait_for_idle()
+                    .await
+                    .unwrap();
+                browser
+                    .send(json!({"type":"ws-ping","clientRequestId":"after-steer","sentAt":0}))
+                    .await;
+                let event = browser.next_matching(&["chat-messages", "ws-pong"]).await;
+                assert_eq!(event["type"], "ws-pong", "{event}");
+                assert!(f.rows(CHAT).unwrap().is_empty());
+            })
+            .await
+            .unwrap();
+            drop(pin);
+            f.close().await;
+        })
+        .await;
+}

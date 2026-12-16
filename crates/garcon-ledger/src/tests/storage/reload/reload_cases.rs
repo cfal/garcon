@@ -308,15 +308,8 @@ async fn retries_only_the_selected_history_and_keeps_a_native_unanswered_tail() 
         f.native(vec![batch(vec![ChatMessage::User(user(NATIVE.into())), assistant(command)])]);
         let second = f.cutover().await.unwrap();
         assert_ne!(first.view_id, second.view_id);
-        let rows = f.store.current_rows(CHAT).unwrap();
-        let notices = rows.iter().filter_map(|row| match &row.data {
-            LedgerRowData::Notice { detail: LedgerNoticeDetail::Other(detail), .. } => Some(detail.as_value()),
-            _ => None,
-        }).collect::<Vec<_>>();
-        assert_eq!(notices, [&json!({
-            "type": "inter-agent-send-request", "recipients": ["1787974832309199"],
-            "hideSender": false, "body": "Synthetic message body",
-        })]);
+        assert_eq!(f.contents(), ["Synthetic frozen prompt", "Synthetic frozen answer", NATIVE, command]);
+        assert!(!serde_json::to_string(&f.store.current_rows(CHAT).unwrap()).unwrap().contains("inter-agent-send-request"));
         assert_eq!(f.history.loads.get(), 3);
         f.finish().await;
     }).await;

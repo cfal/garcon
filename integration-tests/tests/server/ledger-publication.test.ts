@@ -1,7 +1,7 @@
+import { admission, childResult, enableAgentScripts } from '../../support/agent-scripts.js';
 import { expect, test } from 'bun:test';
 import { parseAgentTurnReceipt } from '../../../contract/agent-turn-receipt.js';
 import type { AddChatRowResponse } from '../../../contract/chat-row-contracts.js';
-import { garconCommandResultContent } from '../../../contract/garcon-command-results.js';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
 import type { HeldResponsesRequest } from '../../support/fake-openai-responses-server.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
@@ -92,9 +92,10 @@ function waitForSentinel(browser: GarconTestClient, { request, receipt }: Public
   `ordered ledger sentinel ${request.clientMessageId} (receipt ordinal ${receipt.ordinal})`, { ...wait, afterIndex });
 }
 
-test('an interrupted child terminal precedes its linked parent result and follow-up child idle on both browsers', async () => {
+test('an interrupted child terminal precedes both its linked script callback and child idle on both browsers', async () => {
   await withIntegrationFixture('ledger-publication-delegated', async (fixture) => {
     const { client, dirs, directAgents: { openAiResponses: agent }, fakeProviders: { openAiResponses: model } } = fixture;
+    await enableAgentScripts(fixture, { start_chat: 'allow' });
     const browsers = [client, await fixture.connectObserver('delegation-witness')];
     const parent = fixture.newChatId();
     const prompt = 'Delegate a synthetic ordering task.';
@@ -102,22 +103,18 @@ test('an interrupted child terminal precedes its linked parent result and follow
     const ref = 'publication-edge';
     const initial = model.holdNext({ lastUserText: prompt });
     const child = model.holdNext({ lastUserText: childPrompt });
-    const acknowledgment = model.holdNext({ lastUserTextIncludes: 'status="accepted"' });
-    const followup = model.holdNext({ lastUserTextIncludes: 'status="interrupted"' });
+    const acknowledgment = model.holdNext({ lastUserTextIncludes: '<garcon-script-result>' });
+    const followup = model.holdNext({ lastUserTextIncludes: '<garcon-child-result>' });
     try {
       const cursors = browsers.map(browser => browser.markEvents());
       await client.startDirectChat({ chatId: parent, agent, projectPath: dirs.project, content: prompt });
       await initial.received;
-      expect(initial.releaseText(`<garcon-start-agent ref="${ref}" agent="${agent.agentId}" provider="${agent.provider.providerId}" model="${agent.provider.model}">${childPrompt}</garcon-start-agent>`)).toBe(true);
-      const outcome = (event: ChatMessagesMessage, status: string) => event.chatId === parent
-        && childOutcomes(event).find(detail => detail.ref === ref && detail.status === status);
-      const admission = await client.waitForEvent((event): event is ChatMessagesMessage =>
-        event.type === 'chat-messages' && !!outcome(event, 'accepted'), 'linked child admission', { ...wait, afterIndex: cursors[0] });
-      const admitted = outcome(admission, 'accepted');
-      if (!admitted || admitted.status !== 'accepted') throw new Error('Missing accepted child identity');
+      expect(initial.releaseText(`<garcon-script>return start_chat("${childPrompt}", ref="${ref}", agent_id="${agent.agentId}", provider_id="${agent.provider.providerId}", model="${agent.provider.model}", notify=True)</garcon-script>`)).toBe(true);
+      const admitted = admission((await acknowledgment.received).lastUserText, ref);
+      const interrupted = (event: ChatMessagesMessage) => event.chatId === parent
+        && childOutcomes(event).some(detail => detail.code === 'CHILD_INTERRUPTED');
       const childId = admitted.chatId;
       await child.received;
-      expect((await acknowledgment.received).lastUserText).toBe(garconCommandResultContent(admitted));
       expect(acknowledgment.releaseText('Synthetic child admission observed.')).toBe(true);
       await client.waitForEventCount((event): event is AgentRunFinishedMessage =>
         event.type === 'agent-run-finished' && event.chatId === parent, 2,
@@ -129,13 +126,13 @@ test('an interrupted child terminal precedes its linked parent result and follow
       const request = parentLedger.rows.find(row => row.ordinal === admitted.requestOrdinal);
       expect(request?.kind).toBe('notice');
       if (!request) throw new Error('Missing SQLite delegation source');
-      expect(JSON.parse(request.payload_json).value.detail).toMatchObject({ type: 'agent-start-request', command: { ref } });
+      expect(JSON.parse(request.payload_json).value.detail).toMatchObject({ type: 'script-request' });
       for (const [socket, browser] of browsers.entries()) {
         await browser.subscribe(parent, parentLedger.viewId, parentLedger.lastOrdinal);
         await browser.subscribe(childId, childLedger.viewId, childLedger.lastOrdinal);
         const events = browser.eventsSince(cursors[socket]);
         expect(events.some(event => event.type === 'agent-run-finished' && event.chatId === childId)).toBe(false);
-        expect(events.some(event => event.type === 'chat-messages' && outcome(event, 'interrupted'))).toBe(false);
+        expect(events.some(event => event.type === 'chat-messages' && interrupted(event))).toBe(false);
       }
       const abort = child.expectAbort();
       const stopCursors = browsers.map(browser => browser.markEvents());
@@ -155,12 +152,15 @@ test('an interrupted child terminal precedes its linked parent result and follow
         const afterIndex = stopCursors[socket];
         const finished = await browser.waitForTurnTerminal(childId, terminal.turnId, { ...wait, afterIndex });
         await browser.waitForEvent((event): event is ChatMessagesMessage =>
-          event.type === 'chat-messages' && !!outcome(event, 'interrupted'), 'linked child interruption on parent', { ...wait, afterIndex });
+          event.type === 'chat-messages' && !!interrupted(event), 'linked child interruption on parent', { ...wait, afterIndex });
         const terminalIndex = browser.events().indexOf(finished);
         await browser.waitForProcessing(childId, false, { ...wait, afterIndex: terminalIndex + 1 });
         const completion = assertInterruptedChildEdge({ socket: `socket ${socket + 1}`, events: browser.eventsSince(afterIndex),
           parent, admission: admitted, childView: childLedger.viewId, endOrdinal, turnId: terminal.turnId, clientRequestId: terminal.clientRequestId });
-        expect((await followup.received).lastUserText).toBe(garconCommandResultContent(completion));
+        expect(completion.requestOrdinal).toBe(admitted.requestOrdinal);
+        expect(childResult((await followup.received).lastUserText)).toMatchObject({ ...admitted,
+          status: 'interrupted', reason: 'user-stop', turnId: terminal.turnId,
+          output: { availability: 'unavailable', reason: 'no-final-response' } });
       }
       const receipt = parseAgentTurnReceipt(await client.get(
         `/api/v1/chats/turn-receipt?${new URLSearchParams({ chatId: childId, turnId: terminal.turnId })}`,

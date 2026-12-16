@@ -118,6 +118,61 @@ fn acknowledgement(part_id: &str) -> SseEvent {
     }
 }
 
+#[test]
+fn stop_with_a_local_tool_continues_only_for_its_own_assistant_step() {
+    let Fixture {
+        controller,
+        session,
+        ..
+    } = fixture(false);
+    let turn = session.borrow().turn.clone();
+    let observe = |kind: &str, properties: Value| {
+        let event = SseEvent {
+            id: None,
+            kind: kind.into(),
+            properties: properties.as_object().cloned(),
+        };
+        assert!(crate::turn_events::open_code_event_belongs_to_turn(
+            &turn,
+            &event,
+            &|_, _| {}
+        ));
+    };
+    let assistant = |id: &str, created: u64, finish: Option<&str>| {
+        let info = json!({
+            "id": id, "parentID": "user-a", "role": "assistant",
+            "time": {"created": created}, "finish": finish
+        });
+        observe("message.updated", json!({"info": info}));
+    };
+    let tool = |id: &str, provider_executed: bool, state: Value| {
+        let part = json!({
+            "type": "tool", "messageID": "first", "id": id,
+            "metadata": {"providerExecuted": provider_executed}, "state": state
+        });
+        observe("message.part.updated", json!({"part": part}));
+    };
+    assistant("first", 1, None);
+    tool("remote", true, json!({"status": "completed"}));
+    tool("local", false, json!({"status": "running"}));
+    assistant("first", 1, Some("stop"));
+    assert!(controller.capture_target("session-1").is_some());
+    tool(
+        "local",
+        false,
+        json!({"status": "error", "metadata": {"interrupted": true}}),
+    );
+    assert!(controller.capture_target("session-1").is_none());
+    tool("other", false, json!({"status": "completed"}));
+    assert!(controller.capture_target("session-1").is_some());
+    assistant("second", 2, None);
+    assistant("first", 1, Some("stop"));
+    assert!(controller.capture_target("session-1").is_some());
+    assistant("second", 2, Some("stop"));
+    tool("late", false, json!({"status": "completed"}));
+    assert!(controller.capture_target("session-1").is_none());
+}
+
 #[tokio::test(start_paused = true)]
 async fn re_arms_quiescence_when_a_late_steering_acknowledgement_remains_unconsumed() {
     LocalSet::new()
@@ -178,6 +233,15 @@ async fn steering_enters_held_preparation_before_yielding() {
             assert_eq!(session.borrow().active_steering_deliveries, 1);
             assert!(outgoing.try_recv().is_err());
 
+            controller.observe_acknowledgement(&session, &acknowledgement("prt_steerid"));
+            assert!(
+                session
+                    .borrow()
+                    .turn
+                    .borrow()
+                    .pending_steering_message_ids
+                    .is_empty()
+            );
             release.send(()).unwrap();
             let (result, ()) = futures::join!(steering, async {
                 let submitted = outgoing.recv().await.unwrap();

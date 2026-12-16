@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { AddChatRowRequest, AddChatRowResponse } from '../../contract/chat-row-contracts.js';
-import { parseAgentChildOutcome, type AgentChildOutcomeNoticeDetail } from '../../contract/garcon-agent-result.js';
+import type { ScriptOutcomeNoticeDetail } from '../../contract/transcript-notice-details.js';
 import type { ChatMessagesMessage } from '../../contract/ws-events.js';
 import type { PrimaryWsServerMessage } from '../../contract/ws-protocol.js';
 import { decodeStoredLedgerRow, isLedgerCliRowNoticeRow, ledgerRowsToTranscriptMessages,
@@ -169,7 +169,7 @@ export function assertSocketLedger(input: {
 
 export function childOutcomes(event: ChatMessagesMessage) {
   return event.messages.flatMap(({ message }) => {
-    const detail = message.type === 'transcript-notice' && parseAgentChildOutcome(message.detail);
+    const detail = message.type === 'transcript-notice' && message.detail?.type === 'script-outcome' && message.detail;
     return detail ? [detail] : [];
   });
 }
@@ -178,7 +178,7 @@ export function assertInterruptedChildEdge({ socket, events, parent, admission, 
   socket: string;
   events: readonly PrimaryWsServerMessage[];
   parent: string;
-  admission: Extract<AgentChildOutcomeNoticeDetail, { status: 'accepted' }>;
+  admission: { chatId: string; requestViewId: string; requestOrdinal: number };
   childView: string;
   endOrdinal: number;
   turnId: string;
@@ -187,7 +187,7 @@ export function assertInterruptedChildEdge({ socket, events, parent, admission, 
   const child = admission.chatId;
   const ranges: number[] = [];
   const terminals: number[] = [];
-  const results: { index: number; detail: AgentChildOutcomeNoticeDetail }[] = [];
+  const results: { index: number; detail: ScriptOutcomeNoticeDetail }[] = [];
   events.forEach((event, index) => {
     if (event.type === 'chat-messages' && event.chatId === child
       && event.transcriptViewId === childView && event.firstOrdinal <= endOrdinal && event.lastOrdinal >= endOrdinal) {
@@ -199,10 +199,11 @@ export function assertInterruptedChildEdge({ socket, events, parent, admission, 
       terminals.push(index);
     } else if (event.type === 'chat-messages' && event.chatId === parent) {
       for (const detail of childOutcomes(event)) {
-        if (detail.ref !== admission.ref || detail.status !== 'interrupted') continue;
+        if (detail.code !== 'CHILD_INTERRUPTED') continue;
         assert.equal(event.transcriptViewId, admission.requestViewId, `${socket}: linked parent result view`);
-        assert.deepEqual(detail, { ...admission, status: 'interrupted', reason: 'user-stop',
-          output: { availability: 'unavailable', reason: 'no-final-response' } }, `${socket}: linked parent result identity`);
+        assert.deepEqual(detail, { type: 'script-outcome', requestViewId: admission.requestViewId,
+          requestOrdinal: admission.requestOrdinal, status: 'error', code: 'CHILD_INTERRUPTED', effectCount: 1 },
+        `${socket}: linked parent result identity`);
         results.push({ index, detail });
       }
     }
@@ -214,6 +215,6 @@ export function assertInterruptedChildEdge({ socket, events, parent, admission, 
   assert(terminal < result.index, `${socket}: child terminal before linked parent result`);
   const idle = events.findIndex((event, index) => index > terminal
     && event.type === 'chat-processing-updated' && event.chatId === child && event.phase === null);
-  assert(result.index < idle, `${socket}: linked parent result before follow-up child idle`);
+  assert(idle > terminal, `${socket}: child idle after terminal`);
   return result.detail;
 }

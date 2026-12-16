@@ -1,12 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { TICKET_ACTIONS } from '../ticket-commands.js';
-import { garconTicketResultContent, ticketCommandOutcome, ticketCommandContext, ticketMutationReceipt,
+import { garconTicketResultContent, ticketCommandOutcome, ticketMutationReceipt,
   parseGarconTicketResult, parseStoredTicketCommandOutcome, parseTicketCommandOutcome, parseTicketCommandResult } from '../garcon-ticket-result.js';
 import { TICKET_LIMITS } from '../tickets.js';
 import { ticketBytes } from '../ticket-validation.js';
-import { parseGarconTicketCommand } from '../garcon-ticket-command.js';
 import { ticketCommandNoticeParts, ticketCommandNoticeText } from '../ticket-command-notice.js';
-import { escapeGarconXmlText } from '../garcon-command-envelope.js';
 
 const version = { storeId: '11111111-1111-4111-8111-111111111111', collectionRevision: 7 };
 const correlation = { requestViewId: '22222222-2222-4222-8222-222222222222', requestOrdinal: 12 };
@@ -86,9 +84,7 @@ describe('command-specific ticket results', () => {
 
   test.each(['link', 'unlink'])('preserves both targets and relationship direction for %s', (command) => {
     for (const kind of ['blocks', 'related']) for (const status of ['ok', 'error']) {
-      const context = ticketCommandContext(parseGarconTicketCommand(
-        `<garcon-ticket-${command} ref="link" ticket-id="G-1" expected-revision="1">{"kind":"${kind}","targetId":"G-2","targetRevision":1}</garcon-ticket-${command}>`,
-      ));
+      const context = { link: { kind, targetId: 'G-2' } };
       const output = { ...result(command, status), context };
       expect(parseGarconTicketResult(garconTicketResultContent(output))).toEqual(output);
       const outcome = ticketCommandOutcome(output);
@@ -106,11 +102,7 @@ describe('command-specific ticket results', () => {
     const filters = { project: 'Synthetic `<path> & [link](https://example.test)', priority: 0,
       status: 'in-progress', includeClosed: true, ready: false, label: 'ui', query: 'G-2',
       assignee: { kind: 'chat', chatId: actor.chatId } };
-    const command = parseGarconTicketCommand(`<garcon-ticket-list>${escapeGarconXmlText(JSON.stringify({ ...filters,
-      limit: 1, beforeNumber: 3, expectedCollectionRevision: 7 }))}</garcon-ticket-list>`);
-    expect(command).not.toBeNull();
-    const context = ticketCommandContext(command);
-    expect(context).toEqual({ filters });
+    const context = { filters };
     for (const status of ['ok', 'error']) {
       const output = { ...result('list', status), context };
       expect(parseGarconTicketResult(garconTicketResultContent(output))).toEqual(output);
@@ -122,8 +114,9 @@ describe('command-specific ticket results', () => {
       expect(ticketCommandNoticeText(outcome)).toBe(`${prefix} with filters project ${JSON.stringify(filters.project)}, status "in progress", include closed "true", priority "urgent", label "ui", assignee "chat ${actor.chatId}", ready "false", search "G-2"${suffix}`);
       expect(ticketCommandNoticeText(outcome)).not.toContain('limit');
     }
-    expect(ticketCommandContext(parseGarconTicketCommand('<garcon-ticket-list />'))).toEqual({ filters: {} });
-    expect(ticketCommandNoticeText(ticketCommandOutcome({ ...result('list'), context: { filters: {} } }))).toBe('Listed tickets');
+    const empty = { ...result('list'), context: { filters: {} } };
+    expect(parseGarconTicketResult(garconTicketResultContent(empty))).toEqual(empty);
+    expect(ticketCommandNoticeText(ticketCommandOutcome(empty))).toBe('Listed tickets');
   });
 
   test.each([

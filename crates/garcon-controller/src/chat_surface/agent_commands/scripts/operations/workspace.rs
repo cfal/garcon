@@ -2,20 +2,16 @@ use std::cell::RefCell;
 
 use garcon_base::keyed_lock::LockAborted;
 use garcon_chats::{
-    agent_schedule_controller::AgentScheduleError,
     chat_list_projector::ChatListProjector,
-    script_operations::{
-        schedule,
-        tickets::{self, TicketOperationError, TicketOperationSource},
-    },
+    script_operations::tickets::{self, TicketOperationError, TicketOperationSource},
     store::{ChatOwnership, ChatRegistry},
     workspace_reads::{self, ChatListAccess, ChatSearchDep},
 };
 use garcon_contract::{
     chat_search::ChatSearchResponse,
     error_codes::ErrorCode,
-    garcon_command_results::{AgentScheduleFailureReason, AgentScheduleOutcome},
-    script::{ScriptFunction, ScriptSchedule},
+    garcon_ticket_result::TicketMutationReceipt,
+    script::ScriptFunction,
     ticket_commands::{MarkupTicketMutationPayload, TicketMutationPayload, TicketReadPayload},
     workspace_reads::{ListChatsPage, ListChatsRequest, SearchTranscriptsRequest},
 };
@@ -505,67 +501,6 @@ impl Operations {
         })
     }
 
-    pub(in crate::chat_surface::agent_commands::scripts) async fn legacy_schedule(
-        &self,
-        request: &ScriptHostRequest<'_>,
-        schedule: &ScriptSchedule,
-    ) -> Result<
-        (
-            AgentScheduleOutcome,
-            ScriptEffectStatus,
-            Option<ScriptDisclosureGuard>,
-        ),
-        ScriptResultError,
-    > {
-        let chat = request.invocation.origin.ledger_key.chat_id();
-        let authority = self
-            .authorize_workspace(
-                request,
-                ScriptPermissionKey::Schedule,
-                "Schedule a prompt in this chat",
-                vec![
-                    format!("Chat {chat}"),
-                    serde_json::to_string(schedule)
-                        .map(approval_preview)
-                        .map_err(|_| schedule_error(request.index))?,
-                ],
-                digest(&(chat, schedule)).map_err(|_| schedule_error(request.index))?,
-            )
-            .await?;
-        let scheduled = schedule::schedule(
-            chat,
-            schedule.clone(),
-            || authority.admit(),
-            async |target, guard| self.scheduled.schedule_script_prompt(target, guard).await,
-        )
-        .await;
-        let (outcome, status) = match scheduled {
-            Ok(scheduled) => (
-                AgentScheduleOutcome::Created {
-                    schedule_id: scheduled.schedule_id,
-                    next_run_at: scheduled.next_run_at,
-                    interval_minutes: scheduled.interval_minutes,
-                    end_at_utc: scheduled.end_at,
-                    busy_behavior: scheduled.busy,
-                },
-                ScriptEffectStatus::Accepted,
-            ),
-            Err(AgentScheduleError::OutcomeUnknown { schedule_id, .. }) => (
-                AgentScheduleOutcome::OutcomeUnknown {
-                    schedule_id: Some(schedule_id),
-                },
-                ScriptEffectStatus::Unknown,
-            ),
-            Err(_) => (
-                AgentScheduleOutcome::Failed {
-                    reason: AgentScheduleFailureReason::ActionFailed,
-                },
-                ScriptEffectStatus::Rejected,
-            ),
-        };
-        Ok((outcome, status, authority.proof.take()))
-    }
-
     pub(super) async fn read_ticket(
         &self,
         request: &ScriptHostRequest<'_>,
@@ -629,7 +564,32 @@ impl Operations {
             .chats
             .get_chat(chat)
             .ok_or_else(|| ticket_unavailable(request.index))?;
-        let infer_project = matches!(payload, TicketMutationPayload::Create { input } if input.project.project.is_none());
+        let prepared = tickets::prepare_write(
+            service,
+            TicketOperationSource {
+                chat_id: chat,
+                transcript_view_id: origin.view_id.as_str(),
+                ordinal: request.invocation.ordinal,
+                call_index: request.index,
+            },
+            reference,
+            payload.clone(),
+            request.signal,
+            || self.check_request(request).map_err(|_| LockAborted.into()),
+        )
+        .await;
+        self.check_request(request)?;
+        let prepared = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                return Ok(ticket_write_outcome(
+                    request.index,
+                    reference,
+                    Err(error),
+                    None,
+                ));
+            }
+        };
         let inspected = async || -> ExecutorResult<String> {
             let signal =
                 garcon_interface::abort_signal::AbortSignal::from_token(request.signal.clone());
@@ -645,27 +605,39 @@ impl Operations {
             .await??
             .project)
         };
-        let project = if infer_project {
+        let project = if prepared.needs_project() {
             let project = inspected().await;
             self.check_request(request)?;
             Some(project.map_err(|_| ticket_unavailable(request.index))?)
         } else {
             None
         };
+        let (summary, target, approval_digest) = if prepared.is_recovery() {
+            (
+                "Recover a ticket operation",
+                "Check the original result without changing tickets".to_owned(),
+                digest(&("ticket-recovery", service.store_id(), reference, payload)),
+            )
+        } else {
+            (
+                "Change a ticket",
+                project
+                    .clone()
+                    .unwrap_or_else(|| "Use the explicit ticket target".into()),
+                digest(&(service.store_id(), reference, payload, &project)),
+            )
+        };
         let authority = self
             .authorize_workspace(
                 request,
                 ScriptPermissionKey::WriteTickets,
-                "Change a ticket",
+                summary,
                 vec![
                     ticket_change_preview(payload)
                         .map_err(|_| ticket_unavailable(request.index))?,
-                    project
-                        .clone()
-                        .unwrap_or_else(|| "Use the explicit ticket target".into()),
+                    target,
                 ],
-                digest(&(service.store_id(), reference, payload, &project))
-                    .map_err(|_| ticket_unavailable(request.index))?,
+                approval_digest.map_err(|_| ticket_unavailable(request.index))?,
             )
             .await?;
         let check = || {
@@ -680,17 +652,8 @@ impl Operations {
             }
             Ok(())
         };
-        let result = tickets::write(
-            service,
-            TicketOperationSource {
-                chat_id: chat,
-                transcript_view_id: origin.view_id.as_str(),
-                ordinal: request.invocation.ordinal,
-                call_index: request.index,
-            },
-            reference,
-            payload.clone(),
-            request.signal,
+        let result = tickets::finish_write(
+            prepared,
             check,
             || authority.admit(),
             async || {
@@ -702,33 +665,47 @@ impl Operations {
             },
         )
         .await;
-        let (answer, status, receipt) = match result {
-            Ok(receipt) => (
-                Ok(ScriptCallResult::TicketWrite(receipt.clone())),
-                ScriptEffectStatus::Accepted,
-                Some(receipt),
-            ),
-            Err(error) => (
-                Err(ticket_error(request.index, &error)),
-                if matches!(error, TicketOperationError::Unknown { .. }) {
-                    ScriptEffectStatus::Unknown
-                } else {
-                    ScriptEffectStatus::Rejected
-                },
-                None,
-            ),
-        };
-        Ok(ScriptHostOutcome {
-            answer,
-            disclosure: authority.proof.take(),
-            after_result: None,
-            effect: Some(ScriptEffect::TicketWrite {
-                call_index: request.index,
-                status,
-                reference: reference.map(str::to_owned),
-                receipt,
-            }),
-        })
+        Ok(ticket_write_outcome(
+            request.index,
+            reference,
+            result,
+            authority.proof.take(),
+        ))
+    }
+}
+
+fn ticket_write_outcome(
+    index: u32,
+    reference: Option<&str>,
+    result: Result<TicketMutationReceipt, TicketOperationError>,
+    disclosure: Option<ScriptDisclosureGuard>,
+) -> ScriptHostOutcome {
+    let (answer, status, receipt) = match result {
+        Ok(receipt) => (
+            Ok(ScriptCallResult::TicketWrite(receipt.clone())),
+            ScriptEffectStatus::Accepted,
+            Some(receipt),
+        ),
+        Err(error) => (
+            Err(ticket_error(index, &error)),
+            if matches!(error, TicketOperationError::Unknown { .. }) {
+                ScriptEffectStatus::Unknown
+            } else {
+                ScriptEffectStatus::Rejected
+            },
+            None,
+        ),
+    };
+    ScriptHostOutcome {
+        answer,
+        disclosure,
+        after_result: None,
+        effect: Some(ScriptEffect::TicketWrite {
+            call_index: index,
+            status,
+            reference: reference.map(str::to_owned),
+            receipt,
+        }),
     }
 }
 
@@ -751,10 +728,6 @@ fn ticket_unavailable(index: u32) -> ScriptResultError {
         "TICKET_UNAVAILABLE",
         "The ticket store or approved project is unavailable.",
     )
-}
-
-fn schedule_error(index: u32) -> ScriptResultError {
-    workspace_error(index, "SCHEDULE_REFUSED", "The schedule was not created.")
 }
 
 fn workspace_error(index: u32, code: &str, message: &str) -> ScriptResultError {

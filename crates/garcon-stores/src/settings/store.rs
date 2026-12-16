@@ -422,7 +422,7 @@ fn sanitize_project_settings(raw: &Value) -> StoreResult<(ProjectSettings, bool)
             })
         })
         || features.get("chatIdDiscovery").is_some();
-    let script_permissions = raw
+    let mut script_permissions = raw
         .get("scriptPermissions")
         .map(|value| serde_json::from_value::<WorkspaceScriptPermissions>(value.clone()))
         .transpose()
@@ -437,6 +437,13 @@ fn sanitize_project_settings(raw: &Value) -> StoreResult<(ProjectSettings, bool)
             Some(Value::Bool(configured)) => *configured,
             _ => script_permissions.is_some() || raw.get("scriptPolicyConfigured").is_some(),
         };
+    if !script_policy_configured {
+        super::script_permissions_store::migrate_action_denials(
+            &mut script_permissions,
+            features.agent_commands,
+            commands,
+        );
+    }
     let script_policy_configured = (script_policy_configured || script_permissions.is_some())
         .then_some(script_policy_configured);
     migrated |=

@@ -656,16 +656,25 @@ impl OpenCodeRuntime {
                 continue;
             }
             self.steering.stage_pending_cleanup(&session);
-            let turn = {
+            let (turn, deferred) = {
                 let mut data = session.borrow_mut();
                 data.provider_work_requires_quiescence =
                     matches!(source, RetiredSource::EventStream);
                 data.status = SessionStatus::Completed;
                 data.aborting = data.aborting.map(|_| false);
                 data.last_activity_at = self.now();
-                data.turn.clone()
+                (data.turn.clone(), data.deferred_terminal.take())
             };
-            self.routes.cancel_request(&turn, failure.clone());
+            let settled = {
+                let data = turn.borrow();
+                data.provider_prompt_request_completed
+                    || (deferred.is_some() && data.prompt_returned)
+            };
+            if settled {
+                self.routes.retire_turn(&turn);
+            } else {
+                self.routes.cancel_request(&turn, failure.clone());
+            }
             self.decisions.cancel_for_session(&id, "cancelled");
             self.settle_waiter(&id, Err(failure.clone()));
             self.publish_failed(&id, &turn.borrow().operation.clone(), &failure.to_string());

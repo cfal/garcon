@@ -251,6 +251,18 @@ impl ScriptResultEnvelope {
         encode_frame(OPEN, CLOSE, self, MAX_ENVELOPE_BYTES)
     }
 
+    pub fn may_have_written_ticket(&self) -> bool {
+        self.effects.iter().any(|effect| {
+            matches!(
+                effect,
+                ScriptEffect::TicketWrite {
+                    status: ScriptEffectStatus::Accepted | ScriptEffectStatus::Unknown,
+                    ..
+                }
+            )
+        })
+    }
+
     pub fn notice(&self) -> (String, TranscriptNoticeDetail) {
         let (status, summary) = match self.status {
             ScriptResultStatus::Ok => (ScriptNoticeStatus::Ok, "Script completed."),

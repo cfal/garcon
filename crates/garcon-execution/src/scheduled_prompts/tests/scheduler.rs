@@ -2,13 +2,8 @@ use super::*;
 use crate::scheduled_prompts::scheduler::*;
 use garcon_base::{json_file_store::JsonFileStore, subscription::Subscription};
 use garcon_contract::{
-    agents::AgentExecutionPolicy,
-    error_codes::ErrorCode,
-    executor_path::ExecutorPath,
-    executors::ExecutorId,
-    garcon_schedule::{garcon_schedule_action_content, parse_garcon_schedule},
-    project_resolution::ProjectResolution,
-    scheduled_prompts::*,
+    agents::AgentExecutionPolicy, error_codes::ErrorCode, executor_path::ExecutorPath,
+    executors::ExecutorId, project_resolution::ProjectResolution, scheduled_prompts::*,
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_js::OptionalNullable;
@@ -603,26 +598,18 @@ async fn run_scheduler_script(script: SchedulerScript) -> ExecutorResult<Value> 
 }
 
 #[tokio::test]
-async fn accepts_parser_to_scheduler_recurrence_at_one_acceptance_clock() {
+async fn accepts_schedule_recurrence_at_one_acceptance_clock() {
     tokio::time::timeout(Duration::from_secs(10), async {
-        for (token, interval) in [
-            ("1m", 1),
-            ("5m", 5),
-            ("90m", 90),
-            ("366d", 366 * 1440),
-            ("3650d", 3650 * 1440),
-        ] {
+        for interval in [1, 5, 90, 366 * 1440, 3650 * 1440] {
             let f = Fixture::new().await;
             f.time("2030-01-01T12:00:20.000Z");
-            let source = format!("<garcon-schedule every=\"{token}\" />");
-            let parsed = parse_garcon_schedule(&source).unwrap();
-            let prompt = garcon_schedule_action_content(&parsed.body);
+            let prompt = "Check.".to_owned();
             let input = ScheduleForChatRequest {
                 chat_id: "123".into(),
-                first_run: parsed.first_run,
-                interval_minutes: parsed.interval_minutes,
-                end_at_utc: parsed.end_at_utc,
-                busy_behavior: parsed.busy_behavior,
+                first_run: ScheduleForChatFirstRun::AfterInterval,
+                interval_minutes: Some(interval),
+                end_at_utc: None,
+                busy_behavior: ScheduledPromptBusyBehavior::Skip,
                 prompt: prompt.clone(),
             };
             let saved = f
@@ -1150,16 +1137,15 @@ async fn rechecks_time_and_agent_after_create_and_update_finish_project_inspecti
 }
 
 fn same_chat_request() -> ScheduleForChatRequest {
-    let parsed =
-        parse_garcon_schedule(r#"<garcon-schedule in="1m" busy="skip">Check.</garcon-schedule>"#)
-            .unwrap();
     ScheduleForChatRequest {
         chat_id: "123".into(),
-        first_run: parsed.first_run,
-        interval_minutes: parsed.interval_minutes,
-        end_at_utc: parsed.end_at_utc,
-        busy_behavior: parsed.busy_behavior,
-        prompt: garcon_schedule_action_content(&parsed.body),
+        first_run: ScheduleForChatFirstRun::After {
+            minutes: garcon_js::Number(1.0),
+        },
+        interval_minutes: None,
+        end_at_utc: None,
+        busy_behavior: ScheduledPromptBusyBehavior::Skip,
+        prompt: "Check.".into(),
     }
 }
 

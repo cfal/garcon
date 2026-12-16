@@ -11,7 +11,7 @@ use crate::chat_id::parse_chat_id;
 use crate::chat_row_contracts::parse_chat_row_content;
 use crate::command_request_validation::CommandRequestValidationError;
 use crate::error_codes::{ErrorCode, is_error_code};
-use crate::garcon_agent_request::{GarconAgentRequestOptions, parse_garcon_agent_request_options};
+use crate::garcon_agent_request::{GarconAgentRequestOptions, is_agent_reference};
 use crate::garcon_command_envelope::{
     GARCON_COMMAND_ENVELOPE_MAX_BYTES, escape_attribute, escape_garcon_xml_text,
     invalid_text_controls, parse_garcon_xml_envelope, positive_decimal,
@@ -165,6 +165,25 @@ const ATTRIBUTES: &[(&str, &str)] = &[
 ];
 const OUTPUT_ATTRIBUTES: &[&str] = &["output", "completeness", "output-reason"];
 
+fn output_failure(text: &str) -> Option<AgentChildOutputReason> {
+    if invalid_text_controls(text) {
+        Some(AgentChildOutputReason::InvalidText)
+    } else if text.len() > GARCON_AGENT_OUTPUT_MAX_BYTES {
+        Some(AgentChildOutputReason::TooLarge)
+    } else {
+        None
+    }
+}
+
+impl AgentChildOutput {
+    pub fn bounded(text: String, completeness: AgentChildCompleteness) -> Self {
+        match output_failure(&text) {
+            Some(reason) => Self::Unavailable { reason },
+            None => Self::Available { text, completeness },
+        }
+    }
+}
+
 fn parse_output(value: &Value) -> Option<AgentChildOutput> {
     let raw = value.as_object()?;
     match value["availability"].as_str()? {
@@ -174,8 +193,7 @@ fn parse_output(value: &Value) -> Option<AgentChildOutput> {
             if raw
                 .keys()
                 .any(|key| !matches!(key.as_str(), "availability" | "completeness" | "text"))
-                || invalid_text_controls(text)
-                || text.len() > GARCON_AGENT_OUTPUT_MAX_BYTES
+                || output_failure(text).is_some()
             {
                 return None;
             }
@@ -198,6 +216,12 @@ fn parse_output(value: &Value) -> Option<AgentChildOutput> {
 }
 
 pub fn parse_agent_child_outcome(value: &Value) -> Option<AgentChildOutcomeNoticeDetail> {
+    let detail = parse_child_outcome_fields(value)?;
+    let wire = serde_json::to_value(&detail).ok()?;
+    (serialize_child_result(&wire).len() <= GARCON_COMMAND_ENVELOPE_MAX_BYTES).then_some(detail)
+}
+
+pub(crate) fn parse_child_outcome_fields(value: &Value) -> Option<AgentChildOutcomeNoticeDetail> {
     let raw = value.as_object()?;
     let start = match value["type"].as_str()? {
         "agent-start-outcome" => true,
@@ -205,10 +229,13 @@ pub fn parse_agent_child_outcome(value: &Value) -> Option<AgentChildOutcomeNotic
         _ => return None,
     };
     let asynchronous = value["async"].as_bool()?;
-    let request = parse_garcon_agent_request_options(&json!({
-        "ref": value["ref"],
-        "async": if asynchronous { "true" } else { "false" },
-    }))?;
+    let request = GarconAgentRequestOptions {
+        reference: value["ref"]
+            .as_str()
+            .filter(|value| is_agent_reference(value))?
+            .to_owned(),
+        asynchronous,
+    };
     let correlation = parse_command_correlation(value)?;
     let keys = |extra: &[&str]| {
         raw.keys()
@@ -292,8 +319,7 @@ pub fn parse_agent_child_outcome(value: &Value) -> Option<AgentChildOutcomeNotic
     } else {
         AgentChildOutcomeNoticeDetail::AgentResumeOutcome(base)
     };
-    let wire = serde_json::to_value(&detail).ok()?;
-    (serialize_child_result(&wire).len() <= GARCON_COMMAND_ENVELOPE_MAX_BYTES).then_some(detail)
+    Some(detail)
 }
 
 pub(crate) fn wire_attribute(name: &str, value: &Value) -> String {
@@ -345,19 +371,19 @@ pub fn garcon_agent_result_content(detail: &Value) -> Result<String, InvalidChil
 }
 
 pub fn bound_agent_child_result(detail: &Value) -> Opaque {
-    let text = detail["output"]["text"].as_str();
-    if detail["output"]["availability"] == "unavailable" || text.is_none() {
+    let output = &detail["output"];
+    let Some(text) = output["text"].as_str() else {
+        return detail.clone().into();
+    };
+    if output["availability"] == "unavailable" {
         return detail.clone().into();
     }
-    let text = text.unwrap_or_default();
-    let reason = if invalid_text_controls(text) {
-        "invalid-text"
-    } else if text.len() > GARCON_AGENT_OUTPUT_MAX_BYTES
-        || serialize_child_result(detail).len() > GARCON_COMMAND_ENVELOPE_MAX_BYTES
-    {
-        "too-large"
-    } else {
-        return detail.clone().into();
+    let reason = match output_failure(text) {
+        Some(reason) => reason,
+        None if serialize_child_result(detail).len() > GARCON_COMMAND_ENVELOPE_MAX_BYTES => {
+            AgentChildOutputReason::TooLarge
+        }
+        None => return detail.clone().into(),
     };
     let mut bounded = detail.clone();
     bounded["output"] = json!({"availability":"unavailable","reason":reason});

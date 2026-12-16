@@ -361,8 +361,8 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
         const { client } = fixture;
         if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
         const catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
-        const marker = catalog.preambles.find(({ title }) => title === 'Garcon: Script (overlap)');
-        if (!marker) throw new Error('The overlap preamble was not installed');
+        const marker = catalog.preambles.find(({ title }) => title === 'Garcon: Script');
+        if (!marker) throw new Error('The script preamble was not installed');
         const target = (await client.listAgentCatalog()).agents.find(({ id }) => id === 'codex');
         if (!target) throw new Error('The scripted handoff target is unavailable');
         const route = '/api/v1/chats/script-permissions';
@@ -695,14 +695,15 @@ test('deleting a direct child requires separate approval and cannot use a sessio
   }
 }, 90_000);
 
-test('legacy scheduling uses the script approval and still returns a legacy receipt', async () => {
+test('approved scheduling returns a script receipt', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
   try {
-    await withIntegrationFixture('garcon-script-legacy-approval', async (fixture) => {
+    await withIntegrationFixture('garcon-script-schedule-approval', async (fixture) => {
+      await allowWorkspaceReads(fixture);
       const chatId = fixture.newChatId();
       const route = '/api/v1/chats/script-permissions';
       const cursor = fixture.client.markEvents();
-      environment.model.scriptTurn([claudeText('<garcon-schedule in="60m">Synthetic future prompt.</garcon-schedule>')]);
+      environment.model.scriptTurn([claudeText('<garcon-script>return create_schedule(after="60m", body="Synthetic future prompt.")</garcon-script>')]);
       let input: string | undefined;
       environment.model.scriptTurn((request) => {
         input = claudeModelInputText(request);
@@ -717,7 +718,7 @@ test('legacy scheduling uses the script approval and still returns a legacy rece
       await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
       const pending = await waitForApproval(() =>
         fixture.client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
-      expect(pending.operation.summary).toBe('Schedule a prompt in this chat');
+      expect(pending.operation.summary).toBe('create_schedule');
       expect(pending.operation.details.join('\n')).toContain('Synthetic future prompt.');
       expect((await fixture.client.getScheduledPrompts()).prompts).toHaveLength(0);
       await fixture.client.post(`${route}/decision`, { chatId, approvalId: pending.approvalId, decision: 'allow-once' });
@@ -725,25 +726,16 @@ test('legacy scheduling uses the script approval and still returns a legacy rece
         (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
           && event.messages.some(({ message }) => message.type === 'assistant-message'
             && message.content === 'Synthetic schedule receipt received.'),
-        'scripted model receives legacy schedule result', { afterIndex: cursor },
+        'scripted model receives script schedule result', { afterIndex: cursor },
       );
-      expect(input).toMatch(/<garcon-schedule-result [^>]*status="created"/u);
-      expect(input).not.toContain('<garcon-script-result>');
+      expect(resultFromModelInput(input!)).toMatchObject({
+        status: 'ok',
+        effects: [{ kind: 'workspace', operation: 'create_schedule', status: 'accepted' }],
+      });
       expect((await fixture.client.getScheduledPrompts()).prompts).toHaveLength(1);
       expect(environment.model.requests()).toHaveLength(2);
       environment.model.assertSettled();
-    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: async (dirs) => {
-      await seedCurrentWorkspace(dirs.workspace);
-      await writeFile(join(dirs.workspace, 'project-settings.json'), JSON.stringify({
-        features: { agentCommands: { schedule: false } },
-        scriptPermissions: {
-          scriptsEnabled: true,
-          scriptDefaults: {},
-          localScriptLimits: { allowWorkspaceReads: false },
-          cliDefaults: { rules: {}, scope: 'this-executor' },
-        },
-      }));
-    } });
+    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: scheduleWorkspace });
   } finally {
     environment.dispose();
   }
@@ -1128,7 +1120,7 @@ async function interactivePreamble(fixture: IntegrationFixture) {
   const chatId = fixture.newChatId();
   const content = 'Synthetic readiness check.';
   const catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
-  const marker = catalog.preambles.find(({ title }) => title === 'Garcon: Script (overlap)');
+  const marker = catalog.preambles.find(({ title }) => title === 'Garcon: Script');
   if (!marker) throw new Error('The script preamble was not installed');
   const request = fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.includes(content) });
   const turn = await client.startDirectChat({

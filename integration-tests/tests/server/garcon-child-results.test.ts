@@ -1,26 +1,11 @@
+import { admission, childResult, enableAgentScripts } from '../../support/agent-scripts.js';
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentChildOutcomeNoticeDetail } from '../../../contract/garcon-agent-result.js';
-import { garconCommandResultContent } from '../../../contract/garcon-command-results.js';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
 import type { ChatRegistrySnapshot } from '../../support/persisted-chat.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
-
-async function outcome(fixture: IntegrationFixture, chatId: string, ref: string, status: string, afterIndex: number): Promise<AgentChildOutcomeNoticeDetail> {
-  const matches = (detail: unknown): detail is AgentChildOutcomeNoticeDetail => !!detail && typeof detail === 'object'
-    && 'type' in detail && (detail.type === 'agent-start-outcome' || detail.type === 'agent-resume-outcome')
-    && 'ref' in detail && detail.ref === ref && 'status' in detail && detail.status === status;
-  const event = await fixture.client.waitForEvent(
-    (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
-      && event.messages.some(({ message }) => message.type === 'transcript-notice' && matches(message.detail)),
-    `${ref} ${status}`, { afterIndex, timeoutMs: 30_000 },
-  );
-  const detail = messagesOfType(event.messages, 'transcript-notice').find((message) => matches(message.detail))?.detail;
-  if (!matches(detail)) throw new Error('Missing child outcome');
-  return detail;
-}
 
 async function acknowledgmentFinished(fixture: IntegrationFixture, chatId: string, content: string, afterIndex: number): Promise<void> {
   await fixture.client.waitForEvent(
@@ -35,21 +20,23 @@ async function acknowledgmentFinished(fixture: IntegrationFixture, chatId: strin
 }
 
 describe('delegated snapshot turns and results', () => {
+  const delegationRules = { start_chat: 'allow', change_target: 'allow', copy_history: 'allow', resume_chat: 'allow' } as const;
+
   for (const interruption of ['user-stop', 'chat-deleted'] as const) test(`reports ${interruption} for the exact delegated child turn`, async () => {
     await withIntegrationFixture(`child-result-${interruption}`, async (fixture) => {
+      await enableAgentScripts(fixture, delegationRules);
       const agent = fixture.directAgents.openAiResponses;
       const model = fixture.fakeProviders.openAiResponses;
       const parent = fixture.newChatId();
       const initial = model.holdNext({ lastUserText: 'Delegate the synthetic interruptible task.' });
       const child = model.holdNext({ lastUserText: 'Keep the synthetic child active.' });
-      const ack = model.holdNext({ lastUserTextIncludes: 'status="accepted"' });
-      const terminal = model.holdNext({ lastUserTextIncludes: 'status="interrupted"' });
+      const ack = model.holdNext({ lastUserTextIncludes: '<garcon-script-result>' });
+      const terminal = model.holdNext({ lastUserTextIncludes: '<garcon-child-result>' });
       const cursor = fixture.client.markEvents();
       await fixture.client.startDirectChat({ chatId: parent, projectPath: fixture.dirs.project, content: 'Delegate the synthetic interruptible task.', agent });
       await initial.received;
-      initial.releaseText(`<garcon-start-agent ref="interruption" agent="${agent.agentId}" provider="${agent.provider.providerId}" model="${agent.provider.model}">Keep the synthetic child active.</garcon-start-agent>`);
-      const admitted = await outcome(fixture, parent, 'interruption', 'accepted', cursor);
-      if (admitted.status !== 'accepted') throw new Error('Missing child admission');
+      initial.releaseText(`<garcon-script>return start_chat("Keep the synthetic child active.", ref="interruption", agent_id="${agent.agentId}", provider_id="${agent.provider.providerId}", model="${agent.provider.model}", notify=True)</garcon-script>`);
+      const admitted = admission((await ack.received).lastUserText, 'interruption');
       await child.received;
       await ack.received;
       ack.releaseText('Synthetic interruption admission observed.');
@@ -60,9 +47,8 @@ describe('delegated snapshot turns and results', () => {
           ? fixture.client.deleteChat(admitted.chatId)
           : fixture.client.stopChat({ chatId: admitted.chatId, clientRequestId: 'synthetic-stop' }),
       ]);
-      const interrupted = await outcome(fixture, parent, 'interruption', 'interrupted', cursor);
-      expect(interrupted).toMatchObject({ chatId: admitted.chatId, reason: interruption, output: { availability: 'unavailable', reason: 'no-final-response' } });
-      expect((await terminal.received).lastUserText).toBe(garconCommandResultContent(interrupted));
+      const interrupted = childResult((await terminal.received).lastUserText);
+      expect(interrupted).toMatchObject({ ...admitted, status: 'interrupted', reason: interruption, output: { availability: 'unavailable', reason: 'no-final-response' } });
       terminal.releaseText('Synthetic interruption observed.');
       await fixture.client.waitForEvent(
         (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === parent
@@ -76,20 +62,19 @@ describe('delegated snapshot turns and results', () => {
 
   test('restart preserves the child but loses its pending callback without replaying either turn', async () => {
     await withIntegrationFixture('child-pending-result-restart', async (fixture) => {
+      await enableAgentScripts(fixture, delegationRules);
       const agent = fixture.directAgents.openAiResponses;
       const model = fixture.fakeProviders.openAiResponses;
       const parent = fixture.newChatId();
       const initial = model.holdNext({ lastUserText: 'Start the synthetic pending task.' });
       const child = model.holdNext({ lastUserText: 'Keep the synthetic child pending.' });
-      const ack = model.holdNext({ lastUserTextIncludes: 'status="accepted"' });
+      const ack = model.holdNext({ lastUserTextIncludes: '<garcon-script-result>' });
       const cursor = fixture.client.markEvents();
       await fixture.client.startDirectChat({ chatId: parent, projectPath: fixture.dirs.project, content: 'Start the synthetic pending task.', agent });
       await initial.received;
-      initial.releaseText(`<garcon-start-agent ref="pending" title="Synthetic pending child" agent="${agent.agentId}" provider="${agent.provider.providerId}" model="${agent.provider.model}">Keep the synthetic child pending.</garcon-start-agent>`);
-      const admitted = await outcome(fixture, parent, 'pending', 'accepted', cursor);
-      if (admitted.status !== 'accepted') throw new Error('Missing child admission');
+      initial.releaseText(`<garcon-script>return start_chat("Keep the synthetic child pending.", ref="pending", title="Synthetic pending child", agent_id="${agent.agentId}", provider_id="${agent.provider.providerId}", model="${agent.provider.model}", notify=True)</garcon-script>`);
+      const admitted = admission((await ack.received).lastUserText, 'pending');
       await child.received;
-      expect((await ack.received).lastUserText).toBe(garconCommandResultContent(admitted));
       ack.releaseText('Pending admission observed.');
       await fixture.client.waitForEvent(
         (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === parent
@@ -109,14 +94,15 @@ describe('delegated snapshot turns and results', () => {
       next.releaseText('Fresh result has no recovered callback.');
       await fixture.client.waitForTurnTerminal(admitted.chatId, fresh.turnId!, { afterIndex: nextCursor });
       const notices = messagesOfType((await fixture.client.getMessages(parent)).messages, 'transcript-notice')
-        .filter((notice) => notice.detail?.type === 'agent-start-outcome');
-      expect(notices.map((notice) => notice.detail)).toEqual([admitted]);
+        .filter((notice) => notice.detail?.type === 'script-outcome');
+      expect(notices.map((notice) => notice.detail)).toMatchObject([{ requestViewId: admitted.requestViewId, requestOrdinal: admitted.requestOrdinal, status: 'ok', effectCount: 1 }]);
       expect(model.requests()).toHaveLength(requestCount + 1);
     });
   }, 60_000);
 
   for (const crossAgent of [false, true]) test(`${crossAgent ? 'cross-agent' : 'same-agent'} snapshot child resumes and reports exact turns`, async () => {
     await withIntegrationFixture(`child-results-${crossAgent}`, async (fixture) => {
+      await enableAgentScripts(fixture, delegationRules);
       const parentAgent = fixture.directAgents.openAiResponses;
       const childAgent = crossAgent ? fixture.directAgents.openAi : parentAgent;
       const parentModel = fixture.fakeProviders.openAiResponses;
@@ -132,14 +118,13 @@ describe('delegated snapshot turns and results', () => {
       const followup = 'Inspect the next synthetic revision.';
       const initial = parentModel.holdNext({ lastUserText: prompt });
       const child = childModel.holdNext({ lastUserText: carriedPrompt });
-      const acknowledgment = parentModel.holdNext({ lastUserTextIncludes: 'status="accepted"' });
-      const result = parentModel.holdNext({ lastUserTextIncludes: 'status="completed"' });
+      const acknowledgment = parentModel.holdNext({ lastUserTextIncludes: '<garcon-script-result>' });
+      const result = parentModel.holdNext({ lastUserTextIncludes: '<garcon-child-result>' });
       const cursor = fixture.client.markEvents();
       await fixture.client.startDirectChat({ chatId: parent, projectPath: fixture.dirs.project, content: prompt, agent: parentAgent });
       await initial.received;
-      initial.releaseText(`Copied source conclusion.\n<garcon-start-agent ref="snapshot" fork="true" title="Synthetic snapshot review" agent="${childAgent.agentId}" provider="${childAgent.provider.providerId}" model="${childAgent.provider.model}">${childPrompt}</garcon-start-agent>`);
-      const admitted = await outcome(fixture, parent, 'snapshot', 'accepted', cursor);
-      if (admitted.status !== 'accepted') throw new Error('Child was not admitted');
+      initial.releaseText(`Copied source conclusion.\n<garcon-script>return start_chat("${childPrompt}", ref="snapshot", copy_history=True, title="Synthetic snapshot review", agent_id="${childAgent.agentId}", provider_id="${childAgent.provider.providerId}", model="${childAgent.provider.model}", notify=True)</garcon-script>`);
+      const admitted = admission((await acknowledgment.received).lastUserText, 'snapshot');
       const request = await child.received;
       expect(request.lastUserText).toBe(carriedPrompt);
       const serialized = JSON.stringify(request.body);
@@ -148,25 +133,21 @@ describe('delegated snapshot turns and results', () => {
       expect(serialized).not.toContain('Later parent output.');
       expect(serialized.split(childPrompt)).toHaveLength(2);
       expect((await fixture.client.getChatSnapshot(admitted.chatId)).chat.title).toBe('Synthetic snapshot review');
-      expect((await acknowledgment.received).lastUserText).toBe(garconCommandResultContent(admitted));
       acknowledgment.releaseText('Later parent output.');
       child.releaseText('Only the new child answer.');
-      const completed = await outcome(fixture, parent, 'snapshot', 'completed', cursor);
-      expect(completed).toMatchObject({ output: { availability: 'available', text: 'Only the new child answer.', completeness: 'complete' } });
-      expect((await result.received).lastUserText).toBe(garconCommandResultContent(completed));
+      const completed = childResult((await result.received).lastUserText);
+      expect(completed).toMatchObject({ ...admitted, status: 'completed', output: { availability: 'available', text: 'Only the new child answer.', completeness: 'complete' } });
       const resumedChild = childModel.holdNext({ lastUserText: followup });
-      const resumeAck = parentModel.holdNext({ lastUserTextIncludes: 'status="accepted"' });
-      const resumeResult = parentModel.holdNext({ lastUserTextIncludes: 'status="completed"' });
-      result.releaseText(`<garcon-resume-agent ref="followup" chat-id="${admitted.chatId}">${followup}</garcon-resume-agent>`);
-      const resumed = await outcome(fixture, parent, 'followup', 'accepted', cursor);
-      expect(resumed).toMatchObject({ type: 'agent-resume-outcome', chatId: admitted.chatId });
+      const resumeAck = parentModel.holdNext({ lastUserTextIncludes: '<garcon-script-result>' });
+      const resumeResult = parentModel.holdNext({ lastUserTextIncludes: '<garcon-child-result>' });
+      result.releaseText(`<garcon-script>return resume_chat("${admitted.chatId}", "${followup}", ref="followup", notify=True)</garcon-script>`);
+      const resumed = admission((await resumeAck.received).lastUserText, 'followup', 'resume_chat');
+      expect(resumed).toMatchObject({ kind: 'resume_chat', chatId: admitted.chatId });
       expect((await resumedChild.received).lastUserText).toBe(followup);
-      expect((await resumeAck.received).lastUserText).toBe(garconCommandResultContent(resumed));
       resumeAck.releaseText('Resume admission received.');
       resumedChild.releaseText('Only the resumed answer.');
-      const resumedResult = await outcome(fixture, parent, 'followup', 'completed', cursor);
-      expect(resumedResult).toMatchObject({ output: { text: 'Only the resumed answer.' } });
-      expect((await resumeResult.received).lastUserText).toBe(garconCommandResultContent(resumedResult));
+      const resumedResult = childResult((await resumeResult.received).lastUserText);
+      expect(resumedResult).toMatchObject({ ...resumed, status: 'completed', output: { text: 'Only the resumed answer.' } });
       resumeResult.releaseText('Resume completion received.');
       await fixture.client.waitForEvent(
         (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === parent

@@ -98,8 +98,7 @@ impl Operations {
             selected,
         );
         if exact_target_approval
-            && (origin.legacy
-                || origin.profile != ScriptTurnProfile::Interactive
+            && (origin.profile != ScriptTurnProfile::Interactive
                 || !change_target
                 || !delegated_script_provider_mode_allowed(
                     &self.directory,
@@ -164,7 +163,7 @@ impl Operations {
             .map_err(|_| refuse())?;
             (Some(catalog.revision), requirements)
         };
-        let workspace = self.scope.policy(origin.legacy).ok_or_else(refuse)?;
+        let workspace = self.scope.policy(origin.kind).ok_or_else(refuse)?;
         let child = start
             .script_permissions
             .clone()
@@ -435,7 +434,6 @@ impl Operations {
                             }),
                         },
                         garcon_execution::start_commands::ApprovedScriptStart {
-                            scripted: !origin.legacy,
                             permissions: child,
                             guard,
                             preambles: start.preambles.clone(),
@@ -444,6 +442,7 @@ impl Operations {
                         },
                         request.signal,
                         dispatch_deadline_ms(deadline),
+                        self.progress_tasks.clone(),
                     )
                     .await;
                 let mut after_result = None;

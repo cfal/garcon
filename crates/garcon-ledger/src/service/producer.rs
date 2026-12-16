@@ -6,12 +6,7 @@ use std::{
 
 use futures::future::LocalBoxFuture;
 use garcon_base::{errors::NamedError, listener_set::ListenerSet, subscription::Subscription};
-use garcon_contract::{
-    chat_types::{AssistantMessage, ChatMessage},
-    command_output::CommandWorkingDirectory,
-    garcon_commands::extract_garcon_commands,
-    script_frame::extract_script,
-};
+use garcon_contract::{chat_types::AssistantMessage, command_output::CommandWorkingDirectory};
 use garcon_interface::producer::{
     AgentFinalResponse, AgentProducerEvent, AgentRunFailureDetail, AgentRunOutcome,
 };
@@ -25,11 +20,11 @@ use crate::{
     },
     errors::{LedgerError, TranscriptSinkClosedError},
     garcon_command_publication::{
-        CommittedLegacyCommand, CommittedScript, GarconCommandDispatch, ProducerPublication,
+        CommittedChatIdRequest, CommittedScript, GarconCommandDispatch, ProducerPublication,
         canonicalize_garcon_producer_rows, canonicalize_managed_producer_rows,
         dispatch_garcon_commands,
     },
-    garcon_command_request::notice,
+    garcon_command_request::{AssistantRequest, notice},
     producer_lease::{ProducerLease, ProducerWrite, WriterReadiness},
     sqlite_operations::LedgerResult,
     store::{
@@ -62,7 +57,7 @@ pub struct ProviderRowsCommitEvent<'a> {
     pub rows: &'a [LedgerRow],
     pub workflow_signal_rejected: bool,
     pub scripts: Vec<CommittedScript<'a>>,
-    pub legacy_commands: Vec<CommittedLegacyCommand<'a>>,
+    pub chat_id_requests: Vec<CommittedChatIdRequest<'a>>,
     pub managed: bool,
     pub emit_only: bool,
 }
@@ -519,9 +514,9 @@ impl TranscriptLedgerService {
                     .map(|run| (Some(run.id.clone()), run.managed))
                     .unwrap_or_default();
                 let publication = if self.accepts_workflow_signals(chat_id, run.as_deref()) {
-                    canonicalize_managed_producer_rows(rows)?
+                    canonicalize_managed_producer_rows(rows)
                 } else {
-                    canonicalize_garcon_producer_rows(rows)?
+                    canonicalize_garcon_producer_rows(rows)
                 };
                 let rows = self.store.append(chat_id, view_id, &publication.drafts)?;
                 let disposition = if rows.is_empty() {
@@ -548,8 +543,7 @@ impl TranscriptLedgerService {
                         });
                     }
                 };
-                if managed || (publication.commands.is_empty() && publication.rejections.is_empty())
-                {
+                if managed || publication.commands.is_empty() {
                     notify_rows(rows);
                     settled(disposition);
                     return Ok(());
@@ -688,10 +682,10 @@ impl TranscriptLedgerService {
             rows,
             workflow_signal_rejected: publication.workflow_signal_rejected,
             scripts: publication.committed_scripts(rows)?,
-            legacy_commands: if managed {
+            chat_id_requests: if managed {
                 Vec::new()
             } else {
-                publication.committed_legacy_commands(rows)?
+                publication.committed_chat_id_requests(rows)?
             },
             managed,
             emit_only: publication.emit_only,
@@ -832,41 +826,33 @@ fn is_fenced(error: &(dyn std::error::Error + 'static)) -> bool {
 }
 
 fn project_final_response(response: AgentFinalResponse) -> AgentFinalResponse {
-    match response {
-        AgentFinalResponse::LiteralText { .. } => response,
-        AgentFinalResponse::Text { text } => {
-            let message = ChatMessage::Assistant(AssistantMessage {
-                timestamp: String::new(),
-                content: text,
-                questions: None,
-            });
-            if let ChatMessage::Assistant(assistant) = &message
-                && let Some(frame) = extract_script(assistant)
-            {
-                return AgentFinalResponse::Text {
-                    text: frame.remainder.into(),
-                };
-            }
-            if let Some(projected) = extract_garcon_commands(&message) {
-                return AgentFinalResponse::Text {
-                    text: projected
-                        .message
-                        .map_or_else(String::new, |message| message.content),
-                };
-            }
-            let ChatMessage::Assistant(message) = message else {
-                unreachable!()
-            };
-            AgentFinalResponse::Text {
-                text: message.content,
-            }
-        }
-    }
+    let AgentFinalResponse::Text { text } = response else {
+        return response;
+    };
+    let message = AssistantMessage {
+        timestamp: String::new(),
+        content: text,
+        questions: None,
+    };
+    let text = match AssistantRequest::extract(&message) {
+        None => message.content,
+        Some((_, Some(remaining))) => remaining.content,
+        Some((_, None)) => String::new(),
+    };
+    AgentFinalResponse::Text { text }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{AgentFinalResponse, project_final_response};
+
+    #[test]
+    fn retired_markup_remains_in_the_final_response() {
+        let response = AgentFinalResponse::Text {
+            text: "<garcon-ticket-read ticket-id=\"G-1\" />".into(),
+        };
+        assert_eq!(project_final_response(response.clone()), response);
+    }
 
     #[test]
     fn keeps_complete_literal_final_stdout_including_empty_output_and_garcon_envelopes() {

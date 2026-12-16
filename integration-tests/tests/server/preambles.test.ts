@@ -25,10 +25,6 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 
 const BUNDLED_PREAMBLES = [
   { id: '5c3a9b1c-f675-4bca-9a8f-239cd4c38b87', title: 'Garcon: Chat identity' },
-  { id: '36edcbed-0d64-4d8e-b3df-3f1b1f8602b9', title: 'Garcon: Inter-chat messages' },
-  { id: '3462ad70-c497-4009-b11a-79474dfb292a', title: 'Garcon: Delegated agents' },
-  { id: 'd5597052-6f66-4564-b9fa-bd8660725c47', title: 'Garcon: Scheduled prompts' },
-  { id: '9b0a6bc3-92fc-4472-9cb9-8481590111f3', title: 'Garcon: Tickets' },
   { id: '5eb1abe3-188b-407f-aa9d-4ca4ed065c66', title: 'Garcon: Captain' },
 ] as const;
 
@@ -201,7 +197,7 @@ describe('preambles', () => {
       createdAt: '2026-09-03T00:00:00.000Z',
       updatedAt: '2026-09-04T00:00:00.000Z',
     };
-    const retiredBundleId = BUNDLED_PREAMBLES[1]!.id;
+    const retiredBundleId = '36edcbed-0d64-4d8e-b3df-3f1b1f8602b9';
 
     await withIntegrationFixture('bundled-preamble-backfill', async (fixture) => {
       const snapshot = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
@@ -209,7 +205,7 @@ describe('preambles', () => {
       expect(snapshot.preambles.map((preamble) => preamble.id)).toEqual([
         custom.id,
         editedBundle.id,
-        ...BUNDLED_PREAMBLES.slice(2).map((preamble) => preamble.id),
+        ...BUNDLED_PREAMBLES.slice(1).map((preamble) => preamble.id),
       ]);
       expect(snapshot.preambles[0]).toEqual(custom);
       expect(snapshot.preambles[1]).toEqual(editedBundle);

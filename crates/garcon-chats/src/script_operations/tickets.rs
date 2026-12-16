@@ -18,7 +18,7 @@ use garcon_interface::{
     ticket_error::{TicketDomainError, validate_ticket_input},
 };
 use garcon_stores::tickets::{
-    contracts::{TicketAuthority, script_ticket_context},
+    contracts::{TicketAuthority, TicketMutationContext, script_ticket_context},
     service::TicketService,
 };
 use serde_json::json;
@@ -66,20 +66,29 @@ pub async fn read(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "The origin, immutable call and admission callbacks belong to distinct owners"
-)]
-pub async fn write(
-    service: &TicketService,
-    source: TicketOperationSource<'_>,
-    reference: Option<&str>,
+pub struct PreparedTicketWrite<'a> {
+    service: &'a TicketService,
+    signal: &'a CancellationToken,
+    reference: Option<&'a str>,
     payload: MarkupTicketMutationPayload,
-    signal: &CancellationToken,
+    context: TicketMutationContext,
+    plan: TicketWritePlan,
+}
+
+enum TicketWritePlan {
+    Write,
+    InferProject,
+    Recover(Result<TicketMutationReceipt, TicketOperationError>),
+}
+
+pub async fn prepare_write<'a>(
+    service: &'a TicketService,
+    source: TicketOperationSource<'_>,
+    reference: Option<&'a str>,
+    payload: MarkupTicketMutationPayload,
+    signal: &'a CancellationToken,
     check: impl Fn() -> ExecutorResult<()>,
-    admit: impl FnOnce() -> ExecutorResult<()>,
-    resolve_project: impl AsyncFnOnce() -> ExecutorResult<String>,
-) -> Result<TicketMutationReceipt, TicketOperationError> {
+) -> Result<PreparedTicketWrite<'a>, TicketOperationError> {
     let check = || {
         check_cancel(signal)?;
         check()
@@ -100,21 +109,73 @@ pub async fn write(
         &payload,
     )
     .map_err(|error| refused(error.into()))?;
-    let infer_project = matches!(&payload, TicketMutationPayload::Create { input } if input.project.project.is_none());
-    let project = if infer_project {
-        if let Some(existing) = service
-            .lookup_operation(&context, signal, check)
-            .await
-            .map_err(|error| refused(error.into()))?
-        {
-            check().map_err(refused)?;
-            admit().map_err(refused)?;
-            return Ok(ticket_mutation_receipt(&existing));
-        }
+    let plan = if matches!(&payload, TicketMutationPayload::Create { input } if input.project.project.is_none())
+    {
+        let lookup = service.lookup_operation(&context, signal, check).await;
         check().map_err(refused)?;
-        Some(resolve_project().await)
+        match lookup.map_err(|error| refused(error.into())) {
+            Ok(Some(existing)) => TicketWritePlan::Recover(Ok(ticket_mutation_receipt(&existing))),
+            Ok(None) => TicketWritePlan::InferProject,
+            Err(
+                conflict @ TicketOperationError::Refused {
+                    code: ErrorCode::TICKET_REQUEST_CONFLICT,
+                    ..
+                },
+            ) => TicketWritePlan::Recover(Err(conflict)),
+            Err(error) => return Err(error),
+        }
     } else {
-        None
+        TicketWritePlan::Write
+    };
+    Ok(PreparedTicketWrite {
+        service,
+        signal,
+        reference,
+        payload,
+        context,
+        plan,
+    })
+}
+
+impl PreparedTicketWrite<'_> {
+    pub fn is_recovery(&self) -> bool {
+        matches!(self.plan, TicketWritePlan::Recover(_))
+    }
+
+    pub fn needs_project(&self) -> bool {
+        matches!(self.plan, TicketWritePlan::InferProject)
+    }
+}
+
+pub async fn finish_write(
+    prepared: PreparedTicketWrite<'_>,
+    check: impl Fn() -> ExecutorResult<()>,
+    admit: impl FnOnce() -> ExecutorResult<()>,
+    resolve_project: impl AsyncFnOnce() -> ExecutorResult<String>,
+) -> Result<TicketMutationReceipt, TicketOperationError> {
+    let PreparedTicketWrite {
+        service,
+        signal,
+        reference,
+        payload,
+        context,
+        plan,
+    } = prepared;
+    let check = || {
+        check_cancel(signal)?;
+        check()
+    };
+    check().map_err(refused)?;
+    let project = match plan {
+        TicketWritePlan::Recover(result) => {
+            admit().map_err(refused)?;
+            service
+                .check_mutation_admission(&context)
+                .map_err(|error| refused(error.into()))?;
+            return result;
+        }
+        TicketWritePlan::InferProject => Some(resolve_project().await),
+        TicketWritePlan::Write => None,
     };
     let admitted = Cell::new(false);
     let preparation_failed = Cell::new(false);

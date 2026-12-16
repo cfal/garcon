@@ -1,10 +1,13 @@
 {
   "name": "preambles",
-  "description": "Preamble routes over the bundled catalog: create validation field by field, project-path scope resolution, update, remove and reorder of the bundled identifiers with their revision, snippet-name and not-found conflicts, then creates of custom preambles.",
+  "description": "Preamble routes over the bundled catalog: create validation field by field, project-path scope resolution, removal of a seeded entry, update and reorder of the bundled identifiers with their revision, snippet-name and not-found conflicts, then creates of custom preambles.",
   "server": {
     "files": {
       "project/a-file.txt": "not a directory\n",
-      "project/sub/.keep": ""
+      "project/sub/.keep": "",
+      "workspace/preambles.json": "{\"version\":2,\"revision\":0,\"preambles\":[{\"id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"enabled\":false,\"title\":\"Temporary\",\"content\":\"Temporary preamble\",\"scope\":{\"type\":\"global\"},\"agentIds\":[],\"tagFilter\":{\"mode\":\"any\",\"tags\":[]},\"createdAt\":\"2020-01-01T00:00:00.000Z\",\"updatedAt\":\"2020-01-01T00:00:00.000Z\"}],\"retiredPreambleIds\":[]}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/workspace-version.json": "{\n  \"version\": 10\n}\n"
     }
   },
   "steps": [
@@ -1593,7 +1596,7 @@
         "path": "/api/v1/preambles",
         "json": {
           "expectedRevision": 2,
-          "id": "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
+          "id": "5eb1abe3-188b-407f-aa9d-4ca4ed065c66",
           "preamble": {
             "enabled": false,
             "title": "With snippet name",
@@ -1633,7 +1636,7 @@
         "path": "/api/v1/preambles",
         "json": {
           "expectedRevision": 3,
-          "id": "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
+          "id": "5eb1abe3-188b-407f-aa9d-4ca4ed065c66",
           "preamble": {
             "enabled": false,
             "title": "Still with snippet name",
@@ -1776,13 +1779,13 @@
       }
     },
     {
-      "name": "remove-bundled-preamble",
+      "name": "remove-seeded-preamble",
       "http": {
         "method": "DELETE",
         "path": "/api/v1/preambles",
         "json": {
           "expectedRevision": 4,
-          "id": "5eb1abe3-188b-407f-aa9d-4ca4ed065c66"
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
         }
       }
     },
@@ -1793,7 +1796,7 @@
         "path": "/api/v1/preambles",
         "json": {
           "expectedRevision": 5,
-          "id": "5eb1abe3-188b-407f-aa9d-4ca4ed065c66"
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
         }
       }
     },
@@ -1812,10 +1815,7 @@
         "json": {
           "orderedPreambleIds": [
             "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87",
-            "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
-            "3462ad70-c497-4009-b11a-79474dfb292a",
-            "d5597052-6f66-4564-b9fa-bd8660725c47",
-            "9b0a6bc3-92fc-4472-9cb9-8481590111f3"
+            "5eb1abe3-188b-407f-aa9d-4ca4ed065c66"
           ]
         }
       }
@@ -1849,10 +1849,7 @@
         "json": {
           "expectedRevision": 5,
           "orderedPreambleIds": [
-            "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
-            "3462ad70-c497-4009-b11a-79474dfb292a",
-            "d5597052-6f66-4564-b9fa-bd8660725c47",
-            "9b0a6bc3-92fc-4472-9cb9-8481590111f3",
+            "5eb1abe3-188b-407f-aa9d-4ca4ed065c66",
             "not-a-uuid"
           ]
         }
@@ -1867,10 +1864,7 @@
           "expectedRevision": 5,
           "orderedPreambleIds": [
             "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87",
-            "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
-            "3462ad70-c497-4009-b11a-79474dfb292a",
-            "d5597052-6f66-4564-b9fa-bd8660725c47",
-            "9b0a6bc3-92fc-4472-9cb9-8481590111f3"
+            "5eb1abe3-188b-407f-aa9d-4ca4ed065c66"
           ],
           "extra": 1
         }
@@ -1885,10 +1879,7 @@
           "expectedRevision": 5,
           "orderedPreambleIds": [
             "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87",
-            "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
-            "3462ad70-c497-4009-b11a-79474dfb292a",
-            "d5597052-6f66-4564-b9fa-bd8660725c47",
-            "9b0a6bc3-92fc-4472-9cb9-8481590111f3",
+            "5eb1abe3-188b-407f-aa9d-4ca4ed065c66",
             "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87"
           ]
         }
@@ -1903,11 +1894,8 @@
           "expectedRevision": 5,
           "orderedPreambleIds": [
             "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87",
-            "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
-            "3462ad70-c497-4009-b11a-79474dfb292a",
-            "d5597052-6f66-4564-b9fa-bd8660725c47",
-            "9b0a6bc3-92fc-4472-9cb9-8481590111f3",
-            "5eb1abe3-188b-407f-aa9d-4ca4ed065c66"
+            "5eb1abe3-188b-407f-aa9d-4ca4ed065c66",
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
           ]
         }
       }
@@ -1920,9 +1908,7 @@
         "json": {
           "expectedRevision": 5,
           "orderedPreambleIds": [
-            "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87",
-            "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
-            "3462ad70-c497-4009-b11a-79474dfb292a"
+            "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87"
           ]
         }
       }
@@ -1935,10 +1921,7 @@
         "json": {
           "expectedRevision": 4,
           "orderedPreambleIds": [
-            "9b0a6bc3-92fc-4472-9cb9-8481590111f3",
-            "d5597052-6f66-4564-b9fa-bd8660725c47",
-            "3462ad70-c497-4009-b11a-79474dfb292a",
-            "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
+            "5eb1abe3-188b-407f-aa9d-4ca4ed065c66",
             "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87"
           ]
         }
@@ -1952,10 +1935,7 @@
         "json": {
           "expectedRevision": 5,
           "orderedPreambleIds": [
-            "9b0a6bc3-92fc-4472-9cb9-8481590111f3",
-            "d5597052-6f66-4564-b9fa-bd8660725c47",
-            "3462ad70-c497-4009-b11a-79474dfb292a",
-            "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
+            "5eb1abe3-188b-407f-aa9d-4ca4ed065c66",
             "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87"
           ]
         }
@@ -2236,11 +2216,8 @@
           "expectedRevision": 9,
           "orderedPreambleIds": [
             "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87",
-            "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
-            "3462ad70-c497-4009-b11a-79474dfb292a",
-            "d5597052-6f66-4564-b9fa-bd8660725c47",
-            "9b0a6bc3-92fc-4472-9cb9-8481590111f3",
-            "5eb1abe3-188b-407f-aa9d-4ca4ed065c66"
+            "5eb1abe3-188b-407f-aa9d-4ca4ed065c66",
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
           ]
         }
       }

@@ -89,12 +89,22 @@ impl OpenCodeRuntime {
         self.publish_failed(id, &operation, message);
     }
 
-    fn fail_prompt_request(&self, route: &Route, failure: Box<dyn Error>) {
-        let id = &route.session_id;
-        let session = self.session(id).filter(|session| {
+    fn running_prompt_session(&self, route: &Route) -> Option<OpenCodeSession> {
+        self.session(&route.session_id).filter(|session| {
             let session = session.borrow();
             session.status == SessionStatus::Running && session.turn == route.turn
-        });
+        })
+    }
+
+    fn unregister_settled_prompt(&self, route: &Route) {
+        if self.running_prompt_session(route).is_none() {
+            self.routes.unregister(route);
+        }
+    }
+
+    fn fail_prompt_request(&self, route: &Route, failure: Box<dyn Error>) {
+        let id = &route.session_id;
+        let session = self.running_prompt_session(route);
         if let Some(session) = session.filter(|_| self.routes.is_registered(route)) {
             match latest_open_code_prompt_terminal(&route.turn) {
                 Some(OpenCodeAssistantTerminal::Failed { message_id, error }) => self
@@ -138,12 +148,7 @@ impl OpenCodeRuntime {
                     self.publish_failed(id, &operation, &message);
                 }
             }
-            if !self.session(id).is_some_and(|session| {
-                let session = session.borrow();
-                session.status == SessionStatus::Running && session.turn == route.turn
-            }) {
-                self.routes.unregister(route);
-            }
+            self.unregister_settled_prompt(route);
         }
         if self.is_temporarily_unavailable() {
             self.idle.close_instance_if_idle();
@@ -339,7 +344,9 @@ impl OpenCodeRuntime {
         let mut source_retired = false;
         let result: ExecutorResult<()> = async {
             let client = request.client.clone();
-            let result = await_promise(self.run_turn_request(request)).await?;
+            let result = await_promise(self.run_turn_request(request)).await;
+            route.turn.borrow_mut().prompt_returned = true;
+            let result = result?;
             self.await_event_barrier(
                 client,
                 scope.directory,
@@ -378,8 +385,47 @@ impl OpenCodeRuntime {
                 session.borrow_mut().provider_work_requires_quiescence =
                     open_code_turn_requires_provider_quiescence(&route.turn);
             }
-            self.routes.unregister(&route);
+            self.unregister_settled_prompt(&route);
         }
+    }
+
+    fn settling_session(&self, id: &str) -> Option<OpenCodeSession> {
+        self.session(id).filter(|session| {
+            let data = session.borrow();
+            data.status == SessionStatus::Running && data.deferred_terminal.is_some()
+        })
+    }
+
+    fn settling_task_child(&self, id: &str) -> bool {
+        self.routes.resolve_task_child(id).is_some_and(|route| {
+            self.settling_session(&route.session_id)
+                .is_some_and(|session| session.borrow().turn == route.turn)
+        })
+    }
+
+    fn handle_settling_event(&self, id: &str, event: &SseEvent) -> bool {
+        if event.kind == "session.created"
+            && let Some(parent) = event.property("info")["parentID"].as_str()
+            && (self.settling_session(parent).is_some() || self.settling_task_child(parent))
+        {
+            return true;
+        }
+        let Some(session) = self.settling_session(id) else {
+            return self.settling_task_child(id);
+        };
+        let Some(route) = self.routes.resolve_named(id, event) else {
+            return true;
+        };
+        if route.turn != session.borrow().turn {
+            return false;
+        }
+        if event.kind == "message.part.updated"
+            && route.session_id == id
+            && accept_unique_open_code_turn_event(&route.turn, event, self.logger.as_ref())
+        {
+            self.steering.observe_acknowledgement(&session, event);
+        }
+        true
     }
 
     pub(super) fn handle_global_event(
@@ -387,16 +433,19 @@ impl OpenCodeRuntime {
         client: Rc<dyn OpenCodeClient>,
         event: SseEvent,
     ) -> ExecutorResult<()> {
+        let session_id = extract_session_id(&event);
+        let id = session_id
+            .as_ref()
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty());
+        if id.is_some_and(|id| self.handle_settling_event(id, &event)) {
+            return Ok(());
+        }
         if event.kind == "permission.replied" {
             self.decisions.handle_reply(&event);
             return Ok(());
         }
-        let session_id = extract_session_id(&event);
-        let Some(id) = session_id
-            .as_ref()
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-        else {
+        let Some(id) = id else {
             if event.kind != "server.heartbeat" {
                 self.logger.debug(
                     "OpenCode SSE event has no session ID",

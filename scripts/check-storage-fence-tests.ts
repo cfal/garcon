@@ -18,7 +18,7 @@ export const STORAGE_FENCE_TESTS: readonly FenceSuite[] = [
       `${GATE}::existing_readers::create_fence::fork_run_refuses_a_pending_delete_before_acceptance`,
       `${GATE}::existing_readers::create_fence::plain_start_refuses_a_pending_delete_before_acceptance`,
       `${GATE}::existing_readers::create_fence::snapshot_start_refuses_a_pending_delete_before_acceptance`,
-      `${GATE}::existing_readers::delayed_ticket_reply_and_its_fanout_survive_source_eviction_after_finished`,
+      `${GATE}::existing_readers::delayed_control_receipt_and_its_fanout_survive_source_eviction_after_finished`,
       `${GATE}::existing_readers::held_existing_ticket_lookup_serves_other_chats_and_cannot_follow_recreation`,
       `${GATE}::existing_readers::ledger_outcomes::managed_metadata_restores_a_terminal_after_restart_but_not_on_its_successor`,
       `${GATE}::handoff_full::continuation_refuses_an_unsettled_startup_delete_before_command_acceptance`,

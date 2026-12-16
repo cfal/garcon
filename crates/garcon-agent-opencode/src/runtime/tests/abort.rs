@@ -898,6 +898,45 @@ async fn fails_an_unexpectedly_aborted_continuation_and_recovers_without_quiesci
 }
 
 #[tokio::test(start_paused = true)]
+async fn late_abort_clears_the_failed_compaction_flag_and_preserves_quiescence() {
+    LocalSet::new()
+        .run_until(async {
+            let mut turn = StoppingTurn::start().await;
+            complete_prompt(
+                &turn.runtime,
+                &turn.provider,
+                turn.prompt,
+                &completion("assistant-a", "user-a", None),
+            )
+            .await;
+            let summarized = HeldReply::install(&turn.instance.client.summarize_reply);
+            let compaction = spawn_local({
+                let runtime = turn.runtime.clone();
+                let execution = Published::default().start("run-compact").execution;
+                async move { runtime.compact(SESSION, execution).await }
+            });
+            next_request(&mut turn.instance, OpenCodeRequest::SessionSummarize).await;
+            let session = turn.runtime.session(SESSION).unwrap();
+            let stop = turn.runtime.abort(SESSION);
+            next_request(&mut turn.instance, OpenCodeRequest::SessionAbort).await;
+            summarized
+                .send(Err(error("Error", "compaction failed")))
+                .await;
+            assert_eq!(
+                compaction.await.unwrap().unwrap_err().to_string(),
+                "compaction failed"
+            );
+            assert_eq!(session.borrow().aborting, Some(true));
+            turn.abort.success(json!(true)).await;
+            assert!(!stop.await);
+            assert_eq!(session.borrow().aborting, Some(false));
+            assert!(session.borrow().provider_work_requires_quiescence);
+            turn.runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn fails_an_unexpectedly_aborted_manual_compaction() {
     LocalSet::new().run_until(async {
         let mut turn = StoppingTurn::start().await;

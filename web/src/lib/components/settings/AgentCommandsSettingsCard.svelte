@@ -19,13 +19,13 @@
 		if (!persisted || !pendingSetting) return persisted;
 		return { ...persisted, [pendingSetting.key]: pendingSetting.enabled };
 	});
-	let isSaving = $derived(pendingSetting !== null);
+	const switchesDisabled = $derived(pendingSetting !== null || defaultsOpen);
 
 	async function setCommandSetting(
 		key: AgentCommandSettingKey,
 		enabled: boolean,
 	): Promise<void> {
-		if (isSaving || commands?.[key] === enabled) return;
+		if (switchesDisabled || commands?.[key] === enabled) return;
 		pendingSetting = { key, enabled };
 		saveError = null;
 		try {
@@ -60,90 +60,42 @@
 		<Switch
 			id="agent-commands-enabled"
 			checked={commands?.enabled ?? true}
-			disabled={isSaving}
+			disabled={switchesDisabled}
 			onCheckedChange={(checked) => void setCommandSetting('enabled', checked)}
 		/>
 	</div>
 
 	{#if commands?.enabled && !commands.scriptPolicyConfigured && !applied && !defaultsOpen}
-		<div class="space-y-2 border-t border-border pt-3">
-			<div class="flex items-center justify-between gap-4">
-				<label for="chat-id-discovery-enabled" class="text-sm text-foreground">
-					{m.settings_enable_chat_id_discovery()}
-				</label>
-				<Switch
-					id="chat-id-discovery-enabled"
-					checked={commands?.chatIdDiscovery ?? true}
-					disabled={isSaving}
-					onCheckedChange={(checked) => void setCommandSetting('chatIdDiscovery', checked)}
-				/>
-			</div>
-			<div class="flex items-center justify-between gap-4">
-				<label for="send-message-enabled" class="text-sm text-foreground">
-					{m.settings_enable_send_message()}
-				</label>
-				<Switch
-					id="send-message-enabled"
-					checked={commands?.sendMessage ?? true}
-					disabled={isSaving}
-					onCheckedChange={(checked) => void setCommandSetting('sendMessage', checked)}
-				/>
-			</div>
-			<div class="flex items-center justify-between gap-4">
-				<div>
-					<label for="start-agent-enabled" class="text-sm text-foreground">{m.settings_enable_start_agent()}</label>
-					<p class="text-xs text-muted-foreground">{m.settings_start_agent_description()}</p>
-				</div>
-				<Switch
-					id="start-agent-enabled"
-					checked={commands?.startAgent ?? true}
-					disabled={isSaving}
-					onCheckedChange={(checked) => void setCommandSetting('startAgent', checked)}
-				/>
-			</div>
-			<div class="flex items-center justify-between gap-4">
-				<div>
-					<label for="resume-agent-enabled" class="text-sm text-foreground">{m.settings_enable_resume_agent()}</label>
-					<p class="text-xs text-muted-foreground">{m.settings_resume_agent_description()}</p>
-				</div>
-				<Switch
-					id="resume-agent-enabled"
-					checked={commands?.resumeAgent ?? true}
-					disabled={isSaving}
-					onCheckedChange={(checked) => void setCommandSetting('resumeAgent', checked)}
-				/>
-			</div>
-			<div class="flex items-center justify-between gap-4">
-				<div>
-					<label for="schedule-enabled" class="text-sm text-foreground">{m.settings_enable_schedule()}</label>
-					<p class="text-xs text-muted-foreground">{m.settings_schedule_description()}</p>
-				</div>
-				<Switch
-					id="schedule-enabled"
-					checked={commands?.schedule ?? true}
-					disabled={isSaving}
-					onCheckedChange={(checked) => void setCommandSetting('schedule', checked)}
-				/>
-			</div>
-			<div class="flex items-center justify-between gap-4">
-				<div>
-					<label for="tickets-enabled" class="text-sm text-foreground">{m.settings_enable_tickets()}</label>
-					<p class="text-xs text-muted-foreground">{m.settings_tickets_description()}</p>
-				</div>
-				<Switch
-					id="tickets-enabled"
-					checked={commands?.tickets ?? true}
-					disabled={isSaving}
-					onCheckedChange={(checked) => void setCommandSetting('tickets', checked)}
-				/>
-			</div>
+		<div class="flex items-center justify-between gap-4 border-t border-border pt-3">
+			<label for="chat-id-discovery-enabled" class="text-sm text-foreground">
+				{m.settings_enable_chat_id_discovery()}
+			</label>
+			<Switch
+				id="chat-id-discovery-enabled"
+				checked={commands.chatIdDiscovery}
+				disabled={switchesDisabled}
+				onCheckedChange={(checked) => void setCommandSetting('chatIdDiscovery', checked)}
+			/>
 		</div>
 	{/if}
 
-	{#if commands?.enabled}
+	{#if commands?.enabled || defaultsOpen}
+		<div class="flex items-center justify-between gap-4 border-t border-border pt-3">
+			<div>
+				<label for="tickets-enabled" class="text-sm text-foreground">{m.settings_enable_tickets()}</label>
+				<p class="text-xs text-muted-foreground">{m.settings_tickets_description()}</p>
+			</div>
+			<Switch
+				id="tickets-enabled"
+				checked={commands?.tickets ?? false}
+				disabled={switchesDisabled}
+				onCheckedChange={(checked) => void setCommandSetting('tickets', checked)}
+			/>
+		</div>
+
 		<details bind:open={defaultsOpen}>
 			<summary class="cursor-pointer text-sm font-medium">{m.script_permissions_global_defaults()}</summary>
-			{#if defaultsOpen}
+			{#if defaultsOpen && !pendingSetting}
 				<WorkspaceScriptPermissionSettings kind="scripts" onConfigured={() => { applied = true; }} />
 			{/if}
 		</details>

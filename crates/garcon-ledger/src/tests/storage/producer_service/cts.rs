@@ -28,8 +28,8 @@ use serde_json::json;
 use tokio::task::LocalSet;
 
 use super::{
-    AT, CHAT, INSTANCE, LATE_OCCURRENCE, OCCURRENCE, OWNER, RUN, VIEW, control, initialize,
-    permission, rows, store,
+    AT, CHAT, INSTANCE, LATE_OCCURRENCE, OCCURRENCE, OWNER, RUN, VIEW, assistant_row, control,
+    initialize, permission, rows, store,
 };
 
 const NEXT_RUN: &str = "next-run";
@@ -786,10 +786,7 @@ async fn commits_a_hidden_row_before_dispatching_a_marker_only_request() {
                         run_id,
                         at,
                         request_ordinal,
-                    } = command
-                    else {
-                        panic!("expected a chat ID request");
-                    };
+                    } = command;
                     assert_eq!(
                         (chat_id, view_id.as_str(), run_id, at),
                         (CHAT, VIEW, None, AT)
@@ -825,43 +822,54 @@ async fn commits_mixed_visible_private_drafts_before_dispatch_with_each_actual_r
         .run_until(async {
             let dispatches = Rc::new(RefCell::new(Vec::new()));
             let observed = dispatches.clone();
+            let notified = Rc::new(Cell::new(false));
+            let before_dispatch = notified.clone();
             let fixture = Fixture::with_options(|store, options| {
                 let store = store.clone();
                 options.command_sink = Some(Rc::new(move |event| {
-                    let GarconCommandDispatch::Request { source, command } = event else {
-                        panic!("expected a committed command request");
-                    };
-                    assert_eq!((source.chat_id, source.view_id.as_str(), source.run_id, source.at),
-                        (CHAT, VIEW, Some(RUN), AT));
+                    assert!(before_dispatch.get());
+                    let GarconCommandDispatch::ChatIdRequest { chat_id, view_id, run_id, at, request_ordinal } = event;
+                    assert_eq!((chat_id, view_id.as_str(), run_id, at), (CHAT, VIEW, Some(RUN), AT));
                     let committed = store.current_rows(CHAT)?;
                     assert_eq!(committed.len(), 6);
-                    let row = &committed[source.request_ordinal as usize - 1];
+                    let row = &committed[request_ordinal as usize - 1];
                     let LedgerRowData::Notice { detail: LedgerNoticeDetail::Other(detail), .. } = &row.data else {
-                        panic!("expected command evidence");
+                        panic!("expected chat ID evidence");
                     };
-                    let command = garcon_js::json::Opaque::from_value(serde_json::to_value(command)?);
-                    assert_eq!(row.ordinal, source.request_ordinal);
-                    assert_eq!(&detail["command"], command.as_value());
-                    observed.borrow_mut().push((row.ordinal, command["type"].as_str().unwrap().to_owned()));
+                    assert_eq!(row.ordinal, request_ordinal);
+                    assert_eq!(detail["type"], "chat-id-request");
+                    observed.borrow_mut().push(row.ordinal);
                     Ok(())
                 }));
             }).await;
             fixture.begin(RUN);
-            let AgentProducerEvent::Rows { rows: mut batch } = rows(&format!("{START}\nRetained\n{SCHEDULE}")) else {
-                unreachable!();
-            };
-            let AgentProducerEvent::Rows { rows: second } = rows(&format!("{SCHEDULE}\n{START}\n{RESUME}")) else {
-                unreachable!();
-            };
-            batch.extend(second);
+            let retired = format!("{START}\n{RESUME}\n{STOP}\n{SCHEDULE}");
+            let batch = [
+                "<garcon-get-chat-id />\nRetained",
+                "<garcon-script>return 1</garcon-script>",
+                retired.as_str(),
+                "<garcon-get-chat-id />",
+                "<garcon-script>return 2</garcon-script>",
+            ]
+            .map(assistant_row)
+            .into();
+            let _listener = fixture.service.subscribe_provider_rows_committed(Rc::new(move |event| {
+                assert!(!notified.replace(true));
+                let ids = event.chat_id_requests.iter().map(|entry| entry.request_ordinal);
+                assert_eq!(ids.collect::<Vec<_>>(), [2, 5]);
+                let scripts = event.scripts.iter().map(|entry| (entry.request_ordinal, entry.source));
+                assert_eq!(scripts.collect::<Vec<_>>(), [(3, Ok("return 1")), (6, Ok("return 2"))]);
+                Ok(())
+            }));
             fixture.sink.publish(AgentProducerEvent::Rows { rows: batch }).unwrap();
-            assert_eq!(dispatches.borrow().iter().map(|(ordinal, kind)| (*ordinal, kind.as_str())).collect::<Vec<_>>(),
-                [(2, "start-agent"), (3, "schedule"), (4, "schedule"), (5, "start-agent"), (6, "resume-agent")]);
+            assert_eq!(*dispatches.borrow(), [2, 5]);
             let committed = fixture.store.current_rows(CHAT).unwrap();
             let visible = crate::presentation::ledger_rows_to_transcript_messages(CHAT, &committed);
-            assert_eq!(visible.len(), 1);
+            assert_eq!(visible.len(), 2);
             assert_eq!(visible[0].ordinal.0, 1.0);
             assert!(matches!(&visible[0].message, ChatMessage::Assistant(message) if message.content == "Retained"));
+            assert_eq!(visible[1].ordinal.0, 4.0);
+            assert!(matches!(&visible[1].message, ChatMessage::Assistant(message) if message.content == retired));
             fixture.reopen_chat().await;
             assert_eq!(fixture.store.current_rows(CHAT).unwrap(), committed);
         })
@@ -891,7 +899,7 @@ async fn reports_registered_rows_even_when_their_command_dispatch_fails() {
             }));
             let error = fixture
                 .sink
-                .publish_with_disposition(rows(&format!("Retained\n{START}")), &mut |result| {
+                .publish_with_disposition(rows("<garcon-get-chat-id />\nRetained"), &mut |result| {
                     assert!(matches!(result, ProducerWrite::Registered));
                     assert!(!settled.replace(true));
                 })
@@ -906,7 +914,7 @@ async fn reports_registered_rows_even_when_their_command_dispatch_fails() {
 }
 
 #[tokio::test]
-async fn does_not_invoke_either_action_when_the_atomic_append_fails() {
+async fn does_not_dispatch_chat_id_when_the_atomic_append_fails() {
     LocalSet::new()
         .run_until(async {
             let dispatches = Rc::new(Cell::new(0));
@@ -921,7 +929,7 @@ async fn does_not_invoke_either_action_when_the_atomic_append_fails() {
             db.execute_batch("CREATE TRIGGER fail_command_write BEFORE INSERT ON transcript_rows
                 WHEN NEW.ordinal = 2 BEGIN SELECT RAISE(FAIL, 'synthetic command append failure'); END").unwrap();
             db.close().unwrap();
-            let error = fixture.sink.publish(rows(&format!("Retained\n{START}\n{RESUME}\n{STOP}\n{SCHEDULE}"))).unwrap_err();
+            let error = fixture.sink.publish(rows("<garcon-get-chat-id />\nRetained")).unwrap_err();
             assert!(matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })));
             assert_eq!(dispatches.get(), 0);
             assert!(fixture.store.current_rows(CHAT).unwrap().is_empty());

@@ -1,13 +1,11 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use garcon_js::{Number, trim, utf16};
+use garcon_js::{Number, trim};
 use indexmap::IndexMap;
 use serde::Serialize;
 
 use crate::garcon_command_text::normalize_garcon_command_body;
-use crate::garcon_schedule::GARCON_SCHEDULE_NAME;
-use crate::scheduled_prompts::SCHEDULED_PROMPT_MAX_LENGTH;
 use crate::ticket_commands::TICKET_ACTIONS;
 
 pub(crate) const GARCON_COMMAND_ENVELOPE_MAX_BYTES: usize = 64 * 1024;
@@ -65,13 +63,6 @@ pub struct GarconEnvelopeScanner {
     suffix_end: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GarconEnvelopeSpans {
-    pub spans: Vec<GarconEnvelopeSpan>,
-    pub open_fence: bool,
-}
-
 impl GarconEnvelopeScanner {
     pub fn new(content: &str) -> Self {
         Self {
@@ -83,10 +74,6 @@ impl GarconEnvelopeScanner {
 
     pub fn content(&self) -> String {
         String::from_utf16_lossy(&self.content)
-    }
-
-    pub(crate) fn content_units(&self) -> &[u16] {
-        &self.content
     }
 
     pub fn span_at(&mut self, start: f64, end: f64) -> Option<GarconEnvelopeSpan> {
@@ -107,25 +94,10 @@ impl GarconEnvelopeScanner {
         Some(span)
     }
 
-    pub fn spans(
-        &mut self,
-        start: usize,
-        end: usize,
-        mut is_removed_envelope: impl FnMut(&GarconEnvelopeSpan) -> bool,
-    ) -> GarconEnvelopeSpans {
-        self.spans_with_scanner(start, end, |_, span| is_removed_envelope(span))
-    }
-
-    pub(crate) fn spans_with_scanner(
-        &mut self,
-        start: usize,
-        end: usize,
-        mut is_removed_envelope: impl FnMut(&mut Self, &GarconEnvelopeSpan) -> bool,
-    ) -> GarconEnvelopeSpans {
-        let end = end.min(self.content.len());
-        let mut spans = Vec::new();
-        let mut cursor = start;
-        let mut opaque_through = start;
+    pub(crate) fn shields_trailing_marker(&mut self) -> bool {
+        let end = self.content.len();
+        let mut cursor = 0;
+        let mut opaque_through = 0;
         let mut fence: Option<(u16, usize)> = None;
         while cursor < end {
             let line_end = position(&self.content, b'\n', cursor)
@@ -144,32 +116,13 @@ impl GarconEnvelopeScanner {
                 && let Some(span) = self.span_at(cursor as f64, end as f64)
             {
                 let Some(span_end) = span.end else {
-                    spans.push(span);
-                    return GarconEnvelopeSpans {
-                        spans,
-                        open_fence: false,
-                    };
+                    return true;
                 };
-                let removed = is_removed_envelope(self, &span);
-                spans.push(span);
-                if !removed {
-                    opaque_through = span_end;
-                    cursor = line_end + 1;
-                    continue;
-                }
-                if span_end == end {
-                    break;
-                }
-                cursor =
-                    position(&self.content, b'\n', span_end).map_or(end, |newline| newline + 1);
-                continue;
+                opaque_through = span_end;
             }
             cursor = line_end + 1;
         }
-        GarconEnvelopeSpans {
-            spans,
-            open_fence: fence.is_some(),
-        }
+        fence.is_some()
     }
 }
 
@@ -628,11 +581,7 @@ fn parse_frame<'a>(
     if !content.strip_prefix('<')?.starts_with(name) {
         return None;
     }
-    let too_long = match name {
-        GARCON_SCHEDULE_NAME => utf16::len(content) > SCHEDULED_PROMPT_MAX_LENGTH,
-        _ => content.len() > GARCON_COMMAND_ENVELOPE_MAX_BYTES,
-    };
-    if too_long {
+    if content.len() > GARCON_COMMAND_ENVELOPE_MAX_BYTES {
         return None;
     }
     let open =
@@ -724,27 +673,6 @@ pub fn parse_garcon_command_envelope(
     Some(frame)
 }
 
-pub fn parse_garcon_prompt_envelope(
-    content: &str,
-    name: &str,
-    allowed_attributes: &[impl AsRef<str>],
-) -> Option<GarconCommandEnvelope> {
-    let frame = parse_frame(content, name, allowed_attributes)?;
-    if invalid_text_controls(frame.body) {
-        return None;
-    }
-    let units: Vec<_> = content.encode_utf16().collect();
-    let boundary = scan_boundary(&units, 0.0, units.len() as f64)?;
-    if !boundary.complete_framing || boundary.span.end != Some(units.len()) {
-        return None;
-    }
-    Some(GarconCommandEnvelope {
-        attributes: frame.attributes,
-        body: normalize_garcon_command_body(frame.body).to_owned(),
-        self_closing: frame.self_closing,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -790,15 +718,11 @@ mod tests {
             "<garcon-resume-agent ref=\"task\" chat-id=\"1111111111111111\">\nSynthetic.\n</garcon-resume-agent>\n",
         );
         let commands = PAIR.repeat(PAIRS);
-        let result = assert_linear_scan(format!("{prefix}{}", commands.trim_end()));
-        assert_eq!(result.commands.len(), 2 * PAIRS);
-        assert_eq!(result.issues, []);
+        let result = assert_linear_scan(format!("{prefix}{commands}<garcon-get-chat-id />"));
+        assert_eq!(result.commands.len(), 1);
         assert_eq!(
-            result
-                .message
-                .as_ref()
-                .map(|message| message.content.as_str()),
-            (!prefix.is_empty()).then(|| prefix.trim_end())
+            result.message.unwrap().content,
+            format!("{prefix}{}", commands.trim_end())
         );
     }
 
@@ -818,10 +742,9 @@ mod tests {
         for repeats in [1_024, 2_048] {
             let prose = "Compare a<b. It doesn't work. ".repeat(repeats);
             let content = format!("{command}\n{prose}\n{command}");
-            let result = assert_linear_scan(content);
-            assert_eq!(result.commands.len(), 2);
-            assert_eq!(result.issues, []);
-            assert_eq!(result.message.unwrap().content, prose.trim_end());
+            let result = assert_linear_scan(format!("{content}\n<garcon-get-chat-id />"));
+            assert_eq!(result.commands.len(), 1);
+            assert_eq!(result.message.unwrap().content, content);
         }
     }
 
@@ -993,18 +916,6 @@ mod tests {
     fn retained_native_bodies_contribute_fences_without_exposing_nested_commands() {
         let content = "<garcon-start-agent>\n```xml\n<garcon-schedule />\n</garcon-start-agent>\n<garcon-ticket-list />";
         let mut scanner = GarconEnvelopeScanner::new(content);
-        let retained = scanner.spans(0, content.len(), |_| false);
-        assert!(retained.open_fence);
-        assert_eq!(retained.spans.len(), 1);
-        let removed = scanner.spans(0, content.len(), |_| true);
-        assert!(!removed.open_fence);
-        assert_eq!(
-            removed
-                .spans
-                .iter()
-                .map(|span| span.command.as_str())
-                .collect::<Vec<_>>(),
-            ["start-agent", "ticket-list"],
-        );
+        assert!(scanner.shields_trailing_marker());
     }
 }
