@@ -694,6 +694,7 @@
 	"chat_queue_keyboard_drag_position": "Reordering queued message {position}.",
 	"chat_queue_keyboard_drag_short_help": "↑/↓ to move · Space or Esc to finish.",
 	"chat_queue_move_success": "Queued message moved.",
+	"chat_queue_draft_destination_changed": "The queue destination or settings have changed. Copy your draft and check the composer before sending.",
 	"chat_queue_move_conflict": "Queue order changed. Review the latest order and try again.",
 	"chat_queue_move_unknown": "Could not confirm the move. Review the latest queue before retrying.",
 	"chat_queue_move_departed": "This queued message is already processing.",

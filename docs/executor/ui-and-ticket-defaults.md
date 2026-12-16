@@ -54,8 +54,11 @@ Agent or executor selections made while the chat is busy wait for the next
 message to carry them. The composer shows the pending destination and can
 cancel it. Earlier queued turns keep their owners. After submission the
 composer follows the last pinned selection. A pending pick clears when its
-submission is accepted or the chat moves to its destination. An unrelated
-queue update cannot confirm a submission.
+submission is accepted or both the chat and the queue tail match its
+destination. An unrelated queue update cannot confirm a submission.
+If an entry disappears during editing, "Queue as new" checks that the
+destination and settings still match the edited entry. A mismatch keeps
+the draft open.
 
 If the first queued turn fails because its pinned settings differ from the
 current settings at the same destination, the composer displays the current

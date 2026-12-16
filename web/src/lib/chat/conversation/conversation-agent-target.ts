@@ -3,6 +3,7 @@ import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import { effectiveExecutorId } from '$shared/executors';
 import { stableJsonStringify } from '$shared/json';
 import type { QueueEntryOwner } from '$shared/queue-state';
+import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 import { isChatProcessing } from '$lib/chat/sessions/chat-processing.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import {
@@ -15,6 +16,7 @@ import type { ConversationSubmissionOutcome } from './conversation-submission-ou
 import {
 	effectiveTailOwner,
 	isSameAgentDestination,
+	queueDestination,
 	queuedTailEntry,
 	canSteerQueuedEntry,
 	queuedComposerOwner,
@@ -35,23 +37,28 @@ export interface CarriedAgentHandoff {
 	settle(outcome: ConversationSubmissionOutcome): ConversationSubmissionOutcome;
 }
 
+export interface DisplayedExecutionSelection extends ConversationExecutionSelection {
+	modelValue?: string;
+}
+
 interface DisplayInputs {
 	chat: ChatSessionRecord | undefined;
 	pending: PendingAgentHandoff | null;
-
 	queued: QueueEntryOwner | null;
+	modelValue?: string;
 }
 
 function sameDisplayInputs(left: DisplayInputs, right: DisplayInputs): boolean {
 	return (
 		left.chat === right.chat &&
 		left.pending === right.pending &&
+		left.modelValue === right.modelValue &&
 		(left.queued === right.queued ||
 			stableJsonStringify(left.queued) === stableJsonStringify(right.queued))
 	);
 }
 
-type ModelSelectionCatalog = Parameters<typeof resolveConversationModelSelection>[1];
+type ModelSelectionCatalog = Pick<ModelCatalogStore, 'selectionFor' | 'selectionValueFor'>;
 
 export interface ConversationAgentTargetDeps {
 	readonly sessions: { readonly byId: Readonly<Record<string, ChatSessionRecord>> };
@@ -74,7 +81,7 @@ export class ConversationAgentTarget {
 	#displayed: {
 		chatId: string;
 		inputs: DisplayInputs;
-		selection: ConversationExecutionSelection | null;
+		selection: DisplayedExecutionSelection | null;
 	} | null = null;
 
 	constructor(private readonly deps: ConversationAgentTargetDeps) {}
@@ -115,8 +122,7 @@ export class ConversationAgentTarget {
 		const pending = this.pending(chatId);
 		const chat = this.deps.sessions.byId[chatId];
 		if (pending && chat && isSameAgentDestination(pending.selection, chat) &&
-			(pending.request.expectedAgentOwnershipEpoch !== chat.agentOwnershipEpoch ||
-				isSameAgentDestination(pending.selection, this.effectiveOwner(chatId)))) {
+			isSameAgentDestination(pending.selection, this.effectiveOwner(chatId))) {
 			this.pendingHandoffs.discard(chatId, pending);
 		}
 	}
@@ -170,14 +176,7 @@ export class ConversationAgentTarget {
 		selected: boolean,
 	): { pinned: boolean; destination: QueueDestination | undefined } {
 		const tail = selected ? queuedTailEntry(this.deps.conversationUi.getExecutionControl(chat.id)) : undefined;
-		const { agentId, executorId } = tail?.owner ?? chat;
-		const projectPath = tail?.owner?.projectPath ?? chat.projectPath;
-		return {
-			pinned: tail !== undefined,
-			destination: agentId && projectPath
-				? { agentId, executorId: effectiveExecutorId(executorId), projectPath, tailEntryId: tail?.id ?? null }
-				: undefined,
-		};
+		return { pinned: tail !== undefined, destination: queueDestination(chat, tail) };
 	}
 
 	effectiveOwner(chatId: string): AgentOwnerLocation {
@@ -198,7 +197,7 @@ export class ConversationAgentTarget {
 	}
 
 
-	displayedSelection(chatId: string): ConversationExecutionSelection | null {
+	displayedSelection(chatId: string): DisplayedExecutionSelection | null {
 		const inputs = this.#displayInputs(chatId);
 		const cached = this.#displayed;
 		if (cached?.chatId === chatId && sameDisplayInputs(cached.inputs, inputs)) return cached.selection;
@@ -215,14 +214,20 @@ export class ConversationAgentTarget {
 		const queued = pending
 			? null
 			: queuedComposerOwner(this.deps.conversationUi.getExecutionControl(chatId), chat);
-		return { chat, pending, queued };
+		const modelValue = queued
+			? this.deps.modelCatalogForExecutor(queued.executorId).selectionValueFor(
+				queued.agentId, queued.model, queued.modelEndpointId ?? null,
+			)
+			: undefined;
+		return { chat, pending, queued, modelValue };
 	}
 
-	#buildDisplayedSelection(inputs: DisplayInputs): ConversationExecutionSelection | null {
+	#buildDisplayedSelection(inputs: DisplayInputs): DisplayedExecutionSelection | null {
 		const durable = executionSelectionFromProjection(inputs.chat);
 		if (!durable) return null;
 		if (inputs.pending) return inputs.pending.selection;
-		return inputs.queued ? this.#queuedSwitchSelection(inputs.queued, durable) : durable;
+		if (!inputs.queued) return durable;
+		return { ...this.#queuedSwitchSelection(inputs.queued, durable), modelValue: inputs.modelValue };
 	}
 
 	#ownerSwitchQueued(chatId: string): boolean {

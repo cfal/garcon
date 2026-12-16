@@ -14,7 +14,7 @@ import type {
 	QueueEntryPlacement,
 	AgentHandoffCommandResponse,
 } from '$shared/chat-command-contracts';
-import type { QueueEntry } from '$shared/queue-state';
+import type { QueueEntry, QueueEntryOwner } from '$shared/queue-state';
 import {
 	ConversationAgentSwitchService,
 	type AgentSwitchSelection,
@@ -33,7 +33,7 @@ import { ConversationPermissionService } from './conversation-permission-service
 import { AcceptedInputSubmissionService } from '$lib/chat/conversation/accepted-input-submission-service.js';
 import type { ConversationSubmissionOutcome } from '$lib/chat/conversation/conversation-submission-outcome.js';
 import { classifySubmission } from '$lib/chat/conversation/submission-classifier.js';
-import { ConversationAgentTarget } from './conversation-agent-target.js';
+import { ConversationAgentTarget, type DisplayedExecutionSelection } from './conversation-agent-target.js';
 import type { PendingAgentHandoff } from './pending-agent-handoff-store.svelte.js';
 import {
 	errorDetail,
@@ -53,7 +53,6 @@ import * as m from '$lib/paraglide/messages.js';
 import {
 	executionSelectionFromProjection,
 	sameExecutionProjection,
-	type ConversationExecutionProjection,
 	type ConversationExecutionSelection,
 } from './conversation-execution-selection.js';
 import { ApiError } from '$lib/api/client.js';
@@ -90,7 +89,7 @@ export class ConversationSessionController {
 	readonly #queue: ConversationQueueController;
 	readonly #settings: ConversationSettingsController;
 	readonly #permissions: ConversationPermissionService;
-	#observedExecutionProjection: ConversationExecutionProjection | undefined;
+	#observedExecutionProjection: DisplayedExecutionSelection | undefined;
 	readonly #agentTarget: ConversationAgentTarget;
 	readonly #handoffForkConfirmation = new HandoffForkConfirmationState();
 	readonly executorHandoff: ExecutorHandoffProjectState;
@@ -293,9 +292,10 @@ export class ConversationSessionController {
 		if (!chatId || chatId !== this.deps.sessions.selectedChatId) return;
 		this.#agentTarget.reconcilePending(chatId);
 		const displayed = this.#agentTarget.displayedSelection(chatId) ?? undefined;
-		if (sameExecutionProjection(this.#observedExecutionProjection, displayed)) return;
+		const previous = this.#observedExecutionProjection;
+		if (previous?.modelValue === displayed?.modelValue && sameExecutionProjection(previous, displayed)) return;
 		this.#observedExecutionProjection = displayed;
-		if (displayed) this.#agentSwitch.applySelection(displayed);
+		if (displayed) this.#agentSwitch.applySelection(displayed, displayed.modelValue);
 	}
 
 	handleChatSwitchIfChanged(chatId: string | null): void {
@@ -928,8 +928,8 @@ export class ConversationSessionController {
 		await this.#queue.resumeForChat(chatId, pauseId);
 	}
 
-	async createQueueEntryForChat(chatId: string, content: string): Promise<void> {
-		await this.#queue.createForChat(chatId, content);
+	async createQueueEntryForChat(chatId: string, content: string, owner: QueueEntryOwner | null): Promise<void> {
+		await this.#queue.createForChat(chatId, content, owner);
 	}
 
 	async replaceQueueEntryForChat(

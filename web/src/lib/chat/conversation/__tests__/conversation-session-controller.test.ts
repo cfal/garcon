@@ -5295,6 +5295,7 @@ describe('ConversationSessionController', () => {
 		await new ConversationSessionController(deps).createQueueEntryForChat(
 			'chat-1',
 			'recovered draft',
+			{ agentId: 'claude', executorId: 'local', projectPath: '/workspace/project', model: 'sonnet' },
 		);
 
 		expect(mockCreateQueuedInput).toHaveBeenCalledTimes(2);
@@ -6408,6 +6409,76 @@ describe('ConversationSessionController', () => {
 			expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
 		});
 
+		it('keeps the next pick when an earlier turn reaches it before an intervening switch', async () => {
+			const { deps, controller } = busyController();
+			const back = switchingEntry('claude');
+			back.owner = { ...back.owner!, model: 'sonnet', projectPath: '/workspace/project' };
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [switchingEntry('codex'), back] }),
+			);
+			pickCodex(controller);
+			const moved = createRunningChat({
+				isProcessing: true, agentId: 'codex', model: 'gpt-5.5', agentOwnershipEpoch: 'epoch-2',
+				agentSettings: { ownerId: 'codex', schemaVersion: 1, values: {} },
+			});
+			deps.sessions.byId['chat-1'] = moved;
+			deps.sessions.selectedChat = moved;
+			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [back] }));
+			controller.reconcileDisplayedSelection();
+			expect(controller.pendingAgentHandoff('chat-1')?.selection.agentId).toBe('codex');
+			deps.composerState.inputText = 'After the intervening turn';
+			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+			expect(await controller.submitForChat('chat-1')).toBe('accepted');
+			expect(mockCreateQueuedInput.mock.calls[0][0]).toMatchObject({
+				handoff: { expectedAgentOwnershipEpoch: 'epoch-2', target: { agentId: 'codex' } },
+				expectedQueueDestination: { agentId: 'claude', tailEntryId: back.id },
+			});
+		});
+
+		it.each(['model', 'executor'] as const)('returns across executors via the %s picker', async (source) => {
+			const remote = '22222222-2222-4222-8222-222222222222';
+			const { deps, controller } = busyController();
+			controller.handleModelSelectionChange({ executorId: remote, agentId: 'claude', modelValue: 'sonnet' });
+			await controller.executorHandoff.confirm('/worker/project');
+			await vi.waitFor(() => expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull());
+			controller.reconcileDisplayedSelection();
+			expect(deps.agentState.executorId).toBe(remote);
+			controller.handleModelSelectionChange({
+				executorId: 'local', agentId: 'claude', modelValue: 'opus', source,
+			});
+			await flushPromises();
+			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
+			if (source === 'model') {
+				expect(mockUpdateChatModel).toHaveBeenCalledWith(expect.objectContaining({ model: 'opus' }));
+			} else {
+				expect(mockUpdateChatModel).not.toHaveBeenCalled();
+			}
+		});
+
+		it('keeps an editor draft off a different queue tail or a different durable owner', async () => {
+			const { deps, controller } = busyController();
+			const local = { agentId: 'claude', model: 'sonnet', executorId: 'local', projectPath: '/workspace/project' };
+			const remote = {
+				agentId: 'codex', model: 'gpt-5.5', executorId: '22222222-2222-4222-8222-222222222222',
+				projectPath: '/worker/project',
+			};
+			const tail = { ...switchingEntry('codex'), owner: remote };
+			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [tail] }));
+			await expect(controller.createQueueEntryForChat('chat-1', 'saved local draft', local))
+				.rejects.toMatchObject({ status: 409, errorCode: 'STALE_CHAT_OWNERSHIP' });
+			deps.conversationUi.getExecutionControl.mockReturnValue(emptyControl());
+			await expect(controller.createQueueEntryForChat('chat-1', 'saved remote draft', remote))
+				.rejects.toMatchObject({ status: 409, errorCode: 'STALE_CHAT_OWNERSHIP' });
+			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+
+			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [tail] }));
+			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+			await controller.createQueueEntryForChat('chat-1', 'same remote destination', remote);
+			expect(mockCreateQueuedInput.mock.calls[0][0].expectedQueueDestination).toEqual({
+				agentId: remote.agentId, executorId: remote.executorId, projectPath: remote.projectPath, tailEntryId: tail.id,
+			});
+		});
+
 		it('keeps a pick across an ownership change and sends it against the current epoch', async () => {
 			const { deps, controller } = busyController();
 			pickCodex(controller);
@@ -6766,6 +6837,25 @@ describe('ConversationSessionController', () => {
 			expect(await controller.submitForChat('chat-1')).toBe('no-op');
 			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
 			expect(deps.composerState.inputText).toBe('Needs the worker now');
+		});
+
+		it('refreshes a queued model value when its executor catalog becomes available', () => {
+			const { deps, controller } = busyController();
+			const entry = switchingEntry('codex');
+			entry.owner = {
+				agentId: 'codex', executorId: 'remote', projectPath: '/repo',
+				model: 'gpt-5.5', modelEndpointId: 'endpoint',
+			};
+			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
+			controller.reconcileDisplayedSelection();
+			expect(deps.agentState.model).toBe('gpt-5.5');
+
+			deps.modelCatalog.selectionValueFor.mockReturnValue('endpoint/gpt-5.5');
+			controller.reconcileDisplayedSelection();
+
+			expect(deps.agentState.model).toBe('endpoint/gpt-5.5');
+			expect(deps.agentState.modelEndpointId).toBe('endpoint');
+			expect(controller.displayedSelection('chat-1')?.model).toBe('gpt-5.5');
 		});
 
 		it('keeps the displayed queued owner across equivalent queue updates', () => {

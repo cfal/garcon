@@ -4,6 +4,7 @@ import { isSameAgentOwner, type AgentOwnerIdentity } from '$shared/agent-owner';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import { effectiveExecutorId } from '$shared/executors';
 import type { QueueEntry, QueueEntryOwner } from '$shared/queue-state';
+import type { QueueDestination } from '$shared/chat-command-contracts';
 import * as m from '$lib/paraglide/messages.js';
 
 export interface AgentOwnerLocation extends AgentOwnerIdentity {
@@ -29,6 +30,17 @@ export function queuedTailEntry(control: QueueControl): QueueEntry | undefined {
 
 export function queuedTailOwner(control: QueueControl): QueueEntryOwner | null {
 	return queuedTailEntry(control)?.owner ?? null;
+}
+
+export function queueDestination(
+	chat: AgentOwnerLocation,
+	tail: QueueEntry | undefined,
+): QueueDestination | undefined {
+	const { agentId, executorId } = tail?.owner ?? chat;
+	const projectPath = tail?.owner?.projectPath ?? chat.projectPath;
+	return agentId && projectPath
+		? { agentId, executorId: effectiveExecutorId(executorId), projectPath, tailEntryId: tail?.id ?? null }
+		: undefined;
 }
 
 export function effectiveTailOwner(
@@ -57,8 +69,13 @@ export function canSteerQueuedEntry(
 	entry: QueueEntry,
 	current: (AgentOwnerLocation & Partial<ConversationExecutionProjection>) | null,
 ): boolean {
-	const pinned = entry.owner;
-	if (!pinned) return true;
+	return !entry.owner || matchesQueueOwner(entry.owner, current);
+}
+
+export function matchesQueueOwner(
+	pinned: QueueEntryOwner,
+	current: (AgentOwnerLocation & Partial<ConversationExecutionProjection>) | null,
+): boolean {
 	if (!current || !isSameAgentDestination(pinned, current)) return false;
 	return pinned.model === current.model &&
 		(pinned.projectPath === undefined || pinned.projectPath === current.projectPath) &&

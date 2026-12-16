@@ -257,6 +257,9 @@ impl QueuedHandoffs {
                     if coordinator.retire_committed_handoff_input(&chat, entry).await? {
                         return Ok(true);
                     }
+                    if coordinator.shutting_down() {
+                        return Ok(false);
+                    }
                     if !destination_differs_from_chat(target, &source) {
                         return Err(validation(
                             ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
@@ -287,6 +290,7 @@ impl QueuedHandoffs {
                 .await;
                 let proceed = match result {
                     Ok(ready) => Ok(ready),
+                    Err(_) if coordinator.shutting_down() => Ok(false),
                     Err(error) if error.is::<QueuedHandoffSuperseded>() => Ok(true),
                     Err(error) => {
                         let domain = as_domain_error(error.as_ref());

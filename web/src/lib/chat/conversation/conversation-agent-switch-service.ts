@@ -78,6 +78,7 @@ export interface ConversationAgentSwitchDeps {
 }
 
 export interface AgentSwitchSelection {
+	source?: 'model' | 'executor';
 	executorId?: string;
 	agentId: SessionAgentId;
 	modelValue: string;
@@ -98,7 +99,7 @@ export class ConversationAgentSwitchService {
 		if (!isDraft && this.#returnsToEffectiveOwner(
 			chatId,
 			{ agentId: next.agentId, executorId },
-			executorId === this.deps.agentState.executorId ? next.modelValue : undefined,
+			next.source === 'executor' ? undefined : next.modelValue,
 		)) return;
 
 

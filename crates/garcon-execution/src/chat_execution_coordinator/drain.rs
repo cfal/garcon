@@ -220,7 +220,7 @@ impl ChatExecutionCoordinator {
     ) -> ExecutionOperationResult<bool> {
         let paused = self
             .controls
-            .pause_after_handoff_failure(chat, &entry.id)
+            .pause_after_handoff_failure(chat, &entry.id, || !self.shutting_down())
             .await?;
         if paused {
             self.queue_drainer.fail_handoff(chat, entry, error).await?;

@@ -904,13 +904,17 @@ impl ChatExecutionControlOperations {
         &self,
         chat_id: &str,
         entry_id: &str,
+        still_running: impl FnOnce() -> bool,
     ) -> ExecutionOperationResult<bool> {
         self.pause_after_failure_if(
             chat_id,
             &FailurePauseCause::QueuedTurnFailed {
                 entry_id: entry_id.to_owned(),
             },
-            |control| next_queued_turn(control).is_some_and(|entry| entry.id == entry_id),
+            |control| {
+                still_running()
+                    && next_queued_turn(control).is_some_and(|entry| entry.id == entry_id)
+            },
         )
         .await
     }

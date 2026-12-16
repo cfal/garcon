@@ -531,7 +531,7 @@
 	function editQueuedInput(chatId: string, entry: QueueEntry): void {
 		if (!sessions.byId[chatId]) return;
 		queueEditorChatId = chatId;
-		queuedInputEditor.begin(entry);
+		queuedInputEditor.begin(entry, sessions.byId[chatId]);
 	}
 
 	function closeQueueEditor(): void {
@@ -725,6 +725,7 @@
 			onModelChange={(next) => controller.handleModelSelectionChange(next)}
 			onExecutorChange={(executorId) =>
 				controller.handleModelSelectionChange({
+					source: 'executor',
 					executorId,
 					agentId: agentState.agentId,
 					modelValue: agentState.model,
@@ -774,7 +775,7 @@
 			}}
 			onCreate={async (content) => {
 				if (!queueEditorChatId) return;
-				await controller.createQueueEntryForChat(queueEditorChatId, content);
+				await controller.createQueueEntryForChat(queueEditorChatId, content, queuedInputEditor.owner);
 			}}
 			onReplace={async (entryId, content, expectedRevision) => {
 				if (!queueEditorChatId) return;

@@ -637,6 +637,9 @@ impl QueueDrainer {
             .callbacks
             .wait_for_transcript_commit_dispatch(chat)
             .await?;
+        if self.deps.callbacks.is_shutting_down() {
+            return Ok(());
+        }
         if let Some(run_id) = &options.turn_id {
             self.deps.callbacks.publish_turn_started(chat, run_id)?;
         }
