@@ -167,6 +167,7 @@ impl CarryOverCompactionAgents for Agents {
         timeout_ms: u64,
         _: Option<&CancellationToken>,
     ) -> Result<String, Box<dyn Error>> {
+        assert_eq!(timeout_ms, 900_000);
         self.calls
             .borrow_mut()
             .push(json!(["query", prompt, timeout_ms]));

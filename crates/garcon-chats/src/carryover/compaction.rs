@@ -1,4 +1,4 @@
-use std::{borrow::Cow, error::Error, rc::Rc, sync::Arc};
+use std::{borrow::Cow, error::Error, rc::Rc, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use garcon_base::{
@@ -12,7 +12,7 @@ use garcon_contract::{
     chat_types::ChatMessage,
     error_codes::ErrorCode,
     executors::ExecutorId,
-    handoff_sizing::DEFAULT_HANDOFF_CONTEXT_WINDOW_TOKENS,
+    handoff_sizing::{AgentSwitchContextWindowTokens, DEFAULT_HANDOFF_CONTEXT_WINDOW_TOKENS},
     settings::{AgentSwitchCompactionUiSettings, GenerationSelectionUiSettings},
     transcript_seed::CARRYOVER_INJECTION_MAX_CHARS,
 };
@@ -39,7 +39,7 @@ use crate::token_fitting::{
 use super::{check_signal, outcome::CarryOverOutcome};
 use crate::generation_limits::{GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal};
 
-pub(crate) const CARRYOVER_COMPACTION_TIMEOUT_MS: u64 = 15 * 60_000;
+const CARRYOVER_COMPACTION_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 pub const CARRYOVER_COMPACTION_STARTED_NOTICE: &str =
     "Compacting earlier chat history. This could take a while depending on the agent and model.";
 
@@ -121,7 +121,7 @@ enum Selection {
     Unresolved,
     Resolved {
         selection: CompactionSelection,
-        context_window_tokens: f64,
+        context_window_tokens: AgentSwitchContextWindowTokens,
     },
 }
 
@@ -155,11 +155,9 @@ impl CarryOverCompactionService {
         };
         Ok(Selection::Resolved {
             selection,
-            context_window_tokens: f64::from(
-                settings
-                    .context_window_tokens
-                    .unwrap_or(DEFAULT_HANDOFF_CONTEXT_WINDOW_TOKENS),
-            ),
+            context_window_tokens: settings
+                .context_window_tokens
+                .unwrap_or(DEFAULT_HANDOFF_CONTEXT_WINDOW_TOKENS),
         })
     }
 
@@ -226,7 +224,7 @@ impl CarryOverCompactionService {
             self.deps.fitting.fit_compaction_prompt(
                 Arc::clone(&input.messages),
                 input.destination.clone(),
-                context_window_tokens,
+                f64::from(context_window_tokens),
                 budget,
                 input.signal,
             )
@@ -274,7 +272,7 @@ impl CarryOverCompactionService {
                     .run_single_query_with_session_loss_retry(
                         &prompt,
                         &selection,
-                        CARRYOVER_COMPACTION_TIMEOUT_MS,
+                        u64::try_from(CARRYOVER_COMPACTION_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
                         input.signal,
                     )
                     .await
