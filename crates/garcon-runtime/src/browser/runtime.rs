@@ -113,7 +113,12 @@ struct Attaching<'a> {
 
 impl Drop for Attaching<'_> {
     fn drop(&mut self) {
-        self.runtime.0.attaching.borrow_mut().remove(&self.session);
+        self.runtime
+            .0
+            .state
+            .borrow_mut()
+            .attaching
+            .remove(&self.session);
     }
 }
 
@@ -132,9 +137,8 @@ struct PendingOpen {
 
 impl Drop for PendingOpen {
     fn drop(&mut self) {
-        let pending = &self.runtime.0.pending_opens;
         if self.registered.is_none() {
-            pending.set(pending.get() - 1);
+            self.runtime.0.state.borrow_mut().pending_opens -= 1;
         }
         if let Some(target) = self.target.take() {
             if let Some((tab, epoch)) = self.registered.take() {
@@ -172,23 +176,35 @@ impl Drop for TakeGuard<'_> {
     }
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum RuntimePhase {
+    #[default]
+    Running,
+    ShutDown,
+}
+
+#[derive(Default)]
+pub(super) struct RuntimeState {
+    phase: RuntimePhase,
+    browser: Option<Rc<Browser>>,
+    tabs: IndexMap<String, Rc<Tab>>,
+    sessions: HashMap<String, String>,
+    sinks: IndexMap<String, Rc<dyn BrowserEventSink>>,
+    pub downloads: HashMap<String, downloads::PendingDownload>,
+    pending_popups: HashSet<String>,
+    pending_opens: usize,
+    attached_pages: HashMap<String, String>,
+    attaching: HashMap<String, InitialContext>,
+    unclaimed_pauses: HashMap<String, Vec<Value>>,
+    generation: u64,
+    idle_generation: u64,
+}
+
 pub(super) struct Inner {
     pub options: BrowserRuntimeOptions,
     pub base_dir: PathBuf,
-    browser: RefCell<Option<Rc<Browser>>>,
-    tabs: RefCell<IndexMap<String, Rc<Tab>>>,
-    sessions: RefCell<HashMap<String, String>>,
-    sinks: RefCell<IndexMap<String, Rc<dyn BrowserEventSink>>>,
-    pub downloads: RefCell<HashMap<String, downloads::PendingDownload>>,
-    pending_popups: RefCell<HashSet<String>>,
-    pending_opens: Cell<usize>,
-    attached_pages: RefCell<HashMap<String, String>>,
-    attaching: RefCell<HashMap<String, InitialContext>>,
-    unclaimed_pauses: RefCell<HashMap<String, Vec<Value>>>,
+    pub state: RefCell<RuntimeState>,
     launching: tokio::sync::Mutex<()>,
-    generation: Cell<u64>,
-    idle_generation: Cell<u64>,
-    shut_down: Cell<bool>,
 }
 
 impl BrowserRuntime {
@@ -199,20 +215,8 @@ impl BrowserRuntime {
         BrowserRuntime(Rc::new(Inner {
             options,
             base_dir,
-            browser: RefCell::default(),
-            tabs: RefCell::default(),
-            sessions: RefCell::default(),
-            sinks: RefCell::default(),
-            downloads: RefCell::default(),
-            pending_popups: RefCell::default(),
-            pending_opens: Cell::default(),
-            attached_pages: RefCell::default(),
-            attaching: RefCell::default(),
-            unclaimed_pauses: RefCell::default(),
+            state: RefCell::default(),
             launching: tokio::sync::Mutex::new(()),
-            generation: Cell::new(0),
-            idle_generation: Cell::new(0),
-            shut_down: Cell::new(false),
         }))
     }
 
@@ -221,16 +225,26 @@ impl BrowserRuntime {
     }
 
     pub fn shutdown(&self) {
-        if self.0.shut_down.replace(true) {
-            return;
-        }
-        if let Some(browser) = self.0.browser.borrow_mut().take() {
+        let (browser, tabs, sinks, launched) = {
+            let mut state = self.0.state.borrow_mut();
+            if state.phase == RuntimePhase::ShutDown {
+                return;
+            }
+            state.phase = RuntimePhase::ShutDown;
+            state.sessions.clear();
+            (
+                state.browser.take(),
+                std::mem::take(&mut state.tabs),
+                std::mem::take(&mut state.sinks),
+                state.generation > 0,
+            )
+        };
+        if let Some(browser) = browser {
             browser.process.terminate();
         }
-        self.0.tabs.borrow_mut().clear();
-        self.0.sessions.borrow_mut().clear();
-        self.0.sinks.borrow_mut().clear();
-        if self.0.generation.get() > 0 {
+        drop(tabs);
+        drop(sinks);
+        if launched {
             remove_dir_later(self.0.base_dir.clone());
         }
     }
@@ -241,20 +255,20 @@ impl BrowserRuntime {
 
     pub(super) fn browser(&self) -> Option<Rc<Browser>> {
         self.0
-            .browser
+            .state
             .borrow()
+            .browser
             .clone()
             .filter(|browser| !browser.connection.is_closed())
     }
 
     pub(super) fn tabs(&self) -> Vec<Rc<Tab>> {
-        self.0.tabs.borrow().values().cloned().collect()
+        self.0.state.borrow().tabs.values().cloned().collect()
     }
 
     fn tab_count(&self) -> usize {
-        self.0.tabs.borrow().len()
-            + self.0.pending_popups.borrow().len()
-            + self.0.pending_opens.get()
+        let state = self.0.state.borrow();
+        state.tabs.len() + state.pending_popups.len() + state.pending_opens
     }
 
     pub(super) async fn current_url(&self, tab: &Tab) -> Result<String, DomainError> {
@@ -308,8 +322,9 @@ impl BrowserRuntime {
             return Err(errors::runtime_changed());
         }
         self.0
-            .tabs
+            .state
             .borrow()
+            .tabs
             .get(&target.tab_id)
             .cloned()
             .ok_or_else(|| errors::tab_not_found(&target.tab_id))
@@ -333,7 +348,7 @@ impl BrowserRuntime {
     }
 
     async fn current_list(&self) -> BrowserList {
-        if self.0.shut_down.get() {
+        if self.0.state.borrow().phase == RuntimePhase::ShutDown {
             return self.snapshot_list(false, Some("The executor is shutting down.".to_owned()));
         }
         if self.browser().is_some() {
@@ -346,7 +361,7 @@ impl BrowserRuntime {
     }
 
     pub(super) fn emit(&self, event: &BrowserEvent) {
-        let sinks: Vec<_> = self.0.sinks.borrow().values().cloned().collect();
+        let sinks: Vec<_> = self.0.state.borrow().sinks.values().cloned().collect();
         for sink in sinks {
             sink.send_event(event);
         }
@@ -374,7 +389,7 @@ impl BrowserRuntime {
                     runtime_id: runtime.runtime_id().to_owned(),
                     tab: tab.snapshot(),
                 };
-                let sinks: Vec<_> = runtime.0.sinks.borrow().values().cloned().collect();
+                let sinks: Vec<_> = runtime.0.state.borrow().sinks.values().cloned().collect();
                 for sink in sinks {
                     if !sink.offer_metadata(&event) {
                         tab.metadata_dirty.set(true);
@@ -401,7 +416,7 @@ impl BrowserRuntime {
 
     async fn ensure_browser(&self) -> Result<Rc<Browser>, DomainError> {
         let _launching = self.0.launching.lock().await;
-        if self.0.shut_down.get() {
+        if self.0.state.borrow().phase == RuntimePhase::ShutDown {
             return Err(errors::unavailable("The executor is shutting down."));
         }
         if let Some(browser) = self.browser() {
@@ -419,8 +434,8 @@ impl BrowserRuntime {
                     "Could not prepare the browser's private directory: {error}"
                 ))
             })?;
-        let generation = self.0.generation.get() + 1;
-        self.0.generation.set(generation);
+        let generation = self.0.state.borrow().generation + 1;
+        self.0.state.borrow_mut().generation = generation;
         let profile = self.0.base_dir.join(format!("profile-{generation}"));
         let mut profile_guard = DirGuard(Some(profile.clone()));
         let downloads_dir = downloads::staging_dir(&self.0.base_dir, generation);
@@ -473,12 +488,18 @@ impl BrowserRuntime {
                 "Chromium started but could not be configured: {error}"
             )));
         }
-        if self.0.shut_down.get() {
+        if self.0.state.borrow().phase == RuntimePhase::ShutDown {
             return Err(errors::unavailable("The executor is shutting down."));
         }
         profile_guard.0 = None;
         staging_guard.0 = None;
-        self.0.browser.replace(Some(Rc::clone(&browser)));
+        let displaced = self
+            .0
+            .state
+            .borrow_mut()
+            .browser
+            .replace(Rc::clone(&browser));
+        drop(displaced);
         self.spawn_agent_idle_sweep(generation);
         Ok(browser)
     }
@@ -511,14 +532,16 @@ impl BrowserRuntime {
     fn browser_exited(&self, generation: u64) {
         let current = self
             .0
-            .browser
+            .state
             .borrow()
+            .browser
             .as_ref()
             .map(|browser| browser.generation);
         if current != Some(generation) {
             return;
         }
-        if let Some(browser) = self.0.browser.borrow_mut().take() {
+        let retired = self.0.state.borrow_mut().browser.take();
+        if let Some(browser) = retired {
             browser.process.terminate();
         }
         let closing: Vec<Rc<Tab>> = self
@@ -548,27 +571,27 @@ impl BrowserRuntime {
         if tab.closed.replace(true) {
             return;
         }
-        self.0.tabs.borrow_mut().shift_remove(&tab.id);
+        self.0.state.borrow_mut().tabs.shift_remove(&tab.id);
         if let Some(browser) = self.browser()
             && browser.generation == tab.browser_generation
         {
             browser.connection.retire_session(&tab.session_id);
         }
-        self.0.sessions.borrow_mut().remove(&tab.session_id);
+        self.0.state.borrow_mut().sessions.remove(&tab.session_id);
         downloads::forget_tab(self, &tab.id);
         self.emit(&BrowserEvent::TabClosed {
             runtime_id: self.runtime_id().to_owned(),
             tab_id: tab.id.clone(),
             reason,
         });
-        if self.0.tabs.borrow().is_empty() {
+        if self.0.state.borrow().tabs.is_empty() {
             self.schedule_idle_shutdown();
         }
     }
 
     fn schedule_idle_shutdown(&self) {
-        let token = self.0.idle_generation.get() + 1;
-        self.0.idle_generation.set(token);
+        let token = self.0.state.borrow().idle_generation + 1;
+        self.0.state.borrow_mut().idle_generation = token;
         let weak = Rc::downgrade(&self.0);
         spawn_local(async move {
             tokio::time::sleep(IDLE_SHUTDOWN).await;
@@ -576,11 +599,13 @@ impl BrowserRuntime {
                 return;
             };
             let runtime = BrowserRuntime(inner);
-            if runtime.0.idle_generation.get() != token || !runtime.0.tabs.borrow().is_empty() {
+            if runtime.0.state.borrow().idle_generation != token
+                || !runtime.0.state.borrow().tabs.is_empty()
+            {
                 return;
             }
             let _launching = runtime.0.launching.lock().await;
-            if runtime.tab_count() != 0 || runtime.0.idle_generation.get() != token {
+            if runtime.tab_count() != 0 || runtime.0.state.borrow().idle_generation != token {
                 return;
             }
             let generation = runtime.browser().map(|browser| browser.generation);
@@ -629,8 +654,9 @@ impl BrowserRuntime {
         let connection = &browser.connection;
         let session_id = self
             .0
-            .attached_pages
+            .state
             .borrow_mut()
+            .attached_pages
             .remove(target_id)
             .ok_or_else(|| errors::unavailable("The browser did not attach the tab."))?;
         let session = Some(session_id.as_str());
@@ -638,7 +664,7 @@ impl BrowserRuntime {
             runtime: self,
             session: session_id.clone(),
         };
-        self.0.attaching.borrow_mut().insert(
+        self.0.state.borrow_mut().attaching.insert(
             session_id.clone(),
             InitialContext {
                 target: target_id.into(),
@@ -672,8 +698,9 @@ impl BrowserRuntime {
         }
         let context = self
             .0
-            .attaching
+            .state
             .borrow_mut()
+            .attaching
             .remove(&session_id)
             .ok_or_else(errors::cancelled)?;
         Ok((session_id, context))
@@ -699,9 +726,13 @@ impl BrowserRuntime {
             created_at_ms,
         );
         let tab = Rc::new(tab);
-        self.0.tabs.borrow_mut().insert(id.clone(), Rc::clone(&tab));
-        self.0.sessions.borrow_mut().insert(session_id, id);
-        self.0.idle_generation.set(self.0.idle_generation.get() + 1);
+        let displaced = {
+            let mut state = self.0.state.borrow_mut();
+            state.idle_generation += 1;
+            state.sessions.insert(session_id, id.clone());
+            state.tabs.insert(id, Rc::clone(&tab))
+        };
+        drop(displaced);
         spawn_local(run_input(
             Rc::clone(&browser.connection),
             Rc::downgrade(&tab),
@@ -719,12 +750,14 @@ impl BrowserRuntime {
         }
         match event.session_id.as_deref() {
             Some(session_id) => {
-                let tab_id = self.0.sessions.borrow().get(session_id).cloned();
-                let tab = tab_id.and_then(|id| self.0.tabs.borrow().get(&id).cloned());
+                let tab_id = self.0.state.borrow().sessions.get(session_id).cloned();
+                let tab = tab_id.and_then(|id| self.0.state.borrow().tabs.get(&id).cloned());
                 match tab {
                     Some(tab) => self.on_tab_event(&tab, session_id, &event.method, &event.params),
                     None => {
-                        if let Some(initial) = self.0.attaching.borrow_mut().get_mut(session_id) {
+                        if let Some(initial) =
+                            self.0.state.borrow_mut().attaching.get_mut(session_id)
+                        {
                             let params = &event.params;
                             let context = &params["context"];
                             let aux = &context["auxData"];
@@ -761,8 +794,9 @@ impl BrowserRuntime {
                         }
                         let parent = self
                             .0
-                            .tabs
+                            .state
                             .borrow()
+                            .tabs
                             .values()
                             .find(|tab| tab.isolated_sessions.borrow().contains_key(session_id))
                             .cloned();
@@ -800,7 +834,7 @@ impl BrowserRuntime {
                                 _ => {}
                             }
                         } else if event.method == "Fetch.requestPaused" {
-                            let mut pauses = self.0.unclaimed_pauses.borrow_mut();
+                            let pauses = &mut self.0.state.borrow_mut().unclaimed_pauses;
                             if pauses.len() < MAX_UNCLAIMED_SESSIONS
                                 || pauses.contains_key(session_id)
                             {
@@ -819,8 +853,9 @@ impl BrowserRuntime {
 
     fn tab_by_target(&self, target_id: &str) -> Option<Rc<Tab>> {
         self.0
-            .tabs
+            .state
             .borrow()
+            .tabs
             .values()
             .find(|tab| tab.target_id == target_id)
             .cloned()
@@ -850,8 +885,9 @@ impl BrowserRuntime {
                     return;
                 };
                 self.0
-                    .attached_pages
+                    .state
                     .borrow_mut()
+                    .attached_pages
                     .insert(id.into(), session.into());
                 let opener = info["openerId"]
                     .as_str()
@@ -876,7 +912,7 @@ impl BrowserRuntime {
             }
             "Target.targetDestroyed" => {
                 if let Some(id) = params["targetId"].as_str() {
-                    self.0.attached_pages.borrow_mut().remove(id);
+                    self.0.state.borrow_mut().attached_pages.remove(id);
                 }
                 if let Some(tab) = params["targetId"]
                     .as_str()
@@ -888,8 +924,8 @@ impl BrowserRuntime {
             "Target.detachedFromTarget" => {
                 let tab_id = params["sessionId"]
                     .as_str()
-                    .and_then(|session| self.0.sessions.borrow().get(session).cloned());
-                let tab = tab_id.and_then(|id| self.0.tabs.borrow().get(&id).cloned());
+                    .and_then(|session| self.0.state.borrow().sessions.get(session).cloned());
+                let tab = tab_id.and_then(|id| self.0.state.borrow().tabs.get(&id).cloned());
                 if let Some(tab) = tab {
                     self.close_tab_locally(&tab, BrowserCloseReason::Closed);
                 }
@@ -1207,12 +1243,18 @@ impl BrowserRuntime {
                 .connection
                 .notify(None, "Target.closeTarget", json!({"targetId": target_id}));
         };
-        if !self.0.pending_popups.borrow_mut().insert(target_id.clone()) {
+        if !self
+            .0
+            .state
+            .borrow_mut()
+            .pending_popups
+            .insert(target_id.clone())
+        {
             return;
         }
         if self.tab_count() > BROWSER_MAX_TABS {
-            self.0.pending_popups.borrow_mut().remove(&target_id);
-            if let Some(session) = self.0.attached_pages.borrow_mut().remove(&target_id) {
+            self.0.state.borrow_mut().pending_popups.remove(&target_id);
+            if let Some(session) = self.0.state.borrow_mut().attached_pages.remove(&target_id) {
                 browser
                     .connection
                     .notify(Some(&session), "Fetch.enable", json!({}));
@@ -1227,7 +1269,7 @@ impl BrowserRuntime {
         }
         let viewport = opener.snapshot().viewport;
         let attached = self.attach_target(&browser, &target_id, viewport).await;
-        self.0.pending_popups.borrow_mut().remove(&target_id);
+        self.0.state.borrow_mut().pending_popups.remove(&target_id);
         let adoptable = !opener.closed.get()
             && opener.control_epoch.get() == authority.epoch
             && self.tab_by_target(&target_id).is_none()
@@ -1237,7 +1279,11 @@ impl BrowserRuntime {
         let (session_id, context) = match attached {
             Ok(attached) if adoptable => attached,
             Ok((session_id, _)) => {
-                self.0.unclaimed_pauses.borrow_mut().remove(&session_id);
+                self.0
+                    .state
+                    .borrow_mut()
+                    .unclaimed_pauses
+                    .remove(&session_id);
                 close(&target_id);
                 return;
             }
@@ -1489,8 +1535,9 @@ impl BrowserRuntime {
     fn replay_unclaimed_pauses(&self, tab: &Rc<Tab>) {
         let pauses = self
             .0
-            .unclaimed_pauses
+            .state
             .borrow_mut()
+            .unclaimed_pauses
             .remove(&tab.session_id)
             .unwrap_or_default();
         for params in pauses {
@@ -2056,12 +2103,14 @@ impl ExecutionBrowserService for BrowserRuntime {
     ) -> ExecutorResult<BrowserList> {
         let connection_id = sink.connection_id().to_owned();
         self.unsubscribe(&connection_id);
-        self.0.sinks.borrow_mut().insert(connection_id, sink);
+        let displaced = self.0.state.borrow_mut().sinks.insert(connection_id, sink);
+        drop(displaced);
         Ok(self.current_list().await)
     }
 
     fn unsubscribe(&self, connection_id: &str) {
-        self.0.sinks.borrow_mut().shift_remove(connection_id);
+        let removed = self.0.state.borrow_mut().sinks.shift_remove(connection_id);
+        drop(removed);
     }
 
     async fn list(&self, options: Option<BrowserCall<'_>>) -> ExecutorResult<BrowserList> {
@@ -2073,7 +2122,7 @@ impl ExecutionBrowserService for BrowserRuntime {
             let policy = check()?;
             policy.validate().map_err(errors::validation)?;
             let actor = BrowserActor::Agent { policy };
-            let tabs = self.0.tabs.borrow();
+            let tabs = &self.0.state.borrow().tabs;
             for entry in &mut list.tabs {
                 if entry.dialog.is_some()
                     && tabs
@@ -2307,7 +2356,7 @@ impl BrowserRuntime {
         if self.tab_count() >= BROWSER_MAX_TABS {
             return Err(errors::tab_limit().into());
         }
-        self.0.pending_opens.set(self.0.pending_opens.get() + 1);
+        self.0.state.borrow_mut().pending_opens += 1;
         let mut pending = PendingOpen {
             runtime: self.clone(),
             browser: browser.clone(),
@@ -2349,7 +2398,7 @@ impl BrowserRuntime {
         let tab = self.register_tab(&browser, target_id, session_id, opener, viewport);
         tab.main_context.replace(context.unique);
         tab.context_number.set(context.number);
-        self.0.pending_opens.set(self.0.pending_opens.get() - 1);
+        self.0.state.borrow_mut().pending_opens -= 1;
         registration.result(tab.claim(&request.actor, self.now_ms()))?;
         pending.registered = Some((tab.clone(), tab.control_epoch.get()));
         self.replay_unclaimed_pauses(&tab);
@@ -2577,6 +2626,37 @@ pub(super) mod testing {
     use super::*;
 
     #[test]
+    fn shutdown_releases_sinks_after_publishing_the_closed_phase() {
+        struct Sink(Weak<Inner>, Rc<Cell<bool>>);
+        impl BrowserEventSink for Sink {
+            fn connection_id(&self) -> &str {
+                "reentrant"
+            }
+            fn send_event(&self, _: &BrowserEvent) {}
+        }
+        impl Drop for Sink {
+            fn drop(&mut self) {
+                let runtime = BrowserRuntime(self.0.upgrade().unwrap());
+                assert!(runtime.0.state.borrow().phase == RuntimePhase::ShutDown);
+                runtime.unsubscribe(self.connection_id());
+                runtime.shutdown();
+                self.1.set(true);
+            }
+        }
+        let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("sink-release"));
+        let released = Rc::new(Cell::new(false));
+        let sink = Rc::new(Sink(Rc::downgrade(&runtime.0), released.clone()));
+        runtime
+            .0
+            .state
+            .borrow_mut()
+            .sinks
+            .insert(sink.connection_id().into(), sink);
+        runtime.shutdown();
+        assert!(released.get());
+    }
+
+    #[test]
     fn creates_an_owner_only_browser_base_directory() {
         use std::os::unix::fs::PermissionsExt;
 
@@ -2607,11 +2687,17 @@ pub(super) mod testing {
         target_id: &str,
         session_id: &str,
     ) -> Rc<Tab> {
-        let generation = runtime.0.generation.get() + 1;
-        runtime.0.generation.set(generation);
+        let generation = runtime.0.state.borrow().generation + 1;
+        runtime.0.state.borrow_mut().generation = generation;
         let process = launch::testing::detached_process();
         let browser = runtime.wire_browser(connection, process, generation);
-        runtime.0.browser.replace(Some(Rc::clone(&browser)));
+        let displaced = runtime
+            .0
+            .state
+            .borrow_mut()
+            .browser
+            .replace(Rc::clone(&browser));
+        drop(displaced);
         runtime.register_tab(
             &browser,
             target_id.to_owned(),

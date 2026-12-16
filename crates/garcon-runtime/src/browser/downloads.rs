@@ -50,7 +50,7 @@ pub(super) fn will_begin(runtime: &BrowserRuntime, params: &Value) {
         cancel(runtime, guid);
         record.state = BrowserDownloadState::Denied;
     } else {
-        runtime.0.downloads.borrow_mut().insert(
+        runtime.0.state.borrow_mut().downloads.insert(
             guid.to_owned(),
             PendingDownload {
                 tab_id: tab.id.clone(),
@@ -92,7 +92,7 @@ pub(super) fn progress(runtime: &BrowserRuntime, params: &Value) {
         return;
     };
     let source = staging_dir(&runtime.0.base_dir, browser.generation).join(guid);
-    let pending = runtime.0.downloads.borrow_mut().remove(guid);
+    let pending = runtime.0.state.borrow_mut().downloads.remove(guid);
     let tab = pending.as_ref().and_then(|pending| {
         runtime
             .tabs()
@@ -153,14 +153,15 @@ async fn publish(
 pub(super) fn forget_tab(runtime: &BrowserRuntime, tab_id: &str) {
     let abandoned: Vec<String> = runtime
         .0
-        .downloads
+        .state
         .borrow()
+        .downloads
         .iter()
         .filter(|(_, pending)| pending.tab_id == tab_id)
         .map(|(guid, _)| guid.clone())
         .collect();
     for guid in abandoned {
-        runtime.0.downloads.borrow_mut().remove(&guid);
+        runtime.0.state.borrow_mut().downloads.remove(&guid);
         cancel(runtime, &guid);
     }
     remove_dir_later(tab_dir(&runtime.0.base_dir, tab_id));

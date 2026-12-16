@@ -3153,7 +3153,7 @@ async fn browser_loss_removes_staged_download() {
                 &runtime,
                 &json!({"frameId":"target","guid":"pending","url":"https://example.org/file"}),
             );
-            assert!(runtime.0.downloads.borrow().contains_key("pending"));
+            assert!(runtime.0.state.borrow().downloads.contains_key("pending"));
             tokio::fs::write(staging.join("pending.crdownload"), b"partial")
                 .await
                 .expect("stage");
