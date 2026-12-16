@@ -401,8 +401,7 @@ impl ChatExecutionControlOperations {
         input: &ObservedQueueEntry,
     ) -> ExecutionOperationResult<Control> {
         self.exclusive(chat_id, || async {
-            self.assert_chat_exists(chat_id)?;
-            let current = self.repository.load(chat_id);
+            let current = self.load_for_steering(chat_id, input)?;
             let transition = self.transition(None, |context| {
                 mark_queue_entry_steer(&current, input, context)
             })?;
@@ -767,6 +766,29 @@ impl ChatExecutionControlOperations {
             .is_some_and(|owner| self.host.queued_owner_differs(chat_id, owner))
     }
 
+    fn load_for_steering(
+        &self,
+        chat_id: &str,
+        input: &ObservedQueueEntry,
+    ) -> ExecutionOperationResult<Control> {
+        self.assert_chat_exists(chat_id)?;
+        let current = self.repository.load(chat_id);
+        if current
+            .entries
+            .iter()
+            .any(|entry| entry.id == input.entry_id && !self.can_steer_owner(chat_id, entry))
+        {
+            return Err(DomainError::new(
+                ErrorCode::OPERATION_UNSUPPORTED,
+                "This entry is queued for another chat owner.",
+                409,
+                false,
+            )
+            .into());
+        }
+        Ok(current)
+    }
+
     async fn reserve(
         &self,
         chat_id: &str,
@@ -774,21 +796,7 @@ impl ChatExecutionControlOperations {
         reserve: ReserveTransition,
     ) -> ExecutionOperationResult<ReservedSteer> {
         self.exclusive(chat_id, || async {
-            self.assert_chat_exists(chat_id)?;
-            let current = self.repository.load(chat_id);
-            if current
-                .entries
-                .iter()
-                .any(|entry| entry.id == input.entry_id && !self.can_steer_owner(chat_id, entry))
-            {
-                return Err(DomainError::new(
-                    ErrorCode::OPERATION_UNSUPPORTED,
-                    "This entry is queued for another chat owner.",
-                    409,
-                    false,
-                )
-                .into());
-            }
+            let current = self.load_for_steering(chat_id, input)?;
             let transition = self.transition(None, |context| reserve(&current, input, context))?;
             let control = self
                 .commit_transition(chat_id, &current, transition)?

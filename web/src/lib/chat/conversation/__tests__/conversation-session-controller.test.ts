@@ -6466,9 +6466,9 @@ describe('ConversationSessionController', () => {
 			expect(deps.agentState.agentSettings).toEqual(deps.sessions.selectedChat?.agentSettings);
 		});
 
-		it('lets the user restore a paused head without sending to the hidden queue tail', async () => {
+		it.each(['turn', 'steer'] as const)('restores settings for a paused %s without sending to the hidden queue tail', async (kind) => {
 			const { deps, controller } = busyController({ isProcessing: false });
-			const head = switchingEntry('claude');
+			const head = { ...switchingEntry('claude'), kind };
 			head.owner = { ...head.owner!, model: 'opus', projectPath: '/workspace/project' };
 			const tail = switchingEntry('codex');
 			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({

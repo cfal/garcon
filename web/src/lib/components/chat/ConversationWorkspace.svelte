@@ -455,6 +455,8 @@
 	const displayedSelection = $derived(controller.displayedSelection(sessions.selectedChatId));
 	$effect(() => {
 		void displayedSelection;
+		if (controller.pendingAgentHandoff(sessions.selectedChatId))
+			void conversationUi.getExecutionControl(sessions.selectedChatId);
 		untrack(() => controller.reconcileDisplayedSelection());
 	});
 

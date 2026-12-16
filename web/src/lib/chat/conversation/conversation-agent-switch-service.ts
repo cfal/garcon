@@ -173,7 +173,7 @@ export class ConversationAgentSwitchService {
 		};
 
 		if (draftNow) {
-			this.#applyAgentState(selection, modelValue);
+			this.applySelection(selection, modelValue);
 			this.deps.sessions.patchDraftStartup(chatId, { ...selection, executorId });
 			this.deps.sessions.patchChat(chatId, selection);
 			return;
@@ -227,7 +227,7 @@ export class ConversationAgentSwitchService {
 		return true;
 	}
 
-	#applyAgentState(selection: ConversationExecutionSelection, modelValue?: string): void {
+	applySelection(selection: ConversationExecutionSelection, modelValue?: string): void {
 		const { agentState } = this.deps;
 		agentState.executorId = effectiveExecutorId(selection.executorId);
 		agentState.projectPath = selection.projectPath ?? '';

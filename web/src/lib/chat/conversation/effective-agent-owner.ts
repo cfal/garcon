@@ -77,7 +77,7 @@ export function restoringQueuedSettings(
 ): boolean {
 	const pause = control?.queue.pause;
 	if (!chat || pause?.kind !== 'queued-turn-failed') return false;
-	const head = control?.queue.entries.find((entry) => entry.kind === 'turn');
+	const head = control?.queue.entries[0];
 	return Boolean(head?.owner && head.id === pause.entryId &&
 		isSameAgentDestination(head.owner, chat) && !canSteerQueuedEntry(head, chat));
 }

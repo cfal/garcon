@@ -116,7 +116,7 @@ export class ConversationAgentTarget {
 		const chat = this.deps.sessions.byId[chatId];
 		if (pending && chat && isSameAgentDestination(pending.selection, chat) &&
 			(pending.request.expectedAgentOwnershipEpoch !== chat.agentOwnershipEpoch ||
-				!queuedTailEntry(this.deps.conversationUi.getExecutionControl(chatId)))) {
+				isSameAgentDestination(pending.selection, this.effectiveOwner(chatId)))) {
 			this.pendingHandoffs.discard(chatId, pending);
 		}
 	}

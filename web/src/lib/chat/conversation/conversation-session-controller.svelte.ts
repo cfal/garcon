@@ -245,27 +245,6 @@ export class ConversationSessionController {
 		};
 	}
 
-	#applyExecutionSelection(selection: ConversationExecutionSelection): void {
-		const { agentState } = this.deps;
-		agentState.executorId = selection.executorId ?? 'local';
-		agentState.projectPath = selection.projectPath ?? '';
-		const modelCatalog = this.deps.modelCatalogForExecutor(agentState.executorId);
-		agentState.setAgentId(selection.agentId);
-		agentState.setModelSelection({
-			model: modelCatalog.selectionValueFor(
-				selection.agentId,
-				selection.model,
-				selection.modelEndpointId,
-			),
-			apiProviderId: selection.apiProviderId,
-			modelEndpointId: selection.modelEndpointId,
-			modelProtocol: selection.modelProtocol,
-		});
-		agentState.permissionMode = selection.permissionMode;
-		agentState.thinkingMode = selection.thinkingMode;
-		agentState.setAgentSettings(selection.agentSettings);
-	}
-
 	async #commitHandoff(
 		chatId: string,
 		expectedEpoch: string,
@@ -316,7 +295,7 @@ export class ConversationSessionController {
 		const displayed = this.#agentTarget.displayedSelection(chatId) ?? undefined;
 		if (sameExecutionProjection(this.#observedExecutionProjection, displayed)) return;
 		this.#observedExecutionProjection = displayed;
-		if (displayed) this.#applyExecutionSelection(displayed);
+		if (displayed) this.#agentSwitch.applySelection(displayed);
 	}
 
 	handleChatSwitchIfChanged(chatId: string | null): void {
