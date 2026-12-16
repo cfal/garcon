@@ -1,4 +1,4 @@
-use std::{sync::mpsc::SyncSender, time::Duration};
+use std::{cell::Cell, sync::mpsc::SyncSender, time::Duration};
 
 use garcon_contract::{
     chat_types::ToolUseChatMessage,
@@ -131,7 +131,7 @@ async fn pending_head_coalesces_deadlines_without_overwriting_a_stop_retry() {
             };
             assert!(!fixture.run.observe(&cancelled, NOW));
             assert!(!fixture.run.observe(&requested("replacement"), NOW + 500));
-            assert!(fixture.run.drained.borrow().is_some());
+            assert!(fixture.run.state.borrow().drained.is_some());
             assert_eq!(*fixture.published.borrow(), [3]);
             release.send(()).unwrap();
             timeout(WAIT, fixture.run.drain()).await.unwrap();

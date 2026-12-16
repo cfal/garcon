@@ -1,7 +1,4 @@
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc};
 
 use garcon_base::{
     log::{Logger, create_logger},
@@ -26,17 +23,47 @@ pub(crate) struct PermissionSettlements {
     pub(crate) tasks: TaskTracker,
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum Attachment {
+    #[default]
+    Attached,
+    Detached,
+    Overflowed,
+}
+
+#[derive(Default)]
+struct DeliveryState {
+    updates: PermissionUpdates,
+    drained: Option<CancellationToken>,
+    attachment: Attachment,
+    timed_out: bool,
+}
+
+impl DeliveryState {
+    fn detach(&mut self) -> bool {
+        if self.attachment != Attachment::Attached {
+            return false;
+        }
+        self.attachment = Attachment::Detached;
+        true
+    }
+
+    fn take_overflow(&mut self) -> bool {
+        if self.attachment != Attachment::Overflowed {
+            return false;
+        }
+        self.attachment = Attachment::Detached;
+        true
+    }
+}
+
 pub(crate) struct RunPermissions {
     run: String,
     chat: String,
     owner: Rc<PermissionSettlements>,
     reschedule: Reschedule,
-    updates: RefCell<PermissionUpdates>,
-    drained: RefCell<Option<CancellationToken>>,
+    state: RefCell<DeliveryState>,
     serial: Mutex<()>,
-    detached: Cell<bool>,
-    overflowed: Cell<bool>,
-    timed_out: Cell<bool>,
 }
 
 impl RunPermissions {
@@ -51,12 +78,8 @@ impl RunPermissions {
             chat,
             owner,
             reschedule,
-            updates: RefCell::default(),
-            drained: RefCell::default(),
+            state: RefCell::default(),
             serial: Mutex::new(()),
-            detached: Cell::new(false),
-            overflowed: Cell::new(false),
-            timed_out: Cell::new(false),
         })
     }
 
@@ -89,15 +112,21 @@ impl RunPermissions {
                 ..
             } => Delta::Ended(permission_occurrence_id),
         };
-        let observed = self.updates.borrow_mut().observe(delta);
+        let observed = {
+            let mut state = self.state.borrow_mut();
+            let observed = state.updates.observe(delta);
+            if observed.overflowed {
+                state.attachment = Attachment::Overflowed;
+            }
+            observed
+        };
         if observed.overflowed {
-            self.overflowed.set(true);
-            self.detach();
+            (self.reschedule)(None);
             create_logger("pull-request-review-runner").warn(&format!(
                 "Review permission tracking exceeded the unresolved occurrence limit: run={} chat={}",
                 self.run, self.chat,
             ));
-        } else if !self.timed_out.get() {
+        } else if !self.timed_out() {
             (self.reschedule)(None);
         }
         if let Some(head) = observed.head {
@@ -107,29 +136,29 @@ impl RunPermissions {
     }
 
     pub(crate) fn is_live(&self) -> bool {
-        !self.detached.get() && !self.owner.stop.is_cancelled()
+        self.state.borrow().attachment == Attachment::Attached && !self.owner.stop.is_cancelled()
     }
 
     pub(crate) fn detach(&self) {
-        if !self.detached.replace(true) {
+        if self.state.borrow_mut().detach() {
             (self.reschedule)(None);
         }
     }
 
     pub(crate) fn take_overflow(&self) -> bool {
-        self.overflowed.replace(false)
+        self.state.borrow_mut().take_overflow()
     }
 
     pub(crate) fn mark_timed_out(&self) {
-        self.timed_out.set(true);
+        self.state.borrow_mut().timed_out = true;
     }
 
     pub(crate) fn timed_out(&self) -> bool {
-        self.timed_out.get()
+        self.state.borrow().timed_out
     }
 
     pub(crate) async fn drain(&self) {
-        let drained = self.drained.borrow().clone();
+        let drained = self.state.borrow().drained.clone();
         if let Some(drained) = drained {
             drained.cancelled().await;
         }
@@ -153,13 +182,16 @@ impl RunPermissions {
 
     fn start_driver(self: &Rc<Self>, head: Update) {
         let done = CancellationToken::new();
-        self.drained.replace(Some(done.clone()));
+        self.state.borrow_mut().drained = Some(done.clone());
         let run = self.clone();
         let settled = defer({
             let run = run.clone();
             move || {
-                run.updates.borrow_mut().discard_head();
-                run.drained.take();
+                {
+                    let mut state = run.state.borrow_mut();
+                    state.updates.discard_head();
+                    state.drained = None;
+                }
                 done.cancel();
             }
         });
@@ -186,14 +218,14 @@ impl RunPermissions {
                     "Could not settle review permission state: {error}"
                 ));
             }
-            let next = self.updates.borrow_mut().settle_head();
+            let next = self.state.borrow_mut().updates.settle_head();
             if let Some(next) = next {
                 head = next;
                 continue;
             }
             if settled
                 && self.is_live()
-                && !self.timed_out.get()
+                && !self.timed_out()
                 && let Update::State {
                     earliest_deadline, ..
                 } = head
@@ -219,3 +251,61 @@ impl RunPermissions {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use std::cell::Cell;
+
+    use garcon_js::clock::ManualClock;
+    use tokio::task::LocalSet;
+
+    use super::*;
+    use crate::test_support::NOW;
+
+    #[tokio::test]
+    async fn detach_closes_admission_before_rescheduling_and_preserves_the_drain() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let (db, _) = ReviewDb::open(root.path(), NOW, |_| {}).await.unwrap();
+                let owner = Rc::new(PermissionSettlements {
+                    db: Rc::new(db),
+                    clock: Rc::new(ManualClock::new(NOW)),
+                    stop: CancellationToken::new(),
+                    tasks: TaskTracker::new(),
+                });
+                let target = Rc::new(RefCell::new(std::rc::Weak::<RunPermissions>::new()));
+                let calls = Rc::new(Cell::new(0));
+                let run = RunPermissions::new(
+                    "run".into(),
+                    "chat".into(),
+                    owner.clone(),
+                    Rc::new({
+                        let target = target.clone();
+                        let calls = calls.clone();
+                        move |deadline| {
+                            assert_eq!(deadline, None);
+                            assert_eq!(calls.replace(1), 0);
+                            let run = target.borrow().upgrade().unwrap();
+                            assert!(!run.is_live());
+                            run.mark_timed_out();
+                            run.detach();
+                        }
+                    }),
+                );
+                target.replace(Rc::downgrade(&run));
+                let done = CancellationToken::new();
+                run.state.borrow_mut().drained = Some(done.clone());
+                run.detach();
+                assert_eq!(calls.get(), 1);
+                assert!(run.timed_out());
+                let drain = run.drain();
+                tokio::pin!(drain);
+                assert!(futures::poll!(&mut drain).is_pending());
+                done.cancel();
+                drain.await;
+                owner.db.close().await;
+            })
+            .await;
+    }
+}
