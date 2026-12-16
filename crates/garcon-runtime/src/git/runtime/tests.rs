@@ -24,7 +24,7 @@ async fn a_missing_project_cannot_become_an_unchecked_repository_during_s() {
                 GitMethod::GetWorkbenchSnapshot,
             ] {
                 let observations = Rc::new(Cell::new(0));
-                let runtime = GitRuntime::new_observed(
+                let runtime = GitRuntime::with_observers(
                     Default::default(),
                     GitRuntimeOptions {
                         scope: GitExecutorScope {
@@ -36,7 +36,7 @@ async fn a_missing_project_cannot_become_an_unchecked_repository_during_s() {
                         review_registry: None,
                         assert_available: None,
                     },
-                    GitRuntimeHooks {
+                    GitRuntimeObservers {
                         project_metadata: Some(Box::new({
                             let observations = observations.clone();
                             let appearing = appearing.clone();

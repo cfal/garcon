@@ -255,6 +255,13 @@ fn derives_fork_run_relationships_from_the_chat_unless_the_response_states_them(
         "chat",
         chat,
     );
+    for key in ["lineage", "parentChatId", "parentChat"] {
+        let partial = with(response.clone(), key, Value::Null);
+        assert_eq!(
+            message(parse_fork_run_response(&partial)),
+            "server returned invalid chat relationships"
+        );
+    }
     let derived = parse_fork_run_response(&response).unwrap();
     assert!(derived.relationships.parent_chat_id.is_null());
     assert_eq!(
@@ -342,4 +349,54 @@ fn stop_requires_a_scalar_outcome_and_a_closed_lineage_with_a_safe_ordinal() {
         message(parse_stop_response(&reply)),
         "server returned an invalid stop response"
     );
+}
+
+#[test]
+fn tag_outcomes_are_optional_but_never_null_and_precede_correlation() {
+    let mut reply = acceptance("agent-run", "request-1");
+    reply["tagMutation"] = json!({"status":"applied","addedTags":["ready"]});
+    assert!(
+        parse_command_accepted(&reply)
+            .unwrap()
+            .tag_mutation
+            .is_some()
+    );
+    reply["tagMutation"] = Value::Null;
+    reply["chatId"] = json!("bad");
+    assert_eq!(message(parse_command_accepted(&reply)), INVALID_ACCEPTANCE);
+    let mut stopped = stop("already-idle");
+    stopped["tagMutation"] = Value::Null;
+    assert!(
+        parse_stop_response(&stopped)
+            .unwrap()
+            .accepted
+            .tag_mutation
+            .is_none()
+    );
+}
+
+#[test]
+fn reports_invalid_chat_fields_in_contract_order_across_nested_objects() {
+    let mut chat = chat_entry(CHAT_ID, Value::Null);
+    chat["preview"]["firstMessage"] = Value::Null;
+    chat["activity"]["createdAt"] = json!(false);
+    chat["tags"] = json!(["valid", null]);
+    chat["modelProtocol"] = json!({"anthropic-messages": null});
+    for (name, fix) in [
+        ("modelProtocol", Value::Null),
+        ("tags", json!([])),
+        ("activity.createdAt", Value::Null),
+        ("preview.firstMessage", json!("")),
+    ] {
+        assert_eq!(
+            ChatListEntry::decode(&chat).unwrap_err().to_string(),
+            format!("Invalid chat list response: sessions[0].{name}")
+        );
+        if let Some((outer, inner)) = name.split_once('.') {
+            chat[outer][inner] = fix;
+        } else {
+            chat[name] = fix;
+        }
+    }
+    assert!(ChatListEntry::decode(&chat).is_ok());
 }

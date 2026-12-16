@@ -12,7 +12,7 @@ use garcon_contract::{
     strict_json,
 };
 use garcon_js::OptionalNullable;
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 
 use crate::errors::{CliError, CliErrorPhase, CliExitCode};
@@ -43,13 +43,27 @@ fn parse_accepted_response(value: &Value) -> Result<AgentTurnAcknowledgement, Cl
     })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommandExtras {
+    #[serde(default, deserialize_with = "super::tolerant_scalar")]
+    turn_id: Option<String>,
+    #[serde(default)]
+    tag_mutation: OptionalNullable<IgnoredAny>,
+}
+
 pub(super) fn parse_command_accepted(value: &Value) -> Result<CommandAcceptedResponse, CliError> {
-    let tag_mutation = value
-        .get("tagMutation")
-        .map(|raw| normalize_command_tag_mutation_outcome(raw).ok_or_else(acceptance_error))
-        .transpose()?;
+    let extras: CommandExtras = strict_json::decode(value).map_err(|_| acceptance_error())?;
+    let tag_mutation = if extras.tag_mutation.is_absent() {
+        None
+    } else {
+        Some(
+            normalize_command_tag_mutation_outcome(&value["tagMutation"])
+                .ok_or_else(acceptance_error)?,
+        )
+    };
     let mut accepted = parse_acceptance_base(value, acceptance_error)?;
-    accepted.turn_id = value["turnId"].as_str().map(str::to_owned);
+    accepted.turn_id = extras.turn_id;
     accepted.tag_mutation = tag_mutation;
     Ok(accepted)
 }
@@ -87,9 +101,14 @@ fn parse_acceptance_base(
     })
 }
 
+#[derive(Deserialize)]
+struct StopHeader {
+    outcome: ChatStopOutcome,
+}
+
 pub(super) fn parse_stop_response(value: &Value) -> Result<AgentStopResponse, CliError> {
     let invalid = || submission_error("server returned an invalid stop response");
-    let outcome: ChatStopOutcome = strict_json::decode(&value["outcome"]).map_err(|_| invalid())?;
+    let StopHeader { outcome } = strict_json::decode(value).map_err(|_| invalid())?;
     let accepted = parse_acceptance_base(value, invalid)?;
     let control = parse_chat_execution_control_state(&value["control"])
         .ok_or_else(|| submission_error("server returned an invalid stop control state"))?;
@@ -112,15 +131,21 @@ fn parse_command_chat(value: &Value, message: &str) -> Result<ChatListEntry, Cli
     ChatListEntry::decode(value).map_err(|error| submission_error(message).with_cause(error))
 }
 
+#[derive(Deserialize)]
+struct StartedChat {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    chat: Option<IgnoredAny>,
+}
+
 pub(super) fn parse_start_response(value: &Value) -> Result<StartChatCommandResponse, CliError> {
     let accepted = parse_accepted_response(value)?;
     let relationships = parse_relationships(value, accepted.chat_id.as_str())?;
     let message = "server returned an invalid started chat";
-    let chat = match value.get("chat") {
-        Some(Value::Null) => None,
-        Some(raw) => Some(parse_command_chat(raw, message)?),
-        None => return Err(submission_error(message)),
-    };
+    let started: StartedChat = strict_json::decode(value).map_err(|_| submission_error(message))?;
+    let chat = started
+        .chat
+        .map(|_| parse_command_chat(&value["chat"], message))
+        .transpose()?;
     Ok(StartChatCommandResponse {
         accepted,
         relationships,
@@ -138,9 +163,15 @@ pub(super) fn parse_run_response(value: &Value) -> Result<AgentTurnCommandRespon
     })
 }
 
+#[derive(Deserialize)]
+struct ForkHeader {
+    success: bool,
+}
+
 pub(super) fn parse_fork_response(value: &Value) -> Result<ForkChatResponse, CliError> {
     let message = "server returned an invalid forked chat";
-    if value["success"] != true {
+    let header: ForkHeader = strict_json::decode(value).map_err(|_| submission_error(message))?;
+    if !header.success {
         return Err(submission_error(message));
     }
     let chat = parse_command_chat(&value["chat"], message)?;
@@ -150,19 +181,32 @@ pub(super) fn parse_fork_response(value: &Value) -> Result<ForkChatResponse, Cli
     })
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct ForkRelationships {
+    lineage: OptionalNullable<IgnoredAny>,
+    parent_chat_id: OptionalNullable<IgnoredAny>,
+    parent_chat: OptionalNullable<IgnoredAny>,
+}
+
+impl ForkRelationships {
+    fn absent(&self) -> bool {
+        self.lineage.is_absent() && self.parent_chat_id.is_absent() && self.parent_chat.is_absent()
+    }
+}
+
 pub(super) fn parse_fork_run_response(value: &Value) -> Result<ForkRunCommandResponse, CliError> {
     let accepted = parse_accepted_response(value)?;
     let chat = parse_command_chat(&value["chat"], "server returned an invalid forked chat")?;
-    let relationships = if ["lineage", "parentChatId", "parentChat"]
-        .iter()
-        .any(|key| value.get(key).is_some())
-    {
-        parse_relationships(value, accepted.chat_id.as_str())?
-    } else {
+    let fields: ForkRelationships = strict_json::decode(value)
+        .map_err(|_| submission_error("server returned invalid chat relationships"))?;
+    let relationships = if fields.absent() {
         PartialChatRelationships {
             parent_chat_id: chat.parent_chat_id.clone().into(),
             lineage: chat.lineage.clone().into(),
         }
+    } else {
+        parse_relationships(value, accepted.chat_id.as_str())?
     };
     Ok(ForkRunCommandResponse {
         accepted,

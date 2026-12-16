@@ -196,7 +196,10 @@ pub(super) async fn launch(
             Ok(())
         });
     }
-    let mut child = command.spawn().map_err(|error| failure("start", error))?;
+    let spawn = garcon_base::log::PhaseTimer::start("browser-worker", "spawn");
+    let mut child = spawn
+        .result(command.spawn())
+        .map_err(|error| failure("start", error))?;
     drop((child_input, child_output));
     let pid = child
         .id()
@@ -230,10 +233,12 @@ pub(super) async fn launch(
     let reader =
         pipe::Receiver::from_owned_fd(we_read).map_err(|error| failure("connect to", error))?;
     let connection = CdpConnection::start(reader, writer);
-    match connection
-        .call_with_timeout(None, "Browser.getVersion", json!({}), STARTUP_TIMEOUT)
-        .await
-    {
+    let version = garcon_base::log::PhaseTimer::start("browser-worker", "Browser.getVersion");
+    match version.result(
+        connection
+            .call_with_timeout(None, "Browser.getVersion", json!({}), STARTUP_TIMEOUT)
+            .await,
+    ) {
         Ok(_) => Ok((connection, process)),
         Err(error) => {
             process.terminate();

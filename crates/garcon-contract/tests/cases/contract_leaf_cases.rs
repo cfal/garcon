@@ -147,7 +147,7 @@ fn chat_tags_cases_match() {
 #[test]
 fn native_session_lookup_cases_match() {
     use native_session_lookup::*;
-    run("native-session-lookup", |function, args| {
+    run_with_refusal_wildcards("native-session-lookup", 63, |function, args| {
         let value = unknown(function, args.first())?;
         let error = |error: NativeSessionLookupValidationError| {
             CaseError::new("NativeSessionLookupValidationError", error.to_string())
@@ -235,7 +235,9 @@ fn contract_leaves_cases_match() {
                 strict_json::decode::<generation_test_contracts::GenerationTestTarget>(&value)
                     .is_ok()
             )),
-            "isGenerateGitNameRequest" => Ok(json!(git_name::is_generate_git_name_request(&value))),
+            "isGenerateGitNameRequest" => Ok(json!(
+                strict_json::decode::<git_name::GenerateGitNameRequest>(&value).is_ok()
+            )),
             "nextRunOrSteerRoute" => {
                 let route = typed(function, &value)?;
                 let status = javascript_number(function, args.get(1))?;

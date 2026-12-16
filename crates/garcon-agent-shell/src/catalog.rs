@@ -59,16 +59,7 @@ pub struct DiscoveredShell {
     pub executable: PathBuf,
 }
 
-pub fn discover_shells(
-    environment: &dyn AgentEnvironmentReader,
-) -> ExecutorResult<Vec<DiscoveredShell>> {
-    if !cfg!(any(target_os = "linux", target_os = "macos")) {
-        return Ok(Vec::new());
-    }
-    Ok(discover(environment.get("PATH")?.map(OsString::from)))
-}
-
-pub(crate) async fn discover_shells_async(
+async fn discover_shells_async(
     environment: &dyn AgentEnvironmentReader,
 ) -> ExecutorResult<Vec<DiscoveredShell>> {
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
@@ -88,13 +79,6 @@ fn discover(configured: Option<OsString>) -> Vec<DiscoveredShell> {
             Some(DiscoveredShell { family, executable })
         })
         .collect()
-}
-
-pub fn require_shell(
-    environment: &dyn AgentEnvironmentReader,
-    selection: &str,
-) -> ExecutorResult<DiscoveredShell> {
-    select_shell(discover_shells(environment)?, selection)
 }
 
 pub async fn require_shell_async(

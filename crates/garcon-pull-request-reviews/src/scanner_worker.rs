@@ -169,12 +169,6 @@ impl PullRequestReviewScanner {
         assert!(self.observe_browser.set(observer).is_ok());
     }
 
-    #[cfg(test)]
-    pub(super) fn is_idle_for_test(&self) -> bool {
-        let state = self.state.borrow();
-        !self.dispatching.get() && state.scanning.is_empty() && state.maintaining.is_empty()
-    }
-
     pub(crate) fn start(self: &Rc<Self>) {
         let timer = CancellationToken::new();
         if let Some(previous) = self.state.borrow_mut().timer.replace(timer.clone()) {

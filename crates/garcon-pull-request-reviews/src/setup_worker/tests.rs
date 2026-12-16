@@ -23,6 +23,12 @@ use crate::test_support::{
     on_local_set, pull, scan, scoped, stored_repository,
 };
 
+impl PullRequestReviewsRuntime {
+    pub(crate) fn permission_timer_armed_for_test(&self, run: &str) -> bool {
+        self.service().unwrap().runner.timer_armed_for_test(run)
+    }
+}
+
 const WAIT: Duration = Duration::from_secs(10);
 const ROOT: &str = "/api/v1/pull-request-reviews";
 const ABANDON: &str = "/api/v1/pull-request-reviews/runs/abandon";

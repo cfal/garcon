@@ -22,7 +22,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::{trim, utf16};
 use garcon_stores::settings::{SettingsFeaturePatch, SettingsStore};
 use http::StatusCode;
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::{http_route_types::RouteResponse, json_route::json_response, route_error::RouteError};
@@ -50,7 +50,77 @@ impl InvalidPatch {
     }
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SettingsInput {
+    paths: Value,
+    ui: Value,
+    #[serde(deserialize_with = "supplied")]
+    features: Option<Value>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct FeatureInput {
+    #[serde(deserialize_with = "supplied")]
+    transcript_search: Option<Value>,
+    #[serde(deserialize_with = "supplied")]
+    agent_commands: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct EnabledInput {
+    enabled: bool,
+}
+
+fn supplied<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(input).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PathInput {
+    #[serde(default, deserialize_with = "supplied")]
+    by_executor: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UiInput {
+    #[serde(default, deserialize_with = "supplied")]
+    app_identity: Option<Value>,
+    #[serde(default, deserialize_with = "supplied")]
+    hidden_bash_command_patterns: Option<Value>,
+    #[serde(default)]
+    notifications: Value,
+}
+
+#[derive(Deserialize)]
+struct IdentityInput {
+    #[serde(default, deserialize_with = "supplied")]
+    title: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct NotificationInput {
+    #[serde(default)]
+    telegram: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PromptInput {
+    #[serde(default, deserialize_with = "supplied")]
+    custom_prompt: Option<Value>,
+}
+
+fn section<'de, T: Deserialize<'de>>(input: &'de Value) -> Option<T> {
+    input.as_object()?;
+    T::deserialize(input).ok()
+}
+
 struct Patch {
+    paths: Option<Map<String, Value>>,
     ui: Option<Map<String, Value>>,
     transcript_search: Option<bool>,
     agent_commands: Map<String, Value>,
@@ -65,10 +135,11 @@ pub(super) async fn apply(
 ) -> ExecutorResult<RouteResponse> {
     context.assert_current()?;
     let Patch {
+        paths,
         ui,
         transcript_search,
         agent_commands,
-    } = match parse(&input) {
+    } = match parse(input) {
         Ok(patch) => patch,
         Err(error) => {
             return RouteError::envelope(StatusCode::BAD_REQUEST, error.code, error.message, false)
@@ -115,7 +186,7 @@ pub(super) async fn apply(
             if let Some(ui) = ui {
                 settings.set_ui_settings(&ui).await?;
             }
-            if let Some(paths) = input["paths"].as_object() {
+            if let Some(paths) = &paths {
                 settings.set_path_settings(paths).await?;
             }
             Ok(None)
@@ -152,16 +223,26 @@ pub(super) async fn apply(
     )?)
 }
 
-fn parse(input: &Value) -> Result<Patch, InvalidPatch> {
-    if input["paths"]
-        .get("byExecutor")
-        .is_some_and(|entry| parse_executor_project_preferences_patch(entry).is_none())
+fn parse(input: Value) -> Result<Patch, InvalidPatch> {
+    let input = if input.is_object() {
+        serde_json::from_value::<SettingsInput>(input)
+            .map_err(|_| InvalidPatch::settings("Invalid settings."))?
+    } else {
+        SettingsInput::default()
+    };
+    if section::<PathInput>(&input.paths)
+        .and_then(|paths| paths.by_executor)
+        .is_some_and(|entry| parse_executor_project_preferences_patch(&entry).is_none())
     {
         return Err(InvalidPatch::settings(
             "Invalid executor project preferences.",
         ));
     }
-    let ui = &input["ui"];
+    let paths = match input.paths {
+        Value::Object(paths) => Some(paths),
+        _ => None,
+    };
+    let ui = &input.ui;
     for key in GENERATION_UI_SETTING_KEYS {
         if let Some(error) = generation_selection_executor_error(&ui[key]) {
             return Err(InvalidPatch::settings(error));
@@ -170,25 +251,23 @@ fn parse(input: &Value) -> Result<Patch, InvalidPatch> {
     if let Some(error) = generation_prompt_error(ui) {
         return Err(InvalidPatch::settings(error));
     }
-    if ui
-        .get("hiddenBashCommandPatterns")
-        .is_some_and(|patterns| parse_hidden_bash_command_patterns(patterns).is_none())
-    {
-        return Err(InvalidPatch::settings(format!(
-            "ui.hiddenBashCommandPatterns must contain at most {HIDDEN_BASH_COMMAND_PATTERN_MAX_COUNT} valid regex or glob patterns of at most {HIDDEN_BASH_COMMAND_PATTERN_MAX_LENGTH} characters each"
-        )));
-    }
-    let ui = sanitize_ui_patch(ui)?;
+    let ui = sanitize_ui_patch(input.ui)?;
     let mut transcript_search = None;
     let mut agent_commands = Map::new();
-    if let Some(features) = input.get("features") {
+    if let Some(features) = input.features {
         let invalid_search =
             || InvalidPatch::settings("features.transcriptSearch.enabled must be a boolean");
-        let features = features.as_object().ok_or_else(invalid_search)?;
-        if let Some(search) = features.get("transcriptSearch") {
-            transcript_search = Some(search["enabled"].as_bool().ok_or_else(invalid_search)?);
+        if !features.is_object() {
+            return Err(invalid_search());
         }
-        if let Some(commands) = features.get("agentCommands") {
+        let features =
+            serde_json::from_value::<FeatureInput>(features).map_err(|_| invalid_search())?;
+        if let Some(search) = features.transcript_search {
+            let search = garcon_contract::strict_json::decode::<EnabledInput>(&search)
+                .map_err(|_| invalid_search())?;
+            transcript_search = Some(search.enabled);
+        }
+        if let Some(commands) = features.agent_commands {
             let commands = commands.as_object().ok_or_else(|| {
                 InvalidPatch::settings("features.agentCommands must be an object")
             })?;
@@ -205,6 +284,7 @@ fn parse(input: &Value) -> Result<Patch, InvalidPatch> {
         }
     }
     Ok(Patch {
+        paths,
         ui,
         transcript_search,
         agent_commands,
@@ -223,12 +303,20 @@ fn merge_agent_commands(
     Some(normalize_remote_feature_settings(&json!({"agentCommands": current})).agent_commands)
 }
 
-fn sanitize_ui_patch(raw: &Value) -> Result<Option<Map<String, Value>>, InvalidPatch> {
-    let Some(mut patch) = raw.as_object().cloned() else {
+fn sanitize_ui_patch(raw: Value) -> Result<Option<Map<String, Value>>, InvalidPatch> {
+    let Some(input) = section::<UiInput>(&raw) else {
         return Ok(None);
     };
-    if let Some(identity) = patch.get("appIdentity") {
-        patch.insert("appIdentity".into(), sanitize_identity(identity)?);
+    let Value::Object(mut patch) = raw else {
+        return Ok(None);
+    };
+    let patterns = input.hidden_bash_command_patterns.map(|patterns| {
+        parse_hidden_bash_command_patterns(&patterns).ok_or_else(|| InvalidPatch::settings(format!(
+            "ui.hiddenBashCommandPatterns must contain at most {HIDDEN_BASH_COMMAND_PATTERN_MAX_COUNT} valid regex or glob patterns of at most {HIDDEN_BASH_COMMAND_PATTERN_MAX_LENGTH} characters each"
+        )))
+    }).transpose()?;
+    if let Some(identity) = input.app_identity {
+        patch.insert("appIdentity".into(), sanitize_identity(&identity)?);
     }
     normalize(&mut patch, "chatTitle", normalize_chat_title_ui_settings);
     normalize(
@@ -247,23 +335,16 @@ fn sanitize_ui_patch(raw: &Value) -> Result<Option<Map<String, Value>>, InvalidP
         normalize_prompt_refinement_ui_settings,
     );
     normalize(&mut patch, "ticketChat", normalize_ticket_chat_ui_settings);
-    if let Some(patterns) = patch
-        .get("hiddenBashCommandPatterns")
-        .and_then(parse_hidden_bash_command_patterns)
-    {
+    if let Some(patterns) = patterns {
         patch.insert("hiddenBashCommandPatterns".into(), json!(patterns));
     }
-    if let Some(telegram) = patch
-        .get("notifications")
-        .and_then(|notifications| notifications["telegram"].as_object())
+    if let Some(notifications) = section::<NotificationInput>(&input.notifications)
+        && notifications.telegram.is_object()
     {
-        let notification = telegram
-            .get("enabled")
-            .and_then(Value::as_bool)
-            .map_or_else(
-                || json!({}),
-                |enabled| json!({"telegram": {"enabled": enabled}}),
-            );
+        let notification = section::<EnabledInput>(&notifications.telegram).map_or_else(
+            || json!({}),
+            |setting| json!({"telegram": {"enabled": setting.enabled}}),
+        );
         patch.insert("notifications".into(), notification);
     }
     Ok((!patch.is_empty()).then_some(patch))
@@ -283,10 +364,10 @@ fn normalize<T: Serialize>(
 }
 
 fn sanitize_identity(identity: &Value) -> Result<Value, InvalidPatch> {
-    let Some(identity) = identity.as_object() else {
+    let Some(identity) = section::<IdentityInput>(identity) else {
         return Ok(Value::Null);
     };
-    let Some(title) = identity.get("title") else {
+    let Some(title) = identity.title else {
         return Ok(json!({}));
     };
     let title = title
@@ -309,7 +390,9 @@ fn generation_prompt_error(ui: &Value) -> Option<String> {
         )
     };
     for target in ["commitMessage", "promptRefinement"] {
-        let Some(prompt) = ui[target].get("customPrompt") else {
+        let Some(prompt) =
+            section::<PromptInput>(&ui[target]).and_then(|input| input.custom_prompt)
+        else {
             continue;
         };
         let Some(prompt) = prompt.as_str() else {
@@ -327,7 +410,7 @@ fn generation_prompt_error(ui: &Value) -> Option<String> {
             ));
         }
     }
-    let prompt = ui["ticketChat"].get("customPrompt")?;
+    let prompt = section::<PromptInput>(&ui["ticketChat"])?.custom_prompt?;
     let Some(prompt) = prompt.as_str() else {
         return Some("ticketChat.customPrompt must be a string.".into());
     };

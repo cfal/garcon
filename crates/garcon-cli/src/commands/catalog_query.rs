@@ -1,14 +1,16 @@
 use std::io::Write;
 
 use garcon_contract::{
+    api_providers::ApiProtocol,
     chat_modes::{is_permission_mode, is_thinking_mode},
     execution_defaults::{
         execution_defaults_for_agent, normalize_supported_permission_mode,
         normalize_supported_thinking_mode,
     },
     settings::CliExecutionSettings,
+    strict_json,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -66,28 +68,42 @@ fn field<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
+#[derive(Deserialize)]
+struct ProviderFields {
+    id: String,
+    #[serde(rename = "label")]
+    _label: String,
+    endpoints: Vec<EndpointFields>,
+}
+
+#[derive(Deserialize)]
+struct EndpointFields {
+    id: String,
+    #[serde(rename = "protocol")]
+    _protocol: ApiProtocol,
+    #[serde(rename = "defaultModel")]
+    _default_model: String,
+    #[serde(rename = "supportsImages")]
+    _supports_images: bool,
+    #[serde(rename = "hasApiKey")]
+    _has_api_key: bool,
+}
+
 fn catalog_providers(catalog: &Value) -> Result<&[Value], CliError> {
     let invalid = || connection_error("API provider catalog is invalid");
     let providers = catalog["catalog"]["apiProviders"]
         .as_array()
         .ok_or_else(invalid)?;
-    if providers.iter().any(|provider| {
-        field(provider, "id").is_empty()
-            || !provider["label"].is_string()
-            || provider["endpoints"].as_array().is_none_or(|endpoints| {
-                endpoints.iter().any(|endpoint| {
-                    field(endpoint, "id").is_empty()
-                        || !matches!(
-                            field(endpoint, "protocol"),
-                            "anthropic-messages" | "openai-compatible"
-                        )
-                        || !endpoint["defaultModel"].is_string()
-                        || !endpoint["supportsImages"].is_boolean()
-                        || !endpoint["hasApiKey"].is_boolean()
-                })
-            })
-    }) {
-        return Err(invalid());
+    for provider in providers {
+        let fields: ProviderFields = strict_json::decode(provider).map_err(|_| invalid())?;
+        if fields.id.is_empty()
+            || fields
+                .endpoints
+                .iter()
+                .any(|endpoint| endpoint.id.is_empty())
+        {
+            return Err(invalid());
+        }
     }
     Ok(providers)
 }
@@ -324,4 +340,33 @@ pub async fn run_catalog_query(
         .result(&text)
         .map_err(|error| connection_error(error.to_string()).with_cause(error))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_listing_fields_and_preserves_provider_extensions() {
+        let mut reply = json!({"catalog":{"apiProviders":[{
+            "id":"provider","label":"","extension":42,"endpoints":[{
+                "id":"endpoint","protocol":"anthropic-messages","defaultModel":"",
+                "supportsImages":false,"hasApiKey":true
+            }]
+        }]}});
+        assert_eq!(catalog_providers(&reply).unwrap()[0]["extension"], 42);
+        for (key, bad) in [
+            ("protocol", json!({"anthropic-messages":null})),
+            ("defaultModel", Value::Null),
+            ("id", json!("")),
+            ("hasApiKey", json!(1)),
+            ("supportsImages", json!("false")),
+        ] {
+            let mut invalid = reply.clone();
+            invalid["catalog"]["apiProviders"][0]["endpoints"][0][key] = bad;
+            assert!(catalog_providers(&invalid).is_err());
+        }
+        reply["catalog"]["apiProviders"][0]["id"] = json!("");
+        assert!(catalog_providers(&reply).is_err());
+    }
 }

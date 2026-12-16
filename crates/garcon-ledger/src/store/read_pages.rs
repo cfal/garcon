@@ -14,7 +14,7 @@ use crate::{
     connection_entry::LedgerDatabase,
     contracts::{LedgerRow, TranscriptViewId},
     directories::LedgerFormat,
-    errors::{LedgerError, UNDECODABLE_LEDGER_ROW, UndecodableLedgerRowError},
+    errors::{LedgerCodecError, LedgerError, UNDECODABLE_LEDGER_ROW, UndecodableLedgerRowError},
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
     staging_views::{BoundedPage, read_bounded_page, read_bounded_stored_page},
 };
@@ -31,10 +31,10 @@ use crate::storage_gate::TailScanPage;
 pub(super) const STORED_COLUMNS: &str =
     "view_id, ordinal, kind, at, client_message_id, payload_json";
 
-pub(super) fn validate_page_limit(limit: u64) -> LedgerResult<()> {
+pub(super) fn validate_page_limit(limit: u64) -> Result<(), LedgerCodecError> {
     if !(1..=1000).contains(&limit) {
-        return Err(type_error(
-            "Transcript page limit must be between 1 and 1000",
+        return Err(LedgerCodecError::Type(
+            "Transcript page limit must be between 1 and 1000".into(),
         ));
     }
     Ok(())
@@ -212,13 +212,7 @@ impl TranscriptLedgerStore {
         limit: u64,
         payload_bytes: Option<usize>,
     ) -> LedgerResult<Vec<LedgerRow>> {
-        validate_replay_cursor(after)?;
-        if JsSafeU64::new(through).is_none() || through < after {
-            return Err(type_error(
-                "Transcript replay watermark must not precede its cursor",
-            ));
-        }
-        validate_page_limit(limit)?;
+        validate_replay_bounds(after, through, limit)?;
         let rows = self.read(chat_id, |entry| {
             assert_current(entry, view_id)?;
             if through >= entry.next_ordinal {
@@ -405,10 +399,20 @@ impl TranscriptLedgerStore {
     }
 }
 
-fn validate_replay_cursor(after: u64) -> LedgerResult<()> {
+fn validate_replay_bounds(after: u64, through: u64, limit: u64) -> Result<(), LedgerCodecError> {
+    validate_replay_cursor(after)?;
+    if JsSafeU64::new(through).is_none() || through < after {
+        return Err(LedgerCodecError::Type(
+            "Transcript replay watermark must not precede its cursor".into(),
+        ));
+    }
+    validate_page_limit(limit)
+}
+
+fn validate_replay_cursor(after: u64) -> Result<(), LedgerCodecError> {
     if JsSafeU64::new(after).is_none() {
-        return Err(type_error(
-            "Transcript replay cursor must be a non-negative integer",
+        return Err(LedgerCodecError::Type(
+            "Transcript replay cursor must be a non-negative integer".into(),
         ));
     }
     Ok(())
@@ -499,6 +503,44 @@ mod tests {
         contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft},
         store::InitializeViewInput,
     };
+
+    #[test]
+    fn replay_bounds_preserve_cursor_watermark_and_limit_error_order() {
+        let max = JsSafeU64::MAX.get();
+        validate_replay_bounds(0, 0, 1).unwrap();
+        validate_replay_bounds(max, max, 1000).unwrap();
+        for (after, through, limit, expected) in [
+            (
+                max + 1,
+                0,
+                0,
+                "Transcript replay cursor must be a non-negative integer",
+            ),
+            (
+                1,
+                0,
+                0,
+                "Transcript replay watermark must not precede its cursor",
+            ),
+            (
+                0,
+                max + 1,
+                1,
+                "Transcript replay watermark must not precede its cursor",
+            ),
+            (0, 1, 0, "Transcript page limit must be between 1 and 1000"),
+            (
+                0,
+                1,
+                1001,
+                "Transcript page limit must be between 1 and 1000",
+            ),
+        ] {
+            assert!(
+                matches!(validate_replay_bounds(after, through, limit), Err(LedgerCodecError::Type(message)) if message == expected)
+            );
+        }
+    }
 
     #[cfg(feature = "test-support")]
     #[tokio::test]

@@ -116,7 +116,7 @@ fn create_git_routes_with(
                 let signal = request.body().cancellation().clone();
                 let input = match requests::typed_reader(method) {
                     Some(read) => requests::read_typed_input(read, method, request, &url).await,
-                    None => read_legacy_input(method, query, request, &url).await,
+                    None => read_route_input(method, query, request, &url).await,
                 };
                 match input {
                     Ok((executor_id, call)) => dispatch(&executor_id, &signal, call)
@@ -161,7 +161,7 @@ mod route_failure_tests;
 #[cfg(test)]
 mod workbench_tests;
 
-async fn read_legacy_input(
+async fn read_route_input(
     method: GitMethod,
     query: bool,
     request: HttpRequest,
@@ -173,12 +173,9 @@ async fn read_legacy_input(
 
 fn match_request(
     method: GitMethod,
-    fields: &Map<String, Value>,
+    fields: &request_fields::ReadFields,
 ) -> Result<ExecutionGitRequests, GitInputError> {
     use GitMethod::*;
-    let field = |key: &str| fields.get(key).unwrap_or(&Value::Null);
-    let text = |key| field(key).as_str().filter(|text| !text.is_empty());
-    let required = |key, message| text(key).ok_or(GitInputError::Validation(message));
     let project_message = match method {
         GetConflictDetails | GetFileHistory | GetBlame => {
             "Missing required parameters: project and file."
@@ -191,7 +188,10 @@ fn match_request(
         GetComparisonFreshness => "Missing or invalid comparison freshness identities or project.",
         _ => "Missing required parameter: project.",
     };
-    let project = required("project", project_message)?;
+    let project = fields
+        .project
+        .as_deref()
+        .ok_or(GitInputError::Validation(project_message))?;
     let mut request = Map::from_iter([("projectPath".into(), json!(project))]);
     let mut put = |key: &str, value: Value| {
         request.insert(key.into(), value);
@@ -199,40 +199,47 @@ fn match_request(
     match method {
         GetRefs => {
             let limits = GIT_REF_RESULT_LIMITS;
-            let limit =
-                number_in_range(field("limit"), limits.default as u32, 1, limits.max as u32)
-                    .ok_or_else(|| {
-                        GitInputError::Message(format!(
-                            "Invalid limit. Expected an integer between 1 and {}.",
-                            limits.max
-                        ))
-                    })?;
-            let sort = parse_git_ref_sort(field("sort"), field("direction")).ok_or(
+            let limit = number_in_range(&fields.limit, limits.default as u32, 1, limits.max as u32)
+                .ok_or_else(|| {
+                    GitInputError::Message(format!(
+                        "Invalid limit. Expected an integer between 1 and {}.",
+                        limits.max
+                    ))
+                })?;
+            let sort = parse_git_ref_sort(&fields.sort, &fields.direction).ok_or(
                 GitInputError::Validation(
                     "Invalid ref sort. Expected sort=name|updated and direction=asc|desc together.",
                 ),
             )?;
-            if let Some(query) = fields.get("query") {
+            if let Some(query) = &fields.query {
                 put("query", query.clone());
             }
             put("limit", json!(limit));
             put("sort", json!(sort));
         }
         GetConflictDetails | GetFileHistory | GetBlame => {
-            put("file", json!(required("file", project_message)?));
+            put(
+                "file",
+                json!(
+                    fields
+                        .file
+                        .as_deref()
+                        .ok_or(GitInputError::Validation(project_message))?
+                ),
+            );
             if matches!(method, GetFileHistory | GetBlame) {
                 let (default, max) = if method == GetBlame {
                     (2000, 2000)
                 } else {
                     (50, 200)
                 };
-                put("limit", json!(read_limit(field("limit"), default, max)?));
+                put("limit", json!(read_limit(&fields.limit, default, max)?));
                 if method == GetBlame {
-                    put("ref", json!(text("ref").unwrap_or("HEAD")));
+                    put("ref", json!(fields.reference.as_deref().unwrap_or("HEAD")));
                 }
             }
         }
-        GetGraph => put("limit", json!(read_limit(field("limit"), 200, 500)?)),
+        GetGraph => put("limit", json!(read_limit(&fields.limit, 200, 500)?)),
         GetWorkbenchSnapshot
         | StageSelection
         | StageHunk

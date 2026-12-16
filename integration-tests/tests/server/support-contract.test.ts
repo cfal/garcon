@@ -119,18 +119,23 @@ class ControlledWebSocket extends EventTarget {
 
 function captureSetupArtifact() {
   let path = '';
+  let cleanupPath = '';
   const root = fileURLToPath(new URL('../../artifacts/server', import.meta.url));
   const log = console.error;
   const report = spyOn(console, 'error').mockImplementation((...args) => {
-    const match = /^Integration diagnostics: (.+)$/.exec(args[0]);
-    if (match && dirname(match[1]) === root) path = match[1];
-    else log(...args);
+    const match = /^Integration (cleanup )?diagnostics: (.+)$/.exec(args[0]);
+    if (!match || dirname(match[2]) !== root) log(...args);
+    else if (match[1]) cleanupPath = match[2];
+    else path = match[2];
   });
   return {
     get path() { return path; },
+    get cleanupPath() { return cleanupPath; },
+    get messages() { return report.mock.calls; },
     async dispose() {
       report.mockRestore();
       if (path) await rm(path, { force: true });
+      if (cleanupPath) await rm(cleanupPath, { force: true });
     },
   };
 }
@@ -538,11 +543,68 @@ describe('integration support contracts', () => {
     }
   });
 
+  test('preserves supervisor ownership separately when a post-start setup and stop hook both fail', async () => {
+    const secret = 'synthetic-private-detail';
+    const original = new Error(secret);
+    const stop = mock(async () => {});
+    const start = spyOn(ExecutionBackendFixture.prototype, 'start').mockResolvedValue({
+      baseUrl: 'http://localhost', authToken: secret, diagnosticLogs: [secret], isRunning: true, stop,
+    } as unknown as GarconProcess);
+    const connectClient = spyOn(GarconTestClient, 'connect').mockRejectedValue(original);
+    const artifact = captureSetupArtifact();
+    const ownership = {
+      generationId: crypto.randomUUID(),
+      wrapperPid: 123, wrapperStartTimeTicks: '456',
+      providerPid: 234, providerStartTimeTicks: '567',
+      providerOwnedProcesses: [{ pid: 345, startTimeTicks: '678' }],
+    };
+    let root = '';
+    let stopped = false;
+    try {
+      const failure = await rejectionOf(createIntegrationFixture({
+        executionBackend: 'local',
+        redactSensitiveDiagnostics: true,
+        prepareWorkspace: async (dirs) => {
+          root = dirs.root;
+          const directory = join(root, 'opencode', 'process-state');
+          await mkdir(directory, { recursive: true });
+          await writeFile(join(directory, 'wrapper-123.json'), JSON.stringify({
+            ...ownership, backendUrl: secret, providerOwnedProcesses: [{ ...ownership.providerOwnedProcesses[0], secret }],
+          }));
+          await writeFile(join(directory, 'wrapper-234.json'), secret);
+          await writeFile(join(root, 'opencode', 'opencode.json'), secret);
+        },
+        afterGarconStop: async () => {
+          stopped = stop.mock.calls.length === 1;
+          throw new Error(secret);
+        },
+      }));
+      expect(failure).toBe(original);
+      expect(stopped).toBe(true);
+      expect(await rejectionOf(access(root))).toMatchObject({ code: 'ENOENT' });
+      expect(JSON.stringify(artifact.messages)).not.toContain(secret);
+      const setup = await readFile(artifact.path, 'utf8');
+      expect(setup).not.toContain(secret);
+      expect(JSON.parse(setup).failedPhase).toBe('connect');
+      expect(artifact.cleanupPath).toBe(artifact.path.replace('fixture-setup-', 'fixture-cleanup-'));
+      const cleanup = await readFile(artifact.cleanupPath, 'utf8');
+      expect(cleanup).not.toContain(secret);
+      expect(JSON.parse(cleanup)).toEqual({
+        failedHook: 'afterGarconStop',
+        supervisors: [{ owner: 'opencode', ...ownership }],
+      });
+    } finally {
+      start.mockRestore();
+      connectClient.mockRestore();
+      await artifact.dispose();
+    }
+  });
+
   test('releases partially started providers when diagnostics and cleanup hooks fail', async () => {
     const original = new Error('synthetic private setup detail');
     const start = spyOn(FakeOpenAiResponsesServer, 'start').mockImplementation(() => { throw original; });
     const stop = spyOn(FakeOpenAiServer.prototype, 'stop');
-    const write = spyOn(filesystem, 'writeFile').mockRejectedValueOnce(new Error('synthetic private write detail'));
+    const write = spyOn(filesystem, 'writeFile').mockRejectedValue(new Error('synthetic private write detail'));
     const report = spyOn(console, 'error').mockImplementation(() => {});
     let root = '';
     try {
@@ -555,7 +617,8 @@ describe('integration support contracts', () => {
         },
       }));
       expect(failure).toBe(original);
-      expect(write).toHaveBeenCalledTimes(1);
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(write.mock.calls[1][1]).toContain('"failedHook": "afterGarconStop"');
       expect(write.mock.calls[0][1]).toContain('"failedPhase": "fake-providers"');
       expect(write.mock.calls[0][1]).not.toContain(original.message);
       expect(JSON.stringify(report.mock.calls)).not.toContain('synthetic private');

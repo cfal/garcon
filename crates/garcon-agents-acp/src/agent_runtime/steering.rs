@@ -57,7 +57,7 @@ impl AcpAgentRuntime {
                     (session.id.clone(), Rc::clone(&session.client))
                 };
                 let prompt = [json!({"type": "text", "text": request.input})];
-                let decision = prompts.steer(
+                let decision = prompts.steer_with_timeout(
                     |on_sent, on_reply| {
                         client.prompt_session(
                             AcpPromptSessionParams {
@@ -73,7 +73,7 @@ impl AcpAgentRuntime {
                             },
                         )
                     },
-                    runtime.0.steer_decision_timeout_ms,
+                    runtime.0.steer_decision_timeout,
                 );
                 Ok(decision.await)
             })

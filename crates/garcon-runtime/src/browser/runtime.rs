@@ -1,3 +1,4 @@
+use garcon_base::log::PhaseTimer;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -404,6 +405,7 @@ impl BrowserRuntime {
             return Err(errors::unavailable("The executor is shutting down."));
         }
         if let Some(browser) = self.browser() {
+            PhaseTimer::start("browser-worker", "reuse").finish("ok");
             return Ok(browser);
         }
         let environment = self.0.options.environment.clone();
@@ -2300,7 +2302,8 @@ impl BrowserRuntime {
         if let Some(url) = &url {
             check_agent_access(&request.actor, url)?;
         }
-        let browser = self.ensure_browser().await?;
+        let ensure = PhaseTimer::start("browser-worker", "ensure");
+        let browser = ensure.result(self.ensure_browser().await)?;
         if self.tab_count() >= BROWSER_MAX_TABS {
             return Err(errors::tab_limit().into());
         }
@@ -2312,11 +2315,15 @@ impl BrowserRuntime {
             registered: None,
         };
         let creating = spawn_local(async move {
-            let created = pending
-                .browser
-                .connection
-                .call(None, "Target.createTarget", json!({"url": "about:blank"}))
-                .await
+            let create = PhaseTimer::start("browser-worker", "Target.createTarget");
+            let created = create
+                .result(
+                    pending
+                        .browser
+                        .connection
+                        .call(None, "Target.createTarget", json!({"url": "about:blank"}))
+                        .await,
+                )
                 .map_err(errors::from_cdp)?;
             let target_id = created["targetId"]
                 .as_str()
@@ -2330,7 +2337,10 @@ impl BrowserRuntime {
             .map_err(|_| errors::from_cdp(CdpError::Timeout("Target.createTarget".into())))?
             .map_err(|_| errors::cancelled())??;
         let target_id = pending.target.clone().ok_or_else(errors::cancelled)?;
-        let (session_id, context) = self.attach_target(&browser, &target_id, viewport).await?;
+        let attach = PhaseTimer::start("browser-worker", "attach");
+        let (session_id, context) =
+            attach.result(self.attach_target(&browser, &target_id, viewport).await)?;
+        let registration = PhaseTimer::start("browser-worker", "register");
         let opener = if request.actor.is_agent() {
             BrowserOpener::Agent
         } else {
@@ -2340,7 +2350,7 @@ impl BrowserRuntime {
         tab.main_context.replace(context.unique);
         tab.context_number.set(context.number);
         self.0.pending_opens.set(self.0.pending_opens.get() - 1);
-        tab.claim(&request.actor, self.now_ms())?;
+        registration.result(tab.claim(&request.actor, self.now_ms()))?;
         pending.registered = Some((tab.clone(), tab.control_epoch.get()));
         self.replay_unclaimed_pauses(&tab);
         browser.connection.notify(
@@ -2348,10 +2358,15 @@ impl BrowserRuntime {
             "Runtime.runIfWaitingForDebugger",
             json!({}),
         );
+        let emit = PhaseTimer::start("browser-worker", "emit");
         self.emit_tab(&tab);
+        emit.finish("ok");
         if let Some(url) = url {
-            self.execute_navigation(&tab, &request.actor, ResolvedNavigation::Url(url))
-                .await?;
+            let navigate = PhaseTimer::start("browser-worker", "navigate");
+            navigate.result(
+                self.execute_navigation(&tab, &request.actor, ResolvedNavigation::Url(url))
+                    .await,
+            )?;
         }
         pending.target = None;
         Ok(self.response(&tab))

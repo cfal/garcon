@@ -128,14 +128,27 @@ impl CodexAppServerRuntimeOptions {
     }
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum RuntimePhase {
+    #[default]
+    Open,
+    Closed,
+}
+
+#[derive(Default)]
+struct RuntimeState {
+    phase: RuntimePhase,
+    sources: CodexSourceRegistry,
+    clients: IndexMap<usize, ManagedClient>,
+}
+
 struct ManagedRuntime {
     proxy: Rc<dyn AgentProxyReader>,
     create_client: CodexClientFactory,
     logger: Rc<dyn AgentLogger>,
     clock: Rc<dyn Clock>,
-    sources: RefCell<CodexSourceRegistry>,
+    state: RefCell<RuntimeState>,
     approvals: Rc<CodexApprovalEvents>,
-    clients: RefCell<IndexMap<usize, ManagedClient>>,
     utility: CodexAppServerUtility,
     skills: CodexSkillDiscovery,
     materialization_timeout: Duration,
@@ -144,7 +157,6 @@ struct ManagedRuntime {
     idle_purger: IdleSessionPurger,
     retained_source_idle_ms: i64,
     retained_source_purge_interval_ms: u64,
-    closed: Cell<bool>,
     attachment_directories: TaskTracker,
 }
 
@@ -192,6 +204,18 @@ struct CapturedSteerTarget {
 }
 
 impl CodexAppServerRuntime {
+    fn sources(&self) -> std::cell::Ref<'_, CodexSourceRegistry> {
+        std::cell::Ref::map(self.0.state.borrow(), |state| &state.sources)
+    }
+
+    fn is_closed(&self) -> bool {
+        self.0.state.borrow().phase == RuntimePhase::Closed
+    }
+
+    fn close_admission(&self) {
+        self.0.state.borrow_mut().phase = RuntimePhase::Closed;
+    }
+
     pub fn new(options: CodexAppServerRuntimeOptions) -> Self {
         let create_shared_client: Rc<dyn Fn() -> ExecutorResult<CodexAppServerClient>> = {
             let create = options.create_client.clone();
@@ -213,8 +237,7 @@ impl CodexAppServerRuntime {
             )),
             logger: options.logger,
             clock: options.clock,
-            sources: RefCell::default(),
-            clients: RefCell::default(),
+            state: RefCell::default(),
             utility,
             skills,
             materialization_timeout: options.materialization_timeout,
@@ -227,7 +250,6 @@ impl CodexAppServerRuntime {
             idle_purger: IdleSessionPurger::default(),
             retained_source_idle_ms: options.retained_source_idle_ms,
             retained_source_purge_interval_ms: options.retained_source_purge_interval_ms,
-            closed: Cell::new(false),
             attachment_directories: TaskTracker::new(),
         }))
     }
@@ -336,7 +358,7 @@ impl CodexAppServerRuntime {
         source: &CodexSessionSource,
         request: &CodexExecutionRequest,
     ) -> ExecutorResult<()> {
-        if self.0.closed.get() {
+        if self.is_closed() {
             return Err("Codex session ended before starting the turn".into());
         }
         let attachments = write_tracked_attachments_to_temp_files(
@@ -348,7 +370,7 @@ impl CodexAppServerRuntime {
         if let Some(cleanup) = previous {
             cleanup.await;
         }
-        if self.0.closed.get() || !self.is_current(source) {
+        if self.is_closed() || !self.is_current(source) {
             attachments.cleanup.await;
             return Err("Codex session ended before starting the turn".into());
         }
@@ -444,7 +466,7 @@ impl CodexAppServerRuntime {
             },
         ));
         let (latest, active) = {
-            let sources = self.0.sources.borrow();
+            let sources = self.sources();
             (
                 sources.latest_for_chat(&source.chat_id),
                 sources.active(&source.thread_id),
@@ -456,7 +478,7 @@ impl CodexAppServerRuntime {
                 .entry(previous.client.identity())
                 .or_insert_with(|| self.shutdown_client(&previous.client));
         }
-        let previous = self.0.sources.borrow_mut().activate(source.clone());
+        let previous = self.0.state.borrow_mut().sources.activate(source.clone());
         for (retired, displaced) in previous {
             drop(displaced);
             self.cleanup_retired(&retired);
@@ -522,15 +544,15 @@ impl CodexAppServerRuntime {
         proxy: ProviderProxyPolicy,
         kind: ManagedClientKind,
     ) -> ExecutorResult<CodexAppServerClient> {
-        if self.0.closed.get() {
+        if self.is_closed() {
             return Err("Codex app-server runtime is shut down".into());
         }
         let client = (self.0.create_client)(build_codex_env(env, config), config, proxy)?;
-        if self.0.closed.get() {
+        if self.is_closed() {
             return Err("Codex app-server runtime is shut down".into());
         }
         client.retire_on_confirmed_exit();
-        let replaced = self.0.clients.borrow_mut().insert(
+        let replaced = self.0.state.borrow_mut().clients.insert(
             client.identity(),
             ManagedClient {
                 client: client.clone(),
@@ -583,7 +605,7 @@ impl CodexAppServerRuntime {
 
     fn bind_thread(&self, client: &CodexAppServerClient, thread_id: &str) -> ExecutorResult<()> {
         {
-            let mut clients = self.0.clients.borrow_mut();
+            let clients = &mut self.0.state.borrow_mut().clients;
             let owned = clients
                 .get_mut(&client.identity())
                 .ok_or("Codex app-server is no longer owned")?;
@@ -595,7 +617,7 @@ impl CodexAppServerRuntime {
             }
         }
         self.assert_thread_exited(thread_id)?;
-        if self.0.closed.get() {
+        if self.is_closed() {
             return Err("Codex app-server runtime is shut down".into());
         }
         Ok(())
@@ -612,9 +634,7 @@ impl CodexAppServerRuntime {
                     .approvals
                     .request(client, &request, |thread_id, turn_id| {
                         let (source, operation) = self
-                            .0
-                            .sources
-                            .borrow()
+                            .sources()
                             .source_for_client_turn(client, thread_id, turn_id)?;
                         Some(CodexApprovalRoute {
                             operation,
@@ -639,12 +659,9 @@ impl CodexAppServerRuntime {
             return self.0.approvals.resolved(client, params);
         }
         if note.method == "thread/settings/updated" {
-            let source = params["threadId"].as_str().and_then(|thread_id| {
-                self.0
-                    .sources
-                    .borrow()
-                    .source_for_client_thread(client, thread_id)
-            });
+            let source = params["threadId"]
+                .as_str()
+                .and_then(|thread_id| self.sources().source_for_client_thread(client, thread_id));
             if let Some(source) = source {
                 let settings: CodexThreadSettings =
                     serde_json::from_value(params["threadSettings"].clone())?;
@@ -656,11 +673,7 @@ impl CodexAppServerRuntime {
             && let (Some(thread_id), Some(turn_id)) =
                 (params["threadId"].as_str(), params["turn"]["id"].as_str())
         {
-            let source = self
-                .0
-                .sources
-                .borrow()
-                .session_for_client_thread(client, thread_id);
+            let source = self.sources().session_for_client_thread(client, thread_id);
             if let Some(source) = source {
                 let new_turn = source.routes(|routes| routes.operation_for_turn(turn_id).is_none());
                 if new_turn && source.settings.is_fenced() {
@@ -696,9 +709,7 @@ impl CodexAppServerRuntime {
                 .as_str()
                 .zip(params["turnId"].as_str())
                 .and_then(|(thread_id, turn_id)| {
-                    self.0
-                        .sources
-                        .borrow()
+                    self.sources()
                         .source_for_client_turn(client, thread_id, turn_id)
                 });
             if let Some((source, operation)) = route {
@@ -749,7 +760,7 @@ impl CodexAppServerRuntime {
             return Ok(());
         }
         if let Some(completion) = dispatch_turn_notification(
-            &self.0.sources,
+            || self.sources(),
             self.0.logger.as_ref(),
             client,
             &self.timestamp()?,
@@ -868,7 +879,7 @@ impl CodexAppServerRuntime {
             });
             return;
         }
-        self.0.sources.borrow_mut().finish(source);
+        self.0.state.borrow_mut().sources.finish(source);
         source.mark_finished(
             if options.failed_message.is_some() {
                 RunningStatus::Failed
@@ -939,7 +950,7 @@ impl CodexAppServerRuntime {
         if let CodexAppServerExit::Exited(_) = exit {
             self.forget_client(client);
         }
-        let source = self.0.sources.borrow().for_client(client);
+        let source = self.sources().for_client(client);
         if let Some(source) = source {
             if is_active_session_status(source.status()) {
                 let operation = source.routes(CodexTurnRoutes::source_operation);
@@ -957,7 +968,7 @@ impl CodexAppServerRuntime {
     }
 
     fn retire_source(&self, source: &CodexSessionSource) {
-        let retired = self.0.sources.borrow_mut().retire(&source.client);
+        let retired = self.0.state.borrow_mut().sources.retire(&source.client);
         if let Some((retired, displaced)) = retired {
             drop(displaced);
             self.cleanup_retired(&retired);
@@ -996,7 +1007,7 @@ impl CodexAppServerRuntime {
     }
 
     pub async fn abort(&self, thread_id: &str) -> bool {
-        let source = self.0.sources.borrow().active(thread_id);
+        let source = self.sources().active(thread_id);
         let Some(source) = source else { return false };
         let active = source.active_turn_id();
         let Some(turn_id) = active else {
@@ -1090,15 +1101,13 @@ impl CodexAppServerRuntime {
     }
 
     fn steerable_source(&self, thread_id: &str) -> Option<Rc<CodexSessionSource>> {
-        self.0.sources.borrow().active(thread_id).filter(|source| {
+        self.sources().active(thread_id).filter(|source| {
             !is_terminal_session_status(source.status()) && !source.has_terminal_pending_finish()
         })
     }
 
     pub fn running_sessions(&self) -> Vec<AgentRunningSession> {
-        self.0
-            .sources
-            .borrow()
+        self.sources()
             .active_sources()
             .filter_map(|session| {
                 let status = match session.status() {
@@ -1122,7 +1131,7 @@ impl CodexAppServerRuntime {
         update: &CodexThreadConfiguration,
     ) -> ExecutorResult<()> {
         let source = {
-            let sources = self.0.sources.borrow();
+            let sources = self.sources();
             sources.active(thread_id).or_else(|| {
                 sources
                     .all_sources()
@@ -1161,15 +1170,13 @@ impl CodexAppServerRuntime {
     }
 
     pub fn is_running(&self, thread_id: &str) -> bool {
-        self.0
-            .sources
-            .borrow()
+        self.sources()
             .active(thread_id)
             .is_some_and(|source| is_active_session_status(source.status()))
     }
 
     pub fn source_endpoint_id(&self, thread_id: &str) -> Option<Option<String>> {
-        let sources = self.0.sources.borrow();
+        let sources = self.sources();
         sources
             .active(thread_id)
             .or_else(|| {
@@ -1182,7 +1189,7 @@ impl CodexAppServerRuntime {
     }
 
     pub async fn release_session(&self, chat_id: &str, thread_id: Option<&str>) {
-        let sources = self.0.sources.borrow().for_release(chat_id, thread_id);
+        let sources = self.sources().for_release(chat_id, thread_id);
         let shutdowns = sources
             .iter()
             .map(|source| self.shutdown_client(&source.client))
@@ -1194,7 +1201,7 @@ impl CodexAppServerRuntime {
     }
 
     pub fn start_purge_timer(&self) {
-        if self.0.closed.get() {
+        if self.is_closed() {
             return;
         }
         let runtime = Rc::downgrade(&self.0);
@@ -1209,9 +1216,7 @@ impl CodexAppServerRuntime {
 
     fn purge_idle_sources(&self) {
         let sources: Vec<_> = self
-            .0
-            .sources
-            .borrow()
+            .sources()
             .all_sources()
             .filter_map(|source| source.idle_since().map(|idle| (idle, source.clone())))
             .collect();
@@ -1236,10 +1241,10 @@ impl CodexAppServerRuntime {
     }
 
     pub async fn shutdown(&self) -> Result<(), UnconfirmedProcessExit> {
-        self.0.closed.set(true);
+        self.close_admission();
         self.0.idle_purger.stop();
-        let sources: Vec<_> = self.0.sources.borrow().all_sources().cloned().collect();
-        let clients: Vec<_> = self.0.clients.borrow().values().cloned().collect();
+        let sources: Vec<_> = self.sources().all_sources().cloned().collect();
+        let clients: Vec<_> = self.0.state.borrow().clients.values().cloned().collect();
         let shutdowns = clients
             .iter()
             .map(|owned| self.shutdown_client(&owned.client))
@@ -1256,8 +1261,9 @@ impl CodexAppServerRuntime {
         self.0.attachment_directories.wait().await;
         let keys = self
             .0
-            .clients
+            .state
             .borrow()
+            .clients
             .values()
             .filter(|owned| owned.client.has_unconfirmed_exit())
             .flat_map(ManagedClient::exit_keys)
@@ -1288,8 +1294,9 @@ impl CodexAppServerRuntime {
     ) -> ExecutorResult<()> {
         let waiters = self
             .0
-            .clients
+            .state
             .borrow()
+            .clients
             .values()
             .filter(|owned| owned.owns_thread(thread_id))
             .map(|owned| owned.client.closing_process())
@@ -1303,7 +1310,7 @@ impl CodexAppServerRuntime {
         )
         .await
         .map_err(|error| restore_admission_abort(admission, error))?;
-        if self.0.closed.get() {
+        if self.is_closed() {
             return Err("Codex app-server runtime is shut down".into());
         }
         self.assert_thread_exited(thread_id)?;
@@ -1313,8 +1320,9 @@ impl CodexAppServerRuntime {
     fn assert_thread_exited(&self, thread_id: &str) -> Result<(), PreviousProcessNotExited> {
         let fenced = self
             .0
-            .clients
+            .state
             .borrow()
+            .clients
             .values()
             .any(|owned| owned.owns_thread(thread_id) && owned.client.has_unconfirmed_exit());
         if fenced {
@@ -1349,14 +1357,17 @@ impl CodexAppServerRuntime {
     }
 
     fn forget_client(&self, client: &CodexAppServerClient) {
-        let released = self.0.clients.borrow_mut().shift_remove(&client.identity());
+        let released = self
+            .0
+            .state
+            .borrow_mut()
+            .clients
+            .shift_remove(&client.identity());
         drop(released);
     }
 
     fn is_current(&self, source: &CodexSessionSource) -> bool {
-        self.0
-            .sources
-            .borrow()
+        self.sources()
             .active(&source.thread_id)
             .is_some_and(|current| std::ptr::eq(current.as_ref(), source))
     }
@@ -1421,4 +1432,39 @@ fn initial_thread_settings(
         sandbox_policy: requested.sandbox_policy.clone(),
         permission_mode: requested.permission_mode,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_server::client::CodexAppServerClientOptions;
+
+    #[test]
+    fn factory_reentry_can_close_admission_before_reader_registration() {
+        let owner = Rc::new(std::cell::OnceCell::<Weak<ManagedRuntime>>::new());
+        let factory_owner = owner.clone();
+        let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+            Rc::new(move |_, _, _| {
+                let runtime =
+                    CodexAppServerRuntime(factory_owner.get().unwrap().upgrade().unwrap());
+                runtime.close_admission();
+                Ok(CodexAppServerClient::new(CodexAppServerClientOptions::new(
+                    Rc::new(|_| Box::pin(async { Err("unused resolver".into()) })),
+                )))
+            }),
+            Rc::new(String::new),
+        ));
+        assert!(owner.set(Rc::downgrade(&runtime.0)).is_ok());
+        let result = runtime.open_owned_client(
+            None,
+            None,
+            ProviderProxyPolicy::Inherit,
+            ManagedClientKind::PaginatedHistory,
+        );
+        assert_eq!(
+            result.err().unwrap().to_string(),
+            "Codex app-server runtime is shut down"
+        );
+        assert!(runtime.0.state.borrow().clients.is_empty());
+    }
 }

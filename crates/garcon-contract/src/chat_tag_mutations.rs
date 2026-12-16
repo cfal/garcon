@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::chat_boards::{ChatBoardColumnId, ChatBoardId};
-use crate::tags::normalize_tags;
+use crate::command_request_validation::present;
+use crate::tags::normalize_tag_strings;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,24 +68,6 @@ pub struct RecoverChatTagsResponse {
     pub tags: Vec<String>,
 }
 
-fn string_array(value: &Value) -> Option<Vec<String>> {
-    let raw = value.as_array()?;
-    if !raw.iter().all(Value::is_string) {
-        return None;
-    }
-    let normalized = normalize_tags(raw);
-    (normalized.len() == raw.len()
-        && normalized
-            .iter()
-            .zip(raw)
-            .all(|(tag, item)| Some(tag.as_str()) == item.as_str()))
-    .then_some(normalized)
-}
-
-fn has_only_keys(value: &Map<String, Value>, keys: &[&str]) -> bool {
-    value.keys().all(|key| keys.contains(&key.as_str()))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChatTagErrorCodes {
     pub validation_failed: &'static str,
@@ -132,35 +115,59 @@ pub enum CommandTagMutationOutcome {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum TagStatus {
+    Applied,
+    NotApplied,
+    Unknown,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TagOutcomeFields {
+    status: TagStatus,
+    #[serde(default, deserialize_with = "present")]
+    added_tags: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "present")]
+    error_code: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    retryable: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    recovery_required: Option<bool>,
+}
+
 pub fn normalize_command_tag_mutation_outcome(value: &Value) -> Option<CommandTagMutationOutcome> {
-    let raw = value.as_object()?;
-    match raw.get("status")?.as_str()? {
-        "applied" => {
-            if !has_only_keys(raw, &["status", "addedTags"]) {
-                return None;
-            }
-            let added_tags = string_array(raw.get("addedTags")?)?;
+    let TagOutcomeFields {
+        status,
+        added_tags,
+        error_code,
+        retryable,
+        recovery_required,
+    } = crate::strict_json::decode(value).ok()?;
+    match (
+        status,
+        added_tags,
+        error_code.as_deref(),
+        retryable,
+        recovery_required,
+    ) {
+        (TagStatus::Applied, Some(added_tags), None, None, None)
+            if normalize_tag_strings(added_tags.iter().map(String::as_str)) == added_tags =>
+        {
             Some(CommandTagMutationOutcome::Applied { added_tags })
         }
-        "not-applied" => {
-            if !has_only_keys(raw, &["status", "errorCode", "retryable"])
-                || raw.get("errorCode")?.as_str() != Some(CHAT_TAG_ERROR_CODES.save_failed)
-                || raw.get("retryable")?.as_bool() != Some(true)
-            {
-                return None;
-            }
+        (TagStatus::NotApplied, None, Some(code), Some(true), None)
+            if code == CHAT_TAG_ERROR_CODES.save_failed =>
+        {
             Some(CommandTagMutationOutcome::NotApplied {
                 error_code: ChatTagSaveFailedCode::ChatTagSaveFailed,
                 retryable: true,
             })
         }
-        "unknown" => {
-            if !has_only_keys(raw, &["status", "errorCode", "recoveryRequired"])
-                || raw.get("errorCode")?.as_str() != Some(CHAT_TAG_ERROR_CODES.save_unknown)
-                || raw.get("recoveryRequired")?.as_bool() != Some(true)
-            {
-                return None;
-            }
+        (TagStatus::Unknown, None, Some(code), None, Some(true))
+            if code == CHAT_TAG_ERROR_CODES.save_unknown =>
+        {
             Some(CommandTagMutationOutcome::Unknown {
                 error_code: ChatTagSaveUnknownCode::ChatTagSaveUnknown,
                 recovery_required: true,
@@ -186,6 +193,19 @@ mod tests {
     fn rejects_unknown_recovery_keys() {
         let recovery = json!({"success":true,"chatId":"chat-1","tags":[],"extra":true});
         assert!(serde_json::from_value::<RecoverChatTagsResponse>(recovery).is_err());
+    }
+
+    #[test]
+    fn rejects_mixed_tag_outcomes_and_noncanonical_tags() {
+        for value in [
+            json!({"status":"applied","addedTags":["Ready"]}),
+            json!({"status":"applied","addedTags":[],"retryable":null}),
+            json!({"status":"applied","addedTags":[],"extra":false}),
+            json!({"status":"unknown","errorCode":"CHAT_TAG_SAVE_UNKNOWN","recoveryRequired":false}),
+            json!({"status":"not-applied","errorCode":"CHAT_TAG_SAVE_FAILED","retryable":true,"addedTags":[]}),
+        ] {
+            assert_eq!(normalize_command_tag_mutation_outcome(&value), None);
+        }
     }
 
     #[test]

@@ -192,8 +192,7 @@ impl RpcJournalOwner for JournalOwner {
     }
 }
 
-#[cfg(feature = "test-support")]
-type TestBeforeCall = Rc<dyn Fn(RpcMethod, &RpcCallOptions)>;
+type CallObserver = Rc<dyn Fn(RpcMethod, &RpcCallOptions)>;
 
 pub struct ExecutorRpc {
     pub transport: Rc<SessionTransport>,
@@ -208,8 +207,7 @@ pub struct ExecutorRpc {
     message_subscription: RefCell<Option<Subscription>>,
     owned_subscriptions: RefCell<Vec<Subscription>>,
     state: RefCell<State>,
-    #[cfg(feature = "test-support")]
-    test_before_call: RefCell<Option<TestBeforeCall>>,
+    before_call: RefCell<Option<CallObserver>>,
 }
 
 impl ExecutorRpc {
@@ -263,8 +261,7 @@ impl ExecutorRpc {
             message_subscription: RefCell::default(),
             owned_subscriptions: RefCell::default(),
             state: RefCell::new(State::new(continuity.recovering)),
-            #[cfg(feature = "test-support")]
-            test_before_call: RefCell::default(),
+            before_call: RefCell::default(),
         });
         let weak = Rc::downgrade(&rpc);
         let unsubscribe = rpc
@@ -475,8 +472,8 @@ impl ExecutorRpc {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn set_test_before_call(&self, hook: TestBeforeCall) {
-        self.test_before_call.replace(Some(hook));
+    pub fn set_test_before_call(&self, hook: CallObserver) {
+        self.before_call.replace(Some(hook));
     }
 
     #[cfg(feature = "test-support")]

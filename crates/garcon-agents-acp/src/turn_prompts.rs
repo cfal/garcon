@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::future::Future;
 use std::rc::Rc;
+use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::{LocalBoxFuture, Shared};
@@ -90,6 +91,31 @@ struct Inner {
 
 #[derive(Clone)]
 pub struct AcpTurnPrompts(Rc<Inner>);
+
+#[derive(Clone, Copy)]
+pub(super) struct SteerTimeout {
+    duration: Duration,
+    reported_ms: f64,
+}
+
+impl SteerTimeout {
+    pub(super) fn new(ms: f64) -> Self {
+        Self {
+            duration: delay(ms),
+            reported_ms: ms,
+        }
+    }
+}
+
+impl Default for SteerTimeout {
+    fn default() -> Self {
+        let duration = Duration::from_secs(15);
+        Self {
+            duration,
+            reported_ms: duration.as_millis() as f64,
+        }
+    }
+}
 
 impl AcpTurnPrompts {
     pub fn new(events: AcpTurnPromptEvents) -> Self {
@@ -180,6 +206,18 @@ impl AcpTurnPrompts {
         S: FnOnce(SentCallback, ReplyCallback) -> F,
         F: Future<Output = ExecutorResult<AcpSessionPromptResult>> + 'static,
     {
+        self.steer_with_timeout(send, SteerTimeout::new(timeout_ms))
+    }
+
+    pub(super) fn steer_with_timeout<S, F>(
+        &self,
+        send: S,
+        timeout: SteerTimeout,
+    ) -> impl Future<Output = AgentSteerResult> + use<S, F>
+    where
+        S: FnOnce(SentCallback, ReplyCallback) -> F,
+        F: Future<Output = ExecutorResult<AcpSessionPromptResult>> + 'static,
+    {
         let (settle, settled) = oneshot::channel();
         let written = Rc::new(Cell::new(false));
         let decision = Rc::new(Decision {
@@ -220,7 +258,7 @@ impl AcpTurnPrompts {
             overlap.clone(),
         );
         if !decision.resolved() {
-            let deadline = tokio::time::sleep(delay(timeout_ms));
+            let deadline = tokio::time::sleep(timeout.duration);
             let timer = spawn_local({
                 let decision = Rc::clone(&decision);
                 async move {
@@ -228,7 +266,7 @@ impl AcpTurnPrompts {
                     if let Some(overlap) = overlap {
                         overlap.awaiting_late_reply.set(true);
                     }
-                    let timeout = garcon_js::number_to_string(timeout_ms);
+                    let timeout = garcon_js::number_to_string(timeout.reported_ms);
                     decision.resolve(unconfirmed(format!(
                         "The agent did not confirm the steering input within {timeout}ms"
                     )));

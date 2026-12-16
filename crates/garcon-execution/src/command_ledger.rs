@@ -144,13 +144,36 @@ struct LedgerState {
     next_terminal_retention_ordinal: u64,
 }
 
+#[derive(Clone, Copy)]
+enum ResultByteLimit {
+    Bytes(i128),
+    NumericBoundary(f64),
+}
+
+impl ResultByteLimit {
+    fn new(option: Option<f64>, default: usize) -> Self {
+        match option {
+            None => Self::Bytes(default as i128),
+            Some(limit) if is_safe_integer(limit.floor()) => Self::Bytes(limit.floor() as i128),
+            Some(limit) => Self::NumericBoundary(limit),
+        }
+    }
+
+    fn exceeded_by(self, bytes: i128) -> bool {
+        match self {
+            Self::Bytes(limit) => bytes > limit,
+            Self::NumericBoundary(limit) => bytes as f64 > limit,
+        }
+    }
+}
+
 pub struct CommandLedger {
     state: Rc<RefCell<LedgerState>>,
     clock: Rc<dyn Clock>,
     steer_identity_limit: u64,
     record_limit: usize,
-    turn_result_byte_limit: f64,
-    total_turn_result_byte_limit: f64,
+    turn_result_byte_limit: ResultByteLimit,
+    total_turn_result_byte_limit: ResultByteLimit,
 }
 
 impl CommandLedger {
@@ -175,12 +198,14 @@ impl CommandLedger {
                     limit as usize
                 }
             }),
-            turn_result_byte_limit: options
-                .turn_result_byte_limit
-                .unwrap_or(TURN_RESULT_BYTE_LIMIT as f64),
-            total_turn_result_byte_limit: options
-                .total_turn_result_byte_limit
-                .unwrap_or(TOTAL_TURN_RESULT_BYTE_LIMIT as f64),
+            turn_result_byte_limit: ResultByteLimit::new(
+                options.turn_result_byte_limit,
+                TURN_RESULT_BYTE_LIMIT,
+            ),
+            total_turn_result_byte_limit: ResultByteLimit::new(
+                options.total_turn_result_byte_limit,
+                TOTAL_TURN_RESULT_BYTE_LIMIT,
+            ),
         })
     }
 
@@ -236,7 +261,7 @@ impl CommandLedger {
                 if record.interruption_reason().is_none() && !record.status.unsuccessful() =>
             {
                 let bytes = text.len();
-                if bytes as f64 > self.turn_result_byte_limit {
+                if self.turn_result_byte_limit.exceeded_by(bytes as i128) {
                     CommandTurnResult::unavailable(TooLarge)
                 } else {
                     drop(record);
@@ -748,11 +773,11 @@ impl LedgerState {
         }
     }
 
-    fn exceeds_result_limit(&self, required_bytes: usize, byte_limit: f64) -> bool {
-        (self.result_bytes + required_bytes as i128) as f64 > byte_limit
+    fn exceeds_result_limit(&self, required_bytes: usize, byte_limit: ResultByteLimit) -> bool {
+        byte_limit.exceeded_by(self.result_bytes + required_bytes as i128)
     }
 
-    fn expire_terminal_results(&mut self, required_bytes: usize, byte_limit: f64) {
+    fn expire_terminal_results(&mut self, required_bytes: usize, byte_limit: ResultByteLimit) {
         while self.exceeds_result_limit(required_bytes, byte_limit) {
             let oldest = self
                 .records
@@ -777,6 +802,27 @@ impl LedgerState {
             oldest.set_detail(CommandLedgerDetail::TurnResult(Some(
                 CommandTurnResult::unavailable(UnavailableTurnResultReason::Expired),
             )));
+        }
+    }
+}
+
+#[test]
+fn result_byte_limits_preserve_fractional_and_out_of_range_comparisons() {
+    let default = ResultByteLimit::new(None, 3);
+    assert!(!default.exceeded_by(3));
+    assert!(default.exceeded_by(4));
+    for limit in [
+        -0.25,
+        0.0,
+        2.75,
+        9_007_199_254_740_992.0,
+        f64::NAN,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+    ] {
+        let bound = ResultByteLimit::new(Some(limit), 3);
+        for bytes in [0, 1, 2, 3, 9_007_199_254_740_993_i128, i128::MAX] {
+            assert_eq!(bound.exceeded_by(bytes), bytes as f64 > limit);
         }
     }
 }

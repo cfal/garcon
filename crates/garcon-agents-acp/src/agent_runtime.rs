@@ -51,6 +51,7 @@ use super::shutdown::AcpShutdown;
 use super::transport::{
     AcpOutputDuringWrite, AcpRequestOptions, AcpSpawnSpec, AcpTransport, AcpTransportOptions,
 };
+use super::turn_prompts::SteerTimeout;
 
 mod sessions;
 mod steering;
@@ -61,8 +62,6 @@ mod turn;
 fn cancel_settle_timeout(ms: Option<f64>) -> Duration {
     ms.map_or(Duration::from_secs(10), super::timers::delay)
 }
-
-const DEFAULT_STEER_DECISION_TIMEOUT_MS: f64 = 15_000.0;
 
 pub struct AcpAgentRuntimeOptions {
     pub converter: Rc<dyn AcpEventConverter>,
@@ -101,7 +100,7 @@ struct RuntimeInner {
     create_transport: Rc<dyn Fn() -> AcpTransport>,
     logger: Option<Rc<dyn AgentLogger>>,
     cancel_settle_timeout: Duration,
-    steer_decision_timeout_ms: f64,
+    steer_decision_timeout: SteerTimeout,
     clock: Rc<dyn Clock>,
     new_permission_id: Rc<dyn Fn() -> String>,
     state: RefCell<RuntimeState>,
@@ -122,9 +121,10 @@ impl AcpAgentRuntime {
                 .unwrap_or_else(|| Rc::new(|| AcpTransport::new(AcpTransportOptions::default()))),
             logger: options.logger,
             cancel_settle_timeout: cancel_settle_timeout(options.cancel_settle_timeout_ms),
-            steer_decision_timeout_ms: options
+            steer_decision_timeout: options
                 .steer_decision_timeout_ms
-                .unwrap_or(DEFAULT_STEER_DECISION_TIMEOUT_MS),
+                .map(SteerTimeout::new)
+                .unwrap_or_default(),
             clock: options.clock.unwrap_or_else(|| Rc::new(SystemClock)),
             new_permission_id: options
                 .new_permission_id

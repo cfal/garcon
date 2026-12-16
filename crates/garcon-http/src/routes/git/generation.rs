@@ -17,7 +17,7 @@ use garcon_contract::{
     },
     git_error::{GitServiceError, GitServiceErrorCode},
     git_execution::ExecutionGitResult,
-    git_name::{GenerateGitNameResponse, is_generate_git_name_request},
+    git_name::{GenerateGitNameRequest, GenerateGitNameResponse},
     git_request_validation::validate_git_request,
 };
 use garcon_execution::{
@@ -37,6 +37,7 @@ use garcon_js::trim;
 use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::settings::SettingsStore;
 use http::{Method, StatusCode};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use url::Url;
@@ -44,7 +45,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body},
+    json_route::{deserialize_request, json_response, read_json_body},
     listener::HttpRequest,
     route_error::{RouteError, is_model_selection_refusal},
 };
@@ -236,6 +237,26 @@ async fn body(request: HttpRequest, url: &Url) -> Result<Value, GitInputError> {
     Ok(body)
 }
 
+#[derive(Deserialize)]
+struct CommitInput {
+    project: String,
+    files: Vec<String>,
+}
+
+fn commit_input(body: &Value) -> Result<CommitInput, GitInputError> {
+    let missing = GitInputError::Validation("Missing required parameters: project and files.");
+    match deserialize_request::<CommitInput>(body, ErrorCode::VALIDATION_FAILED.as_str()) {
+        Ok(input)
+            if !input.project.is_empty()
+                && !input.files.is_empty()
+                && !input.files.iter().any(String::is_empty) =>
+        {
+            Ok(input)
+        }
+        _ => Err(missing),
+    }
+}
+
 async fn generate_commit(
     settings: &SettingsStore,
     discovery: Rc<dyn GenerationDiscoveryAgents>,
@@ -243,26 +264,9 @@ async fn generate_commit(
     body: &Value,
     external: &CancellationToken,
 ) -> RouteResult {
-    let project = body["project"]
-        .as_str()
-        .filter(|project| !project.is_empty());
-    let files = body["files"]
-        .as_array()
-        .filter(|files| !files.is_empty())
-        .and_then(|files| {
-            files
-                .iter()
-                .map(|value| {
-                    value
-                        .as_str()
-                        .filter(|file| !file.is_empty())
-                        .map(str::to_owned)
-                })
-                .collect::<Option<Vec<_>>>()
-        });
-    let (Some(project), Some(files), Some(fields)) = (project, files, body.as_object()) else {
-        return GitInputError::Validation("Missing required parameters: project and files.")
-            .response();
+    let CommitInput { project, files } = match commit_input(body) {
+        Ok(input) => input,
+        Err(error) => return error.response(),
     };
     let method = GitMethod::CollectCommitMessageContext;
     let repository = match validate_fields(method, body, OVERRIDE_FIELDS) {
@@ -270,6 +274,9 @@ async fn generate_commit(
         Err(error) => return error.response(),
     };
     validate_git_request(method, &json!({"projectPath": project, "files": files}))?;
+    let overrides: generation_selection::Overrides =
+        deserialize_request(body, ErrorCode::VALIDATION_FAILED.as_str())?;
+    let fields = &overrides;
     let ui = settings.ui_settings();
     let persisted = &ui.as_value()["commitMessage"];
     let explicit = match generation_selection::routing_executor(fields).and_then(|executor| {
@@ -326,7 +333,7 @@ async fn generate_commit(
         .collect_context(
             &repository,
             CommitMessageContextOptions {
-                project_path: project.into(),
+                project_path: project,
                 files: files.clone(),
             },
             signal.token(),
@@ -456,12 +463,14 @@ async fn generate_name(
     body: &Value,
     signal: &CancellationToken,
 ) -> RouteResult {
-    if !is_generate_git_name_request(body) {
+    let Ok(input) =
+        deserialize_request::<GenerateGitNameRequest>(body, ErrorCode::VALIDATION_FAILED.as_str())
+    else {
         return name_refusal(
             StatusCode::BAD_REQUEST,
             "Invalid Git name suggestion request.",
         );
-    }
+    };
     let ui = settings.ui_settings();
     let Some(query) =
         resolve_on_demand_title_model_query(discovery, &ui.as_value()["chatTitle"], Some(signal))
@@ -496,8 +505,7 @@ async fn generate_name(
         },
     )
     .await?;
-    let Some(name) = suggested_name(&answer, body["previousName"].as_str().unwrap_or_default())
-    else {
+    let Some(name) = suggested_name(&answer, &input.previous_name) else {
         return name_refusal(
             StatusCode::UNPROCESSABLE_ENTITY,
             "The model did not return a usable new name.",

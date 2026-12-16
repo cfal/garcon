@@ -94,7 +94,7 @@ impl SteerCommands {
         &self,
         input: QueueSteerInput,
     ) -> ExecutionOperationResult<QueueEntrySteerResponse> {
-        let chat = input.request.chat_id.to_string();
+        let chat = input.request.chat_id.clone();
         let binding = self.options.support.chats.get_chat(&chat);
         let queue = self.options.queue.as_ref();
         let entry = if binding.is_some() {
@@ -490,7 +490,7 @@ impl SteerCommands {
 
     fn log_queue_outcome(
         &self,
-        chat: &str,
+        chat: &ChatId,
         request: &str,
         integration: Option<&str>,
         turn: Option<&str>,

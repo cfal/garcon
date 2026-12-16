@@ -259,3 +259,15 @@ async fn timeout_marks_only_the_pending_overlap_as_late() {
         .await
         .expect("steering test must finish");
 }
+
+#[test]
+fn steering_timer_preserves_the_reported_delay() {
+    let default = SteerTimeout::default();
+    assert_eq!(default.duration, Duration::from_secs(15));
+    assert_eq!(default.reported_ms, 15_000.0);
+    for (ms, expected) in [(12.75, 12), (-1.0, 0), (f64::INFINITY, 0), (f64::NAN, 0)] {
+        let timer = SteerTimeout::new(ms);
+        assert_eq!(timer.duration, Duration::from_millis(expected));
+        assert_eq!(timer.reported_ms.to_bits(), ms.to_bits());
+    }
+}

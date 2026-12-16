@@ -10,7 +10,7 @@ use garcon_contract::{
         HttpTicketMutationRequest, TicketMutationPayload, parse_ticket_mutation_payload,
     },
     ticket_query::ticket_query_pairs,
-    ticket_validation::{TicketUuid, ticket_record, ticket_string},
+    ticket_validation::{TicketUuid, ticket_record},
 };
 use garcon_interface::ticket_error::validate_ticket_input;
 use garcon_js::json::Opaque;
@@ -154,6 +154,37 @@ fn query(request: &RouteRequest) -> Result<Opaque, Box<dyn Error>> {
     validate_ticket_input(|| ticket_query_pairs(request.query_pairs()))
 }
 
+#[derive(Deserialize)]
+struct FacetQuery {
+    field: FacetField,
+    #[serde(default)]
+    prefix: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum FacetField {
+    Project,
+    Label,
+}
+
+fn facet_query(query: &Value) -> Result<(Facet, String), Box<dyn Error>> {
+    validate_ticket_input(|| ticket_record(query, &["field", "prefix"]))?;
+    let input =
+        deserialize_request::<FacetQuery>(query, ErrorCode::TICKET_VALIDATION_FAILED.as_str())
+            .map_err(|_| {
+                ticket_error(
+                    ErrorCode::TICKET_VALIDATION_FAILED,
+                    "Facet field must be project or label.",
+                )
+            })?;
+    let facet = match input.field {
+        FacetField::Project => Facet::Project,
+        FacetField::Label => Facet::Label,
+    };
+    Ok((facet, input.prefix))
+}
+
 async fn handle(
     tickets: &TicketRuntime,
     action: TicketRoute,
@@ -224,28 +255,8 @@ async fn handle(
         ),
         TicketRoute::Facets => {
             let query = query(&request)?;
-            let raw = validate_ticket_input(|| ticket_record(&query, &["field", "prefix"]))?;
-            let facet = match raw.get("field").and_then(Value::as_str) {
-                Some("project") => Facet::Project,
-                Some("label") => Facet::Label,
-                _ => {
-                    return Err(ticket_error(
-                        ErrorCode::TICKET_VALIDATION_FAILED,
-                        "Facet field must be project or label.",
-                    )
-                    .into());
-                }
-            };
-            let empty = Value::String(String::new());
-            let prefix = validate_ticket_input(|| {
-                ticket_string(
-                    raw.get("prefix")
-                        .filter(|value| !value.is_null())
-                        .unwrap_or(&empty),
-                    "prefix",
-                )
-            })?;
-            ticket_json(&reader().await?.facets(facet, prefix).await?, ok)
+            let (facet, prefix) = facet_query(&query)?;
+            ticket_json(&reader().await?.facets(facet, &prefix).await?, ok)
         }
         TicketRoute::Mutate => {
             let envelope = {

@@ -9,8 +9,8 @@ use garcon_contract::{
 };
 use garcon_js::{Number, json::is_truthy};
 use http::{Response, header::CONTENT_TYPE};
-use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::http_route_types::RouteResult;
 
@@ -22,22 +22,21 @@ use route_trace::TraceTimings;
 
 pub(super) fn request_fields(
     method: GitMethod,
-    fields: &Map<String, Value>,
+    fields: &super::request_fields::ReadFields,
     put: &mut impl FnMut(&str, Value),
 ) -> Result<(), GitInputError> {
     use GitInputError::{Message, Validation};
     use GitMethod::*;
 
-    let field = |key| fields.get(key).unwrap_or(&Value::Null);
-    let text = |key| nonempty(field(key));
-    let limit = |key, default, min, max| number_in_range(field(key), default, min, max);
     let context_max = GIT_DIFF_LIMITS.max_context_lines as u32;
     let body_max = GIT_REVIEW_DOCUMENT_LIMITS.max_body_batch_files as u32;
-    let context = || limit("context", 5, 0, context_max);
-    let body_candidates = || limit("bodyCandidateCount", 8, 1, body_max);
+    let context = || number_in_range(&fields.context, 5, 0, context_max);
+    let body_candidates = || number_in_range(&fields.body_candidate_count, 8, 1, body_max);
     match method {
         GetWorkbenchSnapshot => {
-            let mode = text("mode")
+            let mode = fields
+                .mode
+                .as_str()
                 .filter(|mode| matches!(*mode, "working" | "staged"))
                 .ok_or(Validation(
                     "Invalid mode. Expected one of: working, staged.",
@@ -50,18 +49,17 @@ pub(super) fn request_fields(
             let candidates = body_candidates().ok_or(Validation("Invalid bodyCandidateCount."))?;
             put("mode", json!(mode));
             put("context", json!(context));
-            put("selectedFile", json!(text("selectedFile")));
+            put("selectedFile", json!(fields.selected_file.as_deref()));
             put("bodyCandidateCount", json!(candidates));
         }
         StageSelection | StageHunk => {
             let selection = method == StageSelection;
-            let index_field = if selection { "selection" } else { "hunkIndex" };
-            if text("file").is_none()
-                || !is_truthy(field("mode"))
+            if fields.file.is_none()
+                || !is_truthy(&fields.mode)
                 || if selection {
-                    !is_truthy(field(index_field))
+                    !is_truthy(&fields.selection)
                 } else {
-                    !fields.contains_key(index_field)
+                    fields.hunk_index.is_none()
                 }
             {
                 return Err(Validation(if selection {
@@ -70,13 +68,17 @@ pub(super) fn request_fields(
                     "Missing required parameters: project, file, mode, and hunkIndex."
                 }));
             }
-            let mode = text("mode")
+            let mode = fields
+                .mode
+                .as_str()
                 .filter(|mode| matches!(*mode, "stage" | "unstage"))
                 .ok_or(Validation("Invalid mode. Expected one of: stage, unstage."))?;
             if selection {
-                let indices = field("selection")
-                    .get("lineIndices")
-                    .and_then(Value::as_array)
+                let indices = fields
+                    .selection
+                    .as_object()
+                    .and_then(|_| Selection::deserialize(&fields.selection).ok())
+                    .map(|selection| selection.line_indices)
                     .and_then(|indices| {
                         indices
                             .iter()
@@ -88,23 +90,27 @@ pub(super) fn request_fields(
                     ))?;
                 put("selection", json!({"lineIndices": indices}));
             } else {
-                let index = nonnegative_integer(field("hunkIndex"))
+                let index = fields
+                    .hunk_index
+                    .as_ref()
+                    .and_then(nonnegative_integer)
                     .ok_or(Validation("hunkIndex must be a non-negative integer."))?;
                 put("hunkIndex", json!(index));
             }
-            if !is_git_document_ref(field("document"))
-                || !field("bodyFingerprint").is_string()
-                || !field("patchDigest").is_string()
+            if !is_git_document_ref(&fields.document)
+                || !fields.body_fingerprint.is_string()
+                || !fields.patch_digest.is_string()
             {
                 return Err(Validation(
                     "A current review document and patch identity are required.",
                 ));
             }
-            for key in ["file", "document", "bodyFingerprint", "patchDigest"] {
-                put(key, field(key).clone());
-            }
+            put("file", json!(fields.file));
+            put("document", fields.document.clone());
+            put("bodyFingerprint", fields.body_fingerprint.clone());
+            put("patchDigest", fields.patch_digest.clone());
             put("mode", json!(mode));
-            let context = field("contextLines");
+            let context = &fields.context_lines;
             put(
                 "contextLines",
                 if context.is_number() {
@@ -116,13 +122,16 @@ pub(super) fn request_fields(
             );
         }
         GetComparisonSnapshot => {
-            let from = revision(field("from"), false);
-            let to = if field("to").get("kind").and_then(Value::as_str) == Some("working-tree") {
+            let from = revision(&fields.from, false);
+            let to = if working_tree(&fields.to).is_some() {
                 Some(json!({"kind": "working-tree"}))
             } else {
-                revision(field("to"), false)
+                revision(&fields.to, false)
             };
-            let mode = text("mode").filter(|mode| matches!(*mode, "direct" | "merge-base"));
+            let mode = fields
+                .mode
+                .as_str()
+                .filter(|mode| matches!(*mode, "direct" | "merge-base"));
             let (Some(from), Some(to), Some(mode)) = (from, to, mode) else {
                 return Err(Validation(
                     "Missing or invalid comparison endpoints, project, or mode.",
@@ -141,11 +150,10 @@ pub(super) fn request_fields(
             put("bodyCandidateCount", json!(candidates));
         }
         GetComparisonFreshness => {
-            let from = revision(field("from"), true);
-            let to = revision(field("to"), true).or_else(|| {
-                let to = field("to");
-                if to.get("kind")?.as_str()? != "working-tree" { return None; }
-                Some(json!({"kind": "working-tree", "fingerprint": nonempty(to.get("fingerprint")?)?}))
+            let from = revision(&fields.from, true);
+            let to = revision(&fields.to, true).or_else(|| {
+                let tree = working_tree(&fields.to)?;
+                Some(json!({"kind":"working-tree","fingerprint":nonempty(&tree.fingerprint)?}))
             });
             let (Some(from), Some(to)) = (from, to) else {
                 return Err(Validation(
@@ -160,6 +168,29 @@ pub(super) fn request_fields(
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Selection {
+    line_indices: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+struct Endpoint {
+    kind: String,
+    #[serde(default)]
+    revision: Value,
+    #[serde(default)]
+    hash: Value,
+    #[serde(default)]
+    fingerprint: Value,
+}
+
+fn working_tree(value: &Value) -> Option<Endpoint> {
+    value.as_object()?;
+    let endpoint = Endpoint::deserialize(value).ok()?;
+    (endpoint.kind == "working-tree").then_some(endpoint)
+}
+
 fn nonempty(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| !text.is_empty())
 }
@@ -170,14 +201,16 @@ fn nonnegative_integer(value: &Value) -> Option<u64> {
 }
 
 fn revision(value: &Value, require_hash: bool) -> Option<Value> {
-    if value.get("kind")?.as_str()? != "revision" {
+    value.as_object()?;
+    let endpoint = Endpoint::deserialize(value).ok()?;
+    if endpoint.kind != "revision" {
         return None;
     }
-    let revision = nonempty(value.get("revision")?)?;
+    let revision = nonempty(&endpoint.revision)?;
     if !require_hash {
         return Some(json!({"kind": "revision", "revision": revision}));
     }
-    let hash = value.get("hash")?.as_str()?;
+    let hash = endpoint.hash.as_str()?;
     if !(40..=64).contains(&hash.len())
         || !hash
             .bytes()

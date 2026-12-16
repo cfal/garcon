@@ -371,21 +371,6 @@ pub(crate) struct Executor {
 }
 
 impl Executor {
-    #[cfg(test)]
-    pub(crate) async fn start(options: ExecutorOptions) -> ExecutorResult<Self> {
-        Self::start_with_integrations(options, &default_agent_integrations()).await
-    }
-
-    #[cfg(test)]
-    async fn start_with_integrations(
-        options: ExecutorOptions,
-        classes: &[&dyn AgentIntegrationClass],
-    ) -> ExecutorResult<Self> {
-        let executor = Self::build_unstarted(options, classes, &WorkerCoordination::default())?;
-        executor.api.integrations.start().await?;
-        Ok(executor)
-    }
-
     fn build_unstarted(
         options: ExecutorOptions,
         classes: &[&dyn AgentIntegrationClass],
@@ -504,24 +489,6 @@ impl Executor {
             lifetime,
         });
         Ok(Self { api })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn api(&self) -> Rc<dyn ExecutionRuntimeApi> {
-        self.api.clone()
-    }
-
-    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-    pub(crate) async fn start_shell_for_test(
-        options: ExecutorOptions,
-    ) -> ExecutorResult<(Self, Rc<ExecutorApi>)> {
-        let shell = default_agent_integrations()
-            .into_iter()
-            .find(|integration| integration.integration_id() == "shell")
-            .expect("Shell is in the fixture platform's worker roster");
-        let executor = Self::start_with_integrations(options, &[shell]).await?;
-        let api = Rc::clone(&executor.api);
-        Ok((executor, api))
     }
 
     pub(crate) async fn serve(
@@ -1212,6 +1179,38 @@ mod tests {
 
     use super::*;
 
+    impl Executor {
+        pub(crate) async fn start(options: ExecutorOptions) -> ExecutorResult<Self> {
+            Self::start_with_integrations(options, &default_agent_integrations()).await
+        }
+
+        async fn start_with_integrations(
+            options: ExecutorOptions,
+            classes: &[&dyn AgentIntegrationClass],
+        ) -> ExecutorResult<Self> {
+            let executor = Self::build_unstarted(options, classes, &WorkerCoordination::default())?;
+            executor.api.integrations.start().await?;
+            Ok(executor)
+        }
+
+        pub(crate) fn api(&self) -> Rc<dyn ExecutionRuntimeApi> {
+            self.api.clone()
+        }
+
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        pub(crate) async fn start_shell_for_test(
+            options: ExecutorOptions,
+        ) -> ExecutorResult<(Self, Rc<ExecutorApi>)> {
+            let shell = default_agent_integrations()
+                .into_iter()
+                .find(|integration| integration.integration_id() == "shell")
+                .expect("Shell is in the fixture platform's worker roster");
+            let executor = Self::start_with_integrations(options, &[shell]).await?;
+            let api = Rc::clone(&executor.api);
+            Ok((executor, api))
+        }
+    }
+
     type LifecycleEvents = Rc<RefCell<Vec<(String, &'static str)>>>;
 
     struct ObservedIntegration<'a> {
@@ -1319,6 +1318,7 @@ mod tests {
                     .collect::<Vec<_>>();
                 assert_eq!(*events.borrow(), expected);
                 let api = executor.api();
+                assert!(Rc::ptr_eq(&api, &executor.api()));
                 api.dispose().await.unwrap();
                 api.dispose().await.unwrap();
                 let mut stopped = events.borrow()[expected.len()..].to_vec();

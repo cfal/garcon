@@ -109,9 +109,9 @@ impl TranscriptLedgerStore {
 }
 
 impl TranscriptLedgerStore {
-    fn require_writable_installed(&self, key: &LedgerKey) -> LedgerResult<()> {
+    fn require_writable_installed(&self, key: &LedgerKey) -> Result<(), LedgerError> {
         match self.state.borrow().connections.entries.get(key.chat_id()) {
-            Some(entry) => require_writable_ledger(entry).map_err(Into::into),
+            Some(entry) => require_writable_ledger(entry),
             None => Ok(()),
         }
     }

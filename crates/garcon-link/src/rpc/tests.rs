@@ -79,6 +79,42 @@ pub(super) fn pair_with_loggers(
 }
 
 #[tokio::test]
+async fn a_call_observer_can_detach_before_deadline_validation() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (controller, worker) = pair(
+                "call-observer",
+                RpcLane::Primary,
+                Default::default(),
+                Default::default(),
+            );
+            let weak = Rc::downgrade(&controller);
+            let observer: CallObserver = Rc::new(move |method, options| {
+                assert_eq!(method, RpcMethod::ExecutionRunningSessions);
+                assert!(matches!(options.timeout, RpcTimeout::Milliseconds(0)));
+                weak.upgrade().unwrap().before_call.borrow_mut().take();
+            });
+            controller.before_call.replace(Some(observer));
+            let result = controller
+                .call(
+                    "fixture",
+                    RpcMethod::ExecutionRunningSessions,
+                    Opaque::default(),
+                    RpcCallOptions {
+                        timeout: RpcTimeout::Milliseconds(0),
+                        ..Default::default()
+                    },
+                )
+                .await;
+            assert!(result.is_err());
+            assert!(controller.before_call.borrow().is_none());
+            controller.transport.close(None);
+            worker.transport.close(None);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn rpc_is_active_only_while_activated_connected_and_not_retired() {
     tokio::task::LocalSet::new()
         .run_until(async {

@@ -146,14 +146,14 @@ impl SessionCommands {
         })
     }
 
-    fn abandon_deletion(&self, chat_id: &str) {
+    fn abandon_deletion(&self, chat_id: &ChatId) {
         let _ = contain_sync("execution.deletion.rollback", || {
             if !self.support.chats.has_chat(chat_id) {
                 return;
             }
             let logger = create_logger("commands:sessions");
             let ledger = self.ledger.clone();
-            let chat = chat_id.to_owned();
+            let chat = chat_id.clone();
             let fence_logger = logger.clone();
             spawn_started_contained(
                 "execution.deletion.fence",

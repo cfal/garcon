@@ -15,12 +15,19 @@ use tokio_util::sync::CancellationToken;
 
 use super::unavailable;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CloseBoundary {
+    Before,
+    After,
+}
+
+type CloseObserver = Arc<dyn Fn(CloseBoundary) + Send + Sync>;
+
 #[derive(Default)]
 pub(super) struct Session {
     lock: Arc<Mutex<()>>,
     close_failed: AtomicBool,
-    #[cfg(test)]
-    close_hook: std::sync::OnceLock<testing::Hook>,
+    close_observer: std::sync::OnceLock<CloseObserver>,
 }
 
 impl Session {
@@ -86,16 +93,14 @@ impl Database {
             },
             |_| true,
             move |db| {
-                #[cfg(test)]
-                if let Some(hook) = guard.session.close_hook.get() {
-                    hook(testing::CloseBoundary::Before);
+                if let Some(observe) = guard.session.close_observer.get() {
+                    observe(CloseBoundary::Before);
                 }
                 let result = close(db, &guard);
-                #[cfg(test)]
                 if result.is_ok()
-                    && let Some(hook) = guard.session.close_hook.get()
+                    && let Some(observe) = guard.session.close_observer.get()
                 {
-                    hook(testing::CloseBoundary::After);
+                    observe(CloseBoundary::After);
                 }
                 drop(guard);
                 result.map_err(io::Error::other)
@@ -167,21 +172,13 @@ fn close(db: Connection, guard: &SessionGuard) -> rusqlite::Result<()> {
 pub(super) mod testing {
     use std::sync::Arc;
 
-    use super::Session;
+    use super::{CloseObserver, Session};
     use crate::native_store::ShellNativeStore;
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub(in crate::native_store) enum CloseBoundary {
-        Before,
-        After,
-    }
-
-    pub(in crate::native_store) type Hook = Arc<dyn Fn(CloseBoundary) + Send + Sync>;
 
     pub(in crate::native_store) fn observe_close(
         store: &ShellNativeStore,
         session_id: &str,
-        hook: Hook,
+        observer: CloseObserver,
     ) -> Arc<Session> {
         let session = store
             .sessions
@@ -189,7 +186,7 @@ pub(super) mod testing {
             .entry(session_id.to_owned())
             .or_default()
             .clone();
-        assert!(session.close_hook.set(hook).is_ok());
+        assert!(session.close_observer.set(observer).is_ok());
         session
     }
 }

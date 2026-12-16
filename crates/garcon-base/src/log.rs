@@ -142,6 +142,56 @@ pub fn create_logger(scope: &str) -> ScopedLogger {
     ScopedLogger::with_sink(scope, configured_level(raw.as_deref()), Console)
 }
 
+pub struct PhaseTimer<S: Sink = Console> {
+    logger: ScopedLogger<S>,
+    phase: &'static str,
+    started: f64,
+    outcome: &'static str,
+}
+
+impl PhaseTimer {
+    pub fn start(scope: &'static str, phase: &'static str) -> Self {
+        Self::with_logger(create_logger(scope), phase)
+    }
+}
+
+impl<S: Sink> PhaseTimer<S> {
+    fn with_logger(logger: ScopedLogger<S>, phase: &'static str) -> Self {
+        let started = crate::performance_clock::performance_now_ms();
+        if should_log(LogMethod::Debug, logger.level) {
+            logger.debug(&format!("phase={phase} start_ms={started:.3}"));
+        }
+        Self {
+            logger,
+            phase,
+            started,
+            outcome: "cancelled",
+        }
+    }
+
+    pub fn finish(mut self, outcome: &'static str) {
+        self.outcome = outcome;
+    }
+
+    pub fn result<T, E>(self, result: Result<T, E>) -> Result<T, E> {
+        self.finish(if result.is_ok() { "ok" } else { "failed" });
+        result
+    }
+}
+
+impl<S: Sink> Drop for PhaseTimer<S> {
+    fn drop(&mut self) {
+        if !should_log(LogMethod::Debug, self.logger.level) {
+            return;
+        }
+        let elapsed = crate::performance_clock::performance_now_ms() - self.started;
+        self.logger.debug(&format!(
+            "phase={} outcome={} elapsed_ms={elapsed:.3}",
+            self.phase, self.outcome
+        ));
+    }
+}
+
 pub fn create_agent_logger(scope: &str) -> Rc<dyn AgentLogger> {
     Rc::new(AgentLoggerAdapter(create_logger(scope)))
 }
@@ -272,6 +322,33 @@ mod tests {
 
     fn logger(level: LogLevel, console: &RecordedConsole) -> ScopedLogger<&RecordedConsole> {
         ScopedLogger::with_sink("test", level, console)
+    }
+
+    #[test]
+    fn phase_timer_reports_success_failure_and_cancellation() {
+        let console = RecordedConsole::default();
+        let start = || PhaseTimer::with_logger(logger(LogLevel::Debug, &console), "open");
+        assert_eq!(start().result(Ok::<_, ()>(42)), Ok(42));
+        assert_eq!(start().result(Err::<(), _>("failed")), Err("failed"));
+        drop(start());
+        let lines = console.written(LogMethod::Debug);
+        assert_eq!(lines.len(), 6);
+        for (pair, outcome) in lines
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(["ok", "failed", "cancelled"])
+        {
+            assert!(pair[0].starts_with("[test] phase=open start_ms="));
+            assert!(
+                pair[1].starts_with(&format!("[test] phase=open outcome={outcome} elapsed_ms="))
+            );
+        }
+        drop(PhaseTimer::with_logger(
+            logger(LogLevel::Info, &console),
+            "quiet",
+        ));
+        assert_eq!(console.count(LogMethod::Debug), 6);
     }
 
     #[test]

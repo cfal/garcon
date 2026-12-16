@@ -3,7 +3,7 @@
 use std::os::unix::fs::symlink;
 use std::rc::Rc;
 
-use garcon_agent_shell::catalog::{SHELL_FAMILIES, ShellCatalog, discover_shells, require_shell};
+use garcon_agent_shell::catalog::{SHELL_FAMILIES, ShellCatalog, require_shell_async};
 use garcon_interface::{
     errors::AgentIntegrationError,
     services::{AgentCatalog, AgentCatalogRequest},
@@ -16,19 +16,35 @@ async fn discovers_only_supported_shell_families() {
     for family in ["sh", "bash", "zsh", "fish", "pwsh"] {
         symlink(std::env::current_exe().unwrap(), root.path().join(family)).unwrap();
     }
-    let environment = TestEnvironment::new([("PATH", root.path().to_str().unwrap())]);
+    let environment = Rc::new(TestEnvironment::new([(
+        "PATH",
+        root.path().to_str().unwrap(),
+    )]));
+    let catalog = ShellCatalog {
+        environment: environment.clone(),
+    };
+    let snapshot = catalog.snapshot(catalog_request()).await.unwrap();
     assert_eq!(
-        discover_shells(&environment)
-            .unwrap()
-            .into_iter()
-            .map(|shell| (shell.family, shell.executable))
+        snapshot
+            .models
+            .iter()
+            .map(|model| model.value.as_str())
             .collect::<Vec<_>>(),
         SHELL_FAMILIES
             .into_iter()
-            .map(|family| (family, root.path().join(family.as_str())))
+            .map(|family| family.as_str())
+            .chain(["notes", "notes-markdown"])
             .collect::<Vec<_>>()
     );
-    let error = require_shell(&environment, "pwsh")
+    for family in SHELL_FAMILIES {
+        let shell = require_shell_async(environment.as_ref(), family.as_str())
+            .await
+            .unwrap();
+        assert_eq!(shell.family, family);
+        assert_eq!(shell.executable, root.path().join(family.as_str()));
+    }
+    let error = require_shell_async(environment.as_ref(), "pwsh")
+        .await
         .err()
         .and_then(|error| error.downcast::<AgentIntegrationError>().ok())
         .expect("pwsh is not a supported family");
@@ -57,16 +73,17 @@ async fn treats_empty_catalog_shell_preferences_as_explicit() {
         let catalog = ShellCatalog {
             environment: Rc::new(TestEnvironment::new(variables)),
         };
-        let catalog = catalog
-            .snapshot(AgentCatalogRequest {
-                strict: true,
-                require_native_discovery: None,
-                signal: Default::default(),
-                timeout_ms: None,
-                dispatch_deadline: None,
-            })
-            .await
-            .unwrap();
+        let catalog = catalog.snapshot(catalog_request()).await.unwrap();
         assert_eq!(catalog.default_model, expected);
+    }
+}
+
+fn catalog_request() -> AgentCatalogRequest {
+    AgentCatalogRequest {
+        strict: true,
+        require_native_discovery: None,
+        signal: Default::default(),
+        timeout_ms: None,
+        dispatch_deadline: None,
     }
 }

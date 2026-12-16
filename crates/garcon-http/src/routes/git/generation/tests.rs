@@ -300,3 +300,21 @@ async fn stops_automatic_configuration_discovery_when_the_request_is_cancelled()
         })
         .await;
 }
+
+#[test]
+fn commit_generation_requires_nonempty_paths_without_trimming() {
+    for input in [
+        json!(["repo", ["file"]]),
+        json!({"project":"","files":["path"]}),
+        json!({"project":"repo","files":[]}),
+        json!({"project":"repo","files":["path",""]}),
+        json!({"project":"repo","files":[null]}),
+    ] {
+        assert!(commit_input(&input).is_err());
+    }
+    let input = commit_input(&json!({"project":" ", "files":[" a ", " a "]}))
+        .ok()
+        .unwrap();
+    assert_eq!(input.project, " ");
+    assert_eq!(input.files, [" a ", " a "]);
+}

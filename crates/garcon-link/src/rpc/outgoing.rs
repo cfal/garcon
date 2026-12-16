@@ -279,12 +279,9 @@ impl ExecutorRpc {
         options: RpcCallOptions,
     ) -> Result<oneshot::Receiver<RpcResult>, SessionError> {
         use AgentDeliveryOutcome::NotDispatched;
-        #[cfg(feature = "test-support")]
-        {
-            let hook = self.test_before_call.borrow().clone();
-            if let Some(hook) = hook {
-                hook(method, &options);
-            }
+        let observer = self.before_call.borrow().clone();
+        if let Some(observe) = observer {
+            observe(method, &options);
         }
         let timeout = match options.timeout {
             RpcTimeout::Default => Some(DEFAULT_RPC_TIMEOUT_MS),

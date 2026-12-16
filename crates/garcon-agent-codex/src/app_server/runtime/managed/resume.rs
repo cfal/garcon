@@ -25,9 +25,7 @@ type OpeningClient = (CodexAppServerClient, CodexClientEvents);
 
 impl CodexAppServerRuntime {
     pub(crate) fn retains_thread(&self, chat: &str, id: &str) -> bool {
-        self.0
-            .sources
-            .borrow()
+        self.sources()
             .latest_for_chat(chat)
             .is_some_and(|source| source.thread_id == id)
     }
@@ -38,13 +36,7 @@ impl CodexAppServerRuntime {
 
     pub async fn compact(&self, request: CodexResumeRequest) -> ExecutorResult<()> {
         request.execution.assert_open()?;
-        if self
-            .0
-            .sources
-            .borrow()
-            .active(&request.agent_session_id)
-            .is_some()
-        {
+        if self.sources().active(&request.agent_session_id).is_some() {
             return Err("Cannot compact while a Codex turn is active".into());
         }
         self.resume_admitted(request, ResumeAction::Compaction)
@@ -202,9 +194,7 @@ impl CodexAppServerRuntime {
             request.execution.activation.codex_config.as_ref(),
         );
         let retained = self
-            .0
-            .sources
-            .borrow()
+            .sources()
             .latest_for_chat(&chat_id)
             .filter(|source| source.thread_id == thread_id);
         let path_changed = retained.as_ref().is_some_and(|source| {
@@ -344,15 +334,13 @@ impl CodexAppServerRuntime {
             operation: execution.operation.clone(),
         });
         source.interrupt.clear();
-        let retired = self.0.sources.borrow_mut().activate(source.clone());
+        let retired = self.0.state.borrow_mut().sources.activate(source.clone());
         drop(retired);
         Ok(source.clone())
     }
 
     fn is_retained(&self, source: &Rc<CodexSessionSource>) -> bool {
-        self.0
-            .sources
-            .borrow()
+        self.sources()
             .latest_for_chat(&source.chat_id)
             .is_some_and(|current| Rc::ptr_eq(&current, source))
     }

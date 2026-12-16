@@ -402,6 +402,21 @@ async fn dropping_a_compromised_lease_leaves_the_directory_alone() {
 }
 
 #[tokio::test]
+async fn each_lock_directory_gets_its_own_timestamp_probe() {
+    let root = tempfile::tempdir().unwrap();
+    let clock = ManualClock::new(1_700_000_000_000);
+    let stale = Duration::from_secs(30);
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    let (initial, _) = acquire_lock(&first, stale, &clock).await.unwrap();
+    clock.advance(60_000);
+    let (later, _) = acquire_lock(&second, stale, &clock).await.unwrap();
+    assert_eq!(later - initial, 60_000);
+    assert_eq!(modified_ms(&first).await.unwrap(), initial);
+    assert_eq!(modified_ms(&second).await.unwrap(), later);
+}
+
+#[tokio::test]
 async fn retries_stale_lock_creation_but_leaves_nonempty_directories_alone() {
     let root = tempfile::tempdir().unwrap();
     let lock = root.path().join(WORKSPACE_LOCK_NAME);

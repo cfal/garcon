@@ -6,13 +6,15 @@ use crate::agent_integration::{AgentSettingsEnvelope, parse_agent_settings_envel
 use crate::agent_settings::normalize_agent_settings;
 use crate::agents::has_agent_execution_metadata;
 use crate::api_providers::ApiProtocol;
-use crate::chat_modes::{PermissionMode, ThinkingMode, is_permission_mode, is_thinking_mode};
+use crate::chat_modes::{PermissionMode, ThinkingMode, is_thinking_mode};
+use crate::command_request_validation::present;
 use crate::execution_defaults::{
     execution_defaults_for_agent, is_permission_mode_supported, is_thinking_mode_supported,
     normalize_supported_permission_mode, normalize_supported_thinking_mode,
 };
 use crate::models::validate_model_effort;
 use crate::settings::RemoteExecutionDefaults;
+use crate::strict_json;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -134,15 +136,36 @@ fn available_values(label: &str, values: &[Value]) -> String {
 }
 
 fn api_protocol(value: &Value) -> Option<ApiProtocol> {
-    match value.as_str()? {
-        "anthropic-messages" => Some(ApiProtocol::AnthropicMessages),
-        "openai-compatible" => Some(ApiProtocol::OpenAiCompatible),
-        _ => None,
-    }
+    strict_json::decode(value).ok()
 }
 
-fn validated_list<T>(value: &Value, parse: fn(&Value) -> Option<T>) -> Option<Vec<T>> {
-    value.as_array()?.iter().map(parse).collect()
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentFields {
+    supported_permission_modes: Vec<PermissionMode>,
+    supported_thinking_modes: Vec<ThinkingMode>,
+    supported_protocols: Vec<ApiProtocol>,
+    #[serde(rename = "defaultModel")]
+    _default_model: String,
+    #[serde(rename = "acceptsApiProviderEndpoints")]
+    _accepts_api_provider_endpoints: bool,
+    #[serde(rename = "requiresStrictModelDiscovery")]
+    _requires_strict_model_discovery: bool,
+}
+
+#[derive(Deserialize)]
+struct ModelFields {
+    value: String,
+    #[serde(rename = "label")]
+    _label: String,
+    #[serde(rename = "apiProviderId", default, deserialize_with = "present")]
+    _api_provider_id: Option<String>,
+    #[serde(rename = "endpointId", default, deserialize_with = "present")]
+    _endpoint_id: Option<String>,
+    #[serde(rename = "rawModel", default, deserialize_with = "present")]
+    _raw_model: Option<String>,
+    #[serde(rename = "protocol", default, deserialize_with = "present")]
+    _protocol: Option<ApiProtocol>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -192,17 +215,12 @@ pub fn require_catalog_agent(
     if !has_agent_execution_metadata(raw) || !raw["models"].is_array() {
         return Err(invalid());
     }
-    let permission_modes =
-        validated_list(&raw["supportedPermissionModes"], is_permission_mode).ok_or_else(invalid)?;
-    let thinking_modes =
-        validated_list(&raw["supportedThinkingModes"], is_thinking_mode).ok_or_else(invalid)?;
-    let protocols = validated_list(&raw["supportedProtocols"], api_protocol).ok_or_else(invalid)?;
-    if !raw["defaultModel"].is_string()
-        || !raw["acceptsApiProviderEndpoints"].is_boolean()
-        || !raw["requiresStrictModelDiscovery"].is_boolean()
-    {
-        return Err(invalid());
-    }
+    let AgentFields {
+        supported_permission_modes: permission_modes,
+        supported_thinking_modes: thinking_modes,
+        supported_protocols: protocols,
+        ..
+    } = strict_json::decode(raw).map_err(|_| invalid())?;
     let default_settings = default_settings
         .filter(|settings| settings.owner_id == agent_id)
         .ok_or_else(invalid)?;
@@ -232,18 +250,11 @@ pub fn require_catalog_models(agent: &Value) -> Result<&[Value], StartSelectionE
         )
     };
     let models = agent["models"].as_array().ok_or_else(invalid)?;
-    let valid = models.iter().all(|model| {
-        field(model, "value").is_some_and(|value| !value.is_empty())
-            && field(model, "label").is_some()
-            && ["apiProviderId", "endpointId", "rawModel"]
-                .iter()
-                .all(|key| model.get(key).is_none_or(Value::is_string))
-            && model
-                .get("protocol")
-                .is_none_or(|value| api_protocol(value).is_some())
-    });
-    if !valid {
-        return Err(invalid());
+    for model in models {
+        let fields: ModelFields = strict_json::decode(model).map_err(|_| invalid())?;
+        if fields.value.is_empty() {
+            return Err(invalid());
+        }
     }
     Ok(models)
 }
@@ -733,6 +744,26 @@ mod tests {
         RemoteExecutionDefaults {
             global,
             by_agent: Default::default(),
+        }
+    }
+
+    #[test]
+    fn checks_model_fields_only_when_models_are_requested() {
+        let mut reply = catalog();
+        reply["catalog"]["agents"][0]["models"][0]["endpointId"] = Value::Null;
+        let agent = require_catalog_agent(&reply, "codex").unwrap();
+        assert!(require_catalog_models(agent.as_value()).is_err());
+        for bad in [json!({"default":null}), json!(0), json!(null)] {
+            reply["catalog"]["agents"][0]["supportedPermissionModes"] = json!([bad]);
+            assert!(require_catalog_agent(&reply, "codex").is_err());
+        }
+        for bad in [
+            json!({"openai-compatible":null}),
+            json!("other"),
+            json!(null),
+        ] {
+            let model = json!({"value":"native","label":"","protocol":bad});
+            assert!(require_catalog_models(&json!({"models":[model]})).is_err());
         }
     }
 
