@@ -156,7 +156,7 @@ struct ManagedRuntime {
     capacity_retry_delays: Vec<Duration>,
     idle_purger: IdleSessionPurger,
     retained_source_idle_ms: i64,
-    retained_source_purge_interval_ms: u64,
+    retained_source_purge_interval: Duration,
     attachment_directories: TaskTracker,
 }
 
@@ -249,7 +249,9 @@ impl CodexAppServerRuntime {
                 .collect(),
             idle_purger: IdleSessionPurger::default(),
             retained_source_idle_ms: options.retained_source_idle_ms,
-            retained_source_purge_interval_ms: options.retained_source_purge_interval_ms,
+            retained_source_purge_interval: Duration::from_millis(
+                options.retained_source_purge_interval_ms,
+            ),
             attachment_directories: TaskTracker::new(),
         }))
     }
@@ -1205,13 +1207,14 @@ impl CodexAppServerRuntime {
             return;
         }
         let runtime = Rc::downgrade(&self.0);
-        self.0
-            .idle_purger
-            .start(self.0.retained_source_purge_interval_ms, move || {
+        self.0.idle_purger.start(
+            self.0.retained_source_purge_interval.as_millis() as u64,
+            move || {
                 if let Some(runtime) = runtime.upgrade() {
                     Self(runtime).purge_idle_sources();
                 }
-            });
+            },
+        );
     }
 
     fn purge_idle_sources(&self) {
@@ -1438,6 +1441,22 @@ fn initial_thread_settings(
 mod tests {
     use super::*;
     use crate::app_server::client::CodexAppServerClientOptions;
+
+    #[test]
+    fn retains_the_configured_purge_period_in_milliseconds() {
+        for millis in [0, 5, 1_501, u64::MAX] {
+            let mut options = CodexAppServerRuntimeOptions::new(
+                Rc::new(|_, _, _| unreachable!()),
+                Rc::new(String::new),
+            );
+            options.retained_source_purge_interval_ms = millis;
+            let runtime = CodexAppServerRuntime::new(options);
+            assert_eq!(
+                runtime.0.retained_source_purge_interval,
+                Duration::from_millis(millis)
+            );
+        }
+    }
 
     #[test]
     fn factory_reentry_can_close_admission_before_reader_registration() {
