@@ -37,6 +37,7 @@
 		effort,
 		bypass,
 		disabled,
+		executionSettingsLocked = false,
 		align,
 		side,
 	}: ComposerToolbarSettings & {
@@ -46,12 +47,14 @@
 		onExecutorMeasure: (width: number) => void;
 		bypass: boolean;
 		disabled: boolean;
+		executionSettingsLocked?: boolean;
 		align: 'start' | 'end';
 		side: 'top' | 'bottom';
 	} = $props();
 	let menuTrigger = $state<HTMLElement | null>(null);
 	let picker = $state<ModelSelectorPopover>();
 	const menu = new OverflowMenuState(() => picker?.dismissPicker());
+	const executionSettingsDisabled = $derived(disabled || executionSettingsLocked);
 	export const closeOverflow = menu.closeThen;
 	const folded = $derived(layout.foldedSettings);
 	const hiddenBypass = $derived(
@@ -96,7 +99,7 @@
 			{placement}
 			{align}
 			{side}
-			{disabled}
+			disabled={executionSettingsDisabled}
 		/>
 	{:else if id === 'permission'}
 		<ComposerModeControl
@@ -106,7 +109,7 @@
 			{placement}
 			{align}
 			{side}
-			{disabled}
+			disabled={executionSettingsDisabled}
 		/>
 	{:else if id === 'script-permission' && scriptPermission}
 		{@const settings = scriptPermission}
@@ -166,7 +169,7 @@
 		{@const descriptor = agentSettings.descriptors.find((item) => `agent:${item.key}` === id)}
 		{#if descriptor}
 			<svelte:boundary>
-				<AgentSettingControl settings={agentSettings} {descriptor} {placement} {align} {side} {disabled} />
+				<AgentSettingControl settings={agentSettings} {descriptor} {placement} {align} {side} disabled={executionSettingsDisabled} />
 				{#snippet failed()}{/snippet}
 			</svelte:boundary>
 		{/if}

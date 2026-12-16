@@ -37,6 +37,7 @@ struct TestPorts {
     project_available: Cell<bool>,
     attachment_supported: Cell<bool>,
     publish_works: Cell<bool>,
+    owner_changed: Cell<bool>,
     wake_after_load: RefCell<Option<TcpStream>>,
     effects: RefCell<Vec<Value>>,
 }
@@ -70,6 +71,14 @@ impl ChatExecutionControlRepository for TestPorts {
 }
 
 impl ChatExecutionControlOperationsHost for TestPorts {
+    fn queued_owner_differs(
+        &self,
+        _: &str,
+        _: &garcon_contract::chat_command_contracts::AgentHandoffTarget,
+    ) -> bool {
+        self.owner_changed.get()
+    }
+
     fn chat_exists(&self, chat: &str) -> bool {
         self.record(json!(["exists", chat]));
         self.exists.get()
@@ -105,11 +114,11 @@ impl ChatExecutionControlOperationsHost for TestPorts {
 
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for TestPorts {
-    async fn assert_available(
+    async fn resolve_available(
         &self,
         chat: &str,
         deadline: Option<f64>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<String> {
         self.record(json!(["project", chat, deadline]));
         if !self.project_available.get() {
             return Err(Box::new(DomainError::new_project_unavailable(
@@ -117,7 +126,7 @@ impl ProjectAdmissionPort for TestPorts {
                 ProjectUnavailableReason::NotFound,
             )));
         }
-        Ok(())
+        Ok("/workspace".into())
     }
 }
 
@@ -156,6 +165,7 @@ impl Harness {
             project_available: Cell::new(true),
             attachment_supported: Cell::new(true),
             publish_works: Cell::new(true),
+            owner_changed: Cell::new(false),
             wake_after_load: RefCell::new(None),
             effects: RefCell::new(Vec::new()),
         });
@@ -247,6 +257,7 @@ async fn trace(steps: &Value) -> Result<Value, CaseError> {
                 ops.create(
                     chat,
                     &QueueEntryInput {
+                        owner: None,
                         content: typed(&arg["content"])?,
                         images: images(&arg["images"])?,
                         command: typed(&arg["command"])?,
@@ -400,6 +411,7 @@ fn control_operations_recordings() {
 
 fn create_input(entry: &str, images: Vec<AgentCommandImage>) -> QueueEntryInput {
     QueueEntryInput {
+        owner: None,
         content: "queued work".into(),
         images,
         submission: None,
@@ -903,6 +915,8 @@ async fn queues_a_steer_ahead_of_queued_turns_and_publishes_it_once() {
         entry_id: "steer".into(),
     };
     let submission = StoredQueueSubmissionIdentity {
+        expected_queue_destination: None,
+        handoff: None,
         client_message_id: "message-steer".into(),
         transcript_view_id: "view".into(),
         excluded_resend_ordinals: None,
@@ -947,6 +961,54 @@ async fn queues_a_steer_ahead_of_queued_turns_and_publishes_it_once() {
             json!(["publish", "chat", 2, 2])
         ]
     );
+}
+
+#[tokio::test]
+async fn marking_a_steer_rechecks_the_pinned_owner_without_reordering() {
+    let harness = Harness::new();
+    let ops = &harness.operations;
+    ops.create("chat", &create_input("first", vec![]), None)
+        .await
+        .unwrap();
+    let request: garcon_contract::chat_command_contracts::AgentHandoffRequest =
+        serde_json::from_value(json!({
+            "expectedAgentOwnershipEpoch": "epoch",
+            "target": { "agentId": "synthetic", "model": "original", "executorId": "local" }
+        }))
+        .unwrap();
+    let mut input = create_input("second", vec![]);
+    input.owner = Some(QueueOwnerPlan {
+        entry: request.target,
+        pin_inherited: None,
+    });
+    ops.create("chat", &input, None).await.unwrap();
+    let before = ops.read("chat").await.unwrap();
+    let observed = ObservedQueueEntry {
+        entry_id: before.entries[1].id.clone(),
+        expected_revision: before.entries[1].revision,
+        expected_reorder_revision: before.reorder_revision,
+    };
+    let mut holder = Box::pin(
+        harness
+            .lock
+            .run_exclusive("chat:chat", future::pending::<()>, None),
+    );
+    assert!(futures::poll!(&mut holder).is_pending());
+    let mut mark = Box::pin(ops.mark_steer("chat", &observed));
+    assert!(futures::poll!(&mut mark).is_pending());
+    harness.ports.owner_changed.set(true);
+    drop(holder);
+    let error = mark.await.unwrap_err();
+    let reserve_error = ops.reserve_steer("chat", &observed).await.unwrap_err();
+    assert_eq!(
+        as_domain_error(reserve_error.as_ref()).unwrap().code,
+        ErrorCode::OPERATION_UNSUPPORTED
+    );
+    assert_eq!(
+        as_domain_error(error.as_ref()).unwrap().code,
+        ErrorCode::OPERATION_UNSUPPORTED
+    );
+    assert_eq!(ops.read("chat").await.unwrap(), before);
 }
 
 #[tokio::test]

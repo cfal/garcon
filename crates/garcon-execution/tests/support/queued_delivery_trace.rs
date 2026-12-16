@@ -87,8 +87,8 @@ impl ChatExecutionControlOperationsHost for Fake {
 
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for Fake {
-    async fn assert_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<()> {
-        Ok(())
+    async fn resolve_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<String> {
+        Ok("/workspace".into())
     }
 }
 
@@ -319,6 +319,7 @@ pub(crate) async fn trace(spec: &Value) -> Value {
             .create(
                 CHAT,
                 &QueueEntryInput {
+                    owner: None,
                     content: "future turn".into(),
                     images: (spec["images"] == true).then(image).into_iter().collect(),
                     submission: None,
@@ -344,6 +345,8 @@ pub(crate) async fn trace(spec: &Value) -> Value {
                     entry_id: key,
                 },
                 &StoredQueueSubmissionIdentity {
+                    expected_queue_destination: None,
+                    handoff: None,
                     client_message_id: format!("message-{index}"),
                     transcript_view_id: VIEW.into(),
                     excluded_resend_ordinals: None,

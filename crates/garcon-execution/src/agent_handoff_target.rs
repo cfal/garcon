@@ -41,9 +41,11 @@ pub(crate) type InspectHandoffProject =
         ExecutorCallOptions,
     ) -> LocalBoxFuture<'static, ExecutionOperationResult<ProjectResolution>>;
 
+#[derive(Clone, Copy)]
 pub(crate) enum HandoffKind {
     Switch,
     FreshSession,
+    QueueSelection,
 }
 
 pub struct AgentHandoffTargetResolver {
@@ -95,7 +97,6 @@ impl AgentHandoffTargetResolver {
                 409,
             ));
         }
-        let fresh = matches!(kind, HandoffKind::FreshSession);
         let requested = &input.handoff.target;
         let executor_id = effective_executor_id(
             requested
@@ -103,16 +104,36 @@ impl AgentHandoffTargetResolver {
                 .as_deref()
                 .or(input.chat.executor_id.as_deref()),
         );
-        if !fresh
+        let same_integration = matches!(kind, HandoffKind::Switch)
             && requested.agent_id == input.chat.agent_id
-            && executor_id == effective_executor_id(input.chat.executor_id.as_deref())
-        {
-            return Err(domain(
+            && executor_id == effective_executor_id(input.chat.executor_id.as_deref());
+        let unchanged = || {
+            domain(
                 ErrorCode::VALIDATION_FAILED,
                 "A handoff target must differ from the current chat owner.",
                 400,
-            ));
+            )
+        };
+        let current_path = input.chat.project_path.as_str();
+        if same_integration
+            && requested.project_path.as_deref().unwrap_or(current_path) == current_path
+        {
+            return Err(unchanged());
         }
+        let target = self.resolve_destination(input, executor_id, kind).await?;
+        if same_integration && target.project_path.as_deref() == Some(current_path) {
+            return Err(unchanged());
+        }
+        Ok(target)
+    }
+
+    async fn resolve_destination(
+        &self,
+        input: ResolveHandoffTarget<'_>,
+        executor_id: String,
+        kind: HandoffKind,
+    ) -> ExecutionOperationResult<ResolvedAgentHandoffTarget> {
+        let requested = &input.handoff.target;
         let read = || read_before(Some(input.deadline), input.signal.cloned());
         let project = requested
             .project_path
@@ -249,7 +270,7 @@ impl AgentHandoffTargetResolver {
                 )
                 .await?;
         }
-        if fresh {
+        if matches!(kind, HandoffKind::FreshSession) {
             return Ok(ResolvedAgentHandoffTarget {
                 executor_id: input.chat.executor_id.clone(),
                 project_path: requested.project_path.clone(),

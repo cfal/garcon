@@ -138,6 +138,25 @@ describe('buildRouterStores', () => {
 		expect(stores.sessions.selectedChat).toBe(selectedChat);
 	});
 
+	it('routes plan mode to the running owner without changing the pending selection', () => {
+		const deps = depsFor(chatRecord({ permissionMode: 'acceptEdits' }));
+		const selection = {
+			agentId: 'codex', executorId: 'local', model: 'synthetic',
+			modelProtocol: null, apiProviderId: null, modelEndpointId: null,
+			permissionMode: 'default' as const, thinkingMode: 'none' as const,
+			agentSettings: { ownerId: 'codex', schemaVersion: 1, values: {} },
+		};
+		deps.conversationUi.pendingAgentHandoffs.set('chat-1', {
+			selection, request: { target: selection, expectedAgentOwnershipEpoch: 'epoch' },
+		});
+		deps.agentState.permissionMode = 'default';
+		const { agentSettings } = buildRouterStores(deps);
+		expect(agentSettings.permissionMode('chat-1')).toBe('acceptEdits');
+		agentSettings.setPermissionMode('chat-1', 'plan');
+		expect(deps.sessions.patchChat).toHaveBeenCalledWith('chat-1', { permissionMode: 'plan' });
+		expect(deps.agentState.permissionMode).toBe('default');
+	});
+
 	it('updates background plan mode without mutating selected composer settings', () => {
 		const deps = depsFor(chatRecord());
 		deps.sessions.byId['chat-2'] = chatRecord({ id: 'chat-2', permissionMode: 'acceptEdits' });

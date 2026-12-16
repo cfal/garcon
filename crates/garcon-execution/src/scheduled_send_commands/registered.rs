@@ -210,7 +210,11 @@ impl LockedScheduledSend for ScheduledSendCommands {
         input: QueueEntryCreateCommandRequest,
         deadline: f64,
     ) -> ExecutionOperationResult<String> {
-        Ok(self.queue.create_locked(input, deadline).await?.entry_id)
+        Ok(self
+            .queue
+            .create_scheduled_locked(input, deadline)
+            .await?
+            .entry_id)
     }
 
     async fn run(&self, input: ScheduledRun, deadline: f64) -> ExecutionOperationResult<()> {

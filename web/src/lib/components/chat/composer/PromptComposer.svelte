@@ -58,8 +58,7 @@
 	import {
 		applySlashCommand,
 		findSlashCommandTrigger,
-		isControllerSlashCommand,
-		isClearCommand,
+		chatCommandTarget,
 		parseSnippetCommand,
 	} from '$lib/chat/composer/slash-commands.js';
 	import { cn } from '$lib/utils/cn';
@@ -70,6 +69,7 @@
 	import { transientLayerAttachment } from '$lib/workspace/transient-layer-action.js';
 	import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id.js';
 	import ResendCandidateChips from './ResendCandidateChips.svelte';
+	import PendingAgentSwitchNotice from './PendingAgentSwitchNotice.svelte';
 	import { PromptComposerAttachmentController } from './prompt-composer-attachment-controller.js';
 	import { PromptComposerRefinementController } from './prompt-composer-refinement-controller.js';
 	import { PromptComposerFocusDelivery } from './prompt-composer-focus-delivery.svelte.js';
@@ -92,6 +92,11 @@
 		onExcludeResendCandidate,
 		missingSession,
 		directAdmissionPending = false,
+		pendingAgentSwitchLabel = null,
+		onCancelPendingAgentSwitch,
+		executionSettingsLocked = false,
+		inheritsQueuedOwner = false,
+		restoringQueuedSettings = false,
 		requiresQueuedSubmission = false,
 		isVisible = true,
 		isPresented: isPresentedOverride,
@@ -109,6 +114,10 @@
 	const executors = getExecutors();
 	const activeModel = activeComposerModel();
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(agentState.executorId));
+	const chatExecutorId = $derived(
+		sessions.selectedChat?.status === 'running' ? sessions.selectedChat.executorId ?? 'local' : null,
+	);
+	const chatCatalog = $derived(chatExecutorId ? rootModelCatalog.forExecutor(chatExecutorId) : modelCatalog);
 	const executionAgent = $derived(modelCatalog.getAgent(agentState.agentId));
 	const conversationInput = $derived(Boolean(executionAgent && executionAgent.executionPolicy !== 'literal'));
 	const executionKey = $derived(JSON.stringify([agentState.executorId, agentState.agentId, executionAgent?.executionPolicy]));
@@ -121,11 +130,20 @@
 	const providerAvailable = $derived(isCustomProviderSelectionAvailable(modelCatalog, agentState));
 	const filesAvailable = $derived(executors.filesAvailable(agentState.executorId));
 
-	$effect(() => {
-		if (!sessions.selectedChatId || !executors.isReady(agentState.executorId)) return;
-		const catalog = modelCatalog;
+	function refreshCatalog(catalog: typeof modelCatalog, executorId: string) {
+		if (!executors.isReady(executorId)) return;
 		void catalog.version;
 		untrack(() => void catalog.refreshIfStale());
+	}
+
+	$effect(() => {
+		if (sessions.selectedChatId && chatExecutorId) refreshCatalog(chatCatalog, chatExecutorId);
+	});
+
+	$effect(() => {
+		if (sessions.selectedChatId && (!chatExecutorId || chatCatalog !== modelCatalog)) {
+			refreshCatalog(modelCatalog, agentState.executorId);
+		}
 	});
 	const notifications = getNotifications();
 	const preambles = getPreambles();
@@ -274,7 +292,8 @@
 			onChooseProjectFolder &&
 			sessions.selectedChat &&
 			(sessions.selectedChat.status === 'draft' ||
-				modelCatalog.supportsUpdateProjectPath(sessions.selectedChat.agentId)),
+				(selectedProjectTarget?.kind === 'chat' &&
+					chatCatalog.supportsUpdateProjectPath(sessions.selectedChat.agentId))),
 		),
 	);
 	const noticePresentation = $derived.by<ComposerAvailabilityNoticePresentation | null>(() => {
@@ -595,33 +614,37 @@
 	const selectedIsProcessing = $derived(isChatProcessing(sessions.selectedChat));
 	const thinkingReducedMotion = $derived(selectedIsProcessing && localSettings.reduceMotion);
 	const capabilityAgentId = $derived(sessions.selectedChat?.agentId ?? agentState.agentId);
+	const chatAgent = $derived(chatCatalog.getAgent(capabilityAgentId));
 	const isDisabled = $derived(directAdmissionPending && sessions.selectedChat?.status === 'draft');
 	const canFormat = $derived(
 		isVisible && isPresented && !isDisabled && !promptTransformPending && !ui.composerEditorOpen,
 	);
-	const controllerCommand = $derived.by(() => {
-		if (sessions.selectedChat?.status !== 'running') return false;
-		if (isClearCommand(composerState.inputText)) return true;
-		return executionAgent !== null && isControllerSlashCommand(composerState.inputText, executionAgent.executionPolicy);
-	});
+	const commandTarget = $derived(sessions.selectedChat?.status === 'running'
+		? chatCommandTarget(composerState.inputText, chatAgent?.executionPolicy, chatCatalog.supportsFork(capabilityAgentId))
+		: null,
+	);
+	const commandChat = $derived(commandTarget === 'executor' ? sessions.selectedChat : null);
+	const targetUnavailable = $derived(commandChat
+		? !executors.isReady(commandChat.executorId ?? 'local') || !chatCatalog.isValidated ||
+			!isCustomProviderSelectionAvailable(chatCatalog, commandChat)
+		: !inheritsQueuedOwner && (!executionAgent || !executors.isReady(agentState.executorId) ||
+			!modelCatalog.isValidated || !providerAvailable),
+	);
 	const modelsLoading = $derived(
 		executors.isReady(agentState.executorId) && !modelCatalog.isValidated && !modelCatalog.error,
 	);
 	const sendTitle = $derived.by(() => {
-		if (modelsLoading && !controllerCommand) return m.chat_composer_loading_models();
-		if (requiresQueuedSubmission && !controllerCommand) return m.chat_composer_queue_message();
+		if (commandTarget) return m.chat_composer_send_message();
+		if (modelsLoading && !inheritsQueuedOwner) return m.chat_composer_loading_models();
+		if (requiresQueuedSubmission) return m.chat_composer_queue_message();
 		return m.chat_composer_send_message();
 	});
 
 	const canSubmit = $derived(
 		canSubmitComposer(
-			(!executionAgent && !controllerCommand) || isDisabled || attachmentError !== null ||
-				directAdmissionPending ||
-				promptTransformPending ||
-				(!controllerCommand &&
-					(missingSession !== undefined || !executors.isReady(agentState.executorId) ||
-						!modelCatalog.isValidated ||
-						!providerAvailable)),
+			isDisabled || attachmentError !== null || directAdmissionPending || promptTransformPending ||
+				commandTarget === 'unavailable' ||
+				(commandTarget !== 'controller' && (restoringQueuedSettings || missingSession !== undefined || targetUnavailable)),
 			composerState.inputText,
 			composerState.images.length,
 		),
@@ -728,6 +751,13 @@
 			}}
 			class="relative"
 		>
+			{#if pendingAgentSwitchLabel}
+				<PendingAgentSwitchNotice
+					agentLabel={pendingAgentSwitchLabel}
+					disabled={directAdmissionPending || executionSettingsLocked}
+					onCancel={() => onCancelPendingAgentSwitch?.()}
+				/>
+			{/if}
 			{#if !selectedIsProcessing}
 				<ResendCandidateChips
 					candidates={resendCandidates}
@@ -786,6 +816,7 @@
 				isPromptRefinementPending={promptRefinement.pending}
 				editingDisabled={isDisabled}
 				settingsDisabled={directAdmissionPending}
+				{executionSettingsLocked}
 				isPromptTransformPending={promptTransformPending}
 				{promptTransformStatus}
 				{scriptPermission}
@@ -840,7 +871,7 @@
 			chatId={selectedProjectTarget?.kind === 'chat' ? sessions.selectedChatId : null}
 			isVisible={slashMenuVisible}
 			{conversationInput}
-			canClear={executionAgent?.executionPolicy === 'literal' && Boolean(sessions.selectedChat && sessions.selectedChat.status !== 'draft')}
+			literalChat={chatAgent?.executionPolicy === 'literal' && Boolean(sessions.selectedChat && sessions.selectedChat.status !== 'draft')}
 			projectPending={Boolean(
 				selectedProjectTarget &&
 				(selectedProjectResolution.kind === 'unchecked' ||
@@ -849,8 +880,8 @@
 			projectUnavailable={selectedProjectResolution.kind === 'unavailable' ||
 				selectedProjectResolution.kind === 'request-failed'}
 			query={ui.slashQuery}
-			supportsFork={modelCatalog.supportsFork(capabilityAgentId)}
-			supportsSteering={modelCatalog.supportsSteering(capabilityAgentId)}
+			supportsFork={chatCatalog.supportsFork(capabilityAgentId)}
+			supportsSteering={chatCatalog.supportsSteering(capabilityAgentId)}
 			canScheduleIn={Boolean(sessions.selectedChat && sessions.selectedChat.status !== 'draft')}
 			onSelect={insertSlashCommand}
 			onClose={() => ui.closeSlashMenu()}

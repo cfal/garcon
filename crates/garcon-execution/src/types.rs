@@ -52,6 +52,8 @@ pub enum QueueEntryMutationCode {
     InFlight,
     RevisionConflict,
     ReorderConflict,
+    UnsupportedOrder,
+    StaleDestination,
 }
 
 impl From<QueueEntryMutationCode> for ErrorCode {
@@ -62,6 +64,8 @@ impl From<QueueEntryMutationCode> for ErrorCode {
             QueueEntryMutationCode::InFlight => ErrorCode::QUEUE_ENTRY_IN_FLIGHT,
             QueueEntryMutationCode::RevisionConflict => ErrorCode::QUEUE_ENTRY_REVISION_CONFLICT,
             QueueEntryMutationCode::ReorderConflict => ErrorCode::QUEUE_ENTRY_REORDER_CONFLICT,
+            QueueEntryMutationCode::UnsupportedOrder => ErrorCode::OPERATION_UNSUPPORTED,
+            QueueEntryMutationCode::StaleDestination => ErrorCode::STALE_CHAT_OWNERSHIP,
         }
     }
 }
@@ -519,6 +523,10 @@ pub struct AcceptedDirectOperation {
 }
 
 pub struct AcceptedQueueCreate {
+    pub expected_queue_destination:
+        Option<garcon_contract::chat_command_contracts::QueueDestination>,
+    pub owner: Option<crate::control_state::QueueOwnerPlan>,
+    pub handoff: Option<Box<garcon_contract::chat_command_contracts::AgentHandoffRequest>>,
     pub command: AcceptedExecutionCommand<String>,
     pub content: String,
     pub images: Vec<AgentCommandImage>,
@@ -637,11 +645,18 @@ pub struct AcceptedQueueEntrySteerMark {
 
 #[async_trait(?Send)]
 pub trait ProjectAdmissionPort {
+    async fn resolve_available(
+        &self,
+        chat_id: &str,
+        deadline: Option<f64>,
+    ) -> ExecutionOperationResult<String>;
     async fn assert_available(
         &self,
         chat_id: &str,
         deadline: Option<f64>,
-    ) -> ExecutionOperationResult<()>;
+    ) -> ExecutionOperationResult<()> {
+        self.resolve_available(chat_id, deadline).await.map(drop)
+    }
 }
 
 pub trait QueuedAttachmentAdmissionPort {

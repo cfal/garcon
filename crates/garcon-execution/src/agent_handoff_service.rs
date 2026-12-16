@@ -180,6 +180,10 @@ impl AgentHandoffService {
         })
     }
 
+    pub(crate) fn shutdown_signal(&self) -> CancellationToken {
+        self.shutdown.child_token()
+    }
+
     pub fn shutdown(&self) {
         let preparations = std::mem::take(&mut *self.preparations.borrow_mut());
         for planning in preparations.into_values() {

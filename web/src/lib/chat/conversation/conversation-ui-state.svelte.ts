@@ -19,6 +19,7 @@ import {
 	type TransientFeedApplyResult,
 } from '$lib/chat/transcript/transient-feed-state.js';
 import { untrack } from 'svelte';
+import { PendingAgentHandoffStore } from './pending-agent-handoff-store.svelte.js';
 
 const EMPTY_PENDING_PERMISSIONS: readonly PendingPermissionRequest[] = Object.freeze([]);
 
@@ -52,6 +53,7 @@ export type ExecutionResponseReceiver = Pick<ConversationUiPort,
 	'setExecutionControlFromLiveUpdate' | 'setExecutionControlFromRefresh' | 'setTransientFeedFromSnapshot'>;
 
 export interface ConversationUiPort {
+	readonly pendingAgentHandoffs: PendingAgentHandoffStore;
 	readonly pendingPermissionRequests: PendingPermissionRequest[];
 	pendingViewChat: PendingViewChat | null;
 	readonly previousPermissionMode: PermissionMode | null;
@@ -88,6 +90,7 @@ export interface ConversationUiPort {
 }
 
 export class ConversationUiState implements ConversationUiPort {
+	readonly pendingAgentHandoffs = new PendingAgentHandoffStore();
 	pendingViewChat = $state<PendingViewChat | null>(null);
 	private executionControlByChatId = $state.raw<Record<string, ChatExecutionControlState>>({});
 	private transientFeedByChatId = $state.raw<Record<string, ChatTransientFeedSnapshot>>({});
@@ -288,6 +291,8 @@ export class ConversationUiState implements ConversationUiPort {
 
 	#installExecutionControl(chatId: string, control: ChatExecutionControlState): void {
 		this.executionControlByChatId = { ...this.executionControlByChatId, [chatId]: control };
+
+		this.pendingAgentHandoffs.observeQueue(chatId, control.queue);
 		this.onExecutionControlChanged?.(chatId, control);
 	}
 

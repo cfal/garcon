@@ -36,7 +36,7 @@ pub enum AgentConfigurationSource {
     Environment,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSettingsEnvelope {
     pub owner_id: String,

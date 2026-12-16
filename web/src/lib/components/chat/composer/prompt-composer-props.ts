@@ -22,6 +22,14 @@ export interface PromptComposerProps {
 	onExcludeResendCandidate?: (ordinal: number) => void;
 	missingSession?: MissingSessionNotice;
 	directAdmissionPending?: boolean;
+
+	pendingAgentSwitchLabel?: string | null;
+	onCancelPendingAgentSwitch?: () => void;
+
+	executionSettingsLocked?: boolean;
+
+	inheritsQueuedOwner?: boolean;
+	restoringQueuedSettings?: boolean;
 	requiresQueuedSubmission?: boolean;
 	isVisible?: boolean;
 	isPresented?: boolean;

@@ -133,14 +133,20 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       await app.waitForText('Move to Integration worker');
       await app.fill('[role="dialog"] input', executionDirs.project);
       await app.waitForDialogButtonEnabled('Use This Executor');
-      const rejected = fixture.page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/chats/agent-handoff');
+      const handoffRequests: string[] = [];
+      fixture.page.on('request', request => {
+        if (new URL(request.url()).pathname === '/api/v1/chats/agent-handoff') handoffRequests.push(request.url());
+      });
       await app.clickDialogButton('Use This Executor');
-      expect((await rejected).status()).toBe(409);
-      await app.waitForText('Agent handoff requires an idle chat');
+      await fixture.page.waitForSelector('[data-pending-agent-switch]');
+      expect(handoffRequests).toEqual([]);
       expect(effectiveExecutorId((await client.getChatSnapshot(chatId)).chat.executorId)).toBe('local');
       expect(await fixture.page.$('[data-file-tree-row] [title$="/local-only.txt"]')).not.toBeNull();
       expect(await textarea.evaluate(element => element.value)).toBe('Unsent editable prompt');
       expect((await client.getExecutionControl(chatId)).queue.pause).toEqual(paused.control.queue.pause);
+      await app.waitForButtonEnabled('Cancel agent switch');
+      await app.clickButton('Cancel agent switch');
+      await fixture.page.waitForSelector('[data-pending-agent-switch]', { hidden: true });
       await client.clearQueue(chatId);
       if (executionBackend === 'remote-executor-dials') {
         await fixture.page.evaluate(() => {

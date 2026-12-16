@@ -233,8 +233,8 @@ impl ChatExecutionCoordinatorHost for IdleExecution {
 
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for IdleExecution {
-    async fn assert_available(&self, _: &str, _: Option<f64>) -> ExecutorResult<()> {
-        Ok(())
+    async fn resolve_available(&self, _: &str, _: Option<f64>) -> ExecutorResult<String> {
+        Ok("/workspace".into())
     }
 }
 

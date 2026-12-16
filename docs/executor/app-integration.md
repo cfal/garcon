@@ -515,7 +515,7 @@ Preserve Garcon chat ID, ledger, transcript view/cursors, attachments available 
 
 The composer treats `(executorId, agentId)` as the owning integration identity. Same agent on a different executor is a handoff; same executor/agent with another model remains the existing model-change flow.
 
-Use the existing per-chat reservation and idle, empty, unpaused queue requirement. Do not stop a turn or discard queued input implicitly. The destination must be ready and its integration/model/configuration valid. The dialog shows the current path as a proposed destination value, allows editing it, and validates it on the destination. Same path text is not assumed valid or equivalent across executors.
+Use the existing per-chat reservation. Standalone handoff commands still require an idle chat and an empty, unpaused queue. A busy composer can attach an agent or executor handoff to its next queued message. The native controller takes the reservation for that entry only when it reaches the head. Do not stop a turn or discard queued input implicitly. The destination must be ready and its integration/model/configuration valid. The dialog shows the current path as a proposed destination value, allows editing it, and validates it on the destination. Same path text is not assumed valid or equivalent across executors.
 
 Source connectivity is not required once the chat is idle and its ledger is available. Source cleanup remains best effort; no native retirement acknowledgement is required. If loss may have omitted native rows, keep the existing Reload advisory. The user can Reload before moving while the source is available; handoff freezes the currently accepted ledger prefix and does not import source history automatically.
 

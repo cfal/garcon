@@ -28,12 +28,12 @@ impl ProjectAdmission {
 
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for ProjectAdmission {
-    async fn assert_available(
+    async fn resolve_available(
         &self,
         chat_id: &str,
         deadline: Option<f64>,
-    ) -> ExecutionOperationResult<()> {
-        assert_available(
+    ) -> ExecutionOperationResult<String> {
+        resolve_available(
             || {
                 self.chats.get_chat(chat_id).map(|chat| ProjectBinding {
                     path: chat.project_path,
@@ -59,12 +59,12 @@ struct ProjectBinding {
     epoch: String,
 }
 
-async fn assert_available<F>(
+async fn resolve_available<F>(
     read_chat: impl Fn() -> Option<ProjectBinding>,
     inspect: impl FnOnce(String, OptionalNullable<String>, ExecutorCallOptions) -> F,
     deadline: Option<f64>,
     now: impl FnOnce() -> f64,
-) -> ExecutionOperationResult<()>
+) -> ExecutionOperationResult<String>
 where
     F: Future<Output = ExecutionOperationResult<ProjectResolution>>,
 {
@@ -96,10 +96,14 @@ where
         )
         .into());
     }
-    if let ProjectResolution::Unavailable { reason } = resolution {
-        return Err(DomainError::new_project_unavailable(&chat.path, reason).into());
+    match resolution {
+        ProjectResolution::Available {
+            effective_project_key,
+        } => Ok(effective_project_key),
+        ProjectResolution::Unavailable { reason } => {
+            Err(DomainError::new_project_unavailable(&chat.path, reason).into())
+        }
     }
-    Ok(())
 }
 
 #[cfg(test)]

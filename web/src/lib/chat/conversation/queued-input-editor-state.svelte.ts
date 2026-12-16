@@ -1,4 +1,7 @@
 import type { ChatQueueState, QueueEntry, QueueEntryAttachment } from '$lib/types/chat';
+import { effectiveExecutorId } from '$shared/executors';
+import type { QueueEntryOwner } from '$shared/queue-state';
+import type { ConversationExecutionProjection } from './conversation-execution-selection.js';
 
 export type QueuedInputEditPhase =
 	| 'closed'
@@ -16,6 +19,7 @@ interface QueuedInputEditorOptions {
 
 export class QueuedInputEditorState {
 	entryId = $state<string | null>(null);
+	owner = $state.raw<QueueEntryOwner | null>(null);
 	draft = $state('');
 	attachments = $state<readonly QueueEntryAttachment[]>([]);
 	baseRevision = $state<number | null>(null);
@@ -54,7 +58,19 @@ export class QueuedInputEditorState {
 
 	constructor(private readonly options: QueuedInputEditorOptions) {}
 
-	begin(entry: QueueEntry): void {
+	begin(entry: QueueEntry, chat?: ConversationExecutionProjection): void {
+		this.owner = entry.owner ?? (chat ? {
+			agentId: chat.agentId,
+			executorId: effectiveExecutorId(chat.executorId),
+			projectPath: chat.projectPath,
+			model: chat.model ?? '',
+			apiProviderId: chat.apiProviderId ?? null,
+			modelEndpointId: chat.modelEndpointId ?? null,
+			modelProtocol: chat.modelProtocol ?? null,
+			permissionMode: chat.permissionMode,
+			thinkingMode: chat.thinkingMode,
+			agentSettings: chat.agentSettings,
+		} : null);
 		this.sessionRevision += 1;
 		this.entryId = entry.id;
 		this.draft = entry.content;
@@ -90,6 +106,7 @@ export class QueuedInputEditorState {
 	close(): void {
 		this.sessionRevision += 1;
 		this.entryId = null;
+		this.owner = null;
 		this.draft = '';
 		this.attachments = [];
 		this.baseRevision = null;

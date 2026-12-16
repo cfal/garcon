@@ -200,6 +200,7 @@ async fn command_fixture(
     )?);
     transcripts.register_chat_key(CHAT)?;
     let commands = Rc::new(QueueCommands {
+        handoffs: None,
         support: CommandSupport {
             chats,
             adoption: Rc::new(Transcript),
@@ -237,6 +238,65 @@ fn steer_fixture(
         logger: Rc::new(garcon_base::log::create_logger("test")),
         new_id: commands.new_id.clone(),
     }))
+}
+
+#[tokio::test]
+async fn repeated_scheduled_create_preserves_literal_order_rejection() {
+    LocalSet::new()
+        .run_until(replay_rejected_scheduled_create())
+        .await;
+}
+
+async fn replay_rejected_scheduled_create() {
+    use garcon_execution::command_ledger::{
+        CommandLedgerChange, CommandLedgerDetail, CommandLedgerStatus, command_ledger_key,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let (commands, queue) = command_fixture(root.path()).await.unwrap();
+    let request = json!({"chatId":CHAT, "transcriptViewId":"view-1", "clientRequestId":"scheduled", "clientMessageId":"message", "content":"scheduled input"});
+    commands.ledger.accept(&LedgerAcceptInput {
+        command_type: "queue-entry-create".into(),
+        chat_id: CHAT.into(), client_request_id: "scheduled".into(),
+        payload: Opaque::from_value(json!({"chatId":CHAT, "transcriptViewId":"view-1", "clientMessageId":"message", "content":"scheduled input"})),
+        turn_id: None, entry_id: Some("not-created".into()),
+    }).await.unwrap();
+    let key = command_ledger_key("queue-entry-create", CHAT, "scheduled");
+    commands
+        .ledger
+        .update(
+            &key,
+            [
+                CommandLedgerChange::Status(CommandLedgerStatus::Rejected),
+                CommandLedgerChange::Detail(CommandLedgerDetail::ErrorCode(Some(
+                    "OPERATION_UNSUPPORTED".into(),
+                ))),
+            ],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    for _ in 0..2 {
+        let err = commands
+            .create_scheduled_locked(serde_json::from_value(request.clone()).unwrap(), 1000.0)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<QueueEntryMutationError>()
+                .unwrap()
+                .domain
+                .code
+                .as_str(),
+            "OPERATION_UNSUPPORTED"
+        );
+        assert!(
+            queue
+                .read_chat_execution_control(CHAT)
+                .await
+                .unwrap()
+                .entries
+                .is_empty()
+        );
+    }
 }
 
 #[tokio::test]

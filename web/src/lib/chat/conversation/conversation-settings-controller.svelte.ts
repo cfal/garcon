@@ -15,7 +15,15 @@ import type {
 } from './conversation-agent-switch-service.js';
 import type { SessionControllerDeps } from './conversation-session-controller.svelte.js';
 import { errorDetail } from './conversation-submission-helpers.js';
+import type { PendingAgentHandoffPatch } from './pending-agent-handoff-store.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
+
+
+export interface PendingAgentSelectionSettings {
+	patch(chatId: string, patch: PendingAgentHandoffPatch): boolean;
+	locksExecutionSettings(chatId: string): boolean;
+	showsActiveAgentSettings(chatId: string): boolean;
+}
 
 export interface ConversationSettingsControllerOptions {
 	get sessions(): Pick<
@@ -54,10 +62,25 @@ export interface ConversationSettingsControllerOptions {
 	>;
 	get chatState(): Pick<SessionControllerDeps['chatState'], 'appendLocalNoticeForChat'>;
 	get agentSwitch(): Pick<ConversationAgentSwitchService, 'switchAgent'>;
+	readonly pendingAgentSelection: PendingAgentSelectionSettings;
 }
 
 export class ConversationSettingsController {
 	constructor(private readonly options: ConversationSettingsControllerOptions) {}
+
+	#appliesOutsideDurableOwner(chatId: string, patch: PendingAgentHandoffPatch): boolean {
+		const pending = this.options.pendingAgentSelection;
+		if (pending.patch(chatId, patch)) return true;
+		if (!pending.locksExecutionSettings(chatId)) return false;
+
+
+		this.options.chatState.appendLocalNoticeForChat(
+			chatId,
+			'info',
+			m.chat_notice_queued_agent_settings_locked(),
+		);
+		return true;
+	}
 
 	#changeSetting(
 		chatId: string,
@@ -77,7 +100,8 @@ export class ConversationSettingsController {
 	#applyPatch(chatId: string, patch: SettingsPatch): void {
 		const { sessions, agentState, modelCatalog } = this.options;
 		sessions.patchChat(chatId, patch);
-		if (sessions.selectedChatId !== chatId) return;
+		if (sessions.selectedChatId !== chatId ||
+			!this.options.pendingAgentSelection.showsActiveAgentSettings(chatId)) return;
 		if ('model' in patch)
 			agentState.setModelSelection({
 				model: modelCatalog.selectionValueFor(
@@ -125,6 +149,10 @@ export class ConversationSettingsController {
 		if (!chatId) return;
 		const agentId = agentState.agentId;
 		const selection = modelCatalog.selectionFor(agentId, model);
+		const thinkingMode = normalizeSupportedThinkingMode(
+			agentState.thinkingMode,
+			modelCatalog.getThinkingModes(agentId, model),
+		);
 		if (sessions.isDraft(chatId)) {
 			agentState.setModelSelection({
 				model,
@@ -132,16 +160,22 @@ export class ConversationSettingsController {
 				modelEndpointId: selection.modelEndpointId,
 				modelProtocol: selection.modelProtocol,
 			});
-			const thinkingMode = normalizeSupportedThinkingMode(
-				agentState.thinkingMode,
-				modelCatalog.getThinkingModes(agentId, model),
-			);
 			agentState.thinkingMode = thinkingMode;
 			const patch = { ...selection, thinkingMode };
 			sessions.patchDraftStartup(chatId, patch);
 			sessions.patchChat(chatId, patch);
 			return;
 		}
+		if (
+			this.#appliesOutsideDurableOwner(chatId, {
+				thinkingMode,
+				model: selection.model,
+				apiProviderId: selection.apiProviderId,
+				modelEndpointId: selection.modelEndpointId,
+				modelProtocol: selection.modelProtocol,
+			})
+		)
+			return;
 
 		const currentModel = sessions.selectedChat?.model ?? agentState.model;
 		const currentEndpointId = sessions.selectedChat?.modelEndpointId ?? agentState.modelEndpointId;
@@ -192,6 +226,7 @@ export class ConversationSettingsController {
 			sessions.patchChat(chatId, { permissionMode: mode });
 			return;
 		}
+		if (this.#appliesOutsideDurableOwner(chatId, { permissionMode: mode })) return;
 		this.#changeSetting(
 			chatId,
 			'permissionMode',
@@ -217,6 +252,7 @@ export class ConversationSettingsController {
 			sessions.patchChat(chatId, { thinkingMode: mode });
 			return;
 		}
+		if (this.#appliesOutsideDurableOwner(chatId, { thinkingMode: mode })) return;
 		this.#changeSetting(
 			chatId,
 			'thinkingMode',
@@ -246,6 +282,7 @@ export class ConversationSettingsController {
 			sessions.patchChat(chatId, { agentSettings: next });
 			return;
 		}
+		if (this.#appliesOutsideDurableOwner(chatId, { agentSettings: next })) return;
 		const agentSettingsPatch: JsonObject = { [descriptor.key]: value };
 		this.#changeSetting(
 			chatId,

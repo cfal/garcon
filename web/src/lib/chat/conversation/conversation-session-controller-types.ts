@@ -108,6 +108,7 @@ type SessionLifecycleState = Pick<
 
 type SessionConversationUiState = Pick<
 	ConversationUiPort,
+	| 'pendingAgentHandoffs'
 	| 'pendingPermissionRequests'
 	| 'previousPermissionMode'
 	| 'activateTransientFeed'
