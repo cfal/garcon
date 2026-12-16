@@ -60,14 +60,14 @@ pub fn render_script_preamble(
             let approval = approval_marker(Key::WatchTurns, Some(Key::RetireChild));
             writeln!(
                 &mut examples,
-                "To retire the watched children after collection, explicitly request archival.{approval}\n\n~~~python\nreturn watch_turns([{{ 'chat_id': '1700000000000001', 'turn_id': 'sample-turn' }}], {{ 'archive': True }})\n~~~\n"
+                "To retire the watched children after collection, explicitly request archival.{approval}\n\n~~~python\nreturn watch_turns([{{'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}}], archive=True)\n~~~\n"
             ).ok()?;
         }
         if function == Call::ReadChat && available(Key::ReadChatDetails) {
             let approval = approval_marker(Key::ReadChat, Some(Key::ReadChatDetails));
             writeln!(
                 &mut examples,
-                "Include only the extra categories needed for the task.{approval}\n\n~~~python\nreturn read_chat('1700000000000001', {{ 'limit': 5, 'include': ['tool-calls'] }})\n~~~\n"
+                "Include only the extra categories needed for the task.{approval}\n\n~~~python\nreturn read_chat('1700000000000001', limit=5, include=['tool-calls'])\n~~~\n"
             ).ok()?;
         }
         if function == Call::SendMessage {
@@ -83,7 +83,7 @@ pub fn render_script_preamble(
         let qualifier = approval_marker(Key::AddRowOther, None);
         writeln!(
             &mut examples,
-            "Append a visible note to another chat using its verified chat_id. Cross-chat permission is separate.{qualifier}\n\n~~~python\nreturn add_row({{ 'chat_id': '1700000000000002', 'body': 'Example progress note' }})\n~~~\n"
+            "Append a visible note to another chat using its verified chat_id. Cross-chat permission is separate.{qualifier}\n\n~~~python\nreturn add_row('Example progress note', chat_id='1700000000000002')\n~~~\n"
         ).ok()?;
     }
     let persist = available(Key::Persist);
@@ -91,13 +91,13 @@ pub fn render_script_preamble(
         return None;
     }
     let mut result = String::from(INTRO);
-    result.push_str("Replace the synthetic IDs, revisions, and values below with verified current inputs. Never infer a chat ID from host state.\n\n");
+    result.push_str("Pass required arguments by position or name. Use keyword arguments for optional settings. Replace the synthetic IDs, revisions, and values below with verified current inputs. Never infer a chat ID from host state.\n\n");
     result.push_str(&examples);
     if persist {
         result.push_str(PERSIST);
     }
     if available(Key::StartChat) && available(Key::CopyHistory) {
-        result.push_str("Set 'copy_history': True in start_chat only to copy the parent's transcript through this request. Copying history is separately checked.\n");
+        result.push_str("Set copy_history=True in start_chat only to copy the parent's transcript through this request. Copying history is separately checked.\n");
     }
     if (available(Key::StartChat) || available(Key::ResumeChat)) && available(Key::ChangeTarget) {
         result.push_str("Changes of target or escalation when resuming a child are separately checked; do not guess a target or broaden the user's authority.\n");
@@ -106,7 +106,7 @@ pub fn render_script_preamble(
         result.push_str(TICKET_WRITE);
     }
     if available(Key::StartChat) || available(Key::ResumeChat) {
-        result.push_str("For an admitted child turn, 'notify': True requests a separate garcon-child-result. Match its request view, ordinal, call index, child chat ID and turn ID. Admission is not completion. A missing callback does not mean the turn never ran.\n");
+        result.push_str("For an admitted child turn, notify=True requests a separate garcon-child-result. Match its request view, ordinal, call index, child chat ID and turn ID. Admission is not completion. A missing callback does not mean the turn never ran.\n");
     }
     Some(result)
 }
@@ -124,15 +124,15 @@ fn example(function: Call) -> Example {
             "Send to a verified other chat. A delivered or queued receipt is not the recipient's answer.",
         ),
         Call::ListChildren => (
-            "({ 'limit': 5 })",
+            "(limit=5)",
             "List direct child chats and use the returned page information.",
         ),
         Call::StartChat => (
-            "({ 'prompt': 'Review the example changes', 'preambles': ['11111111-1111-4111-8111-111111111111:member'], 'notify': True })",
+            "('Review the example changes', preambles=['11111111-1111-4111-8111-111111111111:member'], notify=True)",
             "Start a direct child and keep its chat_id and turn_id. Select installed preambles in order by UUID or UUID:group, once per file. Omit preambles for an empty selection.",
         ),
         Call::ResumeChat => (
-            "('1700000000000001', 'Continue the review', { 'allow_steer': True })",
+            "('1700000000000001', 'Continue the review', allow_steer=True)",
             "Resume a direct child. Set allow_steer only to permit steering an active turn. With this option the receipt includes delivery (started or steered) alongside chat_id and turn_id.",
         ),
         Call::ReplyParent => (
@@ -140,11 +140,11 @@ fn example(function: Call) -> Example {
             "Reply only to the parent that delegated this task. Check turn_id and delivery (started or steered) in the receipt.",
         ),
         Call::WatchTurns => (
-            "([{ 'chat_id': '1700000000000001', 'turn_id': 'sample-turn' }], { 'ref': 'review' })",
+            "([{'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}], ref='review')",
             "Watch exact child turns for one result in request order. Keep the returned watch_id for correlation. The receipt confirms registration only.",
         ),
         Call::GetTurn => (
-            "('1700000000000001', 'sample-turn', { 'offset': 0, 'limit_bytes': 2000 })",
+            "('1700000000000001', 'sample-turn', offset=0, limit_bytes=2000)",
             "Inspect one child turn. Check status and best_effort before using text. If next_offset is present, pass it as offset for the next page. An unknown status leaves the outcome uncertain.",
         ),
         Call::RetireChild => (
@@ -160,140 +160,131 @@ fn example(function: Call) -> Example {
             "Delete a direct child chat, its transcript and queued work only on explicit request.",
         ),
         Call::ListChats => (
-            "({ 'filter': 'title:example', 'limit': 5 })",
+            "(filter='title:example', limit=5)",
             "List permitted chat metadata.",
         ),
         Call::SearchTranscripts => (
-            "('sample', { 'limit': 5, 'snippet_limit': 1, 'sort': 'activity' })",
+            "('sample', limit=5, snippet_limit=1, sort='activity')",
             "Search permitted transcript entries. Incomplete index coverage is not proof of absence.",
         ),
         Call::ReadChat => (
-            "('1700000000000001', { 'limit': 5 })",
+            "('1700000000000001', limit=5)",
             "Read a bounded transcript window. For a search hit, pass its ordinal and transcript_view_id; a stale view is refused.",
         ),
         Call::AddRow => (
-            "({ 'body': 'Example progress note' })",
+            "('Example progress note')",
             "Append a visible note to this chat without starting a turn.",
         ),
-        Call::ChatStatus => ("({})", "Check this chat's turn and queue status."),
-        Call::ListAgents => ("({'limit': 5})", "List agents on this executor."),
+        Call::ChatStatus => ("()", "Check this chat's turn and queue status."),
+        Call::ListAgents => ("(limit=5)", "List agents on this executor."),
         Call::ListModels => (
-            "({'agent_id': 'codex', 'limit': 5})",
+            "('codex', limit=5)",
             "List models for a verified agent on this executor.",
         ),
-        Call::RenameChat => ("({'title': 'Example review'})", "Rename this chat."),
-        Call::ArchiveChat => (
-            "({'chat_id': '1700000000000001'})",
-            "Archive a verified chat.",
-        ),
-        Call::UnarchiveChat => (
-            "({'chat_id': '1700000000000001'})",
-            "Restore an archived chat.",
-        ),
-        Call::PinChat => ("({'chat_id': '1700000000000001'})", "Pin a chat."),
-        Call::UnpinChat => ("({'chat_id': '1700000000000001'})", "Unpin a chat."),
+        Call::RenameChat => ("('Example review')", "Rename this chat."),
+        Call::ArchiveChat => ("(chat_id='1700000000000001')", "Archive a verified chat."),
+        Call::UnarchiveChat => ("(chat_id='1700000000000001')", "Restore an archived chat."),
+        Call::PinChat => ("(chat_id='1700000000000001')", "Pin a chat."),
+        Call::UnpinChat => ("(chat_id='1700000000000001')", "Unpin a chat."),
         Call::SetChatTags => (
-            "({'tags': ['review']})",
+            "(['review'])",
             "Replace all tags on this chat. An empty list clears them.",
         ),
         Call::ListSchedules => (
-            "({'limit': 5})",
+            "(limit=5)",
             "List eligible schedules for this chat and their collection revision.",
         ),
         Call::GetSchedule => (
-            "({'schedule_id': 'schedule-1'})",
+            "('schedule-1')",
             "Read a schedule and its current revision.",
         ),
-        Call::ScheduleHistory => (
-            "({'limit': 5})",
-            "Read recent schedule outcomes for this chat.",
-        ),
+        Call::ScheduleHistory => ("(limit=5)", "Read recent schedule outcomes for this chat."),
         Call::CreateSchedule => (
-            "({ 'after': '5m', 'body': 'Check progress' })",
+            "(after='5m', body='Check progress')",
             "Save a future prompt for this chat. Use after or at for the first run, or every alone for a recurring prompt. Supply expected_revision to check the collection revision.",
         ),
         Call::UpdateSchedule => (
-            "({ 'schedule_id': 'schedule-1', 'expected_revision': 1, 'every': '1h', 'busy': 'skip', 'body': 'Check progress' })",
+            "('schedule-1', expected_revision=1, every='1h', busy='skip', body='Check progress')",
             "Replace the full schedule at the current revision.",
         ),
         Call::EnableSchedule => (
-            "({'schedule_id': 'schedule-1', 'expected_revision': 1})",
+            "('schedule-1', expected_revision=1)",
             "Enable a schedule at the current revision.",
         ),
         Call::DisableSchedule => (
-            "({'schedule_id': 'schedule-1', 'expected_revision': 1})",
+            "('schedule-1', expected_revision=1)",
             "Disable a schedule at the current revision.",
         ),
         Call::DeleteSchedule => (
-            "({'schedule_id': 'schedule-1', 'expected_revision': 1})",
+            "('schedule-1', expected_revision=1)",
             "Delete a schedule only on explicit request at the current revision.",
         ),
         Call::ExportChat => (
-            "({'limit_bytes': 4096})",
+            "(limit_bytes=4096)",
             "Read a transcript export page. Continue with next_cursor as cursor.",
         ),
         Call::ExportHandoff => (
-            "({'limit_bytes': 4096})",
+            "(limit_bytes=4096)",
             "Read a handoff page. Continue with next_cursor as cursor.",
         ),
         Call::ForkChat => (
-            "({'chat_id': '1700000000000001'})",
+            "(chat_id='1700000000000001')",
             "Copy a verified chat into a new chat only on explicit request.",
         ),
         Call::Ticket(Ticket::Create) => (
-            "({ 'title': 'Synthetic ticket', 'ref': 'create-example' })",
+            "('Synthetic ticket', ref='create-example')",
             "Create a durable ticket.",
         ),
         Call::Ticket(Ticket::Update) => (
-            "({ 'ticket_id': 'G-1', 'expected_revision': 1, 'patch': { 'title': 'Example title' }, 'ref': 'update-example' })",
+            "(ticket_id='G-1', expected_revision=1, patch={'title': 'Example title'}, ref='update-example')",
             "Update an existing ticket at a known revision.",
         ),
         Call::Ticket(Ticket::Claim) => (
-            "({ 'ticket_id': 'G-1', 'expected_revision': 1, 'ref': 'claim-example' })",
+            "(ticket_id='G-1', expected_revision=1, ref='claim-example')",
             "Claim a ticket.",
         ),
         Call::Ticket(Ticket::Release) => (
-            "({ 'ticket_id': 'G-1', 'expected_revision': 1, 'ref': 'release-example' })",
+            "(ticket_id='G-1', expected_revision=1, ref='release-example')",
             "Release a ticket.",
         ),
         Call::Ticket(Ticket::Reopen) => (
-            "({ 'ticket_id': 'G-1', 'expected_revision': 1, 'ref': 'reopen-example' })",
+            "(ticket_id='G-1', expected_revision=1, ref='reopen-example')",
             "Reopen a ticket.",
         ),
         Call::Ticket(Ticket::Close) => (
-            "({ 'ticket_id': 'G-1', 'expected_revision': 1, 'resolution': 'done', 'ref': 'close-example' })",
+            "(ticket_id='G-1', expected_revision=1, resolution='done', ref='close-example')",
             "Close a ticket.",
         ),
         Call::Ticket(Ticket::Comment) => (
-            "({ 'ticket_id': 'G-1', 'body': 'Synthetic note', 'ref': 'comment-example' })",
+            "(ticket_id='G-1', body='Synthetic note', ref='comment-example')",
             "Append a comment.",
         ),
         Call::Ticket(Ticket::CommentEdit) => (
-            "({ 'ticket_id': 'G-1', 'comment_id': '00000000-0000-4000-8000-000000000001', 'expected_revision': 1, 'body': 'Synthetic edit', 'ref': 'edit-example' })",
+            "(ticket_id='G-1', comment_id='00000000-0000-4000-8000-000000000001', expected_revision=1, body='Synthetic edit', ref='edit-example')",
             "Edit your comment at its comment revision.",
         ),
         Call::Ticket(Ticket::CommentDelete) => (
-            "({ 'ticket_id': 'G-1', 'comment_id': '00000000-0000-4000-8000-000000000001', 'expected_revision': 1, 'ref': 'delete-example' })",
+            "(ticket_id='G-1', comment_id='00000000-0000-4000-8000-000000000001', expected_revision=1, ref='delete-example')",
             "Delete your comment at its comment revision.",
         ),
         Call::Ticket(Ticket::Link) => (
-            "({ 'ticket_id': 'G-1', 'expected_revision': 1, 'target_id': 'G-2', 'target_revision': 1, 'kind': 'related', 'ref': 'link-example' })",
+            "(ticket_id='G-1', expected_revision=1, target_id='G-2', target_revision=1, kind='related', ref='link-example')",
             "Link tickets at known revisions.",
         ),
         Call::Ticket(Ticket::Unlink) => (
-            "({ 'ticket_id': 'G-1', 'expected_revision': 1, 'target_id': 'G-2', 'target_revision': 1, 'kind': 'related', 'ref': 'unlink-example' })",
+            "(ticket_id='G-1', expected_revision=1, target_id='G-2', target_revision=1, kind='related', ref='unlink-example')",
             "Unlink tickets at known revisions.",
         ),
         Call::Ticket(Ticket::List) => (
-            "({ 'ready': True, 'limit': 5 })",
+            "(ready=True, limit=5)",
             "Use tickets.list() for default filters. Keep the returned collection_revision for a continuation.",
         ),
         Call::Ticket(Ticket::Read) => (
-            "({ 'ticket_id': 'G-1', 'include_description': False })",
+            "(ticket_id='G-1', include_description=False)",
             "Read a ticket and its bounded comment page.",
         ),
         Call::Ticket(Ticket::History) => (
-            "({ 'ticket_id': 'G-1', 'limit': 5 })",
+            "(ticket_id='G-1', limit=5)",
             "Read an ordered ticket history page.",
         ),
     };
@@ -333,7 +324,7 @@ mod tests {
         );
         let text = render_script_preamble(&policy, profile, &supported).unwrap();
         assert!(text.contains("return chat_id()"));
-        assert!(text.contains("return create_schedule({ 'after':"));
+        assert!(text.contains("return create_schedule(after="));
         assert!(!text.contains("return schedule("));
         let limited =
             render_script_preamble(&policy, profile, &[Key::ChatId, Key::Schedule]).unwrap();
@@ -486,7 +477,7 @@ mod tests {
                 };
                 assert_example(
                     &text,
-                    "watch_turns([{ 'chat_id': '1700000000000001', 'turn_id': 'sample-turn' }], { 'archive': True",
+                    "watch_turns([{'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}], archive=True",
                     archive,
                 );
             }
@@ -503,7 +494,7 @@ mod tests {
             assert_example(&text, call, Allow);
         }
         assert!(!text.contains("retire_child("));
-        assert!(!text.contains("'archive'"));
+        assert!(!text.contains("archive="));
         assert!(
             render_script_preamble(&policy, ScriptTurnProfile::Unattended, &[Key::RetireChild])
                 .is_none()
@@ -530,8 +521,8 @@ mod tests {
             for other in [Allow, Ask, Deny] {
                 let text = render_grants(&[(Key::AddRow, own), (Key::AddRowOther, other)])
                     .unwrap_or_default();
-                assert_example(&text, "add_row({ 'body'", own);
-                assert_example(&text, "add_row({ 'chat_id'", other);
+                assert_example(&text, "add_row('Example progress note')", own);
+                assert_example(&text, "add_row('Example progress note', chat_id=", other);
             }
         }
     }

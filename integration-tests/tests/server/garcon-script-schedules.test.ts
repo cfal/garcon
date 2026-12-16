@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import type { ScriptDefaults } from '../../../contract/script-permissions.js';
-import { allowWorkspaceReads, directScriptRunner, setChatScriptRules, prepareScriptWorkspace } from '../../support/garcon-script.js';
+import { allowWorkspaceReads, directScriptRunner, setChatScriptRules, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
+
+type ScheduleArguments = Record<string, string | number>;
 
 const future = '2099-01-01T09:00:00.000Z';
 const once = { at: future, busy: 'queue', body: 'Synthetic private reminder' };
@@ -18,11 +20,11 @@ function scheduleChat(fixture: IntegrationFixture) {
     return setChatScriptRules(fixture, chatId, rules);
   }
 
-  function call(operation: string, options?: object) {
-    return run(`return ${operation}(${options ? JSON.stringify(options) : ''})`);
+  function call(operation: string, options?: ScheduleArguments) {
+    return run(`return ${operation}(${scriptKeywords(options)})`);
   }
 
-  async function write(operation: string, options: object, revision: number, scheduleId?: string) {
+  async function write(operation: string, options: ScheduleArguments, revision: number, scheduleId?: string) {
     const result = await call(operation, options);
     expect(result.status).toBe('ok');
     expect(result.value).toEqual({
@@ -33,13 +35,13 @@ function scheduleChat(fixture: IntegrationFixture) {
     return (result.value as { schedule_id: string }).schedule_id;
   }
 
-  async function read(operation: string, options: object | undefined, value: object) {
+  async function read(operation: string, options: ScheduleArguments | undefined, value: object) {
     const result = await call(operation, options);
     expect(result).toMatchObject({ status: 'ok', effects: [] });
     expect(result.value).toEqual(value);
   }
 
-  async function denied(operation: string, options?: object) {
+  async function denied(operation: string, options?: ScheduleArguments) {
     expect(await call(operation, options)).toMatchObject({
       status: 'error', effects: [], error: { phase: 'host', code: 'PERMISSION_DENIED', callIndex: 0 },
     });

@@ -1988,7 +1988,15 @@ mod tests {
                 let request = || Opaque::from_value(json!({}));
                 let describe = connection
                     .primary
-                    .call("", RpcMethod::ExecutorDescribe, request(), options())
+                    .call(
+                        "",
+                        RpcMethod::ExecutorDescribe,
+                        request(),
+                        RpcCallOptions {
+                            timeout: RpcTimeout::Milliseconds(5000),
+                            ..Default::default()
+                        },
+                    )
                     .await
                     .unwrap()
                     .unwrap();

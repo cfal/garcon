@@ -1,4 +1,4 @@
-use super::{request, step};
+use super::{assert_failed, request, step};
 use garcon_contract::script::{
     ScriptAnswer, ScriptCall, ScriptErrorCode, ScriptOutcome, ScriptReturn, ScriptStepReply,
 };
@@ -40,12 +40,12 @@ fn delegation_receipts_replay_as_records() {
         json!({"kind":"reply_parent","turn_id":"a","delivery":"steered"}),
     );
     replay(
-        "return watch_turns([{'chat_id':'1700000000000001','turn_id':'a'}], {'archive':True,'ref':'batch'})",
+        "return watch_turns([{'chat_id': '1700000000000001', 'turn_id': 'a'}], archive=True, ref='batch')",
         json!({"kind":"watch_turns","turns":[{"chat_id":id,"turn_id":"a"}],"archive":true,"ref":"batch"}),
         json!({"kind":"watch_turns","watch_id":"w"}),
     );
     replay(
-        "return get_turn('1700000000000001','a',{'offset':3,'limit_bytes':2})",
+        "return get_turn('1700000000000001', 'a', offset=3, limit_bytes=2)",
         json!({"kind":"get_turn","chat_id":id,"turn_id":"a","offset":3,"limit_bytes":2}),
         json!({"kind":"get_turn","chat_id":id,"turn_id":"a","text":"é","next_offset":5,"status":"completed","best_effort":false}),
     );
@@ -55,12 +55,12 @@ fn delegation_receipts_replay_as_records() {
         json!({"kind":"retire_child","chat_id":id}),
     );
     replay(
-        "return resume_chat('1700000000000001','more',{'allow_steer':True})",
+        "return resume_chat('1700000000000001', 'more', allow_steer=True)",
         json!({"kind":"resume_chat","chat_id":id,"prompt":"more","notify":false,"allow_steer":true}),
         json!({"kind":"resume_chat","chat_id":id,"turn_id":"a","delivery":"started"}),
     );
     replay(
-        "return start_chat({'prompt':'hello','preambles':['11111111-1111-4111-8111-111111111111:member']})",
+        "return start_chat(prompt='hello', preambles=['11111111-1111-4111-8111-111111111111:member'])",
         json!({"kind":"start_chat","prompt":"hello","preambles":["11111111-1111-4111-8111-111111111111:member"]}),
         json!({"kind":"start_chat","chat_id":id,"turn_id":"a"}),
     );
@@ -78,22 +78,12 @@ fn malformed_delegation_requests_fail_before_dispatch() {
         "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'},{'chat_id':'1700000000000001','turn_id':'t','delivery':'started'}])",
         "watch_turns([{'chat_id':'1700000000000001','turn_id':str(i)} for i in range(17)])",
         "get_turn('1700000000000001',' ')",
-        "get_turn('1700000000000001','t',{'limit_bytes':10001})",
-        "get_turn('1700000000000001','t',{'limit_bytes':0})",
-        "get_turn('1700000000000001','t',{'offset':-1})",
-        "start_chat({'prompt':'hello','preambles':['bad']})",
+        "get_turn('1700000000000001', 't', limit_bytes=10001)",
+        "get_turn('1700000000000001', 't', limit_bytes=0)",
+        "get_turn('1700000000000001', 't', offset=-1)",
+        "start_chat(prompt='hello', preambles=['bad'])",
     ] {
-        let reply = step(&request(source), &Interrupt::new());
-        assert!(
-            matches!(
-                reply,
-                ScriptStepReply::Failed {
-                    code: ScriptErrorCode::InvalidArgument,
-                    ..
-                }
-            ),
-            "{source} {reply:?}"
-        );
+        assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }
 }
 
@@ -132,15 +122,6 @@ fn mismatched_delegation_answers_fail_replay() {
             call_digest: call.digest().unwrap(),
             outcome: ScriptOutcome::Success(serde_json::from_value(result).unwrap()),
         });
-        assert!(
-            matches!(
-                step(&script, &interrupt),
-                ScriptStepReply::Failed {
-                    code: ScriptErrorCode::HistoryMismatch,
-                    ..
-                }
-            ),
-            "{source}"
-        );
+        assert_failed(&script, ScriptErrorCode::HistoryMismatch);
     }
 }

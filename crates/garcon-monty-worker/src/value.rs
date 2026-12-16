@@ -183,7 +183,7 @@ pub(crate) fn request(
             _ => return Err(bad),
         });
     }
-    if !valid_call(&method, receiver.is_some(), args.len())
+    if !valid_call(&method, receiver.is_some(), &args)
         || method.can_park() != (c.function_name == "_g_wait")
         || args
             .iter()
@@ -207,12 +207,27 @@ pub(crate) fn request(
     })
 }
 
-fn valid_call(method: &Method, has_receiver: bool, arity: usize) -> bool {
+fn valid_call(method: &Method, has_receiver: bool, args: &[Argument]) -> bool {
+    let arity = args.len();
     match method {
         Method::Script { name } => {
+            let fields = match args {
+                [
+                    Argument::Data {
+                        value: J::Object(fields),
+                    },
+                ] => fields,
+                [
+                    Argument::Patch {
+                        value: J::Object(fields),
+                        ..
+                    },
+                ] if name == "tickets.update" => fields,
+                _ => return false,
+            };
             !has_receiver
                 && ScriptFunction::from_qualified_name(name)
-                    .is_some_and(|function| function.argument_count().contains(&arity))
+                    .is_some_and(|function| function.accepts_fields(fields))
         }
         Method::Emit {} => !has_receiver && arity == 3,
         Method::Declaration { .. } => !has_receiver && arity == 1,

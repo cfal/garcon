@@ -43,7 +43,7 @@ impl Failure {
 fn stage_signal(
     count: usize,
     encoded_bytes: &mut usize,
-    mut args: std::collections::VecDeque<Json>,
+    args: Vec<Json>,
 ) -> Result<ScriptSignal, Failure> {
     let invalid = || {
         Failure::new(
@@ -60,28 +60,17 @@ fn stage_signal(
     if count >= WORKFLOW_SIGNALS_PER_MESSAGE_MAX {
         return Err(too_large());
     }
-    if args.len() != 3 {
-        return Err(invalid());
-    }
-    let Some(Json::String(name)) = args.pop_front() else {
-        return Err(invalid());
-    };
-    let Some(Json::String(key)) = args.pop_front() else {
+    let Ok([Json::String(name), Json::String(key), value]) = <[Json; 3]>::try_from(args) else {
         return Err(invalid());
     };
     if !is_signal_name(&name) || !is_item_key(&key) {
         return Err(invalid());
     }
-    let value = args.pop_front().ok_or_else(invalid)?;
     let data: ScriptObject = serde_json::from_value(value).map_err(|_| invalid())?;
     if !script_fits_encoded(&data, WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES) {
         return Err(too_large());
     }
-    let item = ScriptSignal {
-        name: name.to_owned(),
-        key: key.to_owned(),
-        data,
-    };
+    let item = ScriptSignal { name, key, data };
     let separator = usize::from(count != 0);
     let current = *encoded_bytes + separator;
     let max_bytes = SCRIPT_MAX_EMITTED_BYTES.saturating_sub(current);
@@ -222,34 +211,28 @@ fn run_pass(
     result
 }
 
-fn arguments(args: Vec<Argument>, update: bool) -> Option<std::collections::VecDeque<Json>> {
-    args.into_iter()
-        .map(|arg| match arg {
-            Argument::Data { value }
-                if crate::results::plain_data(&value, 0)
-                    && script_fits_encoded(&value, SCRIPT_MAX_VALUE_BYTES) =>
+fn argument(arg: Argument, update: bool) -> Option<Json> {
+    let (mut value, clear) = match arg {
+        Argument::Data { value } => (value, None),
+        Argument::Patch { value, clear } if update && !clear.is_empty() => (value, Some(clear)),
+        _ => return None,
+    };
+    if !crate::results::plain_data(&value, 0)
+        || !script_fits_encoded(&value, SCRIPT_MAX_VALUE_BYTES)
+    {
+        return None;
+    }
+    if let Some(clear) = clear {
+        let patch = value.get_mut("patch")?.as_object_mut()?;
+        for key in clear {
+            if !matches!(key.as_str(), "assignee" | "parent_id")
+                || patch.insert(key, Json::Null).is_some()
             {
-                Some(value)
+                return None;
             }
-            Argument::Patch { mut value, clear }
-                if update
-                    && !clear.is_empty()
-                    && crate::results::plain_data(&value, 0)
-                    && script_fits_encoded(&value, SCRIPT_MAX_VALUE_BYTES) =>
-            {
-                let patch = value.get_mut("patch")?.as_object_mut()?;
-                for key in clear {
-                    if !matches!(key.as_str(), "assignee" | "parent_id")
-                        || patch.insert(key, Json::Null).is_some()
-                    {
-                        return None;
-                    }
-                }
-                Some(value)
-            }
-            _ => None,
-        })
-        .collect()
+        }
+    }
+    Some(value)
 }
 
 fn evaluate(
@@ -332,9 +315,13 @@ fn evaluate(
                         }
                         let function =
                             ScriptFunction::from_qualified_name(&name).ok_or_else(invalid)?;
-                        let args = arguments(proposal.args, name == "tickets.update")
-                            .ok_or_else(invalid)?;
-                        let call = parse_call(function, args).ok_or_else(invalid)?;
+                        let [arg]: [Argument; 1] =
+                            proposal.args.try_into().map_err(|_| invalid())?;
+                        let Some(Json::Object(fields)) = argument(arg, name == "tickets.update")
+                        else {
+                            return Err(invalid().into());
+                        };
+                        let call = parse_call(function, fields).ok_or_else(invalid)?;
                         let Some(answer) = request.answers.get(index) else {
                             return Ok(ScriptStepReply::Need {
                                 index: index as u32,
@@ -347,7 +334,12 @@ fn evaluate(
                         }
                     }
                     (ScriptProfile::EmitOnly, Method::Emit {}) => {
-                        let args = arguments(proposal.args, false).ok_or_else(invalid)?;
+                        let args = proposal
+                            .args
+                            .into_iter()
+                            .map(|arg| argument(arg, false))
+                            .collect::<Option<_>>()
+                            .ok_or_else(invalid)?;
                         items.push(
                             stage_signal(items.len(), &mut bytes, args)
                                 .map_err(|e| e.located(None, line))?,
@@ -500,7 +492,7 @@ mod tests {
                 method: Method::Script {
                     name: "chat_id".into(),
                 },
-                args: vec![],
+                args: vec![Argument::Data { value: json!({}) }],
             }),
         };
         let interactive = ScriptProfile::Interactive {
@@ -689,17 +681,17 @@ mod tests {
         };
         let fields = json!({"patch":{}});
         assert_eq!(
-            arguments(vec![patch(fields.clone(), vec!["parent_id"])], true).unwrap()[0],
+            argument(patch(fields.clone(), vec!["parent_id"]), true).unwrap(),
             json!({"patch":{"parent_id":null}})
         );
-        assert!(arguments(vec![patch(fields.clone(), vec!["assignee"])], false).is_none());
-        assert!(arguments(vec![patch(fields.clone(), vec!["title"])], true).is_none());
-        assert!(arguments(vec![patch(fields, vec!["parent_id", "parent_id"])], true).is_none());
+        assert!(argument(patch(fields.clone(), vec!["assignee"]), false).is_none());
+        assert!(argument(patch(fields.clone(), vec!["title"]), true).is_none());
+        assert!(argument(patch(fields, vec!["parent_id", "parent_id"]), true).is_none());
         assert!(
-            arguments(
-                vec![Argument::Data {
+            argument(
+                Argument::Data {
                     value: json!({"patch":{"assignee":null}})
-                }],
+                },
                 true
             )
             .is_none()

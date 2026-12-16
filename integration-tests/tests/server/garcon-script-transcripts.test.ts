@@ -62,22 +62,22 @@ test('Python transcript filters, search order and paged projections', async () =
     const search = await run([
       'query = "transcript" + "marker"',
       ...['created', 'activity', 'relevance'].map(sort =>
-        `${sort} = search_transcripts(query, {"sort": "${sort}"})["results"]`),
+        `${sort} = search_transcripts(query, sort="${sort}")["results"]`),
       'return [[r[0]["chat_id"], r[1]["chat_id"]] for r in [created, activity, relevance]]',
     ].join('\n'));
     expect(search).toMatchObject({
       status: 'ok', effects: [], value: [[newer, source], [source, newer], ranked.results.map(hit => hit.chatId)],
     });
 
-    expect(await run(`return add_row({"chat_id":"${source}", "body":"Synthetic diagnostic"})`))
+    expect(await run(`return add_row(chat_id="${source}", body="Synthetic diagnostic")`))
       .toMatchObject({ status: 'ok', value: { chat_id: source, duplicate: false } });
     await setRules(fixture, emitter, { read_chat_details: 'deny' });
-    expect(await run(`return read_chat("${source}", {"include":["diagnostics"]})`)).toMatchObject(denied);
+    expect(await run(`return read_chat("${source}", include=["diagnostics"])`)).toMatchObject(denied);
     expect(await run(`return read_chat("${source}")["chat_id"]`)).toMatchObject({ status: 'ok', value: source });
     await setRules(fixture, emitter, { read_chat_details: 'allow' });
     const read = await run([
       `plain = read_chat("${source}")`,
-      `included = read_chat("${source}", {"include":["diagnostics","tool-calls"]})`,
+      `included = read_chat(chat_id="${source}", include=["diagnostics", "tool-calls"])`,
       'return [plain["messages"], included["messages"]]',
     ].join('\n'));
     expect(read.status).toBe('ok');
@@ -89,12 +89,12 @@ test('Python transcript filters, search order and paged projections', async () =
 
     for (const operation of ['export_chat', 'export_handoff']) {
       const options = operation === 'export_chat'
-        ? `"chat_id":"${source}", "format":"markdown", "exclude":["diagnostics"]`
-        : `"chat_id":"${source}", "context_window_size":8192`;
+        ? `chat_id="${source}", format="markdown", exclude=["diagnostics"]`
+        : `chat_id="${source}", context_window_size=8192`;
       const result = await run([
-        `first = ${operation}({${options}, "limit_bytes":17})`,
-        `last = ${operation}({${options}, "cursor":first["next_cursor"]})`,
-        `whole = ${operation}({${options}})`,
+        `first = ${operation}(${options}, limit_bytes=17)`,
+        `last = ${operation}(${options}, cursor=first["next_cursor"])`,
+        `whole = ${operation}(${options})`,
         'return [first, last, whole]',
       ].join('\n'));
       expect(result.status).toBe('ok');
@@ -109,7 +109,7 @@ test('Python transcript filters, search order and paged projections', async () =
     }
     await setRules(fixture, emitter, { export_chat: 'deny' });
     for (const name of ['export_chat', 'export_handoff']) {
-      expect(await run(`return ${name}({"chat_id":"${source}"})`)).toMatchObject(denied);
+      expect(await run(`return ${name}(chat_id="${source}")`)).toMatchObject(denied);
     }
   }, { prepareControllerWorkspace });
 }, 120_000);
@@ -121,7 +121,7 @@ test('Python self-chat cursors preserve the original document across turns', asy
       const chatId = fixture.newChatId();
       const run = scriptRunner(fixture, chatId);
       const snapshot = await run([
-        `first = ${operation}({"limit_bytes":17})`,
+        `first = ${operation}(limit_bytes=17)`,
         `return [first, ${operation}()]`,
       ].join('\n'));
       expect(snapshot.status).toBe('ok');
@@ -137,7 +137,7 @@ test('Python self-chat cursors preserve the original document across turns', asy
       });
       expect((await fixture.client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
       const resumed = await run([
-        `last = ${operation}({"cursor":${JSON.stringify(cursor)}})`,
+        `last = ${operation}(cursor=${JSON.stringify(cursor)})`,
         `return [last, ${operation}()["document"]]`,
       ].join('\n'));
       expect(resumed.status).toBe('ok');
@@ -159,10 +159,10 @@ test('Python start_chat copies prior history and keeps child work out of the par
     const run = scriptRunner(fixture, parent);
     expect(await run('return chat_id()')).toMatchObject({ status: 'ok', value: parent });
     await setRules(fixture, parent, { add_row: 'allow' });
-    expect(await run('return add_row({"body":"Synthetic display only"})')).toMatchObject({ status: 'ok' });
+    expect(await run('return add_row(body="Synthetic display only")')).toMatchObject({ status: 'ok' });
     const cursor = client.markEvents();
     const prompt = 'Synthetic child-only work';
-    const result = await run(`return start_chat({"prompt":"${prompt}", "copy_history":True})`);
+    const result = await run(`return start_chat(prompt="${prompt}", copy_history=True)`);
     expect(result.status).toBe('ok');
     const { chat_id: child, turn_id: turn } = result.value as { chat_id: string, turn_id: string };
     expect(typeof child).toBe('string');
@@ -193,7 +193,7 @@ test('Python fork requires workspace access, both grants and a safe source', asy
     const source = await seedChat(fixture, history);
     const emitter = fixture.newChatId();
     const run = scriptRunner(fixture, emitter);
-    const fork = `return fork_chat({"chat_id":"${source}", "allow_handoff_fork":True})`;
+    const fork = `return fork_chat(chat_id="${source}", allow_handoff_fork=True)`;
     expect(await run(fork)).toMatchObject(denied);
     await allowWorkspaceReads(fixture);
     await setRules(fixture, emitter, { fork_chat: 'deny' });
@@ -233,8 +233,8 @@ test('Python fork requires workspace access, both grants and a safe source', asy
 
     await setRules(fixture, emitter, { fork_chat: 'allow', copy_history: 'allow', manage_chats: 'allow' });
     const pinned = await run([
-      `child = fork_chat({"chat_id":"${source}", "allow_handoff_fork":True})`,
-      'pin_chat(child)',
+      `child = fork_chat(chat_id="${source}", allow_handoff_fork=True)`,
+      'pin_chat(chat_id=child["chat_id"])',
       'return child',
     ].join('\n'));
     expect(pinned).toMatchObject({

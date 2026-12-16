@@ -1,4 +1,4 @@
-use super::{request, step};
+use super::{assert_failed, request, step};
 use garcon_contract::{
     chat_search::ChatSearchSort,
     script::{
@@ -42,18 +42,10 @@ fn done(script: &ScriptStepRequest, expected: Value) {
     );
 }
 
-fn fails(script: &ScriptStepRequest, expected: ScriptErrorCode) {
-    let reply = step(script, &Interrupt::new());
-    assert!(
-        matches!(reply, ScriptStepReply::Failed { code, .. } if code == expected),
-        "{reply:?}"
-    );
-}
-
 #[test]
 fn search_uses_the_shared_request_and_returns_ranked_results_and_coverage_only() {
     let mut script = request(
-        "return search_transcripts('needle', { 'filter': 'title:sample', 'limit': 5, 'snippet_limit': 1})",
+        "return search_transcripts('needle', filter='title:sample', limit=5, snippet_limit=1)",
     );
     let call = next(&script);
     assert_eq!(
@@ -98,13 +90,13 @@ fn search_uses_the_shared_request_and_returns_ranked_results_and_coverage_only()
     );
     answer["query"] = json!("other");
     remember(&mut script, &call, answer);
-    fails(&script, ScriptErrorCode::HistoryMismatch);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
 }
 
 #[test]
 fn read_replays_an_exact_window_without_rewriting_opaque_message_fields() {
     let mut script = request(
-        "return read_chat('1700000000000001', { 'ordinal': 3, 'before': 1, 'after': 1, 'transcript_view_id': 'view-a'})",
+        "return read_chat('1700000000000001', ordinal=3, before=1, after=1, transcript_view_id='view-a')",
     );
     let call = next(&script);
     assert_eq!(
@@ -141,22 +133,22 @@ fn read_replays_an_exact_window_without_rewriting_opaque_message_fields() {
     );
     answer["messages"][2]["message"]["content"]["customField"] = Value::Null;
     remember(&mut script, &call, answer.clone());
-    fails(&script, ScriptErrorCode::HistoryMismatch);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
 
     answer["messages"][2]["message"]["content"]["customField"] = json!("literal");
     answer["transcriptViewId"] = json!("stale");
     remember(&mut script, &call, answer.clone());
-    fails(&script, ScriptErrorCode::HistoryMismatch);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
 
     answer["transcriptViewId"] = json!("view-a");
     answer["messages"].as_array_mut().unwrap().remove(1);
     remember(&mut script, &call, answer);
-    fails(&script, ScriptErrorCode::HistoryMismatch);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
 }
 
 #[test]
 fn read_omits_only_null_external_tool_namespaces() {
-    let mut script = request("return read_chat('1700000000000001', {'include':['tools']})");
+    let mut script = request("return read_chat('1700000000000001', include=['tools'])");
     let call = next(&script);
     for namespace in [Value::Null, json!("app")] {
         let mut tool = json!({
@@ -189,25 +181,25 @@ fn read_omits_only_null_external_tool_namespaces() {
         );
         answer["messages"][1]["message"]["requestedTool"]["input"]["namespace"] = Value::Null;
         remember(&mut script, &call, answer);
-        fails(&script, ScriptErrorCode::HistoryMismatch);
+        assert_failed(&script, ScriptErrorCode::HistoryMismatch);
     }
 }
 
 #[test]
 fn reads_reject_scope_and_malformed_options_in_python_and_on_the_wire() {
     for source in [
-        "return read_chat('1700000000000001', { 'before': 1})",
-        "return read_chat('1700000000000001', { 'ordinal': 1, 'limit': 1})",
-        "return read_chat('1700000000000001', { 'ordinal': 1, 'after': 101})",
-        "return read_chat('1700000000000001', { 'origin': 'forged'})",
-        "return read_chat('1700000000000001', { 'included_categories': ['tools']})",
-        "return read_chat('1700000000000001', {'include': 'tools'})",
-        "return read_chat('1700000000000001', {'include': ['unknown']})",
-        "return search_transcripts('needle', {'sort': 'unknown'})",
-        "return search_transcripts('needle', { 'limit': 101})",
-        "return search_transcripts('needle', { 'scope': 'forged'})",
+        "return read_chat('1700000000000001', before=1)",
+        "return read_chat('1700000000000001', ordinal=1, limit=1)",
+        "return read_chat('1700000000000001', ordinal=1, after=101)",
+        "return read_chat('1700000000000001', origin='forged')",
+        "return read_chat('1700000000000001', included_categories=['tools'])",
+        "return read_chat('1700000000000001', include='tools')",
+        "return read_chat('1700000000000001', include=['unknown'])",
+        "return search_transcripts('needle', sort='unknown')",
+        "return search_transcripts('needle', limit=101)",
+        "return search_transcripts('needle', scope='forged')",
     ] {
-        fails(&request(source), ScriptErrorCode::InvalidArgument);
+        assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }
     for wire in [
         json!({"kind":"search_transcripts","query":"needle","sort":"relevance","limit":5,"offset":0,"snippetLimit":1,"origin":"forged"}),
@@ -228,7 +220,7 @@ fn interactive_reads_select_categories_and_search_order() {
         Reasoning, ToolCalls, ToolResults,
     };
     let ScriptCall::ReadChat(read) = next(&request(
-        "return read_chat('1700000000000001', {'include':['reasoning','tools','tool-calls']})",
+        "return read_chat('1700000000000001', include=['reasoning', 'tools', 'tool-calls'])",
     )) else {
         panic!()
     };
@@ -244,7 +236,7 @@ fn interactive_reads_select_categories_and_search_order() {
         ("created", ChatSearchSort::Created),
     ] {
         let ScriptCall::SearchTranscripts(search) = next(&request(&format!(
-            "return search_transcripts('needle', {{'sort':'{name}'}})"
+            "return search_transcripts('needle', sort='{name}')"
         ))) else {
             panic!()
         };
@@ -253,7 +245,7 @@ fn interactive_reads_select_categories_and_search_order() {
 }
 
 #[test]
-fn workspace_calls_require_a_single_typed_dictionary_unless_optional() {
+fn workspace_defaults_and_argument_validation_apply_to_keyword_calls() {
     for name in [
         "chat_status",
         "list_agents",
@@ -274,18 +266,18 @@ fn workspace_calls_require_a_single_typed_dictionary_unless_optional() {
         "return list_models()",
         "return chat_status({}, {})",
         "return chat_status([])",
-        "return archive_chat({'chatId':'1700000000000001'})",
-        "return set_chat_tags({'tags':[1]})",
-        "return schedule_history({'limit':0})",
-        "return fork_chat({'chat_id':'invalid'})",
+        "return archive_chat(chatId='1700000000000001')",
+        "return set_chat_tags(tags=[1])",
+        "return schedule_history(limit=0)",
+        "return fork_chat(chat_id='invalid')",
     ] {
-        fails(&request(source), ScriptErrorCode::InvalidArgument);
+        assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }
 }
 
 #[test]
 fn replay_checks_the_exact_operation_and_target_before_returning_plain_data() {
-    let mut script = request("return pin_chat({'chat_id':'1700000000000001'})");
+    let mut script = request("return pin_chat(chat_id='1700000000000001')");
     let call = next(&script);
     let mut answer = json!({"kind":"pin_chat","chat_id":"1700000000000001","success":true});
     remember(&mut script, &call, answer.clone());
@@ -295,35 +287,53 @@ fn replay_checks_the_exact_operation_and_target_before_returning_plain_data() {
     );
     answer["kind"] = json!("unpin_chat");
     remember(&mut script, &call, answer.clone());
-    fails(&script, ScriptErrorCode::HistoryMismatch);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
     answer["kind"] = json!("pin_chat");
     answer["chat_id"] = json!("1700000000000002");
     remember(&mut script, &call, answer);
-    fails(&script, ScriptErrorCode::HistoryMismatch);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
 }
 
 #[test]
-fn required_workspace_options_round_trip_as_typed_calls() {
-    let change = json!({"schedule_id":"job","expected_revision":2});
-    for (name, options) in [
-        ("add_row", json!({"body":"sample"})),
-        ("list_models", json!({"agent_id":"sample"})),
-        ("rename_chat", json!({"title":"sample"})),
-        ("set_chat_tags", json!({"tags":[]})),
-        ("get_schedule", json!({"schedule_id":"job"})),
-        ("create_schedule", json!({"after":"10m"})),
+fn required_workspace_arguments_bind_identically_by_position_and_name() {
+    for (name, positional, named) in [
+        ("add_row", "'sample'", "body='sample'"),
+        ("list_models", "'sample'", "agent_id='sample'"),
+        ("rename_chat", "'sample'", "title='sample'"),
+        ("set_chat_tags", "[]", "tags=[]"),
+        ("get_schedule", "'job'", "schedule_id='job'"),
         (
             "update_schedule",
-            json!({"every":"1h","schedule_id":"job","expected_revision":2}),
+            "'job', 2, every='1h'",
+            "every='1h', expected_revision=2, schedule_id='job'",
         ),
-        ("enable_schedule", change.clone()),
-        ("disable_schedule", change.clone()),
-        ("delete_schedule", change),
-        ("fork_chat", json!({"chat_id":"1700000000000001"})),
+        (
+            "enable_schedule",
+            "'job', 2",
+            "schedule_id='job', expected_revision=2",
+        ),
+        (
+            "disable_schedule",
+            "'job', 2",
+            "schedule_id='job', expected_revision=2",
+        ),
+        (
+            "delete_schedule",
+            "'job', 2",
+            "schedule_id='job', expected_revision=2",
+        ),
+        (
+            "fork_chat",
+            "'1700000000000001'",
+            "chat_id='1700000000000001'",
+        ),
     ] {
-        let call = next(&request(&format!("return {name}({options})")));
+        let call = next(&request(&format!("return {name}({positional})")));
         assert_eq!(call.function().qualified_name(), name);
+        assert_eq!(call, next(&request(&format!("return {name}({named})"))));
     }
+    let call = next(&request("return create_schedule(after='10m')"));
+    assert_eq!(call.function().qualified_name(), "create_schedule");
 }
 
 #[test]
@@ -337,67 +347,132 @@ fn stop_and_delete_require_matching_chat_receipts() {
         done(&script, json!({"chat_id":"1700000000000001"}));
         answer["kind"] = json!(other);
         remember(&mut script, &call, answer.clone());
-        fails(&script, ScriptErrorCode::HistoryMismatch);
+        assert_failed(&script, ScriptErrorCode::HistoryMismatch);
         answer["kind"] = json!(name);
         answer["chat_id"] = json!("1700000000000002");
         remember(&mut script, &call, answer);
-        fails(&script, ScriptErrorCode::HistoryMismatch);
+        assert_failed(&script, ScriptErrorCode::HistoryMismatch);
     }
 }
 
 #[test]
 fn interactive_ticket_and_history_options_use_the_new_spelling() {
-    assert_eq!(
-        next(&request("return tickets.list()")),
-        next(&request("return tickets.list({})"))
-    );
     let ScriptCall::StartChat(start) = next(&request(
-        "return start_chat({'prompt':'hello','copy_history':True})",
+        "return start_chat(prompt='hello', copy_history=True)",
     )) else {
         panic!()
     };
     assert!(start.copy_history);
-    let mut options = json!({"ticket_id":"G-1","expected_revision":3,"comment_id":"00000000-0000-4000-8000-000000000001"});
-    for name in ["tickets.delete_comment", "tickets.edit_comment"] {
-        if name == "tickets.edit_comment" {
-            options["body"] = json!("Synthetic edit.");
-        }
-        let call = next(&request(&format!("return {name}({options})")));
-        assert_eq!(call.function().qualified_name(), name);
+    for (name, positional, named) in [
+        (
+            "delete_comment",
+            "'G-1', 3, '00000000-0000-4000-8000-000000000001'",
+            "ticket_id='G-1', comment_id='00000000-0000-4000-8000-000000000001', expected_revision=3",
+        ),
+        (
+            "edit_comment",
+            "'G-1', 3, '00000000-0000-4000-8000-000000000001', 'Synthetic edit.'",
+            "ticket_id='G-1', comment_id='00000000-0000-4000-8000-000000000001', expected_revision=3, body='Synthetic edit.'",
+        ),
+        (
+            "update",
+            "'G-1', 3, {'parent_id': tickets.clear}",
+            "patch={'parent_id': tickets.clear}, ticket_id='G-1', expected_revision=3",
+        ),
+    ] {
+        let method = format!("tickets.{name}");
+        let call = next(&request(&format!("return {method}({positional})")));
+        assert_eq!(call.function().qualified_name(), method);
+        assert_eq!(call, next(&request(&format!("return {method}({named})"))));
     }
+}
+
+#[test]
+fn host_calls_reject_options_dictionaries_and_misbound_keywords_before_dispatch() {
+    assert_failed(
+        &request("extra = {'model': 'two'}\nreturn start_chat('hello', model='one', **extra)"),
+        ScriptErrorCode::Runtime,
+    );
+    for source in [
+        "return start_chat({'prompt': 'hello'})",
+        "return start_chat(options={'prompt': 'hello'})",
+        "return start_chat('hello', 'title')",
+        "return start_chat('hello', prompt='other')",
+        "return start_chat('hello', **{'unexpected': 'name'})",
+        "return start_chat('hello', provider_id='openai')",
+        "return start_chat(None)",
+        "return start_chat('hello', title=None)",
+        "return start_chat('hello', line=1, column=2, name='x', required=[], args=1, kwargs=2, result=3)",
+        "return resume_chat('1700000000000001', 'more', {'notify': True})",
+        "return get_turn('1700000000000001', 'a', 1)",
+        "return chat_id(chat_id='1700000000000001')",
+        "return pin_chat('1700000000000001')",
+        "return list_children({'limit': 1})",
+        "return create_schedule({'after': '5m'})",
+        "return tickets.list({})",
+        "return tickets.list(before_number=5)",
+        "return tickets.read('G-1', before_comment_sequence=5)",
+        "return tickets.close('G-1', 1)",
+        "return tickets.create({'title': 'example'})",
+        "return tickets.update('G-1', 3, {'assignee': None})",
+        "return tickets.update('G-1', 3, {'title': 'new'}, 'ref')",
+        "return tickets.update('G-1', 3, patch={'title': 'new'}, ticket_id='G-1')",
+        "return tickets.update('G-1', 3, title='new')",
+    ] {
+        assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
+    }
+    let call = next(&request("return start_chat('hello', model='gpt-5')"));
+    assert!(
+        matches!(
+            &call,
+            ScriptCall::StartChat(start)
+                if start.agent_id.is_none()
+                    && start.provider_id.is_none()
+                    && start.model.as_deref() == Some("gpt-5")
+        ),
+        "{call:?}"
+    );
 }
 
 #[test]
 fn interactive_calls_reject_retired_names_and_invalid_options() {
     for source in [
+        "return start_chat(prompt='hello', prompt='other')",
+        "return start_chat('hello', notify=True, notify=False)",
+        "return create_schedule(after='5m', after='10m')",
+        "return tickets.list(limit=1, limit=2)",
         "return tickets.comment_edit({})",
         "return tickets.comment_delete({})",
         "return handoff()",
         "return schedule({'after':'5m'})",
-        "return create_schedule({'after':'5m','after':'10m'})",
+        "return create_schedule(**{'after': '5m', 'after': '10m'})",
+        "return create_schedule(after='5m', **{'after': '10m'})",
+        "return create_schedule(**{'after': '5m'}, after='10m')",
+        "return create_schedule(**{'after': '5m'}, **{'after': '10m'})",
+        "if False:\n    create_schedule(after='5m', **{'after': '10m'})\nreturn True",
     ] {
-        fails(&request(source), ScriptErrorCode::Syntax);
+        assert_failed(&request(source), ScriptErrorCode::Syntax);
     }
     for source in [
         "return tickets.list({}, {})",
         "return tickets.read()",
-        "return start_chat({'prompt':'hello','fork':True})",
+        "return start_chat(prompt='hello', fork=True)",
         "return create_schedule()",
         "return create_schedule({})",
-        "return create_schedule({'after':'5m','definition':{}})",
-        "return create_schedule({'after':'5m','schedule_id':'job'})",
-        "return update_schedule({'schedule_id':'job','expected_revision':1,'definition':{}})",
-        "return update_schedule({'schedule_id':'job','every':'1h'})",
-        "return update_schedule({'expected_revision':1,'every':'1h'})",
-        "return update_schedule({'schedule_id':'job','expected_revision':1,'every':'1h','extra':0})",
+        "return create_schedule(after='5m', definition={})",
+        "return create_schedule(after='5m', schedule_id='job')",
+        "return update_schedule(schedule_id='job', expected_revision=1, definition={})",
+        "return update_schedule(schedule_id='job', every='1h')",
+        "return update_schedule(expected_revision=1, every='1h')",
+        "return update_schedule(schedule_id='job', expected_revision=1, every='1h', extra=0)",
     ] {
-        fails(&request(source), ScriptErrorCode::InvalidArgument);
+        assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }
 }
 
 #[test]
 fn recurring_schedule_uses_duration_defaults_and_replays_flat_results() {
-    let mut script = request("return create_schedule({'every':'1h','expected_revision':2})");
+    let mut script = request("return create_schedule(every='1h', expected_revision=2)");
     let call = next(&script);
     let ScriptCall::CreateSchedule(input) = &call else {
         panic!()
@@ -413,7 +488,7 @@ fn recurring_schedule_uses_duration_defaults_and_replays_flat_results() {
     remember(&mut script, &call, answer);
     done(&script, result.clone());
 
-    let mut script = request("return get_schedule({'schedule_id':'job'})");
+    let mut script = request("return get_schedule(schedule_id='job')");
     let call = next(&script);
     result["enabled"] = json!(true);
     result["busy"] = json!("queue");
@@ -425,5 +500,5 @@ fn recurring_schedule_uses_duration_defaults_and_replays_flat_results() {
     done(&script, result);
     answer["schedule_id"] = json!("other");
     remember(&mut script, &call, answer);
-    fails(&script, ScriptErrorCode::HistoryMismatch);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
 }

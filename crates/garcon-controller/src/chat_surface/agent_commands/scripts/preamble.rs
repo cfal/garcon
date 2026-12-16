@@ -165,7 +165,7 @@ mod tests {
             "return resume_chat",
             "return stop_chat",
             "return delete_chat",
-            "'copy_history': True",
+            "copy_history=True",
             "return tickets.edit_comment(",
             "return tickets.delete_comment(",
             "return tickets.list",

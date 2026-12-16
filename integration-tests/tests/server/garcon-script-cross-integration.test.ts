@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { effectiveExecutorId } from '../../../contract/executors.js';
 import { withTimeout } from '../../support/deferred.js';
-import { resultFromModelInput, setChatScriptRules, waitForApproval, prepareScriptWorkspace } from '../../support/garcon-script.js';
+import { resultFromModelInput, setChatScriptRules, waitForApproval, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 const prepareControllerWorkspace = prepareScriptWorkspace({ change_target: 'ask' });
@@ -41,7 +41,7 @@ test('cross-integration bypass requires fresh approval even for an identical tar
         prompt, agent_id: target.agentId, provider_id: target.provider.providerId,
         model: target.provider.model, permission_mode: mode,
       };
-      expect(initial.releaseText(`<garcon-script>return start_chat(${JSON.stringify(args)})</garcon-script>`)).toBe(true);
+      expect(initial.releaseText(`<garcon-script>return start_chat(${scriptKeywords(args)})</garcon-script>`)).toBe(true);
       expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
       const { policyRevision, effective } = await read();
       expect(effective.change_target.value).toBe(changeTarget);

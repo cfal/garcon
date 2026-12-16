@@ -1,9 +1,10 @@
 use super::{BTreeSet, Definition, Expr, Library, Stmt, Symbols, span};
-use crate::script::ScriptFunction;
+use crate::{script::ScriptFunction, ticket_commands::TicketAction};
 use ruff_python_ast::{
-    ExprContext, Operator, UnaryOp,
+    ExprContext, Number, Operator, UnaryOp,
     visitor::{self, Visitor},
 };
+use std::collections::BTreeMap;
 
 const PURE: &str = "len range enumerate sorted sum min max abs all any zip reversed round int float bool list dict tuple";
 const METHODS: &str = "get keys values items copy update append extend insert pop remove reverse sort count index join split splitlines strip lstrip rstrip lower upper replace startswith endswith find isdigit isalpha";
@@ -55,6 +56,147 @@ fn literal(expr: &Expr) -> bool {
     }
 }
 
+fn is_dict_expr(expr: &Expr) -> bool {
+    matches!(expr, Expr::Dict(_) | Expr::DictComp(_))
+}
+
+fn non_mapping_or_string(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::List(_)
+            | Expr::Tuple(_)
+            | Expr::ListComp(_)
+            | Expr::NumberLiteral(_)
+            | Expr::BooleanLiteral(_)
+            | Expr::NoneLiteral(_)
+            | Expr::Compare(_)
+            | Expr::UnaryOp(_)
+            | Expr::Attribute(_)
+    )
+}
+
+fn non_mapping(expr: &Expr) -> bool {
+    matches!(expr, Expr::StringLiteral(_)) || non_mapping_or_string(expr)
+}
+
+fn non_string_key(expr: &Expr) -> bool {
+    is_dict_expr(expr) || non_mapping_or_string(expr)
+}
+
+fn is_zero(expr: &Expr) -> bool {
+    match expr {
+        Expr::NumberLiteral(number) => match &number.value {
+            Number::Int(value) => value.as_u64() == Some(0),
+            Number::Float(value) => *value == 0.0,
+            Number::Complex { .. } => false,
+        },
+        Expr::UnaryOp(unary) if matches!(unary.op, UnaryOp::UAdd | UnaryOp::USub) => {
+            is_zero(&unary.operand)
+        }
+        _ => false,
+    }
+}
+
+fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments) -> bool {
+    let required = function.required_parameters();
+    if args.args.len() > required.len() {
+        return false;
+    }
+    let mut supplied: BTreeMap<&str, Option<&Expr>> = required
+        .iter()
+        .copied()
+        .zip(&args.args)
+        .map(|(param, expr)| (param, Some(expr)))
+        .collect();
+    let mut dynamic = false;
+    for keyword in &args.keywords {
+        match (&keyword.arg, &keyword.value) {
+            (Some(name), value) => {
+                if supplied.insert(name.as_str(), Some(value)).is_some() {
+                    return false;
+                }
+            }
+            (None, Expr::Dict(dict)) => {
+                let mut later_dynamic = false;
+                for item in dict.items.iter().rev() {
+                    let Some(Expr::StringLiteral(key)) = &item.key else {
+                        if item.key.as_ref().is_none_or(non_string_key) {
+                            return false;
+                        }
+                        later_dynamic = true;
+                        dynamic = true;
+                        continue;
+                    };
+                    let value = (!later_dynamic).then_some(&item.value);
+                    if supplied.insert(key.value.to_str(), value).is_some() {
+                        return false;
+                    }
+                }
+            }
+            (None, expr) if non_mapping(expr) => return false,
+            (None, _) => dynamic = true,
+        }
+    }
+    if supplied.iter().any(|(key, value)| {
+        required.contains(key)
+            && value.is_some_and(is_dict_expr)
+            && !function.required_accepts_dict(key)
+    }) || !function.accepts_binding(supplied.keys().copied(), dynamic)
+    {
+        return false;
+    }
+    match function {
+        ScriptFunction::AddRow => match supplied.get("type").copied().flatten() {
+            Some(Expr::StringLiteral(kind)) => match kind.value.to_str() {
+                "custom" => dynamic || supplied.contains_key("color"),
+                "notice" | "info" | "error" => !supplied.contains_key("color"),
+                _ => false,
+            },
+            _ => true,
+        },
+        ScriptFunction::Ticket(TicketAction::Read) => {
+            !(supplied.contains_key("before_comment_sequence")
+                && supplied
+                    .get("comment_limit")
+                    .copied()
+                    .flatten()
+                    .is_some_and(is_zero))
+        }
+        _ => true,
+    }
+}
+
+fn explicit_keywords(args: &ruff_python_ast::Arguments) -> Option<BTreeSet<&str>> {
+    let mut supplied = BTreeSet::new();
+    for keyword in &args.keywords {
+        if !keyword
+            .arg
+            .as_ref()
+            .is_some_and(|key| supplied.insert(key.as_str()))
+        {
+            return None;
+        }
+    }
+    Some(supplied)
+}
+
+fn accepts_helper_call(
+    params: &ruff_python_ast::Parameters,
+    args: &ruff_python_ast::Arguments,
+) -> bool {
+    let Some(unbound) = params.args.get(args.args.len()..) else {
+        return false;
+    };
+    let Some(mut supplied) = explicit_keywords(args) else {
+        return false;
+    };
+    unbound
+        .iter()
+        .chain(&params.kwonlyargs)
+        .all(|arg| supplied.remove(arg.parameter.name.as_str()) || arg.default.is_some())
+        && supplied.is_empty()
+}
+
 #[derive(Default)]
 struct Scope {
     locals: BTreeSet<String>,
@@ -101,24 +243,18 @@ impl Analysis<'_> {
 
     fn call(&mut self, c: &ruff_python_ast::ExprCall) {
         let target = &self.source[span(c.func.as_ref())];
-        let host = ScriptFunction::from_qualified_name(target);
-        if host.is_some() || pure(target) {
+        if let Some(function) = ScriptFunction::from_qualified_name(target) {
+            if !accepts_host_call(function, &c.arguments) {
+                self.scope.error = Some(format!("Invalid arguments to {target}"));
+            }
+        } else if pure(target) {
             if !c.arguments.keywords.is_empty() {
-                self.scope.error = Some("Use positional calls".into())
-            } else if host.is_some_and(|function| {
-                !function.argument_count().contains(&c.arguments.args.len())
-            }) {
                 self.scope.error = Some(format!("Invalid arguments to {target}"));
             }
         } else if let Expr::Name(n) = &*c.func
             && let Some(Stmt::FunctionDef(f)) = self.symbols.get(n.id.as_str())
         {
-            let args = &f.parameters.args;
-            let count = c.arguments.args.len();
-            if count > args.len()
-                || args.iter().skip(count).any(|arg| arg.default.is_none())
-                || !c.arguments.keywords.is_empty()
-            {
+            if !accepts_helper_call(&f.parameters, &c.arguments) {
                 self.scope.error = Some(format!("Invalid arguments to {}", n.id));
             }
             self.scope.definition.dependencies.insert(n.id.to_string());
@@ -126,11 +262,8 @@ impl Analysis<'_> {
             && is_script_method(&a.attr)
         {
             self.visit_expr(&a.value);
-            let mut seen = BTreeSet::new();
-            for kw in &c.arguments.keywords {
-                if !kw.arg.as_ref().is_some_and(|key| seen.insert(key.as_str())) {
-                    self.scope.error = Some("Invalid method keywords".into())
-                }
+            if explicit_keywords(&c.arguments).is_none() {
+                self.scope.error = Some("Invalid method keywords".into())
             }
         } else {
             self.scope.error = Some(format!("Unsupported call {target}"));
@@ -280,13 +413,15 @@ pub(super) fn analyze(
                 || f.returns.is_some()
                 || p.vararg.is_some()
                 || p.kwarg.is_some()
-                || !p.kwonlyargs.is_empty()
                 || !p.posonlyargs.is_empty()
             {
                 return Err("Expected a plain synchronous function".into());
             }
             let mut params = Vec::new();
-            for arg in &p.args {
+            for (index, arg) in p.args.iter().chain(&p.kwonlyargs).enumerate() {
+                if index == p.args.len() {
+                    params.push("*".into());
+                }
                 let name = arg.parameter.name.as_str();
                 if arg.parameter.annotation.is_some() || a.scope.locals.contains(name) {
                     return Err(format!("Invalid parameter {name}"));

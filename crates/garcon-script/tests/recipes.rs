@@ -28,17 +28,17 @@ fn recipes() -> Vec<Recipe> {
         Recipe { xml: "<garcon-get-chat-id />".into(), python: "return chat_id()", args: json!({}) },
         Recipe {
             xml: format!("<garcon-send-message to=\"{CHAT}\" hide-sender=\"true\">\nA & B < C\n</garcon-send-message>"),
-            python: "return send_message(args['recipients'], args['body'], { 'hide_sender': args['hide_sender'] })",
+            python: "return send_message(args['recipients'], args['body'], hide_sender=args['hide_sender'])",
             args: json!({"recipients":[CHAT],"body":"A & B < C","hide_sender":true}),
         },
         Recipe {
             xml: r#"<garcon-start-agent ref="start-1" fork="true" agent="claude" model="synthetic">Check A & B.</garcon-start-agent>"#.into(),
-            python: "return start_chat(args)",
+            python: "return start_chat(args['prompt'], ref=args['ref'], notify=args['notify'], copy_history=args['copy_history'], agent_id=args['agent_id'], model=args['model'])",
             args: json!({"prompt":"Check A & B.","ref":"start-1","notify":true,"copy_history":true,"agent_id":"claude","model":"synthetic"}),
         },
         Recipe {
             xml: format!(r#"<garcon-resume-agent ref="resume-1" async="true" chat-id="{CHAT}">Continue.</garcon-resume-agent>"#),
-            python: "return resume_chat(args['chat_id'], args['prompt'], { 'notify': args['notify'], 'ref': args['ref'] })",
+            python: "return resume_chat(args['chat_id'], args['prompt'], notify=args['notify'], ref=args['ref'])",
             args: json!({"chat_id":CHAT,"prompt":"Continue.","notify":false,"ref":"resume-1"}),
         },
         Recipe {
@@ -48,23 +48,23 @@ fn recipes() -> Vec<Recipe> {
         },
         Recipe {
             xml: r#"<garcon-schedule in="5m" every="10m" until="2035-01-01T00:00:00Z" busy="skip">Check again.</garcon-schedule>"#.into(),
-            python: "return create_schedule(args)",
+            python: "return create_schedule(after=args['after'], every=args['every'], end_at=args['end_at'], busy=args['busy'], body=args['body'])",
             args: json!({"after":"5m","every":"10m","end_at":"2035-01-01T00:00:00Z","busy":"skip","body":"Check again."}),
         },
-        ticket("create", "return tickets.create(args)", "", r#"{"title":"Synthetic ticket","labels":["sample"]}"#, json!({"title":"Synthetic ticket","labels":["sample"]})),
-        ticket("update", "return tickets.update(args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"title":"Updated","parentId":null}"#, json!({"ticket_id":"G-1","expected_revision":3,"patch":{"title":"Updated"}})),
-        ticket("claim", "return tickets.claim(args)", r#" ticket-id="G-1" expected-revision="3""#, "", json!({"ticket_id":"G-1","expected_revision":3})),
-        ticket("release", "return tickets.release(args)", r#" ticket-id="G-1" expected-revision="3""#, "", json!({"ticket_id":"G-1","expected_revision":3})),
-        ticket("reopen", "return tickets.reopen(args)", r#" ticket-id="G-1" expected-revision="3""#, "", json!({"ticket_id":"G-1","expected_revision":3})),
-        ticket("close", "return tickets.close(args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"resolution":"done","comment":"Synthetic resolution."}"#, json!({"ticket_id":"G-1","expected_revision":3,"resolution":"done","comment":"Synthetic resolution."})),
-        ticket("comment", "return tickets.comment(args)", r#" ticket-id="G-1""#, "Synthetic note.", json!({"ticket_id":"G-1","body":"Synthetic note."})),
-        ticket("comment-edit", "return tickets.edit_comment(args)", &format!(r#" ticket-id="G-1" comment-id="{COMMENT}" expected-revision="3""#), "Synthetic edit.", json!({"ticket_id":"G-1","comment_id":COMMENT,"expected_revision":3,"body":"Synthetic edit."})),
-        ticket("comment-delete", "return tickets.delete_comment(args)", &format!(r#" ticket-id="G-1" comment-id="{COMMENT}" expected-revision="3""#), "", json!({"ticket_id":"G-1","comment_id":COMMENT,"expected_revision":3})),
-        ticket("link", "return tickets.link(args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"targetId":"G-2","targetRevision":4,"kind":"related"}"#, json!({"ticket_id":"G-1","expected_revision":3,"target_id":"G-2","target_revision":4,"kind":"related"})),
-        ticket("unlink", "return tickets.unlink(args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"targetId":"G-2","targetRevision":4,"kind":"related"}"#, json!({"ticket_id":"G-1","expected_revision":3,"target_id":"G-2","target_revision":4,"kind":"related"})),
-        ticket("list", "return tickets.list(args)", "", r#"{"limit":5,"includeClosed":false}"#, json!({"limit":5,"include_closed":false})),
-        ticket("read", "return tickets.read(args)", r#" ticket-id="G-1""#, r#"{"includeDescription":false,"commentLimit":0}"#, json!({"ticket_id":"G-1","include_description":false,"comment_limit":0})),
-        ticket("history", "return tickets.history(args)", r#" ticket-id="G-1""#, r#"{"limit":5}"#, json!({"ticket_id":"G-1","limit":5})),
+        ticket("create", "return tickets.create(**args)", "", r#"{"title":"Synthetic ticket","labels":["sample"]}"#, json!({"title":"Synthetic ticket","labels":["sample"]})),
+        ticket("update", "args['patch']['parent_id'] = tickets.clear\nreturn tickets.update(**args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"title":"Updated","parentId":null}"#, json!({"ticket_id":"G-1","expected_revision":3,"patch":{"title":"Updated"}})),
+        ticket("claim", "return tickets.claim(**args)", r#" ticket-id="G-1" expected-revision="3""#, "", json!({"ticket_id":"G-1","expected_revision":3})),
+        ticket("release", "return tickets.release(**args)", r#" ticket-id="G-1" expected-revision="3""#, "", json!({"ticket_id":"G-1","expected_revision":3})),
+        ticket("reopen", "return tickets.reopen(**args)", r#" ticket-id="G-1" expected-revision="3""#, "", json!({"ticket_id":"G-1","expected_revision":3})),
+        ticket("close", "return tickets.close(**args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"resolution":"done","comment":"Synthetic resolution."}"#, json!({"ticket_id":"G-1","expected_revision":3,"resolution":"done","comment":"Synthetic resolution."})),
+        ticket("comment", "return tickets.comment(**args)", r#" ticket-id="G-1""#, "Synthetic note.", json!({"ticket_id":"G-1","body":"Synthetic note."})),
+        ticket("comment-edit", "return tickets.edit_comment(**args)", &format!(r#" ticket-id="G-1" comment-id="{COMMENT}" expected-revision="3""#), "Synthetic edit.", json!({"ticket_id":"G-1","comment_id":COMMENT,"expected_revision":3,"body":"Synthetic edit."})),
+        ticket("comment-delete", "return tickets.delete_comment(**args)", &format!(r#" ticket-id="G-1" comment-id="{COMMENT}" expected-revision="3""#), "", json!({"ticket_id":"G-1","comment_id":COMMENT,"expected_revision":3})),
+        ticket("link", "return tickets.link(**args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"targetId":"G-2","targetRevision":4,"kind":"related"}"#, json!({"ticket_id":"G-1","expected_revision":3,"target_id":"G-2","target_revision":4,"kind":"related"})),
+        ticket("unlink", "return tickets.unlink(**args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"targetId":"G-2","targetRevision":4,"kind":"related"}"#, json!({"ticket_id":"G-1","expected_revision":3,"target_id":"G-2","target_revision":4,"kind":"related"})),
+        ticket("list", "return tickets.list(**args)", "", r#"{"limit":5,"includeClosed":false}"#, json!({"limit":5,"include_closed":false})),
+        ticket("read", "return tickets.read(**args)", r#" ticket-id="G-1""#, r#"{"includeDescription":false,"commentLimit":0}"#, json!({"ticket_id":"G-1","include_description":false,"comment_limit":0})),
+        ticket("history", "return tickets.history(**args)", r#" ticket-id="G-1""#, r#"{"limit":5}"#, json!({"ticket_id":"G-1","limit":5})),
     ]
 }
 
@@ -428,11 +428,6 @@ fn run_recipe(recipe: Recipe) {
         },
         answers: vec![],
     };
-    if recipe.python == "return tickets.update(args)" {
-        request
-            .source
-            .insert_str(0, "args['patch']['parent_id'] = tickets.clear\n");
-    }
     let expected = expected_call(legacy(&recipe.xml));
     assert!(expected.is_valid(), "{}", recipe.xml);
     let interrupt = Interrupt::new();
@@ -513,7 +508,7 @@ fn max_plain_text_payloads_are_bound_as_data_not_python() {
     let prompt = "p".repeat(garcon_contract::garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES);
     run_recipe(Recipe {
         xml: format!("<garcon-start-agent ref=\"long\">{prompt}</garcon-start-agent>"),
-        python: "return start_chat(args)",
+        python: "return start_chat(prompt=args['prompt'], ref=args['ref'], notify=args['notify'])",
         args: json!({"ref":"long","prompt":prompt,"notify":true}),
     });
 }
@@ -557,12 +552,12 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
             "{prefix}"
         );
     }
-    assert!(text.contains("'include': ['tool-calls']"));
+    assert!(text.contains("include=['tool-calls']"));
     run_examples(examples);
 }
 
 #[test]
-fn tickets_list_without_options_matches_an_empty_dictionary() {
+fn tickets_list_defaults_match_an_empty_keyword_expansion() {
     let first = |source: &str| {
         step(
             &ScriptStepRequest {
@@ -586,7 +581,7 @@ fn tickets_list_without_options_matches_an_empty_dictionary() {
             ..
         }
     ));
-    assert_eq!(implicit, first("return tickets.list({})"));
+    assert_eq!(implicit, first("return tickets.list(**{})"));
     run_examples(["return tickets.list()"]);
 }
 
@@ -619,7 +614,7 @@ fn read_chat_example_replays_without_detail_permission() {
         render_script_preamble(&policy, profile, &supported).unwrap()
     };
     let basic = render(Value::Deny);
-    assert!(!basic.contains("'include'"));
+    assert!(!basic.contains("include="));
     let source = basic
         .split_once("~~~python\n")
         .unwrap()
@@ -631,7 +626,7 @@ fn read_chat_example_replays_without_detail_permission() {
     run_examples([source]);
     let detailed = render(Value::Ask);
     assert!(detailed.contains(source));
-    assert!(detailed.contains("'include': ['tool-calls']"));
+    assert!(detailed.contains("include=['tool-calls']"));
     assert_eq!(detailed.matches("asks for approval first").count(), 1);
 }
 
@@ -641,16 +636,16 @@ fn companion_script_examples_cover_correlated_results_and_explicit_removal() {
         "return chat_id()",
         "return send_message(['1700000000000001', '1700000000000002'], 'The sample check passed.')",
         "send_message('1700000000000001', 'The sample check passed.')",
-        "return start_chat({ 'prompt': 'Review the example changes.', 'notify': True, 'ref': 'sample-review' })",
-        "return resume_chat('1700000000000001', 'Continue the example review.', { 'notify': True, 'ref': 'sample-follow-up' })",
+        "return start_chat(prompt='Review the example changes.', notify=True, ref='sample-review')",
+        "return resume_chat('1700000000000001', 'Continue the example review.', notify=True, ref='sample-follow-up')",
         "return stop_chat('1700000000000001')",
         "return delete_chat('1700000000000001')",
-        "return create_schedule({ 'after': '15m', 'body': 'Check the sample build.' })",
-        "return create_schedule({ 'every': '1h', 'busy': 'skip' })",
-        "return create_schedule({ 'at': '2034-01-01T09:00:00Z', 'every': '1d', 'end_at': '2034-01-05T09:00:00Z', 'body': 'Check the sample status for {{chat_id}}.' })",
-        "return tickets.list({ 'ready': True, 'limit': 10 })",
-        "return tickets.create({ 'title': 'Preserve example drafts', 'priority': 1, 'ref': 'sample-create' })",
-        "return tickets.update({ 'ticket_id': 'G-1', 'expected_revision': 2, 'patch': { 'assignee': tickets.clear }, 'ref': 'sample-unassign' })",
+        "return create_schedule(after='15m', body='Check the sample build.')",
+        "return create_schedule(every='1h', busy='skip')",
+        "return create_schedule(at='2034-01-01T09:00:00Z', every='1d', end_at='2034-01-05T09:00:00Z', body='Check the sample status for {{chat_id}}.')",
+        "return tickets.list(ready=True, limit=10)",
+        "return tickets.create(title='Preserve example drafts', priority=1, ref='sample-create')",
+        "return tickets.update(ticket_id='G-1', expected_revision=2, patch={'assignee': tickets.clear}, ref='sample-unassign')",
     ]);
 }
 

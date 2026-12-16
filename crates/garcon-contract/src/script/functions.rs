@@ -97,28 +97,227 @@ impl ScriptFunction {
         Self::all().find(|function| function.qualified_name() == name)
     }
 
-    pub const fn argument_count(self) -> std::ops::RangeInclusive<usize> {
-        use ScriptFunction::*;
+    const fn signature(self) -> (&'static [&'static str], &'static [&'static str]) {
+        use TicketAction as Ticket;
         match self {
-            ChatId => 0..=0,
-            ListChildren
-            | ListChats
-            | ChatStatus
-            | ListAgents
-            | ArchiveChat
-            | UnarchiveChat
-            | PinChat
-            | UnpinChat
-            | ListSchedules
-            | ScheduleHistory
-            | ExportChat
-            | ExportHandoff
-            | Ticket(TicketAction::List) => 0..=1,
-            ReplyParent | RetireChild | StartChat | StopChat | DeleteChat | AddRow | ListModels
-            | RenameChat | SetChatTags | GetSchedule | CreateSchedule | UpdateSchedule
-            | EnableSchedule | DisableSchedule | DeleteSchedule | ForkChat | Ticket(_) => 1..=1,
-            WatchTurns | SearchTranscripts | ReadChat => 1..=2,
-            GetTurn | ResumeChat | SendMessage => 2..=3,
+            Self::ChatId => (&[], &[]),
+            Self::ReplyParent => (&["body"], &[]),
+            Self::RetireChild | Self::StopChat | Self::DeleteChat => (&["chat_id"], &[]),
+            Self::GetSchedule => (&["schedule_id"], &[]),
+            Self::EnableSchedule | Self::DisableSchedule | Self::DeleteSchedule => {
+                (&["schedule_id", "expected_revision"], &[])
+            }
+            Self::WatchTurns => (&["turns"], &["archive", "ref"]),
+            Self::GetTurn => (&["chat_id", "turn_id"], &["offset", "limit_bytes"]),
+            Self::StartChat => (
+                &["prompt"],
+                &[
+                    "notify",
+                    "preambles",
+                    "title",
+                    "copy_history",
+                    "executor_id",
+                    "reasoning_effort",
+                    "permission_mode",
+                    "script_permissions",
+                    "ref",
+                    "model",
+                    "agent_id",
+                    "provider_id",
+                ],
+            ),
+            Self::ResumeChat => (&["chat_id", "prompt"], &["notify", "allow_steer", "ref"]),
+            Self::SendMessage => (&["recipients", "body"], &["hide_sender"]),
+            Self::ListChildren | Self::ListAgents | Self::ListSchedules => {
+                (&[], &["limit", "offset"])
+            }
+            Self::ListChats => (&[], &["limit", "offset", "filter"]),
+            Self::SearchTranscripts => (
+                &["query"],
+                &["limit", "offset", "filter", "sort", "snippet_limit"],
+            ),
+            Self::ReadChat => (
+                &["chat_id"],
+                &[
+                    "include",
+                    "transcript_view_id",
+                    "limit",
+                    "ordinal",
+                    "before",
+                    "after",
+                ],
+            ),
+            Self::AddRow => (
+                &["body"],
+                &[
+                    "chat_id",
+                    "title",
+                    "markdown",
+                    "collapsible",
+                    "type",
+                    "ref",
+                    "color",
+                ],
+            ),
+            Self::ChatStatus
+            | Self::ArchiveChat
+            | Self::UnarchiveChat
+            | Self::PinChat
+            | Self::UnpinChat => (&[], &["chat_id"]),
+            Self::RenameChat => (&["title"], &["chat_id"]),
+            Self::SetChatTags => (&["tags"], &["chat_id"]),
+            Self::ListModels => (
+                &["agent_id"],
+                &["limit", "offset", "provider_id", "endpoint_id"],
+            ),
+            Self::ScheduleHistory => (&[], &["schedule_id", "limit"]),
+            Self::CreateSchedule => (
+                &[],
+                &[
+                    "after",
+                    "expected_revision",
+                    "busy",
+                    "body",
+                    "at",
+                    "every",
+                    "end_at",
+                ],
+            ),
+            Self::UpdateSchedule => (
+                &["schedule_id", "expected_revision"],
+                &["after", "busy", "body", "at", "every", "end_at"],
+            ),
+            Self::ExportChat => (
+                &[],
+                &["chat_id", "cursor", "limit_bytes", "format", "exclude"],
+            ),
+            Self::ExportHandoff => (
+                &[],
+                &["chat_id", "cursor", "limit_bytes", "context_window_size"],
+            ),
+            Self::ForkChat => (&["chat_id"], &["allow_handoff_fork"]),
+            Self::Ticket(Ticket::Create) => (
+                &["title"],
+                &[
+                    "description",
+                    "project",
+                    "priority",
+                    "labels",
+                    "assignee",
+                    "parent_id",
+                    "ref",
+                ],
+            ),
+            Self::Ticket(Ticket::Update) => {
+                (&["ticket_id", "expected_revision", "patch"], &["ref"])
+            }
+            Self::Ticket(Ticket::Claim | Ticket::Release | Ticket::Reopen) => {
+                (&["ticket_id", "expected_revision"], &["ref"])
+            }
+            Self::Ticket(Ticket::Close) => (
+                &["ticket_id", "expected_revision", "resolution"],
+                &["comment", "ref"],
+            ),
+            Self::Ticket(Ticket::Comment) => (&["ticket_id", "body"], &["ref"]),
+            Self::Ticket(Ticket::CommentEdit) => (
+                &["ticket_id", "expected_revision", "comment_id", "body"],
+                &["ref"],
+            ),
+            Self::Ticket(Ticket::CommentDelete) => {
+                (&["ticket_id", "expected_revision", "comment_id"], &["ref"])
+            }
+            Self::Ticket(Ticket::Link | Ticket::Unlink) => (
+                &[
+                    "ticket_id",
+                    "expected_revision",
+                    "target_id",
+                    "target_revision",
+                    "kind",
+                ],
+                &["ref"],
+            ),
+            Self::Ticket(Ticket::List) => (
+                &[],
+                &[
+                    "project",
+                    "status",
+                    "include_closed",
+                    "priority",
+                    "label",
+                    "assignee",
+                    "ready",
+                    "query",
+                    "limit",
+                    "expected_collection_revision",
+                    "ref",
+                    "before_number",
+                ],
+            ),
+            Self::Ticket(Ticket::Read) => (
+                &["ticket_id"],
+                &[
+                    "include_description",
+                    "comment_limit",
+                    "expected_collection_revision",
+                    "ref",
+                    "before_comment_sequence",
+                ],
+            ),
+            Self::Ticket(Ticket::History) => (&["ticket_id"], &["limit", "before_sequence", "ref"]),
+        }
+    }
+
+    pub const fn required_parameters(self) -> &'static [&'static str] {
+        self.signature().0
+    }
+
+    pub const fn optional_parameters(self) -> &'static [&'static str] {
+        self.signature().1
+    }
+
+    pub fn accepts_fields(self, fields: &serde_json::Map<String, serde_json::Value>) -> bool {
+        self.accepts_binding(fields.keys().map(String::as_str), false)
+    }
+
+    pub(crate) fn required_accepts_dict(self, name: &str) -> bool {
+        self == Self::Ticket(TicketAction::Update) && name == "patch"
+    }
+
+    pub(crate) fn accepts_binding<'a>(
+        self,
+        keywords: impl Iterator<Item = &'a str> + Clone,
+        dynamic: bool,
+    ) -> bool {
+        let (required, optional) = self.signature();
+        let has = |key: &str| keywords.clone().any(|name| name == key);
+        let can_supply = |key: &str| dynamic || has(key);
+        if !keywords
+            .clone()
+            .all(|key| required.contains(&key) || optional.contains(&key))
+            || !required.iter().all(|key| can_supply(key))
+        {
+            return false;
+        }
+        match self {
+            Self::StartChat => can_supply("model") || !(has("agent_id") || has("provider_id")),
+            Self::ReadChat => {
+                if has("limit") {
+                    !(has("ordinal") || has("before") || has("after"))
+                } else {
+                    can_supply("ordinal") || !(has("before") || has("after"))
+                }
+            }
+            Self::CreateSchedule | Self::UpdateSchedule => {
+                !(has("at") && has("after"))
+                    && (can_supply("every") || (!has("end_at") && (has("at") || has("after"))))
+            }
+            Self::Ticket(TicketAction::List) => {
+                !has("before_number") || can_supply("expected_collection_revision")
+            }
+            Self::Ticket(TicketAction::Read) => {
+                !has("before_comment_sequence") || can_supply("expected_collection_revision")
+            }
+            _ => true,
         }
     }
 

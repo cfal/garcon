@@ -139,8 +139,31 @@ fn rejects() {
         "return 2**80",
         "x=[]\nx.append(x)\nreturn x",
         "return hash(3)",
+        "def f(a):\n    return a\nreturn f(**{'a': 1})",
+        "return dict(**{'a': 1})",
+        "d = {}\nd.update(**{'a': 1})",
     ] {
         assert!(matches!(run(source), Event::Failed { .. }), "{source}")
+    }
+    for (source, line, column) in [
+        ("return tickets.create((title)='Synthetic')", 1, 23),
+        ("return start_chat((prompt)='Review')", 1, 19),
+        (
+            "tickets.create('ok')\nif False:\n    start_chat((prompt)='Review')",
+            3,
+            16,
+        ),
+    ] {
+        let event = run(source);
+        assert!(
+            matches!(
+                &event,
+                Event::Failed { diagnostic }
+                    if diagnostic.code == DiagnosticCode::Syntax
+                        && (diagnostic.line, diagnostic.column) == (line, column)
+            ),
+            "{source}: {event:?}"
+        );
     }
     assert!(matches!(
         run("return ['abc' * 1024] * 40"),
@@ -155,7 +178,7 @@ fn rejects() {
 #[test]
 fn script() {
     let mut w = Worker::new(Profile::Interactive);
-    let e = w.start("persist['seen']=True\nreturn list_chats({'limit':2})");
+    let e = w.start("persist['seen']=True\nreturn list_chats(limit=2)");
     assert!(
         matches!(&e,Event::Call{request} if request.line==2&&request.args==[Argument::Data{value:json!({"limit":2})}]),
         "{e:?}"
@@ -236,11 +259,34 @@ fn persisted_root_and_ticket_clear() {
             }
         }
     ));
-    let event = run("return tickets.update({'patch':{'assignee':tickets.clear}})");
+    let mut w = Worker::new(Profile::Interactive);
+    let event = w.start(
+        "patch = {'assignee': tickets.clear, 'parent_id': tickets.clear}\ntickets.update('T1', 1, patch=patch)\nreturn patch['assignee'] is tickets.clear and patch['parent_id'] is tickets.clear",
+    );
     assert!(
-        matches!(&event,Event::Call{request} if request.args==[Argument::Patch{value:json!({"patch":{}}),clear:vec!["assignee".into()]}]),
+        matches!(
+            &event,
+            Event::Call { request }
+                if request.args == [Argument::Patch {
+                    value: json!({"ticket_id": "T1", "expected_revision": 1, "patch": {}}),
+                    clear: vec!["assignee".into(), "parent_id".into()],
+                }]
+        ),
         "{event:?}"
     );
+    let finished = w.send(Command::Reply {
+        call: 1,
+        value: HostValue::Data { value: json!({}) },
+    });
+    assert!(
+        matches!(
+            &finished,
+            Event::Finished { output }
+                if matches!(output.as_ref(), PassOutput::Interactive { value, .. } if value == &json!(true))
+        ),
+        "{finished:?}"
+    );
+    w.end();
 }
 #[test]
 fn emit() {
@@ -1053,8 +1099,33 @@ fn traceback_columns_follow_original_unicode_after_rewrites() {
             worker.end();
         }
     }
-    let line = "return list_chats({'é': str(2), 'x': {}[0]})";
+    let line = "return list_chats(filter=str('é'), limit={}[0])";
     check_failure_column(run(line), 1, line);
+    let unpack_line = "return start_chat('é', **{'title': 'x'}, notify={}[0])";
+    check_failure_column(run(unpack_line), 1, unpack_line);
+    let col0_line = "**{'filter':'é界'},limit=5%2+{}[0])";
+    check_failure_column(
+        run(&format!("return list_chats(\n{col0_line}")),
+        2,
+        col0_line,
+    );
+    let lib = library(
+        "col0",
+        &format!("def run_list():\n    return list_chats(\n{col0_line}"),
+        "run_list",
+    );
+    let lib_event = with_libraries("return run_list()", vec![lib], None);
+    assert!(
+        matches!(
+            &lib_event,
+            Event::Failed { diagnostic }
+                if diagnostic.code == DiagnosticCode::Runtime
+                    && diagnostic.file == "col0.py"
+                    && diagnostic.line == 3
+                    && diagnostic.column == 29
+        ),
+        "{lib_event:?}"
+    );
 }
 fn check_failure_column(event: Event, number: u32, line: &str) {
     let Event::Failed { diagnostic } = event else {
@@ -1102,6 +1173,110 @@ fn with_libraries(
     });
     worker.end();
     event
+}
+
+#[test]
+fn unpack_before_named_keywords_preserves_evaluation_order() {
+    let event = run(
+        "values = ['body', '1700000000000002']\nreturn send_message(**{'recipients': values.pop()}, body=values.pop())",
+    );
+    assert!(
+        matches!(&event, Event::Call { request } if request.args == [Argument::Data {
+            value: json!({"recipients": "1700000000000002", "body": "body"})
+        }]),
+        "{event:?}"
+    );
+    let col0 = run("extra = {'prompt': 'ok'}\nreturn start_chat(\n**extra,\nnotify=True,\n)");
+    assert!(
+        matches!(&col0, Event::Call { request } if request.args == [Argument::Data {
+            value: json!({"prompt": "ok", "notify": true})
+        }]),
+        "{col0:?}"
+    );
+    let two_unpacks =
+        run("a = {'prompt': 'ok'}\nb = {'notify': True}\nreturn start_chat(**a, **b)");
+    assert!(
+        matches!(&two_unpacks, Event::Call { request } if request.args == [Argument::Data {
+            value: json!({"prompt": "ok", "notify": true})
+        }]),
+        "{two_unpacks:?}"
+    );
+}
+
+#[test]
+fn failed_unpack_prevents_later_host_calls() {
+    for source in [
+        "return start_chat(**{}['missing'], prompt=tickets.create('unexpected')['ticket_id'])",
+        "bad = 1\nreturn start_chat(**bad, prompt=tickets.create('unexpected')['ticket_id'])",
+        "return start_chat(notify=True, **1, prompt=tickets.create('unexpected')['ticket_id'])",
+        "return start_chat(**{1: 'a'}, prompt=tickets.create('unexpected')['ticket_id'])",
+        "x = {'model': 'm'}\nreturn start_chat('a', **x, **x, title=tickets.create('unexpected')['ticket_id'])",
+    ] {
+        let event = run(source);
+        assert!(
+            matches!(&event, Event::Failed { diagnostic } if diagnostic.code == DiagnosticCode::Runtime),
+            "{source}: {event:?}"
+        );
+    }
+}
+
+#[test]
+fn a_nested_keyword_error_keeps_its_own_location_after_a_host_reply() {
+    for (source, expected) in [
+        ("return start_chat(chat_id(),\n    title=str([]))", (2, 11)),
+        (
+            "return start_chat(\n    chat_id(),\n    prompt='dup',\n)",
+            (1, 8),
+        ),
+    ] {
+        let mut worker = Worker::new(Profile::Interactive);
+        let first = worker.start(source);
+        assert!(matches!(first, Event::Call { .. }), "{source}: {first:?}");
+        let event = worker.send(Command::Reply {
+            call: 1,
+            value: HostValue::Data {
+                value: json!("1700000000000001"),
+            },
+        });
+        assert!(
+            matches!(&event, Event::Failed { diagnostic }
+                if diagnostic.code == DiagnosticCode::InvalidArgument
+                    && (diagnostic.line, diagnostic.column) == expected),
+            "{source}: {event:?}"
+        );
+        worker.end();
+    }
+}
+
+#[test]
+fn keyword_binding_preserves_evaluation_order_and_the_callers_mapping() {
+    let mut worker = Worker::new(Profile::Interactive);
+    let first = worker.start(
+        "values = ['second', 'first']\nsettings = {'notify': True}\nresume_chat(prompt=values.pop(), chat_id=values.pop(), **settings)\nstart_chat('task', **settings)\nreturn settings",
+    );
+    assert!(
+        matches!(&first, Event::Call { request } if request.args == [Argument::Data {
+            value: json!({"chat_id": "second", "prompt": "first", "notify": true})
+        }]),
+        "{first:?}"
+    );
+    let reply = |call| Command::Reply {
+        call,
+        value: HostValue::Data { value: json!({}) },
+    };
+    let second = worker.send(reply(1));
+    assert!(
+        matches!(&second, Event::Call { request } if request.args == [Argument::Data {
+            value: json!({"prompt": "task", "notify": true})
+        }]),
+        "{second:?}"
+    );
+    let result = worker.send(reply(2));
+    assert!(
+        matches!(&result, Event::Finished { output } if matches!(output.as_ref(), PassOutput::Interactive { value, .. } if value == &json!({"notify": true}))),
+        "{result:?}"
+    );
+    worker.end();
 }
 
 #[test]
@@ -1154,6 +1329,7 @@ fn libraries_cannot_run_initializers_or_replace_bindings() {
         "chat_id()\ndef role():\n    pass",
         "x = chat_id()\ndef role():\n    pass",
         "def role(x=chat_id()):\n    pass",
+        "def role(*, setting=chat_id()):\n    pass",
         "def role(args):\n    pass",
         "def reply_parent():\n    pass\ndef role():\n    pass",
         "def other():\n    pass",
@@ -1182,13 +1358,13 @@ fn libraries_cannot_run_initializers_or_replace_bindings() {
 fn library_sites_preserve_authored_lines_and_host_arity() {
     for call in [
         "tickets.list()",
-        "tickets.edit_comment({})",
+        "tickets.edit_comment(1,2,3,body='edited')",
         "reply_parent('ok')",
         "retire_child('child')",
         "watch_turns([])",
-        "watch_turns([], {})",
+        "watch_turns(turns=[], archive=True)",
         "get_turn('chat','turn')",
-        "get_turn('chat','turn',{})",
+        "get_turn(turn_id='turn',chat_id='chat',offset=0)",
     ] {
         let lib = library(
             "child",

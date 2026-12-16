@@ -30,7 +30,7 @@ test('Python preserves an ordered live watch across a Markdown selection change 
     const { parent, run } = delegation(fixture);
     const slow = openAi.holdNext({ lastUserText: 'Synthetic slow task' });
     const failed = await run([
-      'persist["slow"] = start_chat({"prompt": "Synthetic slow task", "ref": "slow"})',
+      'persist["slow"] = start_chat("Synthetic slow task", ref="slow")',
       'return 1 // 0',
     ].join('\n'));
     expect(failed).toMatchObject({
@@ -46,10 +46,10 @@ test('Python preserves an ordered live watch across a Markdown selection change 
       status: 'ok', value: { items: [{ ...first, ref: 'slow' }] },
     });
     const fast = openAi.holdNext({ lastUserText: 'Synthetic fast task' });
-    const second = acceptedTurn(await run('return start_chat({"prompt": "Synthetic fast task"})'));
+    const second = acceptedTurn(await run('return start_chat(prompt="Synthetic fast task")'));
     await withTimeout(fast.received, 15_000, () => 'Missing fast child request');
     const failing = openAi.holdNext({ lastUserText: 'Synthetic failing task' });
-    const third = acceptedTurn(await run('return start_chat({"prompt": "Synthetic failing task"})'));
+    const third = acceptedTurn(await run('return start_chat(prompt="Synthetic failing task")'));
     await withTimeout(failing.received, 15_000, () => 'Missing failing child request');
 
     function isAggregate(text: string) {
@@ -99,7 +99,7 @@ test('Python preserves an ordered live watch across a Markdown selection change 
       return saved.selection.revision;
     }
 
-    const live = await registerWatch(`return watch_turns(${JSON.stringify([first, second, third])})`);
+    const live = await registerWatch(`return watch_turns(turns=${JSON.stringify([first, second, third])})`);
     const original = target.selection.orderedPreambleIds;
     const revision = await select(target.selection.revision, [...original, markdownId]);
     expect(failing.releaseStreamError('Synthetic sibling failure')).toBe(true);
@@ -121,8 +121,8 @@ test('Python preserves an ordered live watch across a Markdown selection change 
 
     const args = `"${first.chat_id}", "${first.turn_id}"`;
     expect(await run([
-      `page = get_turn(${args}, {"limit_bytes": 5})`,
-      `return [page, get_turn(${args}, {"offset": page["next_offset"]})]`,
+      `page = get_turn(${args}, limit_bytes=5)`,
+      `return [page, get_turn(${args}, offset=page["next_offset"])]`,
     ].join('\n'))).toMatchObject({
       status: 'ok', value: [
         { ...first, status: 'completed', text: 'First', next_offset: 5 },
@@ -140,7 +140,7 @@ test('Python preserves an ordered live watch across a Markdown selection change 
       expect(beforeArchive.sessions.find(chat => chat.id === child.chat_id)).toMatchObject({ isArchived: false });
     }
     const settled = JSON.stringify([second, third, first]);
-    const archive = await registerWatch(`return watch_turns(${settled}, {"ref": "synthetic-batch", "archive": True})`);
+    const archive = await registerWatch(`return watch_turns(${settled}, ref="synthetic-batch", archive=True)`);
     expect(archive.watchId).not.toBe(live.watchId);
     expect(await archive.receive()).toMatchObject({
       ref: 'synthetic-batch',
@@ -158,18 +158,18 @@ test('Python refuses unsupported steering without queueing and retirement revoke
   await withIntegrationFixture('script-child-retirement', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const { parent, run } = delegation(fixture);
-    const child = acceptedTurn(await run('return start_chat({"prompt": "Synthetic assignment"})'));
+    const child = acceptedTurn(await run('return start_chat(prompt="Synthetic assignment")'));
     const chatId = child.chat_id;
     expect((await client.waitForTurnTerminal(chatId, child.turn_id)).type).toBe('agent-run-finished');
     const held = openAi.holdNext({ lastUserText: '界'.repeat(4500) });
-    const resumed = acceptedTurn(await run(`return resume_chat("${chatId}", "界" * 4500, {"allow_steer": True})`));
+    const resumed = acceptedTurn(await run(`return resume_chat("${chatId}", prompt="界" * 4500, allow_steer=True)`));
     expect(resumed).toMatchObject({ chat_id: chatId, delivery: 'started' });
     await withTimeout(held.received, 15_000, () => 'Missing resumed child request');
     expect(await run(`return resume_chat("${chatId}", "Synthetic busy input")`)).toMatchObject({
       status: 'error', error: { function: 'resume_chat', code: 'CHILD_COMMAND_REFUSED' },
       effects: [{ kind: 'resume_chat', status: 'rejected' }],
     });
-    expect(await run(`return resume_chat("${chatId}", "Synthetic busy input", {"allow_steer": True})`)).toMatchObject({
+    expect(await run(`return resume_chat("${chatId}", "Synthetic busy input", allow_steer=True)`)).toMatchObject({
       status: 'error', error: { function: 'resume_chat', code: 'BUSY' },
       effects: [{ kind: 'resume_chat', status: 'rejected' }],
     });
@@ -185,7 +185,7 @@ test('Python refuses unsupported steering without queueing and retirement revoke
       const request = openAi.holdNext({ lastUserText: content });
       const turn = await client.runDirectChat({ chatId, content, agent: fixture.directAgents.openAi });
       await withTimeout(request.received, 15_000, () => 'Missing child report request');
-      return completeScript(fixture, chatId, turn.turnId, request, `return reply_parent("${body}")`);
+      return completeScript(fixture, chatId, turn.turnId, request, `return reply_parent(body="${body}")`);
     }
 
     const sent = await reply('Synthetic active report');
