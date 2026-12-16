@@ -30,7 +30,7 @@
 		supportsFork: boolean;
 		supportsSteering: boolean;
 		canScheduleIn: boolean;
-		canClear?: boolean;
+		literalChat?: boolean;
 		conversationInput?: boolean;
 		onSelect: (name: string) => void;
 		onClose: () => void;
@@ -50,7 +50,7 @@
 		supportsFork,
 		supportsSteering,
 		canScheduleIn,
-		canClear = false,
+		literalChat = false,
 		conversationInput = true,
 		onSelect,
 		onClose,
@@ -116,8 +116,8 @@
 
 	let mergedCommands = $derived.by(() => {
 		const builtins = BUILTIN_SLASH_COMMANDS.filter((command) => {
-			if (command.name === 'clear') return canClear;
-			if (!conversationInput && !LITERAL_APP_COMMAND_NAMES.includes(command.name)) return false;
+			if (command.name === 'clear') return literalChat;
+			if ((literalChat || !conversationInput) && !LITERAL_APP_COMMAND_NAMES.includes(command.name)) return false;
 			if (command.name === 'fork') return supportsFork;
 			if (command.name === 'in') return canScheduleIn;
 			if (command.name === 'steer' || command.name === 'st') return supportsSteering;

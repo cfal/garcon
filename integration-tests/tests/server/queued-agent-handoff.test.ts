@@ -606,6 +606,7 @@ for (const executionBackend of remoteLaneBackends()) {
   for (const edit of [
     'delete', 'move', 'disable', 'reconnect',
     'disconnect during validation', 'quick reconnect during validation', 'shutdown during validation',
+    'shutdown during admission',
   ] as const) {
     test(`handles a queued remote handoff across ${edit} (${executionBackend})`, async () => {
       let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
@@ -631,19 +632,33 @@ for (const executionBackend of remoteLaneBackends()) {
                   agent, executorId: targetExecutor, projectPath, expectedAgentOwnershipEpoch,
                 }),
               });
-            const offline = await switchTo(directAgents.anthropic, executorId, executionDirs.project, 'must wait for the worker');
+            if (!proxy) throw new Error('Expected a remote executor connection');
+            const primary = proxy.capture(1);
+            const holdValidationReply = () => {
+              const direction = controllerToWorkerDirection(executionBackend);
+              primary.hold(direction === 'toTarget' ? 'fromTarget' : 'toTarget');
+              return primary.waitForBytes(direction, primary.received[direction] + 128);
+            };
+            const queueSwitch = () => switchTo(directAgents.anthropic, executorId, executionDirs.project, 'must wait for the worker');
+            if (edit === 'shutdown during admission') {
+              const requested = holdValidationReply();
+              const rejected = rejectionOf(queueSwitch());
+              await requested;
+              const aborted = held.expectAbort();
+              await client.close();
+              await Promise.all([fixture.garcon.stop(), rejected, aborted]);
+              expect(fixture.garcon.logs.some(line => line.includes('shutdown background phases timed out'))).toBe(false);
+              return;
+            }
+            const offline = await queueSwitch();
             const validating = edit.endsWith('during validation');
             const healthy = edit === 'delete' || edit === 'move'
               ? await switchTo(source, 'local', dirs.project, 'healthy replacement') : null;
             const cursor = client.markEvents();
-            if (!proxy) throw new Error('Expected a remote executor connection');
             if (validating) {
-              const primary = proxy.capture(1);
-              const direction = controllerToWorkerDirection(executionBackend);
-              primary.hold(direction === 'toTarget' ? 'fromTarget' : 'toTarget');
-              const before = primary.received[direction];
+              const requested = holdValidationReply();
               held.releaseText('first Local answer');
-              await primary.waitForBytes(direction, before + 128);
+              await requested;
             }
             if (edit === 'shutdown during validation') {
               await client.close();

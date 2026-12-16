@@ -133,6 +133,44 @@ describe('PromptComposer focus', () => {
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		expect(onsubmit).toHaveBeenCalledOnce();
 	});
+	it('offers Clear for the literal chat while a different agent is displayed', async () => {
+		const catalog = conversationalCatalog();
+		const target = catalog.forExecutor(remoteExecutor.id);
+		const metadata = target.agentMetadata.claude;
+		target.agentMetadata = {
+			claude: { ...metadata, executionPolicy: 'literal' },
+			codex: { ...metadata, id: 'codex' },
+		};
+		vi.spyOn(target, 'refreshIfStale').mockResolvedValue();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id, executors: [localExecutor, remoteExecutor],
+			executionAgentId: 'codex', catalog,
+		});
+		const input = screen.getByRole<HTMLTextAreaElement>('textbox');
+		await inputAtCaret(input, '/cl', 3);
+		await waitFor(() => expect(screen.getByText('/clear')).toBeTruthy());
+		await inputAtCaret(input, '/compact', 8);
+		expect(screen.queryByText('/compact')).toBeNull();
+	});
+
+	it('keeps controller commands available when the displayed agent catalog entry is missing', async () => {
+		const catalog = conversationalCatalog();
+		vi.spyOn(catalog.forExecutor(remoteExecutor.id), 'refreshIfStale').mockResolvedValue();
+		const onsubmit = vi.fn();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id, executors: [localExecutor, remoteExecutor],
+			executionAgentId: 'codex', catalog, onsubmit,
+		});
+		const input = screen.getByRole('textbox');
+		await fireEvent.input(input, { target: { value: '/rename Synthetic title' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onsubmit).toHaveBeenCalledOnce();
+		catalog.forExecutor(remoteExecutor.id).lastValidatedAt = Date.now();
+		await fireEvent.input(input, { target: { value: '/compact' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onsubmit).toHaveBeenCalledTimes(2);
+	});
+
 	it('hides Clear autocomplete for conversational chats', async () => {
 		const commands = vi.spyOn(commandsApi, 'getSlashCommands').mockResolvedValue([
 			{ name: 'clear', source: 'command', description: 'Synthetic native command' },

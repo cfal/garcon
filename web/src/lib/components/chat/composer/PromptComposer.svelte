@@ -58,6 +58,7 @@
 	import {
 		applySlashCommand,
 		findSlashCommandTrigger,
+		isChatExecutionCommand,
 		isControllerSlashCommand,
 		isClearCommand,
 		parseSnippetCommand,
@@ -607,6 +608,7 @@
 	const selectedIsProcessing = $derived(isChatProcessing(sessions.selectedChat));
 	const thinkingReducedMotion = $derived(selectedIsProcessing && localSettings.reduceMotion);
 	const capabilityAgentId = $derived(sessions.selectedChat?.agentId ?? agentState.agentId);
+	const chatAgent = $derived(chatCatalog.getAgent(capabilityAgentId));
 	const isDisabled = $derived(directAdmissionPending && sessions.selectedChat?.status === 'draft');
 	const canFormat = $derived(
 		isVisible && isPresented && !isDisabled && !promptTransformPending && !ui.composerEditorOpen,
@@ -614,26 +616,33 @@
 	const controllerCommand = $derived.by(() => {
 		if (sessions.selectedChat?.status !== 'running') return false;
 		if (isClearCommand(composerState.inputText)) return true;
-		return executionAgent !== null && isControllerSlashCommand(composerState.inputText, executionAgent.executionPolicy);
+		return chatAgent !== null && isControllerSlashCommand(composerState.inputText, chatAgent.executionPolicy);
 	});
+	const commandChat = $derived(
+		sessions.selectedChat?.status === 'running' && chatAgent?.executionPolicy === 'conversation' &&
+		isChatExecutionCommand(composerState.inputText, chatCatalog.supportsFork(capabilityAgentId))
+			? sessions.selectedChat : null,
+	);
+	const targetUnavailable = $derived(commandChat
+		? !executors.isReady(commandChat.executorId ?? 'local') || !chatCatalog.isValidated ||
+			!isCustomProviderSelectionAvailable(chatCatalog, commandChat)
+		: !inheritsQueuedOwner && (!executionAgent || !executors.isReady(agentState.executorId) ||
+			!modelCatalog.isValidated || !providerAvailable),
+	);
 	const modelsLoading = $derived(
 		executors.isReady(agentState.executorId) && !modelCatalog.isValidated && !modelCatalog.error,
 	);
 	const sendTitle = $derived.by(() => {
-		if (modelsLoading && !controllerCommand && !inheritsQueuedOwner) return m.chat_composer_loading_models();
-		if (requiresQueuedSubmission && !controllerCommand) return m.chat_composer_queue_message();
+		if (controllerCommand || commandChat) return m.chat_composer_send_message();
+		if (modelsLoading && !inheritsQueuedOwner) return m.chat_composer_loading_models();
+		if (requiresQueuedSubmission) return m.chat_composer_queue_message();
 		return m.chat_composer_send_message();
 	});
 
 	const canSubmit = $derived(
 		canSubmitComposer(
-			(!executionAgent && !controllerCommand && !inheritsQueuedOwner) || isDisabled || attachmentError !== null ||
-				directAdmissionPending ||
-				promptTransformPending ||
-				(!controllerCommand &&
-					(restoringQueuedSettings || missingSession !== undefined ||
-						(!inheritsQueuedOwner &&
-							(!executors.isReady(agentState.executorId) || !modelCatalog.isValidated || !providerAvailable)))),
+			isDisabled || attachmentError !== null || directAdmissionPending || promptTransformPending ||
+				(!controllerCommand && (restoringQueuedSettings || missingSession !== undefined || targetUnavailable)),
 			composerState.inputText,
 			composerState.images.length,
 		),
@@ -860,7 +869,7 @@
 			chatId={selectedProjectTarget?.kind === 'chat' ? sessions.selectedChatId : null}
 			isVisible={slashMenuVisible}
 			{conversationInput}
-			canClear={executionAgent?.executionPolicy === 'literal' && Boolean(sessions.selectedChat && sessions.selectedChat.status !== 'draft')}
+			literalChat={chatAgent?.executionPolicy === 'literal' && Boolean(sessions.selectedChat && sessions.selectedChat.status !== 'draft')}
 			projectPending={Boolean(
 				selectedProjectTarget &&
 				(selectedProjectResolution.kind === 'unchecked' ||

@@ -206,6 +206,7 @@ impl QueuedHandoffs {
             .into());
         }
         request.target.executor_id = Some(executor);
+        let signal = self.handoffs.shutdown_signal();
         let target = self
             .handoffs
             .resolve_selection(
@@ -214,7 +215,7 @@ impl QueuedHandoffs {
                     handoff: &request,
                     require_explicit_bypass: false,
                     deadline,
-                    signal: None,
+                    signal: Some(&signal),
                 },
                 HandoffKind::QueueSelection,
             )

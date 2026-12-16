@@ -78,6 +78,7 @@
 		projectPath?: string;
 		executionProjectPath?: string;
 		selectedAgentId?: SessionAgentId;
+		executionAgentId?: SessionAgentId;
 		selectedThinkingMode?: ChatSessionRecord['thinkingMode'];
 		selectedStatus?: ChatStatus;
 		executionPolicy?: 'conversation' | 'literal';
@@ -123,6 +124,7 @@
 		projectPath = '/workspace/project',
 		executionProjectPath,
 		selectedAgentId = 'claude',
+		executionAgentId,
 		selectedThinkingMode = 'none',
 		selectedStatus = 'running',
 		executionPolicy = 'conversation',
@@ -324,7 +326,7 @@
 	$effect(() => {
 		agent.executorId = selectedExecutorId;
 		agent.projectPath = executionProjectPath ?? '';
-		agent.setAgentId(selectedAgentId);
+		agent.setAgentId(executionAgentId ?? selectedAgentId);
 		agent.setThinkingMode(selectedThinkingMode);
 		agent.setModelSelection({
 			model: selectedModel,

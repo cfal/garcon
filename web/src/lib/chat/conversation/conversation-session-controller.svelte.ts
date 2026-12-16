@@ -59,7 +59,7 @@ import { ApiError } from '$lib/api/client.js';
 import { CommandOutcomeUnknownError } from './idempotent-command.js';
 import { resolveConversationModelSelection } from './conversation-model-selection.js';
 import { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selection.js';
-import { isClearCommand, isControllerSlashCommand } from '$lib/chat/composer/slash-commands.js';
+import { isChatExecutionCommand, isClearCommand, isControllerSlashCommand } from '$lib/chat/composer/slash-commands.js';
 import type {
 	SessionControllerDeps,
 	SessionTranscriptLoadTarget,
@@ -574,9 +574,10 @@ export class ConversationSessionController {
 		const draft = deps.composerState.draftSnapshot(chatId);
 		let text = messageOverride ?? draft.text;
 		const submissionImages = imageOverride ?? draft.attachments;
+		const chatCatalog = deps.modelCatalogForExecutor(selected.executorId ?? 'local');
+		const owner = isDraft ? null : chatCatalog.getAgent(selected.agentId);
 		if (source === 'explicit' && isClearCommand(text)) {
 			if (isDraft) return 'no-op';
-			const owner = deps.modelCatalogForExecutor(selected.executorId ?? 'local').getAgent(selected.agentId ?? '');
 			if (owner?.executionPolicy !== 'literal') {
 				deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_clear_unsupported());
 				return 'rejected';
@@ -597,21 +598,21 @@ export class ConversationSessionController {
 		let selection: Parameters<typeof isCustomProviderSelectionAvailable>[1] & {
 			executorId?: string | null;
 		} = selected;
-		if (selected.status === 'draft' && startup) {
-			selection = startup;
-		} else if (deps.sessions.selectedChatId === chatId) {
-			selection = deps.agentState;
-		}
+		const chatCommand = owner?.executionPolicy === 'conversation' &&
+			isChatExecutionCommand(text, chatCatalog.supportsFork(selected.agentId));
+		if (isDraft && startup) selection = startup;
+		else if (!chatCommand && deps.sessions.selectedChatId === chatId) selection = deps.agentState;
 		const executorId = selection.executorId ?? 'local';
 		const agent = deps.modelCatalogForExecutor(executorId).getAgent(selection.agentId ?? '');
 
 		const inheritsQueuedOwner = () =>
-			deps.sessions.selectedChatId === chatId && this.inheritsQueuedOwner(chatId);
-		if (!agent && !inheritsQueuedOwner())
+			!chatCommand && deps.sessions.selectedChatId === chatId && this.inheritsQueuedOwner(chatId);
+		const commandAgent = isDraft ? agent : owner;
+		const controllerCommand = owner && isControllerSlashCommand(text, owner.executionPolicy);
+		if (!agent && !controllerCommand && !inheritsQueuedOwner())
 			return isDraft && source === 'automatic-start' ? rejectUnavailableDraftStart(deps, chatId) : 'no-op';
 
-		const executionPolicy = agent?.executionPolicy ?? 'conversation';
-		const literal = executionPolicy === 'literal';
+		const literal = agent?.executionPolicy === 'literal';
 		const contentMode = literal ? 'literal' as const : undefined;
 		const contentFormat = literal && agent ? literalInputFormat(agent.inputFormatByModel, selection.model ?? '') : undefined;
 
@@ -624,9 +625,8 @@ export class ConversationSessionController {
 			expectedAgentId: (isDraft ? selection.agentId : selected.agentId) ?? undefined,
 			expectedAgentOwnershipEpoch: selected.agentOwnershipEpoch ?? undefined,
 		};
-		if (!literal) text = text.trim();
 		if (
-			(isDraft || !isControllerSlashCommand(text, executionPolicy)) &&
+			!controllerCommand &&
 			(this.restoringQueuedSettings(chatId) || this.recovery.missing(chatId) ||
 				((!deps.canSubmitToExecutor(executorId) ||
 					!isCustomProviderSelectionAvailable(deps.modelCatalogForExecutor(executorId), selection)) &&
@@ -644,36 +644,35 @@ export class ConversationSessionController {
 			: this.#slashCommands.dispatchSubmission({
 			chatId,
 			chat: selected,
-			text,
+			text: commandAgent?.executionPolicy === 'literal' ? text : text.trim(),
 			images: [...submissionImages],
 			ownsComposer,
-			executionPolicy,
-			expectedSelection: literal && agent ? {
-				agentId: agent.id,
+			executionPolicy: commandAgent?.executionPolicy,
+			expectedSelection: commandAgent?.executionPolicy === 'literal' ? {
+				agentId: commandAgent.id,
 				agentOwnershipEpoch: selected.agentOwnershipEpoch,
-				model: selection.model ?? null,
+				model: (this.#agentTarget.showsActiveAgentSettings(chatId) ? selection : selected).model ?? null,
 			} : undefined,
 		});
 		if (slash.kind === 'handled') return slash.outcome;
-
-		const specializedContext = {
-			...capturedSelection,
-			contentMode,
-			contentFormat,
-			chatId,
-			chat: selected,
-			startup,
-			text,
-			content: slash.content,
-			images: [] as ChatImage[],
-			previousText,
-			previousImages,
-			ownsComposer,
-			composerRevisionAfterClear: null,
-		};
 		if (slash.kind === 'steer') {
-			return submitSteerRoute(deps, this.#acceptedInputs, specializedContext);
+			return submitSteerRoute(deps, this.#acceptedInputs, {
+				...capturedSelection,
+				contentMode,
+				contentFormat,
+				chatId,
+				chat: selected,
+				startup,
+				text: text.trim(),
+				content: slash.content,
+				images: [],
+				previousText,
+				previousImages,
+				ownsComposer,
+				composerRevisionAfterClear: null,
+			});
 		}
+		text = literal ? slash.content : slash.content.trim();
 		if (isDraft && !startup) return rejectMissingDraftStartup(deps, chatId);
 
 		const captured = isDraft ? null : this.#agentTarget.captureQueueDestination(
@@ -749,7 +748,7 @@ export class ConversationSessionController {
 				chat: selected,
 				startup,
 				text,
-				content: slash.content,
+				content: text,
 				images: imagePayload,
 				previousText,
 				previousImages,

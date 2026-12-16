@@ -4,6 +4,8 @@ import { parseScheduleDuration, type ScheduleDurationError } from '$shared/sched
 import { SNIPPET_SHORT_NAME_PATTERN, type SnippetArgumentsInput } from '$shared/snippets';
 import type { ChatOrderBoundary } from '$shared/chat-order-contracts';
 import { normalizeTags } from '$shared/tags';
+import { parseForkCommand } from './fork-command.js';
+import { parseHandoffCommand } from './handoff-command.js';
 
 export const BUILTIN_SLASH_COMMANDS: readonly SlashCommand[] = [
 	{
@@ -239,6 +241,12 @@ export function isControllerSlashCommand(input: string, policy: 'conversation' |
 		parseMoveChatBoundaryCommand(input).kind !== 'not-command' ||
 		parseTagCommand(input).kind !== 'not-command' ||
 		parseScheduleInCommand(input).kind !== 'not-command';
+}
+
+export function isChatExecutionCommand(input: string, supportsFork: boolean): boolean {
+	return parseSteerCommand(input).kind !== 'not-command' ||
+		(supportsFork && parseForkCommand(input) !== null) ||
+		parseHandoffCommand(input) !== null || parseCompactCommand(input) !== null;
 }
 
 export function isClearCommand(input: string): boolean {

@@ -6289,6 +6289,76 @@ describe('ConversationSessionController', () => {
 			expect(deps.agentState.agentId).toBe('codex');
 		});
 
+		function literalChatWithFutureAgent(stage: 'pending' | 'queued') {
+			const { deps, controller } = busyController();
+			const metadata = deps.modelCatalog.getAgent('claude')!;
+			deps.modelCatalog.getAgent.mockImplementation(id => ({
+				...metadata, id, executionPolicy: id === 'claude' ? 'literal' : 'conversation',
+			}));
+			if (stage === 'pending') pickCodex(controller);
+			else {
+				deps.conversationUi.getExecutionControl.mockReturnValue(
+					controlWithQueue({ entries: [switchingEntry('codex')] }),
+				);
+				controller.reconcileDisplayedSelection();
+			}
+			return { deps, controller };
+		}
+
+		it.each(['pending', 'queued'] as const)('keeps literal scheduling on the chat with a %s switch', async stage => {
+			const { deps, controller } = literalChatWithFutureAgent(stage);
+			const prompt = '  /usr/bin/date  ';
+			deps.composerState.inputText = `/in 5m ${prompt}`;
+			mockScheduleChatPrompt.mockRejectedValueOnce(new ApiError(409, 'Synthetic schedule rejection'));
+			await controller.submitForChat('chat-1');
+			expect(mockScheduleChatPrompt).toHaveBeenCalledWith({
+				chatId: 'chat-1', duration: '5m', prompt,
+				expectedSelection: {
+					agentId: 'claude', model: deps.sessions.byId['chat-1'].model, agentOwnershipEpoch: 'epoch-1',
+				},
+			});
+			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+		});
+
+		it('keeps literal fork guards and normalizes ordinary input for the pending conversational agent', async () => {
+			const { deps, controller } = literalChatWithFutureAgent('pending');
+			deps.composerState.inputText = '/fork';
+			deps.composerState.images = [new File(['synthetic'], 'note.txt', { type: 'text/plain' })];
+			expect(await controller.submitForChat('chat-1')).toBe('rejected');
+			deps.composerState.images = [];
+			deps.composerState.inputText = '/fork extra  ';
+			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+			expect(await controller.submitForChat('chat-1')).toBe('accepted');
+			expect(mockCreateQueuedInput).toHaveBeenCalledWith(expect.objectContaining({ content: '/fork extra' }));
+			expect(mockForkChat).not.toHaveBeenCalled();
+		});
+
+		it('runs a chat fork on its own executor when the pending catalog disappears', async () => {
+			const { deps, controller } = busyController();
+			pickCodex(controller);
+			const metadata = deps.modelCatalog.getAgent('claude')!;
+			deps.modelCatalog.getAgent.mockImplementation(id => id === 'codex' ? null : metadata);
+			deps.composerState.inputText = '/fork';
+			deps.modelCatalog.supportsForkWhileRunning.mockReturnValue(true);
+			mockForkChat.mockRejectedValueOnce(new ApiError(409, 'Synthetic fork failure'));
+			await controller.submitForChat('chat-1');
+			expect(mockForkChat).toHaveBeenCalledOnce();
+			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
+			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+		});
+
+		it('allows chat commands when the pending catalog disappears', async () => {
+			const { deps, controller } = busyController();
+			pickCodex(controller);
+			const metadata = deps.modelCatalog.getAgent('claude')!;
+			deps.modelCatalog.getAgent.mockImplementation(id => id === 'codex' ? null : metadata);
+			deps.composerState.inputText = '/rename Synthetic title';
+			await controller.submitComposerWithSteerPreference('chat-1');
+			expect(deps.sessions.renameChat).toHaveBeenCalledWith('chat-1', 'Synthetic title');
+			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
+			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+		});
+
 		it('queues the next message with the pick and clears it once accepted', async () => {
 			const { deps, controller } = busyController();
 			pickCodex(controller);
