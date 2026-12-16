@@ -549,7 +549,10 @@ async fn parent_cycles_are_rejected_and_never_rewrite_lineage_or_native_lookups(
 type RenameGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
 #[derive(Default)]
-struct PausedWriter(RefCell<Option<RenameGate>>);
+struct PausedWriter {
+    gate: RefCell<Option<RenameGate>>,
+    allow_write: Cell<bool>,
+}
 
 #[async_trait(?Send)]
 impl RegistryWriter for PausedWriter {
@@ -558,14 +561,16 @@ impl RegistryWriter for PausedWriter {
         path: &Path,
         snapshot: &ChatRegistrySnapshot,
     ) -> Result<(), RegistryWriteFailure> {
-        let gate = self.0.take();
+        let gate = self.gate.take();
         if let Some((entered, proceed)) = gate {
             entered.send(()).unwrap();
             proceed.await.unwrap();
-            return Err(RegistryWriteFailure {
-                renamed: false,
-                cause: Box::new(io::Error::other("synthetic refused rename")),
-            });
+            if !self.allow_write.get() {
+                return Err(RegistryWriteFailure {
+                    renamed: false,
+                    cause: Box::new(io::Error::other("synthetic refused rename")),
+                });
+            }
         }
         JsonFileStore::default().write(path, snapshot).await
     }
@@ -590,7 +595,7 @@ async fn a_late_rename_failure_cannot_roll_back_a_newer_chat_revision() {
             registry.flush().await.unwrap();
             let (entered, at_rename) = oneshot::channel();
             let (release, proceed) = oneshot::channel();
-            writer.0.replace(Some((entered, proceed)));
+            writer.gate.replace(Some((entered, proceed)));
             let updating = registry.clone();
             let rejected = tokio::task::spawn_local(async move {
                 updating
@@ -1144,4 +1149,334 @@ async fn blank_routing_ids_heal_in_memory_until_the_next_registry_write() {
             }
         })
         .await;
+}
+
+#[tokio::test]
+async fn script_launch_survives_restart_but_not_revocation_or_reparenting() {
+    LocalSet::new()
+        .run_until(async {
+            for reparent in [false, true] {
+                let root = directory();
+                let registry = ChatRegistry::open(root.path()).await.unwrap();
+                add(&registry, LOCAL);
+                add(&registry, THIRD);
+                let mut entry = fixture(REMOTE);
+                let launch = garcon_chats::registry_contracts::ScriptLaunch {
+                    parent_chat_id: id(LOCAL),
+                    reference: Some("job-1".into()),
+                    turn_id: "turn-1".into(),
+                };
+                entry.script_launch = Some(launch.clone());
+                registry
+                    .add_chat(NewChatRegistryEntry {
+                        id: id(REMOTE),
+                        entry,
+                    })
+                    .unwrap();
+                registry.flush().await.unwrap();
+                registry.drain().await;
+                let registry = ChatRegistry::open(root.path()).await.unwrap();
+                assert_eq!(
+                    registry.get_chat(REMOTE).unwrap().script_launch,
+                    Some(launch.clone())
+                );
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let _subscription = registry.subscribe(Rc::new({
+                    let events = events.clone();
+                    let registry = Rc::downgrade(&registry);
+                    move |event| {
+                        let current = registry.upgrade().unwrap().get_chat(REMOTE).unwrap();
+                        assert!(current.script_launch.is_none());
+                        events.borrow_mut().push(event.clone());
+                        Ok(())
+                    }
+                }));
+                if reparent {
+                    registry
+                        .set_delegation_parent_phased(REMOTE, Some(id(THIRD)))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    registry
+                        .set_delegation_parent_phased(REMOTE, Some(id(LOCAL)))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert!(matches!(events.borrow().as_slice(),
+                        [RegistryEvent::ChatParentUpdated(first), RegistryEvent::ChatParentUpdated(second)]
+                        if first == &id(REMOTE) && second == first));
+                } else {
+                    let denied = Rc::new(|| {
+                        Err(garcon_interface::domain_error::DomainError::new_validation(
+                            "denied",
+                        ))
+                    });
+                    assert!(
+                        registry
+                            .revoke_script_launch(&id(REMOTE), denied)
+                            .await
+                            .is_err()
+                    );
+                    assert_eq!(
+                        registry.get_chat(REMOTE).unwrap().script_launch,
+                        Some(launch)
+                    );
+                    let revoked = registry
+                        .revoke_script_launch(&id(REMOTE), Rc::new(|| Ok(())))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(revoked.durability, RegistryDurability::Durable);
+                    registry.revoke_script_launch(&id(REMOTE), Rc::new(|| Ok(()))).await.unwrap().unwrap();
+                    assert!(matches!(events.borrow().as_slice(),
+                        [RegistryEvent::ChatScriptLaunchRevoked(chat)] if chat == &id(REMOTE)));
+                }
+                registry.drain().await;
+                let registry = ChatRegistry::open(root.path()).await.unwrap();
+                let child = registry.get_chat(REMOTE).unwrap();
+                assert_eq!(child.parent_chat_id, Some(id(LOCAL)));
+                assert!(child.script_launch.is_none());
+                registry.drain().await;
+            }
+        })
+        .await;
+}
+
+#[test]
+fn script_launch_cannot_claim_a_different_parent() {
+    let mut raw = serde_json::to_value(fixture(REMOTE)).unwrap();
+    raw["scriptLaunch"] = json!({"parentChatId": THIRD, "reference":"job-1", "turnId":"turn-1"});
+    assert!(normalize_chat_registry_entry(raw.as_object().unwrap(), REMOTE).is_err());
+}
+
+#[tokio::test]
+async fn parent_deletion_detaches_all_children_before_reuse_and_across_restart() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let writer = Rc::new(PausedWriter::default());
+            let registry = ChatRegistry::open_with_options(
+                root.path(),
+                ChatRegistryOptions {
+                    writer: writer.clone(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            add(&registry, LOCAL);
+            let mut child = fixture(REMOTE);
+            child.script_launch = Some(garcon_chats::registry_contracts::ScriptLaunch {
+                parent_chat_id: id(LOCAL),
+                reference: Some("job-1".into()),
+                turn_id: "turn-1".into(),
+            });
+            registry
+                .add_chat(NewChatRegistryEntry {
+                    id: id(REMOTE),
+                    entry: child,
+                })
+                .unwrap();
+            let mut other = fixture(THIRD);
+            other.parent_chat_id = Some(id(LOCAL));
+            registry
+                .add_chat(NewChatRegistryEntry {
+                    id: id(THIRD),
+                    entry: other,
+                })
+                .unwrap();
+            registry.flush().await.unwrap();
+            let (entered, at_write) = oneshot::channel();
+            let (release, proceed) = oneshot::channel();
+            writer.gate.replace(Some((entered, proceed)));
+            let updating = registry.clone();
+            let pending = tokio::task::spawn_local(async move {
+                updating
+                    .update_chat_flushed(
+                        REMOTE,
+                        ChatRegistryPatch {
+                            model: Some("changed".into()),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+            });
+            at_write.await.unwrap();
+            registry
+                .remove_chat(LOCAL, ChatRemovalReason::UserDeletion)
+                .unwrap();
+            for child in [REMOTE, THIRD] {
+                assert_eq!(registry.parent_revision(child), Some(1));
+                assert_eq!(registry.get_chat(child).unwrap().parent_chat_id, None);
+            }
+            release.send(()).unwrap();
+            assert!(matches!(
+                pending.await.unwrap(),
+                Err(RegistryError::Write(_))
+            ));
+            assert!(registry.get_chat(REMOTE).unwrap().script_launch.is_none());
+            registry.flush().await.unwrap();
+            let saved = on_disk(&registry).await;
+            for child in [REMOTE, THIRD] {
+                assert!(saved["sessions"][child]["parentChatId"].is_null());
+                assert!(saved["sessions"][child].get("scriptLaunch").is_none());
+            }
+            registry.drain().await;
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            add(&registry, LOCAL);
+            for child in [REMOTE, THIRD] {
+                let entry = registry.get_chat(child).unwrap();
+                assert_eq!(entry.parent_chat_id, None);
+                assert_eq!(entry.script_launch, None);
+            }
+            assert_eq!(
+                registry
+                    .get_chat(REMOTE)
+                    .unwrap()
+                    .lineage
+                    .unwrap()
+                    .source_chat_id,
+                id(LOCAL)
+            );
+            registry.flush().await.unwrap();
+            registry.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn pending_parent_write_cannot_attach_to_a_replacement_parent() {
+    LocalSet::new().run_until(async {
+        let root = directory();
+        let writer = Rc::new(PausedWriter::default());
+        writer.allow_write.set(true);
+        let registry = ChatRegistry::open_with_options(root.path(), ChatRegistryOptions {
+            writer: writer.clone(), ..Default::default()
+        }).await.unwrap();
+        add(&registry, LOCAL);
+        add(&registry, THIRD);
+        registry.flush().await.unwrap();
+        let (entered, at_write) = oneshot::channel();
+        let (release, proceed) = oneshot::channel();
+        writer.gate.replace(Some((entered, proceed)));
+        let updating = registry.clone();
+        let pending = tokio::task::spawn_local(async move {
+            updating.set_delegation_parent_phased(THIRD, Some(id(LOCAL))).await
+        });
+        at_write.await.unwrap();
+        registry.remove_chat(LOCAL, ChatRemovalReason::UserDeletion).unwrap();
+        add(&registry, LOCAL);
+        release.send(()).unwrap();
+        let error = pending.await.unwrap().unwrap_err();
+        assert!(matches!(error, RegistryError::Domain(cause) if cause.code == ErrorCode::STALE_CHAT_OWNERSHIP));
+        assert_eq!(registry.get_chat(THIRD).unwrap().parent_chat_id, None);
+        registry.flush().await.unwrap();
+        registry.drain().await;
+        let reopened = ChatRegistry::open(root.path()).await.unwrap();
+        assert_eq!(reopened.get_chat(THIRD).unwrap().parent_chat_id, None);
+        reopened.drain().await;
+    }).await;
+}
+
+#[test]
+fn loading_an_orphaned_launch_drops_membership_before_parent_id_reuse() {
+    let mut entry = fixture(REMOTE);
+    entry.script_launch = Some(garcon_chats::registry_contracts::ScriptLaunch {
+        parent_chat_id: id(LOCAL),
+        reference: Some("job-1".into()),
+        turn_id: "turn-1".into(),
+    });
+    let mut raw = serde_json::to_value(ChatRegistrySnapshot::empty()).unwrap();
+    raw["sessions"][REMOTE] = serde_json::to_value(entry).unwrap();
+    let parsed = garcon_chats::registry_entry_codec::parse_registry(&raw).unwrap();
+    let (_, child) = parsed.lookup(REMOTE).unwrap();
+    assert_eq!(child.parent_chat_id, None);
+    assert_eq!(child.script_launch, None);
+}
+
+#[tokio::test]
+async fn preamble_notifications_follow_visible_selection_changes() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let writer = Rc::new(FaultWriter(Cell::new(Fault::None)));
+            let registry = ChatRegistry::open_with_options(
+                root.path(),
+                ChatRegistryOptions {
+                    writer: writer.clone(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            add(&registry, LOCAL);
+            registry.flush().await.unwrap();
+            let revisions = Rc::new(RefCell::new(Vec::new()));
+            let _subscription = registry.subscribe(Rc::new({
+                let revisions = revisions.clone();
+                let registry = Rc::downgrade(&registry);
+                move |event| {
+                    if let RegistryEvent::ChatPreambleSelectionUpdated(chat) = event {
+                        assert_eq!(chat, &id(LOCAL));
+                        let current = registry.upgrade().unwrap().get_chat(chat).unwrap();
+                        revisions
+                            .borrow_mut()
+                            .push(current.preamble_selection.revision);
+                    }
+                    Ok(())
+                }
+            }));
+            let patch = |revision| ChatRegistryPatch {
+                preamble_selection: Some(garcon_contract::preambles::ChatPreambleSelection {
+                    revision,
+                    ordered_preamble_ids: Vec::new(),
+                }),
+                ..Default::default()
+            };
+            writer.0.set(Fault::BeforeRename);
+            assert!(registry.update_chat_phased(LOCAL, patch(1)).await.is_err());
+            assert!(revisions.borrow().is_empty());
+            registry
+                .update_chat_phased(LOCAL, patch(1))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(*revisions.borrow(), [1]);
+            registry
+                .update_chat_phased(LOCAL, patch(1))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(*revisions.borrow(), [1]);
+            writer.0.set(Fault::AfterRename);
+            let uncertain = registry
+                .update_chat_phased(LOCAL, patch(2))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(uncertain.durability, RegistryDurability::Unknown);
+            assert_eq!(*revisions.borrow(), [1, 2]);
+            registry.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn missing_parent_can_only_be_reaffirmed_without_changing_membership() {
+    LocalSet::new().run_until(async {
+        let root = directory();
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        add(&registry, REMOTE);
+        add(&registry, THIRD);
+        registry.flush().await.unwrap();
+        let revision = registry.parent_revision(REMOTE);
+        let unchanged = registry.set_delegation_parent_phased(REMOTE, Some(id(LOCAL))).await.unwrap().unwrap();
+        assert!(!unchanged.changed);
+        assert_eq!(registry.parent_revision(REMOTE), revision);
+        assert!(unchanged.entry.entry.script_launch.is_none());
+        let error = registry.set_delegation_parent_phased(THIRD, Some(id(LOCAL))).await.unwrap_err();
+        assert!(matches!(error, RegistryError::Domain(cause) if cause.code == ErrorCode::PARENT_CHAT_NOT_FOUND));
+        assert!(registry.get_chat(THIRD).unwrap().parent_chat_id.is_none());
+        registry.drain().await;
+    }).await;
 }

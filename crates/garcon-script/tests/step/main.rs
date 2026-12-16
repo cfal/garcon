@@ -1,3 +1,5 @@
+mod delegation;
+mod script_libraries;
 mod workspace_reads;
 
 use garcon_contract::script::{
@@ -13,6 +15,7 @@ fn step(request: &ScriptStepRequest, interrupt: &Interrupt) -> ScriptStepReply {
 
 fn request(source: &str) -> ScriptStepRequest {
     ScriptStepRequest {
+        libraries: vec![],
         version: SCRIPT_VERSION,
         source: source.to_owned(),
         profile: ScriptProfile::Interactive {
@@ -135,8 +138,8 @@ fn rejects_forged_profile_and_call_fields_without_changing_the_public_shapes() {
     );
     for source in [
         r#"{"kind":"chat_id","origin":"forged"}"#,
-        r#"{"kind":"stop_agent","chat_id":"1700000000000001","remove":false,"origin":"forged"}"#,
-        r#"{"kind":"children","limit":2,"offset":0,"origin":"forged"}"#,
+        r#"{"kind":"stop_chat","chat_id":"1700000000000001","origin":"forged"}"#,
+        r#"{"kind":"list_children","limit":2,"offset":0,"origin":"forged"}"#,
         r#"{"kind":"list_chats","limit":2,"offset":0,"executorId":"forged"}"#,
         r#"{"kind":"ticket_read","payload":{"action":"list","query":{}},"origin":"forged"}"#,
         r#"{"kind":"ticket_read","payload":{"action":"list","query":{"origin":"forged"}}}"#,
@@ -190,12 +193,16 @@ fn assert_failed(request: &ScriptStepRequest, code: ScriptErrorCode) {
 fn invalid_host_arguments_and_refusal_do_not_resume_execution() {
     for source in [
         "chat_id(1); return True",
-        "stop_agent('1700000000000001', { 'remove': 'true'}); return True",
-        "stop_agent('1700000000000001', { 'sender_id': 'forged'}); return True",
+        "stop_chat('1700000000000001', { 'remove': True}); return True",
+        "return stop_chat()",
+        "return stop_chat('1700000000000001', {})",
+        "return delete_chat()",
+        "return delete_chat('1700000000000001', {'remove': False})",
+        "return delete_chat({'chat_id':'1700000000000001'})",
         "return send_message(['1700000000000001', '1700000000000001'], 'hello')",
-        "return children({ 'limit': 1.0})",
-        "return start_agent({ 'agent_id': 'claude', 'prompt': 'hi'})",
-        "return schedule({ 'after': '2m', 'at': '2030-01-01T00:00:00Z'})",
+        "return list_children({ 'limit': 1.0})",
+        "return start_chat({ 'agent_id': 'claude', 'prompt': 'hi'})",
+        "return create_schedule({ 'after': '2m', 'at': '2030-01-01T00:00:00Z'})",
         "return tickets.create({ 'title': 'test', 'assignee': tickets.clear})",
         "return tickets.update({ 'ticket_id': 'G-1', 'expected_revision': 1, 'patch': { 'title': tickets.clear}})",
         "return tickets.read({ 'ticketId': 'G-1'})",
@@ -281,7 +288,7 @@ fn the_whole_chunk_is_compiled_before_any_call_and_error_text_stays_private() {
     let result = step(&request("chat_id()\nif 'secret'"), &Interrupt::new());
     assert!(
         matches!(result, ScriptStepReply::Failed {
-        code: ScriptErrorCode::Syntax, line: Some(2), ref message,
+        code: ScriptErrorCode::Syntax, line: Some(2), ref message, library_id: None,
     } if !message.contains("secret")),
         "{result:?}"
     );
@@ -291,7 +298,7 @@ fn the_whole_chunk_is_compiled_before_any_call_and_error_text_stays_private() {
     );
     assert!(
         matches!(result, ScriptStepReply::Failed {
-        code: ScriptErrorCode::Runtime, line: Some(1), ref message,
+        code: ScriptErrorCode::Runtime, line: Some(1), ref message, library_id: None,
     } if !message.contains("secret")),
         "{result:?}"
     );
@@ -402,7 +409,12 @@ fn emit_only_has_no_host_operations_and_enforces_batch_size() {
     );
     script.source = "emit_signal('finding', 'k1', {}); chat_id()".into();
     assert_failed(&script, ScriptErrorCode::Syntax);
-    for forbidden in ["start_agent({})", "tickets.list({})", "persist['x'] = True"] {
+    for forbidden in [
+        "start_chat({})",
+        "delete_chat('1700000000000001')",
+        "tickets.list({})",
+        "persist['x'] = True",
+    ] {
         script.source = forbidden.into();
         assert_failed(&script, ScriptErrorCode::Syntax);
     }
@@ -455,13 +467,11 @@ fn recursion_and_memory_are_bounded() {
 fn script_permissions_use_the_saved_policy_contract() {
     use garcon_contract::script_permissions::{ScriptPermissionMode, ScriptPermissions};
     let result = step(
-        &request(
-            "return start_agent({ 'prompt': 'hello', 'script_permissions': { 'mode': 'off'}})",
-        ),
+        &request("return start_chat({ 'prompt': 'hello', 'script_permissions': { 'mode': 'off'}})"),
         &Interrupt::new(),
     );
     let ScriptStepReply::Need {
-        call: ScriptCall::StartAgent(input),
+        call: ScriptCall::StartChat(input),
         ..
     } = result
     else {
@@ -473,9 +483,9 @@ fn script_permissions_use_the_saved_policy_contract() {
         ScriptPermissionMode::Off
     );
     for source in [
-        "return start_agent({ 'prompt': 'hello', 'script_permissions': { 'mode': 'off', 'rules': {}}})",
-        "return start_agent({ 'prompt': 'hello', 'script_permissions': { 'mode': 'custom', 'rules': { 'chat_id': 'ask'}}})",
-        "return start_agent({ 'prompt': 'hello', 'script_permissions': { 'mode': 'custom', 'rules': { 'made_up': 'allow'}}})",
+        "return start_chat({ 'prompt': 'hello', 'script_permissions': { 'mode': 'off', 'rules': {}}})",
+        "return start_chat({ 'prompt': 'hello', 'script_permissions': { 'mode': 'custom', 'rules': { 'chat_id': 'ask'}}})",
+        "return start_chat({ 'prompt': 'hello', 'script_permissions': { 'mode': 'custom', 'rules': { 'made_up': 'allow'}}})",
     ] {
         assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }
@@ -484,14 +494,14 @@ fn script_permissions_use_the_saved_policy_contract() {
 #[test]
 fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
     use garcon_contract::chat_id::ChatId;
-    use garcon_contract::script::{ScriptAgentTurn, ScriptMessageReceipt, ScriptMessageStatus};
+    use garcon_contract::script::{ScriptChatTurn, ScriptMessageReceipt, ScriptMessageStatus};
     let mut script = request(
-        "child = start_agent({'prompt':'Synthetic task'}); return send_message(child['chat_id'], 'hello')",
+        "child = start_chat({'prompt':'Synthetic task'}); return send_message(child['chat_id'], 'hello')",
     );
     let interrupt = Interrupt::new();
     let ScriptStepReply::Need {
         index: 0,
-        call: start @ ScriptCall::StartAgent(_),
+        call: start @ ScriptCall::StartChat(_),
     } = step(&script, &interrupt)
     else {
         panic!("expected the initial start call");
@@ -500,7 +510,8 @@ fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
     script.answers.push(ScriptAnswer {
         index: 0,
         call_digest: start.digest().unwrap(),
-        outcome: ScriptOutcome::Success(ScriptCallResult::StartAgent(ScriptAgentTurn {
+        outcome: ScriptOutcome::Success(ScriptCallResult::StartChat(ScriptChatTurn {
+            delivery: None,
             chat_id: chat_id.clone(),
             turn_id: "synthetic-turn".into(),
         })),
@@ -538,4 +549,19 @@ fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
     assert_eq!(step(&script, &interrupt), result);
     script.source = script.source.replace("'hello'", "'changed'");
     assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+}
+
+#[test]
+fn interactive_calls_reject_retired_names_and_workflow_methods() {
+    for source in [
+        "return start_agent({'prompt':'hello'})",
+        "return resume_agent('1700000000000001', 'hello')",
+        "return stop_agent('1700000000000001')",
+        "return children()",
+        "return set_tags({'tags':[]})",
+        "return wf.stop_chat('1700000000000001')",
+        "return wf.delete_chat('1700000000000001')",
+    ] {
+        assert_failed(&request(source), ScriptErrorCode::Syntax);
+    }
 }

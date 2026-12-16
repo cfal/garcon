@@ -389,6 +389,7 @@ async fn managed_local_runs_the_same_bulk_script_step_without_a_provider() {
             let connection = controller.connected().await;
             let bulk = connection.bulk.wait(None, Some(5_000)).await.unwrap();
             let request = ScriptStepRequest {
+                libraries: vec![],
                 version: SCRIPT_VERSION,
                 source: "return chat_id()".into(),
                 profile: ScriptProfile::Interactive {

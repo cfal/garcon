@@ -9,8 +9,6 @@ mod start_request;
 pub use responses::*;
 pub use start_request::StartChatBody;
 
-use std::collections::HashSet;
-
 use garcon_js::{OptionalNullable, json::Opaque};
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::{Map, Value};
@@ -23,7 +21,7 @@ use crate::{
     chat_modes::{PermissionMode, ThinkingMode},
     chat_transient_feed::ChatTransientControlAction,
     executors::ExecutorId,
-    preambles::{PREAMBLE_MAX_COUNT, PreambleId, is_preamble_id},
+    preambles::{PreambleId, parse_preamble_selection_ids},
     user_message_presentation::UserMessagePresentation,
     ws_requests::AgentCommandImage,
 };
@@ -434,26 +432,9 @@ fn optional_ordered_preamble_ids(
     let ids = value
         .as_array()
         .ok_or_else(|| ValidationError::new("orderedPreambleIds must be an array"))?;
-    if ids.len() > PREAMBLE_MAX_COUNT {
-        return Err(ValidationError::new("orderedPreambleIds is too long"));
-    }
-    let mut seen = HashSet::with_capacity(ids.len());
-    let mut result = Vec::with_capacity(ids.len());
-    for value in ids {
-        let id = value
-            .as_str()
-            .filter(|_| is_preamble_id(value))
-            .ok_or_else(|| {
-                ValidationError::new("orderedPreambleIds contains an invalid preamble ID")
-            })?;
-        if !seen.insert(id) {
-            return Err(ValidationError::new(
-                "orderedPreambleIds contains a duplicate ID",
-            ));
-        }
-        result.push(id.to_owned());
-    }
-    Ok(Some(result))
+    parse_preamble_selection_ids(ids.iter().map(Value::as_str))
+        .map(Some)
+        .map_err(ValidationError::new)
 }
 
 fn property<'a>(body: &'a Map<String, Value>, name: &str) -> &'a Value {
@@ -526,6 +507,13 @@ mod tests {
         assert_eq!(request.thinking_mode, DEFAULT_THINKING_MODE);
         assert_eq!(wire(&request)["orderedPreambleIds"], json!([]));
         assert!(wire(&request).get("executorId").is_none());
+        let mut named = wire(&request);
+        named["orderedPreambleIds"] = json!(["11111111-1111-4111-8111-111111111111:member"]);
+        let decoded = crate::strict_json::decode::<StartChatCommandRequest>(&named).unwrap();
+        assert_eq!(
+            wire(&decoded)["orderedPreambleIds"],
+            named["orderedPreambleIds"]
+        );
     }
 
     #[test]

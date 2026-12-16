@@ -9,7 +9,7 @@ fn resume_charges_once_and_stop_revokes_the_admitted_late_dispatch() {
                 r#"
 decision = user_decision(name="decide", prompt="Continue?", choices=[{"id": "yes"}])
 async def run(wf, inputs):
-    accepted = await wf.resume_agent("1700000000000001", "Continue the sample.")
+    accepted = await wf.resume_chat("1700000000000001", "Continue the sample.")
     await wf.ask(decision, { "turn": accepted["turn_id"]})
     return accepted["turn_id"]
 
@@ -54,7 +54,7 @@ fn exhausted_resume_blocks_without_claim_or_admission() {
                 r#"
 
 async def run(wf, inputs):
-    return await wf.resume_agent("1700000000000001", "Continue the sample.")
+    return await wf.resume_chat("1700000000000001", "Continue the sample.")
 
 workflow(name="Resume", run=run)
 "#,
@@ -398,7 +398,7 @@ fn admission_only_records_one_charged_launch_without_waiting_for_the_terminal() 
                 r#"
 worker = agent(name="worker", prompt="Inspect the sample.")
 async def run(wf, inputs):
-    child = await wf.start_agent(worker, {})
+    child = await wf.start_chat(worker, {})
     return { "chat_id": child["chat_id"], "turn_id": child["turn_id"]}
 
 workflow(name="Admit", run=run)

@@ -100,6 +100,7 @@
 		defaultsIds={(selection.preview?.eligiblePreambles ?? []).map((entry) => entry.id)}
 		previewLoading={selection.previewLoading}
 		canLoadAutomaticPreview={selection.canLoadAutomaticPreview}
+		executorId={selection.executorId}
 		canonicalProjectPath={selection.canonicalProjectPath || nonblankPath}
 		projection={selection.preview}
 		description={pickerDescription}

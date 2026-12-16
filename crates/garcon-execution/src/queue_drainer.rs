@@ -679,7 +679,12 @@ impl QueueDrainer {
         prepared: Option<PreparedTurnLedger>,
     ) -> ExecutionOperationResult<()> {
         let runner = Rc::clone(&self.deps.turn_runner);
-        let (chat_id, text) = (chat_id.to_owned(), content.to_owned());
+        let mut options = options;
+        let text = match options.script_control_guard.as_mut() {
+            Some(guard) => guard.refresh_reply()?.unwrap_or_else(|| content.to_owned()),
+            None => content.to_owned(),
+        };
+        let chat_id = chat_id.to_owned();
         let mut run = Box::pin(async move {
             match prepared {
                 Some(ledger) => runner.run_prepared_agent_turn(&text, options, ledger).await,

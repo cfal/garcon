@@ -21,21 +21,23 @@ use garcon_contract::{
         AgentSwitchContextWindowTokens, HANDOFF_CONTEXT_WINDOW_MAX_TOKENS,
         HANDOFF_CONTEXT_WINDOW_MIN_TOKENS,
     },
+    script::ScriptExportChatResult,
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_js::clock::{Clock, to_iso_string};
 use garcon_ledger::{
     codec::{StoredLedgerRow, decode_stored_ledger_row},
     export_fold::fold_rows_for_export,
-    store::TranscriptReadSignal,
     view_reader::TranscriptViewReader,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    chat_list_projector::ChatListProjector, token_fitting::client::TokenFittingWorker,
-    transcript_export::TranscriptExportChatMetadata,
+    chat_list_projector::ChatListProjector,
+    token_fitting::client::TokenFittingWorker,
+    transcript_export::{TranscriptExportChatMetadata, with_document_snapshot},
+    transcript_rendering::{DocumentPageRequest, document_page::stale_document},
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -159,6 +161,37 @@ impl HandoffArtifactService {
         request: ChatHandoffArtifactRequest,
         signal: &CancellationToken,
     ) -> TaskWorkerResult<Vec<u8>> {
+        self.render(request, None, signal, |response| async move {
+            Ok(tokio::task::spawn_blocking(move || garcon_js::json::to_vec(&response)).await??)
+        })
+        .await
+    }
+
+    pub async fn create_for_page(
+        &self,
+        request: ChatHandoffArtifactRequest,
+        page: &DocumentPageRequest,
+        signal: &CancellationToken,
+    ) -> TaskWorkerResult<ScriptExportChatResult> {
+        let stop = signal.clone();
+        self.render(request, Some(page), signal, |response| {
+            let page = page.clone();
+            async move {
+                tokio::task::spawn_blocking(move || page.extract(response.into(), &stop))
+                    .await??
+                    .ok_or_else(|| stale_document().into())
+            }
+        })
+        .await
+    }
+
+    async fn render<T, F: Future<Output = TaskWorkerResult<T>>>(
+        &self,
+        request: ChatHandoffArtifactRequest,
+        page: Option<&DocumentPageRequest>,
+        signal: &CancellationToken,
+        project: impl FnOnce(ChatHandoffArtifactResponse) -> F,
+    ) -> TaskWorkerResult<T> {
         if !(HANDOFF_CONTEXT_WINDOW_MIN_TOKENS..=HANDOFF_CONTEXT_WINDOW_MAX_TOKENS)
             .contains(&request.context_window_tokens)
         {
@@ -181,42 +214,39 @@ impl HandoffArtifactService {
             .0;
         let id = request.chat_id.clone();
         let chat_id = request.chat_id;
-        self.transcripts
-            .with_stored_snapshot(
-                id.as_str(),
-                |snapshot| async move {
-                    let request = HandoffRenderRequest {
-                        chat: TranscriptExportChatMetadata {
-                            id: chat.id,
-                            title: chat.title,
-                            agent_id: chat.agent_id,
-                            model: chat.model,
-                        },
-                        transcript_view_id: snapshot.transcript_view_id.as_str().to_owned(),
-                        last_ordinal: snapshot.last_ordinal,
-                        context_window_tokens: request.context_window_tokens,
-                    };
-                    let rendered = self
-                        .fitting
-                        .render_handoff_artifact(request, snapshot.rows, Some(signal))
-                        .await?
-                        .ok_or_else(|| {
-                            DomainError::new_validation(
-                                "The requested context window is too small for a handoff artifact",
-                            )
-                        })?;
-                    if signal.is_cancelled() {
-                        return Err(LockAborted.into());
-                    }
-                    let response =
-                        rendered.into_response(chat_id, to_iso_string(self.clock.now_ms())?);
-                    Ok(
-                        tokio::task::spawn_blocking(move || garcon_js::json::to_vec(&response))
-                            .await??,
-                    )
-                },
-                Some(TranscriptReadSignal::new(signal)),
-            )
-            .await
+        with_document_snapshot(
+            &self.transcripts,
+            page,
+            id.as_str(),
+            |snapshot| async move {
+                let request = HandoffRenderRequest {
+                    chat: TranscriptExportChatMetadata {
+                        id: chat.id,
+                        title: chat.title,
+                        agent_id: chat.agent_id,
+                        model: chat.model,
+                    },
+                    transcript_view_id: snapshot.transcript_view_id.as_str().to_owned(),
+                    last_ordinal: snapshot.last_ordinal,
+                    context_window_tokens: request.context_window_tokens,
+                };
+                let rendered = self
+                    .fitting
+                    .render_handoff_artifact(request, snapshot.rows, Some(signal))
+                    .await?
+                    .ok_or_else(|| {
+                        DomainError::new_validation(
+                            "The requested context window is too small for a handoff artifact",
+                        )
+                    })?;
+                if signal.is_cancelled() {
+                    return Err(LockAborted.into());
+                }
+                let response = rendered.into_response(chat_id, to_iso_string(self.clock.now_ms())?);
+                project(response).await
+            },
+            signal,
+        )
+        .await
     }
 }

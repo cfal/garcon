@@ -42,6 +42,40 @@ describe('projectDraftSelection', () => {
 		expect(projected.eligibleCount).toBe(2);
 	});
 
+	it('checks named roles and candidates against the executor owning the same path', () => {
+		const remote = '9f188b65-d3b4-488a-8154-499f42f79978';
+		const scoped = (executorId?: string) => preamble(ID_A, {
+			content: '', script: 'source',
+			scope: { type: 'project-paths', rules: [{ projectPath: '/repo', includeNested: true, executorId }] },
+		});
+		for (const path of ['/repo', '/repo/nested']) {
+			expect(candidateUnavailableReason(scoped(), path, remote)).toBe('out-of-scope');
+			expect(candidateUnavailableReason(scoped(remote), path, null)).toBe('out-of-scope');
+			expect(candidateUnavailableReason(scoped(remote), path, remote)).toBeNull();
+			const projected = projectDraftSelection({
+				draftIds: [ID_A + ':member'], catalog: { preambles: [scoped()] },
+				canonicalProjectPath: path, executorId: remote, savedProjection: null,
+			});
+			expect(projected.rows[0]?.reason).toBe('out-of-scope');
+			expect(projected.eligibleCount).toBe(0);
+		}
+	});
+
+	it('keeps the server reason for an unavailable named group without marking default missing', () => {
+		const member = ID_A + ':member';
+		const input = {
+			catalog: { preambles: [preamble(ID_A, { content: '', script: 'source' }), preamble(ID_B)] },
+			canonicalProjectPath: '/repo',
+			savedProjection: {
+				catalogRevision: 3, eligiblePreambles: [],
+				unavailable: [{ id: member, reason: 'missing' }, { id: ID_B, reason: 'out-of-scope' }],
+			},
+		} as const;
+		const selected = projectDraftSelection({ ...input, draftIds: [member, ID_B] });
+		expect(selected.rows.map((row) => row.reason)).toEqual(['missing', 'out-of-scope']);
+		expect(projectDraftSelection({ ...input, draftIds: [ID_A] }).eligibleCount).toBe(1);
+	});
+
 	it('reports out-of-scope rows for non-matching project paths', () => {
 		const scoped = preamble(ID_A, {
 			scope: {

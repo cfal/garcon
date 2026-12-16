@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	createPreamble,
 	getPreambles,
+	previewScriptPreamble,
 	removePreamble,
 	reorderPreambles,
 	updatePreamble,
@@ -41,6 +42,20 @@ describe('preambles API contract', () => {
 
 	afterEach(() => {
 		vi.restoreAllMocks();
+	});
+
+	it('posts only the authored script and rejects malformed group previews', async () => {
+		const preview = {
+			name: 'Example',
+			groups: { default: { guidance: 'Hello', signatures: ['hello()'], exports: ['hello'] } },
+		};
+		fetchMock.mockResolvedValueOnce({ ok: true, json: async () => preview })
+			.mockResolvedValueOnce({ ok: true, json: async () => ({ ...preview, groups: { default: {} } }) });
+		await expect(previewScriptPreamble('source')).resolves.toEqual(preview);
+		expect(fetchMock).toHaveBeenCalledWith('/api/v1/preambles/preview', expect.objectContaining({
+			method: 'POST', body: JSON.stringify({ script: 'source' }),
+		}));
+		await expect(previewScriptPreamble('invalid')).rejects.toThrow('Invalid script preamble preview');
 	});
 
 	it('normalizes snapshots and sends typed catalog mutations', async () => {

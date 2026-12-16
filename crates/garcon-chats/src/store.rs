@@ -91,6 +91,8 @@ pub enum RegistryEvent {
     ChatProjectPathUpdated(ChatProjectPathUpdatedPayload),
     ChatTagsUpdated(ChatId),
     ChatParentUpdated(ChatId),
+    ChatPreambleSelectionUpdated(ChatId),
+    ChatScriptLaunchRevoked(ChatId),
     ChatScriptPermissionsUpdated(ChatId),
     ChatScriptAuthorityUpdated(ChatId),
 }
@@ -323,6 +325,15 @@ impl ChatRegistry {
             .keys()
             .cloned()
             .collect()
+    }
+
+    pub fn parent_revision(&self, chat: &str) -> Option<u64> {
+        self.state
+            .borrow()
+            .snapshot
+            .sessions
+            .get(chat)
+            .map(|entry| entry.parent_revision)
     }
 
     pub fn ownership_revision(&self) -> u64 {

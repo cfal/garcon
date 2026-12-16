@@ -1433,6 +1433,7 @@ mod tests {
                 assert_eq!(api.script_probe.refresh(None, |_| true).await, Some(true));
                 api.script_probe.invalidate();
                 let request = ScriptStepRequest {
+                    libraries: vec![],
                     version: garcon_contract::script::SCRIPT_VERSION,
                     source: "return 1".into(),
                     profile: garcon_contract::script::ScriptProfile::EmitOnly,

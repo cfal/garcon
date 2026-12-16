@@ -7,12 +7,14 @@ use crate::script_permissions::ScriptPermissions;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptStartAgent {
+pub struct ScriptStartChat {
+    #[serde(default)]
+    pub preambles: Vec<String>,
     pub prompt: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default)]
-    pub fork: bool,
+    pub copy_history: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -35,7 +37,9 @@ pub struct ScriptStartAgent {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptResumeAgent {
+pub struct ScriptResumeChat {
+    #[serde(default)]
+    pub allow_steer: bool,
     pub chat_id: ChatId,
     pub prompt: String,
     pub notify: bool,
@@ -45,9 +49,8 @@ pub struct ScriptResumeAgent {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptStopAgent {
+pub struct ScriptChildTarget {
     pub chat_id: ChatId,
-    pub remove: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -95,16 +98,17 @@ fn strict_first_run<'de, D: Deserializer<'de>>(
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptAgentTurn {
+pub struct ScriptChatTurn {
     pub chat_id: ChatId,
     pub turn_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptStoppedAgent {
+pub struct ScriptChatReceipt {
     pub chat_id: ChatId,
-    pub removed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

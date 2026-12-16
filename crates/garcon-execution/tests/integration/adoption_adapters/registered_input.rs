@@ -72,6 +72,7 @@ impl InputPreambleSelection for Preambles {
         vec![Preamble {
             id: PREAMBLE.into(),
             definition: PreambleDefinition {
+                script: None,
                 enabled: false,
                 title: "Synthetic preamble".into(),
                 snippet_short_name: None,

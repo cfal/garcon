@@ -1,6 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
+use garcon_contract::script::{ScriptGetTurn, ScriptGetTurnResult};
 use garcon_interface::producer::AgentFinalResponse;
 use garcon_js::{
     clock::{Clock, InvalidTimeValue, to_iso_string},
@@ -134,6 +135,7 @@ struct LedgerState {
     keys_by_identity: IndexMap<RequestIdentity, String>,
     steer_identity_count: usize,
     turn_owner_index: IndexMap<String, String>,
+    latest_indexed_turn: std::collections::HashMap<String, String>,
     terminal_waiters: IndexMap<String, IndexMap<u64, Waiter>>,
     next_waiter: u64,
     pending_chat_deletions: IndexSet<String>,
@@ -188,6 +190,15 @@ impl CommandLedger {
 
     pub async fn get_record(&self, key: &str) -> Option<CommandLedgerRecord> {
         self.state.borrow().record_or_tombstone(key)
+    }
+
+    pub fn script_turn_page(&self, input: &ScriptGetTurn) -> Option<ScriptGetTurnResult> {
+        let live = self
+            .state
+            .borrow()
+            .record_for_turn(&input.chat_id, &input.turn_id);
+        let record = live.as_ref().map(|record| record.borrow());
+        crate::agent_turn_receipt_projector::script_turn_page(input, record.as_deref())
     }
 
     pub async fn get_turn_record(
@@ -647,6 +658,8 @@ impl LedgerState {
         {
             self.turn_owner_index
                 .insert(turn_index_key(&record.chat_id, turn_id), record.key.clone());
+            self.latest_indexed_turn
+                .insert(record.chat_id.clone(), turn_id.to_owned());
         }
         Ok(())
     }
@@ -658,6 +671,13 @@ impl LedgerState {
         let key = turn_index_key(&record.chat_id, turn_id);
         if self.turn_owner_index.get(&key) == Some(&record.key) {
             self.turn_owner_index.shift_remove(&key);
+            if self
+                .latest_indexed_turn
+                .get(&record.chat_id)
+                .is_some_and(|latest| latest == turn_id)
+            {
+                self.latest_indexed_turn.remove(&record.chat_id);
+            }
             self.complete_waiters(&key, None);
         }
     }

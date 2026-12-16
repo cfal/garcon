@@ -8,17 +8,24 @@ the controller to make the disabled `Garcon: Script (overlap)` preamble
 available. Select it explicitly for a chat. It is never applied as a default
 and does not grant any permissions.
 
-On the next applicable interactive preamble boundary, Garcon generates
+On the next applicable preamble boundary, Garcon generates
 guidance from the confirmed workspace and chat rules, the selected executor's
 current limits, and the capabilities available on the controller. A ready
 paired Bulk lane is required. When allowed, the examples cover identity,
 persistence, messaging, delegated children, scheduling, chat and transcript
 reads, and tickets. Unavailable search or ticket storage, disabled ticket
-writes, and denied permissions remove the corresponding examples. Ask
-rules are identified as requiring approval, not as preapproved effects.
+writes, and denied permissions remove the corresponding examples.
 
-Unattended, CLI, workflow-managed, emit-only, synthetic control and literal
-inputs do not get generated guidance. Other selected preambles are unaffected.
+Interactive guidance marks Ask operations as requiring approval.
+Unattended guidance includes only operations with effective Allow.
+CLI inputs, workflow and script control inputs, and script replies use
+the unattended profile. Managed script origins take precedence and use
+the emit-only profile, which omits both generated examples and selected
+[script group guidance](garcon-script-preambles.md). Literal-mode messages
+and steering inputs skip the preamble boundary altogether.
+
+Selected script groups can supply their own guidance to delegated children
+when scripts are available. Ordinary text preambles remain independent.
 Disabling Scripts stops new script requests; it cannot erase guidance already
 delivered to a provider. A user edit of the bundled preamble's text converts it
 to an ordinary custom preamble. Restart does not overwrite edits or restore a

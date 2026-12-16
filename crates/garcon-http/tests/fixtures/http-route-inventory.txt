@@ -223,6 +223,7 @@ POST /api/v1/git/working-tree/fingerprint
 POST /api/v1/git/worktrees/create
 POST /api/v1/git/worktrees/remove
 POST /api/v1/preambles
+POST /api/v1/preambles/preview
 POST /api/v1/preambles/selection-preview
 POST /api/v1/prompts/refine
 POST /api/v1/pull-request-reviews/repositories

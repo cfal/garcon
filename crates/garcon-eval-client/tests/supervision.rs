@@ -358,6 +358,7 @@ fn driver() {
     assert_eq!(
         pass.advance(Command::Begin {
             input: Box::new(PassInput::Interactive {
+                libraries: vec![],
                 source: "a".repeat(2 << 20),
                 args: Default::default(),
                 persist: None

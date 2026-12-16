@@ -79,7 +79,7 @@
 				{/if}
 			</div>
 			<p class="line-clamp-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">
-				{preamble.content}
+				{preamble.script ? m.preambles_script_python() : preamble.content}
 			</p>
 			{#if preamble.agentIds.length > 0 || preamble.tagFilter.tags.length > 0}
 				<div

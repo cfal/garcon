@@ -16,8 +16,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     Authorized, ChatId, ChatListAccess, ExecutorResult, Instant, LedgerKey, LockAborted,
-    Operations, Rc, ScriptCallResult, ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest,
-    ScriptPermissionKey, ScriptResultError, digest, read_error, workspace_reads,
+    Operations, Rc, Scope, ScriptCallResult, ScriptDisclosureGuard, ScriptHostOutcome,
+    ScriptHostRequest, ScriptPermissionKey, ScriptResultError, digest, read_error, workspace_reads,
 };
 
 #[cfg(test)]
@@ -43,14 +43,42 @@ impl ReadOwner {
     }
 }
 
-struct TranscriptReadCustody {
+pub(super) struct TranscriptTarget {
     chat: ChatId,
     key: LedgerKey,
-    view: TranscriptViewId,
+    pub(super) view: TranscriptViewId,
     owner: ReadOwner,
 }
 
-impl TranscriptReadCustody {
+impl TranscriptTarget {
+    pub(super) async fn for_request(
+        scope: &Scope,
+        request: &ScriptHostRequest<'_>,
+        chat: &ChatId,
+    ) -> Option<Self> {
+        let deadline = request.budget.deadline();
+        let allowed = || {
+            !request.signal.is_cancelled()
+                && Instant::now() < deadline
+                && (request.prior_disclosure)()
+                && scope.is_current(&request.invocation.origin)
+                && !scope.ownership.has_pending(chat)
+        };
+        tokio::select! {
+            biased;
+            () = request.signal.cancelled() => None,
+            result = tokio::time::timeout_at(deadline, Self::capture(
+                &scope.chats, &scope.store, chat, allowed,
+            )) => result.ok().flatten(),
+        }
+    }
+
+    pub(super) fn into_guard(self, scope: Rc<Scope>) -> ScriptDisclosureGuard {
+        Rc::new(move || {
+            !scope.ownership.has_pending(&self.chat) && self.is_current(&scope.chats, &scope.store)
+        })
+    }
+
     async fn capture(
         registry: &ChatRegistry,
         store: &Rc<TranscriptLedgerStore>,
@@ -73,7 +101,11 @@ impl TranscriptReadCustody {
         (allowed() && target.is_current(registry, store)).then_some(target)
     }
 
-    fn is_current(&self, registry: &ChatRegistry, store: &TranscriptLedgerStore) -> bool {
+    pub(super) fn is_current(
+        &self,
+        registry: &ChatRegistry,
+        store: &TranscriptLedgerStore,
+    ) -> bool {
         ReadOwner::capture(registry, &self.chat).as_ref() == Some(&self.owner)
             && store
                 .capture_chat_key(&self.chat)
@@ -81,6 +113,24 @@ impl TranscriptReadCustody {
             && store
                 .existing_current_view(&self.chat)
                 .is_ok_and(|view| view.is_some_and(|view| view.view_id == self.view))
+    }
+
+    pub(super) async fn pin_authorized(
+        &self,
+        registry: &ChatRegistry,
+        store: &Rc<TranscriptLedgerStore>,
+        authority: &Authorized,
+        target_current: impl Fn() -> bool,
+        signal: &CancellationToken,
+    ) -> Option<LedgerPin> {
+        let allowed = || target_current() && authority.check().is_ok();
+        let pin = tokio::select! {
+            biased;
+            () = signal.cancelled() => None,
+            result = tokio::time::timeout_at(authority.deadline, self.pin(registry, store, &allowed)) => result.ok().flatten(),
+        }?;
+        authority.admit().ok()?;
+        Some(pin)
     }
 
     async fn pin(
@@ -101,10 +151,27 @@ impl TranscriptReadCustody {
         .then_some(pin)
     }
 
-    fn approval_digest(
+    pub(super) fn binding(&self, options: &impl serde::Serialize) -> ExecutorResult<[u8; 32]> {
+        digest(&(
+            &self.chat,
+            self.key.epoch,
+            self.key.incarnation_id(),
+            self.view.as_str(),
+            &self.owner.executor_id,
+            &self.owner.epoch,
+            self.owner.revision,
+            options,
+        ))
+    }
+
+    pub(super) fn executor_id(&self) -> &str {
+        &self.owner.executor_id
+    }
+
+    pub(super) fn approval_digest(
         &self,
         registry: &ChatRegistry,
-        request: &ReadChatRequest,
+        request: &impl serde::Serialize,
     ) -> ExecutorResult<[u8; 32]> {
         digest(&(
             request,
@@ -120,7 +187,7 @@ impl TranscriptReadCustody {
 }
 
 struct PinnedScriptPages<'a> {
-    target: &'a TranscriptReadCustody,
+    target: &'a TranscriptTarget,
     store: &'a TranscriptLedgerStore,
     pin: &'a LedgerPin,
     allowed: &'a dyn Fn() -> bool,
@@ -166,26 +233,15 @@ impl Operations {
         input: &ReadChatRequest,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let scope = &self.scope;
-        let origin = &request.invocation.origin;
         let target_id = &input.chat_id;
-        let key = ScriptPermissionKey::ReadChat;
-        self.preflight(request, &[key])?;
-        let deadline = request.budget.deadline();
-        let allowed = || {
-            !request.signal.is_cancelled()
-                && Instant::now() < deadline
-                && (request.prior_disclosure)()
-                && scope.is_current(origin)
-                && !scope.ownership.has_pending(target_id)
-        };
-        let captured = tokio::select! {
-            biased;
-            () = request.signal.cancelled() => None,
-            result = tokio::time::timeout_at(deadline, TranscriptReadCustody::capture(
-                &scope.chats, &scope.store, target_id, allowed,
-            )) => result.ok().flatten(),
+        let mut rules = vec![ScriptPermissionKey::ReadChat];
+        if !input.included_categories.is_empty() {
+            rules.push(ScriptPermissionKey::ReadChatDetails);
         }
-        .ok_or_else(|| read_error(request.index))?;
+        self.preflight(request, &rules)?;
+        let captured = TranscriptTarget::for_request(scope, request, target_id)
+            .await
+            .ok_or_else(|| read_error(request.index))?;
         let mut input = input.clone();
         input
             .transcript_view_id
@@ -195,9 +251,9 @@ impl Operations {
             .approval_digest(&scope.chats, &input)
             .map_err(|_| read_error(request.index))?;
         let authority = self
-            .authorize_workspace(
+            .authorize_workspace_rules(
                 request,
-                key,
+                rules,
                 "Read a window in the selected chat",
                 vec![
                     details,
@@ -224,7 +280,7 @@ impl Operations {
     }
 }
 
-impl TranscriptReadCustody {
+impl TranscriptTarget {
     async fn read(
         self,
         (registry, store): (&Rc<ChatRegistry>, &Rc<TranscriptLedgerStore>),
@@ -234,13 +290,10 @@ impl TranscriptReadCustody {
         signal: &CancellationToken,
         index: u32,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        let allowed = || target_scope() && authority.check().is_ok();
-        let pin = tokio::select! {
-            biased;
-            () = signal.cancelled() => None,
-            result = tokio::time::timeout_at(authority.deadline, self.pin(registry, store, &allowed)) => result.ok().flatten(),
-        }.ok_or_else(|| read_error(index))?;
-        authority.admit().map_err(|_| read_error(index))?;
+        let pin = self
+            .pin_authorized(registry, store, authority, || target_scope(), signal)
+            .await
+            .ok_or_else(|| read_error(index))?;
         let target = Rc::new(self);
         let target_current = {
             let registry = registry.clone();

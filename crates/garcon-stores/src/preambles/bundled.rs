@@ -24,6 +24,7 @@ pub(super) fn script_definition() -> BundledPreambleDefinition {
             enabled: false,
             title: "Garcon: Script (overlap)".to_owned(),
             snippet_short_name: None,
+            script: None,
             content: SCRIPT_PREAMBLE_MARKER.to_owned(),
             scope: PreambleScope::Global,
             agent_ids: Vec::new(),

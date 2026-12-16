@@ -456,7 +456,7 @@ async fn offline_executor_allows_editing_but_cannot_authorize_script_execution()
 }
 
 #[tokio::test]
-async fn durable_workspace_policy_notification_retires_pending_and_session_approvals() {
+async fn pin_preserves_approvals_but_disabling_and_reenabling_scripts_retires_them() {
     LocalSet::new()
         .run_until(async {
             let f = Fixture::open(LOCAL_EXECUTOR_ID).await;
@@ -475,15 +475,37 @@ async fn durable_workspace_policy_notification_retires_pending_and_session_appro
             assert_eq!(current.session_grants.len(), 1);
 
             let workspace = service.workspace().unwrap();
-            let saved = service
-                .set_workspace(workspace_save(workspace.clone(), false))
+            f.settings
+                .set_pinned(f.id.to_string(), true, |_| true)
                 .await
                 .unwrap();
-            assert_ne!(saved.policy_revision, workspace.policy_revision);
+            let pinned = service.workspace().unwrap();
+            assert_ne!(workspace.policy_revision, pinned.policy_revision);
+            assert!(
+                service
+                    .set_workspace(workspace_save(workspace, false))
+                    .await
+                    .is_err()
+            );
+            assert!(futures::poll!(&mut held).is_pending());
+            assert!(service.broker.recheck_disclosure(&disclosure).is_ok());
+            let after_pin = f.snapshot(&service).await;
+            assert_eq!(after_pin.approval, current.approval);
+            assert_eq!(after_pin.session_grants, current.session_grants);
+
+            let saved = service
+                .set_workspace(workspace_save(pinned.clone(), false))
+                .await
+                .unwrap();
+            assert_ne!(saved.policy_revision, pinned.policy_revision);
             assert!(matches!(
                 futures::poll!(&mut held),
                 Poll::Ready(Err(ScriptPolicyError::Stale))
             ));
+            service
+                .set_workspace(workspace_save(saved, true))
+                .await
+                .unwrap();
             assert_eq!(service.broker.revoke(revoke), Err(ScriptPolicyError::Stale));
             assert_eq!(
                 service.broker.recheck_disclosure(&disclosure),

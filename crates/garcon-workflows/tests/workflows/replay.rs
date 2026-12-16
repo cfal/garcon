@@ -741,14 +741,14 @@ fn simulated_admission_and_completion_addresses_chain_through_workspace_fixtures
 worker = agent(name="worker", prompt="Inspect the sample.")
 
 async def run(wf, inputs):
-    started = await wf.start_agent(worker)
-    stopped = await wf.stop_agent(started["chat_id"], started["turn_id"])
+    started = await wf.start_chat(worker)
+    stopped = await wf.stop_chat(started["chat_id"], started["turn_id"])
     finished = await wf.run(worker)
     window = await wf.read_chat(finished["chat_id"], {"limit": 1})
     point = await wf.checkpoint(window["chat_id"])
     forked = await wf.fork(worker, point)
     sent = await wf.send_message([started["chat_id"], forked["chat_id"]], "Synthetic message.")
-    resumed = await wf.resume_agent(forked["chat_id"], "Continue.")
+    resumed = await wf.resume_chat(forked["chat_id"], "Continue.")
     saved = await wf.schedule(resumed["chat_id"], {"after":"4h", "busy":"skip", "body":"Synthetic reminder."})
     return {"stopped":stopped["outcome"], "view":window["transcript_view_id"], "forked":forked["chat_id"], "destination":sent["recipients"][1]["chat_id"], "schedule":saved["schedule_id"]}
 
@@ -850,8 +850,8 @@ fn workspace_calls_refuse_unissued_simulated_ids_and_cross_chat_turns() {
     for expression in [
         "read_chat('sim:sim/1:1', {'limit':1})",
         "send_message(['1700000000000001', 'sim:sim/1:1'], 'synthetic')",
-        "stop_agent('sim:sim/1:1', 'sim-turn:sim/1:1')",
-        "resume_agent('sim:sim/1:1', 'synthetic')",
+        "stop_chat('sim:sim/1:1', 'sim-turn:sim/1:1')",
+        "resume_chat('sim:sim/1:1', 'synthetic')",
         "checkpoint('sim:sim/1:1')",
         "schedule('sim:sim/1:1', {'after':'1h','busy':'skip','body':'synthetic'})",
     ] {
@@ -871,9 +871,9 @@ fn workspace_calls_refuse_unissued_simulated_ids_and_cross_chat_turns() {
 worker = agent(name="worker", prompt="Inspect the sample.")
 
 async def run(wf, inputs):
-    first = await wf.start_agent(worker)
-    second = await wf.start_agent(worker)
-    return await wf.stop_agent(first["chat_id"], second["turn_id"])
+    first = await wf.start_chat(worker)
+    second = await wf.start_chat(worker)
+    return await wf.stop_chat(first["chat_id"], second["turn_id"])
 
 workflow(name="Sample", run=run)
 "#;
@@ -980,7 +980,7 @@ fn admission_only_uses_synthetic_receipts_and_no_checkpoint() {
 worker = agent(name="worker", prompt="Inspect the sample.")
 
 async def run(wf, inputs):
-    admitted = await wf.start_agent(worker)
+    admitted = await wf.start_chat(worker)
     return {"chat":admitted["chat_id"], "turn":admitted["turn_id"], "settled":"checkpoint" in admitted}
 
 workflow(name="Sample", run=run)

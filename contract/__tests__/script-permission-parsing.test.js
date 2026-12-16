@@ -3,6 +3,7 @@ import {
 	parseChatScriptPolicySnapshot,
 	parseExecutorScriptPolicySnapshot,
 	parseWorkspaceScriptPolicySnapshot,
+	parseScriptDefaults,
 	parseScriptPermissions,
 	SCRIPT_PERMISSION_BUILT_INS,
 } from '../script-permission-parsing.ts';
@@ -10,6 +11,39 @@ import {
 	CLI_PERMISSION_KEYS,
 	SCRIPT_PERMISSION_KEYS,
 } from '../script-permissions.ts';
+
+test('interactive script rules default to deny and accept explicit approval', () => {
+	const keys = [
+		'add_row', 'add_row_other', 'chat_status', 'discover_agents', 'manage_chats',
+		'read_schedules', 'manage_schedules', 'export_chat', 'fork_chat', 'read_chat_details',
+	];
+	for (const key of keys) {
+		expect(SCRIPT_PERMISSION_BUILT_INS[key]).toBe('deny');
+		const policy = { mode: 'custom', rules: { [key]: 'ask' } };
+		expect(parseScriptPermissions(policy)).toEqual(policy);
+		expect(parseScriptPermissions({ mode: 'custom', rules: { [key]: 'bypass' } })).toBeNull();
+	}
+});
+
+test('child chat rules separate stopping from deletion and reject retired keys', () => {
+	expect(SCRIPT_PERMISSION_BUILT_INS).toMatchObject({
+		list_children: 'allow', start_chat: 'allow', resume_chat: 'allow', stop_chat: 'allow', delete_chat: 'ask',
+	});
+	expect(SCRIPT_PERMISSION_BUILT_INS).toMatchObject({
+		reply_parent: 'allow', watch_turns: 'allow', retire_child: 'ask',
+	});
+	const rules = {
+		stop_chat: 'deny', delete_chat: 'allow', reply_parent: 'ask', watch_turns: 'deny', retire_child: 'allow',
+	};
+	expect(parseScriptDefaults(rules)).toEqual(rules);
+	expect(parseScriptPermissions({ mode: 'custom', rules })).toEqual({ mode: 'custom', rules });
+	for (const key of ['children', 'start_agent', 'resume_agent', 'stop_agent', 'remove_agent']) {
+		expect(parseScriptDefaults({ [key]: 'allow' })).toBeNull();
+		expect(parseScriptPermissions({ mode: 'custom', rules: { [key]: 'allow' } })).toBeNull();
+	}
+	expect(parseScriptDefaults({ list_children: 'ask' })).toBeNull();
+	expect(parseScriptPermissions({ mode: 'custom', rules: { list_children: 'ask' } })).toBeNull();
+});
 
 const operation = { summary: 'Start a child', details: ['Executor: Synthetic host', 'Project: /fixture'] };
 const snapshot = {
@@ -46,7 +80,7 @@ test('decodes CAS settings snapshots without accepting legacy or extra grant fie
 		masterEnabled: true,
 		scriptPolicyConfigured: true,
 		scriptsEnabled: false,
-		scriptDefaults: { remove_agent: 'ask' },
+		scriptDefaults: { delete_chat: 'ask' },
 		localScriptLimits: { allowWorkspaceReads: false },
 		cliDefaults: { rules: { chat_metadata: 'allow' }, scope: 'this-executor' },
 		policyRevision: 'revision-2',

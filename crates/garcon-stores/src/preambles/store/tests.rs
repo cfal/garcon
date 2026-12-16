@@ -26,6 +26,7 @@ fn preamble(id: &str) -> Preamble {
             enabled: true,
             title: "Fixture".into(),
             snippet_short_name: None,
+            script: None,
             content: "Content".into(),
             scope: PreambleScope::Global,
             agent_ids: Vec::new(),
@@ -607,6 +608,17 @@ async fn cancelled_waiter_keeps_reference_guard_until_publication_and_unknown_co
                         .await
                         .unwrap();
                 let active = Rc::new(Cell::new(false));
+                let published = Rc::new(Cell::new(None));
+                let _subscription = store.on_changed(Rc::new({
+                    let published = published.clone();
+                    let active = active.clone();
+                    let store = Rc::downgrade(&store);
+                    move |revision| {
+                        assert!(active.get());
+                        assert_eq!(store.upgrade().unwrap().revision(), revision);
+                        assert_eq!(published.replace(Some(revision)), None);
+                    }
+                }));
                 let retain: RetainReferences = Rc::new({
                     let active = active.clone();
                     let store = store.clone();
@@ -634,8 +646,10 @@ async fn cancelled_waiter_keeps_reference_guard_until_publication_and_unknown_co
                 assert!(waiting.await.unwrap_err().is_cancelled());
                 assert!(active.get());
                 assert_eq!(store.snapshot().revision, 0);
+                assert_eq!(published.get(), None);
                 writer.release_write.notify_one();
                 store.drain().await;
+                assert_eq!(published.get(), rename.then_some(1));
                 assert!(!active.get());
                 let restarted = PreambleStore::open(root.path().to_str().unwrap())
                     .await
@@ -654,6 +668,234 @@ async fn cancelled_waiter_keeps_reference_guard_until_publication_and_unknown_co
                     );
                 }
             }
+        })
+        .await;
+}
+
+#[test]
+fn script_source_round_trips_without_storing_guidance_or_accepting_mixed_content() {
+    let mut entry = preamble(LOCAL);
+    entry.definition.content.clear();
+    entry.definition.script = Some(
+        r#"preamble(name="Role", groups={"default": {"guidance": "Hello {{chat_id}}"}})"#
+            .parse()
+            .unwrap(),
+    );
+    let normalized = normalize_created(entry.clone()).unwrap();
+    assert_eq!(parse_active(&json!([normalized])).unwrap(), [entry.clone()]);
+    entry.definition.content = "Mixed".into();
+    assert!(normalize_created(entry.clone()).is_err());
+    entry.definition.content.clear();
+    entry.definition.snippet_short_name = Some("role".into());
+    assert!(normalize_created(entry.clone()).is_err());
+    entry.definition.snippet_short_name = None;
+    let mut invalid = json!(entry);
+    invalid["script"] = json!("run_action()");
+    assert!(parse_active(&json!([invalid])).is_err());
+    entry.definition.script = Some(format!(
+        "preamble(name='Role', groups={{'default': {{'guidance': 'Hello'}}, 'member': {{'guidance': '{}'}}}})",
+        "x".repeat(32001)
+    ).parse().unwrap());
+    assert!(normalize_created(entry).is_err());
+}
+
+#[tokio::test]
+async fn editing_another_entry_preserves_the_parsed_library_until_reopen() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = PreambleStore::open(root.path()).await.unwrap();
+            let mut entry = preamble(LOCAL);
+            entry.definition.content.clear();
+            entry.definition.script = Some(
+                "preamble(name='Fixture', groups={'default': {'guidance': 'Hello'}})"
+                    .parse()
+                    .unwrap(),
+            );
+            store.create(entry, 0, no_references()).await.unwrap();
+            store
+                .create(preamble(REMOTE), 1, no_references())
+                .await
+                .unwrap();
+            let before = store.snapshot();
+            let original = before.preambles[0].definition.script.as_ref().unwrap();
+            let mut edit = preamble(REMOTE).definition;
+            edit.content = "Edited".into();
+            store
+                .update(
+                    REMOTE.into(),
+                    edit,
+                    CatalogTimestamp::fixture(EPOCH),
+                    2,
+                    || Ok(()),
+                    no_references(),
+                )
+                .await
+                .unwrap();
+            let after = store.snapshot();
+            let retained = after.preambles[0].definition.script.as_ref().unwrap();
+            assert!(std::ptr::eq(original.library(), retained.library()));
+            let reopened = PreambleStore::open(root.path()).await.unwrap().snapshot();
+            assert_eq!(after, reopened);
+            let restored = reopened.preambles[0].definition.script.as_ref().unwrap();
+            assert!(!std::ptr::eq(original.library(), restored.library()));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn pinned_scripts_survive_source_edits_but_require_live_scope_group_and_identity() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = PreambleStore::open(root.path()).await.unwrap();
+            let retain = || -> RetainReferences { Rc::new(|_, _| Ok(ReferenceLease::new(|| {}))) };
+            let mut entry = preamble(LOCAL);
+            entry.definition = scoped("/repo", Some(REMOTE), true, "Fixture");
+            entry.definition.content.clear();
+            let source = r#"def note():
+    return "original"
+preamble(name="Role", groups={
+    "default": {"guidance": "Owner"},
+    "member": {"exports": [note]},
+})"#;
+            entry.definition.script = Some(source.parse().unwrap());
+            let mut edit = entry.definition.clone();
+            assert_eq!(store.revision(), 0);
+            store.create(entry, 0, retain()).await.unwrap();
+            let selection = ChatPreambleSelection {
+                revision: 1,
+                ordered_preamble_ids: vec![format!("{LOCAL}:member")],
+            };
+            let path = "/repo/sub";
+            let executor = Some(REMOTE);
+            assert!(store.script_libraries(&selection, path, None).is_err());
+            let pinned = store.script_libraries(&selection, path, executor).unwrap();
+            assert_eq!(pinned.len(), 1);
+            assert!(store.scripts_still_selected(&pinned, path, executor));
+            assert!(!store.scripts_still_selected(&pinned, "/other", executor));
+            assert!(!store.scripts_still_selected(&pinned, path, None));
+            edit.script = Some(source.replace("original", "edited").parse().unwrap());
+            store
+                .update(
+                    LOCAL.into(),
+                    edit.clone(),
+                    CatalogTimestamp::fixture(EPOCH),
+                    1,
+                    || Ok(()),
+                    retain(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(store.revision(), 2);
+            assert!(store.scripts_still_selected(&pinned, path, executor));
+            assert!(pinned[0].source.contains("original"));
+            let refreshed = store.script_libraries(&selection, path, executor).unwrap();
+            assert!(refreshed[0].source.contains("edited"));
+            edit.script = Some(source.replace("member", "renamed").parse().unwrap());
+            store
+                .update(
+                    LOCAL.into(),
+                    edit,
+                    CatalogTimestamp::fixture(EPOCH),
+                    2,
+                    || Ok(()),
+                    retain(),
+                )
+                .await
+                .unwrap();
+            assert!(!store.scripts_still_selected(&pinned, path, executor));
+            assert!(store.script_libraries(&selection, path, executor).is_err());
+            let renamed = ChatPreambleSelection {
+                revision: 2,
+                ordered_preamble_ids: vec![format!("{LOCAL}:renamed")],
+            };
+            let current = store.script_libraries(&renamed, path, executor).unwrap();
+            assert!(store.scripts_still_selected(&current, path, executor));
+            let mut mixed = current.clone();
+            mixed.extend(pinned);
+            assert!(!store.scripts_still_selected(&mixed, path, executor));
+            store.remove(LOCAL.into(), 3, retain()).await.unwrap();
+            assert!(!store.scripts_still_selected(&current, path, executor));
+            assert!(store.scripts_still_selected(&[], path, executor));
+            assert_eq!(store.revision(), 4);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn change_listeners_can_revalidate_pinned_roles_against_the_published_catalog() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = PreambleStore::open(root.path()).await.unwrap();
+            let mut entry = preamble(LOCAL);
+            entry.definition.content.clear();
+            let source = "preamble(name='Guide', groups={'default': {'guidance': 'Hello'}})";
+            entry.definition.script = Some(source.parse().unwrap());
+            let mut edit = entry.definition.clone();
+            store.create(entry, 0, no_references()).await.unwrap();
+            let selection = ChatPreambleSelection {
+                revision: 1,
+                ordered_preamble_ids: vec![LOCAL.into()],
+            };
+            let pinned = store.script_libraries(&selection, "/repo", None).unwrap();
+            let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+            let subscription = store.on_changed(Rc::new({
+                let events = events.clone();
+                let store = Rc::downgrade(&store);
+                move |revision| {
+                    let store = store.upgrade().unwrap();
+                    events.borrow_mut().push((
+                        revision,
+                        store.scripts_still_selected(&pinned, "/repo", None),
+                    ));
+                }
+            }));
+            assert!(
+                store
+                    .remove(LOCAL.into(), 0, no_references())
+                    .await
+                    .is_err()
+            );
+            assert!(events.borrow().is_empty());
+            let retain = || -> RetainReferences { Rc::new(|_, _| Ok(ReferenceLease::new(|| {}))) };
+            edit.script = Some(source.replace("Hello", "Updated").parse().unwrap());
+            store
+                .update(
+                    LOCAL.into(),
+                    edit.clone(),
+                    CatalogTimestamp::fixture(EPOCH),
+                    1,
+                    || Ok(()),
+                    retain(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(events.borrow().as_slice(), &[(2, true)]);
+            edit.scope = scoped("/other", None, false, "Fixture").scope;
+            store
+                .update(
+                    LOCAL.into(),
+                    edit,
+                    CatalogTimestamp::fixture(EPOCH),
+                    2,
+                    || Ok(()),
+                    retain(),
+                )
+                .await
+                .unwrap();
+            store.remove(LOCAL.into(), 3, retain()).await.unwrap();
+            assert_eq!(
+                events.borrow().as_slice(),
+                &[(2, true), (3, false), (4, false)]
+            );
+            drop(subscription);
+            store
+                .create(preamble(REMOTE), 4, no_references())
+                .await
+                .unwrap();
+            assert_eq!(events.borrow().len(), 3);
         })
         .await;
 }

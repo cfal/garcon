@@ -15,7 +15,7 @@ use garcon_contract::{
         CliRowFormat, is_cli_presentation_style, normalize_cli_hex_color,
     },
     command_request_validation::is_command_correlation_id_within_limit,
-    preambles::{PREAMBLE_MAX_COUNT, is_preamble_id},
+    preambles::{PREAMBLE_MAX_COUNT, split_preamble_selection},
     start_selection::ExplicitModes,
     tags::{normalize_tag_slug, normalize_tags},
     user_message_presentation::UserMessagePresentation,
@@ -175,11 +175,14 @@ fn preambles(parsed: &ParsedOptions<'_>) -> Result<Option<Vec<String>>, CliError
         )));
     }
     let mut seen = HashSet::new();
-    for &id in ids {
-        require(
-            is_preamble_id(&json!(id)),
-            "--preamble must be a canonical UUID v4",
-        )?;
+    for &selection in ids {
+        let (id, _) = split_preamble_selection(selection).ok_or_else(|| {
+            if selection.contains(':') {
+                argument_error("--preamble requires UUID:group with a valid named group or a bare UUID for default")
+            } else {
+                argument_error("--preamble must be a canonical UUID v4")
+            }
+        })?;
         require(seen.insert(id), "--preamble cannot contain duplicate IDs")?;
     }
     Ok(Some(ids.iter().map(|id| (*id).into()).collect()))

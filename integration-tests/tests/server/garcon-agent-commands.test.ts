@@ -176,7 +176,7 @@ describe('assistant start and schedule commands', () => {
         const chatPath = '/api/v1/chats/script-permissions';
         const { approval, effective } = await client.get<ChatScriptPolicySnapshot>(`${chatPath}?chatId=${parent}`);
         if (!approval) throw new Error('Missing ChangeTarget approval for the legacy provider-model route');
-        expect(effective.start_agent.value).toBe('allow');
+        expect(effective.start_chat.value).toBe('allow');
         expect(effective.change_target.value).toBe('ask');
         expect(approval.operation.summary).toBe('Start a delegated child');
         expect(approval.operation.details).toEqual(expect.arrayContaining([

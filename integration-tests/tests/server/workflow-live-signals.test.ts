@@ -238,7 +238,7 @@ test('a declared admission-only child is recorded before model completion and st
     await withIntegrationFixture('workflow-native-admission', async fixture => {
       const data = `child = agent(name="child", model="haiku", prompt="Complete the synthetic child.")
 async def run(wf, inputs):
-    admitted = await wf.start_agent(child, {})
+    admitted = await wf.start_chat(child, {})
     return {"chat_id": admitted["chat_id"], "turn_id": admitted["turn_id"]}
 workflow(name="Admission only", run=run)`;
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);

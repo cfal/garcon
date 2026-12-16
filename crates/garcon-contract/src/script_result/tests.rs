@@ -11,7 +11,7 @@ fn child_terminal_frame_is_correlated_and_projects_no_output() {
         request_view_id: VIEW.into(),
         request_ordinal: 72,
         call_index: 0,
-        kind: ScriptChildKind::StartAgent,
+        kind: ScriptChildKind::StartChat,
         turn_id: "41a9eae5-d032-4acd-97d9-411408afc8af".into(),
         reference: Some("synthetic-ref".into()),
         outcome: AgentChildTerminalOutcome::Completed {
@@ -34,12 +34,32 @@ fn child_terminal_frame_is_correlated_and_projects_no_output() {
             ..
         }
     ));
+    assert!(encoded.contains("start_chat"));
+    assert!(
+        parse_script_child_result_notice(&encoded.replace("start_chat", "delete_chat")).is_none()
+    );
     let duplicated = encoded.replace("\"callIndex\":0", "\"callIndex\":0,\"callIndex\":1");
     assert!(parse_script_child_result_notice(&duplicated).is_none());
 }
 
 fn success(value: ScriptReturn) -> ScriptResultEnvelope {
     ScriptResultEnvelope::success(VIEW.into(), 72, value, ScriptPersistStatus::Unchanged)
+}
+
+#[test]
+fn workspace_effects_are_bound_to_mutating_operations() {
+    use crate::script::ScriptFunction;
+    let result = success(ScriptReturn::Null).with_effects(vec![ScriptEffect::Workspace {
+        call_index: 0,
+        operation: ScriptFunction::AddRow,
+        status: ScriptEffectStatus::Accepted,
+    }]);
+    let text = result.to_control_input().unwrap();
+    assert!(text.contains(r#""operation":"add_row""#));
+    assert_eq!(parse_script_result_notice(&text), Some(result.notice()));
+    for invalid in ["chat_status", "read_chat", "send_message", "unsupported"] {
+        assert!(parse_script_result_notice(&text.replace("add_row", invalid)).is_none());
+    }
 }
 
 #[test]
@@ -58,7 +78,7 @@ fn unknown_effect_preserves_order_and_never_projects_receipt_data() {
         ScriptPersistStatus::Discarded,
     )
     .with_effects(vec![
-        ScriptEffect::StartAgent {
+        ScriptEffect::StartChat {
             call_index: 0,
             status: ScriptEffectStatus::Accepted,
             chat_id: Some(crate::chat_id::ChatId::parse_str("1796000000000001").unwrap()),
@@ -171,4 +191,39 @@ fn failure_summary_exposes_only_bounded_code_and_line() {
         } if code == "SYNTAX"
     ));
     assert!(parse_script_result_notice(&text.replace("\"line\":2", "\"line\":null")).is_none());
+}
+
+#[test]
+fn stop_and_delete_have_distinct_chat_only_receipts() {
+    let chat_id = crate::chat_id::ChatId::parse_str("1796000000000001").unwrap();
+    for (kind, effect) in [
+        (
+            "stop_chat",
+            ScriptEffect::StopChat {
+                call_index: 0,
+                status: ScriptEffectStatus::Accepted,
+                chat_id: chat_id.clone(),
+            },
+        ),
+        (
+            "delete_chat",
+            ScriptEffect::DeleteChat {
+                call_index: 0,
+                status: ScriptEffectStatus::Accepted,
+                chat_id,
+            },
+        ),
+    ] {
+        let result = success(ScriptReturn::Null).with_effects(vec![effect]);
+        let text = result.to_control_input().unwrap();
+        assert!(text.contains(kind));
+        assert!(!text.contains("removed"));
+        assert_eq!(parse_script_result_notice(&text), Some(result.notice()));
+        for invalid in [
+            text.replace(r#""callIndex""#, r#""removed":true,"callIndex""#),
+            text.replace("chatId", "turnId"),
+        ] {
+            assert!(parse_script_result_notice(&invalid).is_none());
+        }
+    }
 }

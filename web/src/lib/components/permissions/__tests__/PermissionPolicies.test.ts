@@ -7,10 +7,15 @@ import CliDefaultsEditor from '../CliDefaultsEditor.svelte';
 import ScriptPermissionsDialog from '../ScriptPermissionsDialog.svelte';
 import ScriptDefaultsEditor from '../ScriptDefaultsEditor.svelte';
 
+const workspaceRules = [
+	'list_chats', 'search_transcripts', 'read_chat', 'read_chat_details', 'add_row_other', 'chat_status',
+	'discover_agents', 'manage_chats', 'read_schedules', 'manage_schedules', 'export_chat', 'fork_chat',
+];
+
 function effectivePolicy(locked: boolean, saved: ScriptPermissions = { mode: 'global' }): EffectiveScriptPolicy {
 	return Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => {
 		const globalValue = SCRIPT_PERMISSION_BUILT_INS[key];
-		const constraint = locked && ['list_chats', 'search_transcripts', 'read_chat'].includes(key)
+		const constraint = locked && workspaceRules.includes(key)
 			? 'executor-limit' : undefined;
 		const override = saved.rules?.[key];
 		const value = constraint || saved.mode === 'off' ? 'deny'
@@ -48,6 +53,48 @@ function select(name: string): HTMLSelectElement {
 }
 
 describe('ScriptPermissionsDialog', () => {
+	it('saves independent direct family permissions under a workspace read limit', async () => {
+		const callbacks = dialogCallbacks();
+		render(ScriptPermissionsDialog, {
+			...callbacks,
+			chatTitle: 'Synthetic chat',
+			saved: { mode: 'custom' },
+			effective: effectivePolicy(true),
+		});
+		await fireEvent.change(select('Reply to the direct parent'), { target: { value: 'ask' } });
+		await fireEvent.change(select('Watch and read direct child turns'), { target: { value: 'deny' } });
+		await fireEvent.change(select('Retire and archive direct children'), { target: { value: 'allow' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		expect(callbacks.onSave).toHaveBeenCalledExactlyOnceWith(
+			{ mode: 'custom', rules: { reply_parent: 'ask', watch_turns: 'deny', retire_child: 'allow' } },
+			expect.any(AbortSignal), undefined,
+		);
+	});
+
+	it('allows approval for rows in this chat while the executor blocks workspace operations', async () => {
+		const callbacks = dialogCallbacks();
+		render(ScriptPermissionsDialog, {
+			...callbacks,
+			chatTitle: 'Synthetic chat',
+			saved: { mode: 'custom' },
+			effective: effectivePolicy(true),
+		});
+		const workspace = within(screen.getByRole('region', { name: 'Workspace' }));
+		const controls = workspace.getAllByRole('combobox');
+		expect(controls).toHaveLength(workspaceRules.length);
+		for (const control of controls) {
+			expect((control as HTMLSelectElement).disabled).toBe(true);
+		}
+		const row = select('Add a row to this chat');
+		expect(row.disabled).toBe(false);
+		expect(within(row).getByRole('option', { name: 'Ask' })).toBeTruthy();
+		await fireEvent.change(row, { target: { value: 'ask' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		expect(callbacks.onSave).toHaveBeenCalledExactlyOnceWith(
+			{ mode: 'custom', rules: { add_row: 'ask' } }, expect.any(AbortSignal), undefined,
+		);
+	});
+
 	it('does not resubmit an edited policy against a refreshed revision', async () => {
 		const callbacks = dialogCallbacks();
 		const { rerender } = render(ScriptPermissionsDialog, {
@@ -78,22 +125,22 @@ describe('ScriptPermissionsDialog', () => {
 		expect(select('Read chat').disabled).toBe(true);
 		expect(select('Read chat').value).toBe('ask');
 		expect(within(select('Get this chat\'s ID')).queryByRole('option', { name: 'Ask' })).toBeNull();
-		await fireEvent.change(select('Start agent'), { target: { value: 'deny' } });
+		await fireEvent.change(select('Start chat'), { target: { value: 'deny' } });
 		await fireEvent.change(select('Mode'), { target: { value: 'bypass' } });
 
 		expect(screen.getAllByRole('combobox')).toHaveLength(1);
 		const delegation = within(screen.getByRole('region', { name: 'Delegation' }));
 		expect(delegation.queryByText('Ask')).toBeNull();
 		const workspace = within(screen.getByRole('region', { name: 'Workspace' }));
-		expect(workspace.getAllByText('Deny')).toHaveLength(3);
+		expect(workspace.getAllByText('Deny')).toHaveLength(workspaceRules.length);
 		expect(callbacks.onSave).not.toHaveBeenCalled();
 
 		await fireEvent.change(select('Mode'), { target: { value: 'custom' } });
-		expect(select('Start agent').value).toBe('deny');
+		expect(select('Start chat').value).toBe('deny');
 		expect(select('Read chat').value).toBe('ask');
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(callbacks.onSave).toHaveBeenCalledExactlyOnceWith(
-			{ mode: 'custom', rules: { read_chat: 'ask', start_agent: 'deny' } },
+			{ mode: 'custom', rules: { read_chat: 'ask', start_chat: 'deny' } },
 			expect.any(AbortSignal),
 			undefined,
 		);
@@ -108,14 +155,14 @@ describe('ScriptPermissionsDialog', () => {
 			chatTitle: 'Synthetic chat',
 		});
 		await fireEvent.change(select('Mode'), { target: { value: 'custom' } });
-		expect(select('Delete direct child').value).toBe('global');
-		expect(within(select('Delete direct child')).getByRole('option', { name: 'Global (Ask)' })).toBeTruthy();
+		expect(select('Delete direct child chat').value).toBe('global');
+		expect(within(select('Delete direct child chat')).getByRole('option', { name: 'Global (Ask)' })).toBeTruthy();
 		expect(select('Read chat').disabled).toBe(false);
 		expect(within(select('Read chat')).getByRole('option', { name: 'Global (Deny)' })).toBeTruthy();
 		expect(within(select('Read chat')).getByRole('option', { name: 'Ask' })).toBeTruthy();
 		await fireEvent.change(select('Mode'), { target: { value: 'off' } });
 		const wrapper = within(screen.getByRole('region', { name: 'This chat' }));
-		expect(wrapper.getAllByText('Deny')).toHaveLength(2);
+		expect(wrapper.getAllByText('Deny')).toHaveLength(3);
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(callbacks.onSave).toHaveBeenCalledExactlyOnceWith({ mode: 'off' }, expect.any(AbortSignal), undefined);
 	});
@@ -168,10 +215,14 @@ describe('workspace permission defaults', () => {
 	it('keeps an unsaved script default after failure and writes the independent Local limit', async () => {
 		const onSave = vi.fn().mockRejectedValueOnce(new Error('Synthetic settings error')).mockResolvedValue(undefined);
 		render(ScriptDefaultsEditor, {
-			rules: { stop_agent: 'ask' }, limits: { allowWorkspaceReads: false }, enabled: false, onSave,
+			rules: { stop_chat: 'deny' }, limits: { allowWorkspaceReads: false }, enabled: false, onSave,
 		});
-		expect(select('Delete direct child').value).toBe('ask');
+		expect(select('Stop chat').value).toBe('deny');
+		expect(select('Delete direct child chat').value).toBe('ask');
 		expect(select('Read chat').value).toBe('deny');
+		const details = select('Include extra categories (requires Read chat)');
+		expect(details.value).toBe('deny');
+		expect(within(details).getByRole('option', { name: 'Ask' })).toBeTruthy();
 		await fireEvent.change(select('Read chat'), { target: { value: 'ask' } });
 		await fireEvent.click(screen.getByRole('switch', { name: 'Allow workspace reads on Local' }));
 		await fireEvent.click(screen.getByRole('switch', { name: 'Enable scripts' }));
@@ -182,7 +233,7 @@ describe('workspace permission defaults', () => {
 		expect(select('Read chat').value).toBe('ask');
 		await fireEvent.click(save);
 		expect(onSave.mock.calls).toEqual(Array(2).fill([
-			{ stop_agent: 'ask', read_chat: 'ask' },
+			{ stop_chat: 'deny', read_chat: 'ask' },
 			{ allowWorkspaceReads: true },
 			true,
 		]));

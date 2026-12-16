@@ -5,10 +5,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowStartRequest } from '../../../contract/workflow-types.js';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
-import type { ChatScriptPolicySnapshot, ExecutorScriptPolicySnapshot, ScriptDefaults } from '../../../contract/script-permissions.js';
+import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { effectiveExecutorId, parseExecutors } from '../../../contract/executors.js';
+import { allowWorkspaceReads, directScriptRunner, prepareScriptWorkspace, resultFromModelInput, waitForApproval } from '../../support/garcon-script.js';
 import { runCli } from '../../support/cli-fixture.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { withTimeout } from '../../support/deferred.js';
@@ -24,53 +25,13 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 
-function resultFromModelInput(input: string): Record<string, unknown> {
-  const result = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(input);
-  if (!result) throw new Error('The next model turn did not receive a script result');
-  return JSON.parse(result[1]);
-}
-
-async function enableScripts({ workspace }: { workspace: string }, scriptDefaults: ScriptDefaults = {}): Promise<void> {
-  await seedCurrentWorkspace(workspace);
-  await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
-    scriptPermissions: {
-      scriptsEnabled: true,
-      scriptDefaults,
-      localScriptLimits: { allowWorkspaceReads: scriptDefaults.read_chat === 'allow' },
-      cliDefaults: { rules: {}, scope: 'this-executor' },
-    },
-  }));
-}
-
-async function waitForApproval(read: () => Promise<ChatScriptPolicySnapshot>) {
-  const end = Date.now() + 10_000;
-  do {
-    const pending = (await read()).approval;
-    if (pending) return pending;
-    await Bun.sleep(25);
-  } while (Date.now() < end);
-  throw new Error('Missing approval for the synthetic operation');
-}
+const scheduleWorkspace = prepareScriptWorkspace({ schedule: 'ask', manage_schedules: 'allow' }, { allowWorkspaceReads: true });
 
 function directScripts(fixture: IntegrationFixture, chatId: string) {
-  const { client, fakeProviders: { openAi }, directAgents: { openAi: agent } } = fixture;
-  let sequence = 0;
+  const run = directScriptRunner(fixture, chatId, 'script request');
   return async (source: string, pending?: () => Promise<void>) => {
-    const content = `Synthetic script request ${++sequence}.`;
-    const initial = openAi.holdNext({ lastUserText: content });
-    const reply = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
-    const input = { chatId, content, projectPath: fixture.executionDirs.project, agent };
-    const turn = sequence === 1 ? await client.startDirectChat(input) : await client.runDirectChat(input);
-    await initial.received;
-    expect(initial.releaseText(`<garcon-script>\n${source}\n</garcon-script>`)).toBe(true);
-    expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
-    await pending?.();
-    const received = await withTimeout(reply.received, 15_000, () => `Missing script result for request ${sequence}`);
-    const result = resultFromModelInput(received.lastUserText);
-    const cursor = client.markEvents();
-    expect(reply.releaseText('Synthetic result acknowledged.')).toBe(true);
-    expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
-    const transcript = await client.getMessages(chatId);
+    const result = await run(source, pending);
+    const transcript = await fixture.client.getMessages(chatId);
     const notices = transcript.messages.filter(({ message }) => message.type === 'transcript-notice'
       && message.detail?.type === 'script-outcome' && message.detail.requestViewId === result.requestViewId
       && message.detail.requestOrdinal === result.requestOrdinal);
@@ -86,10 +47,11 @@ test('denied Python operations do not disclose missing targets or admit work', a
     const absent = fixture.newChatId();
     const run = directScripts(fixture, chatId);
     for (const [name, args] of [
-      ['start_agent', `({"prompt": "Synthetic", "executor_id": "${crypto.randomUUID()}"})`],
+      ['start_chat', `({"prompt": "Synthetic", "executor_id": "${crypto.randomUUID()}"})`],
       ['send_message', `("${absent}", "Synthetic")`],
-      ['resume_agent', `("${absent}", "Synthetic")`],
-      ['stop_agent', `("${absent}", {"remove": True})`],
+      ['resume_chat', `("${absent}", "Synthetic")`],
+      ['stop_chat', `("${absent}")`],
+      ['delete_chat', `("${absent}")`],
       ['tickets.list', '({"limit": 1})'],
       ['tickets.create', '({"title": "Synthetic"})'],
     ]) {
@@ -101,9 +63,9 @@ test('denied Python operations do not disclose missing targets or admit work', a
     }
     expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).toEqual([chatId]);
     expect(await fixture.client.get('/api/v1/tickets')).toMatchObject({ items: [] });
-    expect(fixture.fakeProviders.openAi.requests()).toHaveLength(12);
-  }, { prepareControllerWorkspace: dirs => enableScripts(dirs, {
-    start_agent: 'deny', send_message: 'deny', resume_agent: 'deny', stop_agent: 'deny',
+    expect(fixture.fakeProviders.openAi.requests()).toHaveLength(14);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({
+    start_chat: 'deny', send_message: 'deny', resume_chat: 'deny', stop_chat: 'deny', delete_chat: 'deny',
     read_tickets: 'deny', write_tickets: 'deny',
   }) });
 }, 90_000);
@@ -118,7 +80,7 @@ test('a Python runtime failure preserves the accepted effect but discards propos
     const path = join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'script_state.json');
     const saved = await readFile(path, 'utf8');
     const result = await run([
-      'prior = children()',
+      'prior = list_children()',
       'created = tickets.create({"title": "Synthetic single write", "project": "Synthetic", "ref": "only-write"})',
       'persist["value"] = created["ticket_id"]',
       'return 1 // 0',
@@ -131,18 +93,14 @@ test('a Python runtime failure preserves the accepted effect but discards propos
     expect(await run('return persist["value"]')).toMatchObject({ status: 'ok', value: 'original', effects: [] });
     expect(await fixture.client.get('/api/v1/tickets')).toMatchObject({ items: [{ id: 'G-1', revision: 1 }] });
     expect(fixture.fakeProviders.openAi.requests()).toHaveLength(6);
-  }, { prepareControllerWorkspace: enableScripts });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
 }, 60_000);
 
 test('Python workspace reads feed a checked message and child controls keep separate approval scopes', async () => {
   await withIntegrationFixture('garcon-script-read-and-control', async fixture => {
     const { client, directAgents, executionDirs } = fixture;
     await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
-    if (client.executorId !== 'local') {
-      const route = `/api/v1/script-permissions/executors/${client.executorId}`;
-      const { policyRevision, cliPermissions, allowExecutorManagement } = await client.get<ExecutorScriptPolicySnapshot>(route);
-      await client.put(route, { policyRevision, cliPermissions, allowExecutorManagement, scriptLimits: { allowWorkspaceReads: true } });
-    }
+    if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
     const parent = fixture.newChatId();
     const child = fixture.newChatId();
     const run = directScripts(fixture, parent);
@@ -163,7 +121,7 @@ test('Python workspace reads feed a checked message and child controls keep sepa
       'target = rows["items"][0]["chat_id"]',
       'hits = search_transcripts("transcriptkeyword", {"filter": "id:" + target})',
       'window = read_chat(target, {"limit": 5})',
-      'receipts = send_message(window["chat_id"], "Synthetic checked message")',
+      'receipts = send_message(window["chat_id"], "界" * 4500)',
       'return {"id": window["chat_id"], "total": rows["page"]["total"], "query": hits["query"], "first": window["messages"][0]["message"]["content"], "status": receipts[0]["status"]}',
     ].join('\n'));
     expect(result).toMatchObject({
@@ -172,7 +130,7 @@ test('Python workspace reads feed a checked message and child controls keep sepa
     });
     expect((await client.waitForTurnTerminal(child, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
     expect(fixture.fakeProviders.openAiResponses.requests().map(request => request.lastUserText)).toEqual([
-      'Synthetic transcriptkeyword', `<garcon-message from="${parent}">\nSynthetic checked message\n</garcon-message>`,
+      'Synthetic transcriptkeyword', `<garcon-message from="${parent}">\n${'界'.repeat(4500)}\n</garcon-message>`,
     ]);
     const approve = (summary: string, decision: 'allow-once' | 'allow-session') => async () => {
       const pending = await waitForApproval(policy);
@@ -181,24 +139,68 @@ test('Python workspace reads feed a checked message and child controls keep sepa
       expect(pending.allowsSession).toBe(true);
       await client.post(`${policyRoute}/decision`, { chatId: parent, approvalId: pending.approvalId, decision });
     };
-    expect((await policy()).effective).toMatchObject({ resume_agent: { value: 'allow' }, change_target: { value: 'ask' } });
+    expect((await policy()).effective).toMatchObject({ resume_chat: { value: 'allow' }, change_target: { value: 'ask' } });
     const beforeResume = client.markEvents();
-    const resumed = await run(`return resume_agent("${child}", "Synthetic continue")`, approve('Resume a delegated child', 'allow-once'));
+    const resumed = await run(`return resume_chat("${child}", "界" * 4500)`, approve('Resume a delegated child', 'allow-once'));
     const terminal = await client.waitForTurnTerminal(child, undefined, { afterIndex: beforeResume });
     expect(terminal.type).toBe('agent-run-finished');
     expect(resumed).toMatchObject({
       status: 'ok', value: { chat_id: child, turn_id: terminal.turnId },
-      effects: [{ kind: 'resume_agent', status: 'accepted', chatId: child, turnId: terminal.turnId }],
+      effects: [{ kind: 'resume_chat', status: 'accepted', chatId: child, turnId: terminal.turnId }],
     });
-    const stop = `return stop_agent("${child}", {"remove": False})`;
-    expect(await run(stop, approve('Stop a delegated child', 'allow-session'))).toMatchObject({
-      status: 'ok', effects: [{ kind: 'stop_agent', status: 'accepted', chatId: child, removed: false }],
+    expect(resumed.value).toEqual({ chat_id: child, turn_id: terminal.turnId });
+    const recipient = fixture.fakeProviders.openAiResponses;
+    expect(recipient.requests().at(-1)?.lastUserText).toBe('界'.repeat(4500));
+    const beforeEdit = recipient.requests().length;
+    const { provider } = directAgents.openAiResponses;
+    const stale = await run(`return resume_chat("${child}", "Synthetic stale request")`, async () => {
+      const pending = await waitForApproval(policy);
+      expect(pending.operation.details.join(' ')).toContain(provider.endpointId);
+      await client.put(`/api/v1/api-providers?id=${provider.providerId}`, {
+        endpoint: { id: provider.endpointId, models: [{ value: provider.model, label: 'Synthetic edited model' }] },
+      });
+      await client.post(`${policyRoute}/decision`, { chatId: parent, approvalId: pending.approvalId, decision: 'allow-once' });
     });
-    expect(await run(stop)).toMatchObject({ status: 'ok', value: { chat_id: child, removed: false } });
+    expect(stale).toMatchObject({
+      status: 'error', error: { function: 'resume_chat', code: 'CHILD_COMMAND_REFUSED' },
+      effects: [{ kind: 'resume_chat', status: 'rejected', chatId: child }],
+    });
+    expect(recipient.requests()).toHaveLength(beforeEdit);
+    const stop = `return stop_chat("${child}")`;
+    const stopped = await run(stop, approve('Stop a delegated child', 'allow-session'));
+    expect(stopped.status).toBe('ok');
+    expect(stopped.value).toEqual({ chat_id: child });
+    expect(stopped.effects).toEqual([{ callIndex: 0, kind: 'stop_chat', status: 'accepted', chatId: child }]);
+    const repeated = await run(stop);
+    expect(repeated.status).toBe('ok');
+    expect(repeated.value).toEqual({ chat_id: child });
     expect((await policy()).sessionGrants).toHaveLength(1);
-  }, { prepareControllerWorkspace: dirs => enableScripts(dirs, {
-    read_chat: 'allow', list_chats: 'allow', search_transcripts: 'allow', stop_agent: 'ask',
-  }) });
+    expect(await run(`return stop_chat("${child}", {"remove": True})`)).toMatchObject({
+      status: 'error', effects: [],
+    });
+    const unrelated = fixture.newChatId();
+    const other = await client.startDirectChat({
+      chatId: unrelated, content: 'Synthetic unrelated chat', agent: directAgents.openAiResponses,
+      projectPath: executionDirs.project,
+    });
+    expect((await client.waitForTurnTerminal(unrelated, other.turnId)).type).toBe('agent-run-finished');
+    expect(await run(`return delete_chat("${unrelated}")`)).toMatchObject({
+      status: 'error', error: { code: 'CHILD_COMMAND_REFUSED', function: 'delete_chat' }, effects: [],
+    });
+    expect((await client.listChats()).sessions.some(({ id }) => id === unrelated)).toBe(true);
+    const denied = await run(`return delete_chat("${child}")`, async () => {
+      const pending = await waitForApproval(policy);
+      expect(pending.allowsSession).toBe(false);
+      expect(pending.operation.details.join(' ')).toContain(child);
+      await client.post(`${policyRoute}/decision`, { chatId: parent, approvalId: pending.approvalId, decision: 'deny' });
+    });
+    expect(denied).toMatchObject({
+      status: 'error', error: { code: 'USER_DENIED', function: 'delete_chat' }, effects: [],
+    });
+    expect((await client.listChats()).sessions.some(({ id }) => id === child)).toBe(true);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({
+    read_chat: 'allow', list_chats: 'allow', search_transcripts: 'allow', stop_chat: 'ask',
+  }, { allowWorkspaceReads: true }) });
 }, 90_000);
 
 test('Python ticket comment deletion requires a one-time approval even after a session grant', async () => {
@@ -208,18 +210,24 @@ test('Python ticket comment deletion requires a one-time approval even after a s
     const route = '/api/v1/chats/script-permissions';
     const policy = () => fixture.client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
     const result = await run([
-      't = tickets.create({"title": "Synthetic", "project": "Synthetic", "ref": "create"})',
+      't = tickets.create({"title": "Synthetic", "description": "界" * 4500, "project": "Synthetic", "ref": "create"})',
       'c = tickets.comment({"ticket_id": t["ticket_id"], "body": "Synthetic", "ref": "comment"})',
+      'c = tickets.edit_comment({"ticket_id": t["ticket_id"], "comment_id": c["comment"]["id"], "expected_revision": c["comment"]["revision"], "body": "Synthetic edit", "ref": "edit"})',
       'detail = tickets.read({"ticket_id": t["ticket_id"]})',
-      'return tickets.comment_delete({"ticket_id": detail["ticket"]["id"], "comment_id": c["comment"]["id"], "expected_revision": c["comment"]["revision"], "ref": "delete"})',
+      'return tickets.delete_comment({"ticket_id": detail["ticket"]["id"], "comment_id": c["comment"]["id"], "expected_revision": c["comment"]["revision"], "ref": "delete"})',
     ].join('\n'), async () => {
       const seen = new Set<string>();
-      for (const decision of ['allow-session', 'allow-once', 'allow-once']) {
+      for (const decision of ['allow-session', 'allow-once', 'allow-once', 'allow-once']) {
         const card = await waitForApproval(policy);
         expect(seen.has(card.approvalId)).toBe(false);
         seen.add(card.approvalId);
         expect(card.operation.summary).toBe('Change a ticket');
-        expect(card.allowsSession).toBe(seen.size !== 3);
+        if (seen.size === 1) {
+          const details = card.operation.details.join(' ');
+          expect(details).toContain('preview truncated, 13500 bytes total');
+          expect(details).toContain('"project":"Synthetic"');
+        }
+        expect(card.allowsSession).toBe(seen.size !== 4);
         await fixture.client.post(`${route}/decision`, { chatId, approvalId: card.approvalId, decision });
       }
     });
@@ -227,11 +235,54 @@ test('Python ticket comment deletion requires a one-time approval even after a s
       status: 'ok', effects: [
         { kind: 'ticket_write', callIndex: 0, ref: 'create', status: 'accepted' },
         { kind: 'ticket_write', callIndex: 1, ref: 'comment', status: 'accepted' },
-        { kind: 'ticket_write', callIndex: 3, ref: 'delete', status: 'accepted' },
+        { kind: 'ticket_write', callIndex: 2, ref: 'edit', status: 'accepted' },
+        { kind: 'ticket_write', callIndex: 4, ref: 'delete', status: 'accepted' },
       ],
     });
     expect((await policy()).sessionGrants).toHaveLength(1);
-  }, { prepareControllerWorkspace: dirs => enableScripts(dirs, { write_tickets: 'ask' }) });
+    expect(await run('return tickets.list() == tickets.list({})')).toMatchObject({ status: 'ok', value: true, effects: [] });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ write_tickets: 'ask' }) });
+}, 60_000);
+
+test('create_schedule without expected_revision survives concurrent writes and reuses session approval', async () => {
+  await withIntegrationFixture('script-schedule-session', async fixture => {
+    const { client } = fixture;
+    if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
+    const chatId = fixture.newChatId();
+    const run = directScripts(fixture, chatId);
+    const route = '/api/v1/chats/script-permissions';
+    const policy = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
+    const at = '2099-01-01T09:00:00.000Z';
+    const source = `return create_schedule({"at":"${at}","body":"Synthetic reminder"})`;
+    const first = await run(source, async () => {
+      const pending = await waitForApproval(policy);
+      expect(pending).toMatchObject({ allowsSession: true, operation: { summary: 'create_schedule' } });
+      const { snapshot } = await client.createScheduledPrompt({
+        expectedRevision: 0,
+        scheduledPrompt: {
+          schedule: { type: 'once', runAtUtc: at },
+          target: { type: 'existing-chat', chatId, busyBehavior: 'queue' },
+          prompt: 'Synthetic concurrent reminder',
+        },
+      });
+      expect(snapshot.revision).toBe(1);
+      expect((await policy()).approval?.approvalId).toBe(pending.approvalId);
+      await client.post(`${route}/decision`, { chatId, approvalId: pending.approvalId, decision: 'allow-session' });
+    });
+    const accepted = (revision: number) => ({
+      status: 'ok', value: { revision, schedule_id: expect.any(String), next_run_at: at },
+      effects: [{ kind: 'workspace', operation: 'create_schedule', callIndex: 0, status: 'accepted' }],
+    });
+    expect(first).toMatchObject(accepted(2));
+    const { sessionGrants } = await policy();
+    expect(sessionGrants).toHaveLength(1);
+    expect(await run(source)).toMatchObject(accepted(3));
+    expect(await policy()).toMatchObject({ approval: null, sessionGrants });
+    const { revision, prompts } = await client.getScheduledPrompts();
+    expect(revision).toBe(3);
+    expect(new Set(prompts.map(prompt => prompt.id)).size).toBe(3);
+    expect(prompts.map(prompt => prompt.prompt)).toContain('Synthetic concurrent reminder');
+  }, { prepareControllerWorkspace: scheduleWorkspace });
 }, 60_000);
 
 test('Stop cancels an unanswered script approval after its provider turn finishes', async () => {
@@ -240,13 +291,14 @@ test('Stop cancels an unanswered script approval after its provider turn finishe
     const chatId = fixture.newChatId();
     const route = '/api/v1/chats/script-permissions';
     const policy = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
+    if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
     const content = 'Synthetic schedule request';
     const initial = openAi.holdNext({ lastUserText: content });
     const turn = await client.startDirectChat({
       chatId, content, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi,
     });
     await initial.received;
-    expect(initial.releaseText('<garcon-script>return schedule({"after":"60m","body":"Synthetic prompt"})</garcon-script>')).toBe(true);
+    expect(initial.releaseText('<garcon-script>return create_schedule({"after":"60m","body":"Synthetic prompt"})</garcon-script>')).toBe(true);
     expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
     const { approvalId } = await waitForApproval(policy);
     const schedules = await client.getScheduledPrompts();
@@ -256,7 +308,7 @@ test('Stop cancels an unanswered script approval after its provider turn finishe
     expect(await policy()).toMatchObject({ approval: null, sessionGrants: [] });
     expect(await client.getScheduledPrompts()).toEqual(schedules);
     expect(openAi.requests()).toHaveLength(1);
-  }, { prepareControllerWorkspace: dirs => enableScripts(dirs, { schedule: 'ask' }) });
+  }, { prepareControllerWorkspace: scheduleWorkspace });
 }, 60_000);
 
 test('browser direct, queued and handoff prompts can Ask; private CLI prompts cannot', async () => {
@@ -266,13 +318,14 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
     try {
       await withIntegrationFixture('garcon-script-browser-origin', async (fixture) => {
         const { client } = fixture;
+        if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
         const catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
         const marker = catalog.preambles.find(({ title }) => title === 'Garcon: Script (overlap)');
         if (!marker) throw new Error('The overlap preamble was not installed');
         const target = (await client.listAgentCatalog()).agents.find(({ id }) => id === 'codex');
         if (!target) throw new Error('The scripted handoff target is unavailable');
         const route = '/api/v1/chats/script-permissions';
-        const script = '<garcon-script>return schedule({"after": "60m","body": "Synthetic future prompt"})</garcon-script>';
+        const script = '<garcon-script>return create_schedule({"after": "60m","body": "Synthetic future prompt"})</garcon-script>';
 
         for (const surface of ['direct', 'queued', 'handoff', 'cli'] as const) {
           const chatId = fixture.newChatId();
@@ -366,8 +419,8 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
           const read = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
           if (surface !== 'cli') {
             const approval = await waitForApproval(read);
-            expect(approval.operation.summary).toBe('Schedule a prompt in this chat');
-            expect(modelInput).toContain('return schedule');
+            expect(approval.operation.summary).toBe('create_schedule');
+            expect(modelInput).toContain('return create_schedule');
             await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'deny' });
           }
           await client.waitForEvent(
@@ -376,7 +429,7 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
             `${surface} model receives correlated refusal`, { afterIndex: cursor },
           );
           expect(result).toMatchObject({
-            status: 'error', error: { function: 'schedule', code: surface === 'cli' ? 'PERMISSION_DENIED' : 'USER_DENIED' },
+            status: 'error', error: { function: 'create_schedule', code: surface === 'cli' ? 'PERMISSION_DENIED' : 'USER_DENIED' },
             effects: [],
           });
           expect(modelInput).toContain(prompt);
@@ -386,7 +439,7 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
             expect(queue.recentlyDispatched).toContainEqual(expect.objectContaining({ entryId: queued.entryId }));
           }
           if (surface === 'cli') {
-            expect(modelInput).not.toContain('return schedule');
+            expect(modelInput).not.toContain('return create_schedule');
             expect((await read()).approval ?? null).toBeNull();
           }
         }
@@ -394,7 +447,7 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
         claude.model.assertSettled();
         codex.model.assertSettled();
       }, {
-        prepareControllerWorkspace: enableScripts,
+        prepareControllerWorkspace: scheduleWorkspace,
         prepareWorkspace: codex.prepareWorkspace,
         serverEnvironment: { ...claude.serverEnvironment, ...codex.serverEnvironment },
       });
@@ -453,7 +506,7 @@ test('committed assistant script returns its captured chat ID to the next provid
       environment.model.assertSettled();
     }, {
       serverEnvironment: environment.serverEnvironment,
-      prepareControllerWorkspace: enableScripts,
+      prepareControllerWorkspace: prepareScriptWorkspace(),
     });
   } finally {
     environment.dispose();
@@ -521,7 +574,7 @@ for (const sample of cases) {
         const path = join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'script_state.json');
         expect(await rejectionOf(access(path))).toMatchObject({ code: 'ENOENT' });
         environment.model.assertSettled();
-      }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: enableScripts });
+      }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace() });
     } finally {
       environment.dispose();
     }
@@ -549,12 +602,13 @@ test('deleting a direct child requires separate approval and cannot use a sessio
       await start(child, parent);
       const route = '/api/v1/chats/script-permissions';
       const policy = () => fixture.client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${parent}`);
+      expect((await policy()).effective).toMatchObject({ stop_chat: { value: 'deny' }, delete_chat: { value: 'ask' } });
       const decide = (approvalId: string, decision: 'deny' | 'allow-once') =>
         fixture.client.post<ChatScriptPolicySnapshot>(`${route}/decision`, { chatId: parent, approvalId, decision });
       const remove = async (decision: 'deny' | 'allow-once') => {
         const cursor = fixture.client.markEvents();
         environment.model.scriptTurn([claudeText(
-          `<garcon-script>return stop_agent("${child}", {"remove": True})</garcon-script>`,
+          `<garcon-script>return delete_chat("${child}")</garcon-script>`,
         )]);
         let reply: Record<string, unknown> | undefined;
         environment.model.scriptTurn((request) => {
@@ -585,15 +639,16 @@ test('deleting a direct child requires separate approval and cannot use a sessio
         return reply;
       };
       expect(await remove('deny')).toMatchObject({
-        status: 'error', error: { code: 'USER_DENIED', function: 'stop_agent' }, effects: [],
+        status: 'error', error: { code: 'USER_DENIED', function: 'delete_chat' }, effects: [],
       });
-      expect(await remove('allow-once')).toMatchObject({
-        status: 'ok', effects: [{ kind: 'stop_agent', chatId: child, status: 'accepted', removed: true }],
-      });
+      const deleted = await remove('allow-once');
+      expect(deleted?.status).toBe('ok');
+      expect(deleted?.value).toEqual({ chat_id: child });
+      expect(deleted?.effects).toEqual([{ callIndex: 0, kind: 'delete_chat', chatId: child, status: 'accepted' }]);
       expect((await fixture.client.listChats()).sessions.some(({ id }) => id === child)).toBe(false);
       expect(environment.model.requests()).toHaveLength(6);
       environment.model.assertSettled();
-    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: enableScripts });
+    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace({ stop_chat: 'deny' }) });
   } finally {
     environment.dispose();
   }
@@ -683,7 +738,7 @@ test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s ro
         expect((await request.received).body.model).toBe(directAgents.openAi.provider.model);
         const script = [
           '<garcon-script>',
-          `return start_agent({"prompt": "${childPrompt}", "agent_id": "${target.agentId}",`,
+          `return start_chat({"prompt": "${childPrompt}", "agent_id": "${target.agentId}",`,
           `  "provider_id": "${target.provider.providerId}", "model": "${target.provider.model}",`,
           `  "permission_mode": "${mode}", "ref": "${ref}"})`,
           '</garcon-script>',
@@ -702,7 +757,7 @@ test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s ro
         if (decision !== 'widen') {
           const approval = await waitForApproval(read);
           const { effective } = await read();
-          expect(effective.start_agent.value).toBe('allow');
+          expect(effective.start_chat.value).toBe('allow');
           expect(effective.change_target.value).toBe('ask');
           expect(approval.operation.summary).toBe('Start a delegated child');
           expect(approval.operation.details).toEqual(expect.arrayContaining([
@@ -720,7 +775,7 @@ test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s ro
         expect((await read()).approval).toBeNull();
         if (decision !== 'allow-once') {
           expect(result).toMatchObject({
-            status: 'error', error: { function: 'start_agent', code: decision === 'deny' ? 'USER_DENIED' : 'PERMISSION_DENIED' },
+            status: 'error', error: { function: 'start_chat', code: decision === 'deny' ? 'USER_DENIED' : 'PERMISSION_DENIED' },
             effects: [],
           });
           await expectNoLaunch();
@@ -742,13 +797,13 @@ test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s ro
         expect(terminal.type).toBe('agent-run-finished');
         expect(result).toMatchObject({
           status: 'ok', value: { chat_id: child.id, turn_id: terminal.turnId },
-          effects: [{ kind: 'start_agent', status: 'accepted', chatId: child.id, ref }],
+          effects: [{ kind: 'start_chat', status: 'accepted', chatId: child.id, ref }],
         });
         expect(childModel.requests().filter(({ lastUserText }) => lastUserText === childPrompt)).toHaveLength(1);
         expect(parentModel.requests().some(({ lastUserText }) => lastUserText === childPrompt)).toBe(false);
       }
       alternate?.assertNoProtocolViolations();
-    }, { prepareControllerWorkspace: enableScripts });
+    }, { prepareControllerWorkspace: prepareScriptWorkspace() });
   } finally {
     alternate?.stop();
   }
@@ -762,7 +817,7 @@ for (const fork of [false, true]) {
         const chatId = fixture.newChatId();
         const cursor = fixture.client.markEvents();
         environment.model.scriptTurn([claudeText(
-          `<garcon-script>return start_agent({"prompt": "Synthetic child work", "fork": ${fork ? "True" : "False"}, "permission_mode": "bypassPermissions"})</garcon-script>`,
+          `<garcon-script>return start_chat({"prompt": "Synthetic child work", "copy_history": ${fork ? "True" : "False"}, "permission_mode": "bypassPermissions"})</garcon-script>`,
         )]);
         let result: Record<string, unknown> | undefined;
         environment.model.scriptTurn((request) => {
@@ -784,7 +839,7 @@ for (const fork of [false, true]) {
           'scripted model receives permission refusal', { afterIndex: cursor },
         );
         expect(result).toMatchObject({
-          status: 'error', error: { code: 'PERMISSION_DENIED', function: 'start_agent' }, effects: [],
+          status: 'error', error: { code: 'PERMISSION_DENIED', function: 'start_chat' }, effects: [],
         });
         const policy = await fixture.client.get<ChatScriptPolicySnapshot>(
           `/api/v1/chats/script-permissions?chatId=${chatId}`);
@@ -792,7 +847,7 @@ for (const fork of [false, true]) {
         expect((await fixture.client.listChats()).sessions.map(({ id }) => id)).toEqual([chatId]);
         expect(environment.model.requests()).toHaveLength(2);
         environment.model.assertSettled();
-      }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: enableScripts });
+      }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace() });
     } finally {
       environment.dispose();
     }
@@ -810,9 +865,9 @@ test('reading children before delegation still commits state and delivers the ch
       const reply = 'Synthetic child ID received.';
       environment.model.scriptTurn([claudeText([
         '<garcon-script>',
-        'prior = children()',
+        'prior = list_children()',
         'if len(prior["items"]) != 0:\n    return "unexpected child"',
-        `child = start_agent({"prompt": "${childPrompt}", "ref": "review-child"})`,
+        `child = start_chat({"prompt": "${childPrompt}", "ref": "review-child"})`,
         'persist["id"] = child["chat_id"]',
         'return child["chat_id"]',
         '</garcon-script>',
@@ -852,14 +907,14 @@ test('reading children before delegation still commits state and delivers the ch
       expect(terminal.type).toBe('agent-run-finished');
       expect(result).toMatchObject({
         status: 'ok', value: child.id, persistStatus: 'committed',
-        effects: [{ callIndex: 1, kind: 'start_agent', status: 'accepted', ref: 'review-child', chatId: child.id, turnId: terminal.turnId }],
+        effects: [{ callIndex: 1, kind: 'start_chat', status: 'accepted', ref: 'review-child', chatId: child.id, turnId: terminal.turnId }],
       });
       const path = join(fixture.dirs.workspace, 'transcript-ledgers', parent, 'script_state.json');
       expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ version: 1, revision: 1, data: { id: child.id } });
       expect(environment.model.requests().filter(({ lastUserText }) => lastUserText.includes(childPrompt))).toHaveLength(1);
       expect(environment.model.requests()).toHaveLength(3);
       environment.model.assertSettled();
-    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: enableScripts });
+    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace() });
   } finally {
     environment.dispose();
   }
@@ -873,7 +928,7 @@ test('a fast delegated child reports completion after the parent launch receipt'
       const cursor = fixture.client.markEvents();
       const childPrompt = 'Finish the synthetic child work immediately.';
       environment.model.scriptTurn([claudeText(
-        `<garcon-script>return start_agent({"prompt": "${childPrompt}", "notify": True, "ref": "synthetic-child"})</garcon-script>`,
+        `<garcon-script>return start_chat({"prompt": "${childPrompt}", "notify": True, "ref": "synthetic-child"})</garcon-script>`,
       )]);
       const observed: string[] = [];
       let parentReceipt: Record<string, unknown> | undefined;
@@ -913,7 +968,7 @@ test('a fast delegated child reports completion after the parent launch receipt'
       const child = (await fixture.client.listChats()).sessions.find(({ parentChatId }) => parentChatId === parent);
       if (!child) throw new Error('Delegated child was not registered');
       expect(parentReceipt).toMatchObject({
-        status: 'ok', effects: [{ kind: 'start_agent', status: 'accepted', ref: 'synthetic-child', chatId: child.id }],
+        status: 'ok', effects: [{ kind: 'start_chat', status: 'accepted', ref: 'synthetic-child', chatId: child.id }],
       });
       expect(childResult).toMatchObject({
         status: 'completed', ref: 'synthetic-child', chatId: child.id,
@@ -923,7 +978,7 @@ test('a fast delegated child reports completion after the parent launch receipt'
       expect(observed.filter((kind) => kind === 'child')).toHaveLength(1);
       expect(environment.model.requests()).toHaveLength(4);
       environment.model.assertSettled();
-    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: enableScripts });
+    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace() });
   } finally {
     environment.dispose();
   }
@@ -997,10 +1052,11 @@ workflow(name="Remote readiness", run=run)`);
           expect(result.previewDigest).not.toBe('');
           return result;
         };
+        if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
         const instance = await waitForScriptCapability(fixture, true);
         await available(scripted);
         const approved = await available(producer);
-        expect(await interactivePreamble(fixture)).toContain('return schedule');
+        expect(await interactivePreamble(fixture)).toContain('return create_schedule');
         const restoreSelfSpawn = await suspendSelfSpawn();
         try {
           const start: WorkflowStartRequest = {
@@ -1024,20 +1080,20 @@ workflow(name="Remote readiness", run=run)`);
         await available(producer);
         expect(await waitForScriptCapability(fixture, true)).toBe(instance);
         await available(scripted);
-        expect(await interactivePreamble(fixture)).toContain('return schedule');
+        expect(await interactivePreamble(fixture)).toContain('return create_schedule');
         const chatId = fixture.newChatId();
         const route = '/api/v1/chats/script-permissions';
         const run = directScripts(fixture, chatId);
-        const result = await run('return schedule({"after": "60m", "body": "Synthetic recovery prompt."})', async () => {
+        const result = await run('return create_schedule({"after": "60m", "body": "Synthetic recovery prompt."})', async () => {
           const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(route + '?chatId=' + chatId));
-          expect(approval.operation.summary).toBe('Schedule a prompt in this chat');
+          expect(approval.operation.summary).toBe('create_schedule');
           await client.post(route + '/decision', { chatId, approvalId: approval.approvalId, decision: 'deny' });
         });
-        expect(result).toMatchObject({ status: 'error', error: { function: 'schedule', code: 'USER_DENIED' }, effects: [] });
+        expect(result).toMatchObject({ status: 'error', error: { function: 'create_schedule', code: 'USER_DENIED' }, effects: [] });
         expect((await client.getScheduledPrompts()).prompts).toHaveLength(0);
       }, {
         executionBackend, remoteExecutorBinary, projectRoots: 'separate',
-        prepareControllerWorkspace: dirs => enableScripts(dirs, { schedule: 'ask' }),
+        prepareControllerWorkspace: scheduleWorkspace,
         serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' },
       });
     } finally {

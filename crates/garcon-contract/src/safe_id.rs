@@ -8,7 +8,11 @@ static SAFE_ID_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{1,63}$").expect("safe ID pattern compiles"));
 
 pub(crate) fn is_safe_id(value: &Value) -> bool {
-    value.as_str().is_some_and(|id| SAFE_ID_RE.is_match(id))
+    value.as_str().is_some_and(is_safe_id_text)
+}
+
+pub(crate) fn is_safe_id_text(id: &str) -> bool {
+    SAFE_ID_RE.is_match(id)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
@@ -28,7 +32,7 @@ impl SafeId {
 impl<'de> Deserialize<'de> for SafeId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let id = String::deserialize(deserializer)?;
-        if SAFE_ID_RE.is_match(&id) {
+        if is_safe_id_text(&id) {
             Ok(Self(id))
         } else {
             Err(D::Error::custom(
@@ -55,6 +59,7 @@ mod tests {
                 serde_json::from_value::<SafeId>(serde_json::to_value(&parsed).unwrap()).unwrap(),
                 parsed
             );
+            assert!(is_safe_id_text(id));
             assert!(is_safe_id(&json!(id)));
         }
         for value in [
@@ -71,6 +76,7 @@ mod tests {
                 serde_json::from_value::<SafeId>(value.clone()).is_err(),
                 "{value}"
             );
+            assert!(!value.as_str().is_some_and(is_safe_id_text), "{value}");
             assert!(!is_safe_id(&value), "{value}");
         }
     }

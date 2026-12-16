@@ -26,7 +26,7 @@ pub enum ScriptEffectStatus {
     deny_unknown_fields
 )]
 pub enum ScriptEffect {
-    StartAgent {
+    StartChat {
         call_index: u32,
         status: ScriptEffectStatus,
         #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
@@ -36,7 +36,7 @@ pub enum ScriptEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,
     },
-    ResumeAgent {
+    ResumeChat {
         call_index: u32,
         status: ScriptEffectStatus,
         #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
@@ -45,25 +45,25 @@ pub enum ScriptEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,
     },
-    StopAgent {
+    StopChat {
         call_index: u32,
         status: ScriptEffectStatus,
         chat_id: ChatId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        removed: Option<bool>,
+    },
+    DeleteChat {
+        call_index: u32,
+        status: ScriptEffectStatus,
+        chat_id: ChatId,
     },
     SendMessage {
         call_index: u32,
         status: ScriptEffectStatus,
         recipients: Vec<ScriptMessageEffect>,
     },
-    Schedule {
+    Workspace {
         call_index: u32,
         status: ScriptEffectStatus,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        schedule_id: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        next_run_at: Option<String>,
+        operation: crate::script::ScriptFunction,
     },
     TicketWrite {
         call_index: u32,
@@ -126,27 +126,30 @@ impl From<InterAgentMessageResult> for ScriptMessageEffect {
 impl ScriptEffect {
     pub fn status(&self) -> ScriptEffectStatus {
         match self {
-            Self::StartAgent { status, .. }
-            | Self::ResumeAgent { status, .. }
-            | Self::StopAgent { status, .. }
+            Self::StartChat { status, .. }
+            | Self::ResumeChat { status, .. }
+            | Self::StopChat { status, .. }
+            | Self::DeleteChat { status, .. }
             | Self::SendMessage { status, .. }
-            | Self::Schedule { status, .. }
+            | Self::Workspace { status, .. }
             | Self::TicketWrite { status, .. } => *status,
         }
     }
 
     pub fn index(&self) -> u32 {
         match self {
-            Self::StartAgent { call_index, .. }
-            | Self::ResumeAgent { call_index, .. }
-            | Self::StopAgent { call_index, .. }
+            Self::StartChat { call_index, .. }
+            | Self::ResumeChat { call_index, .. }
+            | Self::StopChat { call_index, .. }
+            | Self::DeleteChat { call_index, .. }
             | Self::SendMessage { call_index, .. }
-            | Self::Schedule { call_index, .. }
+            | Self::Workspace { call_index, .. }
             | Self::TicketWrite { call_index, .. } => *call_index,
         }
     }
 
     pub(super) fn is_valid(&self) -> bool {
+        use crate::script::ScriptFunction as Function;
         use ScriptEffectStatus::*;
         if self.index() as usize >= SCRIPT_MAX_CALLS {
             return false;
@@ -159,7 +162,29 @@ impl ScriptEffect {
         };
         let turn_ok = |value: &Option<String>| value.as_deref().is_none_or(is_command_uuid);
         match self {
-            Self::StartAgent {
+            Self::Workspace { operation, .. } => {
+                matches!(status, Accepted | Rejected | Unknown)
+                    && matches!(
+                        operation,
+                        Function::AddRow
+                            | Function::RetireChild
+                            | Function::WatchTurns
+                            | Function::ReplyParent
+                            | Function::RenameChat
+                            | Function::ArchiveChat
+                            | Function::UnarchiveChat
+                            | Function::PinChat
+                            | Function::UnpinChat
+                            | Function::SetChatTags
+                            | Function::CreateSchedule
+                            | Function::UpdateSchedule
+                            | Function::EnableSchedule
+                            | Function::DisableSchedule
+                            | Function::DeleteSchedule
+                            | Function::ForkChat
+                    )
+            }
+            Self::StartChat {
                 reference,
                 chat_id,
                 turn_id,
@@ -171,7 +196,7 @@ impl ScriptEffect {
                     && (status != Accepted || chat_id.is_some() && turn_id.is_some())
                     && (chat_id.is_some() || turn_id.is_none())
             }
-            Self::ResumeAgent {
+            Self::ResumeChat {
                 reference, turn_id, ..
             } => {
                 status != Partial
@@ -179,9 +204,8 @@ impl ScriptEffect {
                     && turn_ok(turn_id)
                     && (status != Accepted || turn_id.is_some())
             }
-            Self::StopAgent { removed, .. } => {
+            Self::StopChat { .. } | Self::DeleteChat { .. } => {
                 matches!(status, Accepted | Rejected | Unknown)
-                    && (status == Accepted) == removed.is_some()
             }
             Self::SendMessage { recipients, .. } => {
                 use ScriptMessageEffectStatus as Recipient;
@@ -219,18 +243,6 @@ impl ScriptEffect {
                     } else {
                         Partial
                     }
-            }
-            Self::Schedule {
-                schedule_id,
-                next_run_at,
-                ..
-            } => {
-                matches!(status, Accepted | Rejected | Unknown)
-                    && schedule_id.as_deref().is_none_or(is_command_uuid)
-                    && next_run_at.as_ref().is_none_or(|value| {
-                        value.len() <= 32 && garcon_js::date_parse::date_parse(value).is_some()
-                    })
-                    && (status != Accepted || schedule_id.is_some() && next_run_at.is_some())
             }
             Self::TicketWrite {
                 reference, receipt, ..

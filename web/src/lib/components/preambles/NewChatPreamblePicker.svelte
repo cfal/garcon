@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { selectPreambleGroup } from '$lib/preambles/selection-projection.js';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { getAppShell, getPreambles } from '$lib/context';
@@ -19,6 +20,7 @@
 		defaultsIds: readonly PreambleId[];
 		previewLoading: boolean;
 		canLoadAutomaticPreview: boolean;
+		executorId: string;
 		canonicalProjectPath: string;
 		projection: PreambleSelectionProjection | null;
 		onClose: () => void;
@@ -42,6 +44,7 @@
 		defaultsIds,
 		previewLoading,
 		canLoadAutomaticPreview,
+		executorId,
 		canonicalProjectPath,
 		projection,
 		onClose,
@@ -159,10 +162,11 @@
 	}
 
 	function add(id: PreambleId): void {
-		if (draftIds.length >= PREAMBLE_MAX_COUNT) return;
+		const next = selectPreambleGroup(draftIds, id);
+		if (next.length > PREAMBLE_MAX_COUNT) return;
 		draftMode = 'explicit';
 		hasManualChanges = true;
-		if (!draftIds.includes(id)) draftIds = [...draftIds, id];
+		draftIds = next;
 	}
 
 	function handleApply(): void {
@@ -294,6 +298,7 @@
 			<ChatPreambleSelectionPanel
 				{draftIds}
 				projection={displayedProjection}
+				{executorId}
 				canonicalProjectPath={displayedCanonicalProjectPath}
 				disabled={automaticDefaultsUnavailable || automaticPreviewLoading}
 				onMove={move}

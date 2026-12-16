@@ -209,7 +209,11 @@ pub(crate) fn request(
 
 fn valid_call(method: &Method, has_receiver: bool, arity: usize) -> bool {
     match method {
-        Method::Script { name } => !has_receiver && valid_script_arity(name, arity),
+        Method::Script { name } => {
+            !has_receiver
+                && ScriptFunction::from_qualified_name(name)
+                    .is_some_and(|function| function.argument_count().contains(&arity))
+        }
         Method::Emit {} => !has_receiver && arity == 3,
         Method::Declaration { .. } => !has_receiver && arity == 1,
         Method::Group { name } => match name.as_str() {
@@ -220,16 +224,5 @@ fn valid_call(method: &Method, has_receiver: bool, arity: usize) -> bool {
         },
         Method::Operation { .. } => has_receiver && (1..=3).contains(&arity),
         Method::Delivery {} | Method::BranchDone {} => has_receiver && arity == 0,
-    }
-}
-
-fn valid_script_arity(name: &str, arity: usize) -> bool {
-    match name {
-        "chat_id" => arity == 0,
-        "start_agent" | "schedule" => arity == 1,
-        "resume_agent" | "send_message" => (2..=3).contains(&arity),
-        "stop_agent" | "search_transcripts" | "read_chat" => (1..=2).contains(&arity),
-        "children" | "list_chats" => arity <= 1,
-        _ => name.starts_with("tickets.") && arity == 1,
     }
 }

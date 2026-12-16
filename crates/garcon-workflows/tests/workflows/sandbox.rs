@@ -109,6 +109,25 @@ fn failure_of(body: &str, limits: Limits) -> (EvaluationStatus, String, String) 
 }
 
 #[test]
+fn interactive_chat_names_are_valid_workflow_locals() {
+    let body = "delete_chat = False\nlist_children = 3\nreturn [delete_chat, list_children]";
+    assert_eq!(result_of(body), json!([false, 3]));
+}
+
+#[test]
+fn workflow_chat_control_rejects_legacy_names_and_deletion() {
+    for body in [
+        "return await wf.start_agent(writer)",
+        "return await wf.resume_agent('1700000000000001', 'Continue.')",
+        "return await wf.stop_agent('1700000000000001')",
+        "return await wf.delete_chat('1700000000000001')",
+        "return await wf.stop_chat('1700000000000001', remove=True)",
+    ] {
+        assert_rejected(body);
+    }
+}
+
+#[test]
 fn ambient_authority_and_nondeterminism_are_absent() {
     for body in [
         "import os",

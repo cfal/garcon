@@ -4,12 +4,26 @@ use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
 mod call_validation;
+mod delegation;
+mod discovery;
+mod exports;
+mod forks;
 mod functions;
+mod metadata;
 mod operations;
 pub mod preamble;
+mod rows;
+mod schedules;
 mod value;
+pub use delegation::*;
+pub use discovery::*;
+pub use exports::*;
+pub use forks::*;
 pub use functions::ScriptFunction;
+pub use metadata::*;
 pub use operations::*;
+pub use rows::*;
+pub use schedules::*;
 pub use value::{ScriptObject, ScriptValue, object_depth_is_valid};
 
 pub const SCRIPT_VERSION: u32 = 2;
@@ -27,6 +41,8 @@ pub struct ScriptStepRequest {
     pub version: u32,
     pub source: String,
     pub profile: ScriptProfile,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub libraries: Vec<crate::script_library::ScriptLibrary>,
     pub answers: Vec<ScriptAnswer>,
 }
 
@@ -44,6 +60,33 @@ impl ScriptStepRequest {
         Ok(())
     }
 
+    pub fn accepts_diagnostic_location(&self, library_id: Option<&str>, line: Option<u32>) -> bool {
+        let Some(line) = line else {
+            return library_id.is_none();
+        };
+        let source = match library_id {
+            None if self.source.len() <= SCRIPT_MAX_SOURCE_BYTES => &self.source,
+            Some(id)
+                if matches!(self.profile, ScriptProfile::Interactive { .. })
+                    && self.libraries.len() <= crate::preambles::PREAMBLE_MAX_COUNT
+                    && crate::script_library::valid_library_id(id) =>
+            {
+                let mut selected = self.libraries.iter().filter(|lib| lib.id == id);
+                let Some(lib) = selected.next() else {
+                    return false;
+                };
+                if selected.next().is_some()
+                    || lib.source.len() > crate::script_library::MAX_LIBRARY_BYTES
+                {
+                    return false;
+                }
+                &lib.source
+            }
+            _ => return false,
+        };
+        line > 0 && line as usize <= 1 + source.bytes().filter(|byte| *byte == b'\n').count()
+    }
+
     pub fn validate_fields(&self) -> Result<(), (ScriptErrorCode, &'static str)> {
         if self.version != SCRIPT_VERSION {
             return Err((
@@ -55,6 +98,21 @@ impl ScriptStepRequest {
             return Err((
                 ScriptErrorCode::InvalidArgument,
                 "Script source or answer count exceeds the limit.",
+            ));
+        }
+        if !self.libraries.is_empty()
+            && (self.profile == ScriptProfile::EmitOnly
+                || self.libraries.len() > crate::preambles::PREAMBLE_MAX_COUNT
+                || self
+                    .libraries
+                    .iter()
+                    .map(|entry| entry.source.len())
+                    .sum::<usize>()
+                    > crate::script_library::MAX_SELECTED_BYTES)
+        {
+            return Err((
+                ScriptErrorCode::InvalidArgument,
+                "Invalid script preamble selection.",
             ));
         }
         match &self.profile {
@@ -162,6 +220,13 @@ pub enum ScriptStepReply {
     },
     Failed {
         code: ScriptErrorCode,
+        #[serde(
+            rename = "libraryId",
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        library_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         line: Option<u32>,
         message: String,
@@ -231,12 +296,16 @@ pub enum ScriptErrorCode {
 pub enum ScriptCall {
     #[serde(deserialize_with = "empty_variant")]
     ChatId,
-    StartAgent(Box<ScriptStartAgent>),
-    ResumeAgent(ScriptResumeAgent),
-    StopAgent(ScriptStopAgent),
+    StartChat(Box<ScriptStartChat>),
+    ResumeChat(ScriptResumeChat),
+    ReplyParent(ScriptReplyParent),
+    WatchTurns(ScriptWatchTurns),
+    GetTurn(ScriptGetTurn),
+    RetireChild(ScriptChildTarget),
+    StopChat(ScriptChildTarget),
+    DeleteChat(ScriptChildTarget),
     SendMessage(ScriptSendMessage),
-    Schedule(ScriptSchedule),
-    Children {
+    ListChildren {
         limit: u32,
         offset: u64,
     },
@@ -246,6 +315,27 @@ pub enum ScriptCall {
         crate::workspace_reads::SearchTranscriptsRequest,
     ),
     ReadChat(#[serde(deserialize_with = "read_chat")] crate::workspace_reads::ReadChatRequest),
+    AddRow(ScriptAddRow),
+    ChatStatus(ScriptChatStatus),
+    ListAgents(ScriptListAgents),
+    ListModels(ScriptListModels),
+    RenameChat(ScriptRenameChat),
+    ArchiveChat(ScriptArchiveChat),
+    UnarchiveChat(ScriptUnarchiveChat),
+    PinChat(ScriptPinChat),
+    UnpinChat(ScriptUnpinChat),
+    SetChatTags(ScriptSetChatTags),
+    ListSchedules(ScriptListSchedules),
+    GetSchedule(ScriptGetSchedule),
+    ScheduleHistory(ScriptScheduleHistory),
+    CreateSchedule(ScriptCreateSchedule),
+    UpdateSchedule(ScriptUpdateSchedule),
+    EnableSchedule(ScriptEnableSchedule),
+    DisableSchedule(ScriptDisableSchedule),
+    DeleteSchedule(ScriptDeleteSchedule),
+    ExportChat(ScriptExportChat),
+    ExportHandoff(ScriptExportHandoff),
+    ForkChat(ScriptForkChat),
     TicketWrite {
         #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
         reference: Option<String>,
@@ -270,7 +360,6 @@ fn ticket_mutation<'de, D: Deserializer<'de>>(
 pub fn accepts_script_search(input: &crate::workspace_reads::SearchTranscriptsRequest) -> bool {
     use crate::chat_search::{
         CHAT_SEARCH_MAX_OFFSET, CHAT_SEARCH_MAX_PAGE_SIZE, CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT,
-        ChatSearchSort,
     };
     input.query.len() <= 16 << 10
         && input.query.encode_utf16().count() <= 4096
@@ -279,7 +368,6 @@ pub fn accepts_script_search(input: &crate::workspace_reads::SearchTranscriptsRe
             .filter
             .as_ref()
             .is_none_or(|filter| filter.len() <= 4096)
-        && input.sort == ChatSearchSort::Relevance
         && input.offset <= CHAT_SEARCH_MAX_OFFSET
         && (1..=CHAT_SEARCH_MAX_PAGE_SIZE).contains(&u64::from(input.limit))
         && (1..=CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT).contains(&(input.snippet_limit as usize))
@@ -295,8 +383,15 @@ fn search_transcripts<'de, D: Deserializer<'de>>(
 }
 
 pub fn accepts_script_read<Id>(input: &crate::workspace_reads::ReadChatRequest<Id>) -> bool {
+    use crate::transcript_entry_categories::{
+        TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES, canonical_transcript_entry_optional_categories,
+    };
     use crate::workspace_reads::READ_CHAT_MAX_CONTEXT;
-    input.included_categories.is_empty()
+    input.included_categories.len() <= TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES.len()
+        && input.included_categories
+            == canonical_transcript_entry_optional_categories(
+                input.included_categories.iter().copied(),
+            )
         && input.transcript_view_id.as_ref().is_none_or(|view| {
             !view.trim().is_empty() && view.len() <= 512 && !view.chars().any(char::is_control)
         })
@@ -363,20 +458,45 @@ pub enum ScriptCallResult {
     ChatId {
         chat_id: String,
     },
-    StartAgent(ScriptAgentTurn),
-    ResumeAgent(ScriptAgentTurn),
-    StopAgent(ScriptStoppedAgent),
+    StartChat(ScriptChatTurn),
+    ResumeChat(ScriptChatTurn),
+    ReplyParent(ScriptReplyParentResult),
+    WatchTurns(ScriptWatchTurnsResult),
+    GetTurn(ScriptGetTurnResult),
+    RetireChild(ScriptChatReceipt),
+    StopChat(ScriptChatReceipt),
+    DeleteChat(ScriptChatReceipt),
     SendMessage {
         recipients: Vec<ScriptMessageReceipt>,
     },
-    Schedule(ScriptScheduledPrompt),
-    Children(crate::workspace_reads::ListChatsPage),
+    ListChildren(crate::workspace_reads::ListChatsPage),
     ListChats(crate::workspace_reads::ListChatsPage),
     SearchTranscripts(
         #[serde(deserialize_with = "crate::chat_search::deserialize_workspace_search")]
         Box<crate::chat_search::ChatSearchResponse>,
     ),
     ReadChat(crate::workspace_reads::ReadChatWindow),
+    AddRow(ScriptAddRowResult),
+    ChatStatus(ScriptChatStatusResult),
+    ListAgents(ScriptListAgentsResult),
+    ListModels(ScriptListModelsResult),
+    RenameChat(ScriptRenameChatResult),
+    ArchiveChat(ScriptArchiveChatResult),
+    UnarchiveChat(ScriptUnarchiveChatResult),
+    PinChat(ScriptPinChatResult),
+    UnpinChat(ScriptUnpinChatResult),
+    SetChatTags(ScriptSetChatTagsResult),
+    ListSchedules(ScriptListSchedulesResult),
+    GetSchedule(ScriptGetScheduleResult),
+    ScheduleHistory(ScriptScheduleHistoryResult),
+    CreateSchedule(ScriptCreateScheduleResult),
+    UpdateSchedule(ScriptUpdateScheduleResult),
+    EnableSchedule(ScriptEnableScheduleResult),
+    DisableSchedule(ScriptDisableScheduleResult),
+    DeleteSchedule(ScriptDeleteScheduleResult),
+    ExportChat(ScriptExportChatResult),
+    ExportHandoff(ScriptExportHandoffResult),
+    ForkChat(ScriptForkChatResult),
     TicketWrite(crate::garcon_ticket_result::TicketMutationReceipt),
     TicketList(crate::tickets::TicketPage),
     TicketRead(Box<crate::tickets::TicketDetail>),

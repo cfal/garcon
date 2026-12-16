@@ -62,7 +62,10 @@ pub(super) struct AgentCommandRuntimeOptions<'a> {
     pub scheduled: &'a Rc<ScheduledPrompts>,
     pub tickets: Rc<TicketRuntime>,
     pub providers: Rc<ApiProviderService>,
+    pub preambles: Rc<garcon_stores::preambles::store::PreambleStore>,
     pub script_approvals: Rc<crate::script_permissions::broker::ScriptApprovalBroker>,
+    pub services: super::ScriptChatServices,
+    pub forks: Rc<garcon_execution::fork_commands::ForkCommands>,
     pub script_search: Rc<dyn garcon_chats::workspace_reads::ChatSearchDep>,
 }
 
@@ -139,6 +142,7 @@ impl AgentCommandRuntime {
                 options.store.clone(),
                 options.ledger.clone(),
                 options.settings.clone(),
+                options.preambles,
                 options.script_approvals,
                 self.commands.inter_agent_messages.clone(),
                 starts.clone(),
@@ -147,6 +151,8 @@ impl AgentCommandRuntime {
                 options.scheduled.clone(),
                 options.tickets.clone(),
                 options.script_search,
+                options.services,
+                options.forks,
             ))
             .map_err(|_| "Script commands are already initialized")?;
         let queue = Rc::new(AgentCommandQueue(execution.runtime.coordinator.clone()));

@@ -372,6 +372,13 @@ impl ExecutionFoundation {
             Rc::new(SystemClock),
             performance_now_ms,
         );
+        let unsubscribe_turn_started = coordinator.on_turn_started({
+            let ledger = command_ledger.clone();
+            move |chat, turn| {
+                ledger.observe_turn_started(chat, turn);
+                Ok(())
+            }
+        });
         let unsubscribe_run_ended =
             coordinator.subscribe_run_ended_committed(stores.ledger.as_ref());
         let session_settings = Rc::new(AgentSessionSettingsService::new(
@@ -423,6 +430,7 @@ impl ExecutionFoundation {
                 unsubscribe_transcript,
                 availability,
                 unsubscribe_title,
+                unsubscribe_turn_started,
                 unsubscribe_run_ended,
             ],
         })

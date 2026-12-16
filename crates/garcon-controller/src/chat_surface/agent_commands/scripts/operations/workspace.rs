@@ -14,7 +14,8 @@ use garcon_chats::{
 use garcon_contract::{
     chat_search::ChatSearchResponse,
     error_codes::ErrorCode,
-    script::ScriptSchedule,
+    garcon_command_results::{AgentScheduleFailureReason, AgentScheduleOutcome},
+    script::{ScriptFunction, ScriptSchedule},
     ticket_commands::{MarkupTicketMutationPayload, TicketMutationPayload, TicketReadPayload},
     workspace_reads::{ListChatsPage, ListChatsRequest, SearchTranscriptsRequest},
 };
@@ -23,9 +24,59 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 
+fn workspace_rules(function: ScriptFunction) -> Vec<ScriptPermissionKey> {
+    let mut rules = vec![function.permission()];
+    rules.extend(function.additional_permission());
+    rules
+}
+
+mod discovery;
+mod exports;
+mod forks;
+mod metadata;
 mod read_chat;
+mod rows;
+pub(super) mod schedules;
 #[cfg(test)]
 mod tests;
+
+pub(super) fn approval_preview(mut text: String) -> String {
+    const LIMIT: usize = 3_000;
+    if text.len() > LIMIT {
+        let marker = format!("… [preview truncated, {} bytes total]", text.len());
+        text.truncate(text.floor_char_boundary(LIMIT - marker.len()));
+        text.push_str(&marker);
+    }
+    text
+}
+
+fn ticket_change_preview(payload: &MarkupTicketMutationPayload) -> serde_json::Result<String> {
+    let mut preview = payload.clone();
+    let text = match &mut preview {
+        TicketMutationPayload::Create { input } => Some(&mut input.description),
+        TicketMutationPayload::Update(update) => update.patch.description.as_mut(),
+        TicketMutationPayload::Comment { body, .. }
+        | TicketMutationPayload::CommentEdit { body, .. } => Some(body),
+        TicketMutationPayload::Close { comment, .. } => comment.as_mut(),
+        _ => None,
+    };
+    if let Some(text) = text {
+        *text = approval_preview(std::mem::take(text));
+    }
+    serde_json::to_string(&preview)
+}
+
+pub(super) fn workspace_effect(
+    call_index: u32,
+    operation: ScriptFunction,
+    status: ScriptEffectStatus,
+) -> ScriptEffect {
+    ScriptEffect::Workspace {
+        call_index,
+        operation,
+        status,
+    }
+}
 
 struct Authorized {
     approvals: Rc<ScriptApprovalBroker>,
@@ -57,6 +108,12 @@ impl Authorized {
         Ok(())
     }
 
+    fn take_disclosure(&self, target: ScriptDisclosureGuard) -> Option<ScriptDisclosureGuard> {
+        let proof = self.proof.take()?;
+        let source = self.check.clone();
+        Some(Rc::new(move || source() && proof() && target()))
+    }
+
     async fn run_read<F>(
         &self,
         index: u32,
@@ -80,10 +137,7 @@ impl Authorized {
         F: Future<Output = ExecutorResult<T>>,
     {
         let refused = || read_error(index);
-        let proof = self.proof.take().ok_or_else(refused)?;
-        let source_current = self.check.clone();
-        let disclosure: ScriptDisclosureGuard =
-            Rc::new(move || source_current() && proof() && target_current());
+        let disclosure = self.take_disclosure(target_current).ok_or_else(refused)?;
         let read_current: ScriptDisclosureGuard = Rc::new({
             let disclosure = disclosure.clone();
             let prior = self.prior_disclosure.clone();
@@ -133,6 +187,7 @@ struct ReturnedChat {
     id: String,
     executor_id: String,
     ownership: ChatOwnership,
+    parent_revision: u64,
     epoch: String,
 }
 
@@ -148,6 +203,7 @@ impl ReturnedChat {
         }
         Ok(Self {
             id: id.into(),
+            parent_revision: registry.parent_revision(id).ok_or(LockAborted)?,
             ownership: registry
                 .chat_ownership(id, &current.executor_id)
                 .ok_or(LockAborted)?,
@@ -167,19 +223,20 @@ impl ReturnedChat {
     }
 
     fn is_child_of(&self, registry: &ChatRegistry, parent: &str) -> bool {
-        registry.get_chat(&self.id).is_some_and(|entry| {
-            garcon_chats::agent_delegation::is_direct_delegated_child(
-                parent,
-                &self.id,
-                entry.parent_chat_id.as_deref(),
-            )
-        })
+        registry.parent_revision(&self.id) == Some(self.parent_revision)
+            && registry.get_chat(&self.id).is_some_and(|entry| {
+                garcon_chats::agent_delegation::is_direct_delegated_child(
+                    parent,
+                    &self.id,
+                    entry.parent_chat_id.as_deref(),
+                )
+            })
     }
 }
 
 fn bind_list(
     registry: Rc<ChatRegistry>,
-    page: ListChatsPage,
+    mut page: ListChatsPage,
     parent: Option<&str>,
 ) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
     let targets = page
@@ -187,8 +244,18 @@ fn bind_list(
         .iter()
         .map(|item| ReturnedChat::capture(&registry, &item.chat_id, Some(&item.executor_id)))
         .collect::<ExecutorResult<Vec<_>>>()?;
-    let answer = if parent.is_some() {
-        ScriptCallResult::Children(page)
+    let answer = if let Some(parent) = parent {
+        for item in &mut page.items {
+            let entry = registry.get_chat(&item.chat_id).ok_or(LockAborted)?;
+            if let Some(launch) = entry.script_launch
+                && launch.parent_chat_id.as_str() == parent
+                && entry.parent_chat_id.as_deref() == Some(parent)
+            {
+                item.reference = launch.reference;
+                item.turn_id = Some(launch.turn_id);
+            }
+        }
+        ScriptCallResult::ListChildren(page)
     } else {
         ScriptCallResult::ListChats(page)
     };
@@ -304,7 +371,7 @@ impl Operations {
         let mut input = input.clone();
         let key = if let Some(parent) = parent {
             input.filter = Some(format!("parent:{parent}"));
-            ScriptPermissionKey::Children
+            ScriptPermissionKey::ListChildren
         } else {
             ScriptPermissionKey::ListChats
         };
@@ -374,6 +441,18 @@ impl Operations {
         details: Vec<String>,
         exact_digest: [u8; 32],
     ) -> Result<Authorized, ScriptResultError> {
+        self.authorize_workspace_rules(request, vec![key], summary, details, exact_digest)
+            .await
+    }
+
+    async fn authorize_workspace_rules(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        rules: Vec<ScriptPermissionKey>,
+        summary: &str,
+        details: Vec<String>,
+        exact_digest: [u8; 32],
+    ) -> Result<Authorized, ScriptResultError> {
         let origin = &request.invocation.origin;
         let function = function_name(&request.call);
         let source = to_policy_origin(origin).map_err(|_| {
@@ -387,10 +466,11 @@ impl Operations {
             digest(&(&request.call, exact_digest)).map_err(|_| read_error(request.index))?;
         let session_scope_digest = if matches!(
             &request.call,
-            ScriptCall::TicketWrite {
-                payload: TicketMutationPayload::CommentDelete { .. },
-                ..
-            }
+            ScriptCall::DeleteSchedule(_)
+                | ScriptCall::TicketWrite {
+                    payload: TicketMutationPayload::CommentDelete { .. },
+                    ..
+                }
         ) {
             None
         } else {
@@ -399,7 +479,7 @@ impl Operations {
         let operation = ScriptOperation {
             request_ordinal: request.invocation.ordinal,
             call_index: request.index,
-            rules: vec![key],
+            rules,
             exact_digest,
             session_scope_digest,
             presentation: ScriptApprovalPresentation {
@@ -425,11 +505,18 @@ impl Operations {
         })
     }
 
-    pub(super) async fn schedule_prompt(
+    pub(in crate::chat_surface::agent_commands::scripts) async fn legacy_schedule(
         &self,
         request: &ScriptHostRequest<'_>,
         schedule: &ScriptSchedule,
-    ) -> Result<ScriptHostOutcome, ScriptResultError> {
+    ) -> Result<
+        (
+            AgentScheduleOutcome,
+            ScriptEffectStatus,
+            Option<ScriptDisclosureGuard>,
+        ),
+        ScriptResultError,
+    > {
         let chat = request.invocation.origin.ledger_key.chat_id();
         let authority = self
             .authorize_workspace(
@@ -438,7 +525,9 @@ impl Operations {
                 "Schedule a prompt in this chat",
                 vec![
                     format!("Chat {chat}"),
-                    serde_json::to_string(schedule).map_err(|_| schedule_error(request.index))?,
+                    serde_json::to_string(schedule)
+                        .map(approval_preview)
+                        .map_err(|_| schedule_error(request.index))?,
                 ],
                 digest(&(chat, schedule)).map_err(|_| schedule_error(request.index))?,
             )
@@ -450,41 +539,31 @@ impl Operations {
             async |target, guard| self.scheduled.schedule_script_prompt(target, guard).await,
         )
         .await;
-        let (answer, status, schedule_id, next_run_at) = match scheduled {
+        let (outcome, status) = match scheduled {
             Ok(scheduled) => (
-                Ok(ScriptCallResult::Schedule(scheduled.clone())),
+                AgentScheduleOutcome::Created {
+                    schedule_id: scheduled.schedule_id,
+                    next_run_at: scheduled.next_run_at,
+                    interval_minutes: scheduled.interval_minutes,
+                    end_at_utc: scheduled.end_at,
+                    busy_behavior: scheduled.busy,
+                },
                 ScriptEffectStatus::Accepted,
-                Some(scheduled.schedule_id),
-                Some(scheduled.next_run_at),
             ),
             Err(AgentScheduleError::OutcomeUnknown { schedule_id, .. }) => (
-                Err(workspace_error(
-                    request.index,
-                    "SCHEDULE_UNKNOWN",
-                    "The schedule may have been created.",
-                )),
+                AgentScheduleOutcome::OutcomeUnknown {
+                    schedule_id: Some(schedule_id),
+                },
                 ScriptEffectStatus::Unknown,
-                Some(schedule_id),
-                None,
             ),
             Err(_) => (
-                Err(schedule_error(request.index)),
+                AgentScheduleOutcome::Failed {
+                    reason: AgentScheduleFailureReason::ActionFailed,
+                },
                 ScriptEffectStatus::Rejected,
-                None,
-                None,
             ),
         };
-        Ok(ScriptHostOutcome {
-            answer,
-            disclosure: authority.proof.take(),
-            after_result: None,
-            effect: Some(ScriptEffect::Schedule {
-                call_index: request.index,
-                status,
-                schedule_id,
-                next_run_at,
-            }),
-        })
+        Ok((outcome, status, authority.proof.take()))
     }
 
     pub(super) async fn read_ticket(
@@ -579,7 +658,7 @@ impl Operations {
                 ScriptPermissionKey::WriteTickets,
                 "Change a ticket",
                 vec![
-                    serde_json::to_string(payload)
+                    ticket_change_preview(payload)
                         .map_err(|_| ticket_unavailable(request.index))?,
                     project
                         .clone()

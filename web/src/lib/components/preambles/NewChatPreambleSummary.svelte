@@ -7,7 +7,7 @@
 	import X from '@lucide/svelte/icons/x';
 	import { Button } from '$lib/components/ui/button';
 	import * as m from '$lib/paraglide/messages.js';
-	import type { PreambleSelectionProjection } from '$shared/preambles';
+	import { preambleSelectionGroup, type PreambleSelectionProjection } from '$shared/preambles';
 
 	interface Props {
 		preview: PreambleSelectionProjection | null;
@@ -93,6 +93,7 @@
 				<span class="flex min-w-0 shrink items-center gap-1.5 overflow-hidden">
 					{#each visiblePreambles as preamble, index (preamble.id)}
 						<svelte:boundary>
+							{@const group = preambleSelectionGroup(preamble.id)}
 							<span
 								class={[
 									'min-w-0 max-w-36 shrink items-center overflow-hidden rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-foreground',
@@ -101,7 +102,7 @@
 								data-slot="new-chat-preamble-pill"
 								title={preamble.title}
 							>
-								<span class="min-w-0 truncate">{preamble.title}</span>
+								<span class="min-w-0 truncate">{preamble.title}{group === 'default' ? '' : ' · ' + group}</span>
 							</span>
 							{#snippet failed()}
 								<span class="min-w-0 truncate text-xs text-muted-foreground">

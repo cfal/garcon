@@ -97,8 +97,16 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
         let raw = raw
             .as_object()
             .ok_or_else(|| invalid(format!("Invalid chat registry entry for {id}")))?;
-        let entry = normalize_chat_registry_entry(raw, &id)?;
-        parsed.sessions.insert(id, StoredEntry::loaded(entry));
+        let mut stored = StoredEntry::loaded(normalize_chat_registry_entry(raw, &id)?);
+        if stored
+            .entry
+            .parent_chat_id
+            .as_ref()
+            .is_some_and(|parent| !sessions.contains_key(parent.as_str()))
+        {
+            stored.set_parent(None);
+        }
+        parsed.sessions.insert(id, stored);
     }
     Ok(parsed)
 }
@@ -218,6 +226,19 @@ pub fn normalize_chat_registry_entry(
                 .unwrap_or(garcon_contract::script_permissions::ScriptPermissions::OFF)
         },
     );
+    let parent_chat_id = require_parent_chat_id(raw.get("parentChatId"), chat_id)?;
+    let script_launch = raw
+        .get("scriptLaunch")
+        .map(|value| {
+            let launch: crate::registry_contracts::ScriptLaunch =
+                serde_json::from_value(value.clone())
+                    .map_err(|_| invalid("Invalid script launch"))?;
+            if !launch.matches_parent(parent_chat_id.as_ref()) {
+                return Err(invalid("Invalid script launch binding"));
+            }
+            Ok(launch)
+        })
+        .transpose()?;
     Ok(ChatRegistryEntry {
         executor_id,
         agent_id: agent_id.to_owned(),
@@ -256,7 +277,8 @@ pub fn normalize_chat_registry_entry(
         )?,
         pending_preamble_boundary,
         preamble_selection,
-        parent_chat_id: require_parent_chat_id(raw.get("parentChatId"), chat_id)?,
+        parent_chat_id,
+        script_launch,
         lineage: require_chat_lineage(raw.get("lineage"), chat_id)?,
     })
 }

@@ -52,9 +52,13 @@ pub(super) fn composition_violation(
             continue;
         }
         let bit: Mask = 1 << index;
+        let content = match &definition.script {
+            Some(source) => super::scripts::guidance(&source.library().groups["default"]),
+            None => definition.content.clone(),
+        };
         rendered.push((
             bit,
-            render_preamble_content(&definition.content, &TEMPLATE_VALIDATION_VALUES)?,
+            render_preamble_content(&content, &TEMPLATE_VALIDATION_VALUES)?,
         ));
         match &definition.scope {
             PreambleScope::Global => global |= bit,

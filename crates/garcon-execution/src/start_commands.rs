@@ -1,7 +1,7 @@
 mod delegated;
 #[cfg(test)]
 mod tests;
-pub use delegated::DelegatedStartCommands;
+pub use delegated::{ApprovedScriptStart, DelegatedStartCommands};
 
 use std::{cell::Cell, rc::Rc};
 
@@ -576,6 +576,16 @@ impl StartCommands {
                 garcon_contract::script_permissions::ScriptPermissions::OFF;
         } else if let Some(launch) = &delegated {
             entry.entry.script_permissions = launch.script_permissions.clone();
+            if launch.scripted {
+                entry.entry.script_launch = Some(garcon_chats::registry_contracts::ScriptLaunch {
+                    parent_chat_id: input
+                        .parent_chat_id
+                        .clone()
+                        .ok_or("Missing script parent")?,
+                    reference: launch.reference.clone(),
+                    turn_id: turn_id.clone(),
+                });
+            }
         }
         entry.entry.thinking_mode = input.thinking_mode;
         entry
@@ -670,6 +680,7 @@ impl StartCommands {
                 agent_settings: Some(start.agent_settings.clone()),
                 managed_script_origin: start_options.managed_script_origin,
                 script_profile: start_options.script_profile,
+                script_control_guard: start_options.script_control_guard.clone(),
                 ..Default::default()
             },
             user_message_presentation: input.user_message_presentation.clone(),

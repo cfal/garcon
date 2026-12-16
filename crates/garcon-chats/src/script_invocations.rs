@@ -69,6 +69,8 @@ impl ScriptReplyChain {
 
 #[derive(Debug, Clone)]
 pub struct ScriptInvocationOrigin {
+    pub selection_revision: u64,
+    pub libraries: Option<Rc<[garcon_contract::script_library::ScriptLibrary]>>,
     pub ledger_key: LedgerKey,
     pub view_id: TranscriptViewId,
     pub run_id: String,
@@ -622,6 +624,11 @@ impl ScriptInvocations {
         let origin = &invocation.origin;
         let persist_enabled = persist.is_some();
         let mut request = ScriptStepRequest {
+            libraries: origin.libraries.as_deref().ok_or_else(|| diagnostic(
+                ScriptErrorPhase::Compile,
+                "PREAMBLE_UNAVAILABLE",
+                "A selected script preamble is unavailable or conflicts with another selection. Review this chat's preambles.",
+            ))?.to_vec(),
             version: SCRIPT_VERSION,
             source: source.to_owned(),
             profile: ScriptProfile::Interactive {
@@ -824,16 +831,17 @@ impl ScriptInvocations {
                 }
                 ScriptStepReply::Failed {
                     code,
+                    library_id,
                     line,
                     message,
                 } => {
-                    if line == Some(0)
+                    if !request.accepts_diagnostic_location(library_id.as_deref(), line)
                         || message.is_empty()
                         || message.len() > MAX_SCRIPT_DIAGNOSTIC_BYTES
                     {
                         return Err(invalid_reply());
                     }
-                    return Err(step_failure(code, line));
+                    return Err(step_failure(code, library_id.as_deref(), line));
                 }
                 ScriptStepReply::Emitted { .. } => {
                     return Err(invalid_reply());
@@ -878,7 +886,11 @@ fn deadline_error() -> ScriptResultError {
     )
 }
 
-fn step_failure(code: ScriptErrorCode, line: Option<u32>) -> ScriptResultError {
+fn step_failure(
+    code: ScriptErrorCode,
+    library_id: Option<&str>,
+    line: Option<u32>,
+) -> ScriptResultError {
     use ScriptErrorPhase::*;
     let (phase, message) = match code {
         ScriptErrorCode::Syntax => (Compile, "Python could not compile the script."),
@@ -895,6 +907,9 @@ fn step_failure(code: ScriptErrorCode, line: Option<u32>) -> ScriptResultError {
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned));
     let mut error = diagnostic(phase, code.as_deref().unwrap_or("STEP_FAILED"), message);
+    if let (Some(id), Some(number)) = (library_id, line) {
+        error.message = format!("{message} Preamble {id}.py:{number}.");
+    }
     error.line = line;
     error
 }

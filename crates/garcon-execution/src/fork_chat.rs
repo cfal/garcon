@@ -261,6 +261,7 @@ pub(crate) fn stale_managed_fork_project() -> CommandValidationError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ForkFidelity {
+    RequiredNativeWhole,
     Ordinary {
         allow_handoff_fork: bool,
     },
@@ -384,7 +385,7 @@ impl ForkChatService {
                 }
                 Some((transcript_view_id.as_str(), *anchor_ordinal))
             }
-            ForkFidelity::Ordinary { .. } => None,
+            ForkFidelity::Ordinary { .. } | ForkFidelity::RequiredNativeWhole => None,
         };
         signal.check()?;
         let started_at = self.clock.now_ms();
@@ -534,6 +535,14 @@ impl ForkChatService {
                     }
                 }
             }
+        }
+        if fidelity == ForkFidelity::RequiredNativeWhole && native.is_none() {
+            signal.check()?;
+            return Err(native_point_refused(
+                ErrorCode::OPERATION_UNSUPPORTED,
+                "The source chat cannot be forked natively",
+            )
+            .into());
         }
         if let Err(error) = signal
             .check()
@@ -849,7 +858,7 @@ impl ForkChatService {
             ForkFidelity::RequiredNativePoint { .. } => {
                 Box::new(NativeForkMaterializationUnknown { source: unresolved })
             }
-            ForkFidelity::Ordinary { .. } => unresolved,
+            ForkFidelity::Ordinary { .. } | ForkFidelity::RequiredNativeWhole => unresolved,
         }
     }
 
@@ -1015,6 +1024,7 @@ fn fork_entry(
         carry_over_segments: vec![],
         carry_over_migration_quarantine: None,
         parent_chat_id: None,
+        script_launch: None,
         lineage: Some(ChatLineage {
             source_chat_id: source_chat_id.clone(),
             kind: ChatLineageKind::Fork,
@@ -1027,5 +1037,55 @@ fn fork_entry(
         },
         last_read_at: garcon_js::OptionalNullable::ABSENT,
         ..source.clone()
+    }
+}
+
+#[cfg(test)]
+mod whole_fork_tests {
+    use super::*;
+    #[tokio::test]
+    async fn required_whole_fork_never_silently_seeds_a_handoff() {
+        use tests::{ForkMode, TARGET, fixture};
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                for (mode, fidelity, succeeds) in [
+                    (
+                        ForkMode::Unsupported,
+                        ForkFidelity::RequiredNativeWhole,
+                        false,
+                    ),
+                    (
+                        ForkMode::Unmaterialized,
+                        ForkFidelity::RequiredNativeWhole,
+                        false,
+                    ),
+                    (
+                        ForkMode::Unsupported,
+                        ForkFidelity::Ordinary {
+                            allow_handoff_fork: true,
+                        },
+                        true,
+                    ),
+                    (ForkMode::Native, ForkFidelity::RequiredNativeWhole, true),
+                ] {
+                    let root = tempfile::tempdir().unwrap();
+                    let (service, _, source) = fixture(root.path(), mode, true).await;
+                    let target = ChatId::parse_str(TARGET).unwrap();
+                    let token = tokio_util::sync::CancellationToken::new();
+                    let result = service
+                        .create(ForkChatInput {
+                            source: &source.entry,
+                            source_chat_id: &source.id,
+                            target_chat_id: &target,
+                            signal: TranscriptReadSignal::new(&token),
+                            up_to_ordinal: None,
+                            fidelity,
+                        })
+                        .await;
+                    assert_eq!(result.is_ok(), succeeds);
+                    assert_eq!(service.registry.has_chat(TARGET), succeeds);
+                }
+            })
+            .await;
     }
 }

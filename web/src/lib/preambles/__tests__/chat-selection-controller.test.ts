@@ -214,6 +214,81 @@ describe('ChatPreambleSelectionController', () => {
 		expect(controller.draftIds).toEqual([ID_B]);
 	});
 
+	it('refreshes a catalog revision again after a failed save supersedes its GET', async () => {
+		const pending = Promise.withResolvers<ChatPreambleSelectionTargetResponse>();
+		const initial = loadResponse([ID_A], 3);
+		const updated = { ...initial, projection: { ...initial.projection, catalogRevision: 2 } };
+		const load = vi.fn<LoadPort>()
+			.mockResolvedValueOnce(initial)
+			.mockReturnValueOnce(pending.promise)
+			.mockResolvedValueOnce(updated);
+		const save = vi.fn<SavePort>().mockRejectedValueOnce(new Error('Save failed'));
+		const { controller } = makeController({ load, save });
+		await controller.open({ chatId: CHAT_ID, transcriptViewId: VIEW_ID });
+		controller.add(ID_B);
+		const refresh = controller.refreshCatalogProjection(2);
+		await controller.refreshCatalogProjection(2);
+		expect(load).toHaveBeenCalledTimes(2);
+		expect(await controller.save()).toBe(false);
+		pending.resolve(updated);
+		await refresh;
+		expect(controller.projection?.catalogRevision).toBe(1);
+		await controller.refreshCatalogProjection(2);
+		expect(load).toHaveBeenCalledTimes(3);
+		expect(controller.projection?.catalogRevision).toBe(2);
+		expect(controller.draftIds).toEqual([ID_A, ID_B]);
+		expect(controller.error).toBe('Save failed');
+		expect(controller.canSave).toBe(true);
+	});
+
+	it('clears a recovered catalog error without clearing a save error or losing edits', async () => {
+		const load = vi.fn<LoadPort>()
+			.mockResolvedValueOnce(loadResponse([ID_A], 3))
+			.mockRejectedValueOnce(new Error('Catalog unavailable'))
+			.mockResolvedValueOnce({
+				...loadResponse([ID_A], 3),
+				projection: { catalogRevision: 3, eligiblePreambles: [], unavailable: [{ id: ID_A, reason: 'missing' }] },
+			});
+		const save = vi.fn<SavePort>().mockRejectedValueOnce(new Error('Save failed'));
+		const { controller } = makeController({ load, save });
+		await controller.open({ chatId: CHAT_ID, transcriptViewId: VIEW_ID });
+		controller.add(ID_B);
+		await controller.save();
+		await controller.refreshCatalogProjection(2);
+		await controller.refreshCatalogProjection(2);
+		expect(load).toHaveBeenCalledTimes(2);
+		expect(controller.projectionError).toBe('Catalog unavailable');
+		expect(controller.error).toBe('Save failed');
+		await controller.refreshCatalogProjection(3);
+		expect(controller.projectionError).toBeNull();
+		expect(controller.error).toBe('Save failed');
+		expect(controller.projection?.catalogRevision).toBe(3);
+		expect(controller.baseRevision).toBe(3);
+		expect(controller.draftIds).toEqual([ID_A, ID_B]);
+		expect(controller.dirty).toBe(true);
+	});
+
+	it('updates only the projection on catalog changes and keeps dirty selection conflicts explicit', async () => {
+		const load = vi.fn<LoadPort>()
+			.mockResolvedValueOnce(loadResponse([ID_A], 3))
+			.mockResolvedValueOnce({
+				...loadResponse([ID_A], 3),
+				projection: { catalogRevision: 2, eligiblePreambles: [], unavailable: [{ id: ID_A, reason: 'out-of-scope' }] },
+			})
+			.mockResolvedValueOnce(loadResponse([ID_B], 4));
+		const { controller } = makeController({ load });
+		await controller.open({ chatId: CHAT_ID, transcriptViewId: VIEW_ID });
+		controller.add(ID_B);
+		await controller.refreshCatalogProjection(2);
+		expect(controller.projection?.catalogRevision).toBe(2);
+		expect(controller.conflict).toBeNull();
+		expect(controller.draftIds).toEqual([ID_A, ID_B]);
+		await controller.refreshCatalogProjection(3);
+		expect(controller.conflict).toEqual({ revision: 4 });
+		expect(controller.baseRevision).toBe(3);
+		expect(controller.draftIds).toEqual([ID_A, ID_B]);
+	});
+
 	it('refreshes on reconnect while preserving a dirty draft', async () => {
 		const load = vi.fn<LoadPort>()
 			.mockResolvedValueOnce(loadResponse([], 0))

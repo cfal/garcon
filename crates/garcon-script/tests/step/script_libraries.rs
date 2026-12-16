@@ -1,0 +1,287 @@
+use garcon_contract::script::{
+    SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptErrorCode, ScriptOutcome, ScriptProfile,
+    ScriptReturn, ScriptStepReply, ScriptStepRequest,
+};
+use garcon_contract::script_library::{
+    MAX_LIBRARY_BYTES, MAX_SELECTED_BYTES, ScriptLibrary, parse_library,
+};
+use garcon_script::Interrupt;
+use serde_json::{Value, json};
+
+const MANAGER: &str = include_str!("../../../../docs/examples/garcon-manager.py");
+const AMP: &str = include_str!("../../../../docs/examples/garcon-amp.py");
+const TEAM: &str = "11111111-1111-4111-8111-111111111111";
+const PANEL: &str = "22222222-2222-4222-8222-222222222222";
+const CHILD: &str = "1700000000000001";
+
+fn selected(source: &str, id: &str, group: &str) -> ScriptLibrary {
+    assert!(source.len() <= MAX_LIBRARY_BYTES);
+    parse_library(source).unwrap().select(id, group).unwrap()
+}
+
+fn request(source: &str, libraries: Vec<ScriptLibrary>) -> ScriptStepRequest {
+    assert!(libraries.iter().map(|lib| lib.source.len()).sum::<usize>() <= MAX_SELECTED_BYTES);
+    ScriptStepRequest {
+        version: SCRIPT_VERSION,
+        profile: ScriptProfile::Interactive {
+            args: None,
+            persist: None,
+        },
+        source: source.into(),
+        libraries,
+        answers: vec![],
+    }
+}
+
+fn evaluate(script: &ScriptStepRequest) -> ScriptStepReply {
+    garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
+    garcon_script::step(script, &Interrupt::new()).unwrap()
+}
+
+fn record(script: &mut ScriptStepRequest, expected: Value, receipt: Value) {
+    let reply = evaluate(script);
+    let ScriptStepReply::Need { index, call } = reply else {
+        panic!("{reply:?}")
+    };
+    assert_eq!(index as usize, script.answers.len());
+    assert_eq!(
+        call,
+        serde_json::from_value::<ScriptCall>(expected).unwrap()
+    );
+    script.answers.push(ScriptAnswer {
+        index,
+        call_digest: call.digest().unwrap(),
+        outcome: ScriptOutcome::Success(serde_json::from_value(receipt).unwrap()),
+    });
+}
+
+fn location(script: &ScriptStepRequest, code: ScriptErrorCode, file: &str, line: u32) {
+    let reply = evaluate(script);
+    let ScriptStepReply::Failed {
+        code: actual,
+        library_id,
+        line: position,
+        message,
+    } = reply
+    else {
+        panic!("{reply:?}")
+    };
+    assert_eq!(actual, code, "{message}");
+    assert_eq!(library_id.as_deref(), (file != "main").then_some(file));
+    assert_eq!(position, Some(line), "{message}");
+    assert!(message.contains(&format!("{file}.py:{line}:")), "{message}");
+    assert!(!message.contains("sensitive"));
+}
+
+#[test]
+fn manager_replays_roster_launch_steering_and_retirement() {
+    let mut script = request(
+        "ROSTER = 'local'\nadd_agent('review', 'Assess')\nmessage_team('review', 'Check')\nreturn remove_agent('review')",
+        vec![selected(MANAGER, TEAM, "default")],
+    );
+    script.profile = ScriptProfile::Interactive {
+        args: None,
+        persist: Some(Default::default()),
+    };
+    record(
+        &mut script,
+        json!({"kind":"list_children","limit":100,"offset":0}),
+        json!({"kind":"list_children","items":[],"page":{"limit":100,"offset":0,"total":0,"hasMore":false}}),
+    );
+    record(
+        &mut script,
+        json!({"kind":"start_chat","prompt":"Assess","ref":"team-review","preambles":[format!("{TEAM}:member")]}),
+        json!({"kind":"start_chat","chat_id":CHILD,"turn_id":"a"}),
+    );
+    record(
+        &mut script,
+        json!({"kind":"resume_chat","chat_id":CHILD,"prompt":"Check","notify":false,"allow_steer":true}),
+        json!({"kind":"resume_chat","chat_id":CHILD,"turn_id":"a","delivery":"steered"}),
+    );
+    record(
+        &mut script,
+        json!({"kind":"retire_child","chat_id":CHILD}),
+        json!({"kind":"retire_child","chat_id":CHILD}),
+    );
+    assert_eq!(
+        evaluate(&script),
+        ScriptStepReply::Done {
+            result: ScriptReturn::Value(serde_json::from_value(json!({"chat_id":CHILD})).unwrap()),
+            persist: Some(serde_json::from_value(json!({"garcon_manager_roster":{}})).unwrap())
+        }
+    );
+    script.answers[1].call_digest = "f".repeat(64);
+    location(&script, ScriptErrorCode::HistoryMismatch, TEAM, 29);
+}
+
+#[test]
+fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
+    let mut script = request(
+        "def specialist(batch, role, task):\n    return 0\nwatch = consult('audit7','Assess')\nreturn read_answer(watch['turns'][0]['chat_id'], 'a', 0)",
+        vec![
+            selected(MANAGER, TEAM, "member"),
+            selected(AMP, PANEL, "default"),
+        ],
+    );
+    let other = "1700000000000002";
+    for (role, id, turn) in [("design", CHILD, "a"), ("testing", other, "b")] {
+        record(
+            &mut script,
+            json!({"kind":"start_chat","prompt":format!("{role}: Assess"),"ref":format!("audit7-{role}")}),
+            json!({"kind":"start_chat","chat_id":id,"turn_id":turn}),
+        );
+    }
+    record(
+        &mut script,
+        json!({"kind":"watch_turns","turns":[{"chat_id":CHILD,"turn_id":"a"},{"chat_id":other,"turn_id":"b"}],"ref":"audit7","archive":false}),
+        json!({"kind":"watch_turns","watch_id":"w"}),
+    );
+    record(
+        &mut script,
+        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","offset":0,"limit_bytes":4096}),
+        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","text":"ok","next_offset":2,"status":"completed","best_effort":false}),
+    );
+    let ScriptStepReply::Done {
+        result: ScriptReturn::Value(answer),
+        persist: None,
+    } = evaluate(&script)
+    else {
+        panic!("missing answer")
+    };
+    assert_eq!(json!(answer)["text"], "ok");
+    script.answers[0].outcome = ScriptOutcome::Refused {
+        message: "sensitive".into(),
+    };
+    location(&script, ScriptErrorCode::HostRefused, PANEL, 2);
+}
+
+#[test]
+fn member_only_sees_its_role_and_replays_without_persistence() {
+    let mut script = request(
+        "return message_manager('ready')",
+        vec![
+            selected(MANAGER, TEAM, "member"),
+            selected(AMP, PANEL, "default"),
+        ],
+    );
+    record(
+        &mut script,
+        json!({"kind":"reply_parent","body":"ready"}),
+        json!({"kind":"reply_parent","turn_id":"a","delivery":"steered"}),
+    );
+    assert_eq!(
+        evaluate(&script),
+        ScriptStepReply::Done {
+            result: ScriptReturn::Value(
+                serde_json::from_value(json!({"turn_id":"a","delivery":"steered"})).unwrap()
+            ),
+            persist: None
+        }
+    );
+    script.answers.clear();
+    for source in [
+        "return garcon_manager_init()",
+        "return specialist('x','y','z')",
+        "return persist",
+    ] {
+        script.source = source.into();
+        location(&script, ScriptErrorCode::Syntax, "main", 1);
+    }
+    script.source = "return message_manager(' ')".into();
+    location(&script, ScriptErrorCode::InvalidArgument, TEAM, 47);
+}
+
+#[test]
+fn replayed_library_calls_do_not_own_later_failures() {
+    let mut script = request(
+        "message_manager('ready')",
+        vec![selected(MANAGER, TEAM, "member")],
+    );
+    script.profile = ScriptProfile::Interactive {
+        args: None,
+        persist: Some(Default::default()),
+    };
+    record(
+        &mut script,
+        json!({"kind":"reply_parent","body":"ready"}),
+        json!({"kind":"reply_parent","turn_id":"a","delivery":"steered"}),
+    );
+    for (suffix, code, line) in [
+        ("return (1, 2)", ScriptErrorCode::InvalidArgument, 1),
+        ("persist['bad'] = None", ScriptErrorCode::InvalidPersist, 1),
+        ("return str({})", ScriptErrorCode::InvalidArgument, 2),
+        ("return 'bad' % 1", ScriptErrorCode::InvalidArgument, 2),
+    ] {
+        script.source = format!("message_manager('ready')\n{suffix}");
+        location(&script, code, "main", line);
+    }
+    script.source = "return report()".into();
+    for expr in ["str({})", "'bad' % 1", "reply_parent((1, 2))"] {
+        let source = format!(
+            "def report():\n    reply_parent('ready')\n    return {expr}\npreamble(name='Test', groups={{'default': {{'exports': [report]}}}})"
+        );
+        script.libraries = vec![selected(&source, TEAM, "default")];
+        location(&script, ScriptErrorCode::InvalidArgument, TEAM, 3);
+    }
+}
+
+#[test]
+fn manager_diagnostics_use_the_original_file_after_role_filtering() {
+    let mut script = request(
+        "return message_team('sensitive', 'check')",
+        vec![
+            selected(AMP, PANEL, "default"),
+            selected(MANAGER, TEAM, "default"),
+        ],
+    );
+    location(&script, ScriptErrorCode::Syntax, TEAM, 15);
+    script.profile = ScriptProfile::Interactive {
+        args: None,
+        persist: Some(Default::default()),
+    };
+    location(&script, ScriptErrorCode::Runtime, TEAM, 35);
+    script.source = "return message_manager('ready')".into();
+    location(&script, ScriptErrorCode::Syntax, "main", 1);
+}
+
+#[test]
+fn inline_reporter_replays_from_the_documented_declaration() {
+    let example = include_str!("../../../../docs/garcon-script-preambles.md")
+        .split_once("```python\n")
+        .unwrap()
+        .1
+        .split_once("\n```")
+        .unwrap()
+        .0;
+    let mut script = request(
+        "return report('ready')",
+        vec![selected(example, TEAM, "default")],
+    );
+    record(
+        &mut script,
+        json!({"kind":"reply_parent","body":"ready"}),
+        json!({"kind":"reply_parent","turn_id":"a","delivery":"steered"}),
+    );
+    assert!(matches!(
+        evaluate(&script),
+        ScriptStepReply::Done {
+            result: ScriptReturn::Value(_),
+            persist: None
+        }
+    ));
+    script.source = "return report('changed')".into();
+    location(&script, ScriptErrorCode::HistoryMismatch, TEAM, 2);
+}
+
+#[test]
+fn untrusted_library_paths_cannot_become_diagnostic_names() {
+    let mut member = selected(MANAGER, TEAM, "member");
+    member.id = "../sensitive".into();
+    let script = request("return message_manager('ready')", vec![member]);
+    let reply = evaluate(&script);
+    let ScriptStepReply::Failed { message, .. } = reply else {
+        panic!("{reply:?}")
+    };
+    assert!(!message.contains("sensitive"));
+    assert!(!message.contains(".."));
+}

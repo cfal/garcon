@@ -55,6 +55,7 @@ fn preamble(id: &str, body: &str, enabled: bool) -> Preamble {
     Preamble {
         id: id.into(),
         definition: PreambleDefinition {
+            script: None,
             enabled,
             title: body.into(),
             snippet_short_name: None,
@@ -237,7 +238,8 @@ async fn applies_the_saved_selection_order_skipping_missing_and_including_manual
 }
 
 #[tokio::test]
-async fn explicit_script_selection_renders_only_for_enabled_interactive_input() {
+async fn script_guidance_follows_the_admitted_turn_profile_and_preserves_text() {
+    use garcon_base::reference_retention::ReferenceLease;
     use garcon_execution::preamble_selection::StoredPreambleSelection;
     use garcon_js::ManualClock;
     use garcon_stores::preambles::setup::{
@@ -256,14 +258,28 @@ async fn explicit_script_selection_renders_only_for_enabled_interactive_input() 
                 .unwrap();
             let catalog = store.snapshot();
             let marker = catalog.preambles.last().unwrap();
+            let mut library = preamble(SECOND, "Synthetic library", false);
+            library.definition.content.clear();
+            library.definition.script = Some(r#"def example_role(body):
+    return body
+
+preamble(name="Synthetic library", groups={"default": {"guidance": "Role guidance", "exports": [example_role]}})
+"#.parse().unwrap());
+            for entry in [preamble(PREAMBLE, "Ordinary text", false), library] {
+                store.create(entry, store.revision(), Rc::new(|_, _| Ok(ReferenceLease::new(|| {})))).await.unwrap();
+            }
             let allow = Rc::new(Cell::new(true));
             f.adapter.preambles =
                 Rc::new(StoredPreambleSelection::new(store).with_script_guidance({
                     let allow = allow.clone();
                     move |chat_id, profile| {
                         assert_eq!(chat_id, CHAT);
-                        assert_eq!(profile, ScriptTurnProfile::Interactive);
-                        allow.get().then(|| "return chat_id()".to_owned())
+                        let guidance = match profile {
+                            ScriptTurnProfile::Interactive => "return chat_id()",
+                            ScriptTurnProfile::Unattended => "Unattended guidance",
+                            ScriptTurnProfile::EmitOnly => panic!("unexpected script guidance"),
+                        };
+                        allow.get().then(|| guidance.to_owned())
                     }
                 }));
             f.arm(boundary(), 1, &[&marker.id]);
@@ -275,17 +291,17 @@ async fn explicit_script_selection_renders_only_for_enabled_interactive_input() 
             assert!(f.prefix("disabled").is_empty());
 
             allow.set(true);
-            for (index, (name, profile)) in [
-                ("managed", ScriptTurnProfile::Interactive),
-                ("cli", ScriptTurnProfile::Interactive),
-                ("unattended", ScriptTurnProfile::Unattended),
-                ("emit-only", ScriptTurnProfile::EmitOnly),
+            for (index, (name, profile, scripts)) in [
+                ("managed", ScriptTurnProfile::Interactive, false),
+                ("cli", ScriptTurnProfile::Interactive, true),
+                ("unattended", ScriptTurnProfile::Unattended, true),
+                ("emit-only", ScriptTurnProfile::EmitOnly, false),
             ]
             .into_iter()
             .enumerate()
             {
                 let revision = 3 + index as u64;
-                f.arm(selection(revision), revision, &[&marker.id]);
+                f.arm(selection(revision), revision, &[PREAMBLE, &marker.id, SECOND]);
                 assert!(
                     f.admit_with(name, "Synthetic input", false, |options| {
                         options.script_profile = profile;
@@ -300,7 +316,12 @@ async fn explicit_script_selection_renders_only_for_enabled_interactive_input() 
                     .await
                     .unwrap()
                 );
-                assert!(f.prefix(name).is_empty(), "{name}");
+                let prefix = f.prefix(name);
+                assert!(prefix.contains("Ordinary text"), "{name}");
+                for expected in ["Unattended guidance", "Role guidance", "example_role(body)"] {
+                    assert_eq!(prefix.contains(expected), scripts, "{name}: {expected}");
+                }
+                assert!(!prefix.contains("return chat_id()"), "{name}");
             }
             f.arm(selection(7), 7, &[]);
             assert!(
@@ -670,6 +691,108 @@ async fn individual_and_catalog_auth_share_the_no_auth_status_and_preserve_readi
                 as_domain_error(error.as_ref()).unwrap().code,
                 ErrorCode::EXECUTOR_UNAVAILABLE
             );
+        })
+        .await;
+}
+
+struct RevokingAdoption {
+    inner: Rc<dyn TranscriptViewAdoption>,
+    authorized: Rc<Cell<bool>>,
+}
+
+impl TranscriptViewAdoption for RevokingAdoption {
+    fn ensure<'a>(
+        &'a self,
+        key: &'a garcon_ledger::store::LedgerKey,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        Box::pin(async move {
+            let view = self.inner.ensure(key, signal).await?;
+            tokio::task::yield_now().await;
+            assert!(self.authorized.replace(false));
+            Ok(view)
+        })
+    }
+}
+
+#[tokio::test]
+async fn script_revocation_during_adoption_preserves_input_and_preamble_state() {
+    use garcon_base::keyed_lock::LockAborted;
+    use garcon_execution::{control_state::ScriptControlCheck, event_bus::TurnEventMetadata};
+
+    LocalSet::new()
+        .run_until(async {
+            for command in [
+                UserInputCommandType::ChatStart,
+                UserInputCommandType::AgentRun,
+                UserInputCommandType::Steer,
+            ] {
+                let mut f = Fixture::new().await;
+                f.arm(boundary(), 1, &[PREAMBLE]);
+                f.catalog(vec![preamble(PREAMBLE, "selected body", false)]);
+                if command == UserInputCommandType::Steer {
+                    f.adapter
+                        .registry
+                        .events()
+                        .track_turn(
+                            CHAT,
+                            &TurnEventMetadata {
+                                turn_id: Some(ID.into()),
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                }
+                let authorized = Rc::new(Cell::new(true));
+                let adoption = f.adapter.adoption.clone();
+                f.adapter.adoption = Rc::new(RevokingAdoption {
+                    inner: adoption.clone(),
+                    authorized: authorized.clone(),
+                });
+                let guard = ScriptControlCheck::new(move || authorized.get());
+                assert!(guard.is_current());
+                let error = f
+                    .admit_with(ID, "continue", false, |options| {
+                        options.command_type = Some(command);
+                        options.script_control_guard = Some(guard.clone());
+                    })
+                    .await
+                    .unwrap_err();
+                assert!(!guard.is_current());
+                assert!(error.is::<LockAborted>(), "{command:?}: {error}");
+                assert!(f.rows().is_empty());
+                assert!(
+                    f.adapter
+                        .service
+                        .take_prepared_input(CHAT, Some(ID))
+                        .is_none()
+                );
+                assert!(
+                    !f.adapter
+                        .service
+                        .has_preamble_boundary_proof(CHAT, &boundary())
+                        .unwrap()
+                );
+                assert_eq!(f.pending(), Some(boundary()));
+
+                f.adapter.adoption = adoption;
+                assert!(
+                    f.admit_with(ID, "continue", false, |options| {
+                        options.command_type = Some(command);
+                        options.script_control_guard = Some(ScriptControlCheck::new(|| true));
+                    })
+                    .await
+                    .unwrap()
+                );
+                if command == UserInputCommandType::Steer {
+                    assert_eq!(f.boundaries(), [None]);
+                    assert_eq!(f.pending(), Some(boundary()));
+                } else {
+                    assert_eq!(f.boundaries(), [Some(boundary())]);
+                    assert!(f.pending().is_none());
+                    assert!(f.prefix(ID).contains("selected body"));
+                }
+            }
         })
         .await;
 }

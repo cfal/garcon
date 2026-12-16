@@ -950,6 +950,15 @@ async fn rejects_mismatched_persisted_published_workflow_consent_without_claimin
     assert!(reopened.has_pending_workflow_start(ID));
     assert_eq!(reopened.get(ID), claim.next_scheduled_prompt);
 
+    let now = parse_iso_timestamp(SECOND).unwrap();
+    assert!(!reopened.reconcile_missed(now, false).await.unwrap().changed);
+    let disabled = reopened.reconcile_missed(now, true).await.unwrap();
+    assert!(disabled.changed);
+    assert!(disabled.events.is_empty());
+    assert!(!reopened.get(ID).unwrap().enabled);
+    assert!(reopened.has_pending_workflow_start(ID));
+    assert!(!reopened.reconcile_missed(now, true).await.unwrap().changed);
+
     let mut missing = unclaimed.clone();
     missing.as_object_mut().unwrap().remove("workflowGrants");
     assert_stored_consent_refused(&workspace, "missing published grant", &missing).await;
@@ -1018,6 +1027,78 @@ fn workflow_chat_prompt(id: &str) -> (ScheduledPrompt, WorkflowPromptGrant) {
         ..prompt(id, FIRST)
     };
     (chat_prompt, grant)
+}
+
+#[test]
+fn chat_positions_preserve_store_order_and_include_disabled_schedules() {
+    let workspace = tempfile::tempdir().unwrap();
+    let store = store(&workspace);
+    let (mut other, _) = workflow_chat_prompt("other");
+    let ScheduledPromptTarget::ExistingChat(target) = &mut other.target else {
+        unreachable!()
+    };
+    target.chat_id = "456".into();
+    let (mut disabled, _) = workflow_chat_prompt("a");
+    disabled.enabled = false;
+    store.file.borrow_mut().prompts = vec![
+        workflow_chat_prompt("z").0,
+        prompt("new", FIRST),
+        other,
+        disabled,
+    ];
+    assert_eq!(store.positions_for_chat("123", None), [0, 3]);
+    assert_eq!(store.positions_for_chat("456", None), [2]);
+    assert!(store.positions_for_chat("123", Some("other")).is_empty());
+    assert_eq!(store.positions_for_chat("123", Some("a")), [3]);
+    let revision = store.revision();
+    assert_eq!(store.project_at(revision, 3, |p| p.enabled), Some(false));
+    store.file.borrow_mut().revision += 1;
+    assert_eq!(store.project_at(revision, 3, |p| p.enabled), None);
+}
+
+#[tokio::test]
+async fn checked_reconciliation_admits_once_even_when_the_current_minute_is_excluded() {
+    let workspace = tempfile::tempdir().unwrap();
+    let store = store(&workspace);
+    store.init().await.unwrap();
+    store.create(prompt("current", SECOND), 0).await.unwrap();
+    let now = parse_iso_timestamp(SECOND).unwrap() + 123;
+    let admissions = Cell::new(0);
+    let admit = || {
+        admissions.set(admissions.get() + 1);
+        Ok(())
+    };
+    let unchanged = store
+        .reconcile_missed_checked(now, false, admit)
+        .await
+        .unwrap();
+    assert!(!unchanged.changed);
+    assert!(unchanged.events.is_empty());
+    assert_eq!(admissions.get(), 1);
+    assert_eq!(store.revision(), 1);
+    assert!(
+        store
+            .reconcile_missed_checked(now, false, || Err(workflow_consent_error().into()))
+            .await
+            .is_err()
+    );
+    let changed = store
+        .reconcile_missed_checked(now, true, admit)
+        .await
+        .unwrap();
+    assert!(changed.changed);
+    assert_eq!(changed.events.len(), 1);
+    assert_eq!(admissions.get(), 2);
+    assert_eq!(store.revision(), 2);
+    assert!(store.get("current").is_none());
+    store.durability_unknown.set(true);
+    assert!(
+        store
+            .reconcile_missed_checked(now, true, admit)
+            .await
+            .is_err()
+    );
+    assert_eq!(admissions.get(), 2);
 }
 
 #[tokio::test]

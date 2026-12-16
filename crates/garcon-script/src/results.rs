@@ -1,7 +1,10 @@
+use garcon_contract::chat_id::ChatId;
 use garcon_contract::chat_search::ChatSearchResponse;
-use garcon_contract::chat_types::ChatMessage;
+use garcon_contract::chat_types::{ChatMessage, ToolUseChatMessage};
 use garcon_contract::garcon_ticket_result::TicketMutationReceipt;
-use garcon_contract::script::{SCRIPT_MAX_DEPTH, ScriptCall, ScriptCallResult};
+use garcon_contract::script::{
+    SCRIPT_MAX_DEPTH, ScriptCall, ScriptCallResult, ScriptExportChatResult,
+};
 use garcon_contract::ticket_commands::TicketReadPayload;
 use garcon_contract::workflow_workspace::WorkflowTicketReadResult;
 use garcon_contract::workspace_reads::{ListChatsPage, ReadChatWindow};
@@ -15,16 +18,29 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
     use ScriptCall as Call;
     use ScriptCallResult as Answer;
     match (call, answer) {
-        (Call::StartAgent(_), Answer::StartAgent(turn)) if valid_id(&turn.turn_id) => direct(turn),
-        (Call::ResumeAgent(request), Answer::ResumeAgent(turn))
-            if request.chat_id == turn.chat_id && valid_id(&turn.turn_id) =>
+        (Call::ReplyParent(_), Answer::ReplyParent(result)) if result.is_valid() => direct(result),
+        (Call::WatchTurns(_), Answer::WatchTurns(result)) if result.is_valid() => direct(result),
+        (Call::GetTurn(request), Answer::GetTurn(result)) if result.matches_request(request) => {
+            direct(result)
+        }
+        (Call::StartChat(_), Answer::StartChat(turn))
+            if turn.is_valid() && turn.delivery.is_none() =>
         {
             direct(turn)
         }
-        (Call::StopAgent(request), Answer::StopAgent(stopped))
-            if request.chat_id == stopped.chat_id && request.remove == stopped.removed =>
+        (Call::ResumeChat(request), Answer::ResumeChat(turn))
+            if request.chat_id == turn.chat_id
+                && turn.is_valid()
+                && request.allow_steer == turn.delivery.is_some() =>
         {
-            direct(stopped)
+            direct(turn)
+        }
+        (Call::RetireChild(request), Answer::RetireChild(receipt))
+        | (Call::StopChat(request), Answer::StopChat(receipt))
+        | (Call::DeleteChat(request), Answer::DeleteChat(receipt))
+            if request.chat_id == receipt.chat_id =>
+        {
+            direct(receipt)
         }
         (Call::SendMessage(request), Answer::SendMessage { recipients })
             if recipients
@@ -34,15 +50,7 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(recipients)
         }
-        (Call::Schedule(request), Answer::Schedule(result))
-            if valid_id(&result.schedule_id)
-                && request.interval_minutes == result.interval_minutes
-                && request.end_at == result.end_at
-                && request.busy == result.busy =>
-        {
-            direct(result)
-        }
-        (Call::Children { limit, offset }, Answer::Children(page))
+        (Call::ListChildren { limit, offset }, Answer::ListChildren(page))
             if valid_page(page, *limit, *offset) =>
         {
             projected(page)
@@ -59,6 +67,111 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         }
         (Call::ReadChat(request), Answer::ReadChat(window)) if window.matches_request(request) => {
             read_window_data(window)
+        }
+        (Call::AddRow(input), Answer::AddRow(result))
+            if result.is_valid() && matches_chat(input.chat_id.as_ref(), &result.chat_id) =>
+        {
+            direct(result)
+        }
+        (Call::ChatStatus(input), Answer::ChatStatus(result))
+            if result.is_valid() && matches_chat(input.chat_id.as_ref(), &result.chat_id) =>
+        {
+            direct(result)
+        }
+        (Call::ListAgents(input), Answer::ListAgents(result))
+            if result.is_valid()
+                && discovery_page(
+                    input.limit,
+                    input.offset,
+                    result.items.len(),
+                    result.next_offset,
+                ) =>
+        {
+            direct(result)
+        }
+        (Call::ListModels(input), Answer::ListModels(result))
+            if result.is_valid()
+                && discovery_page(
+                    input.limit,
+                    input.offset,
+                    result.items.len(),
+                    result.next_offset,
+                ) =>
+        {
+            direct(result)
+        }
+        (Call::RenameChat(input), Answer::RenameChat(result))
+            if matches_chat(input.chat_id.as_ref(), &result.chat_id) =>
+        {
+            direct(result)
+        }
+        (Call::ArchiveChat(input), Answer::ArchiveChat(result))
+        | (Call::UnarchiveChat(input), Answer::UnarchiveChat(result))
+        | (Call::PinChat(input), Answer::PinChat(result))
+        | (Call::UnpinChat(input), Answer::UnpinChat(result))
+            if matches_chat(input.chat_id.as_ref(), &result.chat_id) =>
+        {
+            direct(result)
+        }
+        (Call::SetChatTags(input), Answer::SetChatTags(result))
+            if matches_chat(input.chat_id.as_ref(), &result.chat_id) =>
+        {
+            direct(result)
+        }
+        (Call::ListSchedules(input), Answer::ListSchedules(result))
+            if input
+                .limit
+                .is_none_or(|limit| result.items.len() <= limit as usize)
+                && result.items.len()
+                    <= result
+                        .total
+                        .saturating_sub(input.offset.unwrap_or_default() as usize) =>
+        {
+            direct(result)
+        }
+        (Call::GetSchedule(input), Answer::GetSchedule(result))
+            if input.schedule_id == result.schedule_id && result.is_valid() =>
+        {
+            direct(result)
+        }
+        (Call::ScheduleHistory(input), Answer::ScheduleHistory(result))
+            if input
+                .limit
+                .is_none_or(|limit| result.items.len() <= limit as usize)
+                && input
+                    .schedule_id
+                    .as_ref()
+                    .is_none_or(|id| result.items.iter().all(|item| &item.schedule_id == id)) =>
+        {
+            direct(result)
+        }
+        (Call::CreateSchedule(_), Answer::CreateSchedule(result)) if result.is_valid() => {
+            direct(result)
+        }
+        (Call::UpdateSchedule(input), Answer::UpdateSchedule(result))
+            if input.schedule_id == result.schedule_id =>
+        {
+            direct(result)
+        }
+        (Call::EnableSchedule(input), Answer::EnableSchedule(result))
+        | (Call::DisableSchedule(input), Answer::DisableSchedule(result))
+        | (Call::DeleteSchedule(input), Answer::DeleteSchedule(result))
+            if input.schedule_id == result.schedule_id =>
+        {
+            direct(result)
+        }
+        (Call::ExportChat(input), Answer::ExportChat(result))
+            if valid_document_page(input.chat_id.as_ref(), input.limit_bytes, result) =>
+        {
+            direct(result)
+        }
+        (Call::ExportHandoff(input), Answer::ExportHandoff(result))
+            if valid_document_page(input.chat_id.as_ref(), input.limit_bytes, result) =>
+        {
+            direct(result)
+        }
+        (Call::ForkChat(input), Answer::ForkChat(result)) if input.chat_id != result.chat_id => {
+            direct(result)
         }
         (Call::TicketWrite { .. }, Answer::TicketWrite(receipt)) => projected(receipt),
         (
@@ -111,6 +224,14 @@ fn projected_data(value: &impl Serialize) -> serde_json::Result<Json> {
     serde_json::to_value(value).map(project)
 }
 
+fn project_tool(tool: &ToolUseChatMessage, fields: &mut serde_json::Map<String, Json>) {
+    if let ToolUseChatMessage::External { namespace, .. } = tool
+        && namespace.is_null()
+    {
+        fields.remove("namespace");
+    }
+}
+
 pub fn read_window_data<Id: Serialize>(window: &ReadChatWindow<Id>) -> Conversion<Json> {
     let rows = window
         .messages
@@ -120,6 +241,15 @@ pub fn read_window_data<Id: Serialize>(window: &ReadChatWindow<Id>) -> Conversio
                 serde_json::to_value(&row.message).map_err(|_| "invalid host result")?;
             if let Some(fields) = message.as_object_mut() {
                 match &row.message {
+                    ChatMessage::ToolUse(tool) => project_tool(tool, fields),
+                    ChatMessage::PermissionRequest(request) => {
+                        if let Some(tool) = fields
+                            .get_mut("requestedTool")
+                            .and_then(Json::as_object_mut)
+                        {
+                            project_tool(&request.requested_tool, tool);
+                        }
+                    }
                     ChatMessage::CommandOutput(output) if output.context.is_none() => {
                         fields.remove("context");
                     }
@@ -177,8 +307,30 @@ pub(crate) fn plain_data(value: &Json, depth: usize) -> bool {
     }
 }
 
-fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
+fn valid_document_page(
+    target: Option<&ChatId>,
+    limit: Option<u32>,
+    result: &ScriptExportChatResult,
+) -> bool {
+    matches_chat(target, &result.chat_id)
+        && limit.is_none_or(|bytes| result.document.len() <= bytes as usize)
+        && result.document.len() as u64 <= result.total_bytes
+}
+
+fn matches_chat(target: Option<&ChatId>, actual: &str) -> bool {
+    target.is_none_or(|id| id.as_str() == actual)
+}
+
+fn discovery_page(
+    limit: Option<u32>,
+    offset: Option<u32>,
+    count: usize,
+    next: Option<u32>,
+) -> bool {
+    limit.is_none_or(|limit| count <= limit as usize)
+        && next.is_none_or(|next| {
+            count > 0 && offset.unwrap_or_default().checked_add(count as u32) == Some(next)
+        })
 }
 
 fn valid_page(list: &ListChatsPage, limit: u32, offset: u64) -> bool {

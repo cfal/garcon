@@ -1,3 +1,6 @@
+pub(crate) mod document_page;
+pub use document_page::DocumentPageRequest;
+use garcon_contract::script::ScriptExportChatResult;
 use std::{cell::OnceCell, path::PathBuf};
 
 use garcon_base::task_worker::{TaskFailure, TaskWorker, TaskWorkerResult};
@@ -9,7 +12,9 @@ use garcon_stores::shares::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::transcript_export::{TranscriptExportDocumentRequest, render_stored_export};
+use crate::transcript_export::{
+    TranscriptExportDocumentRequest, render_export_response, render_stored_export,
+};
 use crate::{diagnostics::transcript_work_busy, shares::upgrade_share};
 
 pub struct TranscriptRenderingWorker {
@@ -19,12 +24,14 @@ pub struct TranscriptRenderingWorker {
 }
 
 enum RenderTask {
+    Page(DocumentPageRequest, TranscriptExportDocumentRequest),
     Export(TranscriptExportDocumentRequest),
     Share(ShareSnapshotHeader, u64, RenderShareRows),
     Upgrade(String, ShareSnapshotFormat, Vec<u8>),
 }
 
 enum Rendered {
+    Page(Option<ScriptExportChatResult>),
     Export(Vec<u8>),
     Share(Option<Box<RenderedShareSnapshot>>),
 }
@@ -35,6 +42,10 @@ fn render(
     stop: &CancellationToken,
 ) -> Result<Rendered, TaskFailure> {
     match task {
+        RenderTask::Page(page, request) => {
+            let response = render_export_response(request, rows, stop)?;
+            page.extract(response.into(), stop).map(Rendered::Page)
+        }
         RenderTask::Export(request) => {
             render_stored_export(request, rows, stop).map(Rendered::Export)
         }
@@ -77,6 +88,23 @@ impl TranscriptRenderingWorker {
 
     pub fn bind_share_persistence(&self, persistence: Persistence) {
         let _ = self.share_persistence.set(persistence);
+    }
+
+    pub(crate) async fn document_page(
+        &self,
+        page: DocumentPageRequest,
+        request: TranscriptExportDocumentRequest,
+        rows: Vec<StoredLedgerRow>,
+        signal: &CancellationToken,
+    ) -> TaskWorkerResult<ScriptExportChatResult> {
+        match self
+            .worker
+            .run(RenderTask::Page(page, request), rows, Some(signal))
+            .await?
+        {
+            Rendered::Page(page) => page.ok_or_else(|| document_page::stale_document().into()),
+            _ => Err("Transcript rendering worker sent an invalid result".into()),
+        }
     }
 
     pub async fn render_transcript_export(

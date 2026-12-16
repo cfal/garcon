@@ -16,6 +16,9 @@ garcon-js.workspace = true
 icu_normalizer.workspace = true
 indexmap.workspace = true
 regex.workspace = true
+ruff_python_ast.workspace = true
+ruff_python_parser.workspace = true
+ruff_text_size = "=0.0.21"
 regress = { workspace = true, features = ["utf16"] }
 serde.workspace = true
 serde_ignored.workspace = true

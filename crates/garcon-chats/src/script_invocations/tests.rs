@@ -449,6 +449,7 @@ async fn read_answers_exceed_the_prefix_limit_before_the_next_step_or_state_comm
             assert!(!script_fits_encoded(&answers, SCRIPT_MAX_PREFIX_BYTES));
             assert!(script_fits_encoded(
                 &ScriptStepRequest {
+                    libraries: vec![],
                     version: SCRIPT_VERSION,
                     source: source.into(),
                     profile: ScriptProfile::Interactive {
@@ -491,7 +492,7 @@ async fn read_answers_exceed_the_prefix_limit_before_the_next_step_or_state_comm
 async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() {
     use garcon_contract::{
         chat_id::ChatId,
-        script::{ScriptStopAgent, ScriptStoppedAgent},
+        script::{ScriptChatReceipt, ScriptChildTarget},
         workspace_reads::{ChatPage, ListChatsPage, WorkspaceChatSummary},
     };
 
@@ -503,8 +504,10 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
             ports.pause.set(true);
             let child = ChatId::parse_str("1796000000000002").unwrap();
             let current = Rc::new(Cell::new(true));
-            let answer = ScriptCallResult::Children(ListChatsPage {
+            let answer = ScriptCallResult::ListChildren(ListChatsPage {
                 items: vec![WorkspaceChatSummary {
+                    reference: None,
+                    turn_id: None,
                     chat_id: child.clone(),
                     executor_id: "remote-1".into(),
                     title: "Private fixture title".into(),
@@ -523,18 +526,18 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
                 after_result: None,
             });
             ports.replies.borrow_mut().extend([
-                ScriptStepReply::Need { index: 0, call: ScriptCall::Children { limit: 10, offset: 0 } },
-                ScriptStepReply::Need { index: 1, call: ScriptCall::StopAgent(ScriptStopAgent { chat_id: child.clone(), remove: false }) },
+                ScriptStepReply::Need { index: 0, call: ScriptCall::ListChildren { limit: 10, offset: 0 } },
+                ScriptStepReply::Need { index: 1, call: ScriptCall::StopChat(ScriptChildTarget { chat_id: child.clone() }) },
             ]);
             let scripts = ScriptInvocations::with_persist(ports.clone(), Some(fixture.state.clone()));
-            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("roster = children({'limit':10}); persist['child'] = roster['items'][0]['chat_id']; return stop_agent(persist['child'])")));
+            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("roster = list_children({'limit':10}); persist['child'] = roster['items'][0]['chat_id']; return stop_chat(persist['child'])")));
             wait_for(&ports, || ports.requests.borrow().len() == 1).await;
             ports.gate.notify_one();
             wait_for(&ports, || ports.requests.borrow().len() == 2).await;
             assert_eq!(ports.requests.borrow()[1].1.answers[0].outcome, ScriptOutcome::Success(answer));
             ports.host_outcomes.borrow_mut().push_back(ScriptHostOutcome {
-                answer: Ok(ScriptCallResult::StopAgent(ScriptStoppedAgent { chat_id: child.clone(), removed: false })),
-                effect: Some(ScriptEffect::StopAgent { call_index: 1, status: ScriptEffectStatus::Accepted, chat_id: child.clone(), removed: Some(false) }),
+                answer: Ok(ScriptCallResult::StopChat(ScriptChatReceipt { chat_id: child.clone() })),
+                effect: Some(ScriptEffect::StopChat { call_index: 1, status: ScriptEffectStatus::Accepted, chat_id: child.clone() }),
                 disclosure: None,
                 after_result: None,
             });
@@ -560,7 +563,7 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
 
 #[tokio::test(start_paused = true)]
 async fn worker_loss_after_approval_preserves_evidence_without_replaying_the_call() {
-    use garcon_contract::script::{ScriptStopAgent, ScriptStoppedAgent};
+    use garcon_contract::script::{ScriptChatReceipt, ScriptChildTarget};
 
     LocalSet::new()
         .run_until(async {
@@ -572,24 +575,21 @@ async fn worker_loss_after_approval_preserves_evidence_without_replaying_the_cal
             let child = garcon_contract::chat_id::ChatId::parse_str("1796000000000002").unwrap();
             ports.replies.borrow_mut().push_back(ScriptStepReply::Need {
                 index: 0,
-                call: ScriptCall::StopAgent(ScriptStopAgent {
+                call: ScriptCall::StopChat(ScriptChildTarget {
                     chat_id: child.clone(),
-                    remove: false,
                 }),
             });
             ports
                 .host_outcomes
                 .borrow_mut()
                 .push_back(ScriptHostOutcome {
-                    answer: Ok(ScriptCallResult::StopAgent(ScriptStoppedAgent {
+                    answer: Ok(ScriptCallResult::StopChat(ScriptChatReceipt {
                         chat_id: child.clone(),
-                        removed: false,
                     })),
-                    effect: Some(ScriptEffect::StopAgent {
+                    effect: Some(ScriptEffect::StopChat {
                         call_index: 0,
                         status: ScriptEffectStatus::Accepted,
                         chat_id: child,
-                        removed: Some(false),
                     }),
                     disclosure: None,
                     after_result: None,
@@ -600,7 +600,7 @@ async fn worker_loss_after_approval_preserves_evidence_without_replaying_the_cal
                 &fixture.origin,
                 1,
                 "",
-                Ok("persist['saved'] = True; return stop_agent('1796000000000002')")
+                Ok("persist['saved'] = True; return stop_chat('1796000000000002')")
             ));
             while ports.results.borrow().is_empty() {
                 ports.next.notified().await;
@@ -631,7 +631,7 @@ async fn worker_loss_after_approval_preserves_evidence_without_replaying_the_cal
 
 #[tokio::test(start_paused = true)]
 async fn approval_longer_than_the_initial_budget_still_commits_the_state() {
-    use garcon_contract::script::ScriptStopAgent;
+    use garcon_contract::script::ScriptChildTarget;
     LocalSet::new()
         .run_until(async {
             let fixture = PersistFixture::new().await;
@@ -643,10 +643,9 @@ async fn approval_longer_than_the_initial_budget_still_commits_the_state() {
                 .host_outcomes
                 .borrow_mut()
                 .push_back(ScriptHostOutcome {
-                    answer: Ok(ScriptCallResult::StopAgent(
-                        garcon_contract::script::ScriptStoppedAgent {
+                    answer: Ok(ScriptCallResult::StopChat(
+                        garcon_contract::script::ScriptChatReceipt {
                             chat_id: child.clone(),
-                            removed: false,
                         },
                     )),
                     effect: None,
@@ -657,10 +656,7 @@ async fn approval_longer_than_the_initial_budget_still_commits_the_state() {
             ports.replies.borrow_mut().extend([
                 ScriptStepReply::Need {
                     index: 0,
-                    call: ScriptCall::StopAgent(ScriptStopAgent {
-                        chat_id: child,
-                        remove: false,
-                    }),
+                    call: ScriptCall::StopChat(ScriptChildTarget { chat_id: child }),
                 },
                 ScriptStepReply::Done {
                     result: ScriptReturn::Silent,
@@ -736,7 +732,7 @@ fn full_run_of_max_recipient_message_receipts_fits_the_reserved_budget() {
 async fn early_child_evidence_waits_until_parent_result_delivery_settles() {
     use garcon_contract::{
         chat_id::ChatId,
-        script::{ScriptStopAgent, ScriptStoppedAgent},
+        script::{ScriptChatReceipt, ScriptChildTarget},
         script_result::ScriptEffectStatus,
     };
     LocalSet::new()
@@ -750,15 +746,13 @@ async fn early_child_evidence_waits_until_parent_result_delivery_settles() {
                 .host_outcomes
                 .borrow_mut()
                 .push_back(ScriptHostOutcome {
-                    answer: Ok(ScriptCallResult::StopAgent(ScriptStoppedAgent {
+                    answer: Ok(ScriptCallResult::StopChat(ScriptChatReceipt {
                         chat_id: target.clone(),
-                        removed: false,
                     })),
-                    effect: Some(ScriptEffect::StopAgent {
+                    effect: Some(ScriptEffect::StopChat {
                         call_index: 0,
                         status: ScriptEffectStatus::Accepted,
                         chat_id: target.clone(),
-                        removed: Some(false),
                     }),
                     disclosure: None,
                     after_result: Some(Box::new({
@@ -769,10 +763,7 @@ async fn early_child_evidence_waits_until_parent_result_delivery_settles() {
             ports.replies.borrow_mut().extend([
                 ScriptStepReply::Need {
                     index: 0,
-                    call: ScriptCall::StopAgent(ScriptStopAgent {
-                        chat_id: target,
-                        remove: false,
-                    }),
+                    call: ScriptCall::StopChat(ScriptChildTarget { chat_id: target }),
                 },
                 done(ScriptReturn::Value(ScriptValue::Bool(true))),
             ]);
@@ -796,6 +787,8 @@ fn origin(run: &str) -> ScriptInvocationOrigin {
     )
     .unwrap();
     ScriptInvocationOrigin {
+        selection_revision: 0,
+        libraries: Some(Rc::default()),
         ledger_key: store.register_chat_key("1796000000000001").unwrap(),
         view_id: transcript_view_id("41a9eae5-d032-4acd-97d9-411408afc8ae").unwrap(),
         run_id: run.to_owned(),
@@ -898,7 +891,7 @@ async fn invalid_index_call_profile_and_unrequested_state_fail_without_another_s
                 },
                 ScriptStepReply::Need {
                     index: 0,
-                    call: ScriptCall::Children {
+                    call: ScriptCall::ListChildren {
                         limit: 0,
                         offset: 0,
                     },
@@ -994,6 +987,59 @@ async fn ownership_drift_while_the_executor_waits_discards_the_reply() {
             assert!(!scripts.enqueue(&chat, 2, "", Ok("return")));
             scripts.shutdown();
             scripts.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn failed_steps_use_only_verified_pinned_library_locations() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            let mut chat = origin("run");
+            chat.libraries = Some(
+                vec![garcon_contract::script_library::ScriptLibrary {
+                    id: "team".into(),
+                    group: "default".into(),
+                    exports: vec!["report".into()],
+                    source: "\ndef report():\n    return 1 / 0".into(),
+                }]
+                .into(),
+            );
+            let scripts = ScriptInvocations::new(ports.clone());
+            let cases = [
+                (Some("team"), Some(3)),
+                (Some("other"), Some(3)),
+                (Some("team"), Some(4)),
+                (None, Some(3)),
+                (Some("team"), None),
+            ];
+            for (index, (id, line)) in cases.into_iter().enumerate() {
+                ports
+                    .replies
+                    .borrow_mut()
+                    .push_back(ScriptStepReply::Failed {
+                        code: ScriptErrorCode::Runtime,
+                        library_id: id.map(str::to_owned),
+                        line,
+                        message: "Untrusted worker content other.py:9".into(),
+                    });
+                assert!(scripts.enqueue(&chat, index as u64 + 1, "", Ok("return report()")));
+            }
+            wait_for(&ports, || ports.results.borrow().len() == cases.len()).await;
+            let results = ports.results.borrow();
+            let error = results[0].1.error.as_ref().unwrap();
+            assert_eq!(error.line, Some(3));
+            assert_eq!(
+                error.message,
+                "Python failed while running the script. Preamble team.py:3."
+            );
+            for (_, result) in &results[1..] {
+                let error = result.error.as_ref().unwrap();
+                assert_eq!(error.code, "INVALID_STEP_REPLY");
+                assert_eq!(error.line, None);
+                assert!(!error.message.contains("Untrusted"));
+            }
         })
         .await;
 }

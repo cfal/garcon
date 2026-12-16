@@ -9,10 +9,11 @@ import { InvalidChatIdError, parseChatId } from './chat-id.js';
 import { isAgentId, type AgentId } from './agents.js';
 import { normalizeTags } from './tags.js';
 import {
-  isPreambleId,
   normalizeChatPreambleSelection,
+  normalizeOrderedPreambleIds,
   normalizePreambleSelectionProjection,
-  PREAMBLE_MAX_COUNT,
+  optionalOrderedPreambleIds,
+  requiredOrderedPreambleIds,
   type ChatPreambleSelection,
   type PreambleId,
   type PreambleSelectionProjection,
@@ -84,23 +85,6 @@ export interface PreambleSelectionPartialErrorBody {
   readonly selection?: ChatPreambleSelection;
 }
 
-function requiredOrderedPreambleIds(value: readonly unknown[]): readonly PreambleId[] {
-  if (value.length > PREAMBLE_MAX_COUNT) {
-    throw new CommandRequestValidationError('orderedPreambleIds is too long');
-  }
-  const ids: PreambleId[] = [];
-  for (const item of value) {
-    if (!isPreambleId(item)) {
-      throw new CommandRequestValidationError('orderedPreambleIds contains an invalid preamble ID');
-    }
-    if (ids.includes(item)) {
-      throw new CommandRequestValidationError('orderedPreambleIds contains a duplicate ID');
-    }
-    ids.push(item);
-  }
-  return ids;
-}
-
 export function parseUpdateChatPreambleSelectionRequest(
   value: unknown,
 ): UpdateChatPreambleSelectionRequest {
@@ -159,19 +143,11 @@ export function parsePreambleSelectionPreviewRequest(
   ) {
     throw new CommandRequestValidationError('tags must be normalized, unique, and sorted');
   }
-  if (body.orderedPreambleIds === undefined) {
+  const orderedPreambleIds = optionalOrderedPreambleIds(body.orderedPreambleIds);
+  if (orderedPreambleIds === undefined) {
     return { ...executor, projectPath, agentId: body.agentId, tags };
   }
-  if (!Array.isArray(body.orderedPreambleIds)) {
-    throw new CommandRequestValidationError('orderedPreambleIds must be an array');
-  }
-  return {
-    projectPath,
-    agentId: body.agentId,
-    ...executor,
-    tags,
-    orderedPreambleIds: requiredOrderedPreambleIds(body.orderedPreambleIds),
-  };
+  return { projectPath, agentId: body.agentId, ...executor, tags, orderedPreambleIds };
 }
 
 function projectionPartitionsSelection(
@@ -317,23 +293,18 @@ export function parsePreambleSelectionPreviewResponse(
   const executorId = parseExecutorId(response.executorId);
   if (!executorId) return null;
   const projection = normalizePreambleSelectionProjection(response.projection);
+  const orderedPreambleIds = normalizeOrderedPreambleIds(response.orderedPreambleIds);
   if (
     !isNonEmptyString(response.canonicalProjectPath)
-    || !Array.isArray(response.orderedPreambleIds)
-    || response.orderedPreambleIds.length > PREAMBLE_MAX_COUNT
-    || new Set(response.orderedPreambleIds).size !== response.orderedPreambleIds.length
-    || !response.orderedPreambleIds.every((id): id is PreambleId => isPreambleId(id))
+    || !orderedPreambleIds
     || !projection
-    || !projectionPartitionsSelection(
-      projection,
-      { revision: 0, orderedPreambleIds: response.orderedPreambleIds as PreambleId[] },
-    )
+    || !projectionPartitionsSelection(projection, { revision: 0, orderedPreambleIds })
   ) return null;
   return {
     success: true,
     canonicalProjectPath: response.canonicalProjectPath,
     ...(executorId === LOCAL_EXECUTOR_ID ? {} : { executorId }),
-    orderedPreambleIds: [...response.orderedPreambleIds],
+    orderedPreambleIds,
     projection,
   };
 }

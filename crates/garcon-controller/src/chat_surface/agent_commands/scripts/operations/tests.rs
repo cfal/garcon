@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use garcon_contract::{
     chat_modes::PermissionMode,
-    script::{ScriptResumeAgent, ScriptStopAgent},
+    script::{ScriptChildTarget, ScriptResumeChat},
     script_permissions::{
         DecideScriptApprovalRequest, EffectiveScriptRule, ScriptApprovalDecision,
         ScriptPermissionValue, ScriptTurnProfile,
@@ -54,20 +54,24 @@ fn policy_errors_identify_the_denied_operation() {
     let chat_id = id("1796000000000002");
     let calls = [
         (
-            ScriptCall::ResumeAgent(ScriptResumeAgent {
+            ScriptCall::ResumeChat(ScriptResumeChat {
+                allow_steer: false,
                 chat_id: chat_id.clone(),
                 prompt: "Continue the synthetic task".into(),
                 notify: false,
                 reference: None,
             }),
-            "resume_agent",
+            "resume_chat",
         ),
         (
-            ScriptCall::StopAgent(ScriptStopAgent {
-                chat_id,
-                remove: true,
+            ScriptCall::StopChat(ScriptChildTarget {
+                chat_id: chat_id.clone(),
             }),
-            "stop_agent",
+            "stop_chat",
+        ),
+        (
+            ScriptCall::DeleteChat(ScriptChildTarget { chat_id }),
+            "delete_chat",
         ),
     ];
     for (call, function) in calls {
@@ -76,6 +80,28 @@ fn policy_errors_identify_the_denied_operation() {
         assert_eq!(error.function.as_deref(), Some(function));
         assert_eq!(error.call_index, Some(3));
     }
+}
+
+#[test]
+fn delete_can_be_requested_when_stop_is_denied() {
+    use ScriptPermissionKey as Key;
+    use ScriptPermissionValue::{Ask, Deny};
+    let fixture = PolicyFixture::new(&[(Key::StopChat, Deny), (Key::DeleteChat, Ask)]);
+    let check = |call: ScriptCall| {
+        preflight_policy(
+            &fixture.broker,
+            &fixture.origin,
+            &[call.function().permission()],
+        )
+    };
+    let target = || ScriptChildTarget {
+        chat_id: id("1796000000000002"),
+    };
+    assert_eq!(
+        check(ScriptCall::StopChat(target())),
+        Err(ScriptPolicyError::PermissionDenied)
+    );
+    assert!(check(ScriptCall::DeleteChat(target())).is_ok());
 }
 
 struct PolicyFixture {
@@ -144,12 +170,12 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
     use ScriptPermissionKey as Key;
     use ScriptPermissionValue::{Allow, Ask, Deny};
     let mut fixture = PolicyFixture::new(&[
-        (Key::StartAgent, Allow),
+        (Key::StartChat, Allow),
         (Key::CopyHistory, Deny),
         (Key::ChangeTarget, Deny),
-        (Key::ResumeAgent, Allow),
-        (Key::StopAgent, Ask),
-        (Key::RemoveAgent, Deny),
+        (Key::ResumeChat, Allow),
+        (Key::StopChat, Ask),
+        (Key::DeleteChat, Deny),
         (Key::SendMessage, Deny),
         (Key::ReadTickets, Deny),
         (Key::WriteTickets, Deny),
@@ -157,13 +183,13 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
     let check = |fixture: &PolicyFixture, rules: &[ScriptPermissionKey]| {
         preflight_policy(&fixture.broker, &fixture.origin, rules)
     };
-    assert!(check(&fixture, &[Key::StartAgent]).is_ok());
-    assert!(check(&fixture, &[Key::StopAgent]).is_ok());
+    assert!(check(&fixture, &[Key::StartChat]).is_ok());
+    assert!(check(&fixture, &[Key::StopChat]).is_ok());
     for rules in [
-        &[Key::StartAgent, Key::CopyHistory][..],
-        &[Key::StartAgent, Key::ChangeTarget],
-        &[Key::ResumeAgent, Key::ChangeTarget],
-        &[Key::StopAgent, Key::RemoveAgent],
+        &[Key::StartChat, Key::CopyHistory][..],
+        &[Key::StartChat, Key::ChangeTarget],
+        &[Key::ResumeChat, Key::ChangeTarget],
+        &[Key::DeleteChat],
         &[Key::SendMessage],
         &[Key::ReadTickets],
         &[Key::WriteTickets],
@@ -174,14 +200,14 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
         );
     }
     fixture.origin.profile = ScriptTurnProfile::Unattended;
-    assert!(check(&fixture, &[Key::StartAgent]).is_ok());
+    assert!(check(&fixture, &[Key::StartChat]).is_ok());
     assert_eq!(
-        check(&fixture, &[Key::StopAgent]),
+        check(&fixture, &[Key::StopChat]),
         Err(ScriptPolicyError::PermissionDenied)
     );
     fixture.origin.profile = ScriptTurnProfile::EmitOnly;
     assert_eq!(
-        check(&fixture, &[Key::StartAgent]),
+        check(&fixture, &[Key::StartChat]),
         Err(ScriptPolicyError::PermissionDenied)
     );
     assert_eq!(fixture.notices.get(), 0);
@@ -292,6 +318,48 @@ fn message_receipts_preserve_recipient_order_and_unknown_outranks_partial() {
     );
 }
 
+#[test]
+fn message_approval_fits_all_recipients_and_binds_hidden_target_details() {
+    let sender = id("1796000000000001");
+    let mut targets: Vec<_> = (0..MAX_GARCON_MESSAGE_RECIPIENTS)
+        .map(|i| {
+            let mut recipient = target(id(&format!("17960000000001{i:02}")));
+            recipient.project = "界".repeat(1_000);
+            recipient
+        })
+        .collect();
+    let message = ScriptSendMessage {
+        recipients: targets
+            .iter()
+            .map(|target| target.chat_id.clone())
+            .collect(),
+        body: "界".repeat(GARCON_MESSAGE_BODY_MAX_BYTES / 3),
+        hide_sender: false,
+    };
+    let operation = message_operation(1, 0, &sender, &message, &targets).unwrap();
+    let presentation = &operation.presentation;
+    assert_eq!(presentation.details.len(), targets.len() + 2);
+    assert!(
+        presentation.summary.len() + presentation.details.iter().map(String::len).sum::<usize>()
+            <= 12 * 1024
+    );
+    for (line, recipient) in presentation.details.iter().zip(&message.recipients) {
+        assert!(line.starts_with(recipient.as_str()));
+        assert!(line.contains("preview truncated"));
+    }
+    assert!(
+        presentation
+            .details
+            .last()
+            .unwrap()
+            .contains("preview truncated")
+    );
+    targets[0].project.push('x');
+    let changed = message_operation(1, 0, &sender, &message, &targets).unwrap();
+    assert_eq!(operation.presentation, changed.presentation);
+    assert_ne!(operation.exact_digest, changed.exact_digest);
+}
+
 #[tokio::test]
 async fn send_session_grant_covers_only_the_same_message_and_target() {
     let sender = id("1796000000000001");
@@ -299,7 +367,7 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
     let target = target(recipient.clone());
     let mut message = ScriptSendMessage {
         recipients: vec![recipient],
-        body: "Synthetic message".into(),
+        body: "x".repeat(GARCON_MESSAGE_BODY_MAX_BYTES),
         hide_sender: false,
     };
     let stamp = ScriptPolicyStamp {
@@ -377,7 +445,9 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
     changed_presentation.hide_sender = true;
     let original_target_changed = next(&message, &changed_target);
     let visibility_changed = next(&changed_presentation, &target);
-    message.body = "Different synthetic message".into();
+    message.body.pop();
+    message.body.push('y');
+    assert_eq!(operation.presentation, next(&message, &target).presentation);
     for changed in [
         original_target_changed,
         visibility_changed,

@@ -103,14 +103,14 @@ class _g_branch:
     async def ask(self, decision, data={}):
         return await _g_async("operation", "ask", self.ref, [decision, data])
 
-    async def start_agent(self, action, data={}):
-        return await _g_async("operation", "start_agent", self.ref, [action, data])
+    async def start_chat(self, action, data={}):
+        return await _g_async("operation", "start_chat", self.ref, [action, data])
 
-    async def resume_agent(self, chat_id, prompt):
-        return await _g_async("operation", "resume_agent", self.ref, [chat_id, prompt])
+    async def resume_chat(self, chat_id, prompt):
+        return await _g_async("operation", "resume_chat", self.ref, [chat_id, prompt])
 
-    async def stop_agent(self, chat_id, turn_id=None):
-        return await _g_async("operation", "stop_agent", self.ref, [chat_id] if turn_id is None else [chat_id, turn_id])
+    async def stop_chat(self, chat_id, turn_id=None):
+        return await _g_async("operation", "stop_chat", self.ref, [chat_id] if turn_id is None else [chat_id, turn_id])
 
     async def checkpoint(self, chat_id):
         return await _g_async("operation", "checkpoint", self.ref, [chat_id])

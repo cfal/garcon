@@ -108,6 +108,7 @@ POST /api/v1/git/quick-summary | Reads a bounded Git status projection.
 POST /api/v1/git/review-documents/files | Reads the revision-specific bodies of selected files.
 POST /api/v1/git/workbench/snapshot | Reads index, worktree and diff projections.
 POST /api/v1/git/working-tree/fingerprint | Reads and fingerprints file state.
+POST /api/v1/preambles/preview | Validates a script and shows its groups without saving it.
 POST /api/v1/preambles/selection-preview | Renders a preview without saving the selection.
 POST /api/v1/prompts/refine | Returns generated text without replacing the prompt.
 POST /api/v1/pull-requests/triggers/preview | Checks trigger eligibility and the pinned workflow plan without saving consent.

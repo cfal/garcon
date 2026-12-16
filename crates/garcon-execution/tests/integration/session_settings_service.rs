@@ -144,6 +144,7 @@ impl Host {
                     ordered_preamble_ids: vec![],
                 },
                 parent_chat_id: None,
+                script_launch: None,
                 lineage: None,
             }),
             control: RefCell::new(empty_stored_chat_execution_control("server")),

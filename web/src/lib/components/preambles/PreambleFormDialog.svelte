@@ -18,6 +18,7 @@
 	import { getAppShell, getLocalSettings, getModelCatalog, getSidebarSearch, getExecutors } from '$lib/context';
 	import {
 		PREAMBLE_CHAT_ID_TOKEN,
+		PREAMBLE_SCRIPT_MAX_BYTES,
 		type Preamble,
 		type PreambleDefinitionInput,
 	} from '$shared/preambles';
@@ -52,8 +53,51 @@
 	let contentTextarea = $state<HTMLTextAreaElement | null>(null);
 	const contentEditor = new PromptEditorDialogState();
 
+	let editorGeneration = $state(0);
+	let fileRequest = 0;
+	let pythonDraft = '';
+	let markdownEnabled = true;
+
+	function chooseMarkdown(): void {
+		pythonDraft = form.script ?? '';
+		form.script = undefined;
+		form.previewedSource = undefined;
+		form.enabled = markdownEnabled;
+	}
+
+	function choosePython(): void {
+		markdownEnabled = form.enabled;
+		form.importScript(pythonDraft, '');
+	}
+
+	async function readScript(input: HTMLInputElement): Promise<void> {
+		const file = input.files?.[0];
+		if (!file) return;
+		input.value = '';
+		if (file.size > PREAMBLE_SCRIPT_MAX_BYTES) {
+			form.error = m.preambles_script_size_limit();
+			return;
+		}
+		const request = ++fileRequest;
+		form.readingFile = true;
+		form.error = null;
+		try {
+			const source = await file.text();
+			if (!open || request !== fileRequest) return;
+			form.importScript(source, file.name);
+			editorGeneration++;
+		} catch {
+			if (request === fileRequest) form.error = m.preambles_script_file_error();
+		} finally {
+			if (request === fileRequest) form.readingFile = false;
+		}
+	}
+
 	$effect(() => {
+		fileRequest++;
 		if (!open) return;
+		pythonDraft = '';
+		markdownEnabled = true;
 		form.reset(preamble);
 		pickerKey = null;
 		pickerFocusReturnTarget = null;
@@ -184,27 +228,41 @@
 				</p>
 			</div>
 
-			<div class="space-y-1.5">
-				<label for="preamble-snippet-short-name" class="text-sm font-medium text-foreground">
-					{m.preambles_snippet_short_name_label()}
-				</label>
-				<input
-					id="preamble-snippet-short-name"
-					type="text"
-					bind:value={form.snippetShortName}
-					autocomplete="off"
-					placeholder={m.preambles_snippet_short_name_placeholder()}
-					aria-invalid={Boolean(form.snippetShortNameError)}
-					aria-describedby="preamble-snippet-short-name-help preamble-snippet-short-name-error"
-					class="h-10 w-full rounded-md border border-input bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring sm:pointer-fine:text-sm"
-				/>
-				<p id="preamble-snippet-short-name-help" class="text-xs text-muted-foreground">
-					{m.preambles_snippet_short_name_help()}
-				</p>
-				<p id="preamble-snippet-short-name-error" class="min-h-4 text-xs text-destructive">
-					{form.snippetShortNameError ?? ''}
-				</p>
-			</div>
+			{#if !preamble}
+				<div class="flex gap-4 text-sm">
+					<label><input type="radio" name="format" checked={form.script === undefined}
+						disabled={form.saving || form.readingFile}
+						onchange={chooseMarkdown} />
+						{m.preambles_script_markdown()}</label>
+					<label><input type="radio" name="format" checked={form.script !== undefined}
+						disabled={form.saving}
+						onchange={choosePython} />
+						{m.preambles_script_python()}</label>
+				</div>
+			{/if}
+			{#if form.script === undefined}
+				<div class="space-y-1.5">
+					<label for="preamble-snippet-short-name" class="text-sm font-medium text-foreground">
+						{m.preambles_snippet_short_name_label()}
+					</label>
+					<input
+						id="preamble-snippet-short-name"
+						type="text"
+						bind:value={form.snippetShortName}
+						autocomplete="off"
+						placeholder={m.preambles_snippet_short_name_placeholder()}
+						aria-invalid={Boolean(form.snippetShortNameError)}
+						aria-describedby="preamble-snippet-short-name-help preamble-snippet-short-name-error"
+						class="h-10 w-full rounded-md border border-input bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring sm:pointer-fine:text-sm"
+					/>
+					<p id="preamble-snippet-short-name-help" class="text-xs text-muted-foreground">
+						{m.preambles_snippet_short_name_help()}
+					</p>
+					<p id="preamble-snippet-short-name-error" class="min-h-4 text-xs text-destructive">
+						{form.snippetShortNameError ?? ''}
+					</p>
+				</div>
+			{/if}
 
 			<fieldset
 				class="space-y-3"
@@ -325,39 +383,56 @@
 				onTagMatchModeChange={(mode) => (form.tagFilterMode = mode)}
 			/>
 
-			<div class="space-y-1.5">
-				<div class="flex items-center justify-between gap-2">
-					<label for="preamble-content" class="text-sm font-medium text-foreground">
-						{m.preambles_content_label()}
-					</label>
-					<TemplateVariableMenu variables={RUNTIME_TEMPLATE_VARIABLES} getInput={() => contentTextarea}
-						onInsert={(value) => (form.content = value)} disabled={form.saving} />
+			{#if form.script !== undefined}
+				<label class="grid gap-1 text-sm">
+					{m.preambles_script_import()}
+					<input type="file" accept=".py" disabled={form.readingFile || form.saving}
+						onchange={(event) => void readScript(event.currentTarget)} />
+				</label>
+				{#key editorGeneration}
+					{#await import('./ScriptPreambleEditor.svelte')}
+						{m.preambles_loading()}
+					{:then module}
+						<module.default {form} original={preamble?.script} />
+					{:catch}
+						<p role="alert">{m.preambles_load_error()}</p>
+					{/await}
+				{/key}
+			{:else}
+				<div class="space-y-1.5">
+					<div class="flex items-center justify-between gap-2">
+						<label for="preamble-content" class="text-sm font-medium text-foreground">
+							{m.preambles_content_label()}
+						</label>
+						<TemplateVariableMenu variables={RUNTIME_TEMPLATE_VARIABLES} getInput={() => contentTextarea}
+							onInsert={(value) => (form.content = value)} disabled={form.saving} />
+					</div>
+					<PromptTextField
+						id="preamble-content"
+						bind:ref={contentTextarea}
+						bind:value={form.content}
+						onkeydown={handleFormKeyDown}
+						rows={3}
+						placeholder={m.preambles_content_placeholder()}
+						invalid={Boolean(form.contentError)}
+						readOnly={false}
+						describedBy="preamble-content-help preamble-content-error"
+						textareaClass="font-mono"
+						canExpand={!form.saving}
+						expandLabel={m.preambles_expand_editor()}
+						canRefinePrompt={false}
+						isPromptRefinementPending={false}
+						onExpand={openExpandedEditor}
+						onRefinePrompt={() => {}}
+					/>
+					<p id="preamble-content-help" class="text-xs text-muted-foreground">
+						{m.preambles_content_chat_id_help({ token: PREAMBLE_CHAT_ID_TOKEN })}
+					</p>
+					<p id="preamble-content-error" class="min-h-4 text-xs text-destructive">
+						{form.contentError ?? ''}
+					</p>
 				</div>
-				<PromptTextField
-					id="preamble-content"
-					bind:ref={contentTextarea}
-					bind:value={form.content}
-					onkeydown={handleFormKeyDown}
-					rows={3}
-					placeholder={m.preambles_content_placeholder()}
-					invalid={Boolean(form.contentError)}
-					readOnly={false}
-					describedBy="preamble-content-help preamble-content-error"
-					textareaClass="font-mono"
-					canExpand={!form.saving}
-					expandLabel={m.preambles_expand_editor()}
-					canRefinePrompt={false}
-					isPromptRefinementPending={false}
-					onExpand={openExpandedEditor}
-					onRefinePrompt={() => {}}
-				/>
-				<p id="preamble-content-help" class="text-xs text-muted-foreground">
-					{m.preambles_content_chat_id_help({ token: PREAMBLE_CHAT_ID_TOKEN })}
-				</p>
-				<p id="preamble-content-error" class="min-h-4 text-xs text-destructive">
-					{form.contentError ?? ''}
-				</p>
-			</div>
+			{/if}
 
 			{#if isStale}
 				<p role="alert" class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">

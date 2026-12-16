@@ -205,14 +205,14 @@ async fn policy_body_is_strict_bounded_and_typed() {
     let path = "/api/v1/script-permissions/workspace";
     let mut request = json!({
         "policyRevision":"revision-a", "scriptsEnabled":false,
-        "scriptDefaults":{"start_agent":"ask"},
+        "scriptDefaults":{"start_chat":"ask"},
         "localScriptLimits":{"allowWorkspaceReads":false},
         "cliDefaults":{"scope":"this-executor","rules":{"transcripts":"deny"}}
     });
     let (status, response) =
         dispatch(&routes, path, Method::PUT, request.to_string(), browser()).await;
     assert_eq!(status, StatusCode::OK, "{response}");
-    assert_eq!(response["scriptDefaults"]["start_agent"], "ask");
+    assert_eq!(response["scriptDefaults"]["start_chat"], "ask");
     assert_eq!(response["scriptPolicyConfigured"], false);
     request["configureScriptPolicy"] = json!(true);
     let (status, response) =

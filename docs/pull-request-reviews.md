@@ -248,10 +248,9 @@ the permissions were resolved. A restarted controller cannot
 resume or replay an unsettled review. A controller-generated terminal
 record after worker loss is not evidence that the provider stopped.
 A turn whose outcome remains unknown requires explicit abandonment
-before another head can run. Detached
-`start_agent` is refused in PR-triggered workflows; use an agent `:run`
-or `:fork` instead. Independently authorized workspace effects are not
-part of the managed review turn and do not supply its result.
+before another head can run. PR-triggered workflows reject detached
+`wf.start_chat` calls. Use an agent `:run` or `:fork` instead.
+Independently authorized workspace effects are not part of the managed review turn and do not supply its result.
 
 Connection, grant, claim and posting records live in the private pull request
 SQLite database; the workflow journal still owns runs and their start receipts.

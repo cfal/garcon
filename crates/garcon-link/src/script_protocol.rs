@@ -60,9 +60,9 @@ pub fn encode_reply(reply: &ScriptStepReply) -> Result<Opaque, InvalidScriptStep
 }
 
 #[derive(Clone, Copy)]
-pub struct ScriptReplyShape {
+pub struct ScriptReplyShape<'a> {
     answered: usize,
-    source_lines: usize,
+    request: &'a ScriptStepRequest,
     profile: ReplyProfile,
 }
 
@@ -72,11 +72,11 @@ enum ReplyProfile {
     EmitOnly,
 }
 
-impl ScriptReplyShape {
-    pub fn for_request(request: &ScriptStepRequest) -> Self {
+impl<'a> ScriptReplyShape<'a> {
+    pub fn for_request(request: &'a ScriptStepRequest) -> Self {
         Self {
             answered: request.answers.len(),
-            source_lines: 1 + request.source.bytes().filter(|byte| *byte == b'\n').count(),
+            request,
             profile: match &request.profile {
                 ScriptProfile::Interactive { persist, .. } => ReplyProfile::Interactive {
                     persist: persist.is_some(),
@@ -96,8 +96,17 @@ impl ScriptReplyShape {
 
     fn accepts(self, reply: &ScriptStepReply) -> bool {
         match (self.profile, reply) {
-            (_, ScriptStepReply::Failed { line, message, .. }) => {
-                line.is_none_or(|line| (1..=self.source_lines).contains(&(line as usize)))
+            (
+                _,
+                ScriptStepReply::Failed {
+                    library_id,
+                    line,
+                    message,
+                    ..
+                },
+            ) => {
+                self.request
+                    .accepts_diagnostic_location(library_id.as_deref(), *line)
                     && !message.is_empty()
                     && message.len() <= MAX_SCRIPT_ERROR_BYTES
             }
@@ -149,6 +158,7 @@ mod tests {
 
     fn interactive() -> ScriptStepRequest {
         ScriptStepRequest {
+            libraries: vec![],
             version: SCRIPT_VERSION,
             source: "return 42".into(),
             profile: ScriptProfile::Interactive {
@@ -296,10 +306,11 @@ mod tests {
         };
         assert!(shape.decode(&need(0)).is_ok());
         assert!(shape.decode(&need(1)).is_err());
-        let emit = ScriptReplyShape::for_request(&ScriptStepRequest {
+        let emit_request = ScriptStepRequest {
             profile: ScriptProfile::EmitOnly,
-            ..request
-        });
+            ..interactive()
+        };
+        let emit = ScriptReplyShape::for_request(&emit_request);
         assert!(emit.decode(&need(0)).is_err());
         assert!(
             shape
@@ -336,19 +347,20 @@ mod tests {
             scheduled_prompts::SCHEDULED_PROMPT_MAX_LENGTH,
         };
 
-        let shape = ScriptReplyShape::for_request(&interactive());
+        let request = interactive();
+        let shape = ScriptReplyShape::for_request(&request);
         let chat = "1700000000000001";
         let recipients = (0..=MAX_GARCON_MESSAGE_RECIPIENTS)
             .map(|index| (1_700_000_000_000_001_u64 + index as u64).to_string())
             .collect::<Vec<_>>();
         let schedule = json!({
-            "kind":"schedule", "first_run":{"type":"after","minutes":1},
+            "first_run":{"type":"after","minutes":1},
             "busy":"queue", "body":"Sample"
         });
         let cases = [
             (json!({"kind":"chat_id"}), vec![("origin", json!("forged"))]),
             (
-                json!({"kind":"start_agent", "prompt":"Example", "title":"Sample", "model":"sample", "ref":"start-1"}),
+                json!({"kind":"start_chat", "prompt":"Example", "title":"Sample", "model":"sample", "ref":"start-1"}),
                 vec![
                     ("title", json!("bad\nline")),
                     ("title", json!(" padded ")),
@@ -357,6 +369,7 @@ mod tests {
                     ("provider_id", json!("x".repeat(257))),
                     ("reasoning_effort", json!("\ninvalid")),
                     ("ref", json!("not a ref")),
+                    ("fork", json!(true)),
                     (
                         "prompt",
                         json!("x".repeat(GARCON_START_PROMPT_MAX_BYTES + 1)),
@@ -364,12 +377,24 @@ mod tests {
                 ],
             ),
             (
-                json!({"kind":"resume_agent", "chat_id":chat, "prompt":"Example", "notify":false}),
+                json!({"kind":"resume_chat", "chat_id":chat, "prompt":"Example", "notify":false}),
                 vec![("prompt", json!("  ")), ("ref", json!("not a ref"))],
             ),
             (
-                json!({"kind":"stop_agent", "chat_id":chat, "remove":false}),
-                vec![("chat_id", json!("not-a-chat")), ("origin", json!(chat))],
+                json!({"kind":"stop_chat", "chat_id":chat}),
+                vec![
+                    ("chat_id", json!("not-a-chat")),
+                    ("origin", json!(chat)),
+                    ("remove", json!(true)),
+                ],
+            ),
+            (
+                json!({"kind":"delete_chat", "chat_id":chat}),
+                vec![
+                    ("chat_id", json!("not-a-chat")),
+                    ("origin", json!(chat)),
+                    ("remove", json!(false)),
+                ],
             ),
             (
                 json!({"kind":"send_message", "recipients":[chat], "body":"Sample", "hide_sender":false}),
@@ -381,7 +406,7 @@ mod tests {
                 ],
             ),
             (
-                schedule,
+                json!({"kind":"create_schedule", "definition":schedule}),
                 vec![
                     ("first_run", json!({"type":"after","minutes":0.5})),
                     ("first_run", json!({"type":"after-interval"})),
@@ -395,14 +420,14 @@ mod tests {
                 ],
             ),
             (
-                json!({"kind":"schedule", "first_run":{"type":"after-interval"}, "busy":"skip", "interval_minutes":5, "body":""}),
+                json!({"kind":"create_schedule", "definition":{"first_run":{"type":"after-interval"}, "busy":"skip", "interval_minutes":5, "body":""}}),
                 vec![(
                     "first_run",
                     json!({"type":"after-interval", "origin":"forged"}),
                 )],
             ),
             (
-                json!({"kind":"children", "limit":100, "offset":0}),
+                json!({"kind":"list_children", "limit":100, "offset":0}),
                 vec![("limit", json!(101)), ("offset", json!(u64::MAX))],
             ),
             (
@@ -445,11 +470,18 @@ mod tests {
                 json!({"kind":"need","index":0,"call":call}).to_string()
             ))
         };
+        let mut retired = schedule;
+        retired["kind"] = json!("schedule");
+        assert!(shape.decode(&need(&retired)).is_err());
         for (call, invalid_fields) in cases {
             assert!(shape.decode(&need(&call)).is_ok(), "{}", call["kind"]);
             for (name, invalid) in invalid_fields {
                 let mut forged = call.clone();
-                forged[name] = invalid;
+                if call["kind"] == "create_schedule" {
+                    forged["definition"][name] = invalid;
+                } else {
+                    forged[name] = invalid;
+                }
                 assert!(
                     shape.decode(&need(&forged)).is_err(),
                     "{}.{name}",
@@ -460,10 +492,47 @@ mod tests {
     }
 
     #[test]
+    fn diagnostic_lines_are_bounded_by_the_identified_source() {
+        use garcon_contract::{script::ScriptErrorCode, script_library::ScriptLibrary};
+        let mut request = interactive();
+        for (id, padding) in [("long", 5), ("short", 2)] {
+            request.libraries.push(ScriptLibrary {
+                id: id.into(),
+                group: "default".into(),
+                source: format!("{}def {id}():\n    return 1 / 0", "\n".repeat(padding)),
+                exports: vec![id.into()],
+            });
+        }
+        let shape = ScriptReplyShape::for_request(&request);
+        let accepts = |id: Option<&str>, line| {
+            let reply = ScriptStepReply::Failed {
+                code: ScriptErrorCode::Runtime,
+                library_id: id.map(str::to_owned),
+                line,
+                message: "Synthetic failure".into(),
+            };
+            let encoded = encode_reply(&reply).unwrap();
+            let json: Value = decode(&encoded).unwrap();
+            assert_eq!(json.get("libraryId").and_then(Value::as_str), id);
+            shape.decode(&encoded).is_ok()
+        };
+        assert!(accepts(Some("long"), Some(7)));
+        assert!(accepts(Some("short"), Some(4)));
+        assert!(accepts(None, Some(1)));
+        assert!(!accepts(None, Some(2)));
+        assert!(!accepts(Some("short"), Some(5)));
+        assert!(!accepts(Some("long"), Some(8)));
+        assert!(!accepts(Some("long"), Some(0)));
+        assert!(!accepts(Some("long"), None));
+        assert!(!accepts(Some("unknown"), Some(1)));
+    }
+
+    #[test]
     fn script_error_replies_and_emit_only_requests_have_strict_shapes() {
         use garcon_contract::script::ScriptErrorCode;
 
-        let shape = ScriptReplyShape::for_request(&interactive());
+        let request = interactive();
+        let shape = ScriptReplyShape::for_request(&request);
         for (line, message, valid) in [
             (Some(1), "synthetic".into(), true),
             (Some(0), "synthetic".into(), false),
@@ -472,6 +541,7 @@ mod tests {
         ] {
             let reply = ScriptStepReply::Failed {
                 code: ScriptErrorCode::Syntax,
+                library_id: None,
                 line,
                 message,
             };

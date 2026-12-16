@@ -32,11 +32,14 @@ use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use crate::script_permissions::broker::{
-    ScriptApprovalBroker, ScriptAuthorization, ScriptOperation, ScriptOrigin, ScriptPolicyError,
+    ScriptApprovalBroker, ScriptApprovalMode, ScriptAuthorization, ScriptOperation, ScriptOrigin,
+    ScriptPolicyError,
 };
 
 use super::Scope;
+use workspace::schedules::Change as ScheduleChange;
 
+#[derive(Clone)]
 pub(super) struct Operations {
     pub usage: Rc<ScriptUsage>,
     pub scope: Rc<Scope>,
@@ -51,6 +54,13 @@ pub(super) struct Operations {
     pub sessions: Rc<garcon_execution::session_commands::SessionCommands>,
     pub handoffs: Rc<garcon_execution::agent_handoff_service::AgentHandoffService>,
     pub coordinator: Rc<garcon_execution::chat_execution_coordinator::ChatExecutionCoordinator>,
+    pub agents: Rc<garcon_execution::agent_registry::AgentRegistry>,
+    pub activity: Rc<garcon_chats::chat_processing_activity::ChatProcessingActivity>,
+    pub chat_tags: Rc<garcon_chats::chat_tag_mutation_service::ChatTagMutationService>,
+    pub forks: Rc<garcon_execution::fork_commands::ForkCommands>,
+    pub chat_rows: Rc<garcon_chats::chat_row_service::ChatRowService>,
+    pub export_service: Rc<garcon_chats::transcript_export::TranscriptExportService>,
+    pub handoff_service: Rc<garcon_chats::handoff_artifact::HandoffArtifactService>,
     pub scheduled: Rc<crate::scheduled_prompts::ScheduledPrompts>,
     pub tickets: Rc<garcon_stores::tickets::setup::TicketRuntime>,
     pub search: Rc<dyn garcon_chats::workspace_reads::ChatSearchDep>,
@@ -58,6 +68,9 @@ pub(super) struct Operations {
 }
 
 mod delegation;
+mod messaging;
+mod retirement;
+mod watches;
 mod workspace;
 
 pub(super) struct CheckedSend {
@@ -80,6 +93,29 @@ struct MessageTarget {
     agent_id: String,
     route: garcon_contract::start_selection::ResolvedModelSelection,
     permission_mode: garcon_contract::chat_modes::PermissionMode,
+}
+
+impl MessageTarget {
+    fn summary(&self) -> String {
+        format!(
+            "{} on {} ({}, {}, {})",
+            self.chat_id,
+            self.executor_id,
+            self.project,
+            self.route.model,
+            self.permission_mode.as_str()
+        )
+    }
+
+    fn recipient_preview(&self, limit: usize) -> String {
+        const MARKER: &str = "… [preview truncated]";
+        let mut line = self.summary();
+        if line.len() > limit {
+            line.truncate(line.floor_char_boundary(limit - MARKER.len()));
+            line.push_str(MARKER);
+        }
+        line
+    }
 }
 
 impl Operations {
@@ -126,6 +162,17 @@ impl Operations {
         source: &ScriptOrigin,
         operation: &ScriptOperation,
     ) -> Result<ScriptAuthorization, ScriptResultError> {
+        self.ask_with_mode(request, source, operation, ScriptApprovalMode::Policy)
+            .await
+    }
+
+    async fn ask_with_mode(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        source: &ScriptOrigin,
+        operation: &ScriptOperation,
+        mode: ScriptApprovalMode,
+    ) -> Result<ScriptAuthorization, ScriptResultError> {
         self.check_request(request)?;
         let function = function_name(&request.call);
         let policy = self
@@ -134,9 +181,10 @@ impl Operations {
             .map_err(|error| policy_error(request.index, function, error))?;
         let permit = authorize_with_prior_disclosure(
             request.prior_disclosure.as_ref(),
-            self.approvals.authorize(
+            self.approvals.authorize_with_mode(
                 &policy,
                 operation.clone(),
+                mode,
                 request.budget.approval_deadline(),
                 request.signal,
             ),
@@ -147,13 +195,33 @@ impl Operations {
         Ok(permit)
     }
 
+    fn recheck_approval(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        permit: ScriptAuthorization,
+        operation: &ScriptOperation,
+    ) -> Result<ScriptDisclosureGuard, ScriptResultError> {
+        let proof = self
+            .approvals
+            .recheck(permit, operation)
+            .map_err(|cause| policy_error(request.index, function_name(&request.call), cause))?;
+        let approvals = self.approvals.clone();
+        Ok(Rc::new(move || {
+            approvals.recheck_disclosure(&proof).is_ok()
+        }))
+    }
+
     pub(crate) async fn call(&self, request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
         let result = match &request.call {
+            ScriptCall::ReplyParent(input) => self.reply_parent(&request, input).await,
+            ScriptCall::WatchTurns(input) => self.watch_turns(&request, input).await,
+            ScriptCall::GetTurn(input) => self.get_turn(&request, input).await,
+            ScriptCall::RetireChild(input) => self.retire_child(&request, input).await,
+            ScriptCall::ResumeChat(input) => self.resume_chat(&request, input).await,
             ScriptCall::SendMessage(message) => self.send_message(&request, message).await,
-            ScriptCall::StartAgent(start) => self.start_agent(&request, start).await,
-            ScriptCall::Schedule(schedule) => self.schedule_prompt(&request, schedule).await,
+            ScriptCall::StartChat(start) => self.start_chat(&request, start).await,
             ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
-            ScriptCall::Children { limit, offset } => {
+            ScriptCall::ListChildren { limit, offset } => {
                 self.list_chats(
                     &request,
                     &garcon_contract::workspace_reads::ListChatsRequest {
@@ -169,26 +237,54 @@ impl Operations {
                 self.search_transcripts(&request, search).await
             }
             ScriptCall::ReadChat(read) => self.read_chat(&request, read).await,
+            ScriptCall::AddRow(input) => self.add_row(&request, input).await,
+            ScriptCall::ChatStatus(input) => self.chat_status(&request, input).await,
+            ScriptCall::ListAgents(input) => self.list_agents(&request, input).await,
+            ScriptCall::ListModels(input) => self.list_models(&request, input).await,
+            ScriptCall::RenameChat(input) => self.rename_chat(&request, input).await,
+            ScriptCall::ArchiveChat(input) => self.archive_chat(&request, input).await,
+            ScriptCall::UnarchiveChat(input) => self.unarchive_chat(&request, input).await,
+            ScriptCall::PinChat(input) => self.pin_chat(&request, input).await,
+            ScriptCall::UnpinChat(input) => self.unpin_chat(&request, input).await,
+            ScriptCall::SetChatTags(input) => self.set_chat_tags(&request, input).await,
+            ScriptCall::ListSchedules(input) => self.list_schedules(&request, input).await,
+            ScriptCall::GetSchedule(input) => self.get_schedule(&request, input).await,
+            ScriptCall::ScheduleHistory(input) => self.schedule_history(&request, input).await,
+            ScriptCall::CreateSchedule(input) => {
+                self.change_schedule(&request, ScheduleChange::Create(input))
+                    .await
+            }
+            ScriptCall::UpdateSchedule(input) => {
+                self.change_schedule(&request, ScheduleChange::Update(input))
+                    .await
+            }
+            ScriptCall::EnableSchedule(input) => {
+                self.change_schedule(&request, ScheduleChange::Enable(input))
+                    .await
+            }
+            ScriptCall::DisableSchedule(input) => {
+                self.change_schedule(&request, ScheduleChange::Disable(input))
+                    .await
+            }
+            ScriptCall::DeleteSchedule(input) => {
+                self.change_schedule(&request, ScheduleChange::Delete(input))
+                    .await
+            }
+            ScriptCall::ExportChat(input) => self.export_chat(&request, input).await,
+            ScriptCall::ExportHandoff(input) => self.export_handoff(&request, input).await,
+            ScriptCall::ForkChat(input) => self.fork_chat(&request, input).await,
             ScriptCall::TicketRead { payload, .. } => self.read_ticket(&request, payload).await,
             ScriptCall::TicketWrite { reference, payload } => {
                 self.write_ticket(&request, reference.as_deref(), payload)
                     .await
             }
-            ScriptCall::ResumeAgent(resume) => {
-                self.child_control(
-                    &request,
-                    &resume.chat_id,
-                    delegation::ChildControl::Resume(resume),
-                )
-                .await
+            ScriptCall::StopChat(target) => {
+                self.child_control(&request, &target.chat_id, delegation::ChildControl::Stop)
+                    .await
             }
-            ScriptCall::StopAgent(stop) => {
-                self.child_control(
-                    &request,
-                    &stop.chat_id,
-                    delegation::ChildControl::Stop(stop),
-                )
-                .await
+            ScriptCall::DeleteChat(target) => {
+                self.child_control(&request, &target.chat_id, delegation::ChildControl::Delete)
+                    .await
             }
             _ => return ScriptHostOutcome::disabled(),
         };
@@ -325,15 +421,7 @@ impl Operations {
         {
             return Err(refused(request.index));
         }
-        let disclosure = Rc::new(
-            self.approvals
-                .recheck(permit, &operation)
-                .map_err(|error| policy_error(request.index, "send_message", error))?,
-        );
-        let disclosed: ScriptDisclosureGuard = Rc::new({
-            let approvals = self.approvals.clone();
-            move || approvals.recheck_disclosure(&disclosure).is_ok()
-        });
+        let disclosed = self.recheck_approval(request, permit, &operation)?;
         let effect_deadline = request.budget.deadline();
         let check = Rc::new({
             let disclosed = disclosed.clone();
@@ -497,6 +585,14 @@ fn to_policy_origin(origin: &ScriptInvocationOrigin) -> ExecutorResult<ScriptOri
     })
 }
 
+fn dispatch_deadline_ms(deadline: Instant) -> f64 {
+    garcon_base::performance_clock::performance_now_ms()
+        + deadline
+            .saturating_duration_since(Instant::now())
+            .as_secs_f64()
+            * 1000.0
+}
+
 fn digest(value: &impl serde::Serialize) -> ExecutorResult<[u8; 32]> {
     Ok(Sha256::digest(garcon_js::json::to_vec(value)?).into())
 }
@@ -508,6 +604,7 @@ fn message_operation(
     message: &ScriptSendMessage,
     targets: &[MessageTarget],
 ) -> ExecutorResult<ScriptOperation> {
+    const RECIPIENT_PREVIEW_BYTES: usize = 8 * 1024;
     let exact_digest = digest(&(sender, message, targets))?;
     Ok(ScriptOperation {
         request_ordinal: ordinal,
@@ -519,22 +616,15 @@ fn message_operation(
             summary: "Send a message to the listed chats".into(),
             details: targets
                 .iter()
-                .map(|target| {
-                    format!(
-                        "{} on {} ({}, {}, {})",
-                        target.chat_id,
-                        target.executor_id,
-                        target.project,
-                        target.route.model,
-                        target.permission_mode.as_str()
-                    )
-                })
+                .map(|target| target.recipient_preview(RECIPIENT_PREVIEW_BYTES / targets.len()))
                 .chain(std::iter::once(if message.hide_sender {
                     "Hide the sending chat".into()
                 } else {
                     format!("Show the sending chat: {sender}")
                 }))
-                .chain(std::iter::once(message.body.clone()))
+                .chain(std::iter::once(workspace::approval_preview(
+                    message.body.clone(),
+                )))
                 .collect(),
         },
     })

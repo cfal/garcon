@@ -72,7 +72,7 @@ impl InputPreambleSelection for StoredPreambleSelection {
         profile: ScriptTurnProfile,
     ) -> Vec<Preamble> {
         render_selected_script_preamble(self.resolve(session), || {
-            if profile != ScriptTurnProfile::Interactive {
+            if profile == ScriptTurnProfile::EmitOnly {
                 return None;
             }
             self.script_guidance.as_ref()?.as_ref()(chat_id, profile)

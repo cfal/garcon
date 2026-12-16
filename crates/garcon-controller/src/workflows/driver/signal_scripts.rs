@@ -77,6 +77,7 @@ impl WorkflowDriver {
             () = wait_for_expiry(watched.permissions.as_ref()) => None,
             () = tokio::time::sleep_until(deadline) => None,
             reply = executor.step(ScriptStepRequest {
+                libraries: vec![],
                 version: SCRIPT_VERSION,
                 source,
                 profile: ScriptProfile::EmitOnly,

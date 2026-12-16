@@ -371,6 +371,20 @@ impl TranscriptViewReader {
     where
         Work: Future<Output = LedgerResult<T>>,
     {
+        self.with_stored_snapshot_through(chat_id, None, work, caller)
+            .await
+    }
+
+    pub async fn with_stored_snapshot_through<T, Work>(
+        &self,
+        chat_id: &str,
+        through: Option<(&str, u64)>,
+        work: impl FnOnce(StoredTranscriptSnapshot) -> Work,
+        caller: Option<TranscriptReadSignal<'_>>,
+    ) -> LedgerResult<T>
+    where
+        Work: Future<Output = LedgerResult<T>>,
+    {
         let read = self.shutdown.begin(caller);
         let abort_reason = || read.reason(caller);
         let signal = TranscriptReadSignal::with_reason(read.token(), &abort_reason);
@@ -396,7 +410,7 @@ impl TranscriptViewReader {
             let _pin = pin.ok_or_else(|| LedgerError::ViewNotInitialized {
                 chat_id: chat_id.into(),
             })?;
-            let head = self.store.high_watermark(chat_id)?;
+            let mut head = self.store.high_watermark(chat_id)?;
             let current = self.store.existing_current_view(chat_id)?;
             let Some(current) = current
                 .filter(|current| current.view_id == view.view_id && head.view_id == view.view_id)
@@ -409,6 +423,18 @@ impl TranscriptViewReader {
                 )
                 .into());
             };
+            if let Some((expected_view, ordinal)) = through {
+                if expected_view != head.view_id.as_str() || ordinal > head.ordinal {
+                    return Err(DomainError::new(
+                        ErrorCode::STALE_TRANSCRIPT_VIEW,
+                        "Transcript snapshot is no longer available",
+                        409,
+                        false,
+                    )
+                    .into());
+                }
+                head.ordinal = ordinal;
+            }
             self.store
                 .with_stored_rows_through(
                     chat_id,

@@ -337,6 +337,15 @@ The delegated settings read returns execution defaults only. A transcript-search
 toggle returns only the resulting search setting and settings version. The full
 preamble catalog requires All Executors and Workspace Read. Turn receipts retain
 their status and correlation IDs without Transcripts, but not agent output.
+
+For `start` and `start-async`, the executor gateway forwards the same
+`POST /api/v1/chats/start` body as the controller's private listener accepts.
+Repeated `--preamble` values travel in `orderedPreambleIds` in argument order.
+Each UUID may occur once, bare for text or the default script group, or
+qualified as `uuid:group` for a named script group. The controller resolves
+the selection against the installed catalog and target scope. Omission
+uses server defaults and `--no-preamble` sends an empty array.
+
 Forwarded starts must identify as CLI starts, and a new turn cannot inherit a
 saved bypass mode without explicit permission selection. A fresh direct Run
 that would otherwise be denied inherited bypass reports `SESSION_BUSY` when

@@ -32,6 +32,12 @@ use garcon_stores::{
 };
 use tokio_util::task::TaskTracker;
 
+#[derive(Clone)]
+pub(super) struct TranscriptDocuments {
+    pub export: Rc<TranscriptExportService>,
+    pub handoff: Rc<HandoffArtifactService>,
+}
+
 pub(crate) struct TranscriptArtifactRoutes {
     rendering: Rc<TranscriptRenderingWorker>,
     shares: Rc<ShareStore>,
@@ -74,15 +80,12 @@ impl TranscriptArtifactRoutes {
         })
     }
 
-    pub(super) fn routes(
+    pub(super) fn documents(
         &self,
-        registry: &Rc<ChatRegistry>,
-        settings: &Rc<SettingsStore>,
-        metadata: &Rc<MetadataIndex>,
         projector: &Rc<ChatListProjector>,
         reader: &Rc<TranscriptViewReader>,
         fitting: &Rc<TokenFittingWorker>,
-    ) -> Result<RouteMap<Route>, DuplicateRoute> {
+    ) -> TranscriptDocuments {
         let export = Rc::new(TranscriptExportService::new(
             projector.clone(),
             reader.clone(),
@@ -95,6 +98,17 @@ impl TranscriptArtifactRoutes {
             fitting.clone(),
             self.clock.clone(),
         ));
+        TranscriptDocuments { export, handoff }
+    }
+
+    pub(super) fn routes(
+        &self,
+        registry: &Rc<ChatRegistry>,
+        settings: &Rc<SettingsStore>,
+        metadata: &Rc<MetadataIndex>,
+        documents: &TranscriptDocuments,
+        reader: &Rc<TranscriptViewReader>,
+    ) -> Result<RouteMap<Route>, DuplicateRoute> {
         let shares = Rc::new(ShareApiRoutes {
             shares: self.shares.clone(),
             registry: registry.clone(),
@@ -107,8 +121,8 @@ impl TranscriptArtifactRoutes {
             writes: self.writes.clone(),
         });
         compose_routes([
-            &create_chat_export_routes(&export),
-            &create_chat_handoff_artifact_routes(&handoff),
+            &create_chat_export_routes(&documents.export),
+            &create_chat_handoff_artifact_routes(&documents.handoff),
             &create_share_api_routes(&shares),
             &create_shared_page_routes(&shares, self.page.clone()),
         ])
