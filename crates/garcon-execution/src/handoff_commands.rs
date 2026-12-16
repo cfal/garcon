@@ -48,6 +48,7 @@ use crate::{
     control_state::{StoredChatExecutionControlState, next_queued_turn},
     native_session_status::SessionBinding,
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands, with_current_execution_control},
+    session_loss_retry::{SessionLossRetrySignal, retry_after_session_loss},
     session_types::RunAgentTurnOptions,
     turn_identity::TurnCommandType,
     types::{ChatExecutionCommands, DirectInputPreparationContext, ExecutionOperationResult},
@@ -487,8 +488,8 @@ pub(crate) async fn commit_promptless_handoff(
             (fresh_handoff(&source), HandoffKind::FreshSession)
         }
     };
-    let target = service
-        .resolve_selection(
+    let resolve = || {
+        service.resolve_selection(
             ResolveHandoffTarget {
                 chat: &source,
                 handoff: &handoff,
@@ -498,7 +499,19 @@ pub(crate) async fn commit_promptless_handoff(
             },
             kind,
         )
-        .await?;
+    };
+    let target = if guard.queue_entry.is_some() {
+        retry_after_session_loss(
+            resolve,
+            Some(SessionLossRetrySignal {
+                token: &signal,
+                reason: &|| LockAborted.into(),
+            }),
+        )
+        .await?
+    } else {
+        resolve().await?
+    };
     if guard.queue_entry.is_some() && target.project_path != handoff.target.project_path {
         return Err(validation(
             ErrorCode::PROJECT_UNAVAILABLE,

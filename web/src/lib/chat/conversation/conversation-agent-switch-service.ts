@@ -96,13 +96,6 @@ export class ConversationAgentSwitchService {
 		const ownershipEpoch = durable.agentOwnershipEpoch;
 		const durableExecutorId = effectiveExecutorId(durable.executorId);
 		const executorId = effectiveExecutorId(next.executorId ?? this.deps.agentState.executorId);
-		if (!isDraft && this.#returnsToEffectiveOwner(
-			chatId,
-			{ agentId: next.agentId, executorId },
-			next.source === 'executor' ? undefined : next.modelValue,
-		)) return;
-
-
 		const pending = isDraft ? null : this.deps.currentPendingHandoff(chatId);
 		const tail = isDraft ? null : this.deps.effectiveOwner(chatId);
 		const base = pending?.selection ?? (tail?.projectPath ? tail : durable);
@@ -112,11 +105,17 @@ export class ConversationAgentSwitchService {
 		let agentId = next.agentId;
 		let modelValue = next.modelValue;
 		let projectPath = base.projectPath ?? durable.projectPath;
+		if (!isDraft && this.#returnsToEffectiveOwner(
+			chatId,
+			{ agentId, executorId, projectPath: executorId === baseExecutorId ? projectPath : undefined },
+			next.source === 'executor' ? undefined : modelValue,
+		)) return;
+
 		let model: ResolvedModelSelection;
-
-
-		const chooseFolder =
-			!isDraft && projectPath === durable.projectPath && this.deps.projectUnavailable(chatId);
+		const chooseFolder = !isDraft &&
+			executorId === durableExecutorId &&
+			projectPath === durable.projectPath &&
+			this.deps.projectUnavailable(chatId);
 		if (executorId !== baseExecutorId || chooseFolder) {
 			if (executorId === durableExecutorId) projectPath = durable.projectPath;
 			const current = this.deps.agentState;

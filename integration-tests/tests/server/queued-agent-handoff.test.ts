@@ -603,8 +603,11 @@ describe('native queued agent handoff', () => {
 });
 
 for (const executionBackend of remoteLaneBackends()) {
-  for (const edit of ['delete', 'move', 'disable', 'reconnect', 'disconnect during validation'] as const) {
-    test(`reevaluates an offline queued handoff after ${edit} (${executionBackend})`, async () => {
+  for (const edit of [
+    'delete', 'move', 'disable', 'reconnect',
+    'disconnect during validation', 'quick reconnect during validation', 'shutdown during validation',
+  ] as const) {
+    test(`handles a queued remote handoff across ${edit} (${executionBackend})`, async () => {
       let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
       try {
         await withIntegrationFixture(`queued-handoff-offline-${edit}`, async (fixture) => {
@@ -629,12 +632,12 @@ for (const executionBackend of remoteLaneBackends()) {
                 }),
               });
             const offline = await switchTo(directAgents.anthropic, executorId, executionDirs.project, 'must wait for the worker');
-            const reconnect = edit === 'reconnect' || edit === 'disconnect during validation';
-            const healthy = edit === 'disable' || reconnect ? null : await switchTo(source, 'local', dirs.project, 'healthy replacement');
+            const validating = edit.endsWith('during validation');
+            const healthy = edit === 'delete' || edit === 'move'
+              ? await switchTo(source, 'local', dirs.project, 'healthy replacement') : null;
             const cursor = client.markEvents();
             if (!proxy) throw new Error('Expected a remote executor connection');
-            const refused = proxy.refuseConnections();
-            if (edit === 'disconnect during validation') {
+            if (validating) {
               const primary = proxy.capture(1);
               const direction = controllerToWorkerDirection(executionBackend);
               primary.hold(direction === 'toTarget' ? 'fromTarget' : 'toTarget');
@@ -642,18 +645,27 @@ for (const executionBackend of remoteLaneBackends()) {
               held.releaseText('first Local answer');
               await primary.waitForBytes(direction, before + 128);
             }
-            proxy.disconnect();
-            await refused;
-            if (edit !== 'disconnect during validation') held.releaseText('first Local answer');
-            await client.waitForTurnTerminal(chatId, started.turnId);
-            const waitLog = `Waiting for executor ${executorId} before dispatching ${chatId}/${offline.entryId}`;
-            const deadline = performance.now() + 35_000;
-            while (!fixture.garcon.logs.some(line => line.includes(waitLog)) && performance.now() < deadline) {
-              await Bun.sleep(10);
+            if (edit === 'shutdown during validation') {
+              await client.close();
+              await fixture.garcon.stop();
+              expect(fixture.garcon.logs.some(line => line.includes('shutdown background phases timed out'))).toBe(false);
+              return;
             }
-            expect(fixture.garcon.logs.some(line => line.includes(waitLog))).toBe(true);
-            expect((await client.getExecutionControl(chatId)).queue.pause).toBeNull();
-            if (reconnect) {
+            const refused = edit === 'quick reconnect during validation' ? null : proxy.refuseConnections();
+            proxy.disconnect();
+            if (refused) {
+              await refused;
+              if (!validating) held.releaseText('first Local answer');
+              await client.waitForTurnTerminal(chatId, started.turnId);
+              const waitLog = `Waiting for executor ${executorId} before dispatching ${chatId}/${offline.entryId}`;
+              const deadline = performance.now() + 35_000;
+              while (!fixture.garcon.logs.some(line => line.includes(waitLog)) && performance.now() < deadline) {
+                await Bun.sleep(10);
+              }
+              expect(fixture.garcon.logs.some(line => line.includes(waitLog))).toBe(true);
+              expect((await client.getExecutionControl(chatId)).queue.pause).toBeNull();
+            }
+            if (edit === 'reconnect' || validating) {
               proxy.acceptConnections();
               await client.waitForEventCount(
                 (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished' && event.chatId === chatId,

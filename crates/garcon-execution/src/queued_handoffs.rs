@@ -20,7 +20,6 @@ use garcon_interface::{
 };
 use garcon_js::OptionalNullable;
 use garcon_remote_client::{directory::AgentDirectory, executor_manager::ExecutorManager};
-use tokio_util::sync::CancellationToken;
 
 use crate::{
     agent_handoff_service::AgentHandoffService,
@@ -285,7 +284,7 @@ impl QueuedHandoffs {
                             target: target.clone(),
                             expected_agent_ownership_epoch: source.agent_ownership_epoch.clone(),
                         })),
-                        signal: CancellationToken::new(),
+                        signal: this.handoffs.shutdown_signal(),
                         deadline,
                         queue_entry: Some(entry_id.clone()),
                     })

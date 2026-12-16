@@ -41,6 +41,7 @@ pub(crate) type InspectHandoffProject =
         ExecutorCallOptions,
     ) -> LocalBoxFuture<'static, ExecutionOperationResult<ProjectResolution>>;
 
+#[derive(Clone, Copy)]
 pub(crate) enum HandoffKind {
     Switch,
     FreshSession,

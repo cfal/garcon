@@ -374,6 +374,37 @@ describe('ConversationAgentSwitchService', () => {
 			});
 		});
 
+		it('keeps the pending folder when returning to the active agent on the same executor', async () => {
+			const { deps, service, pendingHandoffs } = harness();
+			deps.handoffMustWait.mockReturnValue(true);
+			deps.projectUnavailable.mockReturnValue(true);
+			deps.chooseDestination.mockResolvedValueOnce({
+				projectPath: '/valid',
+				selection: { ...model, agentId: 'codex', model: 'target-model' },
+			});
+			await service.switchAgent('chat-1', { agentId: 'codex', modelValue: 'target-model' });
+			await service.switchAgent('chat-1', { agentId: 'claude', modelValue: 'sonnet' });
+
+			expect(pendingHandoffs.get('chat-1')?.request.target).toMatchObject({
+				agentId: 'claude', executorId: 'local', projectPath: '/valid',
+			});
+			expect(deps.chooseDestination).toHaveBeenCalledOnce();
+		});
+
+		it('does not apply an unavailable Local folder to the same path on a remote executor', async () => {
+			const { deps, service, pendingHandoffs, owner, agentState } = harness();
+			deps.handoffMustWait.mockReturnValue(true);
+			deps.projectUnavailable.mockReturnValue(true);
+			agentState.executorId = remote;
+			owner.queued = { agentId: 'codex', executorId: remote, projectPath: '/local' };
+			await service.switchAgent('chat-1', { agentId: 'amp', modelValue: 'smart' });
+
+			expect(deps.chooseDestination).not.toHaveBeenCalled();
+			expect(pendingHandoffs.get('chat-1')?.request.target).toMatchObject({
+				agentId: 'amp', executorId: remote, projectPath: '/local',
+			});
+		});
+
 		it('starts from a queued owner folder on its executor', async () => {
 			const { deps, service, pendingHandoffs, owner, agentState } = harness();
 			deps.handoffMustWait.mockReturnValue(true);
