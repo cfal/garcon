@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{error::Error, rc::Rc};
 
 use crate::persistence::{Persistence, WriteGuard};
@@ -63,9 +63,9 @@ fn parse_file(value: &Value) -> Result<ChatBoardCatalog> {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("Failed to load {path}: {cause}")]
+#[error("Failed to load {}: {cause}", .path.display())]
 pub struct LoadChatBoardsError {
-    pub(crate) path: String,
+    pub(crate) path: PathBuf,
     #[source]
     pub(crate) cause: Box<dyn Error>,
 }
@@ -167,7 +167,7 @@ impl ChatBoardStore {
         let catalog = match fs::read(&path).await {
             Ok(bytes) => parse_text(&String::from_utf8_lossy(&bytes)).map_err(|cause| {
                 LoadChatBoardsError {
-                    path: path.display().to_string(),
+                    path: path.clone(),
                     cause: cause.into(),
                 }
             })?,
