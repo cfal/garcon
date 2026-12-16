@@ -5,9 +5,8 @@ use garcon_base::errors::abort_error;
 use garcon_contract::{
     chat_id::ChatId,
     error_codes::ErrorCode,
-    request_json::RequestJson,
     ticket_commands::{
-        HttpTicketMutationRequest, TicketMutationPayload, parse_ticket_mutation_payload,
+        HttpTicketMutationRequest, TicketMutationPayload, deserialize_ticket_mutation_payload,
     },
     ticket_query::ticket_query_pairs,
     ticket_validation::{TicketUuid, ticket_record},
@@ -21,10 +20,7 @@ use garcon_stores::tickets::{
     setup::TicketRuntime,
 };
 use http::{Method, StatusCode};
-use serde::{
-    Deserialize, Deserializer,
-    de::{DeserializeOwned, Error as _},
-};
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
@@ -100,19 +96,12 @@ struct TicketMutationBody {
     expected_store_id: TicketUuid,
     #[serde(default, deserialize_with = "present_chat_id")]
     from_chat_id: Option<ChatId>,
-    #[serde(deserialize_with = "mutation_payload")]
+    #[serde(deserialize_with = "deserialize_ticket_mutation_payload")]
     payload: TicketMutationPayload,
 }
 
 fn present_chat_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<ChatId>, D::Error> {
     ChatId::deserialize(deserializer).map(Some)
-}
-
-fn mutation_payload<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<TicketMutationPayload, D::Error> {
-    let payload = RequestJson::deserialize(deserializer)?;
-    parse_ticket_mutation_payload(payload.as_value()).map_err(D::Error::custom)
 }
 
 pub(super) fn ticket_request<T: DeserializeOwned>(raw: &Value) -> Result<T, Box<dyn Error>> {
