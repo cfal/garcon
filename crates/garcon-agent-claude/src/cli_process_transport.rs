@@ -204,31 +204,16 @@ pub(crate) async fn spawn_claude_subprocess(
 }
 
 #[cfg(all(test, unix))]
-type SpawnOverride = dyn Fn(&ClaudeProcessOptions) -> io::Result<ClaudeSubprocess>;
-
+mod testing;
 #[cfg(all(test, unix))]
-thread_local! {
-    static SUBPROCESS_SPAWN: RefCell<Option<Rc<SpawnOverride>>> = const { RefCell::new(None) };
-}
-
-#[cfg(all(test, unix))]
-pub(crate) fn override_subprocess_spawn(spawn: Rc<SpawnOverride>) -> impl Drop {
-    struct Reset;
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            SUBPROCESS_SPAWN.with(|slot| *slot.borrow_mut() = None);
-        }
-    }
-    SUBPROCESS_SPAWN.with(|slot| *slot.borrow_mut() = Some(spawn));
-    Reset
-}
+pub(crate) use testing::override_subprocess_spawn;
 
 pub(crate) async fn spawn_claude_subprocess_with_stdin(
     options: ClaudeProcessOptions,
     stdin: impl Fn() -> Stdio,
 ) -> io::Result<ClaudeSubprocess> {
     #[cfg(all(test, unix))]
-    if let Some(spawn) = SUBPROCESS_SPAWN.with(|slot| slot.borrow().clone()) {
+    if let Some(spawn) = testing::current_spawn() {
         return spawn(&options);
     }
     let path = options.environment.iter().find_map(|(key, value)| {

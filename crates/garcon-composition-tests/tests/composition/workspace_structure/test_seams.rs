@@ -12,7 +12,7 @@ const TEST_SEAM_KINDS: [&str; 3] = ["cfg(test)", "cfg(not(test))", "test-support
 const TEST_SEAMS: [(&str, [usize; 3]); 37] = [
     ("garcon-agent-amp", [0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 0]),
-    ("garcon-agent-claude", [5, 0, 0]),
+    ("garcon-agent-claude", [3, 0, 0]),
     ("garcon-agent-codex", [0, 0, 0]),
     ("garcon-agent-cursor", [0, 0, 0]),
     ("garcon-agent-direct", [0, 0, 0]),
