@@ -1,4 +1,4 @@
-use std::{future::Future, rc::Rc};
+use std::{future::Future, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
 use garcon_base::errors::abort_error;
@@ -117,7 +117,7 @@ impl CarryOverCompactionAgents for GenerationSelectionService {
                     .await
             },
             signal,
-            timeout_ms,
+            Duration::from_millis(timeout_ms),
         )
         .await
     }
@@ -126,14 +126,17 @@ impl CarryOverCompactionAgents for GenerationSelectionService {
 async fn retry_generation_query<T>(
     mut query: impl FnMut(CancellationToken) -> T,
     signal: Option<&CancellationToken>,
-    timeout_ms: u64,
+    timeout: Duration,
 ) -> ExecutionOperationResult<String>
 where
     T: Future<Output = ExecutionOperationResult<String>>,
 {
     retry_after_session_loss(
         || {
-            let attempt = create_generation_request_signal(signal, timeout_ms);
+            let attempt = create_generation_request_signal(
+                signal,
+                u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+            );
             let query = query(attempt.token().clone());
             async move {
                 let result = query.await;
@@ -173,7 +176,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn every_replacement_attempt_gets_its_own_timeout_and_parent_cancellation() {
-        use std::{cell::Cell, time::Duration};
+        use std::cell::Cell;
 
         use garcon_interface::errors::AgentDeliveryOutcome;
         use garcon_interface::errors::executor_disconnect::ExecutorSessionLostError;
@@ -203,7 +206,7 @@ mod tests {
                         }
                     },
                     Some(&parent),
-                    100,
+                    Duration::from_millis(100),
                 );
                 let value = tokio::time::timeout(Duration::from_millis(300), retried)
                     .await
@@ -222,7 +225,7 @@ mod tests {
                         }
                     },
                     Some(&parent),
-                    100,
+                    Duration::from_millis(100),
                 )
                 .await
                 .unwrap();
