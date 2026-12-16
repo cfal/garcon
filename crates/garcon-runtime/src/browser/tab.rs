@@ -38,14 +38,22 @@ pub(super) enum PendingTake {
     DiscardFailedOpen,
 }
 
+#[derive(Default)]
+pub(super) struct TabOwnership {
+    pub agent_policy: Option<BrowserAgentPolicy>,
+    pub last_agent_activity_ms: i64,
+    pub control_epoch: u64,
+    pub handoff: Option<PendingTake>,
+    pub closed: bool,
+}
+
 pub(super) struct Tab {
+    pub ownership: RefCell<TabOwnership>,
     pub id: String,
     pub target_id: String,
     pub session_id: String,
     pub browser_generation: u64,
     pub state: RefCell<BrowserTab>,
-    pub agent_policy: RefCell<Option<BrowserAgentPolicy>>,
-    pub last_agent_activity_ms: Cell<i64>,
     pub watchers: RefCell<IndexMap<String, Rc<dyn BrowserFrameSink>>>,
     pub screencasting: Cell<bool>,
     pub metrics_uncertain: Cell<bool>,
@@ -67,8 +75,6 @@ pub(super) struct Tab {
     pub dialog_generation: Cell<u64>,
     pub prompt_default: RefCell<Option<String>>,
     pub inherited_origin: RefCell<Option<String>>,
-    pub control_epoch: Cell<u64>,
-    pub handoff: Cell<Option<PendingTake>>,
     pub metadata_dirty: Cell<bool>,
     pub metadata_armed: Cell<bool>,
     pub history_armed: Cell<bool>,
@@ -80,10 +86,26 @@ pub(super) struct Tab {
     pub frames: RefCell<HashMap<String, String>>,
     pub input: mpsc::Sender<(u64, BrowserInputEvent)>,
     pub automation: tokio::sync::Mutex<()>,
-    pub closed: Cell<bool>,
 }
 
 impl Tab {
+    pub(super) fn is_closed(&self) -> bool {
+        self.ownership.borrow().closed
+    }
+    pub(super) fn mark_closed(&self) -> bool {
+        let mut owner = self.ownership.borrow_mut();
+        !std::mem::replace(&mut owner.closed, true)
+    }
+    pub(super) fn control_epoch(&self) -> u64 {
+        self.ownership.borrow().control_epoch
+    }
+    pub(super) fn handoff(&self) -> Option<PendingTake> {
+        self.ownership.borrow().handoff
+    }
+    pub(super) fn finish_handoff(&self) -> Option<PendingTake> {
+        self.ownership.borrow_mut().handoff.take()
+    }
+
     pub(super) fn frame_origin(&self, id: &str) -> Option<String> {
         self.isolated_sessions
             .borrow()
@@ -108,6 +130,7 @@ impl Tab {
             BrowserOpener::Agent => BrowserHolder::Agent,
         };
         let tab = Tab {
+            ownership: RefCell::default(),
             state: RefCell::new(BrowserTab {
                 tab_id: id.clone(),
                 url: "about:blank".to_owned(),
@@ -127,8 +150,6 @@ impl Tab {
             target_id,
             session_id,
             browser_generation,
-            agent_policy: RefCell::default(),
-            last_agent_activity_ms: Cell::new(0),
             watchers: RefCell::default(),
             screencasting: Cell::new(false),
             metrics_uncertain: Cell::default(),
@@ -150,8 +171,6 @@ impl Tab {
             dialog_generation: Cell::default(),
             prompt_default: RefCell::default(),
             inherited_origin: RefCell::default(),
-            control_epoch: Cell::new(0),
-            handoff: Cell::default(),
             metadata_dirty: Cell::default(),
             metadata_armed: Cell::default(),
             history_armed: Cell::default(),
@@ -162,7 +181,6 @@ impl Tab {
             downloads_lock: tokio::sync::Mutex::new(()),
             input,
             automation: tokio::sync::Mutex::new(()),
-            closed: Cell::new(false),
         };
         (tab, receiver)
     }
@@ -174,7 +192,8 @@ impl Tab {
     pub(super) fn should_close_for_inactivity(&self, now_ms: i64) -> bool {
         self.holder() == BrowserHolder::Agent
             && self.watchers.borrow().is_empty()
-            && now_ms - self.last_agent_activity_ms.get() > AGENT_IDLE_CLOSE.as_millis() as i64
+            && now_ms - self.ownership.borrow().last_agent_activity_ms
+                > AGENT_IDLE_CLOSE.as_millis() as i64
     }
 
     pub(super) fn holder(&self) -> BrowserHolder {
@@ -182,7 +201,7 @@ impl Tab {
     }
 
     pub(super) fn can_claim(&self, actor: &BrowserActor) -> Result<(), DomainError> {
-        if self.handoff.get().is_some() {
+        if self.handoff().is_some() {
             return Err(errors::agent_in_control());
         }
         match (self.holder(), actor) {
@@ -229,37 +248,38 @@ impl Tab {
 
     fn note_agent(&self, actor: &BrowserActor, now_ms: i64) {
         if let BrowserActor::Agent { policy } = actor {
-            self.agent_policy.replace(Some(policy.clone()));
-            self.last_agent_activity_ms.set(now_ms);
+            let mut owner = self.ownership.borrow_mut();
+            owner.agent_policy = Some(policy.clone());
+            owner.last_agent_activity_ms = now_ms;
         }
     }
 
     fn set_holder(&self, holder: BrowserHolder) -> bool {
         if holder == BrowserHolder::User {
-            self.agent_policy.take();
+            self.ownership.borrow_mut().agent_policy = None;
         }
         let mut state = self.state.borrow_mut();
         let changed = state.holder != holder;
         state.holder = holder;
         if changed {
-            self.control_epoch.set(self.control_epoch.get() + 1);
+            self.ownership.borrow_mut().control_epoch += 1;
         }
         changed
     }
 
     pub(super) fn agent_may_continue(&self, epoch: u64) -> Result<(), DomainError> {
         self.check_agent_holder(epoch)?;
-        if self.handoff.get().is_some() {
+        if self.handoff().is_some() {
             return Err(errors::user_in_control());
         }
         Ok(())
     }
 
     pub(super) fn check_agent_holder(&self, epoch: u64) -> Result<(), DomainError> {
-        if self.closed.get() {
+        if self.is_closed() {
             return Err(errors::tab_not_found(&self.id));
         }
-        if self.control_epoch.get() != epoch || self.holder() != BrowserHolder::Agent {
+        if self.control_epoch() != epoch || self.holder() != BrowserHolder::Agent {
             return Err(errors::user_in_control());
         }
         Ok(())
@@ -346,9 +366,21 @@ mod tests {
     }
 
     #[test]
+    fn closing_during_take_preserves_the_pending_cleanup_once() {
+        let tab = tab(BrowserOpener::Agent);
+        tab.ownership.borrow_mut().handoff = Some(PendingTake::DiscardFailedOpen);
+        let epoch = tab.control_epoch();
+        assert!(tab.mark_closed());
+        assert!(!tab.mark_closed());
+        assert!(tab.check_agent_holder(epoch).is_err());
+        assert!(tab.finish_handoff() == Some(PendingTake::DiscardFailedOpen));
+        assert!(tab.finish_handoff().is_none());
+    }
+
+    #[test]
     fn unwatched_agent_tabs_expire_after_thirty_idle_minutes() {
         let agent_tab = tab(BrowserOpener::Agent);
-        agent_tab.last_agent_activity_ms.set(7);
+        agent_tab.ownership.borrow_mut().last_agent_activity_ms = 7;
         assert!(!agent_tab.should_close_for_inactivity(1_800_007));
         assert!(agent_tab.should_close_for_inactivity(1_800_008));
         assert!(!tab(BrowserOpener::User).should_close_for_inactivity(1_800_008));
@@ -361,7 +393,7 @@ mod tests {
         let refused = user_tab.claim(&agent(), 5).expect_err("agent refused");
         assert_eq!(refused.code.as_str(), "BROWSER_USER_IN_CONTROL");
         assert_eq!(refused.status, 409);
-        assert!(user_tab.agent_policy.borrow().is_none());
+        assert!(user_tab.ownership.borrow().agent_policy.is_none());
 
         assert!(
             user_tab
@@ -370,7 +402,7 @@ mod tests {
         );
         assert!(user_tab.claim(&agent(), 7).expect("agent claims"));
         assert_eq!(user_tab.holder(), BrowserHolder::Agent);
-        assert_eq!(user_tab.last_agent_activity_ms.get(), 7);
+        assert_eq!(user_tab.ownership.borrow().last_agent_activity_ms, 7);
         let blocked = user_tab
             .claim(&BrowserActor::User, 8)
             .expect_err("input waits for take control");
@@ -392,7 +424,7 @@ mod tests {
     #[test]
     fn taking_control_fences_an_agent_action_in_progress() {
         let tab = tab(BrowserOpener::Agent);
-        let epoch = tab.control_epoch.get();
+        let epoch = tab.control_epoch();
         assert!(tab.agent_may_continue(epoch).is_ok());
         tab.control(&BrowserActor::User, BrowserControlAction::Take, 1)
             .expect("take");
@@ -402,7 +434,7 @@ mod tests {
             .expect("release");
         tab.claim(&agent(), 3).expect("agent again");
         assert!(tab.agent_may_continue(epoch).is_err());
-        assert!(tab.agent_may_continue(tab.control_epoch.get()).is_ok());
+        assert!(tab.agent_may_continue(tab.control_epoch()).is_ok());
     }
 
     #[test]
@@ -412,7 +444,7 @@ mod tests {
             .expect("release");
         assert!(tab.can_claim(&agent()).is_ok());
         assert_eq!(tab.holder(), BrowserHolder::None);
-        assert!(tab.agent_policy.borrow().is_none());
+        assert!(tab.ownership.borrow().agent_policy.is_none());
     }
 
     #[test]

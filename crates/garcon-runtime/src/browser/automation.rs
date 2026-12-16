@@ -128,7 +128,7 @@ impl Page<'_> {
         method: &str,
         params: Value,
     ) -> Result<Value, DomainError> {
-        if self.tab.closed.get() || self.tab.control_epoch.get() != self.epoch {
+        if self.tab.is_closed() || self.tab.control_epoch() != self.epoch {
             return Err(errors::user_in_control());
         }
         self.tab.can_claim(self.actor)?;
@@ -394,7 +394,7 @@ pub(super) async fn authorize_focus(
     tab: &Tab,
     actor: &BrowserActor,
 ) -> Result<(), DomainError> {
-    let epoch = tab.control_epoch.get();
+    let epoch = tab.control_epoch();
     let mut chain = Vec::new();
     let mut session = tab.session_id.clone();
     let mut tree = connection
@@ -444,8 +444,8 @@ pub(super) async fn authorize_focus(
         if chain
             .iter()
             .any(|(id, origin)| tab.frame_origin(id) != *origin)
-            || epoch != tab.control_epoch.get()
-            || tab.closed.get()
+            || epoch != tab.control_epoch()
+            || tab.is_closed()
         {
             return Err(unknown());
         }
@@ -709,7 +709,7 @@ pub(super) async fn preflight(
         connection: runtime.connection(tab)?,
         tab,
         actor,
-        epoch: tab.control_epoch.get(),
+        epoch: tab.control_epoch(),
     };
     match action {
         BrowserAutomationAction::Click { reference, .. }

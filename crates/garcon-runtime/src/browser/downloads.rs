@@ -64,7 +64,8 @@ pub(super) fn will_begin(runtime: &BrowserRuntime, params: &Value) {
 }
 
 fn agent_may_not_download(tab: &Tab, frame_id: &str, download_url: &str) -> bool {
-    let policy = tab.agent_policy.borrow();
+    let owner = tab.ownership.borrow();
+    let policy = &owner.agent_policy;
     let Some(policy) = policy.as_ref() else {
         return false;
     };
@@ -125,7 +126,7 @@ async fn publish(
     directory: PathBuf,
 ) {
     let _serialized = tab.downloads_lock.lock().await;
-    if tab.closed.get() {
+    if tab.is_closed() {
         remove_file_later(source);
         return;
     }
@@ -141,7 +142,7 @@ async fn publish(
         }
         _ => record.state = BrowserDownloadState::Canceled,
     }
-    if tab.closed.get() {
+    if tab.is_closed() {
         remove_dir_later(directory);
         return;
     }

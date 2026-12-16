@@ -142,9 +142,9 @@ impl Drop for PendingOpen {
         }
         if let Some(target) = self.target.take() {
             if let Some((tab, epoch)) = self.registered.take() {
-                if tab.control_epoch.get() == epoch {
-                    if tab.handoff.get().is_some() {
-                        tab.handoff.set(Some(PendingTake::DiscardFailedOpen));
+                if tab.control_epoch() == epoch {
+                    if tab.handoff().is_some() {
+                        tab.ownership.borrow_mut().handoff = Some(PendingTake::DiscardFailedOpen);
                     } else {
                         self.runtime.discard_failed_open(&tab);
                     }
@@ -168,7 +168,7 @@ struct TakeGuard<'a> {
 
 impl Drop for TakeGuard<'_> {
     fn drop(&mut self) {
-        if self.tab.handoff.take() == Some(PendingTake::DiscardFailedOpen)
+        if self.tab.finish_handoff() == Some(PendingTake::DiscardFailedOpen)
             && self.tab.holder() != BrowserHolder::User
         {
             self.runtime.discard_failed_open(self.tab);
@@ -332,7 +332,7 @@ impl BrowserRuntime {
 
     pub(super) fn connection(&self, tab: &Tab) -> Result<Rc<CdpConnection>, DomainError> {
         self.browser()
-            .filter(|browser| browser.generation == tab.browser_generation && !tab.closed.get())
+            .filter(|browser| browser.generation == tab.browser_generation && !tab.is_closed())
             .map(|browser| Rc::clone(&browser.connection))
             .ok_or_else(|| errors::tab_not_found(&tab.id))
     }
@@ -380,7 +380,7 @@ impl BrowserRuntime {
                 let (Some(inner), Some(tab)) = (owner.upgrade(), tab.upgrade()) else {
                     return;
                 };
-                if tab.closed.get() || !tab.metadata_dirty.replace(false) {
+                if tab.is_closed() || !tab.metadata_dirty.replace(false) {
                     tab.metadata_armed.set(false);
                     return;
                 }
@@ -405,7 +405,7 @@ impl BrowserRuntime {
 
     pub(super) fn emit_tab(&self, tab: &Tab) {
         tab.metadata_dirty.set(false);
-        if tab.closed.get() {
+        if tab.is_closed() {
             return;
         }
         self.emit(&BrowserEvent::TabUpdated {
@@ -568,7 +568,7 @@ impl BrowserRuntime {
     }
 
     pub(super) fn close_tab_locally(&self, tab: &Rc<Tab>, reason: BrowserCloseReason) {
-        if tab.closed.replace(true) {
+        if !tab.mark_closed() {
             return;
         }
         self.0.state.borrow_mut().tabs.shift_remove(&tab.id);
@@ -900,10 +900,10 @@ impl BrowserRuntime {
                     let target_id = target_id.to_owned();
                     let source = info["openerFrameId"].as_str().unwrap_or(&opener.target_id);
                     let authority = PopupAuthority {
-                        epoch: opener.control_epoch.get(),
+                        epoch: opener.control_epoch(),
                         origin: opener.frame_origin(source).unwrap_or_default(),
                         holder: opener.holder(),
-                        policy: opener.agent_policy.borrow().clone(),
+                        policy: opener.ownership.borrow().agent_policy.clone(),
                     };
                     spawn_local(
                         async move { runtime.adopt_popup(&opener, target_id, authority).await },
@@ -1194,7 +1194,7 @@ impl BrowserRuntime {
         let runtime = self.clone();
         let tab = Rc::clone(tab);
         spawn_local(async move {
-            while !tab.closed.get() {
+            while !tab.is_closed() {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 let revision = tab.history_revision.get();
                 runtime.update_history(&tab).await;
@@ -1221,7 +1221,7 @@ impl BrowserRuntime {
         else {
             return;
         };
-        if revision != tab.history_revision.get() || tab.closed.get() {
+        if revision != tab.history_revision.get() || tab.is_closed() {
             return;
         }
         let index = history["currentIndex"].as_i64().unwrap_or_default();
@@ -1270,8 +1270,8 @@ impl BrowserRuntime {
         let viewport = opener.snapshot().viewport;
         let attached = self.attach_target(&browser, &target_id, viewport).await;
         self.0.state.borrow_mut().pending_popups.remove(&target_id);
-        let adoptable = !opener.closed.get()
-            && opener.control_epoch.get() == authority.epoch
+        let adoptable = !opener.is_closed()
+            && opener.control_epoch() == authority.epoch
             && self.tab_by_target(&target_id).is_none()
             && self
                 .browser()
@@ -1304,9 +1304,11 @@ impl BrowserRuntime {
                 .insert(tab.target_id.clone(), origin.clone());
         }
         tab.update(|state| state.holder = holder);
-        tab.agent_policy.replace(authority.policy);
-        tab.last_agent_activity_ms
-            .set(opener.last_agent_activity_ms.get());
+        {
+            let mut owner = tab.ownership.borrow_mut();
+            owner.agent_policy = authority.policy;
+            owner.last_agent_activity_ms = opener.ownership.borrow().last_agent_activity_ms;
+        }
         self.replay_unclaimed_pauses(&tab);
         browser.connection.notify(
             Some(&tab.session_id),
@@ -1451,7 +1453,7 @@ impl BrowserRuntime {
                 };
                 let frame = tab.last_frame.borrow().clone();
                 let pending: Vec<String> = tab.frame_retry.borrow().iter().cloned().collect();
-                let (Some(frame), false) = (frame, pending.is_empty() || tab.closed.get()) else {
+                let (Some(frame), false) = (frame, pending.is_empty() || tab.is_closed()) else {
                     tab.frame_retry_armed.set(false);
                     return;
                 };
@@ -1475,7 +1477,7 @@ impl BrowserRuntime {
         tab: &Rc<Tab>,
         restart: bool,
     ) -> Result<(), DomainError> {
-        let wanted = !tab.watchers.borrow().is_empty() && !tab.closed.get();
+        let wanted = !tab.watchers.borrow().is_empty() && !tab.is_closed();
         let connection = self.connection(tab)?;
         let session = Some(tab.session_id.as_str());
         if tab.screencasting.get() && (!wanted || restart) {
@@ -1552,8 +1554,9 @@ impl BrowserRuntime {
         let request_id = params["requestId"].clone();
         let url = params["request"]["url"].as_str().unwrap_or_default();
         let denied = tab
-            .agent_policy
+            .ownership
             .borrow()
+            .agent_policy
             .as_ref()
             .is_some_and(|policy| denies(policy, url, BrowserSitePermissionKind::Access));
         let (method, params) = if denied {
@@ -1636,7 +1639,7 @@ impl BrowserRuntime {
             ResolvedNavigation::Reload(url) => ("Page.reload", json!({}), Some(url)),
             ResolvedNavigation::Stop => ("Page.stopLoading", json!({}), None),
         };
-        let epoch = tab.control_epoch.get();
+        let epoch = tab.control_epoch();
         let result = if actor.is_agent() {
             connection
                 .agent_call(
@@ -1656,7 +1659,7 @@ impl BrowserRuntime {
         };
         if actor.is_agent() {
             tab.check_agent_holder(epoch)?;
-            wait_for_load(tab, tab.control_epoch.get()).await;
+            wait_for_load(tab, tab.control_epoch()).await;
             tab.check_agent_holder(epoch)?;
             self.update_history(tab).await;
             tab.check_agent_holder(epoch)?;
@@ -1945,9 +1948,9 @@ pub(super) async fn wait_for_load(tab: &Tab, epoch: u64) {
     let deadline = Instant::now() + AGENT_LOAD_WAIT;
     tokio::time::sleep(Duration::from_millis(100)).await;
     while tab.state.borrow().loading
-        && !tab.closed.get()
-        && tab.control_epoch.get() == epoch
-        && tab.handoff.get().is_none()
+        && !tab.is_closed()
+        && tab.control_epoch() == epoch
+        && tab.handoff().is_none()
         && Instant::now() < deadline
     {
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2014,9 +2017,9 @@ async fn run_input(
         let Some(current) = tab.upgrade() else {
             return;
         };
-        if current.closed.get()
+        if current.is_closed()
             || current.holder() != BrowserHolder::User
-            || current.control_epoch.get() != epoch
+            || current.control_epoch() != epoch
         {
             continue;
         }
@@ -2166,7 +2169,7 @@ impl ExecutionBrowserService for BrowserRuntime {
         options: Option<BrowserCall<'_>>,
     ) -> ExecutorResult<BrowserTabResponse> {
         let tab = self.tab(&request.target)?;
-        if tab.handoff.get().is_some() {
+        if tab.handoff().is_some() {
             return Err(errors::agent_in_control().into());
         }
         let connection = self.connection(&tab)?;
@@ -2175,14 +2178,14 @@ impl ExecutionBrowserService for BrowserRuntime {
             if tab.holder() == BrowserHolder::User {
                 return Ok(self.response(&tab));
             }
-            tab.handoff.set(Some(PendingTake::Waiting));
+            tab.ownership.borrow_mut().handoff = Some(PendingTake::Waiting);
             handoff = Some(TakeGuard {
                 runtime: self,
                 tab: &tab,
             });
-            let epoch = tab.control_epoch.get();
+            let epoch = tab.control_epoch();
             cancellable(&options, self.wait_for_user_control(&tab, &connection)).await?;
-            if tab.closed.get() || connection.is_closed() || epoch != tab.control_epoch.get() {
+            if tab.is_closed() || connection.is_closed() || epoch != tab.control_epoch() {
                 return Err(errors::tab_not_found(&tab.id).into());
             }
         } else if connection.executing(&tab.session_id) {
@@ -2260,7 +2263,7 @@ impl ExecutionBrowserService for BrowserRuntime {
         request.event.validate().map_err(errors::validation)?;
         self.claim(&tab, &BrowserActor::User)?;
         tab.input
-            .try_send((tab.control_epoch.get(), request.event))
+            .try_send((tab.control_epoch(), request.event))
             .map_err(|_| {
                 errors::action_failed("Too much input is waiting for this tab; try again.")
             })?;
@@ -2271,7 +2274,7 @@ impl ExecutionBrowserService for BrowserRuntime {
         let tab = self.tab(&request.target)?;
         request.viewport.validate().map_err(errors::validation)?;
         let _serialized = tab.screencast_lock.lock().await;
-        if tab.handoff.get().is_some() || tab.holder() == BrowserHolder::Agent {
+        if tab.handoff().is_some() || tab.holder() == BrowserHolder::Agent {
             return Err(errors::agent_in_control().into());
         }
         let changed = tab.metrics_uncertain.get() || tab.snapshot().viewport != request.viewport;
@@ -2292,7 +2295,7 @@ impl ExecutionBrowserService for BrowserRuntime {
         }
         let result = self.reconcile_screencast_locked(&tab, changed).await;
         let missing_capture =
-            !tab.closed.get() && !tab.screencasting.get() && !tab.watchers.borrow().is_empty();
+            !tab.is_closed() && !tab.screencasting.get() && !tab.watchers.borrow().is_empty();
         match result {
             Ok(()) if missing_capture => Err(errors::unavailable(
                 "The browser preview is waiting for an active page after resizing.",
@@ -2400,7 +2403,7 @@ impl BrowserRuntime {
         tab.context_number.set(context.number);
         self.0.state.borrow_mut().pending_opens -= 1;
         registration.result(tab.claim(&request.actor, self.now_ms()))?;
-        pending.registered = Some((tab.clone(), tab.control_epoch.get()));
+        pending.registered = Some((tab.clone(), tab.control_epoch()));
         self.replay_unclaimed_pauses(&tab);
         browser.connection.notify(
             Some(&tab.session_id),
@@ -2455,7 +2458,7 @@ impl BrowserRuntime {
                     },
                 )
                 .await;
-            if !tab.closed.get()
+            if !tab.is_closed()
                 && self
                     .browser()
                     .is_some_and(|live| Rc::ptr_eq(&live, &browser))
@@ -2563,13 +2566,12 @@ impl BrowserRuntime {
         let tab = self.tab(&request.target)?;
         request.action.validate().map_err(errors::validation)?;
         request.policy.validate().map_err(errors::validation)?;
-        let initial_epoch = tab.control_epoch.get();
-        if tab.handoff.get().is_some() {
+        let initial_epoch = tab.control_epoch();
+        if tab.handoff().is_some() {
             return Err(errors::user_in_control().into());
         }
         let _serialized = tab.automation.lock().await;
-        if initial_epoch != tab.control_epoch.get()
-            || self.connection(&tab)?.executing(&tab.session_id)
+        if initial_epoch != tab.control_epoch() || self.connection(&tab)?.executing(&tab.session_id)
         {
             return Err(
                 errors::action_failed("Browser work is still running or control changed.").into(),
@@ -2593,7 +2595,7 @@ impl BrowserRuntime {
                 .await?;
         }
         self.claim(&tab, &actor)?;
-        let epoch = tab.control_epoch.get();
+        let epoch = tab.control_epoch();
         let result =
             super::automation::run(self, &tab, &actor, &request.action, epoch, dispatched).await?;
         Ok(BrowserAutomationResponse {

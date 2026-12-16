@@ -408,7 +408,7 @@ async fn an_abandoned_take_does_not_invalidate_an_outstanding_agent_evaluation()
                     target: target(&tab.snapshot()), actor: BrowserActor::User, action: BrowserControlAction::Take,
                 }, Some(options));
                 let interrupt = async {
-                    eventually(async || tab.handoff.get().is_some().then_some(())).await;
+                    eventually(async || tab.handoff().is_some().then_some(())).await;
                     if cancel { signal.cancel(); }
                 };
                 let (failed, ()) = tokio::join!(take, interrupt);
@@ -419,7 +419,7 @@ async fn an_abandoned_take_does_not_invalidate_an_outstanding_agent_evaluation()
                 } else {
                     assert!(message.contains("Browser work is still running"));
                 }
-                assert!(tab.handoff.get().is_none());
+                assert!(tab.handoff().is_none());
                 assert_eq!(tab.holder(), BrowserHolder::Agent);
                 reply(&mut writer, json!({"id":evaluation["id"],"result":{"result":{"value":"123"}}})).await;
             };
@@ -460,9 +460,9 @@ async fn take_waits_for_evaluate_after_timeout_or_cancellation() {
             let take = control(BrowserControlAction::Take);
             let settle = async {
                 tokio::task::yield_now().await;
-                assert!(tab.handoff.get().is_some());
+                assert!(tab.handoff().is_some());
                 assert_eq!(tab.holder(),BrowserHolder::Agent);
-                assert!(tab.agent_policy.borrow().is_some());
+                assert!(tab.ownership.borrow().agent_policy.is_some());
                 assert!(control(BrowserControlAction::Release).await.is_err());
                 assert!(runtime.input(BrowserInputRequest{target:target(&tab.snapshot()),event:BrowserInputEvent::Text{text:"blocked".into()}}).await.is_err());
                 reply(&mut writer,json!({"id":eval["id"],"result":{}})).await;
@@ -524,7 +524,7 @@ async fn user_navigation_reports_load_failure_without_closing_the_tab() {
                     code(result.expect_err("load failure")),
                     "BROWSER_ACTION_FAILED"
                 );
-                assert!(!tab.closed.get());
+                assert!(!tab.is_closed());
             }
             runtime.shutdown();
         })
@@ -801,7 +801,7 @@ async fn takeover_interrupts_a_pending_load() {
             tab.claim(&agent(BrowserAgentPolicy::default()), 0)
                 .expect("claim");
             tab.state.borrow_mut().loading = true;
-            let wait = super::runtime::wait_for_load(&tab, tab.control_epoch.get());
+            let wait = super::runtime::wait_for_load(&tab, tab.control_epoch());
             let takeover = async {
                 tokio::task::yield_now().await;
                 runtime
@@ -836,7 +836,7 @@ async fn queued_input_stops_at_a_control_handoff() {
             runtime.input(input("first")).await.expect("first");
             let first = read_until(&mut reader, &mut writer, "Input.insertText").await;
             runtime.input(input("second")).await.expect("second");
-            let epoch = tab.control_epoch.get();
+            let epoch = tab.control_epoch();
             runtime
                 .control(
                     BrowserControlRequest {
@@ -848,7 +848,7 @@ async fn queued_input_stops_at_a_control_handoff() {
                 )
                 .await
                 .unwrap();
-            assert_eq!(tab.control_epoch.get(), epoch);
+            assert_eq!(tab.control_epoch(), epoch);
             runtime
                 .control(
                     BrowserControlRequest {
@@ -1029,7 +1029,7 @@ async fn check_initial_take(outcome: InitialTake) {
             let lock = tab.automation.lock().await;
             reply(&mut writer, failure).await;
             assert!(pending.await.unwrap().is_err());
-            assert!(!tab.closed.get());
+            assert!(!tab.is_closed());
             if matches!(outcome, InitialTake::RetireAfterFailure) {
                 signal.cancel();
             }
@@ -1074,10 +1074,10 @@ async fn check_initial_take(outcome: InitialTake) {
         outcome,
         InitialTake::Commit | InitialTake::CancelBeforeSuccess
     ) {
-        assert!(!tab.closed.get());
+        assert!(!tab.is_closed());
         assert_eq!(runtime.tabs().len(), 2);
     } else {
-        assert!(tab.closed.get());
+        assert!(tab.is_closed());
         assert_eq!(runtime.tabs().len(), 1);
         let close = read_message(&mut reader).await;
         assert_eq!(close["method"], "Target.closeTarget");
@@ -4554,7 +4554,7 @@ async fn takeover_rechecks_late_dialogs_without_granting_input_early() {
         };
         let take = runtime.control(BrowserControlRequest{target:target(&tab.snapshot()),actor:BrowserActor::User,action:BrowserControlAction::Take},None);
         let peer = async {
-            eventually(async || tab.handoff.get().is_some().then_some(())).await;
+            eventually(async || tab.handoff().is_some().then_some(())).await;
             for message in ["first","closed concurrently","second"] {
                 reply(&mut writer,json!({"sessionId":"session","method":"Page.javascriptDialogOpening","params":{"frameId":"target","type":"confirm","message":message}})).await;
                 let dismissal = read_message(&mut reader).await;
