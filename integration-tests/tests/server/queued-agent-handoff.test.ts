@@ -4,11 +4,18 @@ import { join } from 'node:path';
 import { effectiveExecutorId } from '../../../contract/executors.js';
 import type { AgentRunFailedMessage, AgentRunFinishedMessage, ChatExecutionControlUpdatedMessage } from '../../../contract/ws-events.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
-import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
-import { remoteLaneBackends } from '../../support/execution-backend.js';
+import { remoteLaneBackends, type ExecutionBackend } from '../../support/execution-backend.js';
 import { controllerToWorkerDirection } from '../../support/executor-bulk-fixture.js';
 import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
+
+async function expectControllerLog(fixture: IntegrationFixture, message: string, timeoutMs: number) {
+  const found = () => fixture.garcon.logs.some(line => line.includes(message));
+  const deadline = performance.now() + timeoutMs;
+  while (!found() && performance.now() < deadline) await Bun.sleep(10);
+  expect(found()).toBe(true);
+}
 
 describe('native queued agent handoff', () => {
 
@@ -502,10 +509,7 @@ describe('native queued agent handoff', () => {
         try {
           await mkdir(registry);
           await client.resumeQueue(chatId, pause.id);
-          const failedRecovery = () => fixture.garcon.logs.some(line => line.includes('HANDOFF_RECOVERY_FAILED'));
-          const deadline = performance.now() + 15_000;
-          while (!failedRecovery() && performance.now() < deadline) await Bun.sleep(10);
-          expect(failedRecovery()).toBe(true);
+          await expectControllerLog(fixture, 'HANDOFF_RECOVERY_FAILED', 15_000);
           expect(fakeProviders.anthropic.requests()).toHaveLength(0);
           expect((await client.getExecutionControl(chatId)).queue.entries.map(item => item.id)).toEqual([entry.entryId]);
         } finally {
@@ -602,139 +606,176 @@ describe('native queued agent handoff', () => {
   });
 });
 
+const remoteScenarios = [
+  'delete', 'move', 'disable', 'reconnect',
+  'disconnect during validation', 'quick reconnect during validation',
+  'shutdown during validation', 'shutdown during admission',
+] as const;
+
+type RemoteScenario = typeof remoteScenarios[number];
+type RemoteBackend = Exclude<ExecutionBackend, 'local'>;
+type LinkProxy = Awaited<ReturnType<typeof tcpLinkProxy>>;
+
+async function expectReconnectedDispatch(fixture: IntegrationFixture, proxy: LinkProxy, chatId: string, cursor: number) {
+  const { client, fakeProviders, directAgents } = fixture;
+  const { executorId } = client;
+  proxy.acceptConnections();
+  await client.waitForEventCount(
+    (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished' && event.chatId === chatId,
+    2, 'queued handoff ran on the reconnected worker', { afterIndex: cursor, timeoutMs: 30_000 },
+  );
+  expect(fakeProviders.anthropic.requests()).toHaveLength(1);
+  const after = await client.getChatSnapshot(chatId);
+  expect(after.chat).toMatchObject({ executorId, agentId: directAgents.anthropic.agentId });
+  expect(after.control.queue.entries).toEqual([]);
+}
+
+async function expectDisabledExecutorPause(fixture: IntegrationFixture, chatId: string, entryId: string, cursor: number) {
+  const { client, fakeProviders } = fixture;
+  const { executorId } = client;
+  const text = await client.enqueueNew(chatId, 'offline follow-up');
+  const image = await client.enqueue({
+    chatId, clientRequestId: crypto.randomUUID(), content: 'offline attachment',
+    images: [{ name: 'pixel.png', mimeType: 'image/png', data: 'data:image/png;base64,iVBORw0KGgo=' }],
+  });
+  expect(image.control.queue.entries.map(entry => entry.id)).toEqual([entryId, text.entryId, image.entryId]);
+  expect(image.control.queue.entries.at(-1)?.attachments).toEqual([{ name: 'pixel.png', mimeType: 'image/png' }]);
+  await client.patch(`/api/v1/executors/${executorId}`, { enabled: false });
+  await client.waitForEvent(
+    (event): event is AgentRunFailedMessage => event.type === 'agent-run-failed' && event.chatId === chatId,
+    'disabled executor paused the waiting handoff', { afterIndex: cursor },
+  );
+  const { queue } = await client.getExecutionControl(chatId);
+  expect(queue.pause).toMatchObject({ kind: 'queued-turn-failed', entryId });
+  expect(queue.entries).toHaveLength(3);
+  expect(fakeProviders.anthropic.requests()).toEqual([]);
+}
+
+async function exerciseRemoteHandoff(
+  fixture: IntegrationFixture,
+  proxy: LinkProxy,
+  executionBackend: RemoteBackend,
+  edit: RemoteScenario,
+) {
+  const { client, dirs, executionDirs, directAgents, fakeProviders } = fixture;
+  const chatId = fixture.newChatId();
+  const executorId = client.executorId;
+  const source = directAgents.openAi;
+  await client.put(`/api/v1/api-provider-assignments?executorId=local&apiProviderId=${source.provider.providerId}`, {});
+  const held = fakeProviders.openAi.holdNext({ lastUserText: 'hold Local until the worker disconnects' });
+  try {
+    const started = await client.startDirectChat({
+      chatId, executorId: 'local', agent: source, projectPath: dirs.project,
+      content: 'hold Local until the worker disconnects',
+    });
+    await held.received;
+    const { agentOwnershipEpoch: expectedAgentOwnershipEpoch } = (await client.getChatSnapshot(chatId)).chat;
+    const switchTo = (agent: typeof source, targetExecutor: string, projectPath: string, content: string) =>
+      client.enqueue({
+        chatId, clientRequestId: crypto.randomUUID(), content,
+        handoff: client.directHandoffRequest({
+          agent, executorId: targetExecutor, projectPath, expectedAgentOwnershipEpoch,
+        }),
+      });
+    const primary = proxy.capture(1);
+    const holdValidationReply = () => {
+      const direction = controllerToWorkerDirection(executionBackend);
+      primary.hold(direction === 'toTarget' ? 'fromTarget' : 'toTarget');
+      return primary.waitForBytes(direction, primary.received[direction] + 128);
+    };
+    const queueSwitch = () => switchTo(directAgents.anthropic, executorId, executionDirs.project, 'must wait for the worker');
+    if (edit === 'shutdown during admission') {
+      const requested = holdValidationReply();
+      const rejected = rejectionOf(queueSwitch());
+      await requested;
+      const aborted = held.expectAbort();
+      await client.close();
+      await Promise.all([fixture.garcon.stop(), rejected, aborted]);
+      expect(fixture.garcon.logs.some(line => line.includes('shutdown background phases timed out'))).toBe(false);
+      return;
+    }
+
+    const offline = await queueSwitch();
+    const disconnectAndWait = async (onDisconnected?: () => void) => {
+      const refused = proxy.refuseConnections();
+      proxy.disconnect();
+      await refused;
+      onDisconnected?.();
+      await client.waitForTurnTerminal(chatId, started.turnId);
+      await expectControllerLog(fixture, `Waiting for executor ${executorId} before dispatching ${chatId}/${offline.entryId}`, 35_000);
+      expect((await client.getExecutionControl(chatId)).queue.pause).toBeNull();
+    };
+    const finishLocal = () => held.releaseText('first Local answer');
+
+    switch (edit) {
+      case 'delete':
+      case 'move': {
+        const healthy = await switchTo(source, 'local', dirs.project, 'healthy replacement');
+        const cursor = client.markEvents();
+        await disconnectAndWait(finishLocal);
+        if (edit === 'delete') {
+          await client.deleteQueued({ chatId, clientRequestId: crypto.randomUUID(), entryId: offline.entryId });
+        } else {
+          await client.moveQueued({
+            chatId, clientRequestId: crypto.randomUUID(), entryId: healthy.entryId,
+            targetEntryId: offline.entryId, placement: 'before',
+            expectedReorderRevision: healthy.control.queue.reorderRevision,
+            expectedSourceRevision: 1, expectedTargetRevision: 1,
+          });
+        }
+        await client.waitForEventCount(
+          (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished' && event.chatId === chatId,
+          2, 'healthy work finished while the worker stayed disconnected', { afterIndex: cursor },
+        );
+        expect(fakeProviders.openAi.requests().map(request => request.lastUserText)).toEqual([
+          'hold Local until the worker disconnects', 'healthy replacement',
+        ]);
+        expect(fakeProviders.anthropic.requests()).toEqual([]);
+        expect((await client.getExecutionControl(chatId)).queue.entries.map(entry => entry.id)).toEqual(
+          edit === 'move' ? [offline.entryId] : [],
+        );
+        break;
+      }
+      case 'disable':
+      case 'reconnect': {
+        const cursor = client.markEvents();
+        await disconnectAndWait(finishLocal);
+        if (edit === 'disable') await expectDisabledExecutorPause(fixture, chatId, offline.entryId, cursor);
+        else await expectReconnectedDispatch(fixture, proxy, chatId, cursor);
+        break;
+      }
+      case 'shutdown during validation':
+      case 'quick reconnect during validation':
+      case 'disconnect during validation': {
+        const cursor = client.markEvents();
+        const requested = holdValidationReply();
+        finishLocal();
+        await requested;
+        if (edit === 'shutdown during validation') {
+          await client.close();
+          await fixture.garcon.stop();
+          expect(fixture.garcon.logs.some(line => line.includes('shutdown background phases timed out'))).toBe(false);
+          break;
+        }
+        if (edit === 'quick reconnect during validation') proxy.disconnect();
+        else await disconnectAndWait();
+        await expectReconnectedDispatch(fixture, proxy, chatId, cursor);
+        break;
+      }
+    }
+  } finally {
+    held.releaseText('fixture cleanup');
+  }
+}
+
 for (const executionBackend of remoteLaneBackends()) {
-  for (const edit of [
-    'delete', 'move', 'disable', 'reconnect',
-    'disconnect during validation', 'quick reconnect during validation', 'shutdown during validation',
-    'shutdown during admission',
-  ] as const) {
+  for (const edit of remoteScenarios) {
     test(`handles a queued remote handoff across ${edit} (${executionBackend})`, async () => {
-      let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
+      let proxy: LinkProxy | undefined;
       try {
         await withIntegrationFixture(`queued-handoff-offline-${edit}`, async (fixture) => {
-          const { client, dirs, executionDirs, directAgents, fakeProviders } = fixture;
-          const chatId = fixture.newChatId();
-          const executorId = client.executorId;
-          const source = directAgents.openAi;
-          await client.put(`/api/v1/api-provider-assignments?executorId=local&apiProviderId=${source.provider.providerId}`, {});
-          const held = fakeProviders.openAi.holdNext({ lastUserText: 'hold Local until the worker disconnects' });
-          try {
-            const started = await client.startDirectChat({
-              chatId, executorId: 'local', agent: source, projectPath: dirs.project,
-              content: 'hold Local until the worker disconnects',
-            });
-            await held.received;
-            const { agentOwnershipEpoch: expectedAgentOwnershipEpoch } = (await client.getChatSnapshot(chatId)).chat;
-            const switchTo = (agent: typeof source, targetExecutor: string, projectPath: string, content: string) =>
-              client.enqueue({
-                chatId, clientRequestId: crypto.randomUUID(), content,
-                handoff: client.directHandoffRequest({
-                  agent, executorId: targetExecutor, projectPath, expectedAgentOwnershipEpoch,
-                }),
-              });
-            if (!proxy) throw new Error('Expected a remote executor connection');
-            const primary = proxy.capture(1);
-            const holdValidationReply = () => {
-              const direction = controllerToWorkerDirection(executionBackend);
-              primary.hold(direction === 'toTarget' ? 'fromTarget' : 'toTarget');
-              return primary.waitForBytes(direction, primary.received[direction] + 128);
-            };
-            const queueSwitch = () => switchTo(directAgents.anthropic, executorId, executionDirs.project, 'must wait for the worker');
-            if (edit === 'shutdown during admission') {
-              const requested = holdValidationReply();
-              const rejected = rejectionOf(queueSwitch());
-              await requested;
-              const aborted = held.expectAbort();
-              await client.close();
-              await Promise.all([fixture.garcon.stop(), rejected, aborted]);
-              expect(fixture.garcon.logs.some(line => line.includes('shutdown background phases timed out'))).toBe(false);
-              return;
-            }
-            const offline = await queueSwitch();
-            const validating = edit.endsWith('during validation');
-            const healthy = edit === 'delete' || edit === 'move'
-              ? await switchTo(source, 'local', dirs.project, 'healthy replacement') : null;
-            const cursor = client.markEvents();
-            if (validating) {
-              const requested = holdValidationReply();
-              held.releaseText('first Local answer');
-              await requested;
-            }
-            if (edit === 'shutdown during validation') {
-              await client.close();
-              await fixture.garcon.stop();
-              expect(fixture.garcon.logs.some(line => line.includes('shutdown background phases timed out'))).toBe(false);
-              return;
-            }
-            const refused = edit === 'quick reconnect during validation' ? null : proxy.refuseConnections();
-            proxy.disconnect();
-            if (refused) {
-              await refused;
-              if (!validating) held.releaseText('first Local answer');
-              await client.waitForTurnTerminal(chatId, started.turnId);
-              const waitLog = `Waiting for executor ${executorId} before dispatching ${chatId}/${offline.entryId}`;
-              const deadline = performance.now() + 35_000;
-              while (!fixture.garcon.logs.some(line => line.includes(waitLog)) && performance.now() < deadline) {
-                await Bun.sleep(10);
-              }
-              expect(fixture.garcon.logs.some(line => line.includes(waitLog))).toBe(true);
-              expect((await client.getExecutionControl(chatId)).queue.pause).toBeNull();
-            }
-            if (edit === 'reconnect' || validating) {
-              proxy.acceptConnections();
-              await client.waitForEventCount(
-                (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished' && event.chatId === chatId,
-                2, 'queued handoff ran on the reconnected worker', { afterIndex: cursor, timeoutMs: 30_000 },
-              );
-              expect(fakeProviders.anthropic.requests()).toHaveLength(1);
-              const after = await client.getChatSnapshot(chatId);
-              expect(after.chat).toMatchObject({ executorId, agentId: directAgents.anthropic.agentId });
-              expect(after.control.queue.entries).toEqual([]);
-              return;
-            }
-            if (!healthy) {
-              const text = await client.enqueueNew(chatId, 'offline follow-up');
-              const image = await client.enqueue({
-                chatId, clientRequestId: crypto.randomUUID(), content: 'offline attachment',
-                images: [{ name: 'pixel.png', mimeType: 'image/png', data: 'data:image/png;base64,iVBORw0KGgo=' }],
-              });
-              expect(image.control.queue.entries.map(entry => entry.id)).toEqual([offline.entryId, text.entryId, image.entryId]);
-              expect(image.control.queue.entries.at(-1)?.attachments).toEqual([{ name: 'pixel.png', mimeType: 'image/png' }]);
-              await client.patch(`/api/v1/executors/${executorId}`, { enabled: false });
-              await client.waitForEvent(
-                (event): event is AgentRunFailedMessage => event.type === 'agent-run-failed' && event.chatId === chatId,
-                'disabled executor paused the waiting handoff', { afterIndex: cursor },
-              );
-              const { queue } = await client.getExecutionControl(chatId);
-              expect(queue.pause).toMatchObject({ kind: 'queued-turn-failed', entryId: offline.entryId });
-              expect(queue.entries).toHaveLength(3);
-              expect(fakeProviders.anthropic.requests()).toEqual([]);
-              return;
-            }
-            if (edit === 'delete') {
-              await client.deleteQueued({ chatId, clientRequestId: crypto.randomUUID(), entryId: offline.entryId });
-            } else {
-              await client.moveQueued({
-                chatId, clientRequestId: crypto.randomUUID(), entryId: healthy.entryId,
-                targetEntryId: offline.entryId, placement: 'before',
-                expectedReorderRevision: healthy.control.queue.reorderRevision,
-                expectedSourceRevision: 1, expectedTargetRevision: 1,
-              });
-            }
-            await client.waitForEventCount(
-              (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished' && event.chatId === chatId,
-              2, 'healthy work finished while the worker stayed disconnected', { afterIndex: cursor },
-            );
-            expect(fakeProviders.openAi.requests().map(request => request.lastUserText)).toEqual([
-              'hold Local until the worker disconnects', 'healthy replacement',
-            ]);
-            expect(fakeProviders.anthropic.requests()).toEqual([]);
-            expect((await client.getExecutionControl(chatId)).queue.entries.map(entry => entry.id)).toEqual(
-              edit === 'move' ? [offline.entryId] : [],
-            );
-          } finally {
-            held.releaseText('fixture cleanup');
-          }
+          if (!proxy) throw new Error('Expected a remote executor connection');
+          await exerciseRemoteHandoff(fixture, proxy, executionBackend, edit);
         }, {
           executionBackend,
           projectRoots: 'separate',
