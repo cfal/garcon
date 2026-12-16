@@ -16,12 +16,14 @@ Send exactly one block outside Markdown fences. The executor uses the
 [Python evaluator](cli.md#python-evaluator) for version 2 scripts. Write
 synchronous functions, comprehensions and bounded loops. Imports, await,
 task creation, arbitrary system access and names beginning with an underscore
-are unavailable. Use direct positional calls and snake_case option keys.
-An example with workspace read and persistence permissions follows.
+are unavailable. Call functions directly. Required arguments can be positional
+or named. Pass optional arguments by keyword, using snake_case names.
+With workspace read and persistence permissions, this block lists ten chats
+and records that the check ran.
 
 ```xml
 <garcon-script>
-page = list_chats({"limit": 10, "offset": 0})
+page = list_chats(limit=10, offset=0)
 persist["checked"] = True
 return page
 </garcon-script>
@@ -35,14 +37,14 @@ if the assistant does not need the receipt.
 
 ```xml
 <garcon-script>
-return add_row({
-    "title": "Verification",
-    "body": "**Passed** on the sample input.",
-    "type": "info",
-    "markdown": True,
-    "collapsible": True,
-    "ref": "sample-check-1"
-})
+return add_row(
+    body="**Passed** on the sample input.",
+    title="Verification",
+    type="info",
+    markdown=True,
+    collapsible=True,
+    ref="sample-check-1",
+)
 </garcon-script>
 ```
 
@@ -52,10 +54,21 @@ enable executor workspace reads and grant both `read_chat` and
 
 ```xml
 <garcon-script>
-window = read_chat(chat_id(), {"limit": 5, "include": ["tool-calls"]})
+window = read_chat(chat_id(), limit=5, include=["tool-calls"])
 return window["messages"]
 </garcon-script>
 ```
+
+## Update existing scripts
+
+Interactive calls no longer accept an options dictionary. Move its fields
+into the call as keyword arguments, for example `list_chats(limit=10)`.
+Drop empty options dictionaries entirely, as in `list_chats()`. Keep nested
+data such as `script_permissions={"mode": "off"}` and ticket patches intact.
+Update installed [script preambles](garcon-script-preambles.md) and their
+guidance as well. [Workflows](workflow-engine.md) retain their own call
+signatures, including the positional `emit_signal(signal, key, data)` directive
+for subscribed turns.
 
 ## Authoring and execution
 

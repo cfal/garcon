@@ -76,7 +76,7 @@ fn location(script: &ScriptStepRequest, code: ScriptErrorCode, file: &str, line:
 #[test]
 fn manager_replays_roster_launch_steering_and_retirement() {
     let mut script = request(
-        "ROSTER = 'local'\nadd_agent('review', 'Assess')\nmessage_team('review', 'Check')\nreturn remove_agent('review')",
+        "ROSTER = 'local'\nadd_agent(task='Assess', label='review')\nmessage_team('review', 'Check')\nreturn remove_agent('review')",
         vec![selected(MANAGER, TEAM, "default")],
     );
     script.profile = ScriptProfile::Interactive {
@@ -117,7 +117,7 @@ fn manager_replays_roster_launch_steering_and_retirement() {
 #[test]
 fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
     let mut script = request(
-        "def specialist(batch, role, task):\n    return 0\nwatch = consult('audit7','Assess')\nreturn read_answer(watch['turns'][0]['chat_id'], 'a', 0)",
+        "def specialist(batch, role, task):\n    return 0\nwatch = consult('audit7','Assess')\nreturn read_answer(watch['turns'][0]['chat_id'], 'a', offset=0)",
         vec![
             selected(MANAGER, TEAM, "member"),
             selected(AMP, PANEL, "default"),

@@ -2,7 +2,7 @@ ROSTER = "garcon_manager_roster"
 
 
 def garcon_manager_init():
-    children = list_children({"limit": 100})
+    children = list_children(limit=100)
     if children["page"]["has_more"]:
         return {"error": "Inspect all child pages before managing this team"}
     roster = {}
@@ -26,14 +26,14 @@ def add_agent(label, task):
     key = "team-" + label
     if key in team["members"]:
         return {"error": "Already assigned", "chat_id": team["members"][key]}
-    child = start_chat({"prompt": task, "ref": key, "preambles": ["self:member"]})
+    child = start_chat(task, ref=key, preambles=["self:member"])
     persist[ROSTER][key] = child["chat_id"]
     return child
 
 
 def message_team(label, body):
     target = persist[ROSTER]["team-" + label]
-    return resume_chat(target, body, {"allow_steer": True})
+    return resume_chat(target, body, allow_steer=True)
 
 
 def remove_agent(label):

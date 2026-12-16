@@ -384,8 +384,8 @@ async fn read_answers_exceed_the_prefix_limit_before_the_next_step_or_state_comm
             let chat_id: ChatId = fixture.origin.ledger_key.chat_id().parse().unwrap();
             let view_id = fixture.origin.view_id.to_string();
             let source = concat!(
-                "persist['saved'] = True; ",
-                "for i = 1, 5 do read_chat('1796000000000001', {ordinal = i}) end; ",
+                "persist['saved'] = True\n",
+                "for i in range(1, 6): read_chat('1796000000000001', ordinal=i)\n",
                 "return True"
             );
             let mut answers = Vec::new();
@@ -530,7 +530,7 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
                 ScriptStepReply::Need { index: 1, call: ScriptCall::StopChat(ScriptChildTarget { chat_id: child.clone() }) },
             ]);
             let scripts = ScriptInvocations::with_persist(ports.clone(), Some(fixture.state.clone()));
-            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("roster = list_children({'limit':10}); persist['child'] = roster['items'][0]['chat_id']; return stop_chat(persist['child'])")));
+            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("roster = list_children(limit=10); persist['child'] = roster['items'][0]['chat_id']; return stop_chat(persist['child'])")));
             wait_for(&ports, || ports.requests.borrow().len() == 1).await;
             ports.gate.notify_one();
             wait_for(&ports, || ports.requests.borrow().len() == 2).await;

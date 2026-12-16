@@ -23,11 +23,13 @@ def recall():
     return stored_label()
 
 def announce():
-    add_row({"body": private_label()})
+    add_row(body=private_label())
     return private_label()
 
 def delegate(task):
-    return start_chat({"prompt": task, "preambles": ["self:member"], "script_permissions": {"mode": "custom", "rules": {"persist": "deny", "send_message": "deny", "resume_chat": "deny"}}})
+    return start_chat(prompt=task, preambles=["self:member"], script_permissions={
+        "mode": "custom", "rules": {"persist": "deny", "send_message": "deny", "resume_chat": "deny"}
+    })
 
 def report(body):
     return reply_parent(private_label() + body)
@@ -142,7 +144,7 @@ test('invalid declarations and invalid or missing child roles fail before launch
       [`${id}:missing`], [`${id}:Bad`], [`${id}:default`], [id, `${id}:member`], ['self:member'],
     ];
     for (const [index, selections] of invalid.entries()) {
-      const source = `return start_chat({"prompt": "Invalid child", "preambles": ${JSON.stringify(selections)}})`;
+      const source = `return start_chat(prompt="Invalid child", preambles=${JSON.stringify(selections)})`;
       expect((await run(source, index === 0 ? [id] : undefined)).result).toMatchObject({ status: 'error', effects: [] });
     }
     expect((await client.listChats()).sessions.map(chat => chat.id)).toEqual([parent]);
@@ -160,19 +162,15 @@ test('start_chat refuses a script role when scripts are off or a required helper
       { group: 'stateful', permissions: { mode: 'custom', rules: { persist: 'deny' } } },
     ];
     for (const [index, { group, permissions }] of cases.entries()) {
-      const input = {
-        prompt: `Refused synthetic ${group} task`,
-        preambles: [`${id}:${group}`],
-        script_permissions: permissions,
-      };
-      const source = `return start_chat(${JSON.stringify(input)})`;
+      const prompt = `Refused synthetic ${group} task`;
+      const source = `return start_chat(prompt="${prompt}", preambles=["${id}:${group}"], script_permissions=${JSON.stringify(permissions)})`;
       const { result } = await run(source, index === 0 ? [id] : undefined);
       expect(result).toMatchObject({
         status: 'error', error: { function: 'start_chat', code: 'START_REFUSED' }, effects: [],
       });
       expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).toEqual([parent]);
       const requests = fixture.fakeProviders.openAi.requests();
-      expect(requests.some(request => request.lastUserText.includes(input.prompt))).toBeFalse();
+      expect(requests.some(request => request.lastUserText.includes(prompt))).toBeFalse();
     }
   });
 }, 90_000);

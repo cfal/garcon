@@ -208,29 +208,39 @@ impl Gate<'_> {
             return true;
         }
         let (line, column) = self.coordinates(start);
-        let script = self.interactive_call(&name);
-        let emit = self.profile == Profile::EmitOnly && name == "emit_signal";
-        if script || emit {
-            if !c.arguments.keywords.is_empty() {
-                self.fail(c)
-            }
-            if matches!(name.as_str(), "create_schedule" | "update_schedule")
-                && let Some(Expr::Dict(options)) = c.arguments.args.first()
-            {
-                let mut keys = BTreeSet::new();
-                for item in &options.items {
-                    if let Some(Expr::StringLiteral(key)) = &item.key
-                        && !keys.insert(key.value.to_str())
-                    {
-                        self.fail(c);
+        if self.profile == Profile::Interactive
+            && let Some(function) = ScriptFunction::from_qualified_name(&name)
+        {
+            for keyword in &c.arguments.keywords {
+                if keyword.arg.is_none()
+                    && let Expr::Dict(options) = &keyword.value
+                {
+                    let mut keys = BTreeSet::new();
+                    for item in &options.items {
+                        if let Some(Expr::StringLiteral(key)) = &item.key
+                            && !keys.insert(key.value.to_str())
+                        {
+                            self.fail(c);
+                        }
                     }
                 }
             }
-            let kind = if script { "script" } else { "emit" };
+            let required = function.required_parameters();
             self.edits.push((
                 start,
                 c.func.end().to_usize(),
-                format!("_g_site({line},{column},'{kind}','{name}')"),
+                format!("_g_script_site({line},{column},'{name}',{required:?})"),
+            ));
+            return true;
+        }
+        if self.profile == Profile::EmitOnly && name == "emit_signal" {
+            if !c.arguments.keywords.is_empty() {
+                self.fail(c)
+            }
+            self.edits.push((
+                start,
+                c.func.end().to_usize(),
+                format!("_g_checked({line},{column},_g_emit)"),
             ));
             return true;
         }
@@ -449,7 +459,9 @@ impl<'a> Visitor<'a> for Gate<'_> {
                 self.awaited = old
             }
             Expr::Call(c) => {
-                if c.arguments.keywords.iter().any(|k| k.arg.is_none()) {
+                if c.arguments.keywords.iter().any(|k| k.arg.is_none())
+                    && !self.interactive_call(self.text(c.func.as_ref()))
+                {
                     self.fail(e);
                     return;
                 }
@@ -636,12 +648,15 @@ fn check<'a>(
                     Stmt::FunctionDef(f)
                         if !f.is_async
                             && f.parameters.posonlyargs.is_empty()
-                            && f.parameters.kwonlyargs.is_empty()
                             && f.parameters.vararg.is_none()
                             && f.parameters.kwarg.is_none()
-                            && f.parameters.args.iter().all(|a| {
-                                a.default.as_deref().is_none_or(|value| literal(value, 0))
-                            })
+                            && f.parameters
+                                .args
+                                .iter()
+                                .chain(&f.parameters.kwonlyargs)
+                                .all(|a| {
+                                    a.default.as_deref().is_none_or(|value| literal(value, 0))
+                                })
                             && gate.bind(&f.name, Symbol::Function) =>
                     {
                         Some(f.name.as_str())

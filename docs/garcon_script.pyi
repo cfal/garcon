@@ -1,4 +1,4 @@
-from typing import Callable, Literal, NotRequired, Protocol, TypedDict
+from typing import Callable, Literal, NotRequired, Protocol, TypedDict, overload
 
 class PreambleGroup(TypedDict):
     guidance: NotRequired[str]
@@ -56,33 +56,7 @@ class CustomPermissions(TypedDict):
     mode: Literal["custom"]
     rules: NotRequired[Rules]
 
-class NotificationOptions(TypedDict):
-    notify: NotRequired[bool]
-    ref: NotRequired[str]
-
-class ResumeChatOptions(NotificationOptions):
-    allow_steer: NotRequired[bool]
-
-class StartChatOptions(NotificationOptions):
-    preambles: NotRequired[list[str]]
-    prompt: str
-    title: NotRequired[str]
-    copy_history: NotRequired[bool]
-    executor_id: NotRequired[str]
-    reasoning_effort: NotRequired[str]
-    permission_mode: NotRequired[Literal["default", "acceptEdits", "manualBypass", "bypassPermissions", "plan"]]
-    script_permissions: NotRequired[PermissionPreset | CustomPermissions]
-
-class StartChatWithModel(StartChatOptions):
-    model: str
-    agent_id: NotRequired[str]
-    provider_id: NotRequired[str]
-
-class SendOptions(TypedDict):
-    hide_sender: NotRequired[bool]
-
-class ChatTarget(TypedDict):
-    chat_id: NotRequired[str]
+PermissionMode = Literal["default", "acceptEdits", "manualBypass", "bypassPermissions", "plan"]
 
 class ChatIdentity(TypedDict):
     chat_id: str
@@ -95,16 +69,8 @@ class ParentReply(TypedDict):
     turn_id: str
     delivery: Literal["started", "steered"]
 
-class WatchOptions(TypedDict):
-    ref: NotRequired[str]
-    archive: NotRequired[bool]
-
 class WatchReceipt(TypedDict):
     watch_id: str
-
-class TurnOptions(TypedDict):
-    offset: NotRequired[int]
-    limit_bytes: NotRequired[int]
 
 class TurnResult(ChatIdentity):
     turn_id: str
@@ -117,13 +83,6 @@ ChatReceipt = ChatIdentity
 
 class MessageReceipt(ChatIdentity):
     status: Literal["delivered", "queued"]
-
-class PageOptions(TypedDict):
-    limit: NotRequired[int]
-    offset: NotRequired[int]
-
-class ListOptions(PageOptions):
-    filter: NotRequired[str]
 
 class Page(TypedDict):
     offset: int
@@ -149,10 +108,6 @@ class ChildPage(TypedDict):
 class ChatPage(TypedDict):
     items: list[ChatSummary]
     page: Page
-
-class SearchOptions(ListOptions):
-    sort: NotRequired[Literal["activity", "created", "relevance"]]
-    snippet_limit: NotRequired[int]
 
 class Snippet(TypedDict):
     ordinal: int
@@ -193,18 +148,6 @@ class SearchResult(TypedDict):
 
 Category = Literal["tool-calls", "tool-results", "reasoning", "permissions", "diagnostics", "handoffs"]
 
-class ReadOptions(TypedDict):
-    include: NotRequired[list[Category | Literal["tools"]]]
-    transcript_view_id: NotRequired[str]
-
-class LatestRows(ReadOptions):
-    limit: NotRequired[int]
-
-class AroundRow(ReadOptions):
-    ordinal: int
-    before: NotRequired[int]
-    after: NotRequired[int]
-
 class TranscriptRow(TypedDict):
     ordinal: int
     message: dict[str, Value]
@@ -213,20 +156,6 @@ class ChatWindow(ChatIdentity):
     transcript_view_id: str
     messages: list[TranscriptRow]
     truncated: bool
-
-class RowOptions(ChatTarget):
-    body: str
-    title: NotRequired[str]
-    markdown: NotRequired[bool]
-    collapsible: NotRequired[bool]
-    ref: NotRequired[str]
-
-class StandardRow(RowOptions):
-    type: NotRequired[Literal["notice", "info", "error"]]
-
-class CustomRow(RowOptions):
-    type: NotRequired[Literal["custom"]]
-    color: str
 
 class AddedRow(ChatIdentity):
     transcript_view_id: str
@@ -240,11 +169,6 @@ class ChatStatus(ChatIdentity):
     active_turn_id: NotRequired[str]
     queue_count: int
     queue_paused: bool
-
-class ModelOptions(PageOptions):
-    agent_id: str
-    provider_id: NotRequired[str]
-    endpoint_id: NotRequired[str]
 
 class Agent(TypedDict):
     agent_id: str
@@ -266,55 +190,15 @@ class ModelPage(TypedDict):
     items: list[Model]
     next_offset: NotRequired[int]
 
-class RenameOptions(ChatTarget):
-    title: str
-
-class SetChatTagsOptions(ChatTarget):
-    tags: list[str]
-
 class MetadataResult(ChatIdentity):
     success: bool
-
-class DocumentOptions(ChatTarget):
-    cursor: NotRequired[str]
-    limit_bytes: NotRequired[int]
-
-class ExportOptions(DocumentOptions):
-    format: NotRequired[Literal["markdown", "xml"]]
-    exclude: NotRequired[list[Category]]
-
-class ExportHandoffOptions(DocumentOptions):
-    context_window_size: NotRequired[int]
 
 class Document(ChatIdentity):
     document: str
     total_bytes: int
     next_cursor: NotRequired[str]
 
-class ForkOptions(ChatIdentity):
-    allow_handoff_fork: NotRequired[bool]
-
 Busy = Literal["queue", "skip"]
-
-class ScheduleOptions(TypedDict):
-    busy: NotRequired[Busy]
-    body: NotRequired[str]
-
-class DelayedSchedule(ScheduleOptions):
-    after: str
-
-class TimedSchedule(ScheduleOptions):
-    at: str
-
-class RecurringSchedule(ScheduleOptions):
-    every: str
-    end_at: NotRequired[str]
-
-class DelayedRecurring(RecurringSchedule):
-    after: NotRequired[str]
-
-class TimedRecurring(RecurringSchedule):
-    at: NotRequired[str]
 
 class ScheduleTarget(TypedDict):
     schedule_id: str
@@ -341,46 +225,12 @@ class ScheduleDetail(ScheduleSummary):
     interval_minutes: NotRequired[int]
     end_at: NotRequired[str]
 
-class HistoryOptions(TypedDict):
-    schedule_id: NotRequired[str]
-    limit: NotRequired[int]
-
 class ScheduleRun(ScheduleTarget):
     at: str
     outcome: Literal["created-chat", "started-workflow", "sent", "queued", "skipped-busy", "missed", "failed"]
 
 class ScheduleHistory(TypedDict):
     items: list[ScheduleRun]
-
-class SchedulePrecondition(TypedDict):
-    expected_revision: NotRequired[int]
-
-class ScheduleMutation(ScheduleTarget):
-    expected_revision: int
-
-class CreateDelayedSchedule(SchedulePrecondition, DelayedSchedule): ...
-class CreateTimedSchedule(SchedulePrecondition, TimedSchedule): ...
-class CreateDelayedRecurring(SchedulePrecondition, DelayedRecurring): ...
-class CreateTimedRecurring(SchedulePrecondition, TimedRecurring): ...
-
-CreateSchedule = (
-    CreateDelayedSchedule
-    | CreateTimedSchedule
-    | CreateDelayedRecurring
-    | CreateTimedRecurring
-)
-
-class UpdateDelayedSchedule(ScheduleMutation, DelayedSchedule): ...
-class UpdateTimedSchedule(ScheduleMutation, TimedSchedule): ...
-class UpdateDelayedRecurring(ScheduleMutation, DelayedRecurring): ...
-class UpdateTimedRecurring(ScheduleMutation, TimedRecurring): ...
-
-UpdateSchedule = (
-    UpdateDelayedSchedule
-    | UpdateTimedSchedule
-    | UpdateDelayedRecurring
-    | UpdateTimedRecurring
-)
 
 Priority = Literal[0, 1, 2, 3]
 
@@ -421,87 +271,17 @@ Actor = ExecutorActor | ChatActor | UserActor
 
 class _Clear: ...
 
-class TicketOptions(TypedDict):
-    ref: NotRequired[str]
-
-class ListTickets(TicketOptions):
-    project: NotRequired[str]
-    status: NotRequired[Status]
-    include_closed: NotRequired[bool]
-    priority: NotRequired[Priority]
-    label: NotRequired[str]
-    assignee: NotRequired[Owner | Literal["unassigned"]]
-    ready: NotRequired[bool]
-    query: NotRequired[str]
-    limit: NotRequired[int]
-
-class FirstTickets(ListTickets):
-    expected_collection_revision: NotRequired[int]
-
-class MoreTickets(ListTickets):
-    before_number: int
-    expected_collection_revision: int
-
-class TicketTarget(TicketOptions):
-    ticket_id: str
-
-class ReadTicket(TicketTarget):
-    include_description: NotRequired[bool]
-    comment_limit: NotRequired[int]
-
-class FirstComments(ReadTicket):
-    expected_collection_revision: NotRequired[int]
-
-class MoreComments(ReadTicket):
-    before_comment_sequence: int
-    expected_collection_revision: int
-
-class TicketHistoryOptions(TicketTarget):
-    limit: NotRequired[int]
-    before_sequence: NotRequired[int]
-
-class CreateTicket(TicketOptions):
-    title: str
-    description: NotRequired[str]
-    project: NotRequired[str]
-    priority: NotRequired[Priority]
-    labels: NotRequired[list[str]]
-    assignee: NotRequired[Owner]
-    parent_id: NotRequired[str]
-
-class TicketMutation(TicketTarget):
-    expected_revision: int
+Labels = list[str]
 
 class TicketPatch(TypedDict):
     title: NotRequired[str]
     description: NotRequired[str]
     project: NotRequired[str]
     priority: NotRequired[Priority]
-    labels: NotRequired[list[str]]
+    labels: NotRequired[Labels]
     assignee: NotRequired[Owner | _Clear]
     parent_id: NotRequired[str | _Clear]
     status: NotRequired[Literal["open", "in-progress", "in-review"]]
-
-class UpdateTicket(TicketMutation):
-    patch: TicketPatch
-
-class CloseTicket(TicketMutation):
-    resolution: Resolution
-    comment: NotRequired[str]
-
-class AddComment(TicketTarget):
-    body: str
-
-class DeleteComment(TicketMutation):
-    comment_id: str
-
-class EditComment(DeleteComment):
-    body: str
-
-class LinkTicket(TicketMutation):
-    target_id: str
-    target_revision: int
-    kind: LinkKind
 
 class Collection(TypedDict):
     store_id: str
@@ -525,7 +305,7 @@ class TicketFields(Reference):
     status: Status
     resolution: NotRequired[Resolution]
     priority: Priority
-    labels: list[str]
+    labels: Labels
     assignee: NotRequired[Owner]
     parent_id: NotRequired[str]
     created_at: str
@@ -641,56 +421,375 @@ class TicketHistory(SequencePage):
     items: list[Creation | Modification | CommentActivity | LinkActivity]
 
 def chat_id() -> str: ...
-def start_chat(options: StartChatOptions | StartChatWithModel, /) -> ChatTurn: ...
-def resume_chat(chat_id: str, prompt: str, options: ResumeChatOptions = ..., /) -> ChatTurn: ...
-def stop_chat(chat_id: str, /) -> ChatReceipt: ...
-def delete_chat(chat_id: str, /) -> ChatReceipt: ...
-def send_message(recipients: str | list[str], body: str, options: SendOptions = ..., /) -> list[MessageReceipt]: ...
-def reply_parent(body: str, /) -> ParentReply: ...
-def watch_turns(turns: list[ChatTurn], options: WatchOptions = ..., /) -> WatchReceipt: ...
-def get_turn(chat_id: str, turn_id: str, options: TurnOptions = ..., /) -> TurnResult: ...
-def retire_child(chat_id: str, /) -> ChatReceipt: ...
-def list_children(options: PageOptions = ..., /) -> ChildPage: ...
-def list_chats(options: ListOptions = ..., /) -> ChatPage: ...
-def search_transcripts(query: str, options: SearchOptions = ..., /) -> SearchResult: ...
-def read_chat(chat_id: str, options: LatestRows | AroundRow = ..., /) -> ChatWindow: ...
-def add_row(options: StandardRow | CustomRow, /) -> AddedRow: ...
-def chat_status(options: ChatTarget = ..., /) -> ChatStatus: ...
-def list_agents(options: PageOptions = ..., /) -> AgentPage: ...
-def list_models(options: ModelOptions, /) -> ModelPage: ...
-def rename_chat(options: RenameOptions, /) -> MetadataResult: ...
-def archive_chat(options: ChatTarget = ..., /) -> MetadataResult: ...
-def unarchive_chat(options: ChatTarget = ..., /) -> MetadataResult: ...
-def pin_chat(options: ChatTarget = ..., /) -> MetadataResult: ...
-def unpin_chat(options: ChatTarget = ..., /) -> MetadataResult: ...
-def set_chat_tags(options: SetChatTagsOptions, /) -> MetadataResult: ...
-def export_chat(options: ExportOptions = ..., /) -> Document: ...
-def export_handoff(options: ExportHandoffOptions = ..., /) -> Document: ...
-def fork_chat(options: ForkOptions, /) -> ChatIdentity: ...
-def list_schedules(options: PageOptions = ..., /) -> ScheduleList: ...
-def get_schedule(options: ScheduleTarget, /) -> ScheduleDetail: ...
-def schedule_history(options: HistoryOptions = ..., /) -> ScheduleHistory: ...
-def create_schedule(options: CreateSchedule, /) -> CreateScheduleReceipt: ...
-def update_schedule(options: UpdateSchedule, /) -> ScheduleReceipt: ...
-def enable_schedule(options: ScheduleMutation, /) -> ScheduleReceipt: ...
-def disable_schedule(options: ScheduleMutation, /) -> ScheduleReceipt: ...
-def delete_schedule(options: ScheduleMutation, /) -> ScheduleReceipt: ...
+@overload
+def start_chat(
+    prompt: str,
+    *,
+    notify: bool = ...,
+    preambles: list[str] = ...,
+    title: str = ...,
+    copy_history: bool = ...,
+    executor_id: str = ...,
+    reasoning_effort: str = ...,
+    permission_mode: PermissionMode = ...,
+    script_permissions: PermissionPreset | CustomPermissions = ...,
+    ref: str = ...,
+) -> ChatTurn: ...
+@overload
+def start_chat(
+    prompt: str,
+    *,
+    model: str,
+    notify: bool = ...,
+    preambles: list[str] = ...,
+    title: str = ...,
+    copy_history: bool = ...,
+    executor_id: str = ...,
+    reasoning_effort: str = ...,
+    permission_mode: PermissionMode = ...,
+    script_permissions: PermissionPreset | CustomPermissions = ...,
+    agent_id: str = ...,
+    provider_id: str = ...,
+    ref: str = ...,
+) -> ChatTurn: ...
+def resume_chat(
+    chat_id: str,
+    prompt: str,
+    *,
+    notify: bool = ...,
+    allow_steer: bool = ...,
+    ref: str = ...,
+) -> ChatTurn: ...
+def stop_chat(chat_id: str) -> ChatReceipt: ...
+def delete_chat(chat_id: str) -> ChatReceipt: ...
+def send_message(
+    recipients: str | list[str],
+    body: str,
+    *,
+    hide_sender: bool = ...,
+) -> list[MessageReceipt]: ...
+def reply_parent(body: str) -> ParentReply: ...
+def watch_turns(turns: list[ChatTurn], *, archive: bool = ..., ref: str = ...) -> WatchReceipt: ...
+def get_turn(
+    chat_id: str,
+    turn_id: str,
+    *,
+    offset: int = ...,
+    limit_bytes: int = ...,
+) -> TurnResult: ...
+def retire_child(chat_id: str) -> ChatReceipt: ...
+def list_children(*, limit: int = ..., offset: int = ...) -> ChildPage: ...
+def list_chats(*, limit: int = ..., offset: int = ..., filter: str = ...) -> ChatPage: ...
+def search_transcripts(
+    query: str,
+    *,
+    limit: int = ...,
+    offset: int = ...,
+    filter: str = ...,
+    sort: Literal["activity", "created", "relevance"] = ...,
+    snippet_limit: int = ...,
+) -> SearchResult: ...
+@overload
+def read_chat(
+    chat_id: str,
+    *,
+    include: list[Category | Literal["tools"]] = ...,
+    transcript_view_id: str = ...,
+    limit: int = ...,
+) -> ChatWindow: ...
+@overload
+def read_chat(
+    chat_id: str,
+    *,
+    ordinal: int,
+    include: list[Category | Literal["tools"]] = ...,
+    transcript_view_id: str = ...,
+    before: int = ...,
+    after: int = ...,
+) -> ChatWindow: ...
+@overload
+def add_row(
+    body: str,
+    *,
+    chat_id: str = ...,
+    title: str = ...,
+    markdown: bool = ...,
+    collapsible: bool = ...,
+    type: Literal["notice", "info", "error"] = ...,
+    ref: str = ...,
+) -> AddedRow: ...
+@overload
+def add_row(
+    body: str,
+    *,
+    color: str,
+    chat_id: str = ...,
+    title: str = ...,
+    markdown: bool = ...,
+    collapsible: bool = ...,
+    type: Literal["custom"] = ...,
+    ref: str = ...,
+) -> AddedRow: ...
+def chat_status(*, chat_id: str = ...) -> ChatStatus: ...
+def list_agents(*, limit: int = ..., offset: int = ...) -> AgentPage: ...
+def list_models(
+    agent_id: str,
+    *,
+    limit: int = ...,
+    offset: int = ...,
+    provider_id: str = ...,
+    endpoint_id: str = ...,
+) -> ModelPage: ...
+def rename_chat(title: str, *, chat_id: str = ...) -> MetadataResult: ...
+def archive_chat(*, chat_id: str = ...) -> MetadataResult: ...
+def unarchive_chat(*, chat_id: str = ...) -> MetadataResult: ...
+def pin_chat(*, chat_id: str = ...) -> MetadataResult: ...
+def unpin_chat(*, chat_id: str = ...) -> MetadataResult: ...
+def set_chat_tags(tags: list[str], *, chat_id: str = ...) -> MetadataResult: ...
+def export_chat(
+    *,
+    chat_id: str = ...,
+    cursor: str = ...,
+    limit_bytes: int = ...,
+    format: Literal["markdown", "xml"] = ...,
+    exclude: list[Category] = ...,
+) -> Document: ...
+def export_handoff(
+    *,
+    chat_id: str = ...,
+    cursor: str = ...,
+    limit_bytes: int = ...,
+    context_window_size: int = ...,
+) -> Document: ...
+def fork_chat(chat_id: str, *, allow_handoff_fork: bool = ...) -> ChatIdentity: ...
+def list_schedules(*, limit: int = ..., offset: int = ...) -> ScheduleList: ...
+def get_schedule(schedule_id: str) -> ScheduleDetail: ...
+def schedule_history(*, schedule_id: str = ..., limit: int = ...) -> ScheduleHistory: ...
+@overload
+def create_schedule(
+    *,
+    after: str,
+    expected_revision: int = ...,
+    busy: Busy = ...,
+    body: str = ...,
+) -> CreateScheduleReceipt: ...
+@overload
+def create_schedule(
+    *,
+    at: str,
+    expected_revision: int = ...,
+    busy: Busy = ...,
+    body: str = ...,
+) -> CreateScheduleReceipt: ...
+@overload
+def create_schedule(
+    *,
+    every: str,
+    expected_revision: int = ...,
+    busy: Busy = ...,
+    body: str = ...,
+    end_at: str = ...,
+    after: str = ...,
+) -> CreateScheduleReceipt: ...
+@overload
+def create_schedule(
+    *,
+    every: str,
+    at: str,
+    expected_revision: int = ...,
+    busy: Busy = ...,
+    body: str = ...,
+    end_at: str = ...,
+) -> CreateScheduleReceipt: ...
+@overload
+def update_schedule(
+    schedule_id: str,
+    expected_revision: int,
+    *,
+    after: str,
+    busy: Busy = ...,
+    body: str = ...,
+) -> ScheduleReceipt: ...
+@overload
+def update_schedule(
+    schedule_id: str,
+    expected_revision: int,
+    *,
+    at: str,
+    busy: Busy = ...,
+    body: str = ...,
+) -> ScheduleReceipt: ...
+@overload
+def update_schedule(
+    schedule_id: str,
+    expected_revision: int,
+    *,
+    every: str,
+    busy: Busy = ...,
+    body: str = ...,
+    end_at: str = ...,
+    after: str = ...,
+) -> ScheduleReceipt: ...
+@overload
+def update_schedule(
+    schedule_id: str,
+    expected_revision: int,
+    *,
+    every: str,
+    at: str,
+    busy: Busy = ...,
+    body: str = ...,
+    end_at: str = ...,
+) -> ScheduleReceipt: ...
+def enable_schedule(schedule_id: str, expected_revision: int) -> ScheduleReceipt: ...
+def disable_schedule(schedule_id: str, expected_revision: int) -> ScheduleReceipt: ...
+def delete_schedule(schedule_id: str, expected_revision: int) -> ScheduleReceipt: ...
 
 class _Tickets:
     clear: _Clear
-    def list(self, options: FirstTickets | MoreTickets = ..., /) -> TicketPage: ...
-    def read(self, options: FirstComments | MoreComments, /) -> TicketDetail: ...
-    def history(self, options: TicketHistoryOptions, /) -> TicketHistory: ...
-    def create(self, options: CreateTicket, /) -> TicketReceipt: ...
-    def update(self, options: UpdateTicket, /) -> TicketReceipt: ...
-    def claim(self, options: TicketMutation, /) -> TicketReceipt: ...
-    def release(self, options: TicketMutation, /) -> TicketReceipt: ...
-    def close(self, options: CloseTicket, /) -> TicketReceipt: ...
-    def reopen(self, options: TicketMutation, /) -> TicketReceipt: ...
-    def comment(self, options: AddComment, /) -> TicketReceipt: ...
-    def edit_comment(self, options: EditComment, /) -> TicketReceipt: ...
-    def delete_comment(self, options: DeleteComment, /) -> TicketReceipt: ...
-    def link(self, options: LinkTicket, /) -> TicketReceipt: ...
-    def unlink(self, options: LinkTicket, /) -> TicketReceipt: ...
+    @overload
+    def list(
+        self,
+        *,
+        project: str = ...,
+        status: Status = ...,
+        include_closed: bool = ...,
+        priority: Priority = ...,
+        label: str = ...,
+        assignee: Owner | Literal["unassigned"] = ...,
+        ready: bool = ...,
+        query: str = ...,
+        limit: int = ...,
+        expected_collection_revision: int = ...,
+        ref: str = ...,
+    ) -> TicketPage: ...
+    @overload
+    def list(
+        self,
+        *,
+        before_number: int,
+        expected_collection_revision: int,
+        project: str = ...,
+        status: Status = ...,
+        include_closed: bool = ...,
+        priority: Priority = ...,
+        label: str = ...,
+        assignee: Owner | Literal["unassigned"] = ...,
+        ready: bool = ...,
+        query: str = ...,
+        limit: int = ...,
+        ref: str = ...,
+    ) -> TicketPage: ...
+    @overload
+    def read(
+        self,
+        ticket_id: str,
+        *,
+        include_description: bool = ...,
+        comment_limit: int = ...,
+        expected_collection_revision: int = ...,
+        ref: str = ...,
+    ) -> TicketDetail: ...
+    @overload
+    def read(
+        self,
+        ticket_id: str,
+        *,
+        before_comment_sequence: int,
+        expected_collection_revision: int,
+        include_description: bool = ...,
+        comment_limit: int = ...,
+        ref: str = ...,
+    ) -> TicketDetail: ...
+    def history(
+        self,
+        ticket_id: str,
+        *,
+        limit: int = ...,
+        before_sequence: int = ...,
+        ref: str = ...,
+    ) -> TicketHistory: ...
+    def create(
+        self,
+        title: str,
+        *,
+        description: str = ...,
+        project: str = ...,
+        priority: Priority = ...,
+        labels: Labels = ...,
+        assignee: Owner = ...,
+        parent_id: str = ...,
+        ref: str = ...,
+    ) -> TicketReceipt: ...
+    def update(
+        self,
+        ticket_id: str,
+        expected_revision: int,
+        patch: TicketPatch,
+        *,
+        ref: str = ...,
+    ) -> TicketReceipt: ...
+    def claim(self, ticket_id: str, expected_revision: int, *, ref: str = ...) -> TicketReceipt: ...
+    def release(
+        self,
+        ticket_id: str,
+        expected_revision: int,
+        *,
+        ref: str = ...,
+    ) -> TicketReceipt: ...
+    def close(
+        self,
+        ticket_id: str,
+        expected_revision: int,
+        resolution: Resolution,
+        *,
+        comment: str = ...,
+        ref: str = ...,
+    ) -> TicketReceipt: ...
+    def reopen(
+        self,
+        ticket_id: str,
+        expected_revision: int,
+        *,
+        ref: str = ...,
+    ) -> TicketReceipt: ...
+    def comment(self, ticket_id: str, body: str, *, ref: str = ...) -> TicketReceipt: ...
+    def edit_comment(
+        self,
+        ticket_id: str,
+        expected_revision: int,
+        comment_id: str,
+        body: str,
+        *,
+        ref: str = ...,
+    ) -> TicketReceipt: ...
+    def delete_comment(
+        self,
+        ticket_id: str,
+        expected_revision: int,
+        comment_id: str,
+        *,
+        ref: str = ...,
+    ) -> TicketReceipt: ...
+    def link(
+        self,
+        ticket_id: str,
+        expected_revision: int,
+        target_id: str,
+        target_revision: int,
+        kind: LinkKind,
+        *,
+        ref: str = ...,
+    ) -> TicketReceipt: ...
+    def unlink(
+        self,
+        ticket_id: str,
+        expected_revision: int,
+        target_id: str,
+        target_revision: int,
+        kind: LinkKind,
+        *,
+        ref: str = ...,
+    ) -> TicketReceipt: ...
 
 tickets: _Tickets

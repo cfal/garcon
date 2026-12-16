@@ -42,6 +42,10 @@ export async function setChatScriptRules({ client }: IntegrationFixture, chatId:
   });
 }
 
+export function scriptKeywords(fields: Record<string, string | number | readonly string[]> = {}) {
+  return Object.entries(fields).map(([name, value]) => `${name}=${JSON.stringify(value)}`).join(', ');
+}
+
 export function resultFromModelInput(input: string): Record<string, unknown> {
   const result = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(input);
   if (!result) throw new Error('The next model turn did not receive a script result');

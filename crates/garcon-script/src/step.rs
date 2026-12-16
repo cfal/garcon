@@ -500,7 +500,7 @@ mod tests {
                 method: Method::Script {
                     name: "chat_id".into(),
                 },
-                args: vec![],
+                args: vec![Argument::Data { value: json!({}) }],
             }),
         };
         let interactive = ScriptProfile::Interactive {

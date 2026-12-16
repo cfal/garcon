@@ -7,9 +7,8 @@ use garcon_contract::garcon_commands::GARCON_MESSAGE_BODY_MAX_BYTES;
 use garcon_contract::garcon_schedule::parse_garcon_schedule_fields;
 use garcon_contract::garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES;
 use garcon_contract::script::{
-    ScriptCall, ScriptChildTarget, ScriptCreateSchedule, ScriptFunction, ScriptGetTurn,
-    ScriptReplyParent, ScriptResumeChat, ScriptSchedule, ScriptSendMessage, ScriptStartChat,
-    ScriptUpdateSchedule, ScriptWatchTurns,
+    ScriptCall, ScriptCreateSchedule, ScriptFunction, ScriptResumeChat, ScriptSchedule,
+    ScriptSendMessage, ScriptStartChat, ScriptUpdateSchedule,
 };
 use garcon_contract::ticket_commands::{
     TicketAction, TicketReadPayload, parse_markup_ticket_mutation_payload,
@@ -30,52 +29,35 @@ mod stub;
 
 pub(crate) fn parse_call(function: ScriptFunction, mut args: VecDeque<Json>) -> Option<ScriptCall> {
     use ScriptFunction as Function;
-    if !function.argument_count().contains(&args.len()) {
+    if args.len() != 1 {
+        return None;
+    }
+    let mut fields = record(args.pop_front()?)?;
+    if !function.accepts_fields(&fields) {
         return None;
     }
     let call = match function {
         Function::ChatId => ScriptCall::ChatId,
-        Function::ReplyParent => ScriptCall::ReplyParent(ScriptReplyParent {
-            body: string(args.pop_front()?, GARCON_MESSAGE_BODY_MAX_BYTES)?,
-        }),
-        Function::RetireChild => ScriptCall::RetireChild(ScriptChildTarget {
-            chat_id: chat_id(args.pop_front()?)?,
-        }),
+        Function::ReplyParent => ScriptCall::ReplyParent(options(fields)?),
+        Function::RetireChild => ScriptCall::RetireChild(options(fields)?),
         Function::WatchTurns => {
-            let turns = args.pop_front()?;
-            if !turns.as_array()?.iter().all(Json::is_object) {
+            if !fields.get("turns")?.as_array()?.iter().all(Json::is_object) {
                 return None;
             }
-            let opts: WatchOptions = options(args.pop_front())?;
-            ScriptCall::WatchTurns(ScriptWatchTurns {
-                turns: serde_json::from_value(turns).ok()?,
-                reference: opts.reference,
-                archive: opts.archive,
-            })
+            ScriptCall::WatchTurns(options(fields)?)
         }
-        Function::GetTurn => {
-            let chat_id = chat_id(args.pop_front()?)?;
-            let turn_id = args.pop_front()?.as_str()?.to_owned();
-            let opts: GetTurnOptions = options(args.pop_front())?;
-            ScriptCall::GetTurn(ScriptGetTurn {
-                chat_id,
-                turn_id,
-                offset: opts.offset,
-                limit_bytes: opts.limit_bytes,
-            })
-        }
+        Function::GetTurn => ScriptCall::GetTurn(options(fields)?),
         Function::StartChat => {
-            let opts = record(args.pop_front()?)?;
-            let mut start: ScriptStartChat = serde_json::from_value(Json::Object(opts)).ok()?;
+            let mut start: ScriptStartChat = options(fields)?;
             start.title = parse_chat_row_title(&json!(start.title))
                 .ok()?
                 .map(str::to_owned);
             ScriptCall::StartChat(Box::new(start))
         }
         Function::ResumeChat => {
-            let chat_id = chat_id(args.pop_front()?)?;
-            let prompt = string(args.pop_front()?, GARCON_START_PROMPT_MAX_BYTES)?;
-            let opts: ResumeOptions = options(args.pop_front())?;
+            let chat_id = chat_id(fields.remove("chat_id")?)?;
+            let prompt = string(fields.remove("prompt")?, GARCON_START_PROMPT_MAX_BYTES)?;
+            let opts: ResumeOptions = options(fields)?;
             ScriptCall::ResumeChat(ScriptResumeChat {
                 chat_id,
                 prompt,
@@ -84,14 +66,10 @@ pub(crate) fn parse_call(function: ScriptFunction, mut args: VecDeque<Json>) -> 
                 reference: opts.reference,
             })
         }
-        Function::StopChat => ScriptCall::StopChat(ScriptChildTarget {
-            chat_id: chat_id(args.pop_front()?)?,
-        }),
-        Function::DeleteChat => ScriptCall::DeleteChat(ScriptChildTarget {
-            chat_id: chat_id(args.pop_front()?)?,
-        }),
+        Function::StopChat => ScriptCall::StopChat(options(fields)?),
+        Function::DeleteChat => ScriptCall::DeleteChat(options(fields)?),
         Function::SendMessage => {
-            let targets = args.pop_front()?;
+            let targets = fields.remove("recipients")?;
             let recipients = if matches!(targets, Json::String(_)) {
                 vec![chat_id(targets)?]
             } else {
@@ -100,8 +78,8 @@ pub(crate) fn parse_call(function: ScriptFunction, mut args: VecDeque<Json>) -> 
                 };
                 serde_json::from_value::<Vec<ChatId>>(Json::Array(ids)).ok()?
             };
-            let body = string(args.pop_front()?, GARCON_MESSAGE_BODY_MAX_BYTES)?;
-            let opts: SendOptions = options(args.pop_front())?;
+            let body = string(fields.remove("body")?, GARCON_MESSAGE_BODY_MAX_BYTES)?;
+            let opts: SendOptions = options(fields)?;
             ScriptCall::SendMessage(ScriptSendMessage {
                 recipients,
                 body,
@@ -109,14 +87,14 @@ pub(crate) fn parse_call(function: ScriptFunction, mut args: VecDeque<Json>) -> 
             })
         }
         Function::ListChildren => {
-            let page: PageOptions = options(args.pop_front())?;
+            let page: PageOptions = options(fields)?;
             ScriptCall::ListChildren {
                 limit: page.limit,
                 offset: page.offset,
             }
         }
         Function::ListChats => {
-            let request: ListOptions = options(args.pop_front())?;
+            let request: ListOptions = options(fields)?;
             ScriptCall::ListChats(ListChatsRequest {
                 filter: request.filter,
                 limit: request.limit,
@@ -124,8 +102,8 @@ pub(crate) fn parse_call(function: ScriptFunction, mut args: VecDeque<Json>) -> 
             })
         }
         Function::SearchTranscripts => {
-            let query = string(args.pop_front()?, 16 << 10)?;
-            let opts: SearchOptions = options(args.pop_front())?;
+            let query = string(fields.remove("query")?, 16 << 10)?;
+            let opts: SearchOptions = options(fields)?;
             let request = SearchTranscriptsRequest {
                 query,
                 filter: opts.filter,
@@ -137,48 +115,45 @@ pub(crate) fn parse_call(function: ScriptFunction, mut args: VecDeque<Json>) -> 
             ScriptCall::SearchTranscripts(request)
         }
         Function::ReadChat => {
-            let chat_id = chat_id(args.pop_front()?)?;
-            ScriptCall::ReadChat(interactive_read_chat(chat_id, args.pop_front())?)
+            let chat_id = chat_id(fields.remove("chat_id")?)?;
+            ScriptCall::ReadChat(interactive_read_chat(chat_id, fields)?)
         }
-        Function::ChatStatus => ScriptCall::ChatStatus(options(args.pop_front())?),
-        Function::ListAgents => ScriptCall::ListAgents(options(args.pop_front())?),
-        Function::ArchiveChat => ScriptCall::ArchiveChat(options(args.pop_front())?),
-        Function::UnarchiveChat => ScriptCall::UnarchiveChat(options(args.pop_front())?),
-        Function::PinChat => ScriptCall::PinChat(options(args.pop_front())?),
-        Function::UnpinChat => ScriptCall::UnpinChat(options(args.pop_front())?),
-        Function::ListSchedules => ScriptCall::ListSchedules(options(args.pop_front())?),
-        Function::ScheduleHistory => ScriptCall::ScheduleHistory(options(args.pop_front())?),
-        Function::ExportChat => ScriptCall::ExportChat(options(args.pop_front())?),
-        Function::ExportHandoff => ScriptCall::ExportHandoff(options(args.pop_front())?),
-        Function::AddRow => ScriptCall::AddRow(options(args.pop_front())?),
-        Function::ListModels => ScriptCall::ListModels(options(args.pop_front())?),
-        Function::RenameChat => ScriptCall::RenameChat(options(args.pop_front())?),
-        Function::SetChatTags => ScriptCall::SetChatTags(options(args.pop_front())?),
-        Function::GetSchedule => ScriptCall::GetSchedule(options(args.pop_front())?),
+        Function::ChatStatus => ScriptCall::ChatStatus(options(fields)?),
+        Function::ListAgents => ScriptCall::ListAgents(options(fields)?),
+        Function::ArchiveChat => ScriptCall::ArchiveChat(options(fields)?),
+        Function::UnarchiveChat => ScriptCall::UnarchiveChat(options(fields)?),
+        Function::PinChat => ScriptCall::PinChat(options(fields)?),
+        Function::UnpinChat => ScriptCall::UnpinChat(options(fields)?),
+        Function::ListSchedules => ScriptCall::ListSchedules(options(fields)?),
+        Function::ScheduleHistory => ScriptCall::ScheduleHistory(options(fields)?),
+        Function::ExportChat => ScriptCall::ExportChat(options(fields)?),
+        Function::ExportHandoff => ScriptCall::ExportHandoff(options(fields)?),
+        Function::AddRow => ScriptCall::AddRow(options(fields)?),
+        Function::ListModels => ScriptCall::ListModels(options(fields)?),
+        Function::RenameChat => ScriptCall::RenameChat(options(fields)?),
+        Function::SetChatTags => ScriptCall::SetChatTags(options(fields)?),
+        Function::GetSchedule => ScriptCall::GetSchedule(options(fields)?),
         Function::CreateSchedule => {
-            let config: ScheduleOptions = options(args.pop_front())?;
+            let config: ScheduleOptions = options(fields)?;
             ScriptCall::CreateSchedule(ScriptCreateSchedule {
                 expected_revision: config.expected_revision,
                 definition: config.definition()?,
             })
         }
         Function::UpdateSchedule => {
-            let mut fields = record(args.pop_front()?)?;
             let schedule_id = serde_json::from_value(fields.remove("schedule_id")?).ok()?;
-            let config: ScheduleOptions = options(Some(Json::Object(fields)))?;
+            let config: ScheduleOptions = options(fields)?;
             ScriptCall::UpdateSchedule(ScriptUpdateSchedule {
                 schedule_id,
                 expected_revision: config.expected_revision?,
                 definition: config.definition()?,
             })
         }
-        Function::EnableSchedule => ScriptCall::EnableSchedule(options(args.pop_front())?),
-        Function::DisableSchedule => ScriptCall::DisableSchedule(options(args.pop_front())?),
-        Function::DeleteSchedule => ScriptCall::DeleteSchedule(options(args.pop_front())?),
-        Function::ForkChat => ScriptCall::ForkChat(options(args.pop_front())?),
-        Function::Ticket(action) => {
-            ticket_call(action, args.pop_front().unwrap_or_else(|| json!({})))?
-        }
+        Function::EnableSchedule => ScriptCall::EnableSchedule(options(fields)?),
+        Function::DisableSchedule => ScriptCall::DisableSchedule(options(fields)?),
+        Function::DeleteSchedule => ScriptCall::DeleteSchedule(options(fields)?),
+        Function::ForkChat => ScriptCall::ForkChat(options(fields)?),
+        Function::Ticket(action) => ticket_call(action, fields)?,
     };
     call.is_valid().then_some(call)
 }
@@ -202,28 +177,8 @@ fn record(value: Json) -> Option<Map<String, Json>> {
     }
 }
 
-fn options<T: for<'de> Deserialize<'de>>(arg: Option<Json>) -> Option<T> {
-    let options = match arg {
-        None => Map::new(),
-        Some(value) => record(value)?,
-    };
+fn options<T: for<'de> Deserialize<'de>>(options: Map<String, Json>) -> Option<T> {
     serde_json::from_value(Json::Object(options)).ok()
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WatchOptions {
-    #[serde(rename = "ref")]
-    reference: Option<String>,
-    #[serde(default)]
-    archive: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GetTurnOptions {
-    offset: Option<u32>,
-    limit_bytes: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -331,15 +286,14 @@ struct ReadOptions {
     transcript_view_id: Option<String>,
 }
 
-fn interactive_read_chat(chat_id: ChatId, arg: Option<Json>) -> Option<ReadChatRequest> {
+fn interactive_read_chat(
+    chat_id: ChatId,
+    mut fields: Map<String, Json>,
+) -> Option<ReadChatRequest> {
     use garcon_contract::transcript_entry_categories::{
         TRANSCRIPT_ENTRY_CATEGORY_ALIASES, canonical_transcript_entry_optional_categories,
         is_transcript_entry_optional_category,
     };
-    let Some(arg) = arg else {
-        return read_chat_request(chat_id, None);
-    };
-    let mut fields = record(arg)?;
     let include = fields.remove("include");
     let mut request = read_chat_request(chat_id, Some(Json::Object(fields)))?;
     if let Some(include) = include {
@@ -361,7 +315,11 @@ fn interactive_read_chat(chat_id: ChatId, arg: Option<Json>) -> Option<ReadChatR
 }
 
 pub fn read_chat_request<Id>(chat_id: Id, arg: Option<Json>) -> Option<ReadChatRequest<Id>> {
-    let opts: ReadOptions = options(arg)?;
+    let fields = match arg {
+        Some(value) => record(value)?,
+        None => Map::new(),
+    };
+    let opts: ReadOptions = options(fields)?;
     if opts.ordinal.is_none() && (opts.before.is_some() || opts.after.is_some()) {
         return None;
     }
@@ -376,9 +334,8 @@ pub fn read_chat_request<Id>(chat_id: Id, arg: Option<Json>) -> Option<ReadChatR
     })
 }
 
-fn ticket_call(action: TicketAction, args: Json) -> Option<ScriptCall> {
+fn ticket_call(action: TicketAction, mut data: Map<String, Json>) -> Option<ScriptCall> {
     use TicketAction::{Create, History, List, Read, Update};
-    let mut data = record(args)?;
     let reference = match data.remove("ref") {
         Some(value) => Some(ticket_ref(&value).ok()?.to_owned()),
         None => None,

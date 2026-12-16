@@ -132,10 +132,20 @@ def _g_checked(line, column, fn):
         return result
     return invoke
 
-def _g_site(line, column, kind, name):
-    def invoke(*args):
-        return _g_call(kind, name, None, args)
+def _g_script_site(line, column, name, required):
+    def invoke(*args, **kwargs):
+        if len(args) > len(required):
+            _g_fail("invalid")
+        for i in range(len(args)):
+            key = required[i]
+            if key in kwargs:
+                _g_fail("invalid")
+            kwargs[key] = args[i]
+        return _g_call("script", name, None, [kwargs])
     return _g_checked(line, column, invoke)
+
+def _g_emit(*args):
+    return _g_call("emit", "emit_signal", None, args)
 
 def _g_str(x):
     if type(x) is str or type(x) is int or type(x) is float or type(x) is bool:

@@ -4,6 +4,14 @@ A script preamble pairs instructions with Python functions a chat can call in a
 [Garcon Script block](garcon-script.md). Use a text preamble for instructions
 alone. A Python file can give a parent and its children different roles.
 
+Before upgrading, export and review installed Python preambles, including
+disabled entries. Garcon validates the entire catalog at startup. Old calls
+with too many or too few positional arguments can prevent the controller
+from opening it. Remove affected entries from the old catalog after
+exporting them. Update the files and their guidance for the
+[keyword argument API](garcon-script.md#update-existing-scripts), then
+import them and reselect their roles after upgrading.
+
 ## Try a team
 
 1. Enable agent commands and Scripts, then review the [permission defaults](script-permissions.md).
@@ -26,8 +34,8 @@ return add_agent("review", "Review the proposed interface and report risks.")
 
 The child gets the **member** group on launch. The example inherits script
 settings. To deny child persistence explicitly, add
-`"script_permissions": {"mode": "custom", "rules": {"persist": "deny"}}`
-to the example's `start_chat` dictionary. Check that inherited workspace
+`script_permissions={"mode": "custom", "rules": {"persist": "deny"}}`
+to the example's `start_chat` call. Check that inherited workspace
 defaults for the other rules do not broaden the parent's permissions.
 The child's assistant can call
 `message_manager("Found a missing error case")` without access to the
@@ -40,7 +48,7 @@ Inspect the delivery receipt. Wait for the child to finish before calling
 
 ```python
 def report(body):
-    return reply_parent(body)
+    return reply_parent(body=body)
 
 
 preamble(
@@ -70,9 +78,12 @@ Keep the file within 64 KiB and the combined selected code within 128 KiB.
 Rendered guidance and ordinary script execution budgets also apply.
 
 At file scope use literal assignments, synchronous function definitions and
-the declaration. Put actions inside functions. Use literal defaults and
-direct positional calls. Avoid imports, decorators, dynamic calls, reserved
-names and names starting with an underscore. For editor completion use
+the declaration. Put actions inside functions. Call helpers directly, using
+positional or keyword arguments. Use `*` to declare keyword-only parameters
+and give defaults as literals, as in `def page(child_id, *, offset=0):`.
+Call it with `page(child_id, offset=4096)`. Avoid imports, decorators, dynamic
+calls, reserved names and names starting with an underscore.
+For editor completion use
 [garcon_script.pyi](garcon_script.pyi) in a scratch module and omit editor
 imports from the distributed file. Garcon parses the declaration statically.
 There is no standalone CLI script command.
@@ -154,8 +165,9 @@ use inherited execution settings and give ordinary answers. The function
 starts them in sequence so their work can overlap, then registers one
 ordered watch. It leaves both chats available. If the second start or watch
 fails, look for `audit7-design` and `audit7-testing` in `list_children()`.
-Use the accepted child and turn IDs with `read_answer(child_id, accepted_turn, 0)`
-and follow each returned byte offset. Treat missing evidence as uncertain.
+Use the accepted child and turn IDs with `read_answer(child_id, accepted_turn)`.
+When the page includes `next_offset`, pass `offset=page["next_offset"]` on
+the next call. Treat missing evidence as uncertain.
 The example returns receipts and registers a watch. It does not merge the
 answers, retry failed starts, archive children or select different models.
 Both examples inherit the parent's execution target. Check artifact access

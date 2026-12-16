@@ -55,6 +55,64 @@ fn literal(expr: &Expr) -> bool {
     }
 }
 
+fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments) -> bool {
+    let Some(unbound) = function.required_parameters().get(args.args.len()..) else {
+        return false;
+    };
+    let mut supplied = BTreeSet::new();
+    let mut dynamic = false;
+    for keyword in &args.keywords {
+        match (&keyword.arg, &keyword.value) {
+            (Some(name), _) => {
+                if !supplied.insert(name.as_str()) {
+                    return false;
+                }
+            }
+            (None, Expr::Dict(dict)) => {
+                for item in &dict.items {
+                    let Some(Expr::StringLiteral(key)) = &item.key else {
+                        dynamic = true;
+                        continue;
+                    };
+                    if !supplied.insert(key.value.to_str()) {
+                        return false;
+                    }
+                }
+            }
+            (None, _) => dynamic = true,
+        }
+    }
+    let optional = function.optional_parameters();
+    supplied
+        .iter()
+        .all(|key| unbound.contains(key) || optional.contains(key))
+        && (dynamic || unbound.iter().all(|key| supplied.contains(key)))
+}
+
+fn accepts_helper_call(
+    params: &ruff_python_ast::Parameters,
+    args: &ruff_python_ast::Arguments,
+) -> bool {
+    let Some(unbound) = params.args.get(args.args.len()..) else {
+        return false;
+    };
+    let mut supplied = BTreeSet::new();
+    for keyword in &args.keywords {
+        if !keyword
+            .arg
+            .as_ref()
+            .is_some_and(|key| supplied.insert(key.as_str()))
+        {
+            return false;
+        }
+    }
+    unbound
+        .iter()
+        .chain(&params.kwonlyargs)
+        .all(|arg| supplied.remove(arg.parameter.name.as_str()) || arg.default.is_some())
+        && supplied.is_empty()
+}
+
 #[derive(Default)]
 struct Scope {
     locals: BTreeSet<String>,
@@ -101,24 +159,18 @@ impl Analysis<'_> {
 
     fn call(&mut self, c: &ruff_python_ast::ExprCall) {
         let target = &self.source[span(c.func.as_ref())];
-        let host = ScriptFunction::from_qualified_name(target);
-        if host.is_some() || pure(target) {
+        if let Some(function) = ScriptFunction::from_qualified_name(target) {
+            if !accepts_host_call(function, &c.arguments) {
+                self.scope.error = Some(format!("Invalid arguments to {target}"));
+            }
+        } else if pure(target) {
             if !c.arguments.keywords.is_empty() {
-                self.scope.error = Some("Use positional calls".into())
-            } else if host.is_some_and(|function| {
-                !function.argument_count().contains(&c.arguments.args.len())
-            }) {
                 self.scope.error = Some(format!("Invalid arguments to {target}"));
             }
         } else if let Expr::Name(n) = &*c.func
             && let Some(Stmt::FunctionDef(f)) = self.symbols.get(n.id.as_str())
         {
-            let args = &f.parameters.args;
-            let count = c.arguments.args.len();
-            if count > args.len()
-                || args.iter().skip(count).any(|arg| arg.default.is_none())
-                || !c.arguments.keywords.is_empty()
-            {
+            if !accepts_helper_call(&f.parameters, &c.arguments) {
                 self.scope.error = Some(format!("Invalid arguments to {}", n.id));
             }
             self.scope.definition.dependencies.insert(n.id.to_string());
@@ -280,13 +332,15 @@ pub(super) fn analyze(
                 || f.returns.is_some()
                 || p.vararg.is_some()
                 || p.kwarg.is_some()
-                || !p.kwonlyargs.is_empty()
                 || !p.posonlyargs.is_empty()
             {
                 return Err("Expected a plain synchronous function".into());
             }
             let mut params = Vec::new();
-            for arg in &p.args {
+            for (index, arg) in p.args.iter().chain(&p.kwonlyargs).enumerate() {
+                if index == p.args.len() {
+                    params.push("*".into());
+                }
                 let name = arg.parameter.name.as_str();
                 if arg.parameter.annotation.is_some() || a.scope.locals.contains(name) {
                     return Err(format!("Invalid parameter {name}"));

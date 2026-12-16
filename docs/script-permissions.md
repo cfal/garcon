@@ -47,7 +47,7 @@ See the [API reference](garcon-script-reference.md) for arguments and results.
 | `reply_parent` | Allow | Reply through the current parent binding |
 | `watch_turns` | Allow | Watch direct-child turns and read individual results with `get_turn` |
 | `retire_child` | Ask | Retire an idle child or additionally authorize `watch_turns` with archival. No session grant. |
-| `copy_history` | Allow | Required for `start_chat` with `"copy_history": True` and for `fork_chat` |
+| `copy_history` | Allow | Required for `start_chat` with `copy_history=True` and for `fork_chat` |
 | `change_target` | Ask | Change target |
 | `delete_chat` | Ask | Delete a direct child without requiring `stop_chat`. No session grant. |
 | `schedule` | Ask | Schedule commands. Python create, update and enable also require `manage_schedules`. |

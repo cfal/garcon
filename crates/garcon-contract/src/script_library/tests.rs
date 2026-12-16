@@ -6,7 +6,7 @@ def helper(body):
     return PREFIX + body
 
 def manage():
-    persist["child"] = start_chat({"preambles": ["self:member", 'self:default']})
+    persist["child"] = start_chat("Review", preambles=["self:member", 'self:default'])
 
 def message(body):
     return helper(body)
@@ -112,6 +112,68 @@ fn rejects_invalid_unused_code_and_declarations() {
     ] {
         assert!(parse_library(&FILE.replace(from, to)).is_err(), "{to}");
     }
+}
+
+#[test]
+fn validates_host_arguments_in_unused_functions() -> Result<(), String> {
+    let source = |call: &str| format!("def hidden(): return {call}\n{FILE}");
+    for call in [
+        "start_chat(title='Review', prompt='Check')",
+        "start_chat(**{'prompt': 'Check'})",
+        "start_chat(**{'prompt': 'Check', 'notify': True})",
+        "get_turn('1700000000000001', limit_bytes=100, turn_id='t')",
+        "tickets.update(patch={'assignee': tickets.clear}, expected_revision=1, ticket_id='G-1')",
+    ] {
+        parse_library(&source(call))?;
+    }
+    for call in [
+        "start_chat(title='Review')",
+        "start_chat(**{})",
+        "list_children(**{'bad': 1})",
+        "start_chat('one', **{'prompt': 'two'})",
+        "start_chat(**{'prompt': 'one'}, **{'prompt': 'two'})",
+        "start_chat('Check', 'Review')",
+        "start_chat('Check', prompt='Repeat')",
+        "start_chat(prompt='Check', prompt='Repeat')",
+        "start_chat('Check', options={})",
+        "get_turn('1700000000000001', 't', {'offset': 1})",
+        "list_children({'limit': 1})",
+        "tickets.update('G-1', patch={})",
+        "tickets.list(includeClosed=True)",
+    ] {
+        assert!(parse_library(&source(call)).is_err(), "{call}");
+    }
+    Ok(())
+}
+
+#[test]
+fn binds_helper_keywords_and_hides_literal_defaults_in_signatures() -> Result<(), String> {
+    let source = r#"def forward(text, *, prefix, suffix='private'):
+    return reply_parent(body=prefix + text + suffix)
+def report(body, *, label, ending='private'):
+    return forward(prefix=label, text=body, suffix=ending)
+preamble(name='Demo', groups={'default': {'exports': [report]}})"#;
+    let library = parse_library(source)?;
+    let role = &library.groups["default"];
+    assert_eq!(role.signatures, ["report(body, *, label, ending=...)"]);
+    assert!(role.source.contains("def forward("));
+    let use_helper =
+        |args: &str| parse_library(&source.replace("prefix=label, text=body, suffix=ending", args));
+    use_helper("body, prefix=label")?;
+    for args in [
+        "body",
+        "body, label",
+        "body, prefix=label, text=body",
+        "body, prefix=label, prefix=ending",
+        "body, prefix=label, other=ending",
+        "body, prefix=unknown",
+    ] {
+        assert!(use_helper(args).is_err(), "{args}");
+    }
+    for invalid in ["chat_id()", "missing", "{'x': 1, 'x': 2}"] {
+        assert!(parse_library(&source.replace("'private'", invalid)).is_err());
+    }
+    Ok(())
 }
 
 #[test]
@@ -236,7 +298,7 @@ fn amp_example_uses_a_private_specialist() -> Result<(), String> {
         library.groups["default"].signatures,
         [
             "consult(batch, task)",
-            "read_answer(child_id, accepted_turn, offset)"
+            "read_answer(child_id, accepted_turn, *, offset=...)"
         ]
     );
     for included in ["def specialist(", "watch_turns(", "get_turn("] {

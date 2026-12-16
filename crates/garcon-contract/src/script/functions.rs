@@ -97,29 +97,191 @@ impl ScriptFunction {
         Self::all().find(|function| function.qualified_name() == name)
     }
 
-    pub const fn argument_count(self) -> std::ops::RangeInclusive<usize> {
-        use ScriptFunction::*;
+    pub const fn required_parameters(self) -> &'static [&'static str] {
+        use TicketAction as Ticket;
         match self {
-            ChatId => 0..=0,
-            ListChildren
-            | ListChats
-            | ChatStatus
-            | ListAgents
-            | ArchiveChat
-            | UnarchiveChat
-            | PinChat
-            | UnpinChat
-            | ListSchedules
-            | ScheduleHistory
-            | ExportChat
-            | ExportHandoff
-            | Ticket(TicketAction::List) => 0..=1,
-            ReplyParent | RetireChild | StartChat | StopChat | DeleteChat | AddRow | ListModels
-            | RenameChat | SetChatTags | GetSchedule | CreateSchedule | UpdateSchedule
-            | EnableSchedule | DisableSchedule | DeleteSchedule | ForkChat | Ticket(_) => 1..=1,
-            WatchTurns | SearchTranscripts | ReadChat => 1..=2,
-            GetTurn | ResumeChat | SendMessage => 2..=3,
+            Self::ChatId
+            | Self::ListChildren
+            | Self::ListChats
+            | Self::ChatStatus
+            | Self::ListAgents
+            | Self::ArchiveChat
+            | Self::UnarchiveChat
+            | Self::PinChat
+            | Self::UnpinChat
+            | Self::ListSchedules
+            | Self::ScheduleHistory
+            | Self::CreateSchedule
+            | Self::ExportChat
+            | Self::ExportHandoff
+            | Self::Ticket(Ticket::List) => &[],
+            Self::ReplyParent | Self::AddRow => &["body"],
+            Self::WatchTurns => &["turns"],
+            Self::GetTurn => &["chat_id", "turn_id"],
+            Self::RetireChild
+            | Self::StopChat
+            | Self::DeleteChat
+            | Self::ReadChat
+            | Self::ForkChat => &["chat_id"],
+            Self::StartChat => &["prompt"],
+            Self::ResumeChat => &["chat_id", "prompt"],
+            Self::SendMessage => &["recipients", "body"],
+            Self::SearchTranscripts => &["query"],
+            Self::ListModels => &["agent_id"],
+            Self::RenameChat | Self::Ticket(Ticket::Create) => &["title"],
+            Self::SetChatTags => &["tags"],
+            Self::GetSchedule => &["schedule_id"],
+            Self::UpdateSchedule
+            | Self::EnableSchedule
+            | Self::DisableSchedule
+            | Self::DeleteSchedule => &["schedule_id", "expected_revision"],
+            Self::Ticket(Ticket::Update) => &["ticket_id", "expected_revision", "patch"],
+            Self::Ticket(Ticket::Claim)
+            | Self::Ticket(Ticket::Release)
+            | Self::Ticket(Ticket::Reopen) => &["ticket_id", "expected_revision"],
+            Self::Ticket(Ticket::Close) => &["ticket_id", "expected_revision", "resolution"],
+            Self::Ticket(Ticket::Comment) => &["ticket_id", "body"],
+            Self::Ticket(Ticket::CommentEdit) => {
+                &["ticket_id", "expected_revision", "comment_id", "body"]
+            }
+            Self::Ticket(Ticket::CommentDelete) => {
+                &["ticket_id", "expected_revision", "comment_id"]
+            }
+            Self::Ticket(Ticket::Link) | Self::Ticket(Ticket::Unlink) => &[
+                "ticket_id",
+                "expected_revision",
+                "target_id",
+                "target_revision",
+                "kind",
+            ],
+            Self::Ticket(Ticket::Read) | Self::Ticket(Ticket::History) => &["ticket_id"],
         }
+    }
+
+    pub const fn optional_parameters(self) -> &'static [&'static str] {
+        use TicketAction as Ticket;
+        match self {
+            Self::ChatId
+            | Self::ReplyParent
+            | Self::RetireChild
+            | Self::StopChat
+            | Self::DeleteChat
+            | Self::GetSchedule
+            | Self::EnableSchedule
+            | Self::DisableSchedule
+            | Self::DeleteSchedule => &[],
+            Self::WatchTurns => &["archive", "ref"],
+            Self::GetTurn => &["offset", "limit_bytes"],
+            Self::StartChat => &[
+                "notify",
+                "preambles",
+                "title",
+                "copy_history",
+                "executor_id",
+                "reasoning_effort",
+                "permission_mode",
+                "script_permissions",
+                "ref",
+                "model",
+                "agent_id",
+                "provider_id",
+            ],
+            Self::ResumeChat => &["notify", "allow_steer", "ref"],
+            Self::SendMessage => &["hide_sender"],
+            Self::ListChildren | Self::ListAgents | Self::ListSchedules => &["limit", "offset"],
+            Self::ListChats => &["limit", "offset", "filter"],
+            Self::SearchTranscripts => &["limit", "offset", "filter", "sort", "snippet_limit"],
+            Self::ReadChat => &[
+                "include",
+                "transcript_view_id",
+                "limit",
+                "ordinal",
+                "before",
+                "after",
+            ],
+            Self::AddRow => &[
+                "chat_id",
+                "title",
+                "markdown",
+                "collapsible",
+                "type",
+                "ref",
+                "color",
+            ],
+            Self::ChatStatus
+            | Self::RenameChat
+            | Self::ArchiveChat
+            | Self::UnarchiveChat
+            | Self::PinChat
+            | Self::UnpinChat
+            | Self::SetChatTags => &["chat_id"],
+            Self::ListModels => &["limit", "offset", "provider_id", "endpoint_id"],
+            Self::ScheduleHistory => &["schedule_id", "limit"],
+            Self::CreateSchedule => &[
+                "after",
+                "expected_revision",
+                "busy",
+                "body",
+                "at",
+                "every",
+                "end_at",
+            ],
+            Self::UpdateSchedule => &["after", "busy", "body", "at", "every", "end_at"],
+            Self::ExportChat => &["chat_id", "cursor", "limit_bytes", "format", "exclude"],
+            Self::ExportHandoff => &["chat_id", "cursor", "limit_bytes", "context_window_size"],
+            Self::ForkChat => &["allow_handoff_fork"],
+            Self::Ticket(Ticket::Create) => &[
+                "description",
+                "project",
+                "priority",
+                "labels",
+                "assignee",
+                "parent_id",
+                "ref",
+            ],
+            Self::Ticket(Ticket::Update)
+            | Self::Ticket(Ticket::Claim)
+            | Self::Ticket(Ticket::Release)
+            | Self::Ticket(Ticket::Reopen)
+            | Self::Ticket(Ticket::Comment)
+            | Self::Ticket(Ticket::CommentEdit)
+            | Self::Ticket(Ticket::CommentDelete)
+            | Self::Ticket(Ticket::Link)
+            | Self::Ticket(Ticket::Unlink) => &["ref"],
+            Self::Ticket(Ticket::Close) => &["comment", "ref"],
+            Self::Ticket(Ticket::List) => &[
+                "project",
+                "status",
+                "include_closed",
+                "priority",
+                "label",
+                "assignee",
+                "ready",
+                "query",
+                "limit",
+                "expected_collection_revision",
+                "ref",
+                "before_number",
+            ],
+            Self::Ticket(Ticket::Read) => &[
+                "include_description",
+                "comment_limit",
+                "expected_collection_revision",
+                "ref",
+                "before_comment_sequence",
+            ],
+            Self::Ticket(Ticket::History) => &["limit", "before_sequence", "ref"],
+        }
+    }
+
+    pub fn accepts_fields(self, fields: &serde_json::Map<String, serde_json::Value>) -> bool {
+        let required = self.required_parameters();
+        let optional = self.optional_parameters();
+        required.iter().all(|name| fields.contains_key(*name))
+            && fields.keys().all(|key| {
+                let name = key.as_str();
+                required.contains(&name) || optional.contains(&name)
+            })
     }
 
     pub fn name(self) -> &'static str {

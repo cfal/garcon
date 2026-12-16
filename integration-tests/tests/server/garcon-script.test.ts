@@ -47,13 +47,13 @@ test('denied Python operations do not disclose missing targets or admit work', a
     const absent = fixture.newChatId();
     const run = directScripts(fixture, chatId);
     for (const [name, args] of [
-      ['start_chat', `({"prompt": "Synthetic", "executor_id": "${crypto.randomUUID()}"})`],
+      ['start_chat', `(prompt="Synthetic", executor_id="${crypto.randomUUID()}")`],
       ['send_message', `("${absent}", "Synthetic")`],
       ['resume_chat', `("${absent}", "Synthetic")`],
       ['stop_chat', `("${absent}")`],
       ['delete_chat', `("${absent}")`],
-      ['tickets.list', '({"limit": 1})'],
-      ['tickets.create', '({"title": "Synthetic"})'],
+      ['tickets.list', '(limit=1)'],
+      ['tickets.create', '(title="Synthetic")'],
     ]) {
       const result = await run(`return ${name}${args}`);
       expect(result).toMatchObject({
@@ -70,6 +70,39 @@ test('denied Python operations do not disclose missing targets or admit work', a
   }) });
 }, 90_000);
 
+test('Python binds ticket arguments before writing and keeps nested patches intact', async () => {
+  await withIntegrationFixture('garcon-script-arguments', async fixture => {
+    const run = directScripts(fixture, fixture.newChatId());
+    for (const [source, code] of [
+      ['tickets.create(ref="missing-title")', 'INVALID_ARGUMENT'],
+      ['tickets.create("Synthetic", "extra")', 'INVALID_ARGUMENT'],
+      ['tickets.create("Synthetic", title="duplicate")', 'INVALID_ARGUMENT'],
+      ['tickets.create(title="Synthetic", title="duplicate")', 'SYNTAX'],
+      ['tickets.create(title="Synthetic", unexpected=True)', 'INVALID_ARGUMENT'],
+      ['tickets.create({"title": "Legacy"})', 'INVALID_ARGUMENT'],
+      ['tickets.list({})', 'INVALID_ARGUMENT'],
+    ]) {
+      expect(await run(`return ${source}`)).toMatchObject({ status: 'error', error: { code }, effects: [] });
+    }
+    expect(await fixture.client.get('/api/v1/tickets')).toMatchObject({ items: [] });
+    const result = await run([
+      'owner = {"kind": "chat", "chat_id": chat_id()}',
+      'created = tickets.create("Synthetic", assignee=owner, project="Synthetic", ref="create")',
+      'patch = {"title": "Updated", "assignee": tickets.clear}',
+      'updated = tickets.update(created["ticket_id"], patch=patch, expected_revision=created["revision"], ref="update")',
+      'return tickets.read(ticket_id=updated["ticket_id"])["ticket"]',
+    ].join('\n'));
+    expect(result).toMatchObject({
+      status: 'ok', value: { id: 'G-1', revision: 2, title: 'Updated' },
+      effects: [
+        { kind: 'ticket_write', callIndex: 1, ref: 'create', status: 'accepted' },
+        { kind: 'ticket_write', callIndex: 2, ref: 'update', status: 'accepted' },
+      ],
+    });
+    expect(result.value).not.toHaveProperty('assignee');
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 90_000);
+
 test('a Python runtime failure preserves the accepted effect but discards proposed state', async () => {
   await withIntegrationFixture('garcon-script-effect-then-error', async fixture => {
     const chatId = fixture.newChatId();
@@ -81,7 +114,7 @@ test('a Python runtime failure preserves the accepted effect but discards propos
     const saved = await readFile(path, 'utf8');
     const result = await run([
       'prior = list_children()',
-      'created = tickets.create({"title": "Synthetic single write", "project": "Synthetic", "ref": "only-write"})',
+      'created = tickets.create(title="Synthetic single write", project="Synthetic", ref="only-write")',
       'persist["value"] = created["ticket_id"]',
       'return 1 // 0',
     ].join('\n'));
@@ -117,11 +150,11 @@ test('Python workspace reads feed a checked message and child controls keep sepa
     expect((await client.waitForTurnTerminal(child, initial.turnId)).type).toBe('agent-run-finished');
     const cursor = client.markEvents();
     const result = await run([
-      `rows = list_chats({"filter": "id:${child}"})`,
+      `rows = list_chats(filter="id:${child}")`,
       'target = rows["items"][0]["chat_id"]',
-      'hits = search_transcripts("transcriptkeyword", {"filter": "id:" + target})',
-      'window = read_chat(target, {"limit": 5})',
-      'receipts = send_message(window["chat_id"], "界" * 4500)',
+      'hits = search_transcripts("transcriptkeyword", filter="id:" + target)',
+      'window = read_chat(target, limit=5)',
+      'receipts = send_message(body="界" * 4500, recipients=window["chat_id"])',
       'return {"id": window["chat_id"], "total": rows["page"]["total"], "query": hits["query"], "first": window["messages"][0]["message"]["content"], "status": receipts[0]["status"]}',
     ].join('\n'));
     expect(result).toMatchObject({
@@ -166,16 +199,16 @@ test('Python workspace reads feed a checked message and child controls keep sepa
       effects: [{ kind: 'resume_chat', status: 'rejected', chatId: child }],
     });
     expect(recipient.requests()).toHaveLength(beforeEdit);
-    const stop = `return stop_chat("${child}")`;
+    const stop = `return stop_chat(chat_id="${child}")`;
     const stopped = await run(stop, approve('Stop a delegated child', 'allow-session'));
     expect(stopped.status).toBe('ok');
     expect(stopped.value).toEqual({ chat_id: child });
     expect(stopped.effects).toEqual([{ callIndex: 0, kind: 'stop_chat', status: 'accepted', chatId: child }]);
-    const repeated = await run(stop);
+    const repeated = await run(`return stop_chat("${child}")`);
     expect(repeated.status).toBe('ok');
     expect(repeated.value).toEqual({ chat_id: child });
     expect((await policy()).sessionGrants).toHaveLength(1);
-    expect(await run(`return stop_chat("${child}", {"remove": True})`)).toMatchObject({
+    expect(await run(`return stop_chat("${child}", remove=True)`)).toMatchObject({
       status: 'error', effects: [],
     });
     const unrelated = fixture.newChatId();
@@ -210,11 +243,11 @@ test('Python ticket comment deletion requires a one-time approval even after a s
     const route = '/api/v1/chats/script-permissions';
     const policy = () => fixture.client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
     const result = await run([
-      't = tickets.create({"title": "Synthetic", "description": "界" * 4500, "project": "Synthetic", "ref": "create"})',
-      'c = tickets.comment({"ticket_id": t["ticket_id"], "body": "Synthetic", "ref": "comment"})',
-      'c = tickets.edit_comment({"ticket_id": t["ticket_id"], "comment_id": c["comment"]["id"], "expected_revision": c["comment"]["revision"], "body": "Synthetic edit", "ref": "edit"})',
-      'detail = tickets.read({"ticket_id": t["ticket_id"]})',
-      'return tickets.delete_comment({"ticket_id": detail["ticket"]["id"], "comment_id": c["comment"]["id"], "expected_revision": c["comment"]["revision"], "ref": "delete"})',
+      't = tickets.create(title="Synthetic", description="界" * 4500, project="Synthetic", ref="create")',
+      'c = tickets.comment(ticket_id=t["ticket_id"], body="Synthetic", ref="comment")',
+      'c = tickets.edit_comment(ticket_id=t["ticket_id"], comment_id=c["comment"]["id"], expected_revision=c["comment"]["revision"], body="Synthetic edit", ref="edit")',
+      'detail = tickets.read(ticket_id=t["ticket_id"])',
+      'return tickets.delete_comment(ticket_id=detail["ticket"]["id"], comment_id=c["comment"]["id"], expected_revision=c["comment"]["revision"], ref="delete")',
     ].join('\n'), async () => {
       const seen = new Set<string>();
       for (const decision of ['allow-session', 'allow-once', 'allow-once', 'allow-once']) {
@@ -240,7 +273,7 @@ test('Python ticket comment deletion requires a one-time approval even after a s
       ],
     });
     expect((await policy()).sessionGrants).toHaveLength(1);
-    expect(await run('return tickets.list() == tickets.list({})')).toMatchObject({ status: 'ok', value: true, effects: [] });
+    expect(await run('return tickets.list() == tickets.list(limit=50)')).toMatchObject({ status: 'ok', value: true, effects: [] });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ write_tickets: 'ask' }) });
 }, 60_000);
 
@@ -253,7 +286,7 @@ test('create_schedule without expected_revision survives concurrent writes and r
     const route = '/api/v1/chats/script-permissions';
     const policy = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
     const at = '2099-01-01T09:00:00.000Z';
-    const source = `return create_schedule({"at":"${at}","body":"Synthetic reminder"})`;
+    const source = `return create_schedule(at="${at}", body="Synthetic reminder")`;
     const first = await run(source, async () => {
       const pending = await waitForApproval(policy);
       expect(pending).toMatchObject({ allowsSession: true, operation: { summary: 'create_schedule' } });
@@ -298,7 +331,7 @@ test('Stop cancels an unanswered script approval after its provider turn finishe
       chatId, content, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi,
     });
     await initial.received;
-    expect(initial.releaseText('<garcon-script>return create_schedule({"after":"60m","body":"Synthetic prompt"})</garcon-script>')).toBe(true);
+    expect(initial.releaseText('<garcon-script>return create_schedule(after="60m", body="Synthetic prompt")</garcon-script>')).toBe(true);
     expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
     const { approvalId } = await waitForApproval(policy);
     const schedules = await client.getScheduledPrompts();
@@ -325,7 +358,7 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
         const target = (await client.listAgentCatalog()).agents.find(({ id }) => id === 'codex');
         if (!target) throw new Error('The scripted handoff target is unavailable');
         const route = '/api/v1/chats/script-permissions';
-        const script = '<garcon-script>return create_schedule({"after": "60m","body": "Synthetic future prompt"})</garcon-script>';
+        const script = '<garcon-script>return create_schedule(after="60m", body="Synthetic future prompt")</garcon-script>';
 
         for (const surface of ['direct', 'queued', 'handoff', 'cli'] as const) {
           const chatId = fixture.newChatId();
@@ -420,7 +453,7 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
           if (surface !== 'cli') {
             const approval = await waitForApproval(read);
             expect(approval.operation.summary).toBe('create_schedule');
-            expect(modelInput).toContain('return create_schedule');
+            expect(modelInput).toContain('return create_schedule(after=');
             await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'deny' });
           }
           await client.waitForEvent(
@@ -738,9 +771,9 @@ test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s ro
         expect((await request.received).body.model).toBe(directAgents.openAi.provider.model);
         const script = [
           '<garcon-script>',
-          `return start_chat({"prompt": "${childPrompt}", "agent_id": "${target.agentId}",`,
-          `  "provider_id": "${target.provider.providerId}", "model": "${target.provider.model}",`,
-          `  "permission_mode": "${mode}", "ref": "${ref}"})`,
+          `return start_chat(prompt="${childPrompt}", agent_id="${target.agentId}",`,
+          `  provider_id="${target.provider.providerId}", model="${target.provider.model}",`,
+          `  permission_mode="${mode}", ref="${ref}")`,
           '</garcon-script>',
         ].join('\n');
         expect(request.releaseText(script)).toBe(true);
@@ -817,7 +850,7 @@ for (const fork of [false, true]) {
         const chatId = fixture.newChatId();
         const cursor = fixture.client.markEvents();
         environment.model.scriptTurn([claudeText(
-          `<garcon-script>return start_chat({"prompt": "Synthetic child work", "copy_history": ${fork ? "True" : "False"}, "permission_mode": "bypassPermissions"})</garcon-script>`,
+          `<garcon-script>return start_chat(prompt="Synthetic child work", copy_history=${fork ? "True" : "False"}, permission_mode="bypassPermissions")</garcon-script>`,
         )]);
         let result: Record<string, unknown> | undefined;
         environment.model.scriptTurn((request) => {
@@ -867,7 +900,7 @@ test('reading children before delegation still commits state and delivers the ch
         '<garcon-script>',
         'prior = list_children()',
         'if len(prior["items"]) != 0:\n    return "unexpected child"',
-        `child = start_chat({"prompt": "${childPrompt}", "ref": "review-child"})`,
+        `child = start_chat(prompt="${childPrompt}", ref="review-child")`,
         'persist["id"] = child["chat_id"]',
         'return child["chat_id"]',
         '</garcon-script>',
@@ -928,7 +961,7 @@ test('a fast delegated child reports completion after the parent launch receipt'
       const cursor = fixture.client.markEvents();
       const childPrompt = 'Finish the synthetic child work immediately.';
       environment.model.scriptTurn([claudeText(
-        `<garcon-script>return start_chat({"prompt": "${childPrompt}", "notify": True, "ref": "synthetic-child"})</garcon-script>`,
+        `<garcon-script>return start_chat(prompt="${childPrompt}", notify=True, ref="synthetic-child")</garcon-script>`,
       )]);
       const observed: string[] = [];
       let parentReceipt: Record<string, unknown> | undefined;
@@ -1015,6 +1048,21 @@ async function interactivePreamble(fixture: IntegrationFixture) {
   return input;
 }
 
+test('interactive script guidance shows keyword arguments for the enabled operations', async () => {
+  await withIntegrationFixture('garcon-script-guidance', async fixture => {
+    if (fixture.client.executorId !== 'local') await allowWorkspaceReads(fixture);
+    const guidance = await interactivePreamble(fixture);
+    for (const example of [
+      'copy_history=True', 'notify=True', 'archive=True', "include=['tool-calls']",
+      "add_row('Example progress note', chat_id='1700000000000002')",
+    ]) {
+      expect(guidance).toContain(example);
+    }
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({
+    read_chat: 'allow', read_chat_details: 'allow', add_row_other: 'allow',
+  }, { allowWorkspaceReads: true }) });
+}, 60_000);
+
 for (const executionBackend of remoteBackendsForTrace()) {
   test(`script and producer readiness follows worker loss and recovery without restarting ${executionBackend}`, async () => {
     const root = await mkdtemp(join(tmpdir(), 'remote-script-readiness-'));
@@ -1056,7 +1104,7 @@ workflow(name="Remote readiness", run=run)`);
         const instance = await waitForScriptCapability(fixture, true);
         await available(scripted);
         const approved = await available(producer);
-        expect(await interactivePreamble(fixture)).toContain('return create_schedule');
+        expect(await interactivePreamble(fixture)).toContain('return create_schedule(after=');
         const restoreSelfSpawn = await suspendSelfSpawn();
         try {
           const start: WorkflowStartRequest = {
@@ -1080,11 +1128,11 @@ workflow(name="Remote readiness", run=run)`);
         await available(producer);
         expect(await waitForScriptCapability(fixture, true)).toBe(instance);
         await available(scripted);
-        expect(await interactivePreamble(fixture)).toContain('return create_schedule');
+        expect(await interactivePreamble(fixture)).toContain('return create_schedule(after=');
         const chatId = fixture.newChatId();
         const route = '/api/v1/chats/script-permissions';
         const run = directScripts(fixture, chatId);
-        const result = await run('return create_schedule({"after": "60m", "body": "Synthetic recovery prompt."})', async () => {
+        const result = await run('return create_schedule(after="60m", body="Synthetic recovery prompt.")', async () => {
           const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(route + '?chatId=' + chatId));
           expect(approval.operation.summary).toBe('create_schedule');
           await client.post(route + '/decision', { chatId, approvalId: approval.approvalId, decision: 'deny' });
