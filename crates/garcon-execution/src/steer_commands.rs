@@ -159,7 +159,7 @@ impl SteerCommands {
         if let Some(check) = &authority {
             check()?;
         }
-        let chat = input.chat_id.to_string();
+        let chat = input.chat_id.clone();
         let key = format!("chat:{chat}");
         let observed = if initial_chat.is_some() {
             self.options
@@ -580,7 +580,7 @@ impl SteerCommands {
 
     fn log_outcome(
         &self,
-        chat: &str,
+        chat: &ChatId,
         request: &str,
         integration: Option<&str>,
         turn: Option<&str>,
@@ -689,7 +689,7 @@ fn delivered_ack(
 }
 
 struct SteerLogContext<'a> {
-    chat_id: &'a str,
+    chat_id: &'a ChatId,
     client_request_id: &'a str,
     integration_id: Option<&'a str>,
     turn_id: Option<&'a str>,

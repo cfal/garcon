@@ -4,9 +4,9 @@ use serde_json::Value;
 
 use super::*;
 
-fn context() -> SteerLogContext<'static> {
+fn context(chat_id: &ChatId) -> SteerLogContext<'_> {
     SteerLogContext {
-        chat_id: "chat-1",
+        chat_id,
         client_request_id: "request-1",
         integration_id: Some("codex"),
         turn_id: Some("turn-1"),
@@ -39,12 +39,12 @@ fn assert_log(
 #[test]
 fn records_accepted_command_correlation_without_prompt_content() {
     assert_log(
-        context(),
+        context(&ChatId::parse_str("1795810498301000").unwrap()),
         SteerLogOutcome::Accepted(CommandStatus::Accepted),
         LogLevel::Info,
         "steer accepted",
         json!({
-            "chatId":"chat-1","clientRequestId":"request-1","integrationId":"codex",
+            "chatId":"1795810498301000","clientRequestId":"request-1","integrationId":"codex",
             "turnId":"turn-1","source":"inline","status":"accepted"
         }),
     );
@@ -58,12 +58,12 @@ fn records_core_rejections_at_the_command_boundary() {
         409,
     );
     assert_log(
-        context(),
+        context(&ChatId::parse_str("1795810498301000").unwrap()),
         SteerLogOutcome::Failed(&error),
         LogLevel::Warn,
         "steer rejected",
         json!({
-            "chatId":"chat-1","clientRequestId":"request-1","integrationId":"codex",
+            "chatId":"1795810498301000","clientRequestId":"request-1","integrationId":"codex",
             "turnId":"turn-1","source":"inline","errorCode":"STEER_TURN_CHANGED"
         }),
     );
@@ -79,13 +79,13 @@ fn records_unknown_delivery_as_an_attempted_send_error() {
         SteerLogContext {
             integration_id: None,
             turn_id: None,
-            ..context()
+            ..context(&ChatId::parse_str("1795810498301000").unwrap())
         },
         SteerLogOutcome::Failed(&error),
         LogLevel::Error,
         "steer failed",
         json!({
-            "chatId":"chat-1","clientRequestId":"request-1","source":"inline",
+            "chatId":"1795810498301000","clientRequestId":"request-1","source":"inline",
             "errorCode":"STEER_OUTCOME_UNKNOWN","sendAttempted":true
         }),
     );
@@ -105,13 +105,13 @@ fn records_queued_steering_source_identity_and_delivery_outcome() {
         SteerLogContext {
             source: "queue-entry",
             entry_id: Some("entry-1"),
-            ..context()
+            ..context(&ChatId::parse_str("1795810498301000").unwrap())
         },
         SteerLogOutcome::Failed(&error),
         LogLevel::Error,
         "steer failed",
         json!({
-            "chatId":"chat-1","clientRequestId":"request-1","integrationId":"codex",
+            "chatId":"1795810498301000","clientRequestId":"request-1","integrationId":"codex",
             "turnId":"turn-1","source":"queue-entry","entryId":"entry-1",
             "errorCode":"STEER_OUTCOME_UNKNOWN","deliveryOutcome":"unknown"
         }),
