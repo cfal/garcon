@@ -1,14 +1,15 @@
 use std::{
-    cell::RefCell,
     convert::Infallible,
     future::{Future, poll_fn},
     pin::Pin,
-    rc::Rc,
     task::{Context, Poll, Waker},
     time::Duration,
 };
 
-use crate::performance_clock::performance_now_ms;
+use crate::{
+    log::{Logger, create_logger},
+    performance_clock::performance_now_ms,
+};
 use tokio::{
     task::{JoinHandle, spawn_local},
     time::{Sleep, sleep},
@@ -17,12 +18,6 @@ use tokio::{
 const STEP_BUDGET: Duration = Duration::from_millis(10);
 const SLOW_STEP: Duration = Duration::from_millis(50);
 const TIMER_TURN: Duration = Duration::from_millis(1);
-
-pub type SlowStepReporter = dyn Fn(&str, f64);
-
-thread_local! {
-    static SLOW_STEP_REPORTER: RefCell<Option<Rc<SlowStepReporter>>> = const { RefCell::new(None) };
-}
 
 pub async fn microtask_hop() {
     let mut hopped = false;
@@ -57,23 +52,18 @@ pub async fn yield_to_event_loop() {
     let _ = tokio::spawn(tokio::task::yield_now()).await;
 }
 
-pub fn report_slow_steps(reporter: Rc<SlowStepReporter>) -> impl Fn() {
-    SLOW_STEP_REPORTER.with(|current| *current.borrow_mut() = Some(reporter.clone()));
-    move || {
-        SLOW_STEP_REPORTER.with(|current| {
-            let mut current = current.borrow_mut();
-            if current
-                .as_ref()
-                .is_some_and(|value| Rc::ptr_eq(value, &reporter))
-            {
-                *current = None;
-            }
-        });
-    }
+type SlowStepReporter = dyn Fn(&str, f64);
+
+fn log_slow_step(operation: &str, step_ms: f64) {
+    create_logger("server").warn(&format!(
+        "Slow step, operation: {operation}, stepMs: {}",
+        garcon_js::math_round(step_ms),
+    ));
 }
 
 pub struct EventLoopSteps {
     operation: String,
+    report_slow_step: Box<SlowStepReporter>,
     now_ms: Box<dyn Fn() -> f64>,
     step_start: f64,
     step_end: f64,
@@ -86,9 +76,18 @@ impl EventLoopSteps {
     }
 
     pub fn with_clock(operation: impl Into<String>, now_ms: impl Fn() -> f64 + 'static) -> Self {
+        Self::with_clock_and_reporter(operation, now_ms, log_slow_step)
+    }
+
+    fn with_clock_and_reporter(
+        operation: impl Into<String>,
+        now_ms: impl Fn() -> f64 + 'static,
+        report_slow_step: impl Fn(&str, f64) + 'static,
+    ) -> Self {
         let step_start = now_ms();
         Self {
             operation: operation.into(),
+            report_slow_step: Box::new(report_slow_step),
             now_ms: Box::new(now_ms),
             step_start,
             step_end: step_start + STEP_BUDGET.as_secs_f64() * 1000.0,
@@ -106,12 +105,7 @@ impl EventLoopSteps {
         }
         let step_ms = (self.now_ms)() - self.step_start;
         if step_ms >= SLOW_STEP.as_secs_f64() * 1000.0 && !self.holding.is_elapsed() {
-            let reporter = SLOW_STEP_REPORTER.with(|current| current.borrow().clone());
-            if let Some(reporter) = reporter {
-                reporter(&self.operation, step_ms);
-            } else {
-                crate::event_loop_stalls::report_shared_slow_step(&self.operation, step_ms);
-            }
+            (self.report_slow_step)(&self.operation, step_ms);
         }
         yield_to_event_loop().await;
         self.step_start = (self.now_ms)();
@@ -161,7 +155,12 @@ fn holding_probe() -> Pin<Box<Sleep>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::Cell, io::Write, pin::pin};
+    use std::{
+        cell::{Cell, RefCell},
+        io::Write,
+        pin::pin,
+        rc::Rc,
+    };
     use tokio::{io::AsyncReadExt, net::TcpListener, sync::oneshot, task::LocalSet};
 
     async fn hop_order(hop: impl Future<Output = ()> + 'static) -> Vec<&'static str> {
@@ -439,13 +438,16 @@ mod tests {
 
     type StepHistory = Rc<RefCell<Vec<(String, f64)>>>;
 
-    fn record_steps() -> (StepHistory, Rc<SlowStepReporter>) {
+    fn recording_steps(operation: &str, now: &Rc<Cell<f64>>) -> (EventLoopSteps, StepHistory) {
         let history = Rc::new(RefCell::new(Vec::new()));
         let writes = history.clone();
-        (
-            history,
-            Rc::new(move |operation, ms| writes.borrow_mut().push((operation.into(), ms))),
-        )
+        let clock = now.clone();
+        let steps = EventLoopSteps::with_clock_and_reporter(
+            operation,
+            move || clock.get(),
+            move |operation, ms| writes.borrow_mut().push((operation.to_owned(), ms)),
+        );
+        (steps, history)
     }
 
     #[tokio::test(start_paused = true)]
@@ -466,48 +468,39 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn reports_a_step_that_held_the_event_loop_past_the_slow_step_limit_with_its_operation() {
-        let (history, reporter) = record_steps();
-        let stop = report_slow_steps(reporter);
         let now = Rc::new(Cell::new(0.0));
-        let mut steps = steps("synthetic-slow-pass", &now);
+        let (mut steps, history) = recording_steps("synthetic-slow-pass", &now);
         now.set(49.875);
         steps.next().await;
         assert!(history.borrow().is_empty());
         now.set(99.875);
         steps.next().await;
         assert_eq!(*history.borrow(), [("synthetic-slow-pass".into(), 50.0)]);
-        stop();
     }
 
     #[tokio::test(start_paused = true)]
     async fn does_not_report_a_long_step_that_let_the_event_loop_run_while_it_waited() {
-        let (history, reporter) = record_steps();
-        let stop = report_slow_steps(reporter);
         let now = Rc::new(Cell::new(0.0));
-        let mut steps = steps("synthetic-waiting-pass", &now);
+        let (mut steps, history) = recording_steps("synthetic-waiting-pass", &now);
         sleep(Duration::from_millis(60)).await;
         now.set(60.0);
         steps.next().await;
         assert!(history.borrow().is_empty());
-        stop();
     }
 
     #[tokio::test(start_paused = true)]
-    async fn stopping_an_old_reporter_does_not_disable_its_replacement() {
-        let (first, reporter) = record_steps();
-        let stop_first = report_slow_steps(reporter);
-        let (second, reporter) = record_steps();
-        let stop_second = report_slow_steps(reporter);
-        stop_first();
+    async fn interleaved_operations_keep_their_own_slow_step_reporters() {
         let now = Rc::new(Cell::new(0.0));
-        let mut steps = steps("synthetic-pass", &now);
+        let (mut first, first_history) = recording_steps("first", &now);
+        let (mut second, second_history) = recording_steps("second", &now);
         now.set(50.0);
-        steps.next().await;
-        stop_second();
-        now.set(100.0);
-        steps.next().await;
-        assert!(first.borrow().is_empty());
-        assert_eq!(*second.borrow(), [("synthetic-pass".into(), 50.0)]);
+        first.next().await;
+        assert!(second_history.borrow().is_empty());
+        drop(first);
+        now.set(75.0);
+        second.next().await;
+        assert_eq!(*first_history.borrow(), [("first".into(), 50.0)]);
+        assert_eq!(*second_history.borrow(), [("second".into(), 75.0)]);
     }
 
     #[tokio::test(start_paused = true)]

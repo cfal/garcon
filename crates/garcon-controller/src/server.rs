@@ -20,7 +20,6 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
 
-use garcon_base::event_loop::report_slow_steps;
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::panic_containment::{contain_future, test_fault};
@@ -400,28 +399,15 @@ struct BoundController {
 type ListenerBinding = Result<(Listener, SocketAddr), Box<dyn Error>>;
 
 fn observe_event_loop(activities: &Rc<ActivityTracker>, logger: Rc<dyn Logger>) -> Subscription {
-    let stop_stalls = activities.monitor_event_loop_stalls(
-        {
-            let logger = logger.clone();
-            move |stall| {
-                logger.warn(&format!(
-                    "Event loop stalled, stallMs: {}, heapUsedMb: {}, activities: {:?}",
-                    stall.stall_ms, stall.heap_used_mb, stall.activities,
-                ));
-            }
+    Subscription::new(activities.monitor_event_loop_stalls(
+        move |stall| {
+            logger.warn(&format!(
+                "Event loop stalled, stallMs: {}, heapUsedMb: {}, activities: {:?}",
+                stall.stall_ms, stall.heap_used_mb, stall.activities,
+            ));
         },
         EventLoopStallOptions::default(),
-    );
-    let stop_slow_steps = report_slow_steps(Rc::new(move |operation, step_ms| {
-        logger.warn(&format!(
-            "Slow step, operation: {operation}, stepMs: {}",
-            garcon_js::math_round(step_ms),
-        ));
-    }));
-    Subscription::new(move || {
-        stop_stalls();
-        stop_slow_steps();
-    })
+    ))
 }
 
 async fn bind_controller(
