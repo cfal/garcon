@@ -176,30 +176,26 @@ fn has_no_transform(cache_control: Option<&str>) -> bool {
     })
 }
 
-fn declared_length(headers: &HeaderMap) -> Option<f64> {
-    let value = fetch_header_value(headers, &CONTENT_LENGTH)?;
-    let value = trim(&value);
+fn below_compression_threshold(value: &str) -> bool {
+    let value = trim(value);
     if value.is_empty() {
-        return Some(0.0);
+        return true;
     }
-    if let Some((radix, digits)) =
-        [("0x", 16), ("0o", 8), ("0b", 2)]
-            .into_iter()
-            .find_map(|(prefix, radix)| {
-                let start = value.get(..2)?;
-                start
-                    .eq_ignore_ascii_case(prefix)
-                    .then_some((radix, &value[2..]))
-            })
-    {
-        if digits.is_empty() {
-            return None;
+    if let Some(length) = safe_unsigned(value) {
+        return length < MIN_COMPRESSED_BYTES as u64;
+    }
+    for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
+        if let Some((start, digits)) = value.split_at_checked(2)
+            && start.eq_ignore_ascii_case(prefix)
+        {
+            return !digits.starts_with('+')
+                && usize::from_str_radix(digits, radix)
+                    .is_ok_and(|length| length < MIN_COMPRESSED_BYTES);
         }
-        return digits.chars().try_fold(0.0, |acc, digit| {
-            Some(acc * f64::from(radix) + f64::from(digit.to_digit(radix)?))
-        });
     }
-    value.parse::<f64>().ok()
+    value
+        .parse::<f64>()
+        .is_ok_and(|length| length.is_finite() && length < MIN_COMPRESSED_BYTES as f64)
 }
 
 fn should_skip(method: &Method, status: StatusCode, headers: &HeaderMap, enabled: bool) -> bool {
@@ -209,8 +205,8 @@ fn should_skip(method: &Method, status: StatusCode, headers: &HeaderMap, enabled
         || headers.contains_key(CONTENT_ENCODING)
         || has_no_transform(fetch_header_value(headers, &CACHE_CONTROL).as_deref())
         || !is_compressible(fetch_header_value(headers, &CONTENT_TYPE).as_deref())
-        || declared_length(headers)
-            .is_some_and(|length| length.is_finite() && length < MIN_COMPRESSED_BYTES as f64)
+        || fetch_header_value(headers, &CONTENT_LENGTH)
+            .is_some_and(|value| below_compression_threshold(&value))
 }
 
 fn header_value(text: String) -> HeaderValue {
@@ -500,6 +496,16 @@ fn stream_framing(headers: &mut HeaderMap) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compression_threshold_preserves_header_number_forms() {
+        for value in ["", "1023", "0X3ff", "0o1777", "0b11", "1023.9", "-1"] {
+            assert!(below_compression_threshold(value), "{value}");
+        }
+        for value in ["1024", "0x400", "0x+1", "0b", "2, 2", "-inf"] {
+            assert!(!below_compression_threshold(value), "{value}");
+        }
+    }
 
     #[test]
     fn negotiates_like_the_original() {
