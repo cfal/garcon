@@ -48,6 +48,18 @@ const CHAT: &str = "1000000000000001";
 const REMOTE: &str = "22222222-2222-4222-8222-222222222222";
 const EDIT: &str = r#"{"content":"must not write","expectedRevision":"v1:synthetic","conflictResolution":"overwrite"}"#;
 
+#[test]
+fn file_paths_preserve_spelling_and_bound_utf16_units() {
+    let mut url = Url::parse("http://localhost/").unwrap();
+    let path = format!(" ./a///{} ", "𐐀".repeat(2044));
+    url.query_pairs_mut().append_pair("path", &path);
+    assert_eq!(file_path(&url).unwrap().0, path);
+    for invalid in [String::new(), "a\0b".into(), format!("{path}x")] {
+        url.query_pairs_mut().clear().append_pair("path", &invalid);
+        assert!(file_path(&url).is_err());
+    }
+}
+
 fn file_request_cases(function: &str) -> Vec<Value> {
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../garcon-contract/tests/cases/common/file-contracts");

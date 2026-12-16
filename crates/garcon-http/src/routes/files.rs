@@ -141,7 +141,7 @@ impl ProjectFiles {
     fn file_target(&self, url: &Url) -> Result<ExecutionFileTarget, DomainError> {
         Ok(ExecutionFileTarget {
             project_path: self.path.clone(),
-            file_path: file_path(url)?,
+            file_path: file_path(url)?.0,
         })
     }
 }
@@ -235,7 +235,7 @@ impl FilesRoutes {
                 let result = service
                     .create_directory(
                         ExecutionDirectoryCreation {
-                            parent_path,
+                            parent_path: parent_path.0,
                             name: creation.name,
                         },
                         options,
@@ -364,14 +364,16 @@ async fn project_read(
     }
 }
 
-fn file_path(url: &Url) -> Result<String, DomainError> {
+struct FilePath(String);
+
+fn file_path(url: &Url) -> Result<FilePath, DomainError> {
     query_value(url, "path")
         .filter(|path| {
             !path.is_empty()
                 && !path.contains('\0')
                 && path.encode_utf16().take(4097).count() <= 4096
         })
-        .map(|path| path.into_owned())
+        .map(|path| FilePath(path.into_owned()))
         .ok_or_else(|| DomainError::new_validation("Invalid file path"))
 }
 
