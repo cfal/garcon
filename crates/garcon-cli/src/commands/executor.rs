@@ -73,10 +73,10 @@ fn is_retryable_executor_read_error(error: &GarconClientError) -> bool {
 async fn wait_ready(
     client: &GarconClient,
     id: &str,
-    timeout_ms: u64,
+    timeout: Duration,
     signal: Option<&CancellationToken>,
 ) -> Result<ExecutorListingEntry, GarconClientError> {
-    let deadline = tokio::time::sleep(Duration::from_millis(timeout_ms));
+    let deadline = tokio::time::sleep(timeout);
     tokio::pin!(deadline);
     let mut last_snapshot: Option<ExecutorListingEntry> = None;
     let mut last_read_error: Option<GarconClientError> = None;
@@ -187,7 +187,10 @@ pub async fn run_executor_command(
             return write_result(output, json!({"providers": providers}));
         }
         Wait { id, timeout_ms } => {
-            return write_result(output, wait_ready(client, id, *timeout_ms, signal).await?);
+            return write_result(
+                output,
+                wait_ready(client, id, Duration::from_millis(*timeout_ms), signal).await?,
+            );
         }
         Connection { id, output_path } => {
             let target = output_path.as_deref().map(|output_path| DocumentOutput {
