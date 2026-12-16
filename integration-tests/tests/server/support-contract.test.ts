@@ -28,9 +28,11 @@ import { FakeOpenAiResponsesServer } from '../../support/fake-openai-responses-s
 import { GarconApiError, GarconTestClient, isDefiniteStartRefusal } from '../../support/garcon-client.js';
 import { DEFAULT_REMOTE_FEATURE_SETTINGS, type RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { StartupPreferencesObserver, StartupPreferencesRevisions } from '../../support/startup-preferences-observer.js';
+import { capturePreviewTimeout } from '../../support/browser-preview-timeout.js';
+import { browserEnvironment } from '../../support/browser-fixture.js';
 import { ExecutionBackendFixture, reusableListenPort } from '../../support/execution-backend.js';
 import {
-  type GarconProcess, formatProcessLogs, pumpLines, redactSensitiveEnvironmentText, type ProcessLogLine,
+  type GarconProcess, ProcessLog, formatProcessLogs, isolatedEnvironment, pumpLines, redactSensitiveEnvironmentText, type ProcessLogLine,
 } from '../../support/garcon-process.js';
 import { fakeAnthropicRequestHeaders } from '../../support/anthropic-test-contract.js';
 import {
@@ -46,7 +48,7 @@ import { performLightpandaAction } from '../../support/lightpanda-action.js';
 import {
   assertSensitiveValuesNotPersisted,
   createIntegrationFixture,
-  type IntegrationFixture,
+  IntegrationFixture,
   withIntegrationFixture,
 } from '../../support/integration-fixture.js';
 import {
@@ -273,6 +275,45 @@ describe('integration support contracts', () => {
       environment.dispose();
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  test('a recovered preview timeout cannot mask a controller stop failure after browser exit', async () => {
+    const timeout = new Error('POST /api/v1/browser/tabs did not respond within 20000 ms');
+    const stopFailure = new Error('Garcon graceful shutdown exited with code 1.');
+    const writeDiagnostics = mock(async () => 'synthetic-preview.json');
+    const browserExit = mock(async () => {});
+    const create = spyOn(IntegrationFixture, 'create').mockImplementation(async options => ({
+      writeDiagnostics,
+      describe: () => '',
+      dispose: async () => {
+        await options?.afterGarconStop?.({} as IntegrationFixture['dirs']);
+        throw stopFailure;
+      },
+    } as unknown as IntegrationFixture));
+    try {
+      const result = capturePreviewTimeout('preview-stop', async () => ({
+        error: timeout, blocked: { controller: [], worker: [] },
+      }), { afterGarconStop: browserExit });
+      expect(await rejectionOf(result)).toBe(stopFailure);
+      expect(browserExit).toHaveBeenCalledTimes(1);
+      expect(writeDiagnostics).toHaveBeenNthCalledWith(1, 'preview-stop', timeout);
+      expect(writeDiagnostics).toHaveBeenNthCalledWith(2, 'preview-stop', stopFailure);
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  test('browser fixtures enable phase diagnostics and retain them across process log rollover', () => {
+    expect(isolatedEnvironment('/synthetic', browserEnvironment()).GARCON_LOG_LEVEL).toBe('debug');
+    const log = new ProcessLog();
+    const start = { text: '[stdout] [browser-controller] phase=open start_ms=1', receivedAt: 1 };
+    const finish = { text: '[stdout] [browser-worker] phase=attach outcome=ok elapsed_ms=2', receivedAt: 3 };
+    log.push(start);
+    for (let i = 0; i < 2_001; i++) log.push({ text: 'ordinary', receivedAt: 2 });
+    log.push(finish);
+    const lines = log.values();
+    expect(lines.filter(line => line.text !== 'ordinary')).toEqual([start, finish]);
+    expect(lines).toHaveLength(2_001);
   });
 
   test('redacts credential environment values from process diagnostics', () => {

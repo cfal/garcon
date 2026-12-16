@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { ReadTextResponse } from '../../../contract/file-contracts.js';
 import type { TerminalCreateResponse, TerminalListResponse, TerminalStreamServerMessage } from '../../../contract/terminal.js';
 import type { BrowserList, BrowserTabResponse } from '../../../contract/browser.js';
+import { exercisePreviewTimeout, openPreviewPair } from '../../support/browser-preview-timeout.js';
 import { BrowserPreview } from '../../support/browser-preview.js';
 import { browserEnvironment, browserEvent, browserExecutablePath } from '../../support/browser-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
@@ -62,22 +63,7 @@ test.skipIf(!browserExecutablePath)(`two busy watches share one preview while fi
         attachmentEpoch: inventory.attachmentEpoch, clientId: 'synthetic-browser', afterSequence: 0, intent: 'restore' });
       await client.waitForEvent((event): event is Extract<TerminalStreamServerMessage, { type: 'terminal-attached' }> =>
         event.type === 'terminal-attached' && event.attachmentId === attachmentId, 'primary terminal attached');
-      const watches = [];
-      for (const path of ['one', 'two']) {
-        const { runtimeId, tab } = await client.post<BrowserTabResponse>('/api/v1/browser/tabs', {
-          executorId, url: `http://127.0.0.1:${server.port}/${path}`,
-        });
-        watches.push({ executorId, runtimeId, tabId: tab.tabId, watchId: crypto.randomUUID() });
-      }
-      const preview = await BrowserPreview.connect(client);
-      for (const watch of watches) client.sendBrowser({ type: 'browser-watch', ...watch });
-      const [held, active] = await Promise.all(watches.map(watch => preview.next(watch.watchId)));
-      preview.ack(active!);
-      const newer = await preview.next(active!.watchId);
-      expect(newer.seq).toBeGreaterThan(active!.seq);
-      expect(preview.received).toBe(3);
-      preview.ack(held!);
-      preview.ack(newer);
+      const { watches, preview } = await openPreviewPair(client, server.url.origin);
 
       const exercisePrimary = async () => {
         const afterIndex = client.markEvents();
@@ -334,4 +320,11 @@ if (backend === 'local') {
       await rm(root, { recursive: true, force: true });
     }
   });
+}
+
+for (const open of [1, 2] as const) {
+  test.skipIf(!browserExecutablePath || process.platform !== 'linux')(
+    `preview tab open ${open} reports the blocked phase and recovers both watches (${backend})`,
+    () => exercisePreviewTimeout(page, open), 120_000,
+  );
 }

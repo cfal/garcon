@@ -39,6 +39,24 @@ export interface ProcessLogLine {
   receivedAt: number;
 }
 
+export class ProcessLog {
+  readonly #recent = new BoundedLog<ProcessLogLine>(LOG_CAPACITY);
+  readonly #browserPhases = new BoundedLog<ProcessLogLine>(128);
+
+  push(line: ProcessLogLine): void {
+    this.#recent.push(line);
+    if (/^\[stdout\] \[browser-(controller|worker)\] phase=/.test(line.text)) this.#browserPhases.push(line);
+  }
+
+  values(): readonly ProcessLogLine[] {
+    const recent = this.#recent.values();
+    const phases = this.#browserPhases.values();
+    if (!phases.length) return recent;
+    const included = new Set(recent);
+    return [...phases.filter(line => !included.has(line)), ...recent];
+  }
+}
+
 export function formatProcessLogs(lines: readonly ProcessLogLine[]): string[] {
   return lines.map(({ text, receivedAt }) => `[recv ${new Date(receivedAt).toISOString()}] ${text}`);
 }
@@ -180,7 +198,7 @@ export function controllerLaunch(repoRoot: string, binary = process.env.GARCON_T
 
 export class GarconProcess {
   readonly #child: GarconChild;
-  readonly #logs = new BoundedLog<ProcessLogLine>(LOG_CAPACITY);
+  readonly #logs = new ProcessLog();
   readonly #stdoutPump: Promise<void>;
   readonly #stderrPump: Promise<void>;
   #baseUrl = '';

@@ -2,11 +2,10 @@ import { mkdir, readFile, utimes } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import {
-  GarconProcess, forceWindowsIpcTeardown, formatProcessLogs, isolatedEnvironment, pumpLines,
+  GarconProcess, ProcessLog, forceWindowsIpcTeardown, formatProcessLogs, isolatedEnvironment, pumpLines,
   type FixtureStop, type GarconProcessOptions, type ProcessLogLine,
 } from './garcon-process.js';
 import { withTimeout } from './deferred.js';
-import { BoundedLog } from './bounded-log.js';
 import type { IntegrationDirectories } from './integration-fixture.js';
 import { parseExecutors, type ExecutorConnection } from '../../contract/executors.js';
 import { recordSuiteLaunch } from './suite-launch-evidence.js';
@@ -73,7 +72,7 @@ export async function reusableListenPort(reservedPorts: readonly number[] = []):
 }
 
 export class ExecutorProcess {
-  readonly #logs = new BoundedLog<ProcessLogLine>(2000);
+  readonly #logs = new ProcessLog();
   readonly #connected = Promise.withResolvers<void>();
   readonly #listening = Promise.withResolvers<string>();
   readonly #pumps: Promise<void>[];

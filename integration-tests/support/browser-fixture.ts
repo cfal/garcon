@@ -15,6 +15,7 @@ export const browserExecutablePath = browserExecutable();
 export function browserEnvironment(): Record<string, string> {
   return {
     GARCON_BROWSER_EXECUTABLE: browserExecutablePath ?? '',
+    GARCON_LOG_LEVEL: 'debug',
     GARCON_BROWSER_NO_SANDBOX: '1',
     ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}),
     ...(process.env.FONTCONFIG_FILE ? { FONTCONFIG_FILE: process.env.FONTCONFIG_FILE } : {}),

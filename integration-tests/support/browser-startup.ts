@@ -10,12 +10,19 @@ import { rejectionOf } from './promise-assertions.js';
 export const startupCases = ['Browser.getVersion', 'Target.createTarget', 'Page.enable', 'navigation', 'timeout', 'reuse'] as const;
 type Scenario = typeof startupCases[number];
 
-async function waitForMarker(path: string, timeoutMs: number) {
+export async function waitForMarker(path: string, timeoutMs: number) {
   const end = performance.now() + timeoutMs;
   while (!await Bun.file(path).exists()) {
     if (performance.now() >= end) throw new Error('Missing Chromium startup marker ' + path.split('/').at(-1));
     await Bun.sleep(10);
   }
+}
+
+export async function startupLauncher(directory: string, hold: string[], targetOpen = 1) {
+  const launcher = join(directory, 'chromium');
+  await writeFile(join(directory, 'config'), JSON.stringify({ binary: resolve(browserExecutablePath!), hold, targetOpen }));
+  await writeFile(launcher, '#!/usr/bin/env python3\n' + await readFile(join(import.meta.dir, 'browser-startup.py'), 'utf8'), { mode: 0o700 });
+  return launcher;
 }
 
 export async function exerciseStartup(backend: BulkBackend, scenario: Scenario) {
@@ -36,9 +43,7 @@ export async function exerciseStartup(backend: BulkBackend, scenario: Scenario) 
   });
   if (scenario !== 'navigation') navigation.resolve();
   try {
-    const launcher = path('chromium');
-    await writeFile(path('config'), JSON.stringify({ binary: resolve(browserExecutablePath!), hold }));
-    await writeFile(launcher, '#!/usr/bin/env python3\n' + await readFile(join(import.meta.dir, 'browser-startup.py'), 'utf8'), { mode: 0o700 });
+    const launcher = await startupLauncher(directory, hold);
     await withBulkFixture('startup-' + scenario, backend, async (fixture, proxy, primary, bulk) => {
       const { client } = fixture;
       const executorId = client.executorId;
@@ -131,7 +136,7 @@ export async function exerciseStartup(backend: BulkBackend, scenario: Scenario) 
           if (timing) console.info(backend, scenario, timing[0]);
         }
       }
-    }, { serverEnvironment: { ...browserEnvironment(), GARCON_BROWSER_EXECUTABLE: launcher, GARCON_LOG_LEVEL: 'debug' } });
+    }, { serverEnvironment: { ...browserEnvironment(), GARCON_BROWSER_EXECUTABLE: launcher } });
   } finally {
     navigation.resolve();
     server.stop(true);

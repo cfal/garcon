@@ -16,6 +16,7 @@ if child == 0:
     os.dup2(write_out, 4)
     os.execv(config["binary"], [config["binary"], *sys.argv[1:]])
 
+(root / 'browser.pid').write_text(str(child))
 os.close(read_in)
 os.close(write_out)
 methods = {}
@@ -39,11 +40,15 @@ def send(fd, frame):
 
 
 def commands():
+    opens = 0
     try:
         for frame in frames(3):
             message = json.loads(frame[:-1])
-            if message.get("method") in waiting:
-                methods[message["id"]] = message["method"]
+            method = message.get("method")
+            if method == "Target.createTarget":
+                opens += 1
+            if method in waiting and (method != "Target.createTarget" or opens == config["targetOpen"]):
+                methods[message["id"]] = method
             send(write_in, frame)
     finally:
         os.close(write_in)
