@@ -798,7 +798,12 @@ impl BrowserRuntime {
                             .borrow()
                             .tabs
                             .values()
-                            .find(|tab| tab.isolated_sessions.borrow().contains_key(session_id))
+                            .find(|tab| {
+                                tab.document
+                                    .borrow()
+                                    .isolated_sessions
+                                    .contains_key(session_id)
+                            })
                             .cloned();
                         if let Some(tab) = parent {
                             match event.method.as_str() {
@@ -813,12 +818,14 @@ impl BrowserRuntime {
                                 "Page.frameNavigated"
                                 | "Page.frameDetached"
                                 | "Page.frameAttached" => {
-                                    tab.document_generation
-                                        .set(tab.document_generation.get() + 1);
+                                    tab.document.borrow_mut().document_generation += 1;
                                     let frame = &event.params["frame"];
                                     let origin = document_origin(&tab, frame);
-                                    if let Some(session) =
-                                        tab.isolated_sessions.borrow_mut().get_mut(session_id)
+                                    if let Some(session) = tab
+                                        .document
+                                        .borrow_mut()
+                                        .isolated_sessions
+                                        .get_mut(session_id)
                                     {
                                         if let Some(id) = frame["id"].as_str() {
                                             session.origins.insert(id.into(), origin);
@@ -943,31 +950,32 @@ impl BrowserRuntime {
                 let context = &params["context"];
                 let aux = &context["auxData"];
                 if main_frame(&aux["frameId"]) && aux["isDefault"] == true {
-                    tab.context_number.set(context["id"].as_i64());
-                    tab.main_context.replace(
-                        context["uniqueId"]
-                            .as_str()
-                            .filter(|id| !id.is_empty())
-                            .map(str::to_owned),
-                    );
+                    let mut document = tab.document.borrow_mut();
+                    document.context_number = context["id"].as_i64();
+                    document.main_context = context["uniqueId"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned);
                 }
             }
             "Runtime.executionContextDestroyed" => {
                 let unique = params["executionContextUniqueId"].as_str();
                 let current = unique.map_or_else(
                     || {
-                        tab.context_number
-                            .get()
+                        tab.document
+                            .borrow()
+                            .context_number
                             .is_some_and(|id| params["executionContextId"] == id)
                     },
-                    |id| tab.main_context.borrow().as_deref() == Some(id),
+                    |id| tab.document.borrow().main_context.as_deref() == Some(id),
                 );
                 if unique.is_none() && !current {
                     return;
                 }
                 let retired = if current {
-                    tab.context_number.take();
-                    tab.main_context.take()
+                    let mut document = tab.document.borrow_mut();
+                    document.context_number = None;
+                    document.main_context.take()
                 } else {
                     None
                 };
@@ -976,8 +984,11 @@ impl BrowserRuntime {
                 }
             }
             "Runtime.executionContextsCleared" => {
-                tab.context_number.take();
-                tab.main_context.take();
+                {
+                    let mut document = tab.document.borrow_mut();
+                    document.context_number = None;
+                    document.main_context = None;
+                }
                 if let Ok(connection) = self.connection(tab) {
                     connection.retire_evaluations(&tab.session_id, None);
                 }
@@ -985,13 +996,12 @@ impl BrowserRuntime {
             "Page.screencastFrame" => self.on_frame(tab, params),
             "Target.attachedToTarget" | "Target.detachedFromTarget" => {
                 if let Some(session) = params["sessionId"].as_str() {
-                    tab.document_generation
-                        .set(tab.document_generation.get() + 1);
+                    tab.document.borrow_mut().document_generation += 1;
                     if method == "Target.attachedToTarget" {
                         let frame_id = params["targetInfo"]["targetId"]
                             .as_str()
                             .unwrap_or_default();
-                        tab.isolated_sessions.borrow_mut().insert(
+                        tab.document.borrow_mut().isolated_sessions.insert(
                             session.into(),
                             IsolatedFrame {
                                 origins: HashMap::from([(frame_id.to_owned(), String::new())]),
@@ -1030,8 +1040,11 @@ impl BrowserRuntime {
                                     && let Some(tab) = owner.upgrade()
                                 {
                                     let origin = document_origin(&tab, &tree["frameTree"]["frame"]);
-                                    if let Some(frame) =
-                                        tab.isolated_sessions.borrow_mut().get_mut(&session)
+                                    if let Some(frame) = tab
+                                        .document
+                                        .borrow_mut()
+                                        .isolated_sessions
+                                        .get_mut(&session)
                                     {
                                         frame.origins.insert(frame.frame_id.clone(), origin);
                                         frame.ready = true;
@@ -1045,7 +1058,7 @@ impl BrowserRuntime {
                             });
                         }
                     } else {
-                        let mut sessions = tab.isolated_sessions.borrow_mut();
+                        let sessions = &mut tab.document.borrow_mut().isolated_sessions;
                         let mut detached = HashSet::from([session.to_owned()]);
                         sessions.retain(|id, frame| {
                             if detached.contains(&frame.parent_session) {
@@ -1071,16 +1084,15 @@ impl BrowserRuntime {
                 self.resume_screencast(tab);
             }
             "Page.frameNavigated" => {
-                tab.document_generation
-                    .set(tab.document_generation.get() + 1);
+                tab.document.borrow_mut().document_generation += 1;
                 let frame = &params["frame"];
                 if let Some(id) = frame["id"].as_str() {
                     let origin = document_origin(tab, frame);
-                    tab.frames.borrow_mut().insert(id.into(), origin);
+                    tab.document.borrow_mut().frames.insert(id.into(), origin);
                 }
                 if main_frame(&frame["id"]) {
                     tab.invalidate_main_document();
-                    tab.refs.borrow_mut().clear();
+                    tab.document.borrow_mut().refs.clear();
                     let url = frame["url"].as_str().map(published_url);
                     if tab.update(|state| {
                         if let Some(url) = url {
@@ -1117,8 +1129,9 @@ impl BrowserRuntime {
             }
             "Page.frameAttached" => {
                 if let Some(frame_id) = params["frameId"].as_str() {
-                    tab.frames
+                    tab.document
                         .borrow_mut()
+                        .frames
                         .entry(frame_id.to_owned())
                         .or_default();
                 }
@@ -1127,18 +1140,18 @@ impl BrowserRuntime {
                 if main_frame(&params["frameId"]) {
                     tab.invalidate_main_document();
                 }
-                tab.document_generation
-                    .set(tab.document_generation.get() + 1);
+                tab.document.borrow_mut().document_generation += 1;
                 if let Some(frame_id) = params["frameId"].as_str() {
-                    tab.frames.borrow_mut().remove(frame_id);
+                    tab.document.borrow_mut().frames.remove(frame_id);
                     tab.forget_frame_refs(frame_id);
                 }
             }
             "Page.javascriptDialogOpening" => {
                 let frame_id = params["frameId"].as_str().unwrap_or_default();
                 let origin = tab
-                    .frames
+                    .document
                     .borrow()
+                    .frames
                     .get(frame_id)
                     .cloned()
                     .unwrap_or_default();
@@ -1294,15 +1307,16 @@ impl BrowserRuntime {
         };
         let opened_by = opener.snapshot().opened_by;
         let tab = self.register_tab(&browser, target_id, session_id, opened_by, viewport);
-        tab.main_context.replace(context.unique);
-        tab.context_number.set(context.number);
-        tab.inherited_origin.replace(Some(authority.origin));
-        let holder = authority.holder;
-        if let Some(origin) = tab.inherited_origin.borrow().as_ref() {
-            tab.frames
-                .borrow_mut()
-                .insert(tab.target_id.clone(), origin.clone());
+        {
+            let mut document = tab.document.borrow_mut();
+            document.main_context = context.unique;
+            document.context_number = context.number;
+            document
+                .frames
+                .insert(tab.target_id.clone(), authority.origin.clone());
+            document.inherited_origin = Some(authority.origin);
         }
+        let holder = authority.holder;
         tab.update(|state| state.holder = holder);
         {
             let mut owner = tab.ownership.borrow_mut();
@@ -1812,7 +1826,7 @@ pub(super) fn document_origin(tab: &Tab, frame: &Value) -> String {
             return tab.frame_origin(parent).unwrap_or_default();
         }
         if url == "about:blank"
-            && let Some(origin) = tab.inherited_origin.borrow().as_ref()
+            && let Some(origin) = tab.document.borrow().inherited_origin.as_ref()
         {
             return origin.clone();
         }
@@ -2399,8 +2413,11 @@ impl BrowserRuntime {
             BrowserOpener::User
         };
         let tab = self.register_tab(&browser, target_id, session_id, opener, viewport);
-        tab.main_context.replace(context.unique);
-        tab.context_number.set(context.number);
+        {
+            let mut document = tab.document.borrow_mut();
+            document.main_context = context.unique;
+            document.context_number = context.number;
+        }
         self.0.state.borrow_mut().pending_opens -= 1;
         registration.result(tab.claim(&request.actor, self.now_ms()))?;
         pending.registered = Some((tab.clone(), tab.control_epoch()));
@@ -2611,7 +2628,7 @@ fn authorize_dialog(tab: &Tab, actor: &BrowserActor) -> Result<(), DomainError> 
     if !actor.is_agent() {
         return Ok(());
     }
-    let frames = tab.frames.borrow();
+    let frames = &tab.document.borrow().frames;
     let dialog_origin = tab.dialog_origin.borrow();
     let Some((id, origin)) = dialog_origin.as_ref() else {
         return Err(errors::site_denied("access", "unknown dialog frame"));

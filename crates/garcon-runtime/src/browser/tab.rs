@@ -47,7 +47,21 @@ pub(super) struct TabOwnership {
     pub closed: bool,
 }
 
+#[derive(Default)]
+pub(super) struct DocumentState {
+    pub refs: HashMap<String, RefTarget>,
+    pub issued_refs: usize,
+    pub document_generation: u64,
+    pub main_document_generation: u64,
+    pub main_context: Option<String>,
+    pub context_number: Option<i64>,
+    pub isolated_sessions: IndexMap<String, IsolatedFrame>,
+    pub inherited_origin: Option<String>,
+    pub frames: HashMap<String, String>,
+}
+
 pub(super) struct Tab {
+    pub document: RefCell<DocumentState>,
     pub ownership: RefCell<TabOwnership>,
     pub id: String,
     pub target_id: String,
@@ -64,17 +78,9 @@ pub(super) struct Tab {
     pub frame_retry: RefCell<IndexSet<String>>,
     pub frame_retry_armed: Cell<bool>,
     pub last_ack: Cell<Option<tokio::time::Instant>>,
-    pub refs: RefCell<HashMap<String, RefTarget>>,
-    pub issued_refs: Cell<usize>,
-    pub document_generation: Cell<u64>,
-    pub main_document_generation: Cell<u64>,
-    pub main_context: RefCell<Option<String>>,
-    pub context_number: Cell<Option<i64>>,
-    pub isolated_sessions: RefCell<IndexMap<String, IsolatedFrame>>,
     pub dialog_origin: RefCell<Option<(String, String)>>,
     pub dialog_generation: Cell<u64>,
     pub prompt_default: RefCell<Option<String>>,
-    pub inherited_origin: RefCell<Option<String>>,
     pub metadata_dirty: Cell<bool>,
     pub metadata_armed: Cell<bool>,
     pub history_armed: Cell<bool>,
@@ -83,7 +89,6 @@ pub(super) struct Tab {
     pub screencast_quality: Cell<usize>,
     pub reducing_capture: Cell<bool>,
     pub downloads_lock: tokio::sync::Mutex<()>,
-    pub frames: RefCell<HashMap<String, String>>,
     pub input: mpsc::Sender<(u64, BrowserInputEvent)>,
     pub automation: tokio::sync::Mutex<()>,
 }
@@ -107,12 +112,13 @@ impl Tab {
     }
 
     pub(super) fn frame_origin(&self, id: &str) -> Option<String> {
-        self.isolated_sessions
+        self.document
             .borrow()
+            .isolated_sessions
             .values()
             .rev()
             .find_map(|session| session.origins.get(id).cloned())
-            .or_else(|| self.frames.borrow().get(id).cloned())
+            .or_else(|| self.document.borrow().frames.get(id).cloned())
     }
 
     pub(super) fn new(
@@ -130,6 +136,10 @@ impl Tab {
             BrowserOpener::Agent => BrowserHolder::Agent,
         };
         let tab = Tab {
+            document: RefCell::new(DocumentState {
+                frames: HashMap::from([(target_id.clone(), "about:blank".into())]),
+                ..Default::default()
+            }),
             ownership: RefCell::default(),
             state: RefCell::new(BrowserTab {
                 tab_id: id.clone(),
@@ -146,7 +156,6 @@ impl Tab {
                 created_at_ms,
             }),
             id,
-            frames: RefCell::new(HashMap::from([(target_id.clone(), "about:blank".into())])),
             target_id,
             session_id,
             browser_generation,
@@ -160,17 +169,9 @@ impl Tab {
             frame_retry: RefCell::default(),
             frame_retry_armed: Cell::new(false),
             last_ack: Cell::new(None),
-            refs: RefCell::default(),
-            issued_refs: Cell::default(),
-            document_generation: Cell::default(),
-            main_document_generation: Cell::default(),
-            main_context: RefCell::default(),
-            context_number: Cell::default(),
-            isolated_sessions: RefCell::default(),
             dialog_origin: RefCell::default(),
             dialog_generation: Cell::default(),
             prompt_default: RefCell::default(),
-            inherited_origin: RefCell::default(),
             metadata_dirty: Cell::default(),
             metadata_armed: Cell::default(),
             history_armed: Cell::default(),
@@ -285,15 +286,26 @@ impl Tab {
         Ok(())
     }
 
+    pub(super) fn document_generation(&self) -> u64 {
+        self.document.borrow().document_generation
+    }
+
+    pub(super) fn matches_context(&self, generation: u64, context: &str) -> bool {
+        let document = self.document.borrow();
+        document.main_document_generation == generation
+            && document.main_context.as_deref() == Some(context)
+    }
+
     pub(super) fn invalidate_main_document(&self) {
-        self.main_document_generation
-            .set(self.main_document_generation.get() + 1);
-        self.main_context.take();
+        let mut document = self.document.borrow_mut();
+        document.main_document_generation += 1;
+        document.main_context = None;
     }
 
     pub(super) fn forget_frame_refs(&self, frame_id: &str) {
-        self.refs
+        self.document
             .borrow_mut()
+            .refs
             .retain(|_, target| target.frame_id.as_deref() != Some(frame_id));
     }
 
@@ -363,6 +375,21 @@ mod tests {
         BrowserActor::Agent {
             policy: BrowserAgentPolicy::default(),
         }
+    }
+
+    #[test]
+    fn invalidating_the_main_document_fences_the_context_without_reusing_refs() {
+        let tab = tab(BrowserOpener::User);
+        {
+            let mut document = tab.document.borrow_mut();
+            document.main_context = Some("context".into());
+            document.issued_refs = 7;
+        }
+        tab.invalidate_main_document();
+        let document = tab.document.borrow();
+        assert!(document.main_context.is_none());
+        assert_eq!(document.main_document_generation, 1);
+        assert_eq!(document.issued_refs, 7);
     }
 
     #[test]
