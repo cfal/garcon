@@ -44,23 +44,6 @@ pub(super) fn configured_command(
     Ok(command)
 }
 
-pub fn probe_executable<T>(
-    binary: impl AsRef<OsStr>,
-    path: Option<&OsStr>,
-    launch: impl FnOnce() -> T,
-) -> io::Result<T> {
-    let binary = binary.as_ref();
-    #[cfg(unix)]
-    let absent = executable_absent(binary, path);
-    #[cfg(not(unix))]
-    let absent = {
-        let _ = path;
-        false
-    };
-    finish_probe(binary, absent)?;
-    Ok(launch())
-}
-
 pub async fn probe_executable_async(
     binary: impl AsRef<OsStr>,
     path: Option<&OsStr>,
@@ -214,19 +197,15 @@ mod tests {
     use super::*;
 
     #[cfg(unix)]
-    #[test]
-    fn a_missing_probe_rechecks_path_on_the_next_request() {
+    #[tokio::test]
+    async fn a_missing_probe_rechecks_path_on_the_next_request() {
         let directory = tempfile::tempdir().unwrap();
         let path = Some(directory.path().as_os_str());
-        let error = probe_executable::<()>("tool", path, || panic!("missing executable launched"))
-            .unwrap_err();
+        let error = probe_executable_async("tool", path).await.unwrap_err();
         assert_eq!(error.raw_os_error(), Some(libc::ENOENT));
 
         std::fs::write(directory.path().join("tool"), "not a program").unwrap();
-        assert_eq!(
-            probe_executable("tool", path, || "attempted").unwrap(),
-            "attempted"
-        );
+        probe_executable_async("tool", path).await.unwrap();
     }
 
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
