@@ -1153,15 +1153,18 @@ impl BrowserRuntime {
                     .get(frame_id)
                     .cloned()
                     .unwrap_or_default();
-                tab.dialog_origin.replace(Some((frame_id.into(), origin)));
+
                 let kind = match params["type"].as_str() {
                     Some("confirm") => BrowserDialogKind::Confirm,
                     Some("prompt") => BrowserDialogKind::Prompt,
                     Some("beforeunload") => BrowserDialogKind::Beforeunload,
                     _ => BrowserDialogKind::Alert,
                 };
-                tab.prompt_default
-                    .replace(params["defaultPrompt"].as_str().map(str::to_owned));
+                {
+                    let mut dialog = tab.dialog.borrow_mut();
+                    dialog.origin = Some((frame_id.into(), origin));
+                    dialog.prompt_default = params["defaultPrompt"].as_str().map(str::to_owned);
+                }
                 let dialog = BrowserDialog {
                     dialog_id: uuid::Uuid::new_v4().to_string(),
                     kind,
@@ -2538,7 +2541,7 @@ impl BrowserRuntime {
                 }
                 Some(text)
             }
-            (BrowserDialogKind::Prompt, None) => tab.prompt_default.borrow().clone(),
+            (BrowserDialogKind::Prompt, None) => tab.dialog.borrow().prompt_default.clone(),
             (_, Some(_)) => {
                 return Err(DomainError::new_validation(
                     "Only a prompt dialog takes text; answer this dialog without --text.",
@@ -2548,7 +2551,7 @@ impl BrowserRuntime {
             (_, None) => None,
         };
         authorize_dialog(&tab, &request.actor)?;
-        let generation = tab.dialog_generation.get();
+        let generation = tab.dialog_generation();
         self.claim(&tab, &request.actor)?;
         let connection = self.connection(&tab)?;
         let mut params = json!({"accept": request.accept});
@@ -2566,7 +2569,7 @@ impl BrowserRuntime {
             )
             .await
             .map_err(errors::from_cdp)?;
-        if generation == tab.dialog_generation.get() && tab.set_dialog(None) {
+        if generation == tab.dialog_generation() && tab.set_dialog(None) {
             self.emit_tab(&tab);
         }
         Ok(self.response(&tab))
@@ -2626,7 +2629,7 @@ fn authorize_dialog(tab: &Tab, actor: &BrowserActor) -> Result<(), DomainError> 
         return Ok(());
     }
     let frames = &tab.document.borrow().frames;
-    let dialog_origin = tab.dialog_origin.borrow();
+    let dialog_origin = &tab.dialog.borrow().origin;
     let Some((id, origin)) = dialog_origin.as_ref() else {
         return Err(errors::site_denied("access", "unknown dialog frame"));
     };

@@ -102,7 +102,15 @@ impl DeliveryState {
     }
 }
 
+#[derive(Default)]
+pub(super) struct DialogState {
+    pub origin: Option<(String, String)>,
+    pub generation: u64,
+    pub prompt_default: Option<String>,
+}
+
 pub(super) struct Tab {
+    pub dialog: RefCell<DialogState>,
     pub delivery: RefCell<DeliveryState>,
     pub document: RefCell<DocumentState>,
     pub ownership: RefCell<TabOwnership>,
@@ -121,9 +129,6 @@ pub(super) struct Tab {
     pub frame_retry: RefCell<IndexSet<String>>,
     pub frame_retry_armed: Cell<bool>,
     pub last_ack: Cell<Option<tokio::time::Instant>>,
-    pub dialog_origin: RefCell<Option<(String, String)>>,
-    pub dialog_generation: Cell<u64>,
-    pub prompt_default: RefCell<Option<String>>,
     pub screencast_lock: tokio::sync::Mutex<()>,
     pub screencast_quality: Cell<usize>,
     pub reducing_capture: Cell<bool>,
@@ -175,6 +180,7 @@ impl Tab {
             BrowserOpener::Agent => BrowserHolder::Agent,
         };
         let tab = Tab {
+            dialog: RefCell::default(),
             delivery: RefCell::default(),
             document: RefCell::new(DocumentState {
                 frames: HashMap::from([(target_id.clone(), "about:blank".into())]),
@@ -209,9 +215,6 @@ impl Tab {
             frame_retry: RefCell::default(),
             frame_retry_armed: Cell::new(false),
             last_ack: Cell::new(None),
-            dialog_origin: RefCell::default(),
-            dialog_generation: Cell::default(),
-            prompt_default: RefCell::default(),
             screencast_lock: tokio::sync::Mutex::new(()),
             screencast_quality: Cell::new(0),
             reducing_capture: Cell::default(),
@@ -352,11 +355,18 @@ impl Tab {
         *state != before
     }
 
+    pub(super) fn dialog_generation(&self) -> u64 {
+        self.dialog.borrow().generation
+    }
+
     pub(super) fn set_dialog(&self, dialog: Option<BrowserDialog>) -> bool {
-        self.dialog_generation.set(self.dialog_generation.get() + 1);
-        if dialog.is_none() {
-            self.prompt_default.take();
-            self.dialog_origin.take();
+        {
+            let mut current = self.dialog.borrow_mut();
+            current.generation += 1;
+            if dialog.is_none() {
+                current.prompt_default = None;
+                current.origin = None;
+            }
         }
         self.update(|state| state.dialog = dialog)
     }
@@ -411,6 +421,21 @@ mod tests {
         BrowserActor::Agent {
             policy: BrowserAgentPolicy::default(),
         }
+    }
+
+    #[test]
+    fn retiring_a_dialog_invalidates_its_origin_and_prompt() {
+        let tab = tab(BrowserOpener::User);
+        {
+            let mut dialog = tab.dialog.borrow_mut();
+            dialog.origin = Some(("frame".into(), "about:blank".into()));
+            dialog.prompt_default = Some("answer".into());
+        }
+        tab.set_dialog(None);
+        let dialog = tab.dialog.borrow();
+        assert_eq!(dialog.generation, 1);
+        assert!(dialog.origin.is_none());
+        assert!(dialog.prompt_default.is_none());
     }
 
     #[test]

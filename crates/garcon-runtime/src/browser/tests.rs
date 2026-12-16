@@ -4720,7 +4720,7 @@ async fn agent_inventory_checks_dialog_origins_without_changing_viewer_inventory
         assert_eq!(list().await,Some(dialog.clone()));
         for origin in ["https://allowed.example","https://denied.example"] {
             tab.document.borrow_mut().frames.insert(tab.target_id.clone(),origin.into());
-            tab.dialog_origin.replace(Some((tab.target_id.clone(),origin.into())));
+            tab.dialog.borrow_mut().origin = Some((tab.target_id.clone(),origin.into()));
             assert_eq!(list().await.is_some(),origin=="https://allowed.example");
         }
         assert_eq!(runtime.list(None).await.unwrap().tabs[0].dialog,Some(dialog));
