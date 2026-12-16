@@ -3,12 +3,10 @@ use garcon_contract::chat_row_contracts::parse_chat_row_title;
 use garcon_contract::chat_search::{
     CHAT_SEARCH_DEFAULT_PAGE_SIZE, CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, ChatSearchSort,
 };
-use garcon_contract::garcon_commands::GARCON_MESSAGE_BODY_MAX_BYTES;
 use garcon_contract::garcon_schedule::parse_garcon_schedule_fields;
-use garcon_contract::garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES;
 use garcon_contract::script::{
-    ScriptCall, ScriptCreateSchedule, ScriptFunction, ScriptResumeChat, ScriptSchedule,
-    ScriptSendMessage, ScriptStartChat, ScriptUpdateSchedule,
+    ScriptCall, ScriptCreateSchedule, ScriptFunction, ScriptSchedule, ScriptStartChat,
+    ScriptUpdateSchedule,
 };
 use garcon_contract::ticket_commands::{
     TicketAction, TicketReadPayload, parse_markup_ticket_mutation_payload,
@@ -53,67 +51,44 @@ pub(crate) fn parse_call(
             ScriptCall::StartChat(Box::new(start))
         }
         Function::ResumeChat => {
-            let chat_id = chat_id(fields.remove("chat_id")?)?;
-            let prompt = string(fields.remove("prompt")?, GARCON_START_PROMPT_MAX_BYTES)?;
-            let opts: ResumeOptions = options(fields)?;
-            ScriptCall::ResumeChat(ScriptResumeChat {
-                chat_id,
-                prompt,
-                notify: opts.notify,
-                allow_steer: opts.allow_steer,
-                reference: opts.reference,
-            })
+            fields.entry("notify").or_insert(Json::Bool(false));
+            ScriptCall::ResumeChat(options(fields)?)
         }
         Function::StopChat => ScriptCall::StopChat(options(fields)?),
         Function::DeleteChat => ScriptCall::DeleteChat(options(fields)?),
         Function::SendMessage => {
-            let targets = fields.remove("recipients")?;
-            let recipients = if matches!(targets, Json::String(_)) {
-                vec![chat_id(targets)?]
-            } else {
-                let Json::Array(ids) = targets else {
-                    return None;
-                };
-                serde_json::from_value::<Vec<ChatId>>(Json::Array(ids)).ok()?
-            };
-            let body = string(fields.remove("body")?, GARCON_MESSAGE_BODY_MAX_BYTES)?;
-            let opts: SendOptions = options(fields)?;
-            ScriptCall::SendMessage(ScriptSendMessage {
-                recipients,
-                body,
-                hide_sender: opts.hide_sender,
-            })
+            if let Some(target @ Json::String(_)) = fields.get_mut("recipients") {
+                *target = Json::Array(vec![target.take()]);
+            }
+            fields.entry("hide_sender").or_insert(Json::Bool(false));
+            ScriptCall::SendMessage(options(fields)?)
         }
-        Function::ListChildren => {
-            let page: PageOptions = options(fields)?;
-            ScriptCall::ListChildren {
-                limit: page.limit,
-                offset: page.offset,
+        Function::ListChildren | Function::ListChats => {
+            fields.entry("limit").or_insert_with(|| json!(50));
+            fields.entry("offset").or_insert_with(|| json!(0));
+            let request: ListChatsRequest = options(fields)?;
+            if function == Function::ListChildren {
+                ScriptCall::ListChildren {
+                    limit: request.limit,
+                    offset: request.offset,
+                }
+            } else {
+                ScriptCall::ListChats(request)
             }
         }
-        Function::ListChats => {
-            let request: ListOptions = options(fields)?;
-            ScriptCall::ListChats(ListChatsRequest {
-                filter: request.filter,
-                limit: request.limit,
-                offset: request.offset,
-            })
-        }
         Function::SearchTranscripts => {
-            let query = string(fields.remove("query")?, 16 << 10)?;
             let opts: SearchOptions = options(fields)?;
-            let request = SearchTranscriptsRequest {
-                query,
+            ScriptCall::SearchTranscripts(SearchTranscriptsRequest {
+                query: opts.query,
                 filter: opts.filter,
                 sort: opts.sort.unwrap_or(ChatSearchSort::Relevance),
                 offset: opts.offset,
                 limit: opts.limit,
                 snippet_limit: opts.snippet_limit,
-            };
-            ScriptCall::SearchTranscripts(request)
+            })
         }
         Function::ReadChat => {
-            let chat_id = chat_id(fields.remove("chat_id")?)?;
+            let chat_id = serde_json::from_value(fields.remove("chat_id")?).ok()?;
             ScriptCall::ReadChat(interactive_read_chat(chat_id, fields)?)
         }
         Function::ChatStatus => ScriptCall::ChatStatus(options(fields)?),
@@ -156,45 +131,8 @@ pub(crate) fn parse_call(
     call.is_valid().then_some(call)
 }
 
-fn chat_id(value: Json) -> Option<ChatId> {
-    ChatId::parse_str(&string(value, 32)?).ok()
-}
-
-fn string(value: Json, max_bytes: usize) -> Option<String> {
-    let Json::String(string) = value else {
-        return None;
-    };
-    (string.len() <= max_bytes).then_some(string)
-}
-
-fn record(value: Json) -> Option<Map<String, Json>> {
-    if let Json::Object(fields) = value {
-        Some(fields)
-    } else {
-        None
-    }
-}
-
 fn options<T: for<'de> Deserialize<'de>>(options: Map<String, Json>) -> Option<T> {
     serde_json::from_value(Json::Object(options)).ok()
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ResumeOptions {
-    #[serde(default)]
-    allow_steer: bool,
-    #[serde(default)]
-    notify: bool,
-    #[serde(rename = "ref")]
-    reference: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SendOptions {
-    #[serde(default)]
-    hide_sender: bool,
 }
 
 #[derive(Deserialize)]
@@ -232,30 +170,8 @@ impl ScheduleOptions {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PageOptions {
-    #[serde(default = "default_limit")]
-    limit: u32,
-    #[serde(default)]
-    offset: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ListOptions {
-    filter: Option<String>,
-    #[serde(default = "default_limit")]
-    limit: u32,
-    #[serde(default)]
-    offset: u64,
-}
-
-fn default_limit() -> u32 {
-    50
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct SearchOptions {
+    query: String,
     sort: Option<ChatSearchSort>,
     filter: Option<String>,
     #[serde(default)]
@@ -293,7 +209,7 @@ fn interactive_read_chat(
         is_transcript_entry_optional_category,
     };
     let include = fields.remove("include");
-    let mut request = read_chat_request(chat_id, Some(Json::Object(fields)))?;
+    let mut request = read_chat_fields(chat_id, fields)?;
     if let Some(include) = include {
         let mut categories = Vec::new();
         for category in include.as_array()? {
@@ -314,9 +230,14 @@ fn interactive_read_chat(
 
 pub fn read_chat_request<Id>(chat_id: Id, arg: Option<Json>) -> Option<ReadChatRequest<Id>> {
     let fields = match arg {
-        Some(value) => record(value)?,
+        Some(Json::Object(fields)) => fields,
         None => Map::new(),
+        Some(_) => return None,
     };
+    read_chat_fields(chat_id, fields)
+}
+
+fn read_chat_fields<Id>(chat_id: Id, fields: Map<String, Json>) -> Option<ReadChatRequest<Id>> {
     let opts: ReadOptions = options(fields)?;
     if opts.ordinal.is_none() && (opts.before.is_some() || opts.after.is_some()) {
         return None;

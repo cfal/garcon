@@ -56,13 +56,16 @@ fn literal(expr: &Expr) -> bool {
     }
 }
 
-fn non_mapping(expr: &Expr) -> bool {
+fn is_dict_expr(expr: &Expr) -> bool {
+    matches!(expr, Expr::Dict(_) | Expr::DictComp(_))
+}
+
+fn non_mapping_or_string(expr: &Expr) -> bool {
     matches!(
         expr,
         Expr::List(_)
             | Expr::Tuple(_)
             | Expr::ListComp(_)
-            | Expr::StringLiteral(_)
             | Expr::NumberLiteral(_)
             | Expr::BooleanLiteral(_)
             | Expr::NoneLiteral(_)
@@ -70,27 +73,14 @@ fn non_mapping(expr: &Expr) -> bool {
             | Expr::UnaryOp(_)
             | Expr::Attribute(_)
     )
+}
+
+fn non_mapping(expr: &Expr) -> bool {
+    matches!(expr, Expr::StringLiteral(_)) || non_mapping_or_string(expr)
 }
 
 fn non_string_key(expr: &Expr) -> bool {
-    matches!(
-        expr,
-        Expr::List(_)
-            | Expr::Tuple(_)
-            | Expr::ListComp(_)
-            | Expr::Dict(_)
-            | Expr::DictComp(_)
-            | Expr::NumberLiteral(_)
-            | Expr::BooleanLiteral(_)
-            | Expr::NoneLiteral(_)
-            | Expr::Compare(_)
-            | Expr::UnaryOp(_)
-            | Expr::Attribute(_)
-    )
-}
-
-fn is_dict_expr(expr: &Expr) -> bool {
-    matches!(expr, Expr::Dict(_) | Expr::DictComp(_))
+    is_dict_expr(expr) || non_mapping_or_string(expr)
 }
 
 fn is_zero(expr: &Expr) -> bool {
@@ -109,15 +99,15 @@ fn is_zero(expr: &Expr) -> bool {
 
 fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments) -> bool {
     let required = function.required_parameters();
-    if args.args.len() > required.len()
-        || required
-            .iter()
-            .zip(&args.args)
-            .any(|(param, expr)| is_dict_expr(expr) && !function.required_accepts_dict(param))
-    {
+    if args.args.len() > required.len() {
         return false;
     }
-    let mut supplied: BTreeMap<&str, Option<&Expr>> = BTreeMap::new();
+    let mut supplied: BTreeMap<&str, Option<&Expr>> = required
+        .iter()
+        .copied()
+        .zip(&args.args)
+        .map(|(param, expr)| (param, Some(expr)))
+        .collect();
     let mut dynamic = false;
     for keyword in &args.keywords {
         match (&keyword.arg, &keyword.value) {
@@ -127,21 +117,17 @@ fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments
                 }
             }
             (None, Expr::Dict(dict)) => {
-                let last_dynamic = dict
-                    .items
-                    .iter()
-                    .rposition(|item| !matches!(item.key, Some(Expr::StringLiteral(_))));
-                for (index, item) in dict.items.iter().enumerate() {
+                let mut later_dynamic = false;
+                for item in dict.items.iter().rev() {
                     let Some(Expr::StringLiteral(key)) = &item.key else {
                         if item.key.as_ref().is_none_or(non_string_key) {
                             return false;
                         }
+                        later_dynamic = true;
                         dynamic = true;
                         continue;
                     };
-                    let value = last_dynamic
-                        .is_none_or(|position| index > position)
-                        .then_some(&item.value);
+                    let value = (!later_dynamic).then_some(&item.value);
                     if supplied.insert(key.value.to_str(), value).is_some() {
                         return false;
                     }
@@ -155,7 +141,7 @@ fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments
         required.contains(key)
             && value.is_some_and(is_dict_expr)
             && !function.required_accepts_dict(key)
-    }) || !function.accepts_binding(args.args.len(), supplied.keys().copied(), dynamic)
+    }) || !function.accepts_binding(supplied.keys().copied(), dynamic)
     {
         return false;
     }
@@ -180,13 +166,7 @@ fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments
     }
 }
 
-fn accepts_helper_call(
-    params: &ruff_python_ast::Parameters,
-    args: &ruff_python_ast::Arguments,
-) -> bool {
-    let Some(unbound) = params.args.get(args.args.len()..) else {
-        return false;
-    };
+fn explicit_keywords(args: &ruff_python_ast::Arguments) -> Option<BTreeSet<&str>> {
     let mut supplied = BTreeSet::new();
     for keyword in &args.keywords {
         if !keyword
@@ -194,9 +174,22 @@ fn accepts_helper_call(
             .as_ref()
             .is_some_and(|key| supplied.insert(key.as_str()))
         {
-            return false;
+            return None;
         }
     }
+    Some(supplied)
+}
+
+fn accepts_helper_call(
+    params: &ruff_python_ast::Parameters,
+    args: &ruff_python_ast::Arguments,
+) -> bool {
+    let Some(unbound) = params.args.get(args.args.len()..) else {
+        return false;
+    };
+    let Some(mut supplied) = explicit_keywords(args) else {
+        return false;
+    };
     unbound
         .iter()
         .chain(&params.kwonlyargs)
@@ -269,11 +262,8 @@ impl Analysis<'_> {
             && is_script_method(&a.attr)
         {
             self.visit_expr(&a.value);
-            let mut seen = BTreeSet::new();
-            for kw in &c.arguments.keywords {
-                if !kw.arg.as_ref().is_some_and(|key| seen.insert(key.as_str())) {
-                    self.scope.error = Some("Invalid method keywords".into())
-                }
+            if explicit_keywords(&c.arguments).is_none() {
+                self.scope.error = Some("Invalid method keywords".into())
             }
         } else {
             self.scope.error = Some(format!("Unsupported call {target}"));

@@ -106,7 +106,7 @@ struct Gate<'a> {
     code: Code,
     persist: bool,
 }
-impl Gate<'_> {
+impl<'src> Gate<'src> {
     fn line(&self, pos: usize) -> usize {
         self.lines.partition_point(|start| *start <= pos)
     }
@@ -116,7 +116,7 @@ impl Gate<'_> {
     fn fail(&mut self, node: &impl Ranged) {
         self.error.get_or_insert(node.start().to_usize());
     }
-    fn text(&self, node: &impl Ranged) -> &str {
+    fn text(&self, node: &impl Ranged) -> &'src str {
         &self.source[node.start().to_usize()..node.end().to_usize()]
     }
     fn symbol(&self, name: &str) -> Option<Symbol> {
@@ -126,7 +126,7 @@ impl Gate<'_> {
     }
     fn bind(&mut self, name: &str, symbol: Symbol) -> bool {
         if pinned(name)
-            || self.interactive_call(name)
+            || self.interactive_call(name).is_some()
             || self
                 .symbol(name)
                 .is_some_and(|prior| prior != Symbol::Variable || symbol != Symbol::Variable)
@@ -181,8 +181,10 @@ impl Gate<'_> {
                 names.insert(k.value.to_str()) && self.callback(&item.value, arity)
             })
     }
-    fn interactive_call(&self, name: &str) -> bool {
-        self.profile == Profile::Interactive && ScriptFunction::from_qualified_name(name).is_some()
+    fn interactive_call(&self, name: &str) -> Option<ScriptFunction> {
+        (self.profile == Profile::Interactive)
+            .then(|| ScriptFunction::from_qualified_name(name))
+            .flatten()
     }
     fn coordinates(&self, start: usize) -> (u32, usize) {
         let line = self.line(start);
@@ -210,8 +212,12 @@ impl Gate<'_> {
             self.edits.push((start, start, "**{}, ".into()));
         }
     }
-    fn host(&mut self, c: &ruff_python_ast::ExprCall) -> bool {
-        let name = self.text(c.func.as_ref()).to_owned();
+    fn host(
+        &mut self,
+        c: &ruff_python_ast::ExprCall,
+        name: &str,
+        interactive: Option<ScriptFunction>,
+    ) -> bool {
         let start = c.func.start().to_usize();
         if name == "str" && !self.helper {
             self.edits.push((
@@ -222,9 +228,7 @@ impl Gate<'_> {
             return true;
         }
         let (line, column) = self.coordinates(start);
-        if self.profile == Profile::Interactive
-            && let Some(function) = ScriptFunction::from_qualified_name(&name)
-        {
+        if let Some(function) = interactive {
             self.preserve_keyword_order(&c.arguments);
             let mut keys = BTreeSet::new();
             for keyword in &c.arguments.keywords {
@@ -264,7 +268,7 @@ impl Gate<'_> {
         if !self.workflow() || self.helper {
             return false;
         }
-        let declaration = has(DECLARE, &name) && self.outer.is_empty();
+        let declaration = has(DECLARE, name) && self.outer.is_empty();
         let op = name.split_once('.').is_some_and(|(r, m)| {
             self.receiver(r)
                 && (has(OPS, m)
@@ -272,7 +276,7 @@ impl Gate<'_> {
                         .is_some_and(|x| has(WORKFLOW_TICKETS, x)))
         }) && self.awaited == Some(c.start().to_usize());
         if declaration || op {
-            if !self.callbacks(&name, &c.arguments) {
+            if !self.callbacks(name, &c.arguments) {
                 self.fail(c)
             }
             self.edits.push((
@@ -459,7 +463,7 @@ impl<'a> Visitor<'a> for Gate<'_> {
                         && !self.callback_sites.remove(&e.start().to_usize())
                     || n.ctx != ExprContext::Load && !self.bind(x, Symbol::Variable)
                     || has(SCRIPT, x)
-                    || self.interactive_call(x)
+                    || self.interactive_call(x).is_some()
                     || has(DECLARE, x)
                     || has("tickets emit_signal", x)
                     || x == "persist" && !self.persist
@@ -476,16 +480,13 @@ impl<'a> Visitor<'a> for Gate<'_> {
                 self.awaited = old
             }
             Expr::Call(c) => {
-                if c.arguments.keywords.iter().any(|k| k.arg.is_none())
-                    && !self.interactive_call(self.text(c.func.as_ref()))
-                {
+                let target = self.text(c.func.as_ref());
+                let interactive = self.interactive_call(target);
+                if c.arguments.keywords.iter().any(|k| k.arg.is_none()) && interactive.is_none() {
                     self.fail(e);
                     return;
                 }
-                if matches!(
-                    self.symbol(self.text(c.func.as_ref())),
-                    Some(Symbol::Coroutine(_))
-                ) {
+                if matches!(self.symbol(target), Some(Symbol::Coroutine(_))) {
                     if self.awaited != Some(c.start().to_usize())
                         || !c
                             .arguments
@@ -504,7 +505,7 @@ impl<'a> Visitor<'a> for Gate<'_> {
                     self.depth -= 1;
                     return;
                 }
-                if !self.host(c) {
+                if !self.host(c, target, interactive) {
                     match &*c.func {
                         Expr::Name(n)
                             if is_script_builtin(&n.id)

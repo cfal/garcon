@@ -1,4 +1,4 @@
-use super::{request, step};
+use super::{assert_failed, request, step};
 use garcon_contract::script::{
     ScriptAnswer, ScriptCall, ScriptErrorCode, ScriptOutcome, ScriptReturn, ScriptStepReply,
 };
@@ -83,17 +83,7 @@ fn malformed_delegation_requests_fail_before_dispatch() {
         "get_turn('1700000000000001', 't', offset=-1)",
         "start_chat(prompt='hello', preambles=['bad'])",
     ] {
-        let reply = step(&request(source), &Interrupt::new());
-        assert!(
-            matches!(
-                reply,
-                ScriptStepReply::Failed {
-                    code: ScriptErrorCode::InvalidArgument,
-                    ..
-                }
-            ),
-            "{source} {reply:?}"
-        );
+        assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }
 }
 
@@ -132,15 +122,6 @@ fn mismatched_delegation_answers_fail_replay() {
             call_digest: call.digest().unwrap(),
             outcome: ScriptOutcome::Success(serde_json::from_value(result).unwrap()),
         });
-        assert!(
-            matches!(
-                step(&script, &interrupt),
-                ScriptStepReply::Failed {
-                    code: ScriptErrorCode::HistoryMismatch,
-                    ..
-                }
-            ),
-            "{source}"
-        );
+        assert_failed(&script, ScriptErrorCode::HistoryMismatch);
     }
 }

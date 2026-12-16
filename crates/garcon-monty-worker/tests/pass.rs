@@ -1222,39 +1222,30 @@ fn failed_unpack_prevents_later_host_calls() {
 
 #[test]
 fn a_nested_keyword_error_keeps_its_own_location_after_a_host_reply() {
-    let mut worker = Worker::new(Profile::Interactive);
-    let first = worker.start("return start_chat(chat_id(),\n    title=str([]))");
-    assert!(matches!(first, Event::Call { .. }));
-    let event = worker.send(Command::Reply {
-        call: 1,
-        value: HostValue::Data {
-            value: json!("1700000000000001"),
-        },
-    });
-    assert!(
-        matches!(&event, Event::Failed { diagnostic }
-            if diagnostic.code == DiagnosticCode::InvalidArgument
-                && (diagnostic.line, diagnostic.column) == (2, 11)),
-        "{event:?}"
-    );
-    worker.end();
-
-    let mut outer = Worker::new(Profile::Interactive);
-    let inner = outer.start("return start_chat(\n    chat_id(),\n    prompt='dup',\n)");
-    assert!(matches!(inner, Event::Call { .. }));
-    let event = outer.send(Command::Reply {
-        call: 1,
-        value: HostValue::Data {
-            value: json!("1700000000000001"),
-        },
-    });
-    assert!(
-        matches!(&event, Event::Failed { diagnostic }
-            if diagnostic.code == DiagnosticCode::InvalidArgument
-                && (diagnostic.line, diagnostic.column) == (1, 8)),
-        "{event:?}"
-    );
-    outer.end();
+    for (source, expected) in [
+        ("return start_chat(chat_id(),\n    title=str([]))", (2, 11)),
+        (
+            "return start_chat(\n    chat_id(),\n    prompt='dup',\n)",
+            (1, 8),
+        ),
+    ] {
+        let mut worker = Worker::new(Profile::Interactive);
+        let first = worker.start(source);
+        assert!(matches!(first, Event::Call { .. }), "{source}: {first:?}");
+        let event = worker.send(Command::Reply {
+            call: 1,
+            value: HostValue::Data {
+                value: json!("1700000000000001"),
+            },
+        });
+        assert!(
+            matches!(&event, Event::Failed { diagnostic }
+                if diagnostic.code == DiagnosticCode::InvalidArgument
+                    && (diagnostic.line, diagnostic.column) == expected),
+            "{source}: {event:?}"
+        );
+        worker.end();
+    }
 }
 
 #[test]

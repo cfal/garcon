@@ -1,4 +1,4 @@
-use super::{request, step};
+use super::{assert_failed, request, step};
 use garcon_contract::{
     chat_search::ChatSearchSort,
     script::{
@@ -39,15 +39,6 @@ fn done(script: &ScriptStepRequest, expected: Value) {
             result: ScriptReturn::Value(serde_json::from_value::<ScriptValue>(expected).unwrap()),
             persist: None,
         }
-    );
-}
-
-fn fails(script: &ScriptStepRequest, expected: ScriptErrorCode) {
-    let reply = step(script, &Interrupt::new());
-    assert!(
-        matches!(reply, ScriptStepReply::Failed { code, .. } if code == expected),
-        "{}: {reply:?}",
-        script.source
     );
 }
 
@@ -99,7 +90,7 @@ fn search_uses_the_shared_request_and_returns_ranked_results_and_coverage_only()
     );
     answer["query"] = json!("other");
     remember(&mut script, &call, answer);
-    fails(&script, ScriptErrorCode::HistoryMismatch);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
 }
 
 #[test]
@@ -142,17 +133,17 @@ fn read_replays_an_exact_window_without_rewriting_opaque_message_fields() {
     );
     answer["messages"][2]["message"]["content"]["customField"] = Value::Null;
     remember(&mut script, &call, answer.clone());
-    fails(&script, ScriptErrorCode::HistoryMismatch);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
 
     answer["messages"][2]["message"]["content"]["customField"] = json!("literal");
     answer["transcriptViewId"] = json!("stale");
     remember(&mut script, &call, answer.clone());
-    fails(&script, ScriptErrorCode::HistoryMismatch);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
 
     answer["transcriptViewId"] = json!("view-a");
     answer["messages"].as_array_mut().unwrap().remove(1);
     remember(&mut script, &call, answer);
-    fails(&script, ScriptErrorCode::HistoryMismatch);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
 }
 
 #[test]
@@ -190,7 +181,7 @@ fn read_omits_only_null_external_tool_namespaces() {
         );
         answer["messages"][1]["message"]["requestedTool"]["input"]["namespace"] = Value::Null;
         remember(&mut script, &call, answer);
-        fails(&script, ScriptErrorCode::HistoryMismatch);
+        assert_failed(&script, ScriptErrorCode::HistoryMismatch);
     }
 }
 
@@ -208,7 +199,7 @@ fn reads_reject_scope_and_malformed_options_in_python_and_on_the_wire() {
         "return search_transcripts('needle', limit=101)",
         "return search_transcripts('needle', scope='forged')",
     ] {
-        fails(&request(source), ScriptErrorCode::InvalidArgument);
+        assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }
     for wire in [
         json!({"kind":"search_transcripts","query":"needle","sort":"relevance","limit":5,"offset":0,"snippetLimit":1,"origin":"forged"}),
@@ -280,7 +271,7 @@ fn workspace_defaults_and_argument_validation_apply_to_keyword_calls() {
         "return schedule_history(limit=0)",
         "return fork_chat(chat_id='invalid')",
     ] {
-        fails(&request(source), ScriptErrorCode::InvalidArgument);
+        assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }
 }
 
@@ -296,11 +287,11 @@ fn replay_checks_the_exact_operation_and_target_before_returning_plain_data() {
     );
     answer["kind"] = json!("unpin_chat");
     remember(&mut script, &call, answer.clone());
-    fails(&script, ScriptErrorCode::HistoryMismatch);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
     answer["kind"] = json!("pin_chat");
     answer["chat_id"] = json!("1700000000000002");
     remember(&mut script, &call, answer);
-    fails(&script, ScriptErrorCode::HistoryMismatch);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
 }
 
 #[test]
@@ -356,11 +347,11 @@ fn stop_and_delete_require_matching_chat_receipts() {
         done(&script, json!({"chat_id":"1700000000000001"}));
         answer["kind"] = json!(other);
         remember(&mut script, &call, answer.clone());
-        fails(&script, ScriptErrorCode::HistoryMismatch);
+        assert_failed(&script, ScriptErrorCode::HistoryMismatch);
         answer["kind"] = json!(name);
         answer["chat_id"] = json!("1700000000000002");
         remember(&mut script, &call, answer);
-        fails(&script, ScriptErrorCode::HistoryMismatch);
+        assert_failed(&script, ScriptErrorCode::HistoryMismatch);
     }
 }
 
@@ -398,7 +389,7 @@ fn interactive_ticket_and_history_options_use_the_new_spelling() {
 
 #[test]
 fn host_calls_reject_options_dictionaries_and_misbound_keywords_before_dispatch() {
-    fails(
+    assert_failed(
         &request("extra = {'model': 'two'}\nreturn start_chat('hello', model='one', **extra)"),
         ScriptErrorCode::Runtime,
     );
@@ -428,7 +419,7 @@ fn host_calls_reject_options_dictionaries_and_misbound_keywords_before_dispatch(
         "return tickets.update('G-1', 3, patch={'title': 'new'}, ticket_id='G-1')",
         "return tickets.update('G-1', 3, title='new')",
     ] {
-        fails(&request(source), ScriptErrorCode::InvalidArgument);
+        assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }
     let call = next(&request("return start_chat('hello', model='gpt-5')"));
     assert!(
@@ -460,7 +451,7 @@ fn interactive_calls_reject_retired_names_and_invalid_options() {
         "return create_schedule(**{'after': '5m'}, **{'after': '10m'})",
         "if False:\n    create_schedule(after='5m', **{'after': '10m'})\nreturn True",
     ] {
-        fails(&request(source), ScriptErrorCode::Syntax);
+        assert_failed(&request(source), ScriptErrorCode::Syntax);
     }
     for source in [
         "return tickets.list({}, {})",
@@ -475,7 +466,7 @@ fn interactive_calls_reject_retired_names_and_invalid_options() {
         "return update_schedule(expected_revision=1, every='1h')",
         "return update_schedule(schedule_id='job', expected_revision=1, every='1h', extra=0)",
     ] {
-        fails(&request(source), ScriptErrorCode::InvalidArgument);
+        assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }
 }
 
@@ -509,5 +500,5 @@ fn recurring_schedule_uses_duration_defaults_and_replays_flat_results() {
     done(&script, result);
     answer["schedule_id"] = json!("other");
     remember(&mut script, &call, answer);
-    fails(&script, ScriptErrorCode::HistoryMismatch);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
 }
