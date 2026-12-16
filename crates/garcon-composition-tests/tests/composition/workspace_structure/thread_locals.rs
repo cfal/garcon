@@ -33,7 +33,7 @@ const THREAD_LOCALS: [(&str, &[&str]); 37] = [
     ("garcon-eval-protocol", &[]),
     ("garcon-execution", &[]),
     ("garcon-executor", &[]),
-    ("garcon-http", &["listener.rs:ROUTE_LOGGER"]),
+    ("garcon-http", &[]),
     ("garcon-interface", &[]),
     ("garcon-ipc", &[]),
     ("garcon-js", &[]),

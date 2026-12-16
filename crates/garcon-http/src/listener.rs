@@ -11,7 +11,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
-use garcon_base::log::{ScopedLogger, create_logger};
+use garcon_base::log::create_logger;
 use garcon_base::panic_containment::{PanicReport, contain_future};
 use http::header::{CONNECTION, EXPECT, HOST, HeaderValue};
 use http::{Request, Response, StatusCode, Version};
@@ -38,17 +38,13 @@ const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 pub type HttpRequest = Request<RequestBody>;
 pub type HttpResponse = Response<HttpResponseBody>;
 
-thread_local! {
-    static ROUTE_LOGGER: ScopedLogger = create_logger("lib:http-route");
-}
-
 pub(crate) fn log_route_panic(report: &PanicReport) {
-    ROUTE_LOGGER.with(|logger| report.log(logger, "Unhandled route error"));
+    report.log(&create_logger("lib:http-route"), "Unhandled route error");
 }
 
 pub(crate) async fn contain_http_connection(connection: impl Future<Output = ()>) {
     if let Err(report) = contain_future("http.connection", connection).await {
-        ROUTE_LOGGER.with(|logger| report.log(logger, "HTTP connection failed"));
+        report.log(&create_logger("lib:http-route"), "HTTP connection failed");
     }
 }
 
