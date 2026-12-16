@@ -747,17 +747,25 @@ pub fn normalize_scheduled_prompt_definition_input(
     })
 }
 
+#[derive(Deserialize)]
+struct SnapshotHeader {
+    revision: u64,
+}
+
+#[derive(Deserialize)]
+struct CreationHeader {
+    success: bool,
+}
+
 pub fn normalize_scheduled_prompts_snapshot(value: &Value) -> Option<ScheduledPromptsSnapshot> {
-    let raw = value.as_object()?;
-    let revision = as_number(raw.get("revision")?)
-        .filter(|value| is_safe_integer(*value) && *value >= 0.0)? as u64;
-    let prompts = raw
+    let SnapshotHeader { revision } = crate::strict_json::decode(value).ok()?;
+    let prompts = value
         .get("prompts")?
         .as_array()?
         .iter()
         .map(normalize_scheduled_prompt)
         .collect::<Option<_>>()?;
-    let mut run_log: Vec<_> = raw
+    let mut run_log: Vec<_> = value
         .get("runLog")
         .and_then(Value::as_array)
         .into_iter()
@@ -775,12 +783,12 @@ pub fn normalize_scheduled_prompts_snapshot(value: &Value) -> Option<ScheduledPr
 pub fn normalize_create_scheduled_prompt_response(
     value: &Value,
 ) -> Option<CreateScheduledPromptResponse> {
-    let raw = value.as_object()?;
-    if raw.get("success")?.as_bool() != Some(true) {
+    let header: CreationHeader = crate::strict_json::decode(value).ok()?;
+    if !header.success {
         return None;
     }
-    let scheduled_prompt = normalize_scheduled_prompt(raw.get("scheduledPrompt")?)?;
-    let snapshot = normalize_scheduled_prompts_snapshot(raw.get("snapshot")?)?;
+    let scheduled_prompt = normalize_scheduled_prompt(value.get("scheduledPrompt")?)?;
+    let snapshot = normalize_scheduled_prompts_snapshot(value.get("snapshot")?)?;
     let stored = snapshot
         .prompts
         .iter()

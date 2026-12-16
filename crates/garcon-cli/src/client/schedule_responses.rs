@@ -26,6 +26,7 @@ struct PromptFields {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SnapshotFields {
+    revision: u64,
     prompts: Vec<PromptFields>,
     run_log: Vec<IgnoredAny>,
 }
@@ -33,7 +34,8 @@ struct SnapshotFields {
 impl SnapshotFields {
     fn validate(&self, snapshot: &ScheduledPromptsSnapshot) -> Result<(), CliError> {
         let mut ids = HashSet::new();
-        if self.run_log.len() != snapshot.run_log.len()
+        if self.revision != snapshot.revision
+            || self.run_log.len() != snapshot.run_log.len()
             || self.prompts.len() != snapshot.prompts.len()
             || !self
                 .prompts
@@ -56,6 +58,7 @@ struct MutationFields {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CreationFields {
+    success: bool,
     scheduled_prompt: PromptFields,
     snapshot: SnapshotFields,
 }
@@ -89,6 +92,9 @@ pub(crate) fn schedule_mutation(
 pub(crate) fn schedule_creation(value: &Value) -> Result<CreateScheduledPromptResponse, CliError> {
     let fields: CreationFields =
         strict_json::decode(value).map_err(|_| invalid_schedule_response())?;
+    if !fields.success {
+        return Err(invalid_schedule_response());
+    }
     let created =
         normalize_create_scheduled_prompt_response(value).ok_or_else(invalid_schedule_response)?;
     if fields.scheduled_prompt.enabled != created.scheduled_prompt.enabled {
@@ -113,6 +119,35 @@ mod tests {
         });
         json!({"success":true, "scheduledPrompt":prompt,
             "snapshot":{"revision":1.0,"prompts":[prompt],"runLog":[]}})
+    }
+
+    #[test]
+    fn schedule_replies_require_success_and_safe_revisions() {
+        let mut reply = creation();
+        assert_eq!(schedule_creation(&reply).unwrap().snapshot.revision, 1);
+        reply.as_object_mut().unwrap().remove("success");
+        assert!(schedule_creation(&reply).is_err());
+        for success in [json!(false), json!(1), Value::Null] {
+            reply["success"] = success;
+            assert!(schedule_creation(&reply).is_err());
+        }
+        reply["success"] = json!(true);
+        reply["snapshot"]
+            .as_object_mut()
+            .unwrap()
+            .remove("revision");
+        assert!(schedule_creation(&reply).is_err());
+        for revision in [
+            json!(-1),
+            json!(0.5),
+            json!(9007199254740992_u64),
+            json!("1"),
+        ] {
+            reply["snapshot"]["revision"] = revision;
+            assert!(schedule_snapshot(&reply["snapshot"]).is_err());
+            assert!(schedule_mutation(&reply).is_err());
+            assert!(schedule_creation(&reply).is_err());
+        }
     }
 
     #[test]
