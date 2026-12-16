@@ -3,7 +3,10 @@ use std::collections::HashSet;
 use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage},
     garcon_commands::extract_garcon_commands,
-    preambles::{normalize_preamble, normalize_preamble_definition_input, render_preamble_content},
+    preambles::{
+        PREAMBLE_COMBINED_MAX_LENGTH, PREAMBLE_CONTENT_MAX_LENGTH, normalize_preamble,
+        normalize_preamble_definition_input, render_preamble_content,
+    },
     template_tokens::{RuntimeTemplateValues, TEMPLATE_VALIDATION_VALUES},
     ticket_commands::TICKET_ACTIONS,
 };
@@ -108,6 +111,33 @@ fn bundled_entries_are_unique_disabled_global_and_within_the_shared_budget() {
         })
         .collect();
     assert!(composition_violation(&enabled).unwrap().is_none());
+}
+
+#[test]
+fn bundled_script_guidance_fits_individual_and_combined_utf16_limits() {
+    let entries = script_definitions().unwrap();
+    let scripts: Vec<_> = entries
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry.definition.title.as_str(),
+                "Garcon: Manager" | "Garcon: Amp"
+            )
+        })
+        .collect();
+    assert_eq!(scripts.len(), 2);
+    let mut combined = 0;
+    for entry in scripts {
+        let library = entry.definition.script.as_ref().unwrap().library();
+        for (id, group) in &library.groups {
+            let content = super::super::scripts::guidance(group);
+            assert!(garcon_js::utf16::len(&content) <= PREAMBLE_CONTENT_MAX_LENGTH);
+            if id == "default" {
+                combined += garcon_js::utf16::len(&content);
+            }
+        }
+    }
+    assert!(combined <= PREAMBLE_COMBINED_MAX_LENGTH);
 }
 
 #[test]

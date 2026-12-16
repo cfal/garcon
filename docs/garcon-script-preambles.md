@@ -31,9 +31,16 @@ and check script evaluation on the chosen executor.
 Use [Manager](../crates/garcon-stores/src/preambles/bundled/garcon-manager.py)
 for teammates you expect to contact again. Ask the lead to run
 `return garcon_manager_init()` to reconcile and inspect the roster. Each member
-entry tracks `chat_id`, `role`, `description` and latest `turn_id`. To create a
+entry tracks `chat_id`, `role`, `description` and latest `turn_id`. Recovered
+entries without saved metadata have `role="unknown"` and an empty description;
+verify them before reassigning work. To create a
 member, give it a short unique label, a self-contained assignment, and an
 optional role and responsibility description.
+
+Use approved Garcon Script delegation only. Never substitute built-in subagents
+or native coding-agent CLIs for Script members or run them outside the roster
+and permissions. Respect workspace restrictions, and work directly when Script
+delegation is denied or unavailable.
 
 ```xml
 <garcon-script>
@@ -69,32 +76,51 @@ Use `describe_agent("storage-review", "Verified migration; checking rollout")`
 to update a member's durable responsibility description. Use
 `message_team("storage-review", "Check the retry path too")` to start a follow-up
 or steer active work where supported (pass `notify=True` for a completion
-notification). Use `watch_agents(["storage-review"])` and
-`read_agent_turn("storage-review")` to wait on and page recorded member turns,
-`discover_agents()` to list rostered and unregistered direct children, and
-`agent_status("storage-review")` or
+notification). Use `watch_agents(["storage-review"])` to wait for one aggregate
+callback without archiving members, and `read_agent_turn("storage-review")` to
+read a turn result across up to `max_pages=8` 4,096-byte pages in one block;
+pass `offset=next_offset` if more remains. Garcon limits uninterrupted script
+follow-ups to five per user turn; if follow-ups are exhausted, wait for real
+user input before continuing. Use `discover_agents()` to list rostered and
+unregistered direct children, and `agent_status("storage-review")` or
 `export_agent("storage-review", output_format="markdown")` when workspace-read
 permissions allow them. Wait for the member to finish before calling
-`remove_agent("storage-review")`. Retirement revokes replies and archives the
-chat with its history intact.
+`remove_agent("storage-review")`; explicit retirement is required because
+`watch_agents` never archives members. Retirement revokes replies and archives
+the chat with its history intact.
 
 The lead needs `list_children` and `persist` to reconcile its roster, plus
 `start_chat`, `resume_chat`, `watch_turns`, `get_turn`, `chat_status`,
 `export_chat` or `retire_child` for the requested action.
 The lead stores label-to-member records in `persist["garcon_manager_roster"]`.
 It checks direct children before each action and recovers accepted launches
-even if a previous block failed before saving. Reserve the `team-` reference
-prefix for Manager. Use 1–59 ASCII letters, digits, dots, underscores or hyphens
-per label starting with a letter or digit. See [recovery](#recover-work-safely)
-for ambiguous results.
+even if a previous block failed before saving. Manager validates prompt,
+message and roster-state size limits before launching or saving, and rejects
+invalid `team-` references during reconciliation. Manager refuses roster
+mutations when `persist` contains unmeasurable unrelated values (non-empty
+strings, non-empty containers or non-integer floats), so store only
+`garcon_manager_roster` or measurable scalar and empty values in `persist` when
+managing a team; remove unrelated entries first if needed. Reserve the `team-`
+reference prefix for Manager. Use 1–59 ASCII letters, digits, dots, underscores
+or hyphens per label starting with a letter or digit. See
+[recovery](#recover-work-safely) for ambiguous results.
 
 ### Garcon Amp
 
 Use [Amp](../crates/garcon-stores/src/preambles/bundled/garcon-amp.py) for a
-fresh consultation. Give the specialists a complete brief. They receive the
-same task prefixed with their full role prompt. They have Scripts off and are
-instructed to work read-only. Their ordinary provider tools and permissions
-still apply.
+fresh consultation. Give the specialists a complete brief. Each specialist
+prompt starts with the assignment followed by its full role prompt, so approval
+previews show the task first. They have Scripts off and are instructed to work
+read-only. Their ordinary provider tools and permissions still apply.
+
+Use approved Garcon Script delegation only. The sole exception is a different
+delegation mechanism the user explicitly requests in the current request; it
+applies only to the parent's choice of delegation mechanism and remains subject
+to workspace restrictions. Otherwise never substitute built-in subagents or
+native coding-agent CLIs for these consultations. Respect workspace
+restrictions, and work directly when Script delegation is denied or unavailable.
+Specialists are strictly advisory and read-only; they never own implementation
+or delegate.
 
 | Role | Use it for |
 | --- | --- |
@@ -124,19 +150,31 @@ Pass `archive=False` to leave chats available or when an unattended turn cannot
 ask.
 
 Amp checks every target dictionary (or list of target dictionaries per role, up
-to 16 specialists per batch), every 64-character reference, the 48 KiB UTF-8
-prompt limit, and a 60 KiB JSON-escaped prompt budget (reserving 4 KiB of each
-64 KiB call for metadata and target settings) across every selected role prompt
-before starting the first chat. Each start still depends on live permissions
-and availability, so a batch can start only partly.
+to 15 specialists per batch in a fresh script block; use fewer when earlier host
+calls run in the same block, because each specialist launch and the final watch
+each consume one of the 16 script host calls), every 64-character reference, the
+48 KiB UTF-8 prompt limit, and a 60 KiB JSON-escaped prompt budget including the
+assignment framing and every selected role prompt (reserving 4 KiB of each
+64 KiB call for metadata and target settings) before starting the first chat.
+Each start still depends on live permissions and availability, so a batch can
+start only partly.
+
+Omit `targets` to inherit the current execution target. Overriding `agent_id`,
+`provider_id`, `executor_id`, `model`, `reasoning_effort` or `permission_mode`
+requires the user's selection or a standing instruction and remains subject to
+approval.
 
 The calls start in sequence and work can overlap. The receipt lists roles
 and accepted turns in the same order. Match the single later aggregate by
 `watch_id`. Check each status, `best_effort` and, if requested, `archive_status`.
-For a longer answer, start with `read_answer(child_id, accepted_turn)`.
-If the page has a `next_offset`, pass it as `offset` on the next call, as in
+For a longer answer, start with `read_answer(child_id, accepted_turn)`, which
+fetches up to `max_pages=8` 4,096-byte pages in one block and omits
+`next_offset` when complete. If `next_offset` remains, pass it as `offset` on
+the next call, as in
 `read_answer(child_id, accepted_turn, offset=page["next_offset"])`.
-Offsets count UTF-8 bytes.
+Offsets count UTF-8 bytes. Garcon limits uninterrupted script follow-ups to five
+per user turn; if follow-ups are exhausted, wait for real user input before
+continuing.
 
 ### Select execution targets
 
@@ -150,7 +188,9 @@ specific model.
 
 For Amp, `targets` on `consult` maps each role you want to override to a
 dictionary (or a list of dictionaries to run multiple specs for that role in
-parallel) with the same keys. For example,
+parallel) with the same keys. Omitting `targets` inherits the current execution
+target; overriding these fields requires the user's selection or a standing
+instruction and remains subject to approval. For example,
 `consult("audit8", brief, archive=False, targets={"oracle": {"model": model_id}})`
 leaves the Oracle chat available, and
 `review_diff("rev2", brief, targets=[{"model": model_a}, {"model": model_b}])`
@@ -265,12 +305,12 @@ launches before issuing a new block. A new invocation loads current code.
 A reference helps find an accepted launch, but cannot prevent duplicates.
 Never automatically repeat an uncertain launch, watch or message.
 
-Manager stops on duplicate references, missing or changed bindings, or a
-listing above 100 children. At exactly 100 it can still message and retire
-members, but it refuses to start another. Inspect all pages manually if
-the listing spans multiple pages. If retirement
-succeeded but saving the roster failed, verify the child's identity, archive
-status and revoked launch binding before removing its stale roster entry.
+Manager stops on duplicate references, invalid `team-` references, missing or
+changed bindings, or a listing above 100 children. At exactly 100 it can still
+message and retire members, but it refuses to start another. Inspect all pages
+manually if the listing spans multiple pages. If retirement succeeded but saving
+the roster failed, verify the child's identity, archive status and revoked
+launch binding before removing its stale roster entry.
 
 If an Amp launch or watch fails, earlier specialists may still be running.
 Find `amp-audit7-oracle` and `amp-audit7-finder` in `list_children()` for the

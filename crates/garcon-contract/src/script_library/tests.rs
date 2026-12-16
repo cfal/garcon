@@ -335,8 +335,8 @@ fn bundled_manager_isolates_the_member_from_roster_and_parent_operations() -> Re
             "add_agent(label, task, *, role=..., description=..., agent_id=..., provider_id=..., executor_id=..., model=..., reasoning_effort=..., permission_mode=...)",
             "describe_agent(label, description)",
             "message_team(label, body, *, notify=...)",
-            "watch_agents(labels, *, archive=..., ref=...)",
-            "read_agent_turn(label, *, turn_id=..., offset=...)",
+            "watch_agents(labels, *, ref=...)",
+            "read_agent_turn(label, *, turn_id=..., offset=..., max_pages=...)",
             "agent_status(label)",
             "export_agent(label, *, cursor=..., limit_bytes=..., output_format=..., exclude=...)",
             "discover_agents()",
@@ -421,13 +421,15 @@ fn bundled_amp_uses_a_private_specialist() -> Result<(), String> {
         [
             "consult(batch, task, *, roles=..., review=..., archive=..., targets=...)",
             "review_diff(batch, task, *, archive=..., targets=...)",
-            "read_answer(child_id, accepted_turn, *, offset=...)",
+            "read_answer(child_id, accepted_turn, *, offset=..., max_pages=...)",
         ]
     );
     for included in [
         "def specialist(",
         "watch_turns(",
         "get_turn(",
+        "ASSIGNMENT_HEADER",
+        "ASSIGNMENT_SEPARATOR",
         "# Oracle",
         "# Completed-diff review protocol",
         "# Finder",

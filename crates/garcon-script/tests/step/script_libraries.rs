@@ -39,6 +39,15 @@ fn evaluate(script: &ScriptStepRequest) -> ScriptStepReply {
     garcon_script::step(script, &Interrupt::new()).unwrap()
 }
 
+fn persisted(source: &str, libraries: Vec<ScriptLibrary>, persist: Value) -> ScriptStepRequest {
+    let mut script = request(source, libraries);
+    script.profile = ScriptProfile::Interactive {
+        args: None,
+        persist: Some(serde_json::from_value(persist).unwrap()),
+    };
+    script
+}
+
 fn record(script: &mut ScriptStepRequest, expected: Value, receipt: Value) {
     record_checked(script, receipt, |call| {
         assert_eq!(
@@ -98,6 +107,22 @@ fn record_roster(script: &mut ScriptStepRequest, items: Vec<Value>) {
 
 fn teammate(id: &str) -> Value {
     json!({"ref":"team-review","chatId":id,"turnId":"a","executorId":"local","title":"review","agentId":"codex"})
+}
+
+fn child_with_ref(id: &str, reference: &str) -> Value {
+    json!({"ref":reference,"chatId":id,"turnId":"a","executorId":"local","title":"child","agentId":"codex"})
+}
+
+fn done_value(script: &ScriptStepRequest) -> (Value, Option<Value>) {
+    let reply = evaluate(script);
+    let ScriptStepReply::Done {
+        result: ScriptReturn::Value(result),
+        persist,
+    } = reply
+    else {
+        panic!("{reply:?}")
+    };
+    (json!(result), persist.map(|value| json!(value)))
 }
 
 #[test]
@@ -442,6 +467,12 @@ fn amp_defaults_to_one_oracle_and_supports_role_specific_targets() {
                     let ScriptCall::StartChat(start) = call else {
                         panic!("{call:?}")
                     };
+                    assert!(
+                        start
+                            .prompt
+                            .starts_with("# Assignment\n\nAssess\n\n---\n\n"),
+                        "{role}"
+                    );
                     assert!(start.prompt.contains(heading), "{role}");
                     assert_eq!(
                         start.model.as_deref(),
@@ -479,7 +510,11 @@ fn amp_review_diff_appends_review_protocol_and_supports_multiple_targets() {
                 };
                 assert!(start.prompt.contains("# Oracle"));
                 assert!(start.prompt.contains("# Completed-diff review protocol"));
-                assert!(start.prompt.ends_with("Review diff"));
+                assert!(
+                    start
+                        .prompt
+                        .starts_with("# Assignment\n\nReview diff\n\n---\n\n")
+                );
                 assert_eq!(start.model.as_deref(), Some(*model));
                 assert_eq!(
                     start.reference.as_deref(),
@@ -542,7 +577,11 @@ fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
                     panic!("{call:?}")
                 };
                 assert!(start.prompt.contains(heading), "{role}");
-                assert!(start.prompt.ends_with("Assess"));
+                assert!(
+                    start
+                        .prompt
+                        .starts_with("# Assignment\n\nAssess\n\n---\n\n")
+                );
                 assert_eq!(start.reference, Some(format!("amp-audit7-{role}")));
                 assert_eq!(json!(start.script_permissions), json!({"mode":"off"}));
                 assert!(!start.copy_history);
@@ -560,6 +599,11 @@ fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
         json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","offset":5,"limit_bytes":4096}),
         json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","text":"ok","next_offset":7,"status":"completed","best_effort":false}),
     );
+    record(
+        &mut script,
+        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","offset":7,"limit_bytes":4096}),
+        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","text":"done","status":"completed","best_effort":false}),
+    );
     let ScriptStepReply::Done {
         result: ScriptReturn::Value(answer),
         persist: None,
@@ -567,7 +611,7 @@ fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
     else {
         panic!("missing answer")
     };
-    assert_eq!(json!(answer)["text"], "ok");
+    assert_eq!(json!(answer)["text"], "okdone");
     script.answers[0].outcome = ScriptOutcome::Refused {
         message: "sensitive".into(),
     };
@@ -723,4 +767,654 @@ fn untrusted_library_paths_cannot_become_diagnostic_names() {
     };
     assert!(!message.contains("sensitive"));
     assert!(!message.contains(".."));
+}
+
+#[test]
+fn amp_limits_batches_to_fifteen_specialists() {
+    let too_many = request(
+        "return consult('sixteen', 'Assess', roles=['oracle'], targets={'oracle': [{} for i in range(16)]})",
+        vec![selected(AMP, PANEL, "default")],
+    );
+    let (result, _) = done_value(&too_many);
+    assert_eq!(result["error"], "Consult at most 15 specialists per batch");
+
+    let mut script = request(
+        "return consult('fifteen', 'Assess', roles=['oracle'], targets={'oracle': [{} for i in range(15)]})",
+        vec![selected(AMP, PANEL, "default")],
+    );
+    let mut turns = Vec::new();
+    for index in 1..=15 {
+        let id = format!("1700000000000{index:03}");
+        let turn = format!("t{index}");
+        let reference = format!("amp-fifteen-oracle-{index}");
+        let title = format!("fifteen · oracle #{index}");
+        record_checked(
+            &mut script,
+            json!({"kind":"start_chat","chat_id":id,"turn_id":turn}),
+            |call| {
+                let ScriptCall::StartChat(start) = call else {
+                    panic!("{call:?}")
+                };
+                assert!(
+                    start
+                        .prompt
+                        .starts_with("# Assignment\n\nAssess\n\n---\n\n")
+                );
+                assert_eq!(start.reference.as_deref(), Some(reference.as_str()));
+                assert_eq!(start.title.as_deref(), Some(title.as_str()));
+                assert_eq!(json!(start.script_permissions), json!({"mode":"off"}));
+            },
+        );
+        turns.push(json!({"chat_id": id, "turn_id": turn}));
+    }
+    record(
+        &mut script,
+        json!({"kind":"watch_turns","turns":turns.clone(),"ref":"fifteen","archive":true}),
+        json!({"kind":"watch_turns","watch_id":"w-fifteen"}),
+    );
+    let (result, _) = done_value(&script);
+    assert_eq!(result["roles"], json!(vec!["oracle"; 15]));
+    assert_eq!(result["turns"], json!(turns));
+    assert_eq!(result["watch_id"], "w-fifteen");
+}
+
+#[test]
+fn amp_rejects_when_only_a_later_role_exceeds_the_escaped_prompt_budget() {
+    let oracle_only = request(
+        "return consult('limit', '\"' * 28850, roles=['oracle'])",
+        vec![selected(AMP, PANEL, "default")],
+    );
+    let reply = evaluate(&oracle_only);
+    assert!(
+        matches!(
+            reply,
+            ScriptStepReply::Need {
+                call: ScriptCall::StartChat(_),
+                ..
+            }
+        ),
+        "{reply:?}"
+    );
+    let blocked = request(
+        "return consult('limit', '\"' * 28850, roles=['oracle', 'finder'])",
+        vec![selected(AMP, PANEL, "default")],
+    );
+    let (result, _) = done_value(&blocked);
+    assert!(result["error"].is_string());
+}
+
+#[test]
+fn amp_read_answer_collects_bounded_pages_and_continues_after_limits() {
+    let mut script = request(
+        "return read_answer('1700000000000001', 'a')",
+        vec![selected(AMP, PANEL, "default")],
+    );
+    let mut expected = String::new();
+    for index in 0..4u32 {
+        let offset = index * 4096;
+        let text = if index == 3 {
+            "y".repeat(1000)
+        } else {
+            "x".repeat(4096)
+        };
+        let mut receipt = json!({
+            "kind":"get_turn","chat_id":CHILD,"turn_id":"a","text":text,
+            "status":"completed","best_effort":false,
+        });
+        if index < 3 {
+            receipt["next_offset"] = json!(offset + 4096);
+        }
+        record(
+            &mut script,
+            json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","offset":offset,"limit_bytes":4096}),
+            receipt,
+        );
+        expected.push_str(&text);
+    }
+    let (result, _) = done_value(&script);
+    assert_eq!(result["text"], expected);
+    assert_eq!(result["status"], "completed");
+    assert_eq!(result["best_effort"], false);
+    assert!(result.get("next_offset").is_none());
+    assert!(expected.len() > 12_289);
+
+    let mut continuation = request(
+        "first = read_answer('1700000000000001', 'a', max_pages=1)\nsecond = read_answer('1700000000000001', 'a', offset=first['next_offset'], max_pages=1)\nreturn {'first': first, 'second': second}",
+        vec![selected(AMP, PANEL, "default")],
+    );
+    let first_page = "a".repeat(4096);
+    let second_page = "b".repeat(4096);
+    record(
+        &mut continuation,
+        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","offset":0,"limit_bytes":4096}),
+        json!({
+            "kind":"get_turn","chat_id":CHILD,"turn_id":"a","text":first_page,
+            "next_offset":4096,"status":"completed","best_effort":false,
+        }),
+    );
+    record(
+        &mut continuation,
+        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","offset":4096,"limit_bytes":4096}),
+        json!({
+            "kind":"get_turn","chat_id":CHILD,"turn_id":"a","text":second_page,
+            "status":"completed","best_effort":false,
+        }),
+    );
+    let (result, _) = done_value(&continuation);
+    assert_eq!(result["first"]["text"], first_page);
+    assert_eq!(result["first"]["next_offset"], 4096);
+    assert_eq!(result["second"]["text"], second_page);
+    assert!(result["second"].get("next_offset").is_none());
+
+    let quote_page = "\"".repeat(4096);
+    let mut escaped = request(
+        "first = read_answer('1700000000000001', 'a')\nsecond = read_answer('1700000000000001', 'a', offset=first['next_offset'])\nreturn {'first': first, 'second': second}",
+        vec![selected(AMP, PANEL, "default")],
+    );
+    for index in 0..5u32 {
+        let offset = index * 4096;
+        record(
+            &mut escaped,
+            json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","offset":offset,"limit_bytes":4096}),
+            json!({
+                "kind":"get_turn","chat_id":CHILD,"turn_id":"a","text":quote_page,
+                "next_offset":offset + 4096,"status":"completed","best_effort":false,
+            }),
+        );
+    }
+    record(
+        &mut escaped,
+        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","offset":20480,"limit_bytes":4096}),
+        json!({
+            "kind":"get_turn","chat_id":CHILD,"turn_id":"a","text":quote_page,
+            "status":"completed","best_effort":false,
+        }),
+    );
+    let (result, _) = done_value(&escaped);
+    assert_eq!(result["first"]["text"], "\"".repeat(20_480));
+    assert_eq!(result["first"]["next_offset"], 20_480);
+    assert_eq!(result["second"]["text"], quote_page);
+    assert!(result["second"].get("next_offset").is_none());
+}
+
+#[test]
+fn amp_read_answer_rejects_invalid_paging_options_before_host_calls() {
+    for source in [
+        "return read_answer('1700000000000001', 'a', offset=-1)",
+        "return read_answer('1700000000000001', 'a', offset=True)",
+        "return read_answer('1700000000000001', 'a', offset='1')",
+        "return read_answer('1700000000000001', 'a', offset=1.5)",
+        "return read_answer('1700000000000001', 'a', offset=None)",
+        "return read_answer('1700000000000001', 'a', offset=[])",
+        "return read_answer('1700000000000001', 'a', offset={})",
+        "return read_answer('1700000000000001', 'a', offset=[1])",
+        "return read_answer('1700000000000001', 'a', offset={'n': 1})",
+        "return read_answer('1700000000000001', 'a', max_pages=0)",
+        "return read_answer('1700000000000001', 'a', max_pages=17)",
+        "return read_answer('1700000000000001', 'a', max_pages=True)",
+        "return read_answer('1700000000000001', 'a', max_pages='4')",
+        "return read_answer('1700000000000001', 'a', max_pages=[1])",
+        "return read_answer('1700000000000001', 'a', max_pages={'n': 1})",
+    ] {
+        let script = request(source, vec![selected(AMP, PANEL, "default")]);
+        let (result, _) = done_value(&script);
+        assert!(result["error"].is_string(), "{source}");
+    }
+}
+
+#[test]
+fn manager_watch_agents_keeps_members_for_follow_up_and_explicit_retirement() {
+    let mut script = persisted(
+        "watch = watch_agents(['review'])\nteam = garcon_manager_init()\nmessage_team('review', 'Check')\nremove_agent('review')\nreturn {'watch': watch, 'role': team['members']['review']['role']}",
+        vec![selected(MANAGER, TEAM, "default")],
+        json!({
+            "garcon_manager_roster": {
+                "review": {"chat_id":CHILD,"role":"review","description":"Own review","turn_id":"a"}
+            }
+        }),
+    );
+    record_roster(&mut script, vec![teammate(CHILD)]);
+    record(
+        &mut script,
+        json!({"kind":"watch_turns","turns":[{"chat_id":CHILD,"turn_id":"a"}],"archive":false}),
+        json!({"kind":"watch_turns","watch_id":"w1"}),
+    );
+    record_roster(&mut script, vec![teammate(CHILD)]);
+    record_roster(&mut script, vec![teammate(CHILD)]);
+    record(
+        &mut script,
+        json!({"kind":"resume_chat","chat_id":CHILD,"prompt":"Check","notify":false,"allow_steer":true}),
+        json!({"kind":"resume_chat","chat_id":CHILD,"turn_id":"b","delivery":"started"}),
+    );
+    record_roster(&mut script, vec![teammate(CHILD)]);
+    record(
+        &mut script,
+        json!({"kind":"retire_child","chat_id":CHILD}),
+        json!({"kind":"retire_child","chat_id":CHILD}),
+    );
+    let (result, saved) = done_value(&script);
+    assert_eq!(result["watch"]["watch_id"], "w1");
+    assert_eq!(result["role"], "review");
+    assert_eq!(saved.unwrap()["garcon_manager_roster"], json!({}));
+}
+
+#[test]
+fn manager_watch_agents_rejects_archive_option() {
+    let script = persisted(
+        "return watch_agents(['review'], archive=True)",
+        vec![selected(MANAGER, TEAM, "default")],
+        json!({}),
+    );
+    location(&script, ScriptErrorCode::Runtime, "main", 1);
+}
+
+#[test]
+fn manager_prompt_and_message_limits_reject_before_listing_children() {
+    for source in [
+        "return add_agent('review', 'x' * 49153)",
+        "return add_agent('review', '界' * 16385)",
+        "return add_agent('review', '\"' * 30721)",
+        "return message_team('review', 'x' * 49153)",
+        "return message_team('review', '界' * 16385)",
+        "return message_team('review', '\"' * 30721)",
+    ] {
+        let script = persisted(source, vec![selected(MANAGER, TEAM, "default")], json!({}));
+        let (result, _) = done_value(&script);
+        assert!(result["error"].is_string(), "{source}");
+    }
+}
+
+#[test]
+fn manager_rejects_invalid_team_references_and_lists_them_as_unregistered() {
+    for reference in ["team-", "team--helper", "team-_helper", "team-.helper"] {
+        let mut script = persisted(
+            "return garcon_manager_init()",
+            vec![selected(MANAGER, TEAM, "default")],
+            json!({}),
+        );
+        record_roster(&mut script, vec![child_with_ref(CHILD, reference)]);
+        let (result, _) = done_value(&script);
+        assert_eq!(result["error"], "Invalid team child reference");
+        assert_eq!(result["ref"], reference);
+    }
+    let mut script = persisted(
+        "return discover_agents()",
+        vec![selected(MANAGER, TEAM, "default")],
+        json!({}),
+    );
+    record_roster(
+        &mut script,
+        vec![
+            child_with_ref("1700000000000001", "team-"),
+            child_with_ref("1700000000000002", "team--helper"),
+        ],
+    );
+    let (result, _) = done_value(&script);
+    assert_eq!(result["rostered"], json!([]));
+    let unregistered: Vec<_> = result["unregistered"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["ref"].as_str().unwrap())
+        .collect();
+    assert_eq!(unregistered, ["team-", "team--helper"]);
+}
+
+#[test]
+fn manager_recovers_unknown_role_without_saved_metadata() {
+    let mut script = persisted(
+        "return garcon_manager_init()",
+        vec![selected(MANAGER, TEAM, "default")],
+        json!({}),
+    );
+    record_roster(&mut script, vec![teammate(CHILD)]);
+    let (result, saved) = done_value(&script);
+    assert_eq!(
+        result["members"]["review"],
+        json!({"chat_id":CHILD,"role":"unknown","description":"","turn_id":"a"})
+    );
+    assert_eq!(
+        saved.unwrap()["garcon_manager_roster"]["review"],
+        json!({"chat_id":CHILD,"role":"unknown","description":"","turn_id":"a"})
+    );
+    let mut legacy = persisted(
+        "return garcon_manager_init()",
+        vec![selected(MANAGER, TEAM, "default")],
+        json!({"garcon_manager_roster":{"review":CHILD}}),
+    );
+    record_roster(&mut legacy, vec![teammate(CHILD)]);
+    let (result, saved) = done_value(&legacy);
+    assert_eq!(
+        result["members"]["review"],
+        json!({"chat_id":CHILD,"role":"unknown","description":"","turn_id":"a"})
+    );
+    assert_eq!(
+        saved.unwrap()["garcon_manager_roster"]["review"],
+        json!({"chat_id":CHILD,"role":"unknown","description":"","turn_id":"a"})
+    );
+}
+
+fn long_label(prefix: &str, index: usize) -> String {
+    let base = format!("{prefix}-{index:03}-");
+    format!("{base}{}", "x".repeat(59 - base.len()))
+}
+
+fn sized_roster(
+    count: usize,
+    description: impl Fn(usize) -> String,
+    turn: impl Fn(usize) -> String,
+) -> (Value, Vec<Value>) {
+    let mut roster = serde_json::Map::new();
+    let mut children = Vec::new();
+    for index in 0..count {
+        let label = long_label("member", index);
+        let chat_id = format!("{:016}", 1_700_000_000_000_000u64 + index as u64);
+        let turn_id = turn(index);
+        roster.insert(
+            label.clone(),
+            json!({
+                "chat_id": chat_id,
+                "role": "default",
+                "description": description(index),
+                "turn_id": turn_id,
+            }),
+        );
+        children.push(json!({
+            "ref": format!("team-{label}"),
+            "chatId": chat_id,
+            "turnId": turn_id,
+            "executorId": "local",
+            "title": label,
+            "agentId": "codex",
+        }));
+    }
+    (Value::Object(roster), children)
+}
+
+#[test]
+fn manager_rejects_oversized_roster_persist_before_start_chat() {
+    let (roster, children) = sized_roster(
+        99,
+        |_| "\"".repeat(240),
+        |index| format!("turn-{index:012}"),
+    );
+    let candidate = long_label("candidate", 99);
+    let mut script = persisted(
+        &format!("return add_agent('{candidate}', 'Assess', description='\"' * 240)"),
+        vec![selected(MANAGER, TEAM, "default")],
+        json!({"garcon_manager_roster": roster}),
+    );
+    record_roster(&mut script, children);
+    let (result, saved) = done_value(&script);
+    assert!(result["error"].is_string());
+    assert_eq!(script.answers.len(), 1);
+    let saved_roster = saved.unwrap()["garcon_manager_roster"]
+        .as_object()
+        .unwrap()
+        .clone();
+    assert_eq!(saved_roster.len(), 99);
+    assert!(!saved_roster.contains_key(&candidate));
+}
+
+#[test]
+fn manager_reconcile_rejects_oversized_roster_before_mutating_persist() {
+    let (roster, children) = sized_roster(
+        100,
+        |_| "\"".repeat(240),
+        |index| format!("turn-{index:012}"),
+    );
+    let mut saved_roster = roster;
+    for entry in saved_roster.as_object_mut().unwrap().values_mut() {
+        entry.as_object_mut().unwrap().remove("turn_id");
+    }
+    let original = json!({"garcon_manager_roster": saved_roster});
+    let mut script = persisted(
+        "return garcon_manager_init()",
+        vec![selected(MANAGER, TEAM, "default")],
+        original.clone(),
+    );
+    record_roster(&mut script, children);
+    let (result, saved) = done_value(&script);
+    assert_eq!(result["error"], "Roster exceeds the persisted state limit");
+    assert_eq!(script.answers.len(), 1);
+    assert_eq!(saved.unwrap(), original);
+}
+
+#[test]
+fn manager_persist_boundary_without_roster_key() {
+    let mut ok_map = serde_json::Map::new();
+    ok_map.insert("k".repeat(63_452), json!(true));
+    let mut init = persisted(
+        "return garcon_manager_init()",
+        vec![selected(MANAGER, TEAM, "default")],
+        Value::Object(ok_map),
+    );
+    record_roster(&mut init, vec![]);
+    let (result, saved) = done_value(&init);
+    assert_eq!(result, json!({"members": {}}));
+    assert_eq!(saved.unwrap()["garcon_manager_roster"], json!({}));
+
+    let mut too_big = serde_json::Map::new();
+    too_big.insert("k".repeat(63_453), json!(true));
+    let original = Value::Object(too_big);
+    let mut init = persisted(
+        "return garcon_manager_init()",
+        vec![selected(MANAGER, TEAM, "default")],
+        original.clone(),
+    );
+    record_roster(&mut init, vec![]);
+    let (result, saved) = done_value(&init);
+    assert_eq!(result["error"], "Roster exceeds the persisted state limit");
+    assert_eq!(init.answers.len(), 1);
+    assert_eq!(saved.unwrap(), original);
+    let mut script = persisted(
+        "return add_agent('review', 'Assess')",
+        vec![selected(MANAGER, TEAM, "default")],
+        original.clone(),
+    );
+    record_roster(&mut script, vec![]);
+    let (result, saved) = done_value(&script);
+    assert_eq!(result["error"], "Roster exceeds the persisted state limit");
+    assert_eq!(script.answers.len(), 1);
+    assert_eq!(saved.unwrap(), original);
+}
+
+#[test]
+fn manager_rejects_unmeasurable_persist_entries_before_mutation() {
+    let mut map = serde_json::Map::new();
+    for index in 0..1000 {
+        let value = "x".repeat(if index < 400 { 57 } else { 56 });
+        map.insert(format!("{index:03}"), json!(value));
+    }
+    let original = Value::Object(map);
+    let mut script = persisted(
+        "return add_agent('review', 'Assess')",
+        vec![selected(MANAGER, TEAM, "default")],
+        original.clone(),
+    );
+    record_roster(&mut script, vec![]);
+    let (result, saved) = done_value(&script);
+    assert_eq!(
+        result["error"],
+        "Move or remove unmeasurable unrelated persist entries before managing this team"
+    );
+    assert_eq!(script.answers.len(), 1);
+    assert_eq!(saved.unwrap(), original);
+}
+
+#[test]
+fn manager_accepts_measurable_integer_persist_entries() {
+    let mut map = serde_json::Map::new();
+    for index in 0..2100 {
+        map.insert(index.to_string(), json!(0));
+    }
+    let mut script = persisted(
+        "return garcon_manager_init()",
+        vec![selected(MANAGER, TEAM, "default")],
+        Value::Object(map),
+    );
+    record_roster(&mut script, vec![]);
+    let (result, saved) = done_value(&script);
+    assert_eq!(result, json!({"members": {}}));
+    assert_eq!(saved.unwrap()["garcon_manager_roster"], json!({}));
+}
+
+#[test]
+fn manager_allows_a_normal_full_roster_launch() {
+    let (roster, children) = sized_roster(
+        99,
+        |index| format!("Own task {index}"),
+        |index| format!("turn-{index:012}"),
+    );
+    let candidate = long_label("candidate", 99);
+    let mut script = persisted(
+        &format!("return add_agent('{candidate}', 'Assess', description='Own task 99')"),
+        vec![selected(MANAGER, TEAM, "default")],
+        json!({"garcon_manager_roster": roster}),
+    );
+    record_roster(&mut script, children);
+    record(
+        &mut script,
+        json!({
+            "kind":"start_chat",
+            "prompt":"Responsibility: Own task 99\n\nAssess",
+            "title":candidate,
+            "ref":format!("team-{candidate}"),
+            "preambles":[format!("{TEAM}:member")],
+        }),
+        json!({"kind":"start_chat","chat_id":"1700000000000099","turn_id":"b"}),
+    );
+    let (result, saved) = done_value(&script);
+    assert_eq!(result["chat_id"], "1700000000000099");
+    assert_eq!(
+        saved.unwrap()["garcon_manager_roster"]
+            .as_object()
+            .unwrap()
+            .len(),
+        100
+    );
+}
+
+#[test]
+fn manager_rejects_oversized_description_expansion_before_saving() {
+    let (mut roster, mut children) = sized_roster(
+        99,
+        |_| "\"".repeat(240),
+        |index| format!("turn-{index:012}"),
+    );
+    let target_id = "1700000000000099";
+    roster.as_object_mut().unwrap().insert(
+        "target".into(),
+        json!({"chat_id":target_id,"role":"default","description":"x","turn_id":"t9"}),
+    );
+    children.push(json!({
+        "ref":"team-target","chatId":target_id,"turnId":"t9",
+        "executorId":"local","title":"target","agentId":"codex",
+    }));
+    let mut script = persisted(
+        "return describe_agent('target', '\"' * 240)",
+        vec![selected(MANAGER, TEAM, "default")],
+        json!({"garcon_manager_roster": roster}),
+    );
+    record_roster(&mut script, children);
+    let (result, saved) = done_value(&script);
+    assert!(result["error"].is_string());
+    assert_eq!(
+        saved.unwrap()["garcon_manager_roster"]["target"]["description"],
+        "x"
+    );
+}
+
+#[test]
+fn manager_read_agent_turn_collects_pages_and_validates_options() {
+    let roster = json!({
+        "garcon_manager_roster": {
+            "review": {"chat_id":CHILD,"role":"review","description":"","turn_id":"a"}
+        }
+    });
+    let mut script = persisted(
+        "return read_agent_turn('review')",
+        vec![selected(MANAGER, TEAM, "default")],
+        roster.clone(),
+    );
+    record_roster(&mut script, vec![teammate(CHILD)]);
+    let mut expected = String::new();
+    for index in 0..4u32 {
+        let offset = index * 4096;
+        let text = if index == 3 {
+            "y".repeat(1000)
+        } else {
+            "x".repeat(4096)
+        };
+        let mut receipt = json!({
+            "kind":"get_turn","chat_id":CHILD,"turn_id":"a","text":text,
+            "status":"completed","best_effort":false,
+        });
+        if index < 3 {
+            receipt["next_offset"] = json!(offset + 4096);
+        }
+        record(
+            &mut script,
+            json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","offset":offset,"limit_bytes":4096}),
+            receipt,
+        );
+        expected.push_str(&text);
+    }
+    let (result, _) = done_value(&script);
+    assert_eq!(result["text"], expected);
+    assert!(expected.len() > 12_289);
+    assert!(result.get("next_offset").is_none());
+
+    let mut continuation = persisted(
+        "first = read_agent_turn('review', max_pages=1)\nsecond = read_agent_turn('review', offset=first['next_offset'], max_pages=2)\nreturn {'first': first, 'second': second}",
+        vec![selected(MANAGER, TEAM, "default")],
+        roster,
+    );
+    let first_page = "a".repeat(4096);
+    let second_page = "b".repeat(100);
+    record_roster(&mut continuation, vec![teammate(CHILD)]);
+    record(
+        &mut continuation,
+        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","offset":0,"limit_bytes":4096}),
+        json!({
+            "kind":"get_turn","chat_id":CHILD,"turn_id":"a","text":first_page,
+            "next_offset":4096,"status":"completed","best_effort":false,
+        }),
+    );
+    record_roster(&mut continuation, vec![teammate(CHILD)]);
+    record(
+        &mut continuation,
+        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","offset":4096,"limit_bytes":4096}),
+        json!({
+            "kind":"get_turn","chat_id":CHILD,"turn_id":"a","text":second_page,
+            "status":"completed","best_effort":false,
+        }),
+    );
+    let (result, _) = done_value(&continuation);
+    assert_eq!(result["first"]["text"], first_page);
+    assert_eq!(result["first"]["next_offset"], 4096);
+    assert_eq!(result["second"]["text"], second_page);
+    assert!(result["second"].get("next_offset").is_none());
+
+    for source in [
+        "return read_agent_turn('review', offset=-1)",
+        "return read_agent_turn('review', offset=True)",
+        "return read_agent_turn('review', offset='1')",
+        "return read_agent_turn('review', offset=1.5)",
+        "return read_agent_turn('review', offset=None)",
+        "return read_agent_turn('review', offset=[])",
+        "return read_agent_turn('review', offset={})",
+        "return read_agent_turn('review', offset=[1])",
+        "return read_agent_turn('review', offset={'n': 1})",
+        "return read_agent_turn('review', max_pages=0)",
+        "return read_agent_turn('review', max_pages=16)",
+        "return read_agent_turn('review', max_pages=True)",
+        "return read_agent_turn('review', max_pages='4')",
+        "return read_agent_turn('review', max_pages=[1])",
+        "return read_agent_turn('review', max_pages={'n': 1})",
+    ] {
+        let script = persisted(source, vec![selected(MANAGER, TEAM, "default")], json!({}));
+        let (result, _) = done_value(&script);
+        assert!(result["error"].is_string(), "{source}");
+    }
 }

@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
+import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withTimeout } from '../../support/deferred.js';
-import { completeScript, prepareScriptWorkspace, resultFromModelInput } from '../../support/garcon-script.js';
+import {
+  completeScript, prepareScriptWorkspace, resultFromModelInput, waitForApproval,
+} from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 type Turn = { chat_id: string; turn_id: string };
@@ -18,7 +21,7 @@ async function bundled(fixture: IntegrationFixture, titles: string[]) {
   });
   const parent = fixture.newChatId();
   let sequence = 0;
-  async function run(source: string) {
+  async function run(source: string, pending?: () => Promise<void>) {
     const content = `Synthetic request ${++sequence}`;
     const request = openAi.holdNext({ matchesLastUserText: text => text.endsWith(content) });
     const input = { chatId: parent, content, agent: fixture.directAgents.openAi };
@@ -31,16 +34,18 @@ async function bundled(fixture: IntegrationFixture, titles: string[]) {
         expect(lastUserText).toContain('garcon_manager_init()');
         expect(lastUserText).toContain('add_agent(label, task, *, role=');
         expect(lastUserText).toContain('describe_agent(label, description)');
+        expect(lastUserText).toContain('watch_agents(labels, *, ref=...)');
+        expect(lastUserText).toContain('read_agent_turn(label, *, turn_id=..., offset=..., max_pages=...)');
         expect(lastUserText).toContain('discover_agents()');
       }
       if (titles.includes('Garcon: Amp')) {
         expect(lastUserText).toContain('consult(batch, task, *, roles=');
         expect(lastUserText).toContain('review_diff(batch, task, *, archive=');
-        expect(lastUserText).toContain('read_answer(child_id, accepted_turn, *, offset=');
+        expect(lastUserText).toContain('read_answer(child_id, accepted_turn, *, offset=..., max_pages=...)');
       }
       expect(lastUserText).not.toContain('message_manager(body)');
     }
-    return completeScript(fixture, parent, turn.turnId, request, source);
+    return completeScript(fixture, parent, turn.turnId, request, source, pending);
   }
   return { parent, run };
 }
@@ -61,11 +66,12 @@ test('Bundled Manager recovers a launch, applies role prompts, exchanges message
     expect(lastUserText).not.toContain('garcon_manager_init');
     const roster = await run('return garcon_manager_init()');
     expect(roster.status).toBe('ok');
-    const member = (roster.value as { members: { review: { chat_id: string; turn_id: string } } }).members.review;
+    const member = (roster.value as { members: { review: { chat_id: string; turn_id: string; role: string; description: string } } }).members.review;
     const child = member.chat_id;
     expect(member.turn_id).toBeTruthy();
+    expect(member).toMatchObject({ role: 'unknown', description: '' });
     expect(await run('return describe_agent("review", "Checking rollout")')).toMatchObject({
-      status: 'ok', value: { label: 'review', member: { chat_id: child, description: 'Checking rollout' } },
+      status: 'ok', value: { label: 'review', member: { chat_id: child, role: 'unknown', description: 'Checking rollout' } },
     });
     const listing = await run('return list_children()');
     const items = (listing.value as { items: (Turn & { ref: string })[] }).items;
@@ -102,8 +108,8 @@ test('Bundled Amp delivers full role prompts, collects ordered answers, supports
     expect(await run('return consult("bad", "Synthetic task", roles=["oracle", "unknown"])')).toMatchObject({
       status: 'ok', value: { error: 'Unknown or repeated specialist' }, effects: [],
     });
-    const hold = (heading: string, suffix: string) => openAi.holdNext({
-      matchesLastUserText: text => text.includes(heading) && text.endsWith(suffix),
+    const hold = (heading: string, task: string) => openAi.holdNext({
+      matchesLastUserText: text => text.startsWith(`# Assignment\n\n${task}\n\n---\n\n`) && text.includes(heading),
     });
     const oracle = hold('# Oracle', 'Synthetic consultation');
     const finder = hold('# Finder', 'Synthetic consultation');
@@ -119,7 +125,7 @@ test('Bundled Amp delivers full role prompts, collects ordered answers, supports
     });
     finder.releaseText('Synthetic retrieval');
     await client.waitForTurnTerminal(turns[1].chat_id, turns[1].turn_id);
-    const answer = '界'.repeat(1800);
+    const answer = '界'.repeat(4500);
     oracle.releaseText(answer);
     const { lastUserText } = await withTimeout(aggregate.received, 15_000, () => 'Missing aggregate');
     expect(resultFromModelInput(lastUserText)).toMatchObject({
@@ -132,17 +138,24 @@ test('Bundled Amp delivers full role prompts, collects ordered answers, supports
     aggregate.releaseText('Received both.');
     await client.waitForTurnTerminal(parent, undefined, { afterIndex: cursor });
     const args = [turns[0].chat_id, turns[0].turn_id].map(value => JSON.stringify(value)).join(', ');
-    const first = (await run(`return read_answer(${args})`)).value as { text: string; next_offset: number };
+    const full = (await run(`return read_answer(${args})`)).value as { text: string; next_offset?: number };
+    expect(full.text).toBe(answer);
+    expect(full.next_offset).toBeUndefined();
+    const first = (await run(`return read_answer(${args}, max_pages=1)`)).value as { text: string; next_offset: number };
     expect(first.next_offset).toBe(4095);
     const last = (await run(`return read_answer(${args}, offset=${first.next_offset})`)).value as { text: string; next_offset?: number };
     expect(first.text + last.text).toBe(answer);
     expect(last.next_offset).toBeUndefined();
 
-    const reviewHold = hold('# Completed-diff review protocol', 'Review staged diff');
+    const reviewHold = openAi.holdNext({
+      matchesLastUserText: text => text.startsWith('# Assignment\n\nReview staged diff\n\n---\n\n')
+        && text.includes('# Oracle') && text.includes('# Completed-diff review protocol'),
+    });
     const reviewLaunch = await run('return review_diff("rev1", "Review staged diff")');
     expect(reviewLaunch).toMatchObject({ status: 'ok', value: { roles: ['oracle'] } });
     const reviewData = reviewLaunch.value as { turns: Turn[]; watch_id: string };
     const reviewPrompt = await withTimeout(reviewHold.received, 15_000, () => 'Missing diff review');
+    expect(reviewPrompt.lastUserText).toContain('# Assignment\n\nReview staged diff\n\n---\n\n');
     expect(reviewPrompt.lastUserText).toContain('# Oracle');
     expect(reviewPrompt.lastUserText).toContain('# Completed-diff review protocol');
     const reviewCallback = openAi.holdNext({
@@ -161,3 +174,212 @@ test('Bundled Amp delivers full role prompts, collects ordered answers, supports
     expect((await run('return garcon_manager_init()')).value).toEqual({ members: {} });
   }, { prepareControllerWorkspace });
 }, 90_000);
+
+test('Bundled Amp approval previews show the assignment before the role protocol', async () => {
+  await withIntegrationFixture('bundled-amp-approval', async fixture => {
+    const { client } = fixture;
+    const { parent, run } = await bundled(fixture, ['Garcon: Amp']);
+    const policyRoute = '/api/v1/chats/script-permissions';
+    const taskMarker = 'Synthetic approval task marker';
+    const result = await run(`return consult("preview", "${taskMarker}")`, async () => {
+      const pending = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${policyRoute}?chatId=${parent}`));
+      expect(pending.operation.summary).toBe('Start a delegated child');
+      const preview = pending.operation.details.find(detail => detail.includes(taskMarker));
+      expect(preview).toBeDefined();
+      expect(preview?.startsWith(`# Assignment\n\n${taskMarker}\n\n---\n\n`)).toBeTrue();
+      await client.post(`${policyRoute}/decision`, {
+        chatId: parent, approvalId: pending.approvalId, decision: 'deny',
+      });
+    });
+    expect(result).toMatchObject({
+      status: 'error', effects: [], error: { function: 'start_chat', code: 'USER_DENIED' },
+    });
+    expect((await client.listChats()).sessions.filter(chat => chat.parentChatId === parent)).toEqual([]);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ retire_child: 'allow', send_message: 'deny', start_chat: 'ask' }) });
+}, 90_000);
+
+test('Bundled Manager watches settled members, reads multi-page turns and supports multiple roles', async () => {
+  await withIntegrationFixture('bundled-manager-team', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const { parent, run } = await bundled(fixture, ['Garcon: Manager']);
+    expect(await run('return add_agent("review", "x" * 49153)')).toMatchObject({
+      status: 'ok', value: { error: expect.any(String) }, effects: [],
+    });
+    expect(await run('return message_team("review", \'"\' * 30721)')).toMatchObject({
+      status: 'ok', value: { error: expect.any(String) }, effects: [],
+    });
+    expect(await run('return watch_agents(["review"], archive=True)')).toMatchObject({
+      status: 'error', error: { code: 'RUNTIME' }, effects: [],
+    });
+    const reviewHold = openAi.holdNext({
+      matchesLastUserText: text => text.endsWith('Synthetic review task'),
+    });
+    const reviewLaunch = await run('return add_agent("review", task="Synthetic review task", role="review", description="Own review")');
+    expect(reviewLaunch).toMatchObject({ status: 'ok' });
+    const review = reviewLaunch.value as Turn;
+    const reviewPrompt = await withTimeout(reviewHold.received, 15_000, () => 'Missing review launch');
+    expect(reviewPrompt.lastUserText).toContain('# Review');
+    expect(reviewPrompt.lastUserText).toContain('Responsibility: Own review');
+    const findHold = openAi.holdNext({
+      matchesLastUserText: text => text.endsWith('Synthetic find task'),
+    });
+    const findLaunch = await run('return add_agent("finder", task="Synthetic find task", role="find")');
+    expect(findLaunch).toMatchObject({ status: 'ok' });
+    const finder = findLaunch.value as Turn;
+    const findPrompt = await withTimeout(findHold.received, 15_000, () => 'Missing finder launch');
+    expect(findPrompt.lastUserText).toContain('# Find');
+    const init = await run('return garcon_manager_init()');
+    expect(init.value).toMatchObject({
+      members: {
+        review: { chat_id: review.chat_id, role: 'review', description: 'Own review' },
+        finder: { chat_id: finder.chat_id, role: 'find', description: '' },
+      },
+    });
+    const watch = await run('return watch_agents(["review", "finder"])');
+    expect(watch).toMatchObject({ status: 'ok', value: { watch_id: expect.any(String) } });
+    const aggregate = openAi.holdNext({
+      matchesLastUserText: text => text.startsWith('<garcon-script-result>') && text.includes('"turns"'),
+    });
+    reviewHold.releaseText('Synthetic review complete.');
+    findHold.releaseText('Synthetic find complete.');
+    await client.waitForTurnTerminal(review.chat_id, review.turn_id);
+    await client.waitForTurnTerminal(finder.chat_id, finder.turn_id);
+    const aggregateRequest = await withTimeout(aggregate.received, 15_000, () => 'Missing manager aggregate');
+    const watchResult = resultFromModelInput(aggregateRequest.lastUserText);
+    const watchValue = watchResult.value as {
+      turns: (Turn & { status: string; text?: string })[];
+    };
+    expect(watchResult).toMatchObject({ status: 'ok' });
+    expect(watchValue.turns).toHaveLength(2);
+    for (const turn of [review, finder]) {
+      const resultTurn = watchValue.turns.find(item => item.chat_id === turn.chat_id);
+      expect(resultTurn).toMatchObject({ chat_id: turn.chat_id, turn_id: turn.turn_id, status: 'completed' });
+    }
+    const watchCursor = client.markEvents();
+    aggregate.releaseText('Manager watch acknowledged.');
+    await client.waitForTurnTerminal(parent, undefined, { afterIndex: watchCursor });
+    expect(await run('return garcon_manager_init()')).toMatchObject({
+      status: 'ok',
+      value: {
+        members: {
+          review: { chat_id: review.chat_id, role: 'review', description: 'Own review' },
+          finder: { chat_id: finder.chat_id, role: 'find', description: '' },
+        },
+      },
+    });
+    const followHold = openAi.holdNext({
+      matchesLastUserText: text => text.endsWith('Synthetic follow-up'),
+    });
+    const resume = await run('return message_team("review", "Synthetic follow-up")');
+    expect(resume).toMatchObject({ status: 'ok', value: { chat_id: review.chat_id, delivery: 'started' } });
+    const followTurn = resume.value as Turn;
+    await withTimeout(followHold.received, 15_000, () => 'Missing follow-up');
+    const longReply = 'Synthetic multi-page reply. '.repeat(600).trimEnd();
+    followHold.releaseText(longReply);
+    await client.waitForTurnTerminal(review.chat_id, followTurn.turn_id);
+    const fullTurn = await run('return read_agent_turn("review")');
+    const fullValue = fullTurn.value as { text: string; next_offset?: number };
+    expect(fullValue.text).toBe(longReply);
+    expect(fullValue.next_offset).toBeUndefined();
+    const firstPage = (await run('return read_agent_turn("review", max_pages=1)')).value as {
+      text: string; next_offset: number;
+    };
+    expect(firstPage.text).toBe(longReply.slice(0, 4096));
+    expect(firstPage.next_offset).toBe(4096);
+    const remaining = (await run(`return read_agent_turn("review", offset=${firstPage.next_offset})`)).value as {
+      text: string; next_offset?: number;
+    };
+    expect(firstPage.text + remaining.text).toBe(longReply);
+    expect(remaining.next_offset).toBeUndefined();
+    expect(await run('return remove_agent("review")')).toMatchObject({
+      status: 'ok', value: { chat_id: review.chat_id },
+    });
+    expect(await run('return remove_agent("finder")')).toMatchObject({
+      status: 'ok', value: { chat_id: finder.chat_id },
+    });
+    expect((await run('return garcon_manager_init()')).value).toEqual({ members: {} });
+  }, { prepareControllerWorkspace });
+}, 120_000);
+
+test('Bundled Amp supports multi-target lists, full batches and rejects sixteen specialists', async () => {
+  await withIntegrationFixture('bundled-amp-batches', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const { parent, run } = await bundled(fixture, ['Garcon: Amp']);
+    const multiHolds = [0, 1].map(() => openAi.holdNext({
+      matchesLastUserText: text => text.startsWith('# Assignment\n\nSynthetic multi-target consultation\n\n---\n\n')
+        && text.includes('# Oracle'),
+    }));
+    const multi = await run('return consult("multi", "Synthetic multi-target consultation", roles=["oracle"], targets={"oracle": [{}, {}]})');
+    expect(multi).toMatchObject({ status: 'ok' });
+    const multiData = multi.value as { roles: string[]; turns: Turn[]; watch_id: string };
+    expect(multiData.roles).toEqual(['oracle', 'oracle']);
+    expect(multiData.turns).toHaveLength(2);
+    expect(new Set(multiData.turns.map(turn => turn.chat_id)).size).toBe(2);
+    const multiRequests = await withTimeout(
+      Promise.all(multiHolds.map(hold => hold.received)), 15_000, () => 'Missing multi-target launch',
+    );
+    expect(multiRequests).toHaveLength(2);
+    const multiAggregate = openAi.holdNext({
+      matchesLastUserText: text => text.startsWith('<garcon-script-result>') && text.includes('"turns"'),
+    });
+    for (const hold of multiHolds) hold.releaseText('Synthetic multi-target answer');
+    for (const turn of multiData.turns) await client.waitForTurnTerminal(turn.chat_id, turn.turn_id);
+    const multiAggregateRequest = await withTimeout(multiAggregate.received, 15_000, () => 'Missing multi-target aggregate');
+    expect(resultFromModelInput(multiAggregateRequest.lastUserText)).toMatchObject({
+      status: 'ok',
+      value: {
+        watch_id: multiData.watch_id,
+        turns: multiData.turns.map(turn => ({
+          ...turn, status: 'completed', text: 'Synthetic multi-target answer',
+        })),
+      },
+    });
+    const multiCursor = client.markEvents();
+    multiAggregate.releaseText('Multi-target acknowledged.');
+    await client.waitForTurnTerminal(parent, undefined, { afterIndex: multiCursor });
+    const before = (await client.listChats()).sessions.length;
+    expect(await run('return consult("sixteen", "Synthetic sixteen task", roles=["oracle"], targets={"oracle": [{} for i in range(16)]})')).toMatchObject({
+      status: 'ok', value: { error: 'Consult at most 15 specialists per batch' }, effects: [],
+    });
+    expect((await client.listChats()).sessions).toHaveLength(before);
+    expect(openAi.requests().filter(request => request.lastUserText.includes('Synthetic sixteen task'))).toEqual([]);
+    const batchHolds = Array.from({ length: 15 }, () => openAi.holdNext({
+      matchesLastUserText: text => text.startsWith('# Assignment\n\nSynthetic fifteen task\n\n---\n\n')
+        && text.includes('# Oracle'),
+    }));
+    const batch = await run('return consult("fifteen", "Synthetic fifteen task", roles=["oracle"], targets={"oracle": [{} for i in range(15)]})');
+    expect(batch).toMatchObject({ status: 'ok' });
+    const batchData = batch.value as { roles: string[]; turns: Turn[]; watch_id: string };
+    expect(batchData.roles).toHaveLength(15);
+    expect(batchData.turns).toHaveLength(15);
+    expect(new Set(batchData.turns.map(turn => turn.chat_id)).size).toBe(15);
+    const batchRequests = await withTimeout(
+      Promise.all(batchHolds.map(hold => hold.received)), 20_000, () => 'Missing full batch launch',
+    );
+    expect(batchRequests).toHaveLength(15);
+    const batchAggregate = openAi.holdNext({
+      matchesLastUserText: text => text.startsWith('<garcon-script-result>') && text.includes(batchData.watch_id),
+    });
+    for (const hold of batchHolds) hold.releaseText('Synthetic specialist complete');
+    for (const turn of batchData.turns) await client.waitForTurnTerminal(turn.chat_id, turn.turn_id);
+    const batchAggregateRequest = await withTimeout(batchAggregate.received, 20_000, () => 'Missing full batch aggregate');
+    const batchResult = resultFromModelInput(batchAggregateRequest.lastUserText);
+    const batchValue = batchResult.value as {
+      watch_id: string; ref: string; turns: (Turn & { status: string; text?: string })[];
+    };
+    expect(batchResult).toMatchObject({ status: 'ok' });
+    expect(batchValue.watch_id).toBe(batchData.watch_id);
+    expect(batchValue.ref).toBe('fifteen');
+    expect(batchValue.turns).toHaveLength(15);
+    for (const turn of batchData.turns) {
+      const resultTurn = batchValue.turns.find(item => item.chat_id === turn.chat_id);
+      expect(resultTurn).toMatchObject({
+        chat_id: turn.chat_id, turn_id: turn.turn_id, status: 'completed',
+        text: 'Synthetic specialist complete',
+      });
+    }
+    const batchCursor = client.markEvents();
+    batchAggregate.releaseText('Full batch acknowledged.');
+    await client.waitForTurnTerminal(parent, undefined, { afterIndex: batchCursor });
+  }, { prepareControllerWorkspace });
+}, 120_000);
