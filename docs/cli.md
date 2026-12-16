@@ -388,7 +388,9 @@ An existing-chat definition (replace the sample chat ID):
 
 An existing-chat target uses that chat's executor and current confirmed cwd,
 never the CLI origin. `busyBehavior` is required: `queue` admits ordinary
-process-local queued input; `skip` drops a busy occurrence. Literal/Shell targets
+process-local queued input and `skip` drops a busy occurrence. If the tail of the
+queue targets a different agent, executor, folder, or execution settings, a
+scheduled occurrence fails without changing ownership. Literal/Shell targets
 capture agent, ownership epoch, and model. Same-chat edits preserve that guard;
 recreate intentionally after a mode change. Literal whitespace and slash-leading
 text are preserved, and scheduled input never invokes composer app commands.

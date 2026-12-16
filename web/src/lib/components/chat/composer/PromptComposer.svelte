@@ -97,6 +97,7 @@
 		onCancelPendingAgentSwitch,
 		executionSettingsLocked = false,
 		inheritsQueuedOwner = false,
+		restoringQueuedSettings = false,
 		requiresQueuedSubmission = false,
 		isVisible = true,
 		isPresented: isPresentedOverride,
@@ -114,6 +115,11 @@
 	const executors = getExecutors();
 	const activeModel = activeComposerModel();
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(agentState.executorId));
+	const chatCatalog = $derived(
+		sessions.selectedChat && sessions.selectedChat.status !== 'draft'
+			? rootModelCatalog.forExecutor(sessions.selectedChat.executorId)
+			: modelCatalog,
+	);
 	const executionAgent = $derived(modelCatalog.getAgent(agentState.agentId));
 	const conversationInput = $derived(Boolean(executionAgent && executionAgent.executionPolicy !== 'literal'));
 	const executionKey = $derived(JSON.stringify([agentState.executorId, agentState.agentId, executionAgent?.executionPolicy]));
@@ -279,7 +285,8 @@
 			onChooseProjectFolder &&
 			sessions.selectedChat &&
 			(sessions.selectedChat.status === 'draft' ||
-				modelCatalog.supportsUpdateProjectPath(sessions.selectedChat.agentId)),
+				(selectedProjectTarget?.kind === 'chat' &&
+					chatCatalog.supportsUpdateProjectPath(sessions.selectedChat.agentId))),
 		),
 	);
 	const noticePresentation = $derived.by<ComposerAvailabilityNoticePresentation | null>(() => {
@@ -624,7 +631,7 @@
 				directAdmissionPending ||
 				promptTransformPending ||
 				(!controllerCommand &&
-					(missingSession !== undefined ||
+					(restoringQueuedSettings || missingSession !== undefined ||
 						(!inheritsQueuedOwner &&
 							(!executors.isReady(agentState.executorId) || !modelCatalog.isValidated || !providerAvailable)))),
 			composerState.inputText,
@@ -862,8 +869,8 @@
 			projectUnavailable={selectedProjectResolution.kind === 'unavailable' ||
 				selectedProjectResolution.kind === 'request-failed'}
 			query={ui.slashQuery}
-			supportsFork={modelCatalog.supportsFork(capabilityAgentId)}
-			supportsSteering={modelCatalog.supportsSteering(capabilityAgentId)}
+			supportsFork={chatCatalog.supportsFork(capabilityAgentId)}
+			supportsSteering={chatCatalog.supportsSteering(capabilityAgentId)}
 			canScheduleIn={Boolean(sessions.selectedChat && sessions.selectedChat.status !== 'draft')}
 			onSelect={insertSlashCommand}
 			onClose={() => ui.closeSlashMenu()}

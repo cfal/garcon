@@ -171,6 +171,47 @@ impl ChatExecutionCoordinator {
         Ok(())
     }
 
+    pub(crate) async fn retire_committed_handoff_input(
+        &self,
+        chat: &str,
+        entry: &crate::control_state::StoredQueueEntry,
+    ) -> ExecutionOperationResult<bool> {
+        use crate::{
+            chat_execution_control_operations::DequeuedTurnAdmission,
+            chat_execution_control_transitions::DequeuedTurnInput,
+            handoff_commands::QueuedHandoffSuperseded,
+        };
+
+        let Some(submission) = &entry.submission else {
+            return Ok(false);
+        };
+        let options = UserInputAdmissionOptions {
+            client_message_id: Some(submission.client_message_id.clone()),
+            transcript_view_id: Some(submission.transcript_view_id.clone()),
+            images: Some(entry.images.clone()),
+            created_at: Some(entry.created_at.clone()),
+            ..Default::default()
+        };
+        if !self
+            .input_transcript
+            .has_matching(chat, &entry.content, &options)
+            .await?
+        {
+            return Ok(false);
+        }
+        self.controls
+            .dequeue_next_turn(chat, |input| match input {
+                DequeuedTurnInput::User { entry: head }
+                    if head.id == entry.id && head.revision == entry.revision =>
+                {
+                    Ok(DequeuedTurnAdmission::AlreadyCommitted)
+                }
+                _ => Err(QueuedHandoffSuperseded.into()),
+            })
+            .await?;
+        Ok(true)
+    }
+
     pub(crate) async fn fail_queued_handoff(
         &self,
         chat: &str,

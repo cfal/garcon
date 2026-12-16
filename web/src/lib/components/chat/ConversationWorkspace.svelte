@@ -712,6 +712,7 @@
 				if (chatId) controller.discardPendingAgentHandoff(chatId);
 			}}
 			{executionSettingsLocked}
+			restoringQueuedSettings={controller.restoringQueuedSettings(sessions.selectedChatId)}
 			{inheritsQueuedOwner}
 			requiresQueuedSubmission={composerRequiresQueuedSubmission}
 			{composerEditorOpenRequestId}

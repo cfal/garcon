@@ -71,6 +71,27 @@ export function canSteerQueuedEntry(
 }
 
 
+export function restoringQueuedSettings(
+	control: QueueControl,
+	chat: ConversationExecutionProjection | undefined,
+): boolean {
+	const pause = control?.queue.pause;
+	if (!chat || pause?.kind !== 'queued-turn-failed') return false;
+	const head = control?.queue.entries.find((entry) => entry.kind === 'turn');
+	return Boolean(head?.owner && head.id === pause.entryId &&
+		isSameAgentDestination(head.owner, chat) && !canSteerQueuedEntry(head, chat));
+}
+
+export function queuedComposerOwner(
+	control: QueueControl,
+	chat: ConversationExecutionProjection | undefined,
+): QueueEntryOwner | null {
+	const tail = queuedTailEntry(control);
+	if (!tail || canSteerQueuedEntry(tail, chat ?? null) || restoringQueuedSettings(control, chat))
+		return null;
+	return tail.owner ?? null;
+}
+
 export function agentOwnerLabel(
 	owner: AgentOwnerLocation,
 	current: AgentOwnerLocation | null | undefined,

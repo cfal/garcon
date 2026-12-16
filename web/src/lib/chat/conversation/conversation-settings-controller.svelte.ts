@@ -22,6 +22,7 @@ import * as m from '$lib/paraglide/messages.js';
 export interface PendingAgentSelectionSettings {
 	patch(chatId: string, patch: PendingAgentHandoffPatch): boolean;
 	locksExecutionSettings(chatId: string): boolean;
+	showsActiveAgentSettings(chatId: string): boolean;
 }
 
 export interface ConversationSettingsControllerOptions {
@@ -99,7 +100,8 @@ export class ConversationSettingsController {
 	#applyPatch(chatId: string, patch: SettingsPatch): void {
 		const { sessions, agentState, modelCatalog } = this.options;
 		sessions.patchChat(chatId, patch);
-		if (sessions.selectedChatId !== chatId) return;
+		if (sessions.selectedChatId !== chatId ||
+			!this.options.pendingAgentSelection.showsActiveAgentSettings(chatId)) return;
 		if ('model' in patch)
 			agentState.setModelSelection({
 				model: modelCatalog.selectionValueFor(
@@ -147,6 +149,10 @@ export class ConversationSettingsController {
 		if (!chatId) return;
 		const agentId = agentState.agentId;
 		const selection = modelCatalog.selectionFor(agentId, model);
+		const thinkingMode = normalizeSupportedThinkingMode(
+			agentState.thinkingMode,
+			modelCatalog.getThinkingModes(agentId, model),
+		);
 		if (sessions.isDraft(chatId)) {
 			agentState.setModelSelection({
 				model,
@@ -154,10 +160,6 @@ export class ConversationSettingsController {
 				modelEndpointId: selection.modelEndpointId,
 				modelProtocol: selection.modelProtocol,
 			});
-			const thinkingMode = normalizeSupportedThinkingMode(
-				agentState.thinkingMode,
-				modelCatalog.getThinkingModes(agentId, model),
-			);
 			agentState.thinkingMode = thinkingMode;
 			const patch = { ...selection, thinkingMode };
 			sessions.patchDraftStartup(chatId, patch);
@@ -166,6 +168,7 @@ export class ConversationSettingsController {
 		}
 		if (
 			this.#appliesOutsideDurableOwner(chatId, {
+				thinkingMode,
 				model: selection.model,
 				apiProviderId: selection.apiProviderId,
 				modelEndpointId: selection.modelEndpointId,

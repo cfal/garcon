@@ -20,7 +20,8 @@ pub fn optional_agent_handoff_request(
         return Ok(None);
     };
     let handoff = request_record(value)?;
-    let target = parse_agent_handoff_target(handoff.get("target").unwrap_or(&Value::Null))?;
+    let target = request_record(handoff.get("target").unwrap_or(&Value::Null))?;
+    let target = parse_agent_handoff_target(target, required_string(target, "model")?)?;
     Ok(Some(AgentHandoffRequest {
         target,
         expected_agent_ownership_epoch: required_string(handoff, "expectedAgentOwnershipEpoch")?
@@ -29,15 +30,14 @@ pub fn optional_agent_handoff_request(
 }
 
 pub(crate) fn parse_agent_handoff_target(
-    value: &Value,
+    target: &Map<String, Value>,
+    model: &str,
 ) -> Result<AgentHandoffTarget, ValidationError> {
-    let target = request_record(value)?;
     let raw_executor_id = target.get("executorId");
     let executor_id = parse_executor_id(raw_executor_id.unwrap_or(&Value::Null))
         .ok_or_else(|| ValidationError::new("handoff.target.executorId is invalid"))?;
     let project_path = optional_string(target, "projectPath", false)?;
     let agent_id = required_string(target, "agentId")?;
-    let model = required_string(target, "model")?;
     let api_provider_id = nullable_string(target, "apiProviderId")?;
     let model_endpoint_id = nullable_string(target, "modelEndpointId")?;
     let model_protocol = optional_api_protocol(target.get("modelProtocol"))?;

@@ -2599,6 +2599,30 @@ describe('PromptComposer focus', () => {
 		},
 	);
 
+	it('keeps the durable chat folder action off an unavailable handoff destination', async () => {
+		const onChooseProjectFolder = vi.fn();
+		const fetchProjectResolution = vi.fn(async (target: ProjectTarget) => ({
+			target,
+			resolution: { kind: 'unavailable' as const, reason: 'not-found' as const },
+		}));
+		render(PromptComposerTestHost, {
+			projectPath: '/workspace/source',
+			executionProjectPath: '/workspace/destination',
+			fetchProjectResolution,
+			onChooseProjectFolder,
+		});
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: '@' } });
+		await screen.findByText('Project folder unavailable');
+		expect(fetchProjectResolution.mock.calls[0]?.[0]).toMatchObject({
+			kind: 'path',
+			projectPath: '/workspace/destination',
+		});
+		expect(screen.queryByRole('button', { name: 'Choose folder' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await waitFor(() => expect(fetchProjectResolution).toHaveBeenCalledTimes(2));
+		expect(onChooseProjectFolder).not.toHaveBeenCalled();
+	});
+
 	it('publishes chat-scoped recovery actions and clears the notice when hidden or destroyed', async () => {
 		const fetchProjectResolution = vi.fn(async (target: ProjectTarget) => ({
 			target,

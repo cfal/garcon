@@ -52,7 +52,16 @@ Executor, directory, agent, and model must not be published as a partially valid
 
 Agent or executor selections made while the chat is busy wait for the next
 message to carry them. The composer shows the pending destination and can
-cancel it. Earlier queued turns keep their owners.
+cancel it. Earlier queued turns keep their owners. After submission the
+composer follows the last pinned selection. A pending pick clears when its
+submission is accepted or the chat moves to its destination. An unrelated
+queue update cannot confirm a submission.
+
+If the first queued turn fails because its pinned settings differ from the
+current settings at the same destination, the composer displays the current
+settings for repair. While repairing them, the user can restore the settings
+or remove the blocked entry. The composer holds new messages in the draft
+until it can display their destination again.
 
 ## One-Shot Model Preferences
 

@@ -1,3 +1,4 @@
+import { isExecutorId } from './executors.js';
 import type { ApiProtocol } from './api-providers.js';
 import { parseAgentSettingsEnvelope, type AgentSettingsEnvelope } from './agent-integration.js';
 import { isPermissionMode, isThinkingMode, type PermissionMode, type ThinkingMode } from './chat-modes.js';
@@ -87,8 +88,9 @@ function parseQueueEntryAttachment(value: unknown): QueueEntryAttachment | null 
 function parseQueueEntryOwner(value: unknown): QueueEntryOwner | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const item = value as Record<string, unknown>;
-  if (typeof item.agentId !== 'string' || !item.agentId || typeof item.model !== 'string') return null;
-  if (typeof item.executorId !== 'string' || !item.executorId) return null;
+  if (typeof item.agentId !== 'string' || !item.agentId.trim() || typeof item.model !== 'string') return null;
+  const agentId = item.agentId.trim();
+  if (!isExecutorId(item.executorId)) return null;
   if (item.projectPath !== undefined && typeof item.projectPath !== 'string') return null;
   if (item.permissionMode !== undefined && !isPermissionMode(item.permissionMode)) return null;
   if (item.thinkingMode !== undefined && !isThinkingMode(item.thinkingMode)) return null;
@@ -99,16 +101,17 @@ function parseQueueEntryOwner(value: unknown): QueueEntryOwner | null {
   if (modelProtocol !== undefined && modelProtocol !== null
     && modelProtocol !== 'anthropic-messages' && modelProtocol !== 'openai-compatible') return null;
   const agentSettings = item.agentSettings === undefined ? undefined : parseAgentSettingsEnvelope(item.agentSettings);
-  if (agentSettings === null) return null;
+  if (agentSettings === null || (agentSettings && agentSettings.ownerId !== agentId)) return null;
+  if (item.modelEndpointId != null && item.apiProviderId == null) return null;
   return {
-    agentId: item.agentId,
+    agentId,
     executorId: item.executorId,
     ...(item.projectPath === undefined ? {} : { projectPath: item.projectPath }),
     model: item.model,
     ...(item.permissionMode === undefined ? {} : { permissionMode: item.permissionMode }),
     ...(item.thinkingMode === undefined ? {} : { thinkingMode: item.thinkingMode }),
-    ...(item.apiProviderId === undefined ? {} : { apiProviderId: item.apiProviderId as string | null }),
-    ...(item.modelEndpointId === undefined ? {} : { modelEndpointId: item.modelEndpointId as string | null }),
+    ...(item.apiProviderId === undefined ? {} : { apiProviderId: (item.apiProviderId as string | null)?.trim() ?? null }),
+    ...(item.modelEndpointId === undefined ? {} : { modelEndpointId: (item.modelEndpointId as string | null)?.trim() ?? null }),
     ...(modelProtocol === undefined ? {} : { modelProtocol }),
     ...(agentSettings ? { agentSettings } : {}),
   };

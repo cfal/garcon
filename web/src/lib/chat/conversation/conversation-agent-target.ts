@@ -16,7 +16,9 @@ import {
 	effectiveTailOwner,
 	isSameAgentDestination,
 	queuedTailEntry,
-	queuedTailOwner,
+	canSteerQueuedEntry,
+	queuedComposerOwner,
+	restoringQueuedSettings,
 	type AgentOwnerLocation,
 } from './effective-agent-owner.js';
 import type {
@@ -109,6 +111,16 @@ export class ConversationAgentTarget {
 		};
 	}
 
+	reconcilePending(chatId: string): void {
+		const pending = this.pending(chatId);
+		const chat = this.deps.sessions.byId[chatId];
+		if (pending && chat && isSameAgentDestination(pending.selection, chat) &&
+			(pending.request.expectedAgentOwnershipEpoch !== chat.agentOwnershipEpoch ||
+				!queuedTailEntry(this.deps.conversationUi.getExecutionControl(chatId)))) {
+			this.pendingHandoffs.discard(chatId, pending);
+		}
+	}
+
 	prune(): void {
 		this.pendingHandoffs.prune((chatId) => Boolean(this.deps.sessions.byId[chatId]));
 	}
@@ -117,13 +129,27 @@ export class ConversationAgentTarget {
 	executionSettingsLocked(chatId: string | null): boolean {
 		if (!chatId) return false;
 		const pending = this.pending(chatId);
-		return pending ? this.pendingHandoffs.isSubmitting(pending) :
-			queuedTailOwner(this.deps.conversationUi.getExecutionControl(chatId)) !== null;
+		return pending ? this.pendingHandoffs.isSubmitting(pending) : !this.showsActiveAgentSettings(chatId);
+	}
+
+	showsActiveAgentSettings(chatId: string): boolean {
+		const { pending, queued } = this.#displayInputs(chatId);
+		return !pending && !queued;
+	}
+
+	restoringSettings(chatId: string | null): boolean {
+		if (!chatId || this.pending(chatId)) return false;
+		const chat = this.deps.sessions.byId[chatId];
+		return hasExecutionSelection(chat) && restoringQueuedSettings(
+			this.deps.conversationUi.getExecutionControl(chatId), chat,
+		);
 	}
 
 
 	nextMessageChangesOwner(chatId: string): boolean {
-		return this.pending(chatId) !== null || this.#ownerSwitchQueued(chatId);
+		const tail = queuedTailEntry(this.deps.conversationUi.getExecutionControl(chatId));
+		return this.pending(chatId) !== null ||
+			Boolean(tail && !canSteerQueuedEntry(tail, this.deps.sessions.byId[chatId] ?? null));
 	}
 
 
@@ -132,6 +158,7 @@ export class ConversationAgentTarget {
 		return (
 			chatId !== null &&
 			!this.pending(chatId) &&
+			!this.restoringSettings(chatId) &&
 			this.#ownerSwitchQueued(chatId) &&
 			this.handoffMustWait(chatId)
 		);
@@ -143,7 +170,8 @@ export class ConversationAgentTarget {
 		selected: boolean,
 	): { pinned: boolean; destination: QueueDestination | undefined } {
 		const tail = selected ? queuedTailEntry(this.deps.conversationUi.getExecutionControl(chat.id)) : undefined;
-		const { agentId, executorId, projectPath } = tail?.owner ?? chat;
+		const { agentId, executorId } = tail?.owner ?? chat;
+		const projectPath = tail?.owner?.projectPath ?? chat.projectPath;
 		return {
 			pinned: tail !== undefined,
 			destination: agentId && projectPath
@@ -186,7 +214,7 @@ export class ConversationAgentTarget {
 		const pending = this.pending(chatId);
 		const queued = pending
 			? null
-			: queuedTailOwner(this.deps.conversationUi.getExecutionControl(chatId));
+			: queuedComposerOwner(this.deps.conversationUi.getExecutionControl(chatId), chat);
 		return { chat, pending, queued };
 	}
 

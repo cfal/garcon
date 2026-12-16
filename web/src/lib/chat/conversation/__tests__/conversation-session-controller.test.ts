@@ -6206,6 +6206,9 @@ describe('ConversationSessionController', () => {
 	describe('queued agent handoff', () => {
 		function busyController(overrides: Partial<ChatSessionRecord> = {}) {
 			const { deps } = createDeps(createRunningChat({ isProcessing: true, ...overrides }));
+			deps.agentState.setModelSelection.mockImplementation((selection: ResolvedModelSelection) => {
+				Object.assign(deps.agentState, selection);
+			});
 			const controller = new ConversationSessionController(deps);
 			controller.handleChatSwitchIfChanged('chat-1');
 			return { deps, controller };
@@ -6424,6 +6427,135 @@ describe('ConversationSessionController', () => {
 				target: { agentId: 'codex' },
 			});
 			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
+		});
+
+		it('retires a pending pick after a lost direct reply when its destination takes ownership', async () => {
+			const { deps, controller } = busyController();
+			pickCodex(controller);
+			const idle = createRunningChat();
+			deps.sessions.byId['chat-1'] = idle;
+			deps.sessions.selectedChat = idle;
+			deps.composerState.inputText = 'Start with the new agent';
+			mockRunChat.mockRejectedValue(new TypeError('connection closed'));
+			expect(await controller.submitForChat('chat-1')).toBe('unknown');
+			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
+
+			const moved = createRunningChat({
+				agentId: 'codex', agentOwnershipEpoch: 'epoch-2', model: 'gpt-5.5',
+				agentSettings: { ownerId: 'codex', schemaVersion: 1, values: {} },
+				isProcessing: true,
+			});
+			deps.sessions.byId['chat-1'] = moved;
+			deps.sessions.selectedChat = moved;
+			controller.handleChatSwitchIfChanged('chat-1');
+			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
+			deps.composerState.inputText = 'Continue on this owner';
+			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+			expect(await controller.submitForChat('chat-1')).toBe('accepted');
+			expect(mockCreateQueuedInput.mock.calls[0][0].handoff).toBeUndefined();
+		});
+
+		it('keeps settings editable when only pins for the current selection remain', () => {
+			const { deps, controller } = busyController();
+			const head = switchingEntry('claude');
+			head.owner = { ...head.owner!, model: 'sonnet', projectPath: '/workspace/project' };
+			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [head] }));
+			controller.reconcileDisplayedSelection();
+
+			expect(controller.executionSettingsLocked('chat-1')).toBe(false);
+			expect(deps.agentState.agentSettings).toEqual(deps.sessions.selectedChat?.agentSettings);
+		});
+
+		it('lets the user restore a paused head without sending to the hidden queue tail', async () => {
+			const { deps, controller } = busyController({ isProcessing: false });
+			const head = switchingEntry('claude');
+			head.owner = { ...head.owner!, model: 'opus', projectPath: '/workspace/project' };
+			const tail = switchingEntry('codex');
+			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({
+				entries: [head, tail],
+				pause: { kind: 'queued-turn-failed', entryId: head.id, id: 'pause', pausedAt: head.createdAt },
+			}));
+			controller.reconcileDisplayedSelection();
+			expect(controller.executionSettingsLocked('chat-1')).toBe(false);
+			expect(deps.agentState).toMatchObject({ agentId: 'claude', model: 'sonnet' });
+			deps.composerState.inputText = 'Keep this draft';
+			expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('no-op');
+			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+			expect(deps.composerState.inputText).toBe('Keep this draft');
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'opus' });
+			await flushPromises();
+			expect(mockUpdateChatModel).toHaveBeenCalledWith(expect.objectContaining({ model: 'opus' }));
+		});
+
+		it.each(['pending', 'queued'])('keeps a %s selection on late durable model confirmation', async (kind) => {
+			const { deps, controller } = busyController();
+			deps.sessions.patchChat.mockImplementation((chatId: string, patch: Partial<ChatSessionRecord>) => {
+				Object.assign(deps.sessions.byId[chatId], patch);
+			});
+			const response = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+			mockUpdateChatModel.mockReturnValueOnce(response.promise);
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'opus' });
+			await flushPromises();
+			expect(deps.sessions.byId['chat-1'].model).toBe('opus');
+			if (kind === 'pending') pickCodex(controller);
+			else {
+				deps.conversationUi.getExecutionControl.mockReturnValue(
+					controlWithQueue({ entries: [switchingEntry('codex')] }),
+				);
+				controller.reconcileDisplayedSelection();
+			}
+			response.resolve({
+				success: true, chatId: 'chat-1', model: 'opus', apiProviderId: null,
+				modelEndpointId: null, modelProtocol: null,
+			});
+			await deps.sessions.settingsMutations.pendingFor('chat-1');
+			expect(deps.sessions.byId['chat-1'].model).toBe('opus');
+			expect(deps.agentState).toMatchObject({ agentId: 'codex', model: 'gpt-5.5' });
+		});
+
+		it('applies the chosen model when returning to the durable agent', async () => {
+			const { controller } = busyController();
+			pickCodex(controller);
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'opus' });
+			await flushPromises();
+			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
+			expect(mockUpdateChatModel).toHaveBeenCalledWith(expect.objectContaining({
+				chatId: 'chat-1', expectedAgentOwnershipEpoch: 'epoch-1', model: 'opus',
+			}));
+		});
+
+		it('normalizes thinking mode when changing a pending model', () => {
+			const { deps, controller } = busyController();
+			pickCodex(controller);
+			controller.handleThinkingModeChange('high');
+			controller.reconcileDisplayedSelection();
+			expect(deps.agentState.thinkingMode).toBe('high');
+			deps.modelCatalog.getThinkingModes.mockReturnValue(['none']);
+			controller.handleModelSelectionChange({ agentId: 'codex', modelValue: 'gpt-5.5-mini' });
+			expect(controller.pendingAgentHandoff('chat-1')?.request.target).toMatchObject({
+				model: 'gpt-5.5-mini', thinkingMode: 'none',
+			});
+		});
+
+		it('queues Ctrl+Enter when a pinned tail differs only in permission mode', async () => {
+			const { deps, controller } = busyController();
+			const entry = switchingEntry('claude');
+			entry.owner = {
+				...entry.owner!,
+				model: 'sonnet',
+				projectPath: '/workspace/project',
+				permissionMode: 'plan',
+			};
+			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
+			controller.reconcileDisplayedSelection();
+			deps.composerState.inputText = 'Use the pinned plan mode';
+			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+
+			expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('accepted');
+			expect(mockSteerChat).not.toHaveBeenCalled();
+			expect(mockCreateQueuedInput).toHaveBeenCalledWith(expect.objectContaining({
+				expectedQueueDestination: expect.objectContaining({ tailEntryId: entry.id }),
+			}));
 		});
 
 		it('queues a steer-preferred submission behind a queued switch instead of steering', async () => {

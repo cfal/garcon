@@ -2737,7 +2737,10 @@ composer pick is attached to the next submission instead of committing immediate
 Accepting the first queued switch pins existing
 entries to the durable owner and pins the new entry to the destination. Further
 entries inherit the queue tail, so deleting or reordering entries cannot
-retarget their integration, executor or folder. The browser submits the
+retarget their integration, executor or folder. Commands already queued on a
+literal source follow its settled working directory until the switch. Scheduled
+sends stay bound to the current chat and refuse a conflicting queue tail.
+The browser submits the
 destination and the pinned tail it composed for. Under the queue-control
 lock, admission rejects a changed destination or an unprovable match to the
 displayed tail's settings. Browser queue projections correlate
@@ -2750,7 +2753,10 @@ existing queued input compares its original handoff request and does not
 re-resolve the destination against a changed queue.
 On reaching the head, an entry for another owner causes the drain to yield
 and commit the same promptless handoff under the chat mutation lock and
-transcript-snapshot reservation. The entry stays queued until that succeeds. A queued handoff revalidates the
+transcript-snapshot reservation. Before switching, a matching committed
+submission retires just that entry without another handoff. A conflicting
+submission pauses the queue without changing ownership. A new entry stays
+queued until the switch succeeds. A queued handoff revalidates the
 pinned folder and settings before committing. If the location already matches
 but the pinned settings differ, the queue pauses instead of running with the
 current settings. A queue edit cannot move work behind a switch that would

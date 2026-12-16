@@ -76,6 +76,7 @@
 		catalog?: ModelCatalogStore;
 		selectedChatId?: string;
 		projectPath?: string;
+		executionProjectPath?: string;
 		selectedAgentId?: SessionAgentId;
 		selectedThinkingMode?: ChatSessionRecord['thinkingMode'];
 		selectedStatus?: ChatStatus;
@@ -120,6 +121,7 @@
 		catalog,
 		selectedChatId = 'chat-1',
 		projectPath = '/workspace/project',
+		executionProjectPath,
 		selectedAgentId = 'claude',
 		selectedThinkingMode = 'none',
 		selectedStatus = 'running',
@@ -321,6 +323,7 @@
 
 	$effect(() => {
 		agent.executorId = selectedExecutorId;
+		agent.projectPath = executionProjectPath ?? '';
 		agent.setAgentId(selectedAgentId);
 		agent.setThinkingMode(selectedThinkingMode);
 		agent.setModelSelection({

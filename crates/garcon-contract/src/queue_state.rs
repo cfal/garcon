@@ -154,9 +154,20 @@ fn parse_queue_entry(value: &Value) -> Option<QueueEntry> {
         .collect::<Option<_>>()?;
     let owner = match item.get("owner") {
         Some(value) => {
-            let owner = parse_agent_handoff_target(value).ok()?;
-            owner.executor_id.as_ref()?;
-            Some(owner)
+            let owner = value.as_object()?;
+            owner.get("executorId")?.as_str()?;
+            if [
+                "projectPath",
+                "permissionMode",
+                "thinkingMode",
+                "agentSettings",
+            ]
+            .iter()
+            .any(|field| owner.get(*field).is_some_and(Value::is_null))
+            {
+                return None;
+            }
+            Some(parse_agent_handoff_target(owner, owner.get("model")?.as_str()?).ok()?)
         }
         None => None,
     };
@@ -176,7 +187,10 @@ fn parse_queue_entry(value: &Value) -> Option<QueueEntry> {
 fn parse_handoff_message_id(item: &serde_json::Map<String, Value>) -> Option<Option<String>> {
     match item.get("handoffMessageId") {
         None => Some(None),
-        Some(id) => Some(Some(nonempty(id)?.to_owned())),
+        Some(id) => {
+            let id = id.as_str().filter(|text| !trim(text).is_empty())?;
+            Some(Some(id.to_owned()))
+        }
     }
 }
 
@@ -388,6 +402,32 @@ mod tests {
         assert_eq!(parse_chat_queue_state(&queue), None);
         queue["entries"][0].as_object_mut().unwrap().remove("kind");
         assert_eq!(parse_chat_queue_state(&queue), None);
+    }
+
+    #[test]
+    fn preserves_pinned_owners_and_handoff_receipts_in_queue_snapshots() {
+        let mut queue = baseline();
+        let at = "2026-07-22T00:00:00.000Z";
+        queue["entries"] = json!([{
+            "id":"entry","content":"test","kind":"turn","attachments":[],"revision":1,
+            "createdAt":at,"updatedAt":at,"handoffMessageId":"first",
+            "owner":{"executorId":"local","agentId":"synthetic","model":"","projectPath":"/project"}
+        }]);
+        queue["recentlyDispatched"] = json!([{
+            "entryId":"previous","revision":1,"dispatchedAt":at,"handoffMessageId":"prior"
+        }]);
+        assert_eq!(json!(parse_chat_queue_state(&queue).unwrap()), queue);
+        for (path, invalid) in [
+            ("/entries/0/owner/executorId", Value::Null),
+            ("/entries/0/owner/model", Value::Null),
+            ("/entries/0/owner/projectPath", Value::Null),
+            ("/entries/0/handoffMessageId", json!(" ")),
+            ("/recentlyDispatched/0/handoffMessageId", json!(43)),
+        ] {
+            let mut bad = queue.clone();
+            *bad.pointer_mut(path).unwrap() = invalid;
+            assert!(parse_chat_queue_state(&bad).is_none(), "{path}");
+        }
     }
 
     #[test]

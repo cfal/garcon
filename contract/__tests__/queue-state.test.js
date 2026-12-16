@@ -58,7 +58,13 @@ describe('queue state', () => {
     const entry = { id: 'entry-1', content: 'later', kind: 'turn', attachments: [], revision: 1, createdAt: at, updatedAt: at };
     const owner = { agentId: 'codex', executorId: 'local', projectPath: '/synthetic', model: 'synthetic-model', modelProtocol: 'openai-compatible', permissionMode: 'default' };
 
-    expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner }] })?.entries[0].owner).toEqual(owner);
+    for (const model of [owner.model, '']) {
+      const pinned = { ...owner, model };
+      expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner: pinned }] })?.entries[0].owner).toEqual(pinned);
+    }
+    for (const patch of [{ executorId: null }, { executorId: 'bogus' }, { model: null }, { modelEndpointId: 'endpoint' }]) {
+      expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner: { ...owner, ...patch } }] })).toBeNull();
+    }
     expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner: { ...owner, modelProtocol: 'invalid' } }] })).toBeNull();
     expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner: { ...owner, executorId: '' } }] }))
       .toBeNull();

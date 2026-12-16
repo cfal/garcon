@@ -80,6 +80,7 @@ function harness() {
 		commitHandoff: vi.fn<ConversationAgentSwitchDeps['commitHandoff']>(async () => undefined),
 		pendingHandoffs,
 		currentPendingHandoff: (chatId: string) => pendingHandoffs.get(chatId),
+		restoreEffectiveOwner: vi.fn(),
 		effectiveOwner: () => owner.queued ?? chat,
 		handoffMustWait: vi.fn<ConversationAgentSwitchDeps['handoffMustWait']>(() => false),
 		projectUnavailable: vi.fn<ConversationAgentSwitchDeps['projectUnavailable']>(() => false),

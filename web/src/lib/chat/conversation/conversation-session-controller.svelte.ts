@@ -141,6 +141,11 @@ export class ConversationSessionController {
 				),
 			pendingHandoffs: agentTarget.pendingHandoffs,
 			currentPendingHandoff: (chatId) => agentTarget.pending(chatId),
+			restoreEffectiveOwner: (chatId, modelValue) => {
+				this.#reconcileExecutionSelection(chatId);
+				if (modelValue && modelValue !== deps.agentState.model && !agentTarget.restoringSettings(chatId))
+					this.#settings.handleModelChange(modelValue);
+			},
 			effectiveOwner: (chatId) => agentTarget.effectiveOwner(chatId),
 
 			handoffMustWait: (chatId) =>
@@ -195,6 +200,7 @@ export class ConversationSessionController {
 			pendingAgentSelection: {
 				patch: (chatId, patch) => agentTarget.patchPending(chatId, patch),
 				locksExecutionSettings: (chatId) => agentTarget.executionSettingsLocked(chatId),
+				showsActiveAgentSettings: (chatId) => agentTarget.showsActiveAgentSettings(chatId),
 			},
 		});
 	}
@@ -209,6 +215,10 @@ export class ConversationSessionController {
 
 	executionSettingsLocked(chatId: string | null): boolean {
 		return this.#agentTarget.executionSettingsLocked(chatId);
+	}
+
+	restoringQueuedSettings(chatId: string | null): boolean {
+		return this.#agentTarget.restoringSettings(chatId);
 	}
 
 	inheritsQueuedOwner(chatId: string | null): boolean {
@@ -302,6 +312,7 @@ export class ConversationSessionController {
 
 	#reconcileExecutionSelection(chatId: string | null): void {
 		if (!chatId || chatId !== this.deps.sessions.selectedChatId) return;
+		this.#agentTarget.reconcilePending(chatId);
 		const displayed = this.#agentTarget.displayedSelection(chatId) ?? undefined;
 		if (sameExecutionProjection(this.#observedExecutionProjection, displayed)) return;
 		this.#observedExecutionProjection = displayed;
@@ -636,7 +647,7 @@ export class ConversationSessionController {
 		if (!literal) text = text.trim();
 		if (
 			(isDraft || !isControllerSlashCommand(text, executionPolicy)) &&
-			(this.recovery.missing(chatId) ||
+			(this.restoringQueuedSettings(chatId) || this.recovery.missing(chatId) ||
 				((!deps.canSubmitToExecutor(executorId) ||
 					!isCustomProviderSelectionAvailable(deps.modelCatalogForExecutor(executorId), selection)) &&
 					!inheritsQueuedOwner()))

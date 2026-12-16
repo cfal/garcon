@@ -1,5 +1,5 @@
 use super::{AgentHandoffRequest, QueueDestination};
-use crate::{command_request_validation::NonBlankString, executors::is_executor_id};
+use crate::{command_request_validation::NonBlankString, executors::is_executor_id_text};
 use garcon_js::trim;
 use serde::Deserialize;
 
@@ -23,7 +23,7 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 struct QueueDestinationBody {
     agent_id: NonEmptyTrimmedString,
-    executor_id: String,
+    executor_id: NonEmptyTrimmedString,
     project_path: NonBlankString,
     #[serde(deserialize_with = "Option::deserialize")]
     tail_entry_id: Option<QueueEntryId>,
@@ -32,14 +32,14 @@ struct QueueDestinationBody {
 impl TryFrom<QueueDestinationBody> for QueueDestination {
     type Error = ValidationError;
     fn try_from(body: QueueDestinationBody) -> Result<Self, ValidationError> {
-        if !is_executor_id(&serde_json::Value::String(body.executor_id.clone())) {
+        if !is_executor_id_text(body.executor_id.as_str()) {
             return Err(ValidationError::new(
                 "expectedQueueDestination.executorId is invalid",
             ));
         }
         Ok(Self {
             agent_id: body.agent_id.into_string(),
-            executor_id: body.executor_id,
+            executor_id: body.executor_id.into_string(),
             project_path: body.project_path.into_string(),
             tail_entry_id: body.tail_entry_id.map(QueueEntryId::into_string),
         })
@@ -263,6 +263,44 @@ mod tests {
             "transcriptViewId":" view ","content":" text ","excludedResendOrdinals":[3,1,3],
             "expectedModel":"  ","expectedAgentId":" codex ","ignored":true
         })
+    }
+
+    #[test]
+    fn validates_and_round_trips_queue_destinations_and_handoffs() {
+        let mut input = create();
+        input["handoff"] = json!({
+            "target": {"agentId":"synthetic","model":"next"},
+            "expectedAgentOwnershipEpoch":"epoch"
+        });
+        input["expectedQueueDestination"] = json!({
+            "agentId":"synthetic","executorId":" local ","projectPath":"/project","tailEntryId":null
+        });
+        let request: QueueEntryCreateCommandRequest = read(input.clone()).unwrap();
+        let destination = request.expected_queue_destination.as_ref().unwrap();
+        assert_eq!(destination.executor_id, "local");
+        assert_eq!(destination.tail_entry_id, None);
+        assert_eq!(request.handoff.as_ref().unwrap().target.model, "next");
+        round_trips(&request);
+        input["expectedQueueDestination"]["tailEntryId"] = json!("entry");
+        round_trips(&read::<QueueEntryCreateCommandRequest>(input.clone()).unwrap());
+        for (path, invalid) in [
+            ("/expectedQueueDestination/executorId", json!("bogus")),
+            ("/expectedQueueDestination/tailEntryId", json!("")),
+            ("/handoff/target/model", json!("")),
+            ("/handoff/target/agentId", Value::Null),
+        ] {
+            let mut bad = input.clone();
+            *bad.pointer_mut(path).unwrap() = invalid;
+            assert!(
+                read::<QueueEntryCreateCommandRequest>(bad).is_err(),
+                "{path}"
+            );
+        }
+        input["expectedQueueDestination"]
+            .as_object_mut()
+            .unwrap()
+            .remove("tailEntryId");
+        assert!(read::<QueueEntryCreateCommandRequest>(input).is_err());
     }
 
     #[test]

@@ -65,6 +65,7 @@ export interface ConversationAgentSwitchDeps {
 	commitHandoff(chatId: string, handoff: AgentHandoffRequest): Promise<void>;
 	pendingHandoffs: Pick<PendingAgentHandoffStore, 'set' | 'discard'>;
 	currentPendingHandoff(chatId: string): PendingAgentHandoff | null;
+	restoreEffectiveOwner(chatId: string, modelValue?: string): void;
 
 	effectiveOwner(chatId: string): AgentOwnerLocation;
 
@@ -94,7 +95,11 @@ export class ConversationAgentSwitchService {
 		const ownershipEpoch = durable.agentOwnershipEpoch;
 		const durableExecutorId = effectiveExecutorId(durable.executorId);
 		const executorId = effectiveExecutorId(next.executorId ?? this.deps.agentState.executorId);
-		if (!isDraft && this.#returnsToEffectiveOwner(chatId, { agentId: next.agentId, executorId })) return;
+		if (!isDraft && this.#returnsToEffectiveOwner(
+			chatId,
+			{ agentId: next.agentId, executorId },
+			executorId === this.deps.agentState.executorId ? next.modelValue : undefined,
+		)) return;
 
 
 		const pending = isDraft ? null : this.deps.currentPendingHandoff(chatId);
@@ -152,7 +157,7 @@ export class ConversationAgentSwitchService {
 			return;
 
 		const draftNow = this.deps.sessions.isDraft(chatId);
-		if (!draftNow && this.#returnsToEffectiveOwner(chatId, { agentId, executorId, projectPath })) return;
+		if (!draftNow && this.#returnsToEffectiveOwner(chatId, { agentId, executorId, projectPath }, modelValue)) return;
 		const defaults = this.deps.getExecutionDefaults(agentId, executorId);
 		const selection: ConversationExecutionSelection = {
 			executorId,
@@ -213,9 +218,12 @@ export class ConversationAgentSwitchService {
 		}
 	}
 
-	#returnsToEffectiveOwner(chatId: string, destination: AgentOwnerLocation): boolean {
+	#returnsToEffectiveOwner(chatId: string, destination: AgentOwnerLocation, modelValue?: string): boolean {
 		if (!isSameAgentDestination(this.deps.effectiveOwner(chatId), destination)) return false;
-		this.deps.pendingHandoffs.discard(chatId);
+		if (this.deps.currentPendingHandoff(chatId)) {
+			this.deps.pendingHandoffs.discard(chatId);
+			this.deps.restoreEffectiveOwner(chatId, modelValue);
+		}
 		return true;
 	}
 

@@ -121,6 +121,7 @@ function createHarness() {
 	const chatState = { appendLocalNoticeForChat: vi.fn() };
 	const agentSwitch = { switchAgent: vi.fn(async () => undefined) };
 	const pendingAgentSelection = {
+		showsActiveAgentSettings: vi.fn(() => true),
 		patch: vi.fn<PendingAgentSelectionSettings['patch']>(() => false),
 		locksExecutionSettings: vi.fn<PendingAgentSelectionSettings['locksExecutionSettings']>(
 			() => false,
@@ -544,7 +545,7 @@ describe('ConversationSettingsController', () => {
 			['chat-1', { agentSettings: { ...chat().agentSettings, values: { effort: 'high' } } }],
 			[
 				'chat-1',
-				{ model: 'sonnet', apiProviderId: null, modelEndpointId: null, modelProtocol: null },
+				{ model: 'sonnet', apiProviderId: null, modelEndpointId: null, modelProtocol: null, thinkingMode: 'none' },
 			],
 		]);
 		expect(updateExecutionSettings).not.toHaveBeenCalled();

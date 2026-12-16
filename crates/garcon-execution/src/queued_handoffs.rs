@@ -52,6 +52,7 @@ pub struct QueuedHandoffs {
     support: CommandSupport,
     handoffs: Rc<AgentHandoffService>,
     manager: Rc<ExecutorManager>,
+    directory: Rc<AgentDirectory>,
     capabilities: CatalogCapabilities,
     waiting: RefCell<HashMap<String, WaitingOn>>,
     logger: ScopedLogger,
@@ -69,7 +70,8 @@ impl QueuedHandoffs {
             support,
             handoffs,
             manager,
-            capabilities: CatalogCapabilities::new(directory, catalog),
+            capabilities: CatalogCapabilities::new(directory.clone(), catalog),
+            directory,
             waiting: RefCell::default(),
             logger: create_logger("queued-handoff"),
         }
@@ -120,11 +122,12 @@ impl QueuedHandoffs {
             assert_queue_destination(expected, control, &durable)?;
         }
         let owner = match &input.handoff {
-            None if preceding.is_none() => return Ok(None),
-            None => match source {
-                QueueOwnerSource::Tail => preceding.cloned().unwrap_or_else(|| durable.clone()),
-                QueueOwnerSource::Chat => durable.clone(),
-            },
+            None => {
+                let Some(queued) = preceding else {
+                    return Ok(None);
+                };
+                inherited_owner(source, queued, &chat)?
+            }
             Some(handoff) => {
                 self.resolve_owner(handoff, &chat, preceding.unwrap_or(&durable), deadline)
                     .await?
@@ -150,7 +153,17 @@ impl QueuedHandoffs {
         }
         Ok(Some(QueueOwnerPlan {
             entry: owner,
-            pin_inherited: input.handoff.as_ref().map(|_| durable),
+            pin_inherited: input.handoff.as_ref().map(|_| {
+                let mut pin = durable;
+                if self
+                    .directory
+                    .get(&chat.agent_id, chat.executor_id.as_deref())
+                    .is_some_and(|integration| integration.literal_execution.is_some())
+                {
+                    pin.project_path = None;
+                }
+                pin
+            }),
         }))
     }
 
@@ -239,19 +252,21 @@ impl QueuedHandoffs {
                     return Ok(true);
                 }
                 let executor = effective_executor_id(target.executor_id.as_deref());
-                if destination_differs_from_chat(target, &source)
-                    && this.wait_for_executor(&chat, &entry_id, &executor)
-                {
-                    return Ok(false);
-                }
                 let reservation = coordinator.reserve_transcript_snapshot(&chat)?;
-                let result = if !destination_differs_from_chat(target, &source) {
-                    Err(validation(
-                        ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
-                        "The queued message's pinned model or permissions differ from the current settings. Restore its settings or remove the queued message.",
-                        409,
-                    ).into())
-                } else {
+                let result = async {
+                    if coordinator.retire_committed_handoff_input(&chat, entry).await? {
+                        return Ok(true);
+                    }
+                    if !destination_differs_from_chat(target, &source) {
+                        return Err(validation(
+                            ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
+                            "The queued message's pinned model or permissions differ from the current settings. Restore its settings or remove the queued message.",
+                            409,
+                        ).into());
+                    }
+                    if this.wait_for_executor(&chat, &entry_id, &executor) {
+                        return Ok(false);
+                    }
                     commit_promptless_handoff(PromptlessHandoff {
                         support: &this.support,
                         coordinator: &coordinator,
@@ -267,9 +282,11 @@ impl QueuedHandoffs {
                         queue_entry: Some(entry_id.clone()),
                     })
                     .await
-                };
+                    .map(|()| true)
+                }
+                .await;
                 let proceed = match result {
-                    Ok(()) => Ok(true),
+                    Ok(ready) => Ok(ready),
                     Err(error) if error.is::<QueuedHandoffSuperseded>() => Ok(true),
                     Err(error) => {
                         let domain = as_domain_error(error.as_ref());
@@ -408,6 +425,21 @@ pub(crate) fn pinned_target(target: ResolvedAgentHandoffTarget) -> AgentHandoffT
     }
 }
 
+fn inherited_owner(
+    source: QueueOwnerSource,
+    queued: &AgentHandoffTarget,
+    chat: &ChatRegistryEntry,
+) -> ExecutionOperationResult<AgentHandoffTarget> {
+    if matches!(source, QueueOwnerSource::Chat) && owner_differs_from_chat(queued, chat) {
+        return Err(validation(
+            ErrorCode::STALE_CHAT_OWNERSHIP,
+            "Scheduled input was not queued because the queue targets a different owner or execution settings.",
+            409,
+        ).into());
+    }
+    Ok(queued.clone())
+}
+
 fn queued_tail_entry(control: &StoredChatExecutionControlState) -> Option<&StoredQueueEntry> {
     control
         .entries
@@ -423,10 +455,7 @@ pub(crate) fn returns_to_source(
     let mut departed = false;
     for entry in &control.entries {
         let owner = entry.owner.as_deref().unwrap_or(source);
-        if owner.agent_id == source.agent_id
-            && owner.executor_id == source.executor_id
-            && owner.project_path == source.project_path
-        {
+        if owner.agent_id == source.agent_id && owner.executor_id == source.executor_id {
             if departed {
                 return true;
             }
@@ -461,7 +490,11 @@ pub(crate) fn assert_queue_destination(
         };
     if expected.agent_id != actual.agent_id
         || expected.executor_id != effective_executor_id(actual.executor_id.as_deref())
-        || Some(expected.project_path.as_str()) != actual.project_path.as_deref()
+        || Some(expected.project_path.as_str())
+            != actual
+                .project_path
+                .as_deref()
+                .or(durable.project_path.as_deref())
         || !same_selection
     {
         return Err(validation(
@@ -534,5 +567,58 @@ fn current_owner(chat: &ChatRegistryEntry) -> AgentHandoffTarget {
         permission_mode: Some(chat.permission_mode),
         thinking_mode: Some(chat.thinking_mode),
         agent_settings: chat.agent_settings_by_id.get(&chat.agent_id).cloned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use garcon_chats::store::NewChatRegistryEntry;
+    use garcon_contract::{chat_id::parse_chat_id, preambles::ChatPreambleSelection};
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn scheduled_input_cannot_change_the_queue_destination_or_inherit_other_settings() {
+        let chat = NewChatRegistryEntry::new(
+            parse_chat_id(&json!("1783725900000000")).unwrap(),
+            "synthetic".into(),
+            "synthetic-model".into(),
+            "/project".into(),
+            ChatPreambleSelection {
+                revision: 0,
+                ordered_preamble_ids: vec![],
+            },
+        )
+        .entry;
+        let owner = current_owner(&chat);
+        assert_eq!(
+            inherited_owner(QueueOwnerSource::Chat, &owner, &chat).unwrap(),
+            owner
+        );
+        for queued in [
+            AgentHandoffTarget {
+                agent_id: "other".into(),
+                ..owner.clone()
+            },
+            AgentHandoffTarget {
+                executor_id: Some("other".into()),
+                ..owner.clone()
+            },
+            AgentHandoffTarget {
+                project_path: Some("/other".into()),
+                ..owner.clone()
+            },
+            AgentHandoffTarget {
+                model: "other".into(),
+                ..owner.clone()
+            },
+        ] {
+            assert!(inherited_owner(QueueOwnerSource::Chat, &queued, &chat).is_err());
+            assert_eq!(
+                inherited_owner(QueueOwnerSource::Tail, &queued, &chat).unwrap(),
+                queued
+            );
+        }
     }
 }

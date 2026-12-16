@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, rename, symlink } from 'node:fs/promises';
+import { mkdir, rename, rmdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { effectiveExecutorId } from '../../../contract/executors.js';
-import type { AgentRunFailedMessage, AgentRunFinishedMessage } from '../../../contract/ws-events.js';
+import type { AgentRunFailedMessage, AgentRunFinishedMessage, ChatExecutionControlUpdatedMessage } from '../../../contract/ws-events.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
@@ -292,7 +292,7 @@ describe('native queued agent handoff', () => {
       const { client, directAgents, executionDirs } = fixture;
       const chatId = fixture.newChatId();
       const release = join(executionDirs.project, 'release-literal-turn');
-      const command = 'i=0; while [ ! -f release-literal-turn ] && [ "$i" -lt 300 ]; do i=$((i+1)); sleep 0.1; done';
+      const command = 'i=0; while [ ! -f release-literal-turn ] && [ "$i" -lt 300 ]; do i=$((i+1)); sleep 0.1; done; mkdir next; cd next';
       const first = await client.startChat({
         chatId, projectPath: executionDirs.project, command,
         agentId: 'shell', model: 'sh', permissionMode: 'default', thinkingMode: 'none',
@@ -300,13 +300,18 @@ describe('native queued agent handoff', () => {
         origin: 'interactive', clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
       });
       try {
-        const literal = await client.enqueueNew(chatId, 'Still a literal note');
+        const literal = await client.enqueueNew(chatId, 'printf ran > ran-here');
         const { agentOwnershipEpoch: expectedAgentOwnershipEpoch } = (await client.getChatSnapshot(chatId)).chat;
         const switching = await client.enqueue({
           chatId, clientRequestId: crypto.randomUUID(), content: 'Switch to a conversation',
           handoff: client.directHandoffRequest({ agent: directAgents.openAi, expectedAgentOwnershipEpoch }),
         });
-        const before = (await client.getExecutionControl(chatId)).queue;
+        await client.pauseQueue(chatId);
+        await Bun.write(release, '');
+        await client.waitForTurnTerminal(chatId, first.turnId);
+        const snapshot = await client.getChatSnapshot(chatId);
+        expect(snapshot.chat.projectPath).toBe(join(executionDirs.project, 'next'));
+        const before = snapshot.control.queue;
         expect(before.entries.map(entry => entry.owner?.agentId)).toEqual(['shell', directAgents.openAi.agentId]);
         const move = {
           chatId, clientRequestId: crypto.randomUUID(), entryId: switching.entryId, targetEntryId: literal.entryId,
@@ -317,9 +322,16 @@ describe('native queued agent handoff', () => {
         expect(await rejectionOf(client.moveQueued(move))).toMatchObject(denied);
         expect(await rejectionOf(client.moveQueued(move))).toMatchObject(denied);
         expect((await client.getExecutionControl(chatId)).queue).toEqual(before);
+        if (!before.pause) throw new Error('Expected a manually paused queue');
+        await client.resumeQueue(chatId, before.pause.id);
+        await client.waitForEventCount(
+          (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished' && event.chatId === chatId,
+          3, 'literal command in the settled folder followed by the queued handoff',
+        );
+        expect(await Bun.file(join(executionDirs.project, 'next', 'ran-here')).text()).toBe('ran');
+        expect((await client.getChatSnapshot(chatId)).chat.agentId).toBe(directAgents.openAi.agentId);
       } finally {
         await Bun.write(release, '');
-        await client.waitForTurnTerminal(chatId, first.turnId);
       }
     });
   });
@@ -414,6 +426,106 @@ describe('native queued agent handoff', () => {
     });
   });
 
+  for (const duplicate of [true, false]) {
+    test(`guards ownership before a queued handoff reuses a committed message ID with ${duplicate ? 'matching' : 'different'} content`, async () => {
+      await withIntegrationFixture('queued-agent-handoff-committed-message', async (fixture) => {
+        const { client, directAgents, executionDirs, fakeProviders } = fixture;
+        const chatId = fixture.newChatId();
+        const clientMessageId = crypto.randomUUID();
+        const held = fakeProviders.openAi.holdNext({ lastUserText: 'original input' });
+        try {
+          const first = await client.startDirectChat({
+            chatId, clientMessageId, content: 'original input', projectPath: executionDirs.project, agent: directAgents.openAi,
+          });
+          await held.received;
+          const { agentOwnershipEpoch } = (await client.getChatSnapshot(chatId)).chat;
+          const entry = await client.enqueue({
+            chatId, clientMessageId, clientRequestId: crypto.randomUUID(),
+            content: duplicate ? 'original input' : 'changed input',
+            handoff: client.directHandoffRequest({
+              agent: directAgents.anthropic, expectedAgentOwnershipEpoch: agentOwnershipEpoch,
+            }),
+          });
+          const cursor = client.markEvents();
+          held.releaseText('original response');
+          await client.waitForTurnTerminal(chatId, first.turnId);
+          await client.waitForEvent(
+            (event): event is ChatExecutionControlUpdatedMessage =>
+              event.type === 'chat-execution-control-updated' && event.chatId === chatId &&
+              (event.control.queue.entries.length === 0 || event.control.queue.pause !== null),
+            'settled message identity check', { afterIndex: cursor },
+          );
+          const snapshot = await client.getChatSnapshot(chatId);
+          expect(snapshot.chat).toMatchObject({ agentId: directAgents.openAi.agentId, agentOwnershipEpoch });
+          expect(fakeProviders.anthropic.requests()).toHaveLength(0);
+          if (duplicate) {
+            expect(snapshot.control.queue.entries).toEqual([]);
+            expect(snapshot.control.queue.pause).toBeNull();
+          } else {
+            expect(snapshot.control.queue.pause).toMatchObject({ kind: 'queued-turn-failed', entryId: entry.entryId });
+            expect(snapshot.control.queue.entries.map(item => item.id)).toEqual([entry.entryId]);
+          }
+        } finally {
+          held.releaseText('fixture cleanup');
+        }
+      });
+    });
+  }
+
+  test('resumes the queued turn once a decided handoff recovers from registry failure', async () => {
+    await withIntegrationFixture('queued-agent-handoff-recovery', async (fixture) => {
+      const { client, directAgents, executionDirs, fakeProviders, dirs } = fixture;
+      const chatId = fixture.newChatId();
+      const held = fakeProviders.openAi.holdNext({ lastUserText: 'before recovery' });
+      try {
+        const first = await client.startDirectChat({
+          chatId, content: 'before recovery', projectPath: executionDirs.project, agent: directAgents.openAi,
+        });
+        await held.received;
+        const { agentOwnershipEpoch } = (await client.getChatSnapshot(chatId)).chat;
+        const entry = await client.enqueue({
+          chatId, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), content: 'after recovery',
+          handoff: client.directHandoffRequest({
+            agent: directAgents.anthropic, expectedAgentOwnershipEpoch: agentOwnershipEpoch,
+          }),
+        });
+        await client.pauseQueue(chatId);
+        held.releaseText('first response');
+        await client.waitForTurnTerminal(chatId, first.turnId);
+        const { pause } = (await client.getExecutionControl(chatId)).queue;
+        if (!pause) throw new Error('Expected a manually paused queue');
+        const cursor = client.markEvents();
+        const registry = join(dirs.workspace, 'chats.json');
+        const saved = join(dirs.workspace, 'saved-chats.json');
+        await rename(registry, saved);
+        try {
+          await mkdir(registry);
+          await client.resumeQueue(chatId, pause.id);
+          const failedRecovery = () => fixture.garcon.logs.some(line => line.includes('HANDOFF_RECOVERY_FAILED'));
+          const deadline = performance.now() + 15_000;
+          while (!failedRecovery() && performance.now() < deadline) await Bun.sleep(10);
+          expect(failedRecovery()).toBe(true);
+          expect(fakeProviders.anthropic.requests()).toHaveLength(0);
+          expect((await client.getExecutionControl(chatId)).queue.entries.map(item => item.id)).toEqual([entry.entryId]);
+        } finally {
+          await rmdir(registry);
+          await rename(saved, registry);
+        }
+        await client.waitForEvent(
+          (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished' && event.chatId === chatId,
+          'queued turn after ownership recovery', { afterIndex: cursor },
+        );
+        expect(fakeProviders.anthropic.requests()).toHaveLength(1);
+        const after = await client.getChatSnapshot(chatId);
+        expect(after.chat.agentId).toBe(directAgents.anthropic.agentId);
+        expect(after.control.queue.entries).toEqual([]);
+        expect(after.control.queue.pause).toBeNull();
+      } finally {
+        held.releaseText('fixture cleanup');
+      }
+    });
+  });
+
   test('deduplicates a handoff retry after the queue tail changes', async () => {
     await withIntegrationFixture('queued-agent-handoff-retry', async (fixture) => {
       const { client, directAgents, executionDirs, fakeProviders } = fixture;
@@ -490,7 +602,7 @@ describe('native queued agent handoff', () => {
 });
 
 for (const executionBackend of remoteLaneBackends()) {
-  for (const edit of ['delete', 'move', 'disable'] as const) {
+  for (const edit of ['delete', 'move', 'disable', 'reconnect'] as const) {
     test(`reevaluates an offline queued handoff after ${edit} (${executionBackend})`, async () => {
       let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
       try {
@@ -516,7 +628,7 @@ for (const executionBackend of remoteLaneBackends()) {
                 }),
               });
             const offline = await switchTo(directAgents.anthropic, executorId, executionDirs.project, 'must wait for the worker');
-            const healthy = edit === 'disable' ? null : await switchTo(source, 'local', dirs.project, 'healthy replacement');
+            const healthy = edit === 'disable' || edit === 'reconnect' ? null : await switchTo(source, 'local', dirs.project, 'healthy replacement');
             const cursor = client.markEvents();
             if (!proxy) throw new Error('Expected a remote executor connection');
             const refused = proxy.refuseConnections();
@@ -531,6 +643,18 @@ for (const executionBackend of remoteLaneBackends()) {
             }
             expect(fixture.garcon.logs.some(line => line.includes(waitLog))).toBe(true);
             expect((await client.getExecutionControl(chatId)).queue.pause).toBeNull();
+            if (edit === 'reconnect') {
+              proxy.acceptConnections();
+              await client.waitForEventCount(
+                (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished' && event.chatId === chatId,
+                2, 'queued handoff ran on the reconnected worker', { afterIndex: cursor, timeoutMs: 30_000 },
+              );
+              expect(fakeProviders.anthropic.requests()).toHaveLength(1);
+              const after = await client.getChatSnapshot(chatId);
+              expect(after.chat).toMatchObject({ executorId, agentId: directAgents.anthropic.agentId });
+              expect(after.control.queue.entries).toEqual([]);
+              return;
+            }
             if (!healthy) {
               const text = await client.enqueueNew(chatId, 'offline follow-up');
               const image = await client.enqueue({
