@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { OpenCodeProcessState } from './opencode-process-supervisor.js';
 import { hasNodeErrorCode } from './filesystem-fixture.js';
 import {
   DIRECT_ANTHROPIC_COMPATIBLE_AGENT_ID,
@@ -273,8 +274,52 @@ function setupFailure(error: unknown) {
   return timeout ? { kind: 'timeout', timeoutMs: Number(timeout[1]) } : { kind: 'error' };
 }
 
+function validProcessIdentity(pid: number, ticks: string | null): boolean {
+  return Number.isSafeInteger(pid) && pid > 0 && typeof ticks === 'string' && /^[0-9]{1,20}$/.test(ticks);
+}
+
+async function supervisorOwnership(root: string) {
+  const supervisors = [];
+  for (const owner of ['opencode', 'opencode-local']) {
+    const directory = join(root, owner, 'process-state');
+    const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isFile() || !/^wrapper-[0-9]+\.json$/.test(entry.name)) continue;
+      try {
+        const record: OpenCodeProcessState = JSON.parse(await readFile(join(directory, entry.name), 'utf8'));
+        const { generationId, wrapperPid, wrapperStartTimeTicks, providerPid, providerStartTimeTicks } = record;
+        if (typeof generationId !== 'string' ||
+          !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(generationId) ||
+          !validProcessIdentity(wrapperPid, wrapperStartTimeTicks) || entry.name !== `wrapper-${wrapperPid}.json`) continue;
+        const providerOwnedProcesses = Array.isArray(record.providerOwnedProcesses)
+          ? record.providerOwnedProcesses.flatMap((identity) =>
+            identity && validProcessIdentity(identity.pid, identity.startTimeTicks)
+              ? [{ pid: identity.pid, startTimeTicks: identity.startTimeTicks }] : [])
+          : [];
+        supervisors.push({
+          owner, generationId, wrapperPid, wrapperStartTimeTicks,
+          ...(validProcessIdentity(providerPid, providerStartTimeTicks) ? { providerPid, providerStartTimeTicks } : {}),
+          providerOwnedProcesses,
+        });
+      } catch {
+        continue;
+      }
+    }
+  }
+  return supervisors;
+}
+
 class FixtureSetupDiagnostics {
+  readonly #id = crypto.randomUUID();
   readonly #phases: Array<{ phase: SetupPhase; startedAt: number }> = [];
+
+  async reportStopFailure(root: string): Promise<void> {
+    const path = join(ARTIFACT_ROOT, `fixture-cleanup-${this.#id}.json`);
+    const diagnostic = { failedHook: 'afterGarconStop', supervisors: await supervisorOwnership(root) };
+    await mkdir(ARTIFACT_ROOT, { recursive: true });
+    await writeFile(path, JSON.stringify(diagnostic, null, 2));
+    console.error(`Integration cleanup diagnostics: ${path}`);
+  }
 
   begin(phase: SetupPhase): void {
     this.#phases.push({ phase, startedAt: performance.now() });
@@ -307,7 +352,7 @@ class FixtureSetupDiagnostics {
         websocketEventCount: client.markEvents(),
       },
     };
-    const path = join(ARTIFACT_ROOT, `fixture-setup-${crypto.randomUUID()}.json`);
+    const path = join(ARTIFACT_ROOT, `fixture-setup-${this.#id}.json`);
     await mkdir(ARTIFACT_ROOT, { recursive: true });
     await writeFile(path, JSON.stringify(diagnostic, null, 2));
     console.error(`Integration diagnostics: ${path}`);
@@ -421,7 +466,15 @@ export class IntegrationFixture {
         if (result.status === 'rejected') throw result.reason;
       }
       const afterStop = options.afterGarconStop;
-      if (afterStop) cleanup.push(() => afterStop(executionDirs));
+      if (afterStop) cleanup.push(async () => {
+        try {
+          await afterStop(executionDirs);
+        } catch {
+          await setupDiagnostics.reportStopFailure(root).catch(() => {
+            console.error('Integration fixture afterGarconStop failed and cleanup diagnostics could not be written.');
+          });
+        }
+      });
 
       setupDiagnostics.begin('fake-providers');
       const openAi = FakeOpenAiServer.start();
