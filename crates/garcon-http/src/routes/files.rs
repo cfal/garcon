@@ -43,7 +43,7 @@ use crate::{
 
 use super::{
     executor_target::{CapturedExecutor, capture_executor, query_value},
-    project_path_resolver::{UnavailableProject, check_binding, project_path},
+    project_path_resolver::{ProjectPath, UnavailableProject, check_binding, project_path},
 };
 
 const FILE_LIST_TRUNCATED: &str = "x-garcon-file-list-truncated";
@@ -134,13 +134,13 @@ struct FilesRoutes {
 
 struct ProjectFiles {
     service: Rc<dyn ExecutionFilesService>,
-    path: String,
+    path: ProjectPath,
 }
 
 impl ProjectFiles {
     fn file_target(&self, url: &Url) -> Result<ExecutionFileTarget, DomainError> {
         Ok(ExecutionFileTarget {
-            project_path: self.path.clone(),
+            project_path: self.path.0.clone(),
             file_path: file_path(url)?.0,
         })
     }
@@ -167,7 +167,7 @@ impl FilesRoutes {
             .await?
             .inspect(
                 ExecutionProjectInspectRequest {
-                    project_path: path.clone(),
+                    project_path: path.0.clone(),
                     include_git_repository: None,
                 },
                 Some(ExecutorCallOptions {
@@ -190,7 +190,7 @@ impl FilesRoutes {
         check_binding(&self.registry, target)?;
         Ok(Ok(ProjectFiles {
             service,
-            path: effective_project_key,
+            path: ProjectPath(effective_project_key),
         }))
     }
 
@@ -308,7 +308,7 @@ async fn project_read(
                 .service
                 .list(
                     ExecutionFileListRequest {
-                        project_path: project.path,
+                        project_path: project.path.0,
                     },
                     options,
                 )

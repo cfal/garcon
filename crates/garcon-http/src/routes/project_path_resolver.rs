@@ -12,7 +12,12 @@ use crate::{http_route_types::RouteResult, route_error::RouteError};
 
 use super::executor_target::{CapturedExecutor, query_value};
 
-pub(super) fn project_path(target: &CapturedExecutor, url: &Url) -> Result<String, DomainError> {
+pub(super) struct ProjectPath(pub(super) String);
+
+pub(super) fn project_path(
+    target: &CapturedExecutor,
+    url: &Url,
+) -> Result<ProjectPath, DomainError> {
     match &target.chat {
         Some(chat) if chat.project_path.is_empty() => Err(DomainError::new(
             ErrorCode::VALIDATION_FAILED,
@@ -20,10 +25,10 @@ pub(super) fn project_path(target: &CapturedExecutor, url: &Url) -> Result<Strin
             404,
             false,
         )),
-        Some(chat) => Ok(chat.project_path.clone()),
+        Some(chat) => Ok(ProjectPath(chat.project_path.clone())),
         None => query_value(url, "projectPath")
             .filter(|path| !path.is_empty())
-            .map(|path| path.into_owned())
+            .map(|path| ProjectPath(path.into_owned()))
             .ok_or_else(|| DomainError::new_validation("chatId or projectPath is required")),
     }
 }
@@ -49,13 +54,13 @@ pub(super) fn check_binding(
 }
 
 pub(super) struct UnavailableProject {
-    pub path: String,
+    pub path: ProjectPath,
     pub reason: ProjectUnavailableReason,
 }
 
 impl UnavailableProject {
     pub(crate) fn response(self) -> RouteResult {
-        let path = self.path;
+        let path = self.path.0;
         let (message, status, code) = match self.reason {
             ProjectUnavailableReason::NotFound => (
                 format!("Project path not found: {path}"),
@@ -93,7 +98,7 @@ mod tests {
 
     fn unavailable(reason: ProjectUnavailableReason) -> (StatusCode, Value) {
         let response = UnavailableProject {
-            path: PROJECT.into(),
+            path: ProjectPath(PROJECT.into()),
             reason,
         }
         .response()
@@ -102,6 +107,19 @@ mod tests {
             response.status(),
             garcon_js::json::from_slice(response.body().as_deref().unwrap()).unwrap(),
         )
+    }
+
+    #[test]
+    fn requested_project_keeps_executor_path_spelling() {
+        let target = CapturedExecutor {
+            executor_id: effective_executor_id(None),
+            chat: None,
+        };
+        let mut url = Url::parse("http://localhost/").unwrap();
+        assert!(project_path(&target, &url).is_err());
+        let raw = r" C:\work\folder/../project ";
+        url.query_pairs_mut().append_pair("projectPath", raw);
+        assert_eq!(project_path(&target, &url).unwrap().0, raw);
     }
 
     #[test]
