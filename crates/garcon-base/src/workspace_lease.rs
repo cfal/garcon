@@ -278,10 +278,6 @@ impl MtimePrecision {
     }
 }
 
-thread_local! {
-    static MTIME_PRECISION: Cell<Option<MtimePrecision>> = const { Cell::new(None) };
-}
-
 fn ceil_seconds(ms: i64) -> i64 {
     let remainder = ms.rem_euclid(1_000);
     if remainder == 0 {
@@ -379,9 +375,6 @@ async fn set_open_times(file: fs::File, ms: i64) -> io::Result<()> {
 }
 
 async fn probe_mtime(path: &Path, clock: &dyn Clock) -> io::Result<(i64, MtimePrecision)> {
-    if let Some(precision) = MTIME_PRECISION.get() {
-        return modified_ms(path).await.map(|mtime| (mtime, precision));
-    }
     set_times(path, ceil_seconds(clock.now_ms()).saturating_add(5)).await?;
     let mtime = modified_ms(path).await?;
     let precision = if mtime % 1_000 == 0 {
@@ -389,7 +382,6 @@ async fn probe_mtime(path: &Path, clock: &dyn Clock) -> io::Result<(i64, MtimePr
     } else {
         MtimePrecision::Milliseconds
     };
-    MTIME_PRECISION.set(Some(precision));
     Ok((mtime, precision))
 }
 

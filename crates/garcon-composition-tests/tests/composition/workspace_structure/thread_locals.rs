@@ -23,7 +23,6 @@ const THREAD_LOCALS: [(&str, &[&str]); 37] = [
             "event_loop.rs:SLOW_STEP_REPORTER",
             "panic_containment.rs:CONTAINED_DEPTH,CAPTURED_PANIC",
             "performance_clock.rs:TIME_ORIGIN",
-            "workspace_lease.rs:MTIME_PRECISION",
         ],
     ),
     ("garcon-chats", &[]),
