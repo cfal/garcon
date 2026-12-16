@@ -258,7 +258,7 @@ async fn native_turn_events_publish_rows_before_completion_and_keep_their_captur
                     move |client, event| {
                         if let BufferedClientEvent::Notification(note) = event
                             && let Some(completion) = dispatch_turn_notification(
-                                &registry,
+                                || registry.borrow(),
                                 &NoopLogger,
                                 client,
                                 "2026-02-21T10:00:00.000Z",

@@ -258,7 +258,7 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
         ),
         (
             "garcon-agent-codex/src/app_server/runtime/turn_events.rs",
-            Shape::Expr("registry.borrow().source_for_client_turn(client, thread_id, turn_id)"),
+            Shape::Expr("registry().source_for_client_turn(client, thread_id, turn_id)"),
         ),
         (
             "garcon-agent-codex/src/app_server/operation_routes.rs",

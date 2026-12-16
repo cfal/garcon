@@ -1,4 +1,4 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::Ref, rc::Rc};
 
 use garcon_base::log::AgentLogger;
 use garcon_interface::producer::AgentFinalResponse;
@@ -24,8 +24,8 @@ pub struct CodexObservedTurnCompletion {
     pub final_response: Option<AgentFinalResponse>,
 }
 
-pub fn dispatch_turn_notification(
-    registry: &RefCell<CodexSourceRegistry>,
+pub fn dispatch_turn_notification<'a>(
+    registry: impl Fn() -> Ref<'a, CodexSourceRegistry>,
     logger: &dyn AgentLogger,
     client: &CodexAppServerClient,
     timestamp: &str,
@@ -36,9 +36,7 @@ pub fn dispatch_turn_notification(
     match notification.method.as_str() {
         "turn/started" => {
             let turn_id = params["turn"]["id"].as_str()?;
-            let source = registry
-                .borrow()
-                .session_for_client_thread(client, thread_id);
+            let source = registry().session_for_client_thread(client, thread_id);
             if let Some(source) = source {
                 let operation = source.routes(CodexTurnRoutes::operation_for_start);
                 if source.adopt_turn(turn_id, operation)
@@ -50,9 +48,8 @@ pub fn dispatch_turn_notification(
         }
         "item/completed" | "rawResponseItem/completed" => {
             let turn_id = params["turnId"].as_str()?;
-            let (source, operation) = registry
-                .borrow()
-                .source_for_client_turn(client, thread_id, turn_id)?;
+            let (source, operation) =
+                registry().source_for_client_turn(client, thread_id, turn_id)?;
             if notification.method == "item/completed" {
                 if let Some(item) = read_live_thread_item(&params["item"]) {
                     emit_item(&source, logger, &operation, turn_id, &item, timestamp);
@@ -69,12 +66,10 @@ pub fn dispatch_turn_notification(
         }
         "turn/completed" => {
             let turn_id = params["turn"]["id"].as_str()?;
-            let (source, operation) = registry
-                .borrow()
-                .source_for_client_turn(client, thread_id, turn_id)?;
+            let (source, operation) =
+                registry().source_for_client_turn(client, thread_id, turn_id)?;
             let turn = CodexCompletedTurn::read(turn_id, &params["turn"]);
-            let is_current_source = registry
-                .borrow()
+            let is_current_source = registry()
                 .active(thread_id)
                 .is_some_and(|active| Rc::ptr_eq(&active, &source));
             let (first_completion, is_active, displaced) = source.routes_mut(|routes| {
