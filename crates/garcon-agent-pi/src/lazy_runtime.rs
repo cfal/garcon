@@ -45,14 +45,57 @@ struct PendingOperation {
 }
 
 #[derive(Default)]
+enum Shutdown {
+    #[default]
+    Open,
+    Starting,
+    Shared(SharedProbe<()>),
+}
+
+#[derive(Default)]
+struct Lifecycle {
+    runtime: Option<Rc<dyn PiRuntime>>,
+    pending: Vec<Rc<PendingOperation>>,
+    purge_requested: bool,
+    shutdown: Shutdown,
+}
+
+impl Lifecycle {
+    fn begin_shutdown(&mut self) -> Option<SharedProbe<()>> {
+        if let Shutdown::Shared(probe) = &self.shutdown {
+            return Some(probe.clone());
+        }
+        self.shutdown = Shutdown::Starting;
+        self.cancel_pending(None, None);
+        None
+    }
+
+    fn cancel_pending(&self, agent_session_id: Option<&str>, chat_id: Option<&str>) -> bool {
+        let mut cancelled = false;
+        for pending in &self.pending {
+            if agent_session_id.is_some_and(|id| pending.agent_session_id.as_deref() != Some(id))
+                || chat_id.is_some_and(|id| pending.chat_id != id)
+            {
+                continue;
+            }
+            pending.cancelled.set(true);
+            cancelled = true;
+        }
+        cancelled
+    }
+}
+
+#[derive(Default)]
 struct State {
-    runtime: RefCell<Option<Rc<dyn PiRuntime>>>,
+    lifecycle: RefCell<Lifecycle>,
     loading: InFlightProbes<Rc<dyn PiRuntime>>,
-    pending: RefCell<Vec<Rc<PendingOperation>>>,
-    purge_requested: Cell<bool>,
-    shutdown_requested: Cell<bool>,
     shutdown_loading: InFlightProbes<()>,
-    shutdown: RefCell<Option<SharedProbe<()>>>,
+}
+
+impl State {
+    fn runtime(&self) -> Option<Rc<dyn PiRuntime>> {
+        self.lifecycle.borrow().runtime.clone()
+    }
 }
 
 pub struct LazyPiRuntime {
@@ -87,8 +130,12 @@ impl LazyPiRuntime {
     }
 
     pub async fn abort(&self, agent_session_id: &str) -> ExecutorResult<bool> {
-        let pending = self.cancel_pending(Some(agent_session_id), None);
-        let runtime = self.state.runtime.borrow().clone();
+        let pending = self
+            .state
+            .lifecycle
+            .borrow()
+            .cancel_pending(Some(agent_session_id), None);
+        let runtime = self.state.runtime();
         if let Some(runtime) = runtime {
             return Ok(runtime.abort(agent_session_id).await? || pending);
         }
@@ -97,26 +144,18 @@ impl LazyPiRuntime {
 
     pub fn is_running(&self, agent_session_id: &str) -> bool {
         self.state
-            .runtime
-            .borrow()
-            .as_ref()
+            .runtime()
             .is_some_and(|runtime| runtime.is_running(agent_session_id))
     }
 
     pub fn running_sessions(&self) -> Vec<AgentRunningSession> {
         self.state
-            .runtime
-            .borrow()
-            .as_ref()
+            .runtime()
             .map_or_else(Vec::new, |runtime| runtime.running_sessions())
     }
 
     pub fn capture_steer_target(&self, agent_session_id: &str) -> Option<RuntimeSteerTarget> {
-        self.state
-            .runtime
-            .borrow()
-            .as_ref()?
-            .capture_steer_target(agent_session_id)
+        self.state.runtime()?.capture_steer_target(agent_session_id)
     }
 
     pub async fn steer(&self, request: RuntimeSteerRequest) -> ExecutorResult<AgentSteerResult> {
@@ -136,8 +175,11 @@ impl LazyPiRuntime {
         let Some(agent_session_id) = agent_session_id.filter(|id| !id.is_empty()) else {
             return Ok(());
         };
-        self.cancel_pending(Some(agent_session_id), Some(chat_id));
-        let runtime = self.state.runtime.borrow().clone();
+        self.state
+            .lifecycle
+            .borrow()
+            .cancel_pending(Some(agent_session_id), Some(chat_id));
+        let runtime = self.state.runtime();
         if let Some(runtime) = runtime {
             runtime.release_session(chat_id, agent_session_id).await?;
         }
@@ -145,23 +187,21 @@ impl LazyPiRuntime {
     }
 
     pub fn start_purge_timer(&self) {
-        self.state.purge_requested.set(true);
-        if let Some(runtime) = &*self.state.runtime.borrow() {
+        self.state.lifecycle.borrow_mut().purge_requested = true;
+        if let Some(runtime) = self.state.runtime() {
             runtime.start_purge_timer();
         }
     }
 
     pub async fn shutdown(&self) -> ExecutorResult<()> {
-        let shutdown = self.state.shutdown.borrow().clone();
+        let shutdown = self.state.lifecycle.borrow_mut().begin_shutdown();
         if let Some(shutdown) = shutdown {
             return shutdown.await;
         }
-        self.state.shutdown_requested.set(true);
-        self.cancel_pending(None, None);
         let state = self.state.clone();
         let shutdown = shared_probe(&self.state.shutdown_loading, SHUTDOWN, || {
             async move {
-                let runtime = state.runtime.borrow().clone();
+                let runtime = state.runtime();
                 let runtime = match runtime {
                     Some(runtime) => Some(runtime),
                     None => {
@@ -179,7 +219,7 @@ impl LazyPiRuntime {
             }
             .boxed_local()
         });
-        self.state.shutdown.replace(Some(shutdown.clone()));
+        self.state.lifecycle.borrow_mut().shutdown = Shutdown::Shared(shutdown.clone());
         shutdown.await
     }
 
@@ -193,43 +233,32 @@ impl LazyPiRuntime {
         F: FnOnce(Rc<dyn PiRuntime>) -> Fut,
         Fut: Future<Output = ExecutorResult<T>>,
     {
-        if self.state.shutdown_requested.get() {
-            return Err(cancelled_error().into());
-        }
         let pending = Rc::new(PendingOperation {
             chat_id,
             agent_session_id,
             cancelled: Cell::new(false),
         });
-        self.state.pending.borrow_mut().push(pending.clone());
+        {
+            let mut lifecycle = self.state.lifecycle.borrow_mut();
+            if !matches!(lifecycle.shutdown, Shutdown::Open) {
+                return Err(cancelled_error().into());
+            }
+            lifecycle.pending.push(pending.clone());
+        }
         let guard = PendingGuard {
             state: &self.state,
             pending: &pending,
         };
         let runtime = self.get_runtime().await?;
-        if pending.cancelled.get() || self.state.shutdown_requested.get() {
+        if pending.cancelled.get() {
             return Err(cancelled_error().into());
         }
         drop(guard);
         operation(runtime).await
     }
 
-    fn cancel_pending(&self, agent_session_id: Option<&str>, chat_id: Option<&str>) -> bool {
-        let mut cancelled = false;
-        for pending in &*self.state.pending.borrow() {
-            if agent_session_id.is_some_and(|id| pending.agent_session_id.as_deref() != Some(id))
-                || chat_id.is_some_and(|id| pending.chat_id != id)
-            {
-                continue;
-            }
-            pending.cancelled.set(true);
-            cancelled = true;
-        }
-        cancelled
-    }
-
     async fn get_runtime(&self) -> ExecutorResult<Rc<dyn PiRuntime>> {
-        let runtime = self.state.runtime.borrow().clone();
+        let runtime = self.state.runtime();
         if let Some(runtime) = runtime {
             microtask_hop().await;
             return Ok(runtime);
@@ -242,8 +271,12 @@ impl LazyPiRuntime {
                 let loaded = loading.await;
                 microtask_hop().await;
                 let runtime = loaded?;
-                state.runtime.replace(Some(runtime.clone()));
-                if state.purge_requested.get() {
+                let purge = {
+                    let mut lifecycle = state.lifecycle.borrow_mut();
+                    lifecycle.runtime = Some(runtime.clone());
+                    lifecycle.purge_requested
+                };
+                if purge {
                     runtime.start_purge_timer();
                 }
                 Ok(runtime)
@@ -262,8 +295,9 @@ struct PendingGuard<'a> {
 impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
         self.state
-            .pending
+            .lifecycle
             .borrow_mut()
+            .pending
             .retain(|item| !Rc::ptr_eq(item, self.pending));
     }
 }

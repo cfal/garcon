@@ -23,6 +23,7 @@ use tokio::{sync::oneshot, task::LocalSet};
 struct Runtime {
     calls: RefCell<Vec<String>>,
     active: RefCell<Option<oneshot::Receiver<()>>>,
+    reenter: RefCell<std::rc::Weak<LazyPiRuntime>>,
     stopping: RefCell<Option<oneshot::Receiver<()>>>,
 }
 
@@ -99,6 +100,12 @@ impl PiRuntime for Runtime {
 
     async fn shutdown(&self) -> ExecutorResult<()> {
         self.record("shutdown".into());
+        if let Some(runtime) = self.reenter.take().upgrade() {
+            assert_aborted(runtime.start_session(start("reentrant")).await);
+            let nested = runtime.shutdown();
+            tokio::pin!(nested);
+            assert!(poll!(&mut nested).is_pending());
+        }
         let held = self.stopping.take();
         if let Some(held) = held {
             held.await?;
@@ -413,6 +420,24 @@ async fn aborts_an_active_runtime_turn_while_cancelling_a_matching_queued_turn()
                 *loaded.calls.borrow(),
                 ["start:initial", "run:pi-session:active", "abort:pi-session",]
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shutdown_closes_admission_before_reentrant_runtime_calls() {
+    LocalSet::new()
+        .run_until(async {
+            let loaded = Rc::new(Runtime::default());
+            let (runtime, loads) = ready(&loaded);
+            let runtime = Rc::new(runtime);
+            runtime.start_session(start("initial")).await.unwrap();
+            loaded.reenter.replace(Rc::downgrade(&runtime));
+            runtime.shutdown().await.unwrap();
+            runtime.shutdown().await.unwrap();
+            assert_aborted(runtime.start_session(start("late")).await);
+            assert_eq!(loads.get(), 1);
+            assert_eq!(*loaded.calls.borrow(), ["start:initial", "shutdown"]);
         })
         .await;
 }
