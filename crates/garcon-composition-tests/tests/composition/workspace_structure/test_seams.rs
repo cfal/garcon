@@ -31,7 +31,7 @@ const TEST_SEAMS: [(&str, [usize; 3]); 37] = [
     ("garcon-executor", [1, 0, 3]),
     ("garcon-http", [5, 0, 4]),
     ("garcon-interface", [0, 0, 1]),
-    ("garcon-ipc", [2, 0, 0]),
+    ("garcon-ipc", [0, 0, 0]),
     ("garcon-js", [0, 0, 0]),
     ("garcon-ledger", [14, 1, 59]),
     ("garcon-link", [0, 0, 16]),

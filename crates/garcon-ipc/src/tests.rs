@@ -160,7 +160,10 @@ async fn contended_name_preserves_the_incumbent_and_can_be_rebound() {
     assert_eq!(connected.unwrap().generation, incumbent.generation());
     incumbent.close().await.unwrap();
     assert!(!endpoint.is_present().await.unwrap());
-    endpoint.listen().await.unwrap().close().await.unwrap();
+    let replacement = endpoint.listen().await.unwrap();
+    assert_ne!(replacement.generation(), pinned);
+    replacement.close().await.unwrap();
+    assert!(!endpoint.is_present().await.unwrap());
 }
 
 #[test]
