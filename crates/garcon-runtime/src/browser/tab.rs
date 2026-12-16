@@ -60,7 +60,50 @@ pub(super) struct DocumentState {
     pub frames: HashMap<String, String>,
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum Metadata {
+    #[default]
+    Idle,
+    Dirty,
+    Coalescing,
+}
+
+#[derive(Default)]
+pub(super) struct DeliveryState {
+    metadata: Metadata,
+    pub history_armed: bool,
+    pub history_revision: u64,
+}
+
+impl DeliveryState {
+    pub(super) fn queue_metadata(&mut self) -> bool {
+        std::mem::replace(&mut self.metadata, Metadata::Dirty) == Metadata::Idle
+    }
+
+    pub(super) fn consume_metadata(&mut self) -> bool {
+        if self.metadata != Metadata::Dirty {
+            return false;
+        }
+        self.metadata = Metadata::Coalescing;
+        true
+    }
+
+    pub(super) fn finish_metadata(&mut self) -> bool {
+        if self.metadata == Metadata::Dirty {
+            return false;
+        }
+        self.metadata = Metadata::Idle;
+        true
+    }
+
+    pub(super) fn queue_history(&mut self) -> bool {
+        self.history_revision += 1;
+        !std::mem::replace(&mut self.history_armed, true)
+    }
+}
+
 pub(super) struct Tab {
+    pub delivery: RefCell<DeliveryState>,
     pub document: RefCell<DocumentState>,
     pub ownership: RefCell<TabOwnership>,
     pub id: String,
@@ -81,10 +124,6 @@ pub(super) struct Tab {
     pub dialog_origin: RefCell<Option<(String, String)>>,
     pub dialog_generation: Cell<u64>,
     pub prompt_default: RefCell<Option<String>>,
-    pub metadata_dirty: Cell<bool>,
-    pub metadata_armed: Cell<bool>,
-    pub history_armed: Cell<bool>,
-    pub history_revision: Cell<u64>,
     pub screencast_lock: tokio::sync::Mutex<()>,
     pub screencast_quality: Cell<usize>,
     pub reducing_capture: Cell<bool>,
@@ -136,6 +175,7 @@ impl Tab {
             BrowserOpener::Agent => BrowserHolder::Agent,
         };
         let tab = Tab {
+            delivery: RefCell::default(),
             document: RefCell::new(DocumentState {
                 frames: HashMap::from([(target_id.clone(), "about:blank".into())]),
                 ..Default::default()
@@ -172,10 +212,6 @@ impl Tab {
             dialog_origin: RefCell::default(),
             dialog_generation: Cell::default(),
             prompt_default: RefCell::default(),
-            metadata_dirty: Cell::default(),
-            metadata_armed: Cell::default(),
-            history_armed: Cell::default(),
-            history_revision: Cell::default(),
             screencast_lock: tokio::sync::Mutex::new(()),
             screencast_quality: Cell::new(0),
             reducing_capture: Cell::default(),
@@ -375,6 +411,18 @@ mod tests {
         BrowserActor::Agent {
             policy: BrowserAgentPolicy::default(),
         }
+    }
+
+    #[test]
+    fn metadata_queued_during_delivery_reuses_the_active_sender() {
+        let tab = tab(BrowserOpener::User);
+        assert!(tab.delivery.borrow_mut().queue_metadata());
+        assert!(tab.delivery.borrow_mut().consume_metadata());
+        assert!(!tab.delivery.borrow_mut().queue_metadata());
+        assert!(!tab.delivery.borrow_mut().finish_metadata());
+        assert!(tab.delivery.borrow_mut().consume_metadata());
+        assert!(tab.delivery.borrow_mut().finish_metadata());
+        assert!(tab.delivery.borrow_mut().queue_metadata());
     }
 
     #[test]

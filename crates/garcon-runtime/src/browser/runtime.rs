@@ -368,8 +368,7 @@ impl BrowserRuntime {
     }
 
     pub(super) fn metadata_changed(&self, tab: &Rc<Tab>) {
-        tab.metadata_dirty.set(true);
-        if tab.metadata_armed.replace(true) {
+        if !tab.delivery.borrow_mut().queue_metadata() {
             return;
         }
         let owner = Rc::downgrade(&self.0);
@@ -380,8 +379,8 @@ impl BrowserRuntime {
                 let (Some(inner), Some(tab)) = (owner.upgrade(), tab.upgrade()) else {
                     return;
                 };
-                if tab.is_closed() || !tab.metadata_dirty.replace(false) {
-                    tab.metadata_armed.set(false);
+                if !tab.delivery.borrow_mut().consume_metadata() || tab.is_closed() {
+                    tab.delivery.borrow_mut().finish_metadata();
                     return;
                 }
                 let runtime = BrowserRuntime(inner);
@@ -392,11 +391,10 @@ impl BrowserRuntime {
                 let sinks: Vec<_> = runtime.0.state.borrow().sinks.values().cloned().collect();
                 for sink in sinks {
                     if !sink.offer_metadata(&event) {
-                        tab.metadata_dirty.set(true);
+                        tab.delivery.borrow_mut().queue_metadata();
                     }
                 }
-                if !tab.metadata_dirty.get() {
-                    tab.metadata_armed.set(false);
+                if tab.delivery.borrow_mut().finish_metadata() {
                     return;
                 }
             }
@@ -404,7 +402,7 @@ impl BrowserRuntime {
     }
 
     pub(super) fn emit_tab(&self, tab: &Tab) {
-        tab.metadata_dirty.set(false);
+        tab.delivery.borrow_mut().consume_metadata();
         if tab.is_closed() {
             return;
         }
@@ -1200,8 +1198,7 @@ impl BrowserRuntime {
     }
 
     fn refresh_history(&self, tab: &Rc<Tab>) {
-        tab.history_revision.set(tab.history_revision.get() + 1);
-        if tab.history_armed.replace(true) {
+        if !tab.delivery.borrow_mut().queue_history() {
             return;
         }
         let runtime = self.clone();
@@ -1209,18 +1206,18 @@ impl BrowserRuntime {
         spawn_local(async move {
             while !tab.is_closed() {
                 tokio::time::sleep(Duration::from_millis(100)).await;
-                let revision = tab.history_revision.get();
+                let revision = tab.delivery.borrow().history_revision;
                 runtime.update_history(&tab).await;
-                if revision == tab.history_revision.get() {
+                if revision == tab.delivery.borrow().history_revision {
                     break;
                 }
             }
-            tab.history_armed.set(false);
+            tab.delivery.borrow_mut().history_armed = false;
         });
     }
 
     async fn update_history(&self, tab: &Rc<Tab>) {
-        let revision = tab.history_revision.get();
+        let revision = tab.delivery.borrow().history_revision;
         let Ok(connection) = self.connection(tab) else {
             return;
         };
@@ -1234,7 +1231,7 @@ impl BrowserRuntime {
         else {
             return;
         };
-        if revision != tab.history_revision.get() || tab.is_closed() {
+        if revision != tab.delivery.borrow().history_revision || tab.is_closed() {
             return;
         }
         let index = history["currentIndex"].as_i64().unwrap_or_default();
