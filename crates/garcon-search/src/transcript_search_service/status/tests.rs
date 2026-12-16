@@ -38,21 +38,15 @@ thread_local! {
         const { RefCell::new(None) };
     static RETRY_REPLIES: RefCell<Option<mpsc::UnboundedSender<IndexerCommand>>> =
         const { RefCell::new(None) };
-    static RETRY_TIMERS: RefCell<Option<mpsc::UnboundedSender<Instant>>> =
-        const { RefCell::new(None) };
-    static INLINE_COUNTS: Cell<Option<SearchStatusCounts>> = const { Cell::new(None) };
 }
 
-pub(super) fn take_inline_counts() -> Option<SearchStatusCounts> {
-    INLINE_COUNTS.with(Cell::take)
-}
-
-pub(super) fn retry_scheduled(deadline: Instant) {
-    RETRY_TIMERS.with_borrow(|slot| {
-        if let Some(timers) = slot {
-            let _ = timers.send(deadline);
+async fn retry_deadline(service: &TranscriptSearchService) -> Instant {
+    loop {
+        if let Some(retry) = &service.state.borrow().status.retry {
+            return retry.deadline;
         }
-    });
+        yield_now().await;
+    }
 }
 
 fn hold_startup_replies(epoch: u64) -> io::Result<IndexerWorker> {
@@ -207,7 +201,7 @@ async fn finish_retry_shutdown(
         .clone()
         .expect("shutdown must start with an armed count retry");
     tokio::join!(shutdown, async {
-        retry.cancelled().await;
+        retry.timer.cancelled().await;
         tokio::time::resume();
     });
     tokio::time::pause();
@@ -458,13 +452,18 @@ async fn inline_count_snapshot_includes_progress_before_first_row() {
             let service = service(dir.path(), Rc::new(RecordingLogger::default()));
             service.enable(&CancellationToken::new()).await.unwrap();
             eventually(|| service.status().phase == TranscriptSearchPhase::Degraded).await;
-            INLINE_COUNTS.with(|counts| {
-                counts.set(Some(SearchStatusCounts {
-                    pending: 1,
-                    backlog_rows: 2,
-                    ..empty_counts()
-                }))
-            });
+            let completed = Rc::new(Cell::new(false));
+            service.state.borrow_mut().status.inline_counts = Some(Box::new({
+                let completed = completed.clone();
+                move || {
+                    assert!(!completed.replace(true));
+                    SearchStatusCounts {
+                        pending: 1,
+                        backlog_rows: 2,
+                        ..empty_counts()
+                    }
+                }
+            }));
             let (first, head) = oneshot::channel();
             let (last, tail) = oneshot::channel();
             let (entered, source) = oneshot::channel();
@@ -477,10 +476,7 @@ async fn inline_count_snapshot_includes_progress_before_first_row() {
                 .await
                 .expect("first row source was not entered")
                 .unwrap();
-            assert!(
-                take_inline_counts().is_none(),
-                "counts did not complete inline"
-            );
+            assert!(completed.get(), "counts did not complete inline");
             let progress = service.state.borrow().ingest.progress.unwrap();
             assert_eq!((progress.position, progress.total), (0, 2));
             assert_eq!(
@@ -554,8 +550,6 @@ async fn repeated_count_readback_failure_recovers_without_an_external_trigger() 
         .run_until(paused_status_test(&stage, async {
             let dir = directory();
             let (service, mut held) = held_count_service(dir.path());
-            let (timers, mut armed) = mpsc::unbounded_channel();
-            RETRY_TIMERS.with(|slot| slot.replace(Some(timers)));
             let (published, mut statuses) = mpsc::unbounded_channel();
             let _listener = service.on_status_changed(Rc::new(move |status| {
                 published.send(status.clone()).unwrap();
@@ -588,7 +582,7 @@ async fn repeated_count_readback_failure_recovers_without_an_external_trigger() 
             for delay in [1, 5] {
                 reply_counts(held.recv().await.unwrap(), None);
                 stage.set("count retry deadline");
-                let deadline = armed.recv().await.unwrap();
+                let deadline = retry_deadline(&service).await;
                 assert_eq!(
                     deadline.duration_since(Instant::now()),
                     Duration::from_secs(delay)
@@ -641,7 +635,7 @@ async fn repeated_count_readback_failure_recovers_without_an_external_trigger() 
             stage.set("count request after recovery");
             reply_counts(held.recv().await.unwrap(), None);
             stage.set("reset count retry deadline");
-            let deadline = armed.recv().await.unwrap();
+            let deadline = retry_deadline(&service).await;
             assert_eq!(
                 deadline.duration_since(Instant::now()),
                 Duration::from_secs(1)
@@ -668,8 +662,6 @@ async fn cancelled_lifecycle_drops_held_count_retry(disable: bool) {
         .run_until(paused_status_test(&stage, async {
             let dir = directory();
             let (service, mut held) = held_count_service(dir.path());
-            let (timers, mut armed) = mpsc::unbounded_channel();
-            RETRY_TIMERS.with(|slot| slot.replace(Some(timers)));
             let signal = CancellationToken::new();
             service.enable(&signal).await.unwrap();
             let delays: &[u64] = if disable { &[1, 5, 30, 30] } else { &[1] };
@@ -677,7 +669,7 @@ async fn cancelled_lifecycle_drops_held_count_retry(disable: bool) {
                 stage.set("count request before lifecycle cancellation");
                 reply_counts(held.recv().await.unwrap(), None);
                 stage.set("count retry deadline before lifecycle cancellation");
-                let deadline = armed.recv().await.unwrap();
+                let deadline = retry_deadline(&service).await;
                 assert_eq!(
                     deadline.duration_since(Instant::now()),
                     Duration::from_secs(delay)

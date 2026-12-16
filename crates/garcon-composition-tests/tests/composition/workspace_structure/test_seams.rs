@@ -39,7 +39,7 @@ const TEST_SEAMS: [(&str, [usize; 3]); 37] = [
     ("garcon-pull-request-reviews", [0, 0, 1]),
     ("garcon-remote-client", [0, 0, 12]),
     ("garcon-runtime", [15, 0, 3]),
-    ("garcon-search", [3, 0, 0]),
+    ("garcon-search", [0, 0, 0]),
     ("garcon-stores", [3, 0, 22]),
     ("garcon-tls", [0, 0, 0]),
     ("garcon-workflows", [0, 0, 0]),
