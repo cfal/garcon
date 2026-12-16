@@ -26,8 +26,14 @@ use garcon_base::{
     stored_json::parse_stored_json,
     subscription::Subscription,
 };
-use garcon_contract::{chat_activity::ChatRunOutcome, chat_id::ChatId, chat_types::ChatMessage};
-use garcon_js::{Clock, InvalidTimeValue, SystemClock, to_iso_string, utf16};
+use garcon_contract::{
+    chat_activity::ChatRunOutcome,
+    chat_id::ChatId,
+    chat_types::{ChatMessage, ChatProcessingPhase},
+};
+use garcon_js::{
+    Clock, InvalidTimeValue, SystemClock, date_parse::date_parse, to_iso_string, utf16,
+};
 use garcon_ledger::store::LedgerPin;
 use garcon_stores::persistence::{DetachedWrites, Persistence};
 use indexmap::IndexMap;
@@ -302,6 +308,28 @@ impl MetadataIndex {
 
     pub fn begin_run_attempt(&self, chat_id: &ChatId, run_id: &str) {
         self.outcomes.begin(chat_id, run_id);
+        let prior = self
+            .validated_metadata()
+            .get(chat_id)
+            .and_then(|entry| entry.last_activity.as_deref())
+            .and_then(date_parse);
+        let now = self.options.clock.now_ms();
+        self.outcomes
+            .advance_order(chat_id, now.max(prior.unwrap_or(now)));
+    }
+
+    pub fn record_active_input(&self, chat_id: &ChatId) {
+        self.outcomes
+            .advance_order(chat_id, self.options.clock.now_ms());
+    }
+
+    pub fn active_order_at(
+        &self,
+        chat_id: &ChatId,
+        phase: Option<ChatProcessingPhase>,
+    ) -> Option<String> {
+        phase?;
+        to_iso_string(self.outcomes.order_ms(chat_id)?).ok()
     }
 
     pub fn delete_chat_activity(&self, chat_id: &ChatId) {

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
+import type { ChatActivityUpdatedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { codexLedgerPath, codexRowValue, readCodexLedger } from '../../support/codex-ledger-probe.js';
 import { withTimeout } from '../../support/deferred.js';
@@ -72,6 +72,8 @@ describe('scripted Codex strict steering', () => {
         { afterIndex: firstCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
 
+      const orderAt = async () => (await fixture.client.listChats()).sessions[0].activity.activeOrderAt;
+      expect(await orderAt()).toBe(first.chat?.activity.activeOrderAt);
       await fixture.client.enqueueNew(chatId, futurePrompt);
       const paused = await fixture.client.pauseQueue(chatId);
       expect(paused.control.queue.entries.map((entry) => entry.content)).toEqual([futurePrompt]);
@@ -84,8 +86,18 @@ describe('scripted Codex strict steering', () => {
         content: steerPrompt,
       };
 
+      const steerCursor = fixture.client.markEvents();
       const steered = await fixture.client.steer(request);
+      const afterSteer = await orderAt();
+      expect(afterSteer).toBeString();
+      await fixture.client.waitForEvent(
+        (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated' && event.chatId === chatId
+          && event.activeOrderAt === afterSteer,
+        'steer activity matches the refreshed list',
+        { afterIndex: steerCursor },
+      );
       const duplicate = await fixture.client.steer(request);
+      expect(await orderAt()).toBe(afterSteer);
 
       expect(steered.turnId).toBe(firstTurnId);
       expect(duplicate).toMatchObject({ status: 'duplicate', turnId: firstTurnId });

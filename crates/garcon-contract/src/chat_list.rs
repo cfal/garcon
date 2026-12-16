@@ -64,6 +64,8 @@ pub enum ChatOrderGroup {
 pub struct ChatListActivity {
     pub created_at: Option<String>,
     pub last_activity_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_order_at: Option<String>,
     pub last_read_at: Option<String>,
 }
 
@@ -180,6 +182,7 @@ struct EntryFields {
 struct ActivityFields {
     created_at: EntryField<Option<String>>,
     last_activity_at: EntryField<Option<String>>,
+    active_order_at: EntryField<String>,
     last_read_at: EntryField<Option<String>>,
 }
 
@@ -260,6 +263,9 @@ fn parse_chat_list_entry(value: &Value) -> Result<ChatListEntry, ChatListContrac
         last_activity_at: activity
             .last_activity_at
             .required("activity.lastActivityAt")?,
+        active_order_at: activity
+            .active_order_at
+            .optional("activity.activeOrderAt")?,
         last_read_at: activity.last_read_at.required("activity.lastReadAt")?,
     };
     let preview = entry.preview.required("preview")?;

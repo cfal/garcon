@@ -33,6 +33,7 @@ export interface ChatListEntry {
   activity: {
     createdAt: string | null;
     lastActivityAt: string | null;
+    activeOrderAt?: string;
     lastReadAt: string | null;
   };
   preview: {
@@ -128,6 +129,9 @@ function parseChatListEntry(value: unknown, index: number): ChatListEntry {
     value.activity.lastActivityAt,
     `${field('activity')}.lastActivityAt`,
   );
+  const activeOrderAt = value.activity.activeOrderAt === undefined
+    ? undefined
+    : requireString(value.activity.activeOrderAt, `${field('activity')}.activeOrderAt`);
   const lastReadAt = nullableTimestamp(value.activity.lastReadAt, `${field('activity')}.lastReadAt`);
   if (!isRecord(value.preview)) fail(field('preview'));
   const lastMessage = requireString(value.preview.lastMessage, `${field('preview')}.lastMessage`);
@@ -175,7 +179,7 @@ function parseChatListEntry(value: unknown, index: number): ChatListEntry {
     projectPath,
     orderGroup,
     tags,
-    activity: { createdAt, lastActivityAt, lastReadAt },
+    activity: { createdAt, lastActivityAt, lastReadAt, ...(activeOrderAt === undefined ? {} : { activeOrderAt }) },
     preview: { lastMessage, ...(firstMessage === undefined ? {} : { firstMessage }) },
     isPinned,
     isArchived,

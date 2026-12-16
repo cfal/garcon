@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, test } from 'bun:test';
 import type {
   AgentRunFailedMessage,
+  ChatActivityUpdatedMessage,
   ChatMessagesMessage,
   ChatSessionStoppedMessage,
 } from '../../../contract/ws-events.js';
@@ -58,7 +59,22 @@ describe('queue lifecycle', () => {
         clientRequestId: queueRequestId,
         clientMessageId: crypto.randomUUID(),
       };
+      const orderAt = async () => {
+        const { activity } = (await fixture.client.listChats()).sessions[0];
+        if (!activity.activeOrderAt) throw new Error('Expected an active turn in the chat list');
+        return activity.activeOrderAt;
+      };
+      const initial = await orderAt();
+      const afterIndex = fixture.client.markEvents();
       const queuedB = await fixture.client.enqueue(queueRequest);
+      const queued = await orderAt();
+      expect(Date.parse(queued)).toBeGreaterThanOrEqual(Date.parse(initial));
+      await fixture.client.waitForEvent(
+        (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated'
+          && event.chatId === chatId && event.activeOrderAt === queued,
+        'accepted queue input advances the running chat',
+        { afterIndex },
+      );
       const duplicateB = await fixture.client.enqueue(queueRequest);
       expect(duplicateB).toMatchObject({
         status: 'duplicate',
@@ -84,9 +100,19 @@ describe('queue lifecycle', () => {
       ]);
       expect(fixture.fakeProviders.openAi.requests().map((request) => request.lastUserText)).toEqual(['fifo-a']);
 
+      const beforeDequeue = await orderAt();
+      const dequeueCursor = fixture.client.markEvents();
       heldA.releaseEcho();
       expect((await fixture.client.waitForTurnTerminal(chatId, acceptedA.turnId)).type).toBe('agent-run-finished');
       await heldB.received;
+      const dequeued = await orderAt();
+      expect(Date.parse(dequeued)).toBeGreaterThanOrEqual(Date.parse(beforeDequeue));
+      await fixture.client.waitForEvent(
+        (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated'
+          && event.chatId === chatId && event.activeOrderAt === dequeued,
+        'next queued turn publishes a fresh ordering timestamp',
+        { afterIndex: dequeueCursor },
+      );
       heldB.releaseEcho();
       await heldC.received;
       await waitForQueuedInputCommit(fixture.client, chatId, 'fifo-c');

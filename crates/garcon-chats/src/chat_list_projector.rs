@@ -161,7 +161,13 @@ impl ChatListProjector {
         let previews = self.0.metadata.validated_metadata();
         let metadata = previews.get(chat_id);
         let summary = self.summary(chat_id, session, metadata)?;
-        Ok(Some(list_entry(summary, session, metadata, group)))
+        Ok(Some(list_entry(
+            &self.0.metadata,
+            summary,
+            session,
+            metadata,
+            group,
+        )))
     }
 
     pub(crate) fn metadata_only_title(&self, chat_id: &ChatId) -> String {
@@ -198,6 +204,7 @@ impl ChatListProjector {
                 Ok((
                     id.as_str(),
                     list_entry(
+                        &self.0.metadata,
                         summary,
                         session,
                         metadata,
@@ -266,6 +273,7 @@ impl ChatListProjector {
 }
 
 fn list_entry(
+    index: &MetadataIndex,
     summary: ChatSummaryProjection,
     session: &ChatRegistryEntry,
     metadata: Option<&ChatMetadata>,
@@ -285,6 +293,7 @@ fn list_entry(
     .to_owned();
     let last_read_at = session.last_read_at.as_deref().map(str::to_owned);
     let last_activity_at = chat.activity.last_activity_at;
+    let active_order_at = index.active_order_at(&chat.id, processing_phase);
     let is_unread = nonempty(last_activity_at.as_deref()).is_some_and(|activity| {
         nonempty(last_read_at.as_deref()).is_none_or(|read| utf16::cmp(activity, read).is_gt())
     });
@@ -322,6 +331,7 @@ fn list_entry(
         activity: ChatListActivity {
             created_at: chat.activity.created_at,
             last_activity_at,
+            active_order_at,
             last_read_at,
         },
         preview: ChatListPreview {

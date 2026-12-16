@@ -661,7 +661,11 @@ impl ServerEventWiring {
             self.deps.metadata.get_run_outcome(chat_id),
         );
         (self.deps.publish)(ServerWsMessage::ChatActivityUpdated(
-            ChatActivityUpdatedMessage::new(chat_id.to_string(), status),
+            ChatActivityUpdatedMessage::new(
+                chat_id.to_string(),
+                status,
+                self.deps.metadata.active_order_at(chat_id, phase),
+            ),
         ))
     }
 }

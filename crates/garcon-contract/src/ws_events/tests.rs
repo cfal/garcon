@@ -29,6 +29,11 @@ fn round_trips_every_chat_activity_status_and_rejects_absent_or_unknown_values()
         event["activityStatus"] = status;
         round_trip(event.clone(), EventKey::ChatActivityUpdated);
     }
+    event["activeOrderAt"] = json!("2026-07-10T09:00:00.000Z");
+    round_trip(event.clone(), EventKey::ChatActivityUpdated);
+    event["activeOrderAt"] = json!(42);
+    rejects(event.clone());
+    event.as_object_mut().unwrap().remove("activeOrderAt");
     for status in [json!("idle"), json!(true), json!(1)] {
         event["activityStatus"] = status;
         rejects(event.clone());
