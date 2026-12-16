@@ -2,13 +2,11 @@ use garcon_js::{trim, utf16};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::queue_state::{
-    ChatQueueState, canonical_iso_timestamp, empty_chat_queue_state, parse_chat_queue_state,
-};
+use crate::queue_state::{ChatQueueState, canonical_iso_timestamp, empty_chat_queue_state};
 use crate::strict_json;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", try_from = "ControlFields")]
 pub struct ChatExecutionControlState {
     pub server_instance_id: String,
     pub queue: ChatQueueState,
@@ -42,24 +40,32 @@ pub fn empty_chat_execution_control_state(server_instance_id: &str) -> ChatExecu
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ControlFields {
+    queue: ChatQueueState,
     server_instance_id: String,
     version: u64,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     updated_at: Option<String>,
 }
 
-pub fn parse_chat_execution_control_state(value: &Value) -> Option<ChatExecutionControlState> {
-    let fields: ControlFields = strict_json::decode(value).ok()?;
-    server_instance_id(&fields.server_instance_id)?;
-    if let Some(timestamp) = &fields.updated_at {
-        canonical_iso_timestamp(timestamp)?;
+impl TryFrom<ControlFields> for ChatExecutionControlState {
+    type Error = &'static str;
+
+    fn try_from(fields: ControlFields) -> Result<Self, Self::Error> {
+        server_instance_id(&fields.server_instance_id).ok_or("invalid server instance")?;
+        if let Some(timestamp) = &fields.updated_at {
+            canonical_iso_timestamp(timestamp).ok_or("invalid control timestamp")?;
+        }
+        Ok(Self {
+            server_instance_id: fields.server_instance_id,
+            queue: fields.queue,
+            version: fields.version,
+            updated_at: fields.updated_at,
+        })
     }
-    Some(ChatExecutionControlState {
-        server_instance_id: fields.server_instance_id,
-        queue: parse_chat_queue_state(&value["queue"])?,
-        version: fields.version,
-        updated_at: fields.updated_at,
-    })
+}
+
+pub fn parse_chat_execution_control_state(value: &Value) -> Option<ChatExecutionControlState> {
+    strict_json::decode(value).ok()
 }
 
 #[cfg(test)]

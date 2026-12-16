@@ -2,55 +2,77 @@ use std::sync::LazyLock;
 
 use garcon_js::trim;
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::Value;
 
+use crate::strict_json;
 use crate::{
     chat_command_contracts::AgentHandoffTarget,
-    chat_execution_command_parsing::parse_agent_handoff_target, ws_value_parsing::non_negative_int,
+    chat_execution_command_parsing::parse_agent_handoff_target, request_json::RequestJson,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum QueueEntryKind {
     Turn,
     Steer,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueEntryAttachment {
     pub name: String,
+    #[serde(deserialize_with = "nonempty")]
     pub mime_type: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueEntry {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "handoff_message_id",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub handoff_message_id: Option<String>,
+    #[serde(deserialize_with = "trimmed_id")]
     pub id: String,
     pub content: String,
     pub kind: QueueEntryKind,
     pub attachments: Vec<QueueEntryAttachment>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "queue_owner",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub owner: Option<AgentHandoffTarget>,
+    #[serde(deserialize_with = "positive_revision")]
     pub revision: u64,
+    #[serde(deserialize_with = "nonempty")]
     pub created_at: String,
+    #[serde(deserialize_with = "nonempty")]
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentlyDispatchedQueueEntry {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "handoff_message_id",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub handoff_message_id: Option<String>,
+    #[serde(deserialize_with = "nonempty")]
     pub entry_id: String,
+    #[serde(deserialize_with = "positive_revision")]
     pub revision: u64,
+    #[serde(deserialize_with = "nonempty")]
     pub dispatched_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "PauseFields")]
 pub struct QueuePause {
     pub id: String,
     #[serde(flatten)]
@@ -93,12 +115,15 @@ pub enum AutomaticQueuePauseKind {
     CompletionUncertain,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatQueueState {
     pub entries: Vec<QueueEntry>,
+    #[serde(deserialize_with = "steering_entry_id")]
     pub steering_entry_id: Option<String>,
+    #[serde(deserialize_with = "recently_dispatched")]
     pub recently_dispatched: Vec<RecentlyDispatchedQueueEntry>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub pause: Option<QueuePause>,
     pub reorder_revision: u64,
 }
@@ -115,19 +140,29 @@ pub fn empty_chat_queue_state() -> ChatQueueState {
     }
 }
 
-fn nonempty(value: &Value) -> Option<&str> {
-    value.as_str().filter(|text| !text.is_empty())
+fn nonempty<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let text = String::deserialize(d)?;
+    if text.is_empty() {
+        return Err(D::Error::custom("empty queue field"));
+    }
+    Ok(text)
 }
 
-fn parse_queue_entry_attachment(value: &Value) -> Option<QueueEntryAttachment> {
-    let item = value.as_object()?;
-    let name = item.get("name")?.as_str()?.to_owned();
-    let mime_type = nonempty(item.get("mimeType")?)?.to_owned();
-    Some(QueueEntryAttachment { name, mime_type })
+fn trimmed_id<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let text = String::deserialize(d)?;
+    let id = trim(&text);
+    if id.is_empty() {
+        return Err(D::Error::custom("blank queue identity"));
+    }
+    Ok(id.to_owned())
 }
 
-fn positive_revision(value: &Value) -> Option<u64> {
-    non_negative_int(value).filter(|value| *value > 0)
+fn positive_revision<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    let revision = crate::js_safe_u64::JsSafeU64::deserialize(d)?.get();
+    if revision == 0 {
+        return Err(D::Error::custom("zero queue revision"));
+    }
+    Ok(revision)
 }
 
 fn parse_queue_entry_owner(value: &Value) -> Option<AgentHandoffTarget> {
@@ -147,63 +182,38 @@ fn parse_queue_entry_owner(value: &Value) -> Option<AgentHandoffTarget> {
     parse_agent_handoff_target(owner, model).ok()
 }
 
-fn parse_queue_entry(value: &Value) -> Option<QueueEntry> {
-    let item = value.as_object()?;
-    let id = item
-        .get("id")?
-        .as_str()
-        .map(trim)
-        .filter(|id| !id.is_empty())?;
-    let content = item.get("content")?.as_str()?;
-    let kind = match item.get("kind")?.as_str()? {
-        "turn" => QueueEntryKind::Turn,
-        "steer" => QueueEntryKind::Steer,
-        _ => return None,
-    };
-    let created_at = nonempty(item.get("createdAt")?)?;
-    let revision = positive_revision(item.get("revision")?)?;
-    let updated_at = nonempty(item.get("updatedAt")?)?;
-    let attachments = item
-        .get("attachments")?
-        .as_array()?
-        .iter()
-        .map(parse_queue_entry_attachment)
-        .collect::<Option<_>>()?;
-    let owner = match item.get("owner") {
-        Some(value) => Some(parse_queue_entry_owner(value)?),
-        None => None,
-    };
-    Some(QueueEntry {
-        handoff_message_id: parse_handoff_message_id(item)?,
-        owner,
-        id: id.to_owned(),
-        content: content.to_owned(),
-        kind,
-        attachments,
-        revision,
-        created_at: created_at.to_owned(),
-        updated_at: updated_at.to_owned(),
-    })
+fn queue_owner<'de, D: Deserializer<'de>>(d: D) -> Result<Option<AgentHandoffTarget>, D::Error> {
+    let value = RequestJson::deserialize(d)?;
+    parse_queue_entry_owner(value.as_value())
+        .map(Some)
+        .ok_or_else(|| D::Error::custom("invalid queue owner"))
 }
 
-fn parse_handoff_message_id(item: &serde_json::Map<String, Value>) -> Option<Option<String>> {
-    match item.get("handoffMessageId") {
-        None => Some(None),
-        Some(id) => {
-            let id = id.as_str().filter(|text| !trim(text).is_empty())?;
-            Some(Some(id.to_owned()))
-        }
+fn handoff_message_id<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let id = String::deserialize(d)?;
+    if trim(&id).is_empty() {
+        return Err(D::Error::custom("blank handoff message identity"));
     }
+    Ok(Some(id))
 }
 
-fn parse_recently_dispatched(value: &Value) -> Option<RecentlyDispatchedQueueEntry> {
-    let item = value.as_object()?;
-    Some(RecentlyDispatchedQueueEntry {
-        handoff_message_id: parse_handoff_message_id(item)?,
-        entry_id: nonempty(item.get("entryId")?)?.to_owned(),
-        revision: positive_revision(item.get("revision")?)?,
-        dispatched_at: nonempty(item.get("dispatchedAt")?)?.to_owned(),
-    })
+fn steering_entry_id<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let id = Option::<String>::deserialize(d)?;
+    if id.as_deref().is_some_and(|text| trim(text).is_empty()) {
+        return Err(D::Error::custom("blank steering entry identity"));
+    }
+    Ok(id)
+}
+
+fn recently_dispatched<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<RecentlyDispatchedQueueEntry>, D::Error> {
+    let mut entries = Vec::<RecentlyDispatchedQueueEntry>::deserialize(d)?;
+    let excess = entries
+        .len()
+        .saturating_sub(MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES);
+    drop(entries.drain(..excess));
+    Ok(entries)
 }
 
 static CANONICAL_ISO: LazyLock<Regex> = LazyLock::new(|| {
@@ -239,91 +249,77 @@ pub(crate) fn canonical_iso_timestamp(text: &str) -> Option<&str> {
     in_range.then_some(text)
 }
 
-pub fn parse_queue_pause(value: Option<&Value>) -> Option<Option<QueuePause>> {
-    let value = value?;
-    if value.is_null() {
-        return Some(None);
-    }
-    let raw = value.as_object()?;
-    let id = raw
-        .get("id")?
-        .as_str()
-        .map(trim)
-        .filter(|id| !id.is_empty())?;
-    let kind = raw.get("kind")?.as_str()?;
-    let paused_at = raw.get("pausedAt")?;
-    let kind = if kind == "unknown" {
-        let paused_at = if paused_at.is_null() {
-            None
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PauseFields {
+    #[serde(deserialize_with = "trimmed_id")]
+    id: String,
+    kind: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    paused_at: Option<String>,
+    #[serde(default, deserialize_with = "optional_identity")]
+    entry_id: Option<String>,
+    #[serde(default, deserialize_with = "optional_identity")]
+    turn_id: Option<String>,
+}
+
+fn optional_identity<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(nonempty(d).ok())
+}
+
+impl TryFrom<PauseFields> for QueuePause {
+    type Error = &'static str;
+
+    fn try_from(fields: PauseFields) -> Result<Self, Self::Error> {
+        if let Some(at) = &fields.paused_at {
+            canonical_iso_timestamp(at).ok_or("invalid queue pause timestamp")?;
+        }
+        let kind = if fields.kind == "unknown" {
+            QueuePauseKind::Unknown {
+                entry_id: fields.entry_id,
+                paused_at: fields.paused_at,
+            }
         } else {
-            Some(canonical_iso_timestamp(paused_at.as_str()?)?.to_owned())
+            let paused_at = fields.paused_at.ok_or("missing queue pause timestamp")?;
+            let entry_id = || {
+                fields
+                    .entry_id
+                    .as_deref()
+                    .map(trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned)
+                    .ok_or("missing queue entry identity")
+            };
+            match fields.kind.as_str() {
+                "manual" => QueuePauseKind::Manual { paused_at },
+                "turn-failed" => QueuePauseKind::TurnFailed {
+                    turn_id: fields.turn_id.ok_or("missing turn identity")?,
+                    paused_at,
+                },
+                "queued-turn-failed" => QueuePauseKind::QueuedTurnFailed {
+                    entry_id: entry_id()?,
+                    paused_at,
+                },
+                "completion-uncertain" => QueuePauseKind::CompletionUncertain {
+                    entry_id: entry_id()?,
+                    paused_at,
+                },
+                _ => return Err("invalid queue pause kind"),
+            }
         };
-        QueuePauseKind::Unknown {
-            entry_id: raw.get("entryId").and_then(nonempty).map(str::to_owned),
-            paused_at,
-        }
-    } else {
-        let paused_at = canonical_iso_timestamp(paused_at.as_str()?)?.to_owned();
-        let entry_id = || {
-            raw.get("entryId")?
-                .as_str()
-                .map(trim)
-                .filter(|entry_id| !entry_id.is_empty())
-                .map(str::to_owned)
-        };
-        match kind {
-            "manual" => QueuePauseKind::Manual { paused_at },
-            "turn-failed" => QueuePauseKind::TurnFailed {
-                turn_id: nonempty(raw.get("turnId")?)?.to_owned(),
-                paused_at,
-            },
-            "queued-turn-failed" => QueuePauseKind::QueuedTurnFailed {
-                entry_id: entry_id()?,
-                paused_at,
-            },
-            "completion-uncertain" => QueuePauseKind::CompletionUncertain {
-                entry_id: entry_id()?,
-                paused_at,
-            },
-            _ => return None,
-        }
-    };
-    Some(Some(QueuePause {
-        id: id.to_owned(),
-        kind,
-    }))
+        Ok(Self {
+            id: fields.id,
+            kind,
+        })
+    }
+}
+
+pub fn parse_queue_pause(value: Option<&Value>) -> Option<Option<QueuePause>> {
+    strict_json::decode(value?).ok()
 }
 
 pub fn parse_chat_queue_state(value: &Value) -> Option<ChatQueueState> {
-    let raw = value.as_object()?;
-    let pause = parse_queue_pause(raw.get("pause"))?;
-    let entries = raw.get("entries")?.as_array()?;
-    let recently_dispatched = raw.get("recentlyDispatched")?.as_array()?;
-    let reorder_revision = non_negative_int(raw.get("reorderRevision")?)?;
-    let entries = entries
-        .iter()
-        .map(parse_queue_entry)
-        .collect::<Option<_>>()?;
-    let mut recently_dispatched = recently_dispatched
-        .iter()
-        .map(parse_recently_dispatched)
-        .collect::<Option<Vec<_>>>()?;
-    let steering_entry_id = match raw.get("steeringEntryId")? {
-        Value::Null => None,
-        Value::String(id) if !trim(id).is_empty() => Some(id.clone()),
-        _ => return None,
-    };
-    let excess = recently_dispatched
-        .len()
-        .saturating_sub(MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES);
-    drop(recently_dispatched.drain(..excess));
-    Some(ChatQueueState {
-        entries,
-        steering_entry_id,
-        recently_dispatched,
-        pause,
-        reorder_revision,
-    })
+    strict_json::decode(value).ok()
 }
 
 #[cfg(test)]
@@ -333,6 +329,38 @@ mod tests {
 
     fn baseline() -> Value {
         json!({"entries":[],"steeringEntryId":null,"recentlyDispatched":[],"pause":null,"reorderRevision":0})
+    }
+
+    #[test]
+    fn pause_identities_follow_the_pause_kind() {
+        let mut pause = json!({"id":" p ", "kind":"unknown", "pausedAt":null, "entryId":false});
+        let parsed = parse_queue_pause(Some(&pause)).unwrap().unwrap();
+        assert_eq!(parsed.id, "p");
+        assert_eq!(
+            parsed.kind,
+            QueuePauseKind::Unknown {
+                entry_id: None,
+                paused_at: None
+            }
+        );
+        pause.as_object_mut().unwrap().remove("pausedAt");
+        assert!(parse_queue_pause(Some(&pause)).is_none());
+        pause["pausedAt"] = json!("2026-01-01T00:00:00.000Z");
+        pause["kind"] = json!("queued-turn-failed");
+        for id in [json!(false), json!(" "), Value::Null] {
+            pause["entryId"] = id;
+            assert!(parse_queue_pause(Some(&pause)).is_none());
+        }
+        pause["entryId"] = json!(" e ");
+        let parsed = parse_queue_pause(Some(&pause)).unwrap().unwrap();
+        assert!(
+            matches!(parsed.kind,QueuePauseKind::QueuedTurnFailed {entry_id,..} if entry_id=="e")
+        );
+        pause["kind"] = json!("turn-failed");
+        assert!(parse_queue_pause(Some(&pause)).is_none());
+        pause["turnId"] = json!(" t ");
+        let parsed = parse_queue_pause(Some(&pause)).unwrap().unwrap();
+        assert!(matches!(parsed.kind,QueuePauseKind::TurnFailed {turn_id,..} if turn_id==" t "));
     }
 
     #[test]
@@ -400,6 +428,8 @@ mod tests {
             .map(|entry| entry.kind)
             .collect();
         assert_eq!(queue_kinds, [QueueEntryKind::Turn, QueueEntryKind::Steer]);
+        queue["entries"][0]["kind"] = json!({"turn":null});
+        assert_eq!(parse_chat_queue_state(&queue), None);
         queue["entries"] = json!([entry("later")]);
         assert_eq!(parse_chat_queue_state(&queue), None);
         queue["entries"][0].as_object_mut().unwrap().remove("kind");
@@ -420,6 +450,9 @@ mod tests {
         }]);
         assert_eq!(json!(parse_chat_queue_state(&queue).unwrap()), queue);
         for (path, invalid) in [
+            ("/entries/0/owner", Value::Null),
+            ("/entries/0/handoffMessageId", Value::Null),
+            ("/recentlyDispatched/0/handoffMessageId", Value::Null),
             ("/entries/0/owner/executorId", Value::Null),
             ("/entries/0/owner/model", Value::Null),
             ("/entries/0/owner/projectPath", Value::Null),

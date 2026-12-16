@@ -43,6 +43,22 @@ fn stop(outcome: &str) -> Value {
 }
 
 #[test]
+fn stop_requires_explicit_nullable_queue_fields() {
+    assert!(parse_stop_response(&stop("already-idle")).is_ok());
+    for key in ["steeringEntryId", "pause"] {
+        let mut reply = stop("already-idle");
+        reply["control"]["queue"]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        assert_eq!(
+            message(parse_stop_response(&reply)),
+            "server returned an invalid stop control state"
+        );
+    }
+}
+
+#[test]
 fn reads_an_acceptance_with_an_optional_turn() {
     let accepted = parse_command_accepted(&acceptance("agent-run", "request-1")).unwrap();
     assert_eq!(accepted.command_type, "agent-run");

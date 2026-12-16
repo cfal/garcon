@@ -4,7 +4,7 @@ use garcon_contract::{
         CommandAcceptedResponse, CommandStatus, ForkChatResponse, ForkRunCommandResponse,
         PartialChatRelationships, StartChatCommandResponse,
     },
-    chat_execution_control::parse_chat_execution_control_state,
+    chat_execution_control::ChatExecutionControlState,
     chat_id::ChatId,
     chat_list::ChatListEntry,
     chat_stop::ChatStopOutcome,
@@ -106,12 +106,17 @@ struct StopHeader {
     outcome: ChatStopOutcome,
 }
 
+#[derive(Deserialize)]
+struct StopControl {
+    control: ChatExecutionControlState,
+}
+
 pub(super) fn parse_stop_response(value: &Value) -> Result<AgentStopResponse, CliError> {
     let invalid = || submission_error("server returned an invalid stop response");
     let StopHeader { outcome } = strict_json::decode(value).map_err(|_| invalid())?;
     let accepted = parse_acceptance_base(value, invalid)?;
-    let control = parse_chat_execution_control_state(&value["control"])
-        .ok_or_else(|| submission_error("server returned an invalid stop control state"))?;
+    let StopControl { control } = strict_json::decode(value)
+        .map_err(|_| submission_error("server returned an invalid stop control state"))?;
     let chat_id = accepted.chat_id.as_ref().ok_or_else(invalid)?;
     let relationships = parse_relationships(value, chat_id.as_str())?;
     Ok(AgentStopResponse {
