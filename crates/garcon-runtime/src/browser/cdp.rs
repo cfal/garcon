@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -48,14 +48,22 @@ enum CallOwner<'a> {
     Dialog(&'a str, Option<&'a str>),
 }
 
+enum ConnectionPhase {
+    Open { next_id: u64 },
+    Closed,
+}
+
+struct ConnectionState {
+    phase: ConnectionPhase,
+    pending: HashMap<u64, PendingCall>,
+    on_event: Option<EventHandler>,
+    on_close: Option<CloseHandler>,
+}
+
 pub(super) struct CdpConnection {
-    next_id: Cell<u64>,
-    pending: RefCell<HashMap<u64, PendingCall>>,
+    state: RefCell<ConnectionState>,
     settled: tokio::sync::Notify,
     outgoing: mpsc::UnboundedSender<Vec<u8>>,
-    closed: Cell<bool>,
-    on_event: RefCell<Option<EventHandler>>,
-    on_close: RefCell<Option<CloseHandler>>,
 }
 
 impl CdpConnection {
@@ -65,13 +73,14 @@ impl CdpConnection {
     ) -> Rc<CdpConnection> {
         let (outgoing, receiver) = mpsc::unbounded_channel();
         let connection = Rc::new(CdpConnection {
-            next_id: Cell::new(1),
-            pending: RefCell::default(),
+            state: RefCell::new(ConnectionState {
+                phase: ConnectionPhase::Open { next_id: 1 },
+                pending: HashMap::new(),
+                on_event: None,
+                on_close: None,
+            }),
             settled: tokio::sync::Notify::new(),
             outgoing,
-            closed: Cell::new(false),
-            on_event: RefCell::default(),
-            on_close: RefCell::default(),
         });
         spawn_local(write_loop(receiver, writer, Rc::downgrade(&connection)));
         spawn_local(read_loop(reader, Rc::downgrade(&connection)));
@@ -79,20 +88,42 @@ impl CdpConnection {
     }
 
     pub(super) fn set_event_handler(&self, handler: EventHandler) {
-        self.on_event.replace(Some(handler));
+        let previous = self.state.borrow_mut().on_event.replace(handler);
+        drop(previous);
     }
 
     pub(super) fn set_close_handler(&self, handler: CloseHandler) {
-        self.on_close.replace(Some(handler));
+        let previous = self.state.borrow_mut().on_close.replace(handler);
+        drop(previous);
     }
 
     pub(super) fn is_closed(&self) -> bool {
-        self.closed.get()
+        matches!(self.state.borrow().phase, ConnectionPhase::Closed)
+    }
+
+    fn reserve_id(&self) -> Result<u64, CdpError> {
+        let mut state = self.state.borrow_mut();
+        let ConnectionPhase::Open { next_id } = &mut state.phase else {
+            return Err(CdpError::Closed);
+        };
+        let id = *next_id;
+        *next_id += 1;
+        Ok(id)
+    }
+
+    fn retire_calls(&self, mut matches: impl FnMut(&PendingCall) -> bool) -> Vec<PendingCall> {
+        self.state
+            .borrow_mut()
+            .pending
+            .extract_if(|_, call| matches(call))
+            .map(|(_, call)| call)
+            .collect()
     }
 
     pub(super) fn executing(&self, session: &str) -> bool {
-        self.pending
+        self.state
             .borrow()
+            .pending
             .values()
             .any(|call| call.execution.as_deref() == Some(session))
     }
@@ -102,14 +133,12 @@ impl CdpConnection {
     }
 
     pub(super) fn retire_session(&self, session: &str) {
-        self.pending
-            .borrow_mut()
-            .retain(|_, call| call.execution.as_deref() != Some(session));
+        drop(self.retire_calls(|call| call.execution.as_deref() == Some(session)));
         self.settled.notify_waiters();
     }
 
     pub(super) fn retire_evaluations(&self, session: &str, context: Option<&str>) {
-        for (_, call) in self.pending.borrow_mut().extract_if(|_, call| {
+        for call in self.retire_calls(|call| {
             call.execution.as_deref() == Some(session)
                 && call
                     .context
@@ -125,7 +154,7 @@ impl CdpConnection {
     }
 
     fn finish(&self, id: u64) -> Option<PendingCall> {
-        let pending = self.pending.borrow_mut().remove(&id)?;
+        let pending = self.state.borrow_mut().pending.remove(&id)?;
         if pending.execution.is_some() {
             self.settled.notify_waiters();
         }
@@ -154,14 +183,15 @@ impl CdpConnection {
     }
 
     pub(super) fn answering(&self, dialog: &str) -> bool {
-        self.pending
+        self.state
             .borrow()
+            .pending
             .values()
             .any(|call| call.dialog.as_deref() == Some(dialog))
     }
 
     pub(super) fn dialog_opened(&self, session: &str, dialog: &str) {
-        for call in self.pending.borrow_mut().values_mut() {
+        for call in self.state.borrow_mut().pending.values_mut() {
             if call.execution.as_deref() == Some(session) && call.dialog.is_none() {
                 call.blocked_by = Some(dialog.into());
             }
@@ -170,7 +200,7 @@ impl CdpConnection {
     }
 
     pub(super) fn blocks_execution(&self, session: &str, dialog: &str) -> bool {
-        self.pending.borrow().values().any(|call| {
+        self.state.borrow().pending.values().any(|call| {
             call.execution.as_deref() == Some(session) && call.blocked_by.as_deref() == Some(dialog)
         })
     }
@@ -234,11 +264,7 @@ impl CdpConnection {
         timeout: Duration,
         owner: CallOwner<'_>,
     ) -> Reply {
-        if self.closed.get() {
-            return Err(CdpError::Closed);
-        }
-        let id = self.next_id.get();
-        self.next_id.set(id + 1);
+        let id = self.reserve_id()?;
         let mut message = json!({"id": id, "method": method, "params": params});
         if let Some(session_id) = session_id {
             message["sessionId"] = Value::String(session_id.to_owned());
@@ -258,7 +284,7 @@ impl CdpConnection {
         };
         let tracked = execution.is_some() || dialog.is_some();
         let context = params["uniqueContextId"].as_str().map(str::to_owned);
-        self.pending.borrow_mut().insert(
+        let displaced = self.state.borrow_mut().pending.insert(
             id,
             PendingCall {
                 sender,
@@ -269,8 +295,10 @@ impl CdpConnection {
                 on_closed,
             },
         );
+        drop(displaced);
         if self.outgoing.send(bytes).is_err() {
-            self.pending.borrow_mut().remove(&id);
+            let removed = self.state.borrow_mut().pending.remove(&id);
+            drop(removed);
             return Err(CdpError::Closed);
         }
         if method == "Target.createTarget" {
@@ -281,7 +309,8 @@ impl CdpConnection {
             Ok(Err(_)) => Err(CdpError::Closed),
             Err(_) => {
                 if !tracked {
-                    self.pending.borrow_mut().remove(&id);
+                    let removed = self.state.borrow_mut().pending.remove(&id);
+                    drop(removed);
                 }
                 Err(CdpError::Timeout(method.to_owned()))
             }
@@ -289,11 +318,9 @@ impl CdpConnection {
     }
 
     pub(super) fn notify(&self, session_id: Option<&str>, method: &str, params: Value) {
-        if self.closed.get() {
+        let Ok(id) = self.reserve_id() else {
             return;
-        }
-        let id = self.next_id.get();
-        self.next_id.set(id + 1);
+        };
         let mut message = json!({"id": id, "method": method, "params": params});
         if let Some(session_id) = session_id {
             message["sessionId"] = Value::String(session_id.to_owned());
@@ -334,7 +361,7 @@ impl CdpConnection {
         let Some(method) = message.get("method").and_then(Value::as_str) else {
             return;
         };
-        let handler = self.on_event.borrow().clone();
+        let handler = self.state.borrow().on_event.clone();
         if let Some(handler) = handler {
             handler(CdpEvent {
                 session_id: message
@@ -348,16 +375,23 @@ impl CdpConnection {
     }
 
     fn close(&self) {
-        if self.closed.replace(true) {
-            return;
-        }
-        let pending = std::mem::take(&mut *self.pending.borrow_mut());
+        let (pending, events, handler) = {
+            let mut state = self.state.borrow_mut();
+            if matches!(state.phase, ConnectionPhase::Closed) {
+                return;
+            }
+            state.phase = ConnectionPhase::Closed;
+            (
+                std::mem::take(&mut state.pending),
+                state.on_event.take(),
+                state.on_close.take(),
+            )
+        };
         self.settled.notify_waiters();
         for call in pending.into_values() {
             let _ = call.sender.send(Err(CdpError::Closed));
         }
-        let handler = self.on_close.borrow_mut().take();
-        self.on_event.borrow_mut().take();
+        drop(events);
         if let Some(handler) = handler {
             handler();
         }
@@ -470,5 +504,34 @@ pub(super) mod testing {
             peer_reader,
             peer_writer,
         )
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn retiring_a_session_releases_callbacks_outside_the_connection_borrow() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                struct Probe(Weak<CdpConnection>, Rc<std::cell::Cell<bool>>);
+                impl Drop for Probe {
+                    fn drop(&mut self) {
+                        let connection = self.0.upgrade().unwrap();
+                        assert!(!connection.executing("session"));
+                        connection.close();
+                        self.1.set(true);
+                    }
+                }
+                let (connection, _reader, _writer) = connected();
+                let released = Rc::new(std::cell::Cell::new(false));
+                let probe = Probe(Rc::downgrade(&connection), released.clone());
+                let close = connection.close_target("target", Some("session"), move || drop(probe));
+                let retire = async {
+                    assert!(connection.executing("session"));
+                    connection.retire_session("session");
+                };
+                let (result, ()) = tokio::join!(biased; close, retire);
+                assert!(matches!(result, Err(CdpError::Closed)));
+                assert!(released.get());
+                assert!(connection.is_closed());
+            })
+            .await;
     }
 }
