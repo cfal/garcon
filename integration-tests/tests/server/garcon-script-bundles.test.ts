@@ -29,10 +29,13 @@ async function bundled(fixture: IntegrationFixture, titles: string[]) {
     if (sequence === 1) {
       if (titles.includes('Garcon: Manager')) {
         expect(lastUserText).toContain('garcon_manager_init()');
-        expect(lastUserText).toContain('add_agent(label, task, *, agent_id=');
+        expect(lastUserText).toContain('add_agent(label, task, *, role=');
+        expect(lastUserText).toContain('describe_agent(label, description)');
+        expect(lastUserText).toContain('discover_agents()');
       }
       if (titles.includes('Garcon: Amp')) {
         expect(lastUserText).toContain('consult(batch, task, *, roles=');
+        expect(lastUserText).toContain('review_diff(batch, task, *, archive=');
         expect(lastUserText).toContain('read_answer(child_id, accepted_turn, *, offset=');
       }
       expect(lastUserText).not.toContain('message_manager(body)');
@@ -42,23 +45,35 @@ async function bundled(fixture: IntegrationFixture, titles: string[]) {
   return { parent, run };
 }
 
-test('Bundled Manager recovers a launch, exchanges messages with a member and retires it', async () => {
+test('Bundled Manager recovers a launch, applies role prompts, exchanges messages and retires members', async () => {
   await withIntegrationFixture('bundled-manager', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const { parent, run } = await bundled(fixture, ['Garcon: Manager']);
     const opening = openAi.holdNext({ matchesLastUserText: text => text.endsWith('Synthetic review task') });
-    const failed = await run('add_agent("review", task="Synthetic review task")\nreturn 1 / 0');
+    const failed = await run(
+      'add_agent("review", task="Synthetic review task", role="review", description="Own diff review")\nreturn 1 / 0',
+    );
     expect(failed).toMatchObject({ status: 'error', error: { code: 'RUNTIME' } });
     const { lastUserText } = await withTimeout(opening.received, 15_000, () => 'Missing member launch');
+    expect(lastUserText).toContain('# Review');
+    expect(lastUserText).toContain('Responsibility: Own diff review');
     expect(lastUserText).toContain('message_manager(body)');
     expect(lastUserText).not.toContain('garcon_manager_init');
     const roster = await run('return garcon_manager_init()');
     expect(roster.status).toBe('ok');
-    const child = (roster.value as { members: { review: string } }).members.review;
+    const member = (roster.value as { members: { review: { chat_id: string; turn_id: string } } }).members.review;
+    const child = member.chat_id;
+    expect(member.turn_id).toBeTruthy();
+    expect(await run('return describe_agent("review", "Checking rollout")')).toMatchObject({
+      status: 'ok', value: { label: 'review', member: { chat_id: child, description: 'Checking rollout' } },
+    });
     const listing = await run('return list_children()');
     const items = (listing.value as { items: (Turn & { ref: string })[] }).items;
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ chat_id: child, ref: 'team-review' });
+    expect(await run('return discover_agents()')).toMatchObject({
+      status: 'ok', value: { rostered: [{ label: 'review', chat_id: child, ref: 'team-review' }], unregistered: [] },
+    });
     expect(await run('return add_agent("review", "Duplicate")')).toMatchObject({
       status: 'ok', value: { error: 'Already assigned', chat_id: child },
     });
@@ -80,18 +95,18 @@ test('Bundled Manager recovers a launch, exchanges messages with a member and re
   }, { prepareControllerWorkspace });
 }, 90_000);
 
-test('Bundled Amp collects exact answers in order, archives specialists and pages the full text', async () => {
+test('Bundled Amp delivers full role prompts, collects ordered answers, supports diff reviews and pages text', async () => {
   await withIntegrationFixture('bundled-amp', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const { parent, run } = await bundled(fixture, ['Garcon: Manager', 'Garcon: Amp']);
     expect(await run('return consult("bad", "Synthetic task", roles=["oracle", "unknown"])')).toMatchObject({
       status: 'ok', value: { error: 'Unknown or repeated specialist' }, effects: [],
     });
-    const hold = (role: string) => openAi.holdNext({
-      matchesLastUserText: text => text.includes(`Garcon Amp ${role}.`) && text.endsWith('Synthetic consultation'),
+    const hold = (heading: string, suffix: string) => openAi.holdNext({
+      matchesLastUserText: text => text.includes(heading) && text.endsWith(suffix),
     });
-    const oracle = hold('oracle');
-    const finder = hold('finder');
+    const oracle = hold('# Oracle', 'Synthetic consultation');
+    const finder = hold('# Finder', 'Synthetic consultation');
     const launch = await run('return consult("audit", task="Synthetic consultation", roles=["oracle", "finder"])');
     expect(launch).toMatchObject({ status: 'ok', value: { roles: ['oracle', 'finder'] } });
     const { turns, watch_id } = launch.value as { turns: Turn[]; watch_id: string };
@@ -122,6 +137,27 @@ test('Bundled Amp collects exact answers in order, archives specialists and page
     const last = (await run(`return read_answer(${args}, offset=${first.next_offset})`)).value as { text: string; next_offset?: number };
     expect(first.text + last.text).toBe(answer);
     expect(last.next_offset).toBeUndefined();
+
+    const reviewHold = hold('# Completed-diff review protocol', 'Review staged diff');
+    const reviewLaunch = await run('return review_diff("rev1", "Review staged diff")');
+    expect(reviewLaunch).toMatchObject({ status: 'ok', value: { roles: ['oracle'] } });
+    const reviewData = reviewLaunch.value as { turns: Turn[]; watch_id: string };
+    const reviewPrompt = await withTimeout(reviewHold.received, 15_000, () => 'Missing diff review');
+    expect(reviewPrompt.lastUserText).toContain('# Oracle');
+    expect(reviewPrompt.lastUserText).toContain('# Completed-diff review protocol');
+    const reviewCallback = openAi.holdNext({
+      matchesLastUserText: text => text.startsWith('<garcon-script-result>') && text.includes(reviewData.watch_id),
+    });
+    reviewHold.releaseText('No actionable defects.');
+    const reviewResult = await withTimeout(reviewCallback.received, 15_000, () => 'Missing review callback');
+    expect(resultFromModelInput(reviewResult.lastUserText)).toMatchObject({
+      status: 'ok', value: { watch_id: reviewData.watch_id, ref: 'rev1', turns: [
+        { ...reviewData.turns[0], status: 'completed', archive_status: 'archived', text: 'No actionable defects.' },
+      ] },
+    });
+    const afterReview = client.markEvents();
+    reviewCallback.releaseText('Review noted.');
+    await client.waitForTurnTerminal(parent, undefined, { afterIndex: afterReview });
     expect((await run('return garcon_manager_init()')).value).toEqual({ members: {} });
   }, { prepareControllerWorkspace });
 }, 90_000);

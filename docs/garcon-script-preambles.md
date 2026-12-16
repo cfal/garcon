@@ -30,49 +30,78 @@ and check script evaluation on the chosen executor.
 
 Use [Manager](../crates/garcon-stores/src/preambles/bundled/garcon-manager.py)
 for teammates you expect to contact again. Ask the lead to run
-`return garcon_manager_init()` to see the roster. To create a member, give it
-a short unique label and a self-contained assignment.
+`return garcon_manager_init()` to reconcile and inspect the roster. Each member
+entry tracks `chat_id`, `role`, `description` and latest `turn_id`. To create a
+member, give it a short unique label, a self-contained assignment, and an
+optional role and responsibility description.
 
 ```xml
 <garcon-script>
-return add_agent("review", "Review the staged interface changes and report risks.")
+return add_agent(
+    "storage-review",
+    "Review the staged interface changes and report risks.",
+    role="review",
+    description="Review staged storage changes",
+)
 </garcon-script>
 ```
 
+Bundled member roles select the matching role group from the same installed
+file and deliver that role's full instructions and `message_manager(body)`
+export directly in the child's preamble:
+
+| Role | Group | Use it for |
+| --- | --- | --- |
+| `default` | `member` | General-purpose worker following the assigned brief. |
+| `find` | `find` | Read-only repository and external technical retrieval. |
+| `report` | `report` | Evidence extraction from supplied transcript sources. |
+| `review` | `review` | Completed-diff review for introduced actionable defects. |
+| `architect` | `architect` | Technical advice, trade-offs and causal diagnosis. |
+| `implement` | `implement` | Scoped end-to-end code changes with focused verification. |
+
 Use [keyword arguments](#select-execution-targets) to override the target.
-The member starts with a fresh conversation and the **member** group from
-the same installed file. Its only Manager export is `message_manager(body)`,
-which uses `reply_parent`. Garcon identifies the sender and destination.
+Each member starts with a fresh conversation and only the `message_manager(body)`
+export, which uses `reply_parent`. Garcon identifies the sender and destination.
 The member inherits script permissions, so review them independently of
 which helpers it sees. Reporting works with persistence and general messaging denied.
 
-Use `message_team("review", "Check the retry path too")` to start a follow-up
-or steer active work where supported. Check the delivery receipt. Wait for
-the member to finish before calling `remove_agent("review")`. Retirement
-revokes replies and archives the chat with its history intact.
+Use `describe_agent("storage-review", "Verified migration; checking rollout")`
+to update a member's durable responsibility description. Use
+`message_team("storage-review", "Check the retry path too")` to start a follow-up
+or steer active work where supported (pass `notify=True` for a completion
+notification). Use `watch_agents(["storage-review"])` and
+`read_agent_turn("storage-review")` to wait on and page recorded member turns,
+`discover_agents()` to list rostered and unregistered direct children, and
+`agent_status("storage-review")` or
+`export_agent("storage-review", output_format="markdown")` when workspace-read
+permissions allow them. Wait for the member to finish before calling
+`remove_agent("storage-review")`. Retirement revokes replies and archives the
+chat with its history intact.
 
 The lead needs `list_children` and `persist` to reconcile its roster, plus
-`start_chat`, `resume_chat` or `retire_child` for the requested action.
-The lead stores label-to-chat mappings in `persist["garcon_manager_roster"]`.
+`start_chat`, `resume_chat`, `watch_turns`, `get_turn`, `chat_status`,
+`export_chat` or `retire_child` for the requested action.
+The lead stores label-to-member records in `persist["garcon_manager_roster"]`.
 It checks direct children before each action and recovers accepted launches
 even if a previous block failed before saving. Reserve the `team-` reference
 prefix for Manager. Use 1–59 ASCII letters, digits, dots, underscores or hyphens
-per label. See [recovery](#recover-work-safely) for ambiguous results.
+per label starting with a letter or digit. See [recovery](#recover-work-safely)
+for ambiguous results.
 
 ### Garcon Amp
 
 Use [Amp](../crates/garcon-stores/src/preambles/bundled/garcon-amp.py) for a
 fresh consultation. Give the specialists a complete brief. They receive the
-same task and different role instructions. They have Scripts off and are
+same task prefixed with their full role prompt. They have Scripts off and are
 instructed to work read-only. Their ordinary provider tools and permissions
 still apply.
 
 | Role | Use it for |
 | --- | --- |
-| `oracle` | Evaluate a technical decision or review a change. |
-| `finder` | Locate relevant code and trace calls in the project. |
-| `librarian` | Research external primary sources. |
-| `reporter` | Extract evidence from supplied records. |
+| `oracle` | Consequential reasoning, architecture, diagnosis, and completed-diff review. |
+| `finder` | Fast read-only target-repository retrieval (where and which). |
+| `librarian` | Comprehensive external evidence research with primary citations. |
+| `reporter` | Goal-directed extraction from supplied transcript files or inline records. |
 
 ```xml
 <garcon-script>
@@ -84,18 +113,22 @@ return consult(
 </garcon-script>
 ```
 
-Omit `roles` for a single Oracle. Use each role at most once. Choose a fresh
-batch ID of 1–50 ASCII letters, digits, dots, underscores or hyphens starting
-with a letter or digit. The parent needs `start_chat` and `watch_turns`.
-By default, `archive=True` requests archival of settled specialists. This
-also requires `retire_child`, which defaults to Ask. Pass `archive=False` to
-leave chats available or when an unattended turn cannot ask.
+For completed-diff reviews, pass `review=True` with `roles=["oracle"]` or call
+`review_diff("rev1", brief)` to append the completed-diff review protocol.
+Omit `roles` on `consult` for a single Oracle. Use each role at most once in
+`roles`. Choose a fresh batch ID of 1–50 ASCII letters, digits, dots,
+underscores or hyphens starting with a letter or digit. The parent needs
+`start_chat` and `watch_turns`. By default, `archive=True` requests archival of
+settled specialists. This also requires `retire_child`, which defaults to Ask.
+Pass `archive=False` to leave chats available or when an unattended turn cannot
+ask.
 
-Amp checks the target options and the 48 KiB prompt limit for every role
-before starting the first chat. For multiple specialists, keep the shared
-brief within 60 KiB after JSON escaping. This reserves 4 KiB of each 64 KiB
-call for role instructions and target settings. Each start still depends
-on live permissions and availability, so a batch can start only partly.
+Amp checks every target dictionary (or list of target dictionaries per role, up
+to 16 specialists per batch), every 64-character reference, the 48 KiB UTF-8
+prompt limit, and a 60 KiB JSON-escaped prompt budget (reserving 4 KiB of each
+64 KiB call for metadata and target settings) across every selected role prompt
+before starting the first chat. Each start still depends on live permissions
+and availability, so a batch can start only partly.
 
 The calls start in sequence and work can overlap. The receipt lists roles
 and accepted turns in the same order. Match the single later aggregate by
@@ -109,14 +142,19 @@ Offsets count UTF-8 bytes.
 
 Both preambles inherit execution settings by default. Manager's `add_agent`
 accepts these [start_chat keywords](garcon-script-reference.md#discover-and-delegate)
-directly after the label and task. Use `agent_id`, `provider_id`, `executor_id`,
-`model`, `reasoning_effort` or `permission_mode`. Include a model when choosing
-an agent or provider. For example, `add_agent("review", brief, model=model_id)`
-selects a specific model.
+after the label and task (alongside `role` and `description`). Use `agent_id`,
+`provider_id`, `executor_id`, `model`, `reasoning_effort` or `permission_mode`.
+Include a model when choosing an agent or provider. For example,
+`add_agent("storage-review", brief, role="review", model=model_id)` selects a
+specific model.
 
-For Amp, `targets` maps each role you want to override to a dictionary
-with the same keys. For example, `consult("audit8", brief, archive=False, targets={"oracle": {"model": model_id}})`
-leaves the Oracle chat available.
+For Amp, `targets` on `consult` maps each role you want to override to a
+dictionary (or a list of dictionaries to run multiple specs for that role in
+parallel) with the same keys. For example,
+`consult("audit8", brief, archive=False, targets={"oracle": {"model": model_id}})`
+leaves the Oracle chat available, and
+`review_diff("rev2", brief, targets=[{"model": model_a}, {"model": model_b}])`
+runs two independent Oracle diff reviews in parallel.
 Target changes remain subject to [approval](script-permissions.md#script-rules-and-defaults).
 Confirm that the target executor can read the referenced files.
 

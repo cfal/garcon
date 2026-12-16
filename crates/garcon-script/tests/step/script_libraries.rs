@@ -169,7 +169,10 @@ fn manager_checks_membership_and_only_forwards_target_options() {
     else {
         panic!("missing roster");
     };
-    assert_eq!(json!(roster)["garcon_manager_roster"]["review"], CHILD);
+    assert_eq!(
+        json!(roster)["garcon_manager_roster"]["review"],
+        json!({"chat_id": CHILD, "role": "default", "description": "", "turn_id": "a"})
+    );
     script.profile = ScriptProfile::Interactive {
         args: None,
         persist: Some(roster),
@@ -196,8 +199,80 @@ fn manager_checks_membership_and_only_forwards_target_options() {
             panic!("stale member received a message")
         };
         assert_eq!(json!(result)["error"], error);
-        assert_eq!(json!(persist)["garcon_manager_roster"]["review"], CHILD);
+        assert_eq!(
+            json!(persist)["garcon_manager_roster"]["review"]["chat_id"],
+            CHILD
+        );
     }
+}
+
+#[test]
+fn manager_supports_role_groups_descriptions_and_inspection_helpers() {
+    let mut script = request(
+        "add_agent('storage-review', 'Inspect migration', role='review', description='Own diff review')\ndescribe_agent('storage-review', 'Checking rollout')\nmessage_team('storage-review', 'Check retries', notify=True)\nwatch_agents(['storage-review'], ref='batch1')\nread_agent_turn('storage-review', offset=4)\nagent_status('storage-review')\nexport_agent('storage-review', output_format='markdown')\nreturn discover_agents()",
+        vec![selected(MANAGER, TEAM, "default")],
+    );
+    script.profile = ScriptProfile::Interactive {
+        args: None,
+        persist: Some(Default::default()),
+    };
+    let member_row = json!({"ref":"team-storage-review","chatId":CHILD,"turnId":"a","executorId":"local","title":"storage-review","agentId":"codex"});
+    let extra_row = json!({"ref":"other-1","chatId":"1700000000000009","turnId":"z","executorId":"local","title":"other","agentId":"codex"});
+    record_roster(&mut script, vec![]);
+    record(
+        &mut script,
+        json!({"kind":"start_chat","prompt":"Responsibility: Own diff review\n\nInspect migration","title":"storage-review","ref":"team-storage-review","preambles":[format!("{TEAM}:review")]}),
+        json!({"kind":"start_chat","chat_id":CHILD,"turn_id":"a"}),
+    );
+    record_roster(&mut script, vec![member_row.clone()]);
+    record_roster(&mut script, vec![member_row.clone()]);
+    record(
+        &mut script,
+        json!({"kind":"resume_chat","chat_id":CHILD,"prompt":"Check retries","notify":true,"allow_steer":true}),
+        json!({"kind":"resume_chat","chat_id":CHILD,"turn_id":"b","delivery":"started"}),
+    );
+    record_roster(&mut script, vec![member_row.clone()]);
+    record(
+        &mut script,
+        json!({"kind":"watch_turns","turns":[{"chat_id":CHILD,"turn_id":"b"}],"ref":"batch1","archive":false}),
+        json!({"kind":"watch_turns","watch_id":"w1"}),
+    );
+    record_roster(&mut script, vec![member_row.clone()]);
+    record(
+        &mut script,
+        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"b","offset":4,"limit_bytes":4096}),
+        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"b","text":"done","status":"completed","best_effort":false}),
+    );
+    record_roster(&mut script, vec![member_row.clone()]);
+    record(
+        &mut script,
+        json!({"kind":"chat_status","chat_id":CHILD}),
+        json!({"kind":"chat_status","chat_id":CHILD,"executor_id":"local","agent_id":"codex","phase":"idle","queue_count":0,"queue_paused":false}),
+    );
+    record_roster(&mut script, vec![member_row.clone()]);
+    record(
+        &mut script,
+        json!({"kind":"export_chat","chat_id":CHILD,"format":"markdown"}),
+        json!({"kind":"export_chat","chat_id":CHILD,"document":"ok","total_bytes":2}),
+    );
+    record_roster(&mut script, vec![member_row, extra_row]);
+    let ScriptStepReply::Done {
+        result: ScriptReturn::Value(discovered),
+        persist: Some(saved),
+    } = evaluate(&script)
+    else {
+        panic!("expected discovery result");
+    };
+    assert_eq!(json!(discovered)["rostered"][0]["label"], "storage-review");
+    assert_eq!(json!(discovered)["rostered"][0]["chat_id"], CHILD);
+    assert_eq!(
+        json!(discovered)["unregistered"][0]["chat_id"],
+        "1700000000000009"
+    );
+    assert_eq!(
+        json!(saved)["garcon_manager_roster"]["storage-review"],
+        json!({"chat_id": CHILD, "role": "review", "description": "Checking rollout", "turn_id": "b"})
+    );
 }
 
 #[test]
@@ -264,14 +339,24 @@ fn bundled_helpers_reject_positional_options_and_unknown_keywords_before_dispatc
 fn invalid_requests_return_an_error_before_starting_any_chat() {
     for source in [
         "return add_agent('', 'Assess')",
+        "return add_agent('-bad', 'Assess')",
+        "return add_agent('review', 'Assess', role='unknown')",
+        "return add_agent('review', 'Assess', description='line1\\nline2')",
         "return add_agent('review', 'Assess', agent_id='codex')",
         "return add_agent('review', 'Assess', provider_id='provider')",
+        "return watch_agents([])",
+        "return watch_agents(['review', 'review'])",
         "return consult('-bad', 'Assess')",
         "return consult('!bad', 'Assess')",
         "return consult('bad ref', 'Assess')",
         "return consult('bad界', 'Assess')",
+        "return consult('brief', 'Assess', roles='oracle')",
+        "return consult('brief', 'Assess', roles=['finder'], review=True)",
+        "return consult('brief', 'Assess', review='yes')",
         "return consult('brief', 'Assess', targets=[])",
         "return consult('brief', 'Assess', roles=['finder', 'oracle'], targets={'oracle': None})",
+        "return consult('brief', 'Assess', roles=['finder', 'oracle'], targets={'oracle': 'bad'})",
+        "return consult('brief', 'Assess', roles=['finder', 'oracle'], targets={'oracle': ['bad']})",
         "return consult('brief', 'Assess', roles=['finder', 'oracle'], targets={'oracle': {'model': None}})",
         "return consult('brief', 'Assess', roles=['finder', 'finder'])",
         "return consult('brief', 'Assess', roles=['finder', 'oracle'], archive='yes')",
@@ -283,8 +368,11 @@ fn invalid_requests_return_an_error_before_starting_any_chat() {
         "return consult('brief', 'Assess', roles=['finder', 'oracle'], targets={'oracle': {'model': '界' * 86}})",
         "return consult('brief', 'Assess', roles=['finder', 'oracle'], targets={'oracle': {'model': 'ok\\nnext'}})",
         "return consult('brief', 'Assess', roles=['finder', 'oracle'], targets={'oracle': {'executor_id': 'remote'}})",
-        "return consult('brief', 'x' * 48848, roles=['finder', 'oracle'])",
-        "return consult('audit', '\"' * 32524, roles=['finder', 'oracle'])",
+        "return consult('brief', 'x' * 45459, roles=['oracle', 'finder'])",
+        "return review_diff('rev', 'x' * 42782)",
+        "return consult('audit', '\"' * 29000, roles=['finder', 'oracle'])",
+        "return consult('a' * 50, 'Assess', roles=['librarian'], targets={'librarian': [{'model': 'm1'}, {'model': 'm2'}]})",
+        "return review_diff('rev', 'Assess', targets=[{'model': 'm' + str(i)} for i in range(17)])",
         "return consult('brief', 'Assess', roles=['finder', 'oracle'], targets={'oracle': {'permission_mode': 'invalid'}})",
         "return consult('brief', 'Assess', roles=['finder', 'oracle'], targets={'oracle': {'prompt': 'override'}})",
     ] {
@@ -340,6 +428,13 @@ fn amp_defaults_to_one_oracle_and_supports_role_specific_targets() {
     ] {
         let mut script = request(source, vec![selected(AMP, PANEL, "default")]);
         for (index, role) in roles.iter().enumerate() {
+            let heading = match *role {
+                "oracle" => "# Oracle",
+                "finder" => "# Finder",
+                "librarian" => "# Librarian",
+                "reporter" => "# Reporter",
+                _ => panic!("{role}"),
+            };
             record_checked(
                 &mut script,
                 json!({"kind":"start_chat","chat_id":format!("170000000000000{index}"),"turn_id":"a"}),
@@ -347,7 +442,7 @@ fn amp_defaults_to_one_oracle_and_supports_role_specific_targets() {
                     let ScriptCall::StartChat(start) = call else {
                         panic!("{call:?}")
                     };
-                    assert!(start.prompt.starts_with(&format!("Garcon Amp {role}.")));
+                    assert!(start.prompt.contains(heading), "{role}");
                     assert_eq!(
                         start.model.as_deref(),
                         (*role == "reporter").then_some("selected")
@@ -368,6 +463,64 @@ fn amp_defaults_to_one_oracle_and_supports_role_specific_targets() {
 }
 
 #[test]
+fn amp_review_diff_appends_review_protocol_and_supports_multiple_targets() {
+    let mut script = request(
+        "return review_diff('rev1', 'Review diff', targets=[{'model': 'alpha'}, {'model': 'beta'}])",
+        vec![selected(AMP, PANEL, "default")],
+    );
+    for (index, model) in ["alpha", "beta"].iter().enumerate() {
+        let ordinal = index + 1;
+        record_checked(
+            &mut script,
+            json!({"kind":"start_chat","chat_id":format!("170000000000000{ordinal}"),"turn_id":format!("t{ordinal}")}),
+            |call| {
+                let ScriptCall::StartChat(start) = call else {
+                    panic!("{call:?}")
+                };
+                assert!(start.prompt.contains("# Oracle"));
+                assert!(start.prompt.contains("# Completed-diff review protocol"));
+                assert!(start.prompt.ends_with("Review diff"));
+                assert_eq!(start.model.as_deref(), Some(*model));
+                assert_eq!(
+                    start.reference.as_deref(),
+                    Some(format!("amp-rev1-oracle-{ordinal}").as_str())
+                );
+                assert_eq!(
+                    start.title.as_deref(),
+                    Some(format!("rev1 · review #{ordinal}").as_str())
+                );
+                assert_eq!(json!(start.script_permissions), json!({"mode":"off"}));
+            },
+        );
+    }
+    record(
+        &mut script,
+        json!({"kind":"watch_turns","turns":[
+            {"chat_id":"1700000000000001","turn_id":"t1"},
+            {"chat_id":"1700000000000002","turn_id":"t2"}
+        ],"ref":"rev1","archive":true}),
+        json!({"kind":"watch_turns","watch_id":"w-rev"}),
+    );
+    assert_eq!(
+        evaluate(&script),
+        ScriptStepReply::Done {
+            result: ScriptReturn::Value(
+                serde_json::from_value(json!({
+                    "roles": ["oracle", "oracle"],
+                    "turns": [
+                        {"chat_id": "1700000000000001", "turn_id": "t1"},
+                        {"chat_id": "1700000000000002", "turn_id": "t2"}
+                    ],
+                    "watch_id": "w-rev"
+                }))
+                .unwrap()
+            ),
+            persist: None,
+        }
+    );
+}
+
+#[test]
 fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
     let mut script = request(
         "def specialist(batch, role, task):\n    return 0\nwatch = consult('audit7', 'Assess', roles=['oracle', 'finder'])\nreturn read_answer(watch['turns'][0]['chat_id'], 'a', offset=5)",
@@ -377,7 +530,10 @@ fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
         ],
     );
     let other = "1700000000000002";
-    for (role, id, turn) in [("oracle", CHILD, "a"), ("finder", other, "b")] {
+    for (role, heading, id, turn) in [
+        ("oracle", "# Oracle", CHILD, "a"),
+        ("finder", "# Finder", other, "b"),
+    ] {
         record_checked(
             &mut script,
             json!({"kind":"start_chat","chat_id":id,"turn_id":turn}),
@@ -385,7 +541,7 @@ fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
                 let ScriptCall::StartChat(start) = call else {
                     panic!("{call:?}")
                 };
-                assert!(start.prompt.starts_with(&format!("Garcon Amp {role}.")));
+                assert!(start.prompt.contains(heading), "{role}");
                 assert!(start.prompt.ends_with("Assess"));
                 assert_eq!(start.reference, Some(format!("amp-audit7-{role}")));
                 assert_eq!(json!(start.script_permissions), json!({"mode":"off"}));
@@ -501,7 +657,7 @@ fn replayed_library_calls_do_not_own_later_failures() {
 #[test]
 fn manager_diagnostics_use_the_original_file_after_role_filtering() {
     let mut script = request(
-        "return add_agent(1, 'sensitive')",
+        "return watch_agents(1)",
         vec![
             selected(AMP, PANEL, "default"),
             selected(MANAGER, TEAM, "default"),
@@ -511,7 +667,7 @@ fn manager_diagnostics_use_the_original_file_after_role_filtering() {
         &script,
         ScriptErrorCode::Syntax,
         TEAM,
-        authored_line(MANAGER, "in persist.get"),
+        authored_line(MANAGER, "saved = persist.get"),
     );
     script.profile = ScriptProfile::Interactive {
         args: None,
@@ -521,7 +677,7 @@ fn manager_diagnostics_use_the_original_file_after_role_filtering() {
         &script,
         ScriptErrorCode::Runtime,
         TEAM,
-        authored_line(MANAGER, "ref = \"team-\""),
+        authored_line(MANAGER, "list(labels) != labels"),
     );
     script.source = "return message_manager('ready')".into();
     location(&script, ScriptErrorCode::Syntax, "main", 1);

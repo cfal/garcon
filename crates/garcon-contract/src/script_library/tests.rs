@@ -332,43 +332,78 @@ fn bundled_manager_isolates_the_member_from_roster_and_parent_operations() -> Re
         library.groups["default"].signatures,
         [
             "garcon_manager_init()",
-            "add_agent(label, task, *, agent_id=..., provider_id=..., executor_id=..., model=..., reasoning_effort=..., permission_mode=...)",
-            "message_team(label, body)",
+            "add_agent(label, task, *, role=..., description=..., agent_id=..., provider_id=..., executor_id=..., model=..., reasoning_effort=..., permission_mode=...)",
+            "describe_agent(label, description)",
+            "message_team(label, body, *, notify=...)",
+            "watch_agents(labels, *, archive=..., ref=...)",
+            "read_agent_turn(label, *, turn_id=..., offset=...)",
+            "agent_status(label)",
+            "export_agent(label, *, cursor=..., limit_bytes=..., output_format=..., exclude=...)",
+            "discover_agents()",
             "remove_agent(label)",
         ]
     );
-    assert!(!library.groups["member"].requires_persist);
     let manager = library.select("team", "default")?;
     assert_eq!(
         manager.exports,
         [
             "garcon_manager_init",
             "add_agent",
+            "describe_agent",
             "message_team",
-            "remove_agent"
+            "watch_agents",
+            "read_agent_turn",
+            "agent_status",
+            "export_agent",
+            "discover_agents",
+            "remove_agent",
         ]
     );
-    assert!(manager.source.contains("team:member"));
+    for group in [
+        "member",
+        "find",
+        "report",
+        "review",
+        "architect",
+        "implement",
+    ] {
+        assert!(manager.source.contains(&format!("team:{group}")), "{group}");
+    }
     assert!(manager.source.contains("persist"));
     assert!(manager.source.contains("garcon_manager_roster"));
     assert!(!manager.source.contains("reply_parent"));
-    let member = library.select("team", "member")?;
-    assert_eq!(member.exports, ["message_manager"]);
-    assert_eq!(
-        library.groups["member"].signatures,
-        ["message_manager(body)"]
-    );
-    assert!(member.source.contains("reply_parent(body)"));
-    for private in [
-        "garcon_manager_init",
-        "ROSTER",
-        "garcon_manager_roster",
-        "persist",
-        "start_chat",
-        "resume_chat",
-        "retire_child",
+    for (group, heading) in [
+        ("member", "Own the assigned work."),
+        ("find", "# Find"),
+        ("report", "# Report"),
+        ("review", "# Review"),
+        ("architect", "# Architect"),
+        ("implement", "# Implement"),
     ] {
-        assert!(!member.source.contains(private), "{private}");
+        assert!(!library.groups[group].requires_persist, "{group}");
+        assert!(
+            library.groups[group].guidance.contains(heading),
+            "{group}: missing {heading}"
+        );
+        let member = library.select("team", group)?;
+        assert_eq!(member.exports, ["message_manager"], "{group}");
+        assert_eq!(
+            library.groups[group].signatures,
+            ["message_manager(body)"],
+            "{group}"
+        );
+        assert!(member.source.contains("reply_parent(body)"), "{group}");
+        for private in [
+            "garcon_manager_init",
+            "ROSTER",
+            "garcon_manager_roster",
+            "persist",
+            "start_chat",
+            "resume_chat",
+            "retire_child",
+        ] {
+            assert!(!member.source.contains(private), "{group}/{private}");
+        }
     }
     Ok(())
 }
@@ -380,15 +415,25 @@ fn bundled_amp_uses_a_private_specialist() -> Result<(), String> {
     ))?;
     assert_eq!(library.name, "Garcon Amp");
     let amp = library.select("amp", "default")?;
-    assert_eq!(amp.exports, ["consult", "read_answer"]);
+    assert_eq!(amp.exports, ["consult", "review_diff", "read_answer"]);
     assert_eq!(
         library.groups["default"].signatures,
         [
-            "consult(batch, task, *, roles=..., archive=..., targets=...)",
-            "read_answer(child_id, accepted_turn, *, offset=...)"
+            "consult(batch, task, *, roles=..., review=..., archive=..., targets=...)",
+            "review_diff(batch, task, *, archive=..., targets=...)",
+            "read_answer(child_id, accepted_turn, *, offset=...)",
         ]
     );
-    for included in ["def specialist(", "watch_turns(", "get_turn("] {
+    for included in [
+        "def specialist(",
+        "watch_turns(",
+        "get_turn(",
+        "# Oracle",
+        "# Completed-diff review protocol",
+        "# Finder",
+        "# Librarian",
+        "# Reporter",
+    ] {
         assert!(amp.source.contains(included), "{included}");
     }
     assert!(!amp.source.contains("preamble("));
