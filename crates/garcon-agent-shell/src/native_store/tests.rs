@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use crate::native_store::{
-    ShellNativeStore,
-    database::testing::{CloseBoundary, observe_close},
+    NativeLog, ShellNativeStore,
+    database::{CloseBoundary, testing::observe_close},
 };
 use crate::tests::support;
 use futures::TryStreamExt;
@@ -13,9 +13,23 @@ use garcon_contract::{
     input_format::InputFormat,
 };
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::ManualClock;
 use garcon_test_doubles::conformance_host;
 use tokio_util::sync::CancellationToken;
+
+impl NativeLog {
+    pub(crate) async fn execute_batch(&self, sql: &str) -> ExecutorResult<()> {
+        let sql = sql.to_owned();
+        self.db.query(move |db| db.execute_batch(&sql)).await
+    }
+
+    async fn synchronous(&self) -> ExecutorResult<i64> {
+        self.db
+            .query(|db| db.query_row("PRAGMA synchronous", [], |row| row.get(0)))
+            .await
+    }
+}
 
 const SESSION_ID: &str = "00000000-0000-4000-8000-000000000001";
 const CHAT_ID: &str = "synthetic-owner";
@@ -156,6 +170,7 @@ async fn close_observers_follow_their_own_store_on_the_same_loop() {
             });
             let first = a.create(SESSION_ID, CHAT_ID).await.unwrap();
             let second = b.create(SESSION_ID, CHAT_ID).await.unwrap();
+            assert!(events.lock().unwrap().is_empty());
             for (id, log) in [(1, second), (0, first)] {
                 let worker = log.db.query(|_| Ok(thread::current().id())).await.unwrap();
                 assert_ne!(worker, thread::current().id());

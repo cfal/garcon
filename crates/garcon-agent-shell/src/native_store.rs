@@ -432,19 +432,6 @@ impl NativeLog {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) async fn execute_batch(&self, sql: &str) -> ExecutorResult<()> {
-        let sql = sql.to_owned();
-        self.db.query(move |db| db.execute_batch(&sql)).await
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn synchronous(&self) -> ExecutorResult<i64> {
-        self.db
-            .query(|db| db.query_row("PRAGMA synchronous", [], |row| row.get(0)))
-            .await
-    }
-
     async fn read_batch(&self, seq: i64) -> ExecutorResult<Vec<(i64, String)>> {
         self.db
             .query(move |db| {
