@@ -263,9 +263,8 @@ async fn create_open_code_instance_at(
     }
     let environment = build_open_code_server_env(None, &url?, None)?;
     let command = server_command(executable, &environment, &applied_proxy);
-    #[cfg(test)]
-    if let Some(attempted) = &plugin.attempted_spawn {
-        attempted.store(true, std::sync::atomic::Ordering::Relaxed);
+    if let Some(before_spawn) = &plugin.before_spawn {
+        before_spawn();
     }
     let mut child = launch_server(command, executable, &environment, &signal, processes).await?;
     let (mut stdout, mut stderr) = (child.take_stdout(), child.take_stderr());
