@@ -62,14 +62,18 @@ describe('queue state', () => {
       const pinned = { ...owner, model };
       expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner: pinned }] })?.entries[0].owner).toEqual(pinned);
     }
-    for (const patch of [{ executorId: null }, { executorId: 'bogus' }, { model: null }, { modelEndpointId: 'endpoint' }]) {
-      expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner: { ...owner, ...patch } }] })).toBeNull();
+    for (const patch of [
+      { executorId: null },
+      { executorId: 'bogus' },
+      { executorId: '' },
+      { model: null },
+      { modelEndpointId: 'endpoint' },
+      { modelProtocol: 'invalid' },
+      { permissionMode: 'any' },
+    ]) {
+      const invalid = { ...entry, owner: { ...owner, ...patch } };
+      expect(parseChatQueueState({ ...BASE_QUEUE, entries: [invalid] })).toBeNull();
     }
-    expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner: { ...owner, modelProtocol: 'invalid' } }] })).toBeNull();
-    expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner: { ...owner, executorId: '' } }] }))
-      .toBeNull();
-    expect(parseChatQueueState({ ...BASE_QUEUE, entries: [{ ...entry, owner: { ...owner, permissionMode: 'any' } }] }))
-      .toBeNull();
   });
 
   it('correlates handoffs through both queue entries and recent dispatches', () => {
