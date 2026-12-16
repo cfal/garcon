@@ -1,4 +1,3 @@
-use crate::control_state::StoredQueueEntry;
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
@@ -21,8 +20,8 @@ use crate::{
     },
     chat_execution_control_transitions::{DequeuedTurnInput, FailurePauseCause},
     control_state::{
-        StoredChatExecutionControlState, StoredControlInputEntry, StoredQueueEntryStatus,
-        has_pending_turn_input,
+        StoredChatExecutionControlState, StoredControlInputEntry, StoredQueueEntry,
+        StoredQueueEntryStatus, has_pending_turn_input, next_queued_turn,
     },
     execution_attempt::QueueExecutionAttempt,
     execution_errors::{execution_domain_error, is_recoverable_preamble_admission_error},
@@ -272,9 +271,9 @@ impl QueueDrainer {
     pub(crate) fn handoff_head<'a>(
         &self,
         chat: &str,
-        control: &'a crate::control_state::StoredChatExecutionControlState,
+        control: &'a StoredChatExecutionControlState,
     ) -> Option<&'a str> {
-        crate::control_state::next_queued_turn(control)
+        next_queued_turn(control)
             .filter(|entry| self.needs_handoff(chat, entry))
             .map(|entry| entry.id.as_str())
     }
@@ -325,16 +324,15 @@ impl QueueDrainer {
             if !callbacks.can_dispatch(chat_id) {
                 return Ok(None);
             }
-            let project_path = if pending.entries.is_empty() {
-                None
-            } else {
+            let mut admission = QueueAdmissionState::default();
+            if !pending.entries.is_empty() {
                 match self
                     .deps
                     .project_admission
                     .resolve_available(chat_id, None)
                     .await
                 {
-                    Ok(path) => Some(path),
+                    Ok(path) => admission.project_path = Some(path),
                     Err(error) => {
                         let Some(project_error) =
                             execution_domain_error(error.as_ref()).filter(|error| {
@@ -354,18 +352,12 @@ impl QueueDrainer {
                         return Ok(None);
                     }
                 }
-            };
+            }
             if self.should_halt(chat_id) {
                 return Ok(None);
             }
 
-            let (mut options, mut admission) = (
-                None,
-                QueueAdmissionState {
-                    project_path,
-                    ..Default::default()
-                },
-            );
+            let mut options = None;
             let mut prepared = None;
             let result = self
                 .deps
@@ -520,13 +512,13 @@ impl QueueDrainer {
         if self.should_halt(chat_id) {
             return Err(Box::new(QueueDispatchHalted));
         }
-        if let DequeuedTurnInput::User { entry } = input
-            && self.needs_handoff(chat_id, entry)
-        {
-            return Err(Box::new(QueueHandoffRequired(entry.id.clone())));
-        }
-        if matches!(input, DequeuedTurnInput::User { .. }) && admission.project_path.is_none() {
-            return Err(Box::new(RecheckQueuedProject));
+        if let DequeuedTurnInput::User { entry } = input {
+            if self.needs_handoff(chat_id, entry) {
+                return Err(Box::new(QueueHandoffRequired(entry.id.clone())));
+            }
+            if admission.project_path.is_none() {
+                return Err(Box::new(RecheckQueuedProject));
+            }
         }
         let callbacks = &self.deps.callbacks;
         if !callbacks.can_dispatch(chat_id) {

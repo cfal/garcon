@@ -2,7 +2,9 @@ use std::{fmt, rc::Rc};
 
 use garcon_chats::script_invocations::{ScriptDisclosureGuard, ScriptReplyChain};
 use garcon_contract::attachments::MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
-use garcon_contract::chat_command_contracts::{AgentHandoffRequest, AgentHandoffTarget};
+use garcon_contract::chat_command_contracts::{
+    AgentHandoffRequest, AgentHandoffTarget, QueueDestination,
+};
 use garcon_contract::chat_execution_control::ChatExecutionControlState;
 pub use garcon_contract::queue_state::MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES;
 use garcon_contract::queue_state::{
@@ -121,8 +123,7 @@ impl PartialEq for ScriptControlCheck {
 #[serde(rename_all = "camelCase")]
 pub struct StoredQueueSubmissionIdentity {
     #[serde(skip)]
-    pub expected_queue_destination:
-        Option<garcon_contract::chat_command_contracts::QueueDestination>,
+    pub expected_queue_destination: Option<QueueDestination>,
     pub client_message_id: String,
     pub transcript_view_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -164,6 +165,21 @@ pub struct QueueOwnerPlan {
 }
 
 pub(crate) const MAX_QUEUED_ATTACHMENT_BYTES: u64 = 2 * MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
+
+impl StoredChatExecutionControlState {
+    pub(crate) fn queued_submission(
+        &self,
+        transcript_view_id: &str,
+        client_message_id: &str,
+    ) -> Option<(&StoredQueueEntry, &StoredQueueSubmissionIdentity)> {
+        self.entries.iter().find_map(|entry| {
+            let submission = entry.submission.as_ref()?;
+            (submission.transcript_view_id == transcript_view_id
+                && submission.client_message_id == client_message_id)
+                .then_some((entry, submission))
+        })
+    }
+}
 
 pub(crate) fn next_queued_turn(
     control: &StoredChatExecutionControlState,

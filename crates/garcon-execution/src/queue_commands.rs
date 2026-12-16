@@ -131,10 +131,19 @@ impl QueueCommands {
         profile: ScriptTurnProfile,
     ) -> ExecutionOperationResult<QueueEntryResponse> {
         let prepared_id = (self.new_id)();
-        let mut payload = json!({"chatId": input.chat_id, "transcriptViewId": input.transcript_view_id,
-            "clientMessageId": input.client_message_id, "excludedResendOrdinals": input.excluded_resend_ordinals,
-            "content": input.content, "images": input.images, "expectedModel": input.expected_model,
-            "expectedAgentId": input.expected_agent_id, "expectedAgentOwnershipEpoch": input.expected_agent_ownership_epoch, "handoff": input.handoff, "expectedQueueDestination": input.expected_queue_destination});
+        let mut payload = json!({
+            "chatId": input.chat_id,
+            "transcriptViewId": input.transcript_view_id,
+            "clientMessageId": input.client_message_id,
+            "excludedResendOrdinals": input.excluded_resend_ordinals,
+            "content": input.content,
+            "images": input.images,
+            "expectedModel": input.expected_model,
+            "expectedAgentId": input.expected_agent_id,
+            "expectedAgentOwnershipEpoch": input.expected_agent_ownership_epoch,
+            "handoff": input.handoff,
+            "expectedQueueDestination": input.expected_queue_destination,
+        });
         if let Some(fields) = payload.as_object_mut() {
             fields.retain(|_, value| !value.is_null());
         }
@@ -146,32 +155,23 @@ impl QueueCommands {
             payload,
         )?;
         let observed = self.ledger.observe(&acceptance).await?;
-        if observed.as_ref().is_none_or(|observed| matches!(observed,
-            LedgerAcceptResult::Duplicate { record } if record.status == CommandLedgerStatus::Accepted))
-        {
+        let needs_admission = observed.as_ref().is_none_or(|result| {
+            matches!(result, LedgerAcceptResult::Duplicate { record }
+                if record.status == CommandLedgerStatus::Accepted)
+        });
+        if needs_admission {
             self.assert_queue_selection(&input)?;
         }
-        let owner = match (&self.handoffs, &observed) {
-            (
-                Some(handoffs),
-                None
-                | Some(LedgerAcceptResult::Duplicate {
-                    record:
-                        CommandLedgerRecord {
-                            status: CommandLedgerStatus::Accepted,
-                            ..
-                        },
-                }),
-            ) => {
-                let control = self
-                    .queue
-                    .read_chat_execution_control(&input.chat_id)
-                    .await?;
-                handoffs
-                    .plan_enqueue(&input, &control, source, deadline)
-                    .await?
-            }
-            _ => None,
+        let owner = if needs_admission && let Some(handoffs) = &self.handoffs {
+            let control = self
+                .queue
+                .read_chat_execution_control(&input.chat_id)
+                .await?;
+            handoffs
+                .plan_enqueue(&input, &control, source, deadline)
+                .await?
+        } else {
+            None
         };
         let accepted = match observed {
             Some(accepted) => accepted,
