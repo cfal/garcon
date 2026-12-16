@@ -23,13 +23,8 @@ interface AgentOwnerLabelSources {
 
 type QueueControl = Pick<ChatExecutionControlState, 'queue'> | null | undefined;
 
-
 export function queuedTailEntry(control: QueueControl): QueueEntry | undefined {
 	return control?.queue.entries.findLast((entry) => entry.owner);
-}
-
-export function queuedTailOwner(control: QueueControl): QueueEntryOwner | null {
-	return queuedTailEntry(control)?.owner ?? null;
 }
 
 export function queueDestination(
@@ -47,9 +42,8 @@ export function effectiveTailOwner(
 	durable: AgentOwnerLocation,
 	control: QueueControl,
 ): AgentOwnerLocation {
-	return queuedTailOwner(control) ?? durable;
+	return queuedTailEntry(control)?.owner ?? durable;
 }
-
 
 export function queuedOwnerSwitches(
 	entries: readonly QueueEntry[],
@@ -65,18 +59,20 @@ export function queuedOwnerSwitches(
 	return switches;
 }
 
+export type QueueOwnerSelection = AgentOwnerLocation & Partial<ConversationExecutionProjection>;
+
 export function canSteerQueuedEntry(
 	entry: QueueEntry,
-	current: (AgentOwnerLocation & Partial<ConversationExecutionProjection>) | null,
+	current: QueueOwnerSelection | null,
 ): boolean {
 	return !entry.owner || matchesQueueOwner(entry.owner, current);
 }
 
 export function matchesQueueOwner(
 	pinned: QueueEntryOwner,
-	current: (AgentOwnerLocation & Partial<ConversationExecutionProjection>) | null,
+	current: QueueOwnerSelection | null,
 ): boolean {
-	if (!current || !isSameAgentDestination(pinned, current)) return false;
+	if (!current || !isSameAgentOwner(pinned, current)) return false;
 	return pinned.model === current.model &&
 		(pinned.projectPath === undefined || pinned.projectPath === current.projectPath) &&
 		(pinned.permissionMode === undefined || pinned.permissionMode === current.permissionMode) &&
@@ -86,7 +82,6 @@ export function matchesQueueOwner(
 		(pinned.modelProtocol === undefined || pinned.modelProtocol === (current.modelProtocol ?? null)) &&
 		(!pinned.agentSettings || stableJsonStringify(pinned.agentSettings) === stableJsonStringify(current.agentSettings));
 }
-
 
 export function restoringQueuedSettings(
 	control: QueueControl,

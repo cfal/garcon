@@ -35,6 +35,7 @@ import {
 } from '$lib/api/chats.js';
 import { ApiError, ApiMutationOutcomeUnknownError } from '$lib/api/client.js';
 import * as m from '$lib/paraglide/messages.js';
+import type { QueueEntryOwner } from '$shared/queue-state';
 import { clearChat } from '$lib/api/chat-clear.js';
 import { scheduleChatPrompt } from '$lib/api/scheduled-prompts.js';
 import {
@@ -6205,6 +6206,8 @@ describe('ConversationSessionController', () => {
 	});
 
 	describe('queued agent handoff', () => {
+		const remoteExecutorId = '22222222-2222-4222-8222-222222222222';
+
 		function busyController(overrides: Partial<ChatSessionRecord> = {}) {
 			const { deps } = createDeps(createRunningChat({ isProcessing: true, ...overrides }));
 			deps.agentState.setModelSelection.mockImplementation((selection: ResolvedModelSelection) => {
@@ -6212,13 +6215,26 @@ describe('ConversationSessionController', () => {
 			});
 			const controller = new ConversationSessionController(deps);
 			controller.handleChatSwitchIfChanged('chat-1');
-			return { deps, controller };
+			function showCodexSwitch(stage: 'pending' | 'queued') {
+				if (stage === 'pending') return pickCodex(controller);
+				deps.conversationUi.getExecutionControl.mockReturnValue(
+					controlWithQueue({ entries: [switchingEntry('codex')] }),
+				);
+				controller.reconcileDisplayedSelection();
+			}
+			return { deps, controller, showCodexSwitch };
 		}
 
 		function pickCodex(controller: ConversationSessionController): void {
 			controller.handleModelSelectionChange({ agentId: 'codex', modelValue: 'gpt-5.5' });
 
 			controller.reconcileDisplayedSelection();
+		}
+
+		async function pickRemoteClaude(controller: ConversationSessionController) {
+			controller.handleModelSelectionChange({ executorId: remoteExecutorId, agentId: 'claude', modelValue: 'sonnet' });
+			await controller.executorHandoff.confirm('/worker/project');
+			await vi.waitFor(() => expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull());
 		}
 
 		function queuedResponse() {
@@ -6234,13 +6250,13 @@ describe('ConversationSessionController', () => {
 			};
 		}
 
-		function switchingEntry(agentId: string): QueueEntry {
+		function switchingEntry(agentId: string, owner: Partial<QueueEntryOwner> = {}): QueueEntry {
 			return {
 				id: `entry-${agentId}`,
 				content: 'Synthetic queued prompt',
 				kind: 'turn',
 				attachments: [],
-				owner: { agentId, executorId: 'local', model: 'gpt-5.5' },
+				owner: { agentId, executorId: 'local', model: 'gpt-5.5', ...owner },
 				revision: 1,
 				createdAt: '2026-08-04T00:00:00.000Z',
 				updatedAt: '2026-08-04T00:00:00.000Z',
@@ -6256,15 +6272,8 @@ describe('ConversationSessionController', () => {
 		] as const)(
 			'keeps the %s permission mode when exiting the running plan with %s',
 			async (stage, choice) => {
-				const { deps, controller } = busyController({ permissionMode: 'plan' });
-				if (stage === 'pending') {
-					pickCodex(controller);
-				} else {
-					deps.conversationUi.getExecutionControl.mockReturnValue(
-						controlWithQueue({ entries: [switchingEntry('codex')] }),
-					);
-					controller.reconcileDisplayedSelection();
-				}
+				const { deps, controller, showCodexSwitch } = busyController({ permissionMode: 'plan' });
+				showCodexSwitch(stage);
 				deps.conversationUi.previousPermissionMode = 'acceptEdits';
 				const displayedMode = deps.agentState.permissionMode;
 				controller.handleExitPlanModeForChat('chat-1', 'permission-1', choice, 'Synthetic plan');
@@ -6290,18 +6299,12 @@ describe('ConversationSessionController', () => {
 		});
 
 		function literalChatWithFutureAgent(stage: 'pending' | 'queued') {
-			const { deps, controller } = busyController();
+			const { deps, controller, showCodexSwitch } = busyController();
 			const metadata = deps.modelCatalog.getAgent('claude')!;
 			deps.modelCatalog.getAgent.mockImplementation(id => ({
 				...metadata, id, executionPolicy: id === 'claude' ? 'literal' : 'conversation',
 			}));
-			if (stage === 'pending') pickCodex(controller);
-			else {
-				deps.conversationUi.getExecutionControl.mockReturnValue(
-					controlWithQueue({ entries: [switchingEntry('codex')] }),
-				);
-				controller.reconcileDisplayedSelection();
-			}
+			showCodexSwitch(stage);
 			return { deps, controller };
 		}
 
@@ -6436,10 +6439,10 @@ describe('ConversationSessionController', () => {
 			conversationUi.setExecutionControlFromLiveUpdate('chat-1', { ...emptyControl(), version: 2 });
 			const handoffMessageId = mockCreateQueuedInput.mock.lastCall?.[0].clientMessageId;
 			expect(handoffMessageId).toEqual(expect.any(String));
-			const entry = switchingEntry('codex');
+			const entry = switchingEntry('codex', { projectPath: '/canonical/project' });
 			const matching = observed === 'queued'
 				? controlWithQueue({
-					entries: [{ ...entry, handoffMessageId, owner: { ...entry.owner!, projectPath: '/canonical/project' } }],
+					entries: [{ ...entry, handoffMessageId }],
 				})
 				: controlWithQueue({
 					recentlyDispatched: [{ entryId: entry.id, revision: 1, dispatchedAt: entry.updatedAt, handoffMessageId }],
@@ -6533,8 +6536,7 @@ describe('ConversationSessionController', () => {
 
 		it('keeps the next pick when an earlier turn reaches it before an intervening switch', async () => {
 			const { deps, controller } = busyController();
-			const back = switchingEntry('claude');
-			back.owner = { ...back.owner!, model: 'sonnet', projectPath: '/workspace/project' };
+			const back = switchingEntry('claude', { model: 'sonnet', projectPath: '/workspace/project' });
 			deps.conversationUi.getExecutionControl.mockReturnValue(
 				controlWithQueue({ entries: [switchingEntry('codex'), back] }),
 			);
@@ -6558,13 +6560,10 @@ describe('ConversationSessionController', () => {
 		});
 
 		it.each(['model', 'executor'] as const)('returns across executors via the %s picker', async (source) => {
-			const remote = '22222222-2222-4222-8222-222222222222';
 			const { deps, controller } = busyController();
-			controller.handleModelSelectionChange({ executorId: remote, agentId: 'claude', modelValue: 'sonnet' });
-			await controller.executorHandoff.confirm('/worker/project');
-			await vi.waitFor(() => expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull());
+			await pickRemoteClaude(controller);
 			controller.reconcileDisplayedSelection();
-			expect(deps.agentState.executorId).toBe(remote);
+			expect(deps.agentState.executorId).toBe(remoteExecutorId);
 			controller.handleModelSelectionChange({
 				executorId: 'local', agentId: 'claude', modelValue: 'opus', source,
 			});
@@ -6581,7 +6580,7 @@ describe('ConversationSessionController', () => {
 			const { deps, controller } = busyController();
 			const local = { agentId: 'claude', model: 'sonnet', executorId: 'local', projectPath: '/workspace/project' };
 			const remote = {
-				agentId: 'codex', model: 'gpt-5.5', executorId: '22222222-2222-4222-8222-222222222222',
+				agentId: 'codex', model: 'gpt-5.5', executorId: remoteExecutorId,
 				projectPath: '/worker/project',
 			};
 			const tail = { ...switchingEntry('codex'), owner: remote };
@@ -6650,8 +6649,7 @@ describe('ConversationSessionController', () => {
 
 		it('keeps settings editable when only pins for the current selection remain', () => {
 			const { deps, controller } = busyController();
-			const head = switchingEntry('claude');
-			head.owner = { ...head.owner!, model: 'sonnet', projectPath: '/workspace/project' };
+			const head = switchingEntry('claude', { model: 'sonnet', projectPath: '/workspace/project' });
 			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [head] }));
 			controller.reconcileDisplayedSelection();
 
@@ -6661,8 +6659,8 @@ describe('ConversationSessionController', () => {
 
 		it.each(['turn', 'steer'] as const)('restores settings for a paused %s without sending to the hidden queue tail', async (kind) => {
 			const { deps, controller } = busyController({ isProcessing: false });
-			const head = { ...switchingEntry('claude'), kind };
-			head.owner = { ...head.owner!, model: 'opus', projectPath: '/workspace/project' };
+			const head = switchingEntry('claude', { model: 'opus', projectPath: '/workspace/project' });
+			head.kind = kind;
 			const tail = switchingEntry('codex');
 			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({
 				entries: [head, tail],
@@ -6680,8 +6678,8 @@ describe('ConversationSessionController', () => {
 			expect(mockUpdateChatModel).toHaveBeenCalledWith(expect.objectContaining({ model: 'opus' }));
 		});
 
-		it.each(['pending', 'queued'])('keeps a %s selection on late durable model confirmation', async (kind) => {
-			const { deps, controller } = busyController();
+		it.each(['pending', 'queued'] as const)('keeps a %s selection on late durable model confirmation', async (kind) => {
+			const { deps, controller, showCodexSwitch } = busyController();
 			deps.sessions.patchChat.mockImplementation((chatId: string, patch: Partial<ChatSessionRecord>) => {
 				Object.assign(deps.sessions.byId[chatId], patch);
 			});
@@ -6690,13 +6688,7 @@ describe('ConversationSessionController', () => {
 			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'opus' });
 			await flushPromises();
 			expect(deps.sessions.byId['chat-1'].model).toBe('opus');
-			if (kind === 'pending') pickCodex(controller);
-			else {
-				deps.conversationUi.getExecutionControl.mockReturnValue(
-					controlWithQueue({ entries: [switchingEntry('codex')] }),
-				);
-				controller.reconcileDisplayedSelection();
-			}
+			showCodexSwitch(kind);
 			response.resolve({
 				success: true, chatId: 'chat-1', model: 'opus', apiProviderId: null,
 				modelEndpointId: null, modelProtocol: null,
@@ -6732,13 +6724,11 @@ describe('ConversationSessionController', () => {
 
 		it('queues Ctrl+Enter when a pinned tail differs only in permission mode', async () => {
 			const { deps, controller } = busyController();
-			const entry = switchingEntry('claude');
-			entry.owner = {
-				...entry.owner!,
+			const entry = switchingEntry('claude', {
 				model: 'sonnet',
 				projectPath: '/workspace/project',
 				permissionMode: 'plan',
-			};
+			});
 			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
 			controller.reconcileDisplayedSelection();
 			deps.composerState.inputText = 'Use the pinned plan mode';
@@ -6818,16 +6808,14 @@ describe('ConversationSessionController', () => {
 
 		it('shows the endpoint and settings a queued owner will run with', () => {
 			const { deps, controller } = busyController();
-			const entry = switchingEntry('codex');
 			const agentSettings = { ownerId: 'codex', schemaVersion: 1, values: { effort: 'high' } };
-			entry.owner = {
-				...entry.owner!,
+			const entry = switchingEntry('codex', {
 				apiProviderId: 'provider-1',
 				modelEndpointId: 'endpoint-1',
 				permissionMode: 'plan',
 				thinkingMode: 'high',
 				agentSettings,
-			};
+			});
 			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
 
 			controller.handleChatSwitchIfChanged('chat-1');
@@ -6868,11 +6856,8 @@ describe('ConversationSessionController', () => {
 		});
 
 		it('rechecks the handoff folder when a run carrying it finds the project unavailable', async () => {
-			const remote = '22222222-2222-4222-8222-222222222222';
 			const { deps, controller } = busyController();
-			controller.handleModelSelectionChange({ executorId: remote, agentId: 'claude', modelValue: 'sonnet' });
-			await controller.executorHandoff.confirm('/worker/project');
-			await vi.waitFor(() => expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull());
+			await pickRemoteClaude(controller);
 			const idle = { ...deps.sessions.byId['chat-1'], isProcessing: false, processingPhase: null };
 			deps.sessions.byId['chat-1'] = idle;
 			deps.sessions.selectedChat = idle;
@@ -6885,19 +6870,18 @@ describe('ConversationSessionController', () => {
 
 			expect(deps.onProjectUnavailable).toHaveBeenCalledWith({
 				kind: 'path',
-				executorId: remote,
+				executorId: remoteExecutorId,
 				projectPath: '/worker/project',
 			});
 			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
 		});
 
 		it('defers a pick confirmed while a direct send is still being admitted', async () => {
-			const remote = '22222222-2222-4222-8222-222222222222';
 			const { deps } = createDeps(createRunningChat());
 			const controller = new ConversationSessionController(deps);
 			controller.handleChatSwitchIfChanged('chat-1');
-			controller.handleModelSelectionChange({ executorId: remote, agentId: 'claude', modelValue: 'sonnet' });
-			expect(controller.executorHandoff.target?.executorId).toBe(remote);
+			controller.handleModelSelectionChange({ executorId: remoteExecutorId, agentId: 'claude', modelValue: 'sonnet' });
+			expect(controller.executorHandoff.target?.executorId).toBe(remoteExecutorId);
 			const run = deferred<Awaited<ReturnType<typeof runChat>>>();
 			mockRunChat.mockReturnValueOnce(run.promise);
 			deps.composerState.inputText = 'Direct send';
@@ -6908,7 +6892,7 @@ describe('ConversationSessionController', () => {
 			await vi.waitFor(() => expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull());
 
 			expect(controller.pendingAgentHandoff('chat-1')?.request.target).toMatchObject({
-				executorId: remote,
+				executorId: remoteExecutorId,
 				projectPath: '/worker/project',
 			});
 			expect(mockHandoffChat).not.toHaveBeenCalled();
@@ -6926,14 +6910,12 @@ describe('ConversationSessionController', () => {
 		});
 
 		it('queues a message behind a switch to an offline executor instead of dropping it', async () => {
-			const remote = '22222222-2222-4222-8222-222222222222';
 			const { deps, controller } = busyController();
-			const entry = switchingEntry('codex');
-			entry.owner = { ...entry.owner!, executorId: remote };
+			const entry = switchingEntry('codex', { executorId: remoteExecutorId });
 			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
 			deps.canSubmitToExecutor.mockImplementation((executorId) => executorId === 'local');
 			controller.handleChatSwitchIfChanged('chat-1');
-			expect(deps.agentState.executorId).toBe(remote);
+			expect(deps.agentState.executorId).toBe(remoteExecutorId);
 			expect(controller.inheritsQueuedOwner('chat-1')).toBe(true);
 			deps.composerState.inputText = 'Run when the worker is back';
 			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
@@ -6946,11 +6928,8 @@ describe('ConversationSessionController', () => {
 		});
 
 		it('gates a queued message carrying a pick on the pick target executor', async () => {
-			const remote = '22222222-2222-4222-8222-222222222222';
 			const { deps, controller } = busyController();
-			controller.handleModelSelectionChange({ executorId: remote, agentId: 'claude', modelValue: 'sonnet' });
-			await controller.executorHandoff.confirm('/worker/project');
-			await vi.waitFor(() => expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull());
+			await pickRemoteClaude(controller);
 			controller.reconcileDisplayedSelection();
 			deps.canSubmitToExecutor.mockImplementation((executorId) => executorId === 'local');
 			deps.composerState.inputText = 'Needs the worker now';
@@ -7021,8 +7000,7 @@ describe('ConversationSessionController', () => {
 
 		it('keeps the draft and attachments if the captured queue destination changes', async () => {
 			const { deps, controller } = busyController();
-			const entry = switchingEntry('codex');
-			entry.owner = { ...entry.owner!, projectPath: '/queued/project' };
+			const entry = switchingEntry('codex', { projectPath: '/queued/project' });
 			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
 			controller.handleChatSwitchIfChanged('chat-1');
 			deps.composerState.inputText = 'Compose for the queued executor';

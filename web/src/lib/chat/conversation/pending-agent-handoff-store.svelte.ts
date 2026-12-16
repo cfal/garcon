@@ -2,7 +2,6 @@ import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
 import type { ConversationExecutionSelection } from './conversation-execution-selection.js';
 import type { ChatQueueState } from '$shared/queue-state';
 
-
 export interface PendingAgentHandoff {
 	readonly request: AgentHandoffRequest;
 	readonly selection: ConversationExecutionSelection;
@@ -21,10 +20,8 @@ export type PendingAgentHandoffPatch = Partial<
 	>
 >;
 
-
 export class PendingAgentHandoffStore {
 	#byChatId = $state.raw<ReadonlyMap<string, PendingAgentHandoff>>(new Map());
-
 
 	#submissions = $state.raw<ReadonlyMap<PendingAgentHandoff, number>>(new Map());
 	#receipts = new WeakMap<PendingAgentHandoff, Set<string>>();
@@ -59,7 +56,10 @@ export class PendingAgentHandoffStore {
 
 	trackReceipt(pending: PendingAgentHandoff, clientMessageId: string): void {
 		let receipts = this.#receipts.get(pending);
-		if (!receipts) this.#receipts.set(pending, (receipts = new Set()));
+		if (!receipts) {
+			receipts = new Set();
+			this.#receipts.set(pending, receipts);
+		}
 		receipts.add(clientMessageId);
 	}
 

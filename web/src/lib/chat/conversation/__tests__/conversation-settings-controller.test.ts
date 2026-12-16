@@ -122,8 +122,8 @@ function createHarness() {
 	const agentSwitch = { switchAgent: vi.fn(async () => undefined) };
 	const pendingAgentSelection = {
 		showsActiveAgentSettings: vi.fn(() => true),
-		patch: vi.fn<PendingAgentSelectionSettings['patch']>(() => false),
-		locksExecutionSettings: vi.fn<PendingAgentSelectionSettings['locksExecutionSettings']>(
+		patchPending: vi.fn<PendingAgentSelectionSettings['patchPending']>(() => false),
+		executionSettingsLocked: vi.fn<PendingAgentSelectionSettings['executionSettingsLocked']>(
 			() => false,
 		),
 	} satisfies PendingAgentSelectionSettings;
@@ -532,14 +532,14 @@ describe('ConversationSettingsController', () => {
 
 	it('applies started-chat settings to a pending agent pick instead of the durable owner', () => {
 		const { controller, pendingAgentSelection, sessions } = createHarness();
-		pendingAgentSelection.patch.mockReturnValue(true);
+		pendingAgentSelection.patchPending.mockReturnValue(true);
 
 		controller.handlePermissionModeChange('plan');
 		controller.handleThinkingModeChange('high');
 		controller.handleAgentSettingChange(effort, 'high');
 		controller.handleModelChange('sonnet');
 
-		expect(pendingAgentSelection.patch.mock.calls).toEqual([
+		expect(pendingAgentSelection.patchPending.mock.calls).toEqual([
 			['chat-1', { permissionMode: 'plan' }],
 			['chat-1', { thinkingMode: 'high' }],
 			['chat-1', { agentSettings: { ...chat().agentSettings, values: { effort: 'high' } } }],
@@ -555,7 +555,7 @@ describe('ConversationSettingsController', () => {
 
 	it('leaves the durable owner untouched while a queued switch target is displayed', () => {
 		const { controller, pendingAgentSelection } = createHarness();
-		pendingAgentSelection.locksExecutionSettings.mockReturnValue(true);
+		pendingAgentSelection.executionSettingsLocked.mockReturnValue(true);
 
 		controller.handlePermissionModeChange('plan');
 		controller.handleModelChange('sonnet');

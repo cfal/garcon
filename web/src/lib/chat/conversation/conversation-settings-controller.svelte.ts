@@ -15,15 +15,14 @@ import type {
 } from './conversation-agent-switch-service.js';
 import type { SessionControllerDeps } from './conversation-session-controller.svelte.js';
 import { errorDetail } from './conversation-submission-helpers.js';
+import type { ConversationAgentTarget } from './conversation-agent-target.js';
 import type { PendingAgentHandoffPatch } from './pending-agent-handoff-store.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 
-
-export interface PendingAgentSelectionSettings {
-	patch(chatId: string, patch: PendingAgentHandoffPatch): boolean;
-	locksExecutionSettings(chatId: string): boolean;
-	showsActiveAgentSettings(chatId: string): boolean;
-}
+export type PendingAgentSelectionSettings = Pick<
+	ConversationAgentTarget,
+	'patchPending' | 'executionSettingsLocked' | 'showsActiveAgentSettings'
+>;
 
 export interface ConversationSettingsControllerOptions {
 	get sessions(): Pick<
@@ -70,9 +69,8 @@ export class ConversationSettingsController {
 
 	#appliesOutsideDurableOwner(chatId: string, patch: PendingAgentHandoffPatch): boolean {
 		const pending = this.options.pendingAgentSelection;
-		if (pending.patch(chatId, patch)) return true;
-		if (!pending.locksExecutionSettings(chatId)) return false;
-
+		if (pending.patchPending(chatId, patch)) return true;
+		if (!pending.executionSettingsLocked(chatId)) return false;
 
 		this.options.chatState.appendLocalNoticeForChat(
 			chatId,
@@ -153,6 +151,7 @@ export class ConversationSettingsController {
 			agentState.thinkingMode,
 			modelCatalog.getThinkingModes(agentId, model),
 		);
+		const patch = { ...selection, thinkingMode };
 		if (sessions.isDraft(chatId)) {
 			agentState.setModelSelection({
 				model,
@@ -161,21 +160,11 @@ export class ConversationSettingsController {
 				modelProtocol: selection.modelProtocol,
 			});
 			agentState.thinkingMode = thinkingMode;
-			const patch = { ...selection, thinkingMode };
 			sessions.patchDraftStartup(chatId, patch);
 			sessions.patchChat(chatId, patch);
 			return;
 		}
-		if (
-			this.#appliesOutsideDurableOwner(chatId, {
-				thinkingMode,
-				model: selection.model,
-				apiProviderId: selection.apiProviderId,
-				modelEndpointId: selection.modelEndpointId,
-				modelProtocol: selection.modelProtocol,
-			})
-		)
-			return;
+		if (this.#appliesOutsideDurableOwner(chatId, patch)) return;
 
 		const currentModel = sessions.selectedChat?.model ?? agentState.model;
 		const currentEndpointId = sessions.selectedChat?.modelEndpointId ?? agentState.modelEndpointId;

@@ -1,6 +1,5 @@
 import type { AgentHandoffRequest, QueueDestination } from '$shared/chat-command-contracts';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
-import { effectiveExecutorId } from '$shared/executors';
 import { stableJsonStringify } from '$shared/json';
 import type { QueueEntryOwner } from '$shared/queue-state';
 import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
@@ -73,7 +72,6 @@ export interface ConversationAgentTargetDeps {
 	): Pick<ConversationExecutionSelection, 'permissionMode' | 'thinkingMode' | 'agentSettings'>;
 }
 
-
 export class ConversationAgentTarget {
 	get pendingHandoffs(): PendingAgentHandoffStore {
 		return this.deps.conversationUi.pendingAgentHandoffs;
@@ -98,15 +96,12 @@ export class ConversationAgentTarget {
 		return this.pending(chatId) !== null && this.pendingHandoffs.patch(chatId, patch);
 	}
 
-
-
 	carry(chatId: string): CarriedAgentHandoff | null {
 		const pending = this.pending(chatId);
 		if (!pending) return null;
 		const release = this.pendingHandoffs.beginSubmission(pending);
 		const epoch = this.deps.sessions.byId[chatId]?.agentOwnershipEpoch;
 		return {
-
 			request: epoch ? { ...pending.request, expectedAgentOwnershipEpoch: epoch } : pending.request,
 			trackQueueReceipt: (clientMessageId) => this.pendingHandoffs.trackReceipt(pending, clientMessageId),
 			release,
@@ -131,7 +126,6 @@ export class ConversationAgentTarget {
 		this.pendingHandoffs.prune((chatId) => Boolean(this.deps.sessions.byId[chatId]));
 	}
 
-
 	executionSettingsLocked(chatId: string | null): boolean {
 		if (!chatId) return false;
 		const pending = this.pending(chatId);
@@ -139,7 +133,7 @@ export class ConversationAgentTarget {
 	}
 
 	showsActiveAgentSettings(chatId: string): boolean {
-		const { pending, queued } = this.#displayInputs(chatId);
+		const { pending, queued } = this.#displayOwners(chatId);
 		return !pending && !queued;
 	}
 
@@ -151,25 +145,21 @@ export class ConversationAgentTarget {
 		);
 	}
 
-
 	nextMessageChangesOwner(chatId: string): boolean {
 		const tail = queuedTailEntry(this.deps.conversationUi.getExecutionControl(chatId));
 		return this.pending(chatId) !== null ||
 			Boolean(tail && !canSteerQueuedEntry(tail, this.deps.sessions.byId[chatId] ?? null));
 	}
 
-
-
 	inheritsQueuedOwner(chatId: string | null): boolean {
-		return (
-			chatId !== null &&
-			!this.pending(chatId) &&
-			!this.restoringSettings(chatId) &&
-			this.#ownerSwitchQueued(chatId) &&
-			this.handoffMustWait(chatId)
-		);
+		if (!chatId || this.pending(chatId)) return false;
+		const chat = this.deps.sessions.byId[chatId];
+		if (!chat || chat.status === 'draft') return false;
+		const control = this.deps.conversationUi.getExecutionControl(chatId);
+		if (hasExecutionSelection(chat) && restoringQueuedSettings(control, chat)) return false;
+		if (isSameAgentDestination(effectiveTailOwner(chat, control), chat)) return false;
+		return requiresQueuedSubmission({ isProcessing: isChatProcessing(chat), control });
 	}
-
 
 	captureQueueDestination(
 		chat: ChatSessionRecord,
@@ -196,9 +186,16 @@ export class ConversationAgentTarget {
 		});
 	}
 
-
 	displayedSelection(chatId: string): DisplayedExecutionSelection | null {
-		const inputs = this.#displayInputs(chatId);
+		const inputs = this.#displayOwners(chatId);
+		const { queued } = inputs;
+		if (queued) {
+			inputs.modelValue = this.deps.modelCatalogForExecutor(queued.executorId).selectionValueFor(
+				queued.agentId,
+				queued.model,
+				queued.modelEndpointId ?? null,
+			);
+		}
 		const cached = this.#displayed;
 		if (cached?.chatId === chatId && sameDisplayInputs(cached.inputs, inputs)) return cached.selection;
 		const selection = this.#buildDisplayedSelection(inputs);
@@ -206,7 +203,7 @@ export class ConversationAgentTarget {
 		return selection;
 	}
 
-	#displayInputs(chatId: string): DisplayInputs {
+	#displayOwners(chatId: string): DisplayInputs {
 		const chat = this.deps.sessions.byId[chatId];
 		if (!hasExecutionSelection(chat) || chat.status === 'draft')
 			return { chat, pending: null, queued: null };
@@ -214,37 +211,20 @@ export class ConversationAgentTarget {
 		const queued = pending
 			? null
 			: queuedComposerOwner(this.deps.conversationUi.getExecutionControl(chatId), chat);
-		const modelValue = queued
-			? this.deps.modelCatalogForExecutor(queued.executorId).selectionValueFor(
-				queued.agentId, queued.model, queued.modelEndpointId ?? null,
-			)
-			: undefined;
-		return { chat, pending, queued, modelValue };
+		return { chat, pending, queued };
 	}
 
 	#buildDisplayedSelection(inputs: DisplayInputs): DisplayedExecutionSelection | null {
 		const durable = executionSelectionFromProjection(inputs.chat);
 		if (!durable) return null;
 		if (inputs.pending) return inputs.pending.selection;
-		if (!inputs.queued) return durable;
-		return { ...this.#queuedSwitchSelection(inputs.queued, durable), modelValue: inputs.modelValue };
-	}
+		const { queued, modelValue } = inputs;
+		if (!queued) return durable;
 
-	#ownerSwitchQueued(chatId: string): boolean {
-		const chat = this.deps.sessions.byId[chatId];
-		if (!chat || chat.status === 'draft') return false;
-		return !isSameAgentDestination(this.effectiveOwner(chatId), chat);
-	}
-
-
-	#queuedSwitchSelection(
-		queued: QueueEntryOwner,
-		durable: ConversationExecutionSelection,
-	): ConversationExecutionSelection {
-		const executorId = effectiveExecutorId(queued.executorId);
+		const { agentId, executorId } = queued;
 		const model = resolveConversationModelSelection(
 			{
-				agentId: queued.agentId,
+				agentId,
 				model: queued.model,
 				apiProviderId: queued.apiProviderId ?? null,
 				modelEndpointId: queued.modelEndpointId ?? null,
@@ -252,16 +232,16 @@ export class ConversationAgentTarget {
 			},
 			this.deps.modelCatalogForExecutor(executorId),
 		);
-		const defaults = this.deps.getExecutionDefaults(queued.agentId, executorId);
+		const defaults = this.deps.getExecutionDefaults(agentId, executorId);
 		return {
 			executorId,
 			projectPath: queued.projectPath ?? durable.projectPath,
-			agentId: queued.agentId,
+			agentId,
 			...model,
-			...defaults,
 			permissionMode: queued.permissionMode ?? defaults.permissionMode,
 			thinkingMode: queued.thinkingMode ?? defaults.thinkingMode,
 			agentSettings: queued.agentSettings ?? defaults.agentSettings,
+			modelValue,
 		};
 	}
 }
