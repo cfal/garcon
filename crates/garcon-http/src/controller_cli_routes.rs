@@ -10,7 +10,7 @@ use garcon_base::{
 };
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
-    chat_id::ChatId, error_codes::ErrorCode, executors::is_executor_id,
+    chat_id::ChatId, error_codes::ErrorCode, executors::is_executor_id_text,
     script_permissions::CliTargetScope,
 };
 use garcon_interface::domain_error::{DomainError, as_domain_error};
@@ -340,31 +340,68 @@ struct CliTargets {
     destination: Option<ChatId>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatTarget {
+    chat_id: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ParentTargets {
+    chat_id: String,
+    parent_chat_id: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ForkTargets {
+    source_chat_id: String,
+    chat_id: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExecutorTarget {
+    executor_id: String,
+}
+
+#[derive(serde::Deserialize)]
+struct HandoffTarget {
+    target: ExecutorTarget,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunTargets {
+    chat_id: String,
+    handoff: Option<HandoffTarget>,
+}
+
+fn target_fields<T: serde::de::DeserializeOwned>(
+    request: &CliHttpRequest,
+) -> Result<T, DomainError> {
+    garcon_contract::strict_json::decode(request.body.as_value()).map_err(|_| scope_denied())
+}
+
 fn explicit_targets(request: &CliHttpRequest) -> Result<CliTargets, DomainError> {
-    let body = request.body.as_value();
     let query = |name: &str| {
         let mut values = request.query.iter().filter(|pair| pair[0] == name);
         let first = values.next()?;
         values.next().is_none().then_some(first[1].as_str())
     };
-    let executor = |value: &serde_json::Value| {
-        value
-            .as_str()
-            .filter(|_| is_executor_id(value))
-            .map(str::to_owned)
+    let executor = |value: &str| {
+        is_executor_id_text(value)
+            .then(|| value.to_owned())
             .ok_or_else(scope_denied)
     };
-    let chat = |value: Option<&str>| {
-        value
-            .and_then(|value| ChatId::parse_str(value).ok())
-            .ok_or_else(scope_denied)
-    };
+    let chat = |value: &str| ChatId::parse_str(value).map_err(|_| scope_denied());
     let mut executors = Vec::new();
     let mut chats = Vec::new();
     let mut destination = None;
     match request.operation.as_str() {
         "GET /api/v1/browser/tabs" | "GET /api/v1/models" => {
-            executors.push(executor(&serde_json::json!(query("executorId")))?)
+            executors.push(executor(query("executorId").ok_or_else(scope_denied)?)?)
         }
         "POST /api/v1/browser/tabs"
         | "DELETE /api/v1/browser/tabs"
@@ -375,35 +412,40 @@ fn explicit_targets(request: &CliHttpRequest) -> Result<CliTargets, DomainError>
         | "POST /api/v1/chats/start"
         | "POST /api/v1/chats/lookup-native-session"
         | "POST /api/v1/tickets/project-default" => {
-            executors.push(executor(&body["executorId"])?);
+            executors.push(executor(
+                &target_fields::<ExecutorTarget>(request)?.executor_id,
+            )?);
             if request.operation.as_str() == "POST /api/v1/chats/start" {
-                destination = Some(chat(body["chatId"].as_str())?);
-                if let Some(parent) = body.get("parentChatId").filter(|value| !value.is_null()) {
-                    chats.push(chat(parent.as_str())?);
+                let input: ParentTargets = target_fields(request)?;
+                destination = Some(chat(&input.chat_id)?);
+                if let Some(parent) = input.parent_chat_id {
+                    chats.push(chat(&parent)?);
                 }
             }
         }
         "POST /api/v1/chats/fork" | "POST /api/v1/chats/fork-run" => {
-            chats.push(chat(body["sourceChatId"].as_str())?);
-            destination = Some(chat(body["chatId"].as_str())?);
+            let input: ForkTargets = target_fields(request)?;
+            chats.push(chat(&input.source_chat_id)?);
+            destination = Some(chat(&input.chat_id)?);
         }
         "POST /api/v1/chats/run" => {
-            chats.push(chat(body["chatId"].as_str())?);
-            if body.get("handoff").is_some_and(|value| !value.is_null()) {
-                executors.push(executor(
-                    body.pointer("/handoff/target/executorId")
-                        .ok_or_else(scope_denied)?,
-                )?);
+            let input: RunTargets = target_fields(request)?;
+            chats.push(chat(&input.chat_id)?);
+            if let Some(handoff) = input.handoff {
+                executors.push(executor(&handoff.target.executor_id)?);
             }
         }
         "PUT /api/v1/chats/parent" => {
-            chats.push(chat(body["chatId"].as_str())?);
-            if let Some(parent) = body.get("parentChatId").filter(|value| !value.is_null()) {
-                chats.push(chat(parent.as_str())?);
+            let input: ParentTargets = target_fields(request)?;
+            chats.push(chat(&input.chat_id)?);
+            if let Some(parent) = input.parent_chat_id {
+                chats.push(chat(&parent)?);
             }
         }
-        operation if operation.starts_with("GET ") => chats.push(chat(query("chatId"))?),
-        _ => chats.push(chat(body["chatId"].as_str())?),
+        operation if operation.starts_with("GET ") => {
+            chats.push(chat(query("chatId").ok_or_else(scope_denied)?)?)
+        }
+        _ => chats.push(chat(&target_fields::<ChatTarget>(request)?.chat_id)?),
     }
     Ok(CliTargets {
         executors,
@@ -468,6 +510,25 @@ pub(crate) mod tests {
         parse_controller_cli_request(&json!({"expectedServerInstanceId":"fixture", "http":http}))
             .unwrap()
             .http
+    }
+
+    #[test]
+    fn scoped_parent_checks_distinguish_null_from_invalid_identifiers() {
+        let mut call = request(
+            "PUT /api/v1/chats/parent",
+            json!([]),
+            json!({"chatId":"1111111111111111","parentChatId":null}),
+            None,
+        );
+        assert_eq!(explicit_targets(&call).unwrap().chats.len(), 1);
+        for parent in [json!(false), json!(""), json!(["1111111111111112"])] {
+            call.body = garcon_js::json::Opaque::from_value(
+                json!({"chatId":"1111111111111111","parentChatId":parent}),
+            );
+            let error = explicit_targets(&call).err().unwrap();
+            assert_eq!(error.status, 403);
+            assert_eq!(error.code, ErrorCode::CLI_ACCESS_DENIED);
+        }
     }
 
     #[test]
