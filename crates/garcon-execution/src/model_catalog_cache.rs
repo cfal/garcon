@@ -7,6 +7,7 @@ use std::{
     pin::Pin,
     rc::Rc,
     task::{Context, Poll, Waker},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -30,7 +31,12 @@ use tokio::sync::watch;
 
 use crate::types::{ExecutionOperationResult, execution_error_input};
 
-const MODEL_CATALOG_RESPONSE_CACHE_TTL_MS: i64 = 60_000;
+const MODEL_CATALOG_RESPONSE_CACHE_TTL: Duration = Duration::from_secs(60);
+
+fn snapshot_is_fresh(created_at: i64, now: i64) -> bool {
+    let age = now.saturating_sub(created_at).max(0);
+    Duration::from_millis(age as u64) < MODEL_CATALOG_RESPONSE_CACHE_TTL
+}
 
 #[async_trait(?Send)]
 pub trait ModelCatalog {
@@ -167,10 +173,12 @@ impl ModelCatalogResponseCache {
     ) -> SnapshotResult {
         let executor_id = effective_executor_id(executor_id);
         let entry = self.entry(&executor_id, instance_id);
-        if let Some(snapshot) = entry.cached.borrow().as_ref().filter(|snapshot| {
-            self.clock.now_ms().saturating_sub(snapshot.created_at)
-                < MODEL_CATALOG_RESPONSE_CACHE_TTL_MS
-        }) {
+        if let Some(snapshot) = entry
+            .cached
+            .borrow()
+            .as_ref()
+            .filter(|snapshot| snapshot_is_fresh(snapshot.created_at, self.clock.now_ms()))
+        {
             return Ok(snapshot.clone());
         }
 
@@ -281,6 +289,14 @@ impl ModelCatalogResponseCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_freshness_preserves_clock_rollback_and_expires_at_the_deadline() {
+        assert!(snapshot_is_fresh(12, 60_011));
+        assert!(!snapshot_is_fresh(12, 60_012));
+        assert!(snapshot_is_fresh(i64::MAX, i64::MIN));
+        assert!(!snapshot_is_fresh(i64::MIN, i64::MAX));
+    }
     use garcon_js::{
         clock::ManualClock,
         json::{MAX_JSON_DEPTH, from_str},
