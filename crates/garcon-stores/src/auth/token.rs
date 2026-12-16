@@ -5,8 +5,9 @@ use std::sync::LazyLock;
 
 use garcon_base::event_loop::microtask_hop;
 use garcon_contract::auth::{AuthTokenIdentity, parse_auth_token_identity};
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_interface::domain_error::DomainError;
-use garcon_js::{Clock, Number, is_safe_integer, json::as_number, utf16};
+use garcon_js::{Clock, Number, json::as_number, utf16};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use regex::Regex;
 use serde::Serialize;
@@ -84,15 +85,16 @@ impl AuthTokens {
         )?;
         let exp = (issued as f64 + duration / 1000.0).floor();
         let token = self.sign(snapshot, &session_id, exp, issued)?;
-        let exp = exp * 1000.0;
-        if !is_safe_integer(exp) || exp <= self.clock.now_ms() as f64 || exp <= 0.0 {
-            return Err("Invalid browser session expiry".into());
-        }
+        let expires_at_ms = JsSafeU64::from_f64(exp * 1000.0)
+            .filter(|expiry| {
+                expiry.as_f64() > self.clock.now_ms() as f64 && *expiry != JsSafeU64::ZERO
+            })
+            .ok_or("Invalid browser session expiry")?;
         Ok((
             AuthBrowserSession {
                 session_id,
                 owner_key: account.owner_key.clone(),
-                expires_at_ms: exp as u64,
+                expires_at_ms: expires_at_ms.get(),
             },
             token,
         ))
@@ -146,11 +148,11 @@ impl AuthTokens {
         {
             return None;
         }
-        let expires_at_ms = expiration * 1000.0;
-        is_safe_integer(expires_at_ms).then(|| VerifiedAuthClaims {
+        let expires_at_ms = JsSafeU64::from_f64(expiration * 1000.0)?;
+        Some(VerifiedAuthClaims {
             identity,
             username: account.username.clone(),
-            expires_at_ms: expires_at_ms as u64,
+            expires_at_ms: expires_at_ms.get(),
         })
     }
 

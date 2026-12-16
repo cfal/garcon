@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
 use garcon_contract::auth::is_auth_session_id;
-use garcon_js::{is_safe_integer, json::as_number};
+use garcon_contract::js_safe_u64::JsSafeU64;
+use garcon_js::json::as_number;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -61,7 +62,8 @@ pub fn parse_stored_sessions(value: &Value) -> Result<Vec<AuthBrowserSession>, I
             let expires_at_ms = record
                 .get("expiresAtMs")
                 .and_then(as_number)
-                .filter(|expires| is_safe_integer(*expires) && *expires > 0.0)
+                .and_then(JsSafeU64::from_f64)
+                .filter(|expires| *expires != JsSafeU64::ZERO)
                 .ok_or(InvalidSessionFile::Session)?;
             if !ids.insert(session_id) {
                 return Err(InvalidSessionFile::Session);
@@ -69,7 +71,7 @@ pub fn parse_stored_sessions(value: &Value) -> Result<Vec<AuthBrowserSession>, I
             Ok(AuthBrowserSession {
                 session_id: session_id.into(),
                 owner_key: owner_key.into(),
-                expires_at_ms: expires_at_ms as u64,
+                expires_at_ms: expires_at_ms.get(),
             })
         })
         .collect()
