@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use garcon_agents_common::{
     jsonl::{JsonlLineResult, parse_first_jsonl_value},
     usage::usage_record::{
@@ -13,7 +15,19 @@ use garcon_js::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const FORK_COPY_MAX_GAP_MS: f64 = 1000.0;
+const FORK_COPY_MAX_GAP: Duration = Duration::from_secs(1);
+
+fn fork_anchor<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
+    Option::<Number>::deserialize(deserializer)?
+        .map(|number| {
+            if is_safe_integer(number.0) {
+                Ok(number.0 as i64)
+            } else {
+                Err(serde::de::Error::custom("invalid fork timestamp"))
+            }
+        })
+        .transpose()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct CodexTokenUsage {
@@ -74,7 +88,8 @@ pub struct CodexUsageState {
     last_usage_signature: Option<String>,
     last_cumulative_usage: Option<CodexTokenUsage>,
     fork_thread_id: Option<String>,
-    fork_copy_anchor_ms: Option<Number>,
+    #[serde(default, deserialize_with = "fork_anchor")]
+    fork_copy_anchor_ms: Option<i64>,
     saw_usage_record: bool,
 }
 
@@ -160,8 +175,9 @@ fn consume_fork_copy(
         return false;
     };
     let belongs_to_child = thread_id.is_some() && thread_id == state.fork_thread_id.as_deref();
-    if !belongs_to_child && timestamp_ms as f64 - anchor.0 < FORK_COPY_MAX_GAP_MS {
-        state.fork_copy_anchor_ms = Some(Number(timestamp_ms as f64));
+    let gap = Duration::from_millis(timestamp_ms.abs_diff(anchor));
+    if !belongs_to_child && (timestamp_ms < anchor || gap < FORK_COPY_MAX_GAP) {
+        state.fork_copy_anchor_ms = Some(timestamp_ms);
         return true;
     }
     state.fork_copy_anchor_ms = None;
@@ -276,7 +292,7 @@ pub fn parse_codex_usage_line(line: &str, state: &mut CodexUsageState) -> Option
                     .as_str()
                     .filter(|id| native_thread_id(id))
                     .map(str::to_owned);
-                state.fork_copy_anchor_ms = at.map(|at| Number(at as f64));
+                state.fork_copy_anchor_ms = at;
             }
             return None;
         }
@@ -464,5 +480,24 @@ impl TranscriptUsageFormat for CodexUsageFormat {
 
     fn parse_line(&self, line: &str, state: &mut Self::State) -> ExecutorResult<Option<UsageLine>> {
         Ok(parse_codex_usage_line(line, state))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copied_usage_follows_backward_timestamps_and_stops_at_one_second() {
+        let mut state: CodexUsageState = serde_json::from_value({
+            let mut value = json!(CodexUsageState::default());
+            value["forkCopyAnchorMs"] = json!(-0.0);
+            value
+        })
+        .unwrap();
+        assert!(consume_fork_copy(&mut state, -2000, None));
+        assert!(consume_fork_copy(&mut state, -1001, None));
+        assert!(!consume_fork_copy(&mut state, -1, None));
+        assert_eq!(state.fork_copy_anchor_ms, None);
     }
 }
