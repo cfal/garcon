@@ -2,7 +2,7 @@ pub use super::tokenx::{estimate_handoff_tokens, estimate_handoff_tokens_utf16};
 
 pub const COMPACTION_QUERY_ATTEMPTS: usize = 2;
 const FIT_CORRECTION_MAX_PASSES: u8 = 8;
-const FIT_CONVERGENCE_GUARD_TOKENS: f64 = 8.0;
+const FIT_CONVERGENCE_GUARD_TOKENS: u8 = 8;
 
 pub fn reduced_compaction_entry_budget(first_entry_budget_tokens: f64) -> f64 {
     (first_entry_budget_tokens * 7.0 / 10.0).floor()
@@ -67,7 +67,8 @@ pub fn fit_estimated_token_document<T>(
             continue;
         }
         let overflow_correction = entry_budget
-            - (estimated_tokens as f64 - budget.usable_tokens + FIT_CONVERGENCE_GUARD_TOKENS);
+            - (estimated_tokens as f64 - budget.usable_tokens
+                + f64::from(FIT_CONVERGENCE_GUARD_TOKENS));
         let admission_threshold = admitted_entry_cost(&value).map(|cost| cost.ceil() - 1.0);
         let corrected = admission_threshold.map_or(overflow_correction, |threshold| {
             js_min(overflow_correction, threshold)

@@ -147,3 +147,26 @@ fn tries_one_damped_budget_before_the_minimum_entry_budget() {
 fn tries_the_minimum_after_a_damped_budget_still_overflows() {
     check_minimum_bridge(5.0, &[20.0, 12.0, 5.0]);
 }
+
+#[test]
+fn overflow_correction_keeps_fractional_room_after_the_eight_token_guard() {
+    let oversized = "word ".repeat(100);
+    let usable = estimate_handoff_tokens(&oversized) as f64 - 0.25;
+    let mut seen = Vec::new();
+    let fitted = fit_estimated_token_document(
+        budget(usable, 0.0),
+        |limit| {
+            seen.push(limit);
+            Some(if seen.len() == 1 {
+                oversized.clone()
+            } else {
+                String::new()
+            })
+        },
+        String::as_str,
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(seen, [usable, usable - 8.25]);
+    assert_eq!(fitted.correction_passes, 2);
+}
