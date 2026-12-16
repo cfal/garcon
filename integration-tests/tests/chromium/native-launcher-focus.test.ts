@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import { launcherIcon } from '../../../native/scripts/launcher-icon.js';
 import type { ServerChoices } from '../../../native/src/launcher.js';
 import { captureBrowserErrors } from '../../support/browser-errors.js';
 
@@ -27,7 +28,7 @@ test('native launcher retains focus only on eligible controls across delayed sna
           '/': ['../../../native/src/index.html', 'text/html'],
           '/launcher.js': ['../../../native/src/launcher.js', 'text/javascript'],
           '/launcher.css': ['../../../native/src/launcher.css', 'text/css'],
-          '/icon.png': ['../../../web/static/icons/icon-512.f6870a9c2dc5.png', 'image/png'],
+          '/icon.png': [launcherIcon.href, 'image/png'],
         };
         const asset = assets[path];
         if (!asset) { await route.abort(); return; }
