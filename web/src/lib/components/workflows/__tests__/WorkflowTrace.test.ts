@@ -42,6 +42,40 @@ describe('WorkflowTrace', () => {
 		).toBe(true);
 	});
 
+	it('keeps a newer pan when a previous gesture ends before the graph hides', async () => {
+		const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+		const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+		try {
+			const model = buildWorkflowTraceModel('simulation', reviewLoopTrace(), []);
+			const camera = { x: 300, y: 60, zoom: 0.9 };
+			const viewState = new WorkflowTraceViewState({ view: 'graph', selectedId: null, camera });
+			const rendered = render(WorkflowTrace, { model, viewState, visible: true, traceId: 'pan' });
+			await waitFor(() =>
+				expect(rendered.container.querySelector<HTMLElement>('.svelte-flow__viewport')?.style.transform)
+					.toContain('translate(300px, 60px)'),
+			);
+			const pane = rendered.container.querySelector('.svelte-flow__pane')!;
+			const start = { view: window, clientX: 100, clientY: 100, buttons: 1 };
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+			await fireEvent.mouseDown(pane, start);
+			await fireEvent.mouseUp(window, { ...start, buttons: 0 });
+			await fireEvent.mouseDown(pane, start);
+			await fireEvent.mouseMove(window, { ...start, clientX: 60, clientY: 125 });
+			vi.advanceTimersToNextTimer();
+			await fireEvent.mouseUp(window, { view: window, clientX: 60, clientY: 125 });
+			await rendered.rerender({ visible: false });
+			expect(viewState.camera).toEqual({ x: 260, y: 85, zoom: 0.9 });
+			viewState.setCamera(camera);
+			vi.runOnlyPendingTimers();
+			expect(viewState.camera).toEqual(camera);
+		} finally {
+			if (vi.isFakeTimers()) vi.runOnlyPendingTimers();
+			vi.useRealTimers();
+			width.mockRestore();
+			height.mockRestore();
+		}
+	});
+
 	it('updates graph selection without remapping edges', async () => {
 		const mapEdges = vi.spyOn(traceFlow, 'workflowFlowEdges');
 		try {

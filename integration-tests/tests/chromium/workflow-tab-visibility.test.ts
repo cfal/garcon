@@ -250,8 +250,10 @@ test('[fixture run] a live run graph hides with its tab while simulation exposes
     await expect(run.locator('[data-workflow-stop]')).toBeVisible();
     await run.locator('[data-workflow-node="op-fix-1"]').click();
     await expect(run.getByRole('button', { name: 'Open chat', exact: true })).toBeVisible();
+    const initial = await paintedGraph(page, run, REVIEW_LOOP_NODES);
     await panGraph(page, run, -40, 25);
     const before = await paintedGraph(page, run, REVIEW_LOOP_NODES);
+    expect(before.transform).not.toBe(initial.transform);
     const windowId = await windowIdOf(page, runId);
 
     await tabFor(page, chatSurface).click();
