@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -109,7 +109,31 @@ pub(super) struct DialogState {
     pub prompt_default: Option<String>,
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum CapturePhase {
+    #[default]
+    Stopped,
+    Running,
+    ResumeRequested,
+}
+
+#[derive(Default)]
+pub(super) struct CaptureState {
+    pub watchers: IndexMap<String, Rc<dyn BrowserFrameSink>>,
+    phase: CapturePhase,
+    pub metrics_uncertain: bool,
+    pub last_frame_timestamp: Option<f64>,
+    pub frame_seq: u64,
+    pub last_frame: Option<BrowserFrame>,
+    pub frame_retry: IndexSet<String>,
+    pub frame_retry_armed: bool,
+    pub last_ack: Option<tokio::time::Instant>,
+    pub screencast_quality: usize,
+    pub reducing_capture: bool,
+}
+
 pub(super) struct Tab {
+    pub capture: RefCell<CaptureState>,
     pub dialog: RefCell<DialogState>,
     pub delivery: RefCell<DeliveryState>,
     pub document: RefCell<DocumentState>,
@@ -119,38 +143,75 @@ pub(super) struct Tab {
     pub session_id: String,
     pub browser_generation: u64,
     pub state: RefCell<BrowserTab>,
-    pub watchers: RefCell<IndexMap<String, Rc<dyn BrowserFrameSink>>>,
-    pub screencasting: Cell<bool>,
-    pub metrics_uncertain: Cell<bool>,
-    pub resume_requested: Cell<bool>,
-    pub last_frame_timestamp: Cell<Option<f64>>,
-    pub frame_seq: Cell<u64>,
-    pub last_frame: RefCell<Option<BrowserFrame>>,
-    pub frame_retry: RefCell<IndexSet<String>>,
-    pub frame_retry_armed: Cell<bool>,
-    pub last_ack: Cell<Option<tokio::time::Instant>>,
     pub screencast_lock: tokio::sync::Mutex<()>,
-    pub screencast_quality: Cell<usize>,
-    pub reducing_capture: Cell<bool>,
     pub downloads_lock: tokio::sync::Mutex<()>,
     pub input: mpsc::Sender<(u64, BrowserInputEvent)>,
     pub automation: tokio::sync::Mutex<()>,
 }
 
 impl Tab {
+    pub(super) fn is_casting(&self) -> bool {
+        self.capture.borrow().phase != CapturePhase::Stopped
+    }
+
+    pub(super) fn start_capture(&self) {
+        let mut capture = self.capture.borrow_mut();
+        capture.reducing_capture = false;
+        capture.phase = CapturePhase::Running;
+    }
+
+    pub(super) fn stop_capture(&self) -> bool {
+        let mut capture = self.capture.borrow_mut();
+        std::mem::take(&mut capture.phase) == CapturePhase::ResumeRequested
+    }
+
+    pub(super) fn request_resume(&self) -> bool {
+        let mut capture = self.capture.borrow_mut();
+        if capture.phase == CapturePhase::Stopped {
+            return !capture.watchers.is_empty();
+        }
+        capture.phase = CapturePhase::ResumeRequested;
+        false
+    }
+
+    pub(super) fn add_watcher(&self, route_id: String, sink: Rc<dyn BrowserFrameSink>) {
+        let previous = {
+            let mut capture = self.capture.borrow_mut();
+            if capture.watchers.is_empty() {
+                capture.screencast_quality = 0;
+            }
+            capture.watchers.insert(route_id, sink)
+        };
+        drop(previous);
+    }
+
+    pub(super) fn remove_watcher(&self, route_id: &str) -> bool {
+        let (removed, empty) = {
+            let mut capture = self.capture.borrow_mut();
+            let removed = capture.watchers.shift_remove(route_id);
+            capture.frame_retry.shift_remove(route_id);
+            (removed, capture.watchers.is_empty())
+        };
+        removed.is_some() && empty
+    }
+
     pub(super) fn is_closed(&self) -> bool {
         self.ownership.borrow().closed
     }
+
     pub(super) fn mark_closed(&self) -> bool {
         let mut owner = self.ownership.borrow_mut();
         !std::mem::replace(&mut owner.closed, true)
     }
+
     pub(super) fn control_epoch(&self) -> u64 {
         self.ownership.borrow().control_epoch
     }
+
     pub(super) fn handoff(&self) -> Option<PendingTake> {
         self.ownership.borrow().handoff
     }
+
     pub(super) fn finish_handoff(&self) -> Option<PendingTake> {
         self.ownership.borrow_mut().handoff.take()
     }
@@ -180,6 +241,7 @@ impl Tab {
             BrowserOpener::Agent => BrowserHolder::Agent,
         };
         let tab = Tab {
+            capture: RefCell::default(),
             dialog: RefCell::default(),
             delivery: RefCell::default(),
             document: RefCell::new(DocumentState {
@@ -205,19 +267,7 @@ impl Tab {
             target_id,
             session_id,
             browser_generation,
-            watchers: RefCell::default(),
-            screencasting: Cell::new(false),
-            metrics_uncertain: Cell::default(),
-            resume_requested: Cell::default(),
-            last_frame_timestamp: Cell::default(),
-            frame_seq: Cell::new(0),
-            last_frame: RefCell::default(),
-            frame_retry: RefCell::default(),
-            frame_retry_armed: Cell::new(false),
-            last_ack: Cell::new(None),
             screencast_lock: tokio::sync::Mutex::new(()),
-            screencast_quality: Cell::new(0),
-            reducing_capture: Cell::default(),
             downloads_lock: tokio::sync::Mutex::new(()),
             input,
             automation: tokio::sync::Mutex::new(()),
@@ -231,7 +281,7 @@ impl Tab {
 
     pub(super) fn should_close_for_inactivity(&self, now_ms: i64) -> bool {
         self.holder() == BrowserHolder::Agent
-            && self.watchers.borrow().is_empty()
+            && self.capture.borrow().watchers.is_empty()
             && now_ms - self.ownership.borrow().last_agent_activity_ms
                 > AGENT_IDLE_CLOSE.as_millis() as i64
     }
@@ -392,9 +442,9 @@ impl Tab {
     }
 
     pub(super) fn next_frame_seq(&self) -> u64 {
-        let seq = self.frame_seq.get() + 1;
-        self.frame_seq.set(seq);
-        seq
+        let mut capture = self.capture.borrow_mut();
+        capture.frame_seq += 1;
+        capture.frame_seq
     }
 }
 
@@ -421,6 +471,34 @@ mod tests {
         BrowserActor::Agent {
             policy: BrowserAgentPolicy::default(),
         }
+    }
+
+    #[test]
+    fn watcher_cleanup_can_reenter_capture_after_removal() {
+        struct Sink(std::rc::Weak<Tab>, Rc<std::cell::Cell<bool>>);
+        impl BrowserFrameSink for Sink {
+            fn route_id(&self) -> &str {
+                "route"
+            }
+            fn offer_frame(&self, _: &BrowserFrame) -> bool {
+                true
+            }
+        }
+        impl Drop for Sink {
+            fn drop(&mut self) {
+                let tab = self.0.upgrade().unwrap();
+                assert!(!tab.remove_watcher("route"));
+                self.1.set(true);
+            }
+        }
+        let tab = Rc::new(tab(BrowserOpener::User));
+        let released = Rc::new(std::cell::Cell::new(false));
+        tab.add_watcher(
+            "route".into(),
+            Rc::new(Sink(Rc::downgrade(&tab), released.clone())),
+        );
+        assert!(tab.remove_watcher("route"));
+        assert!(released.get());
     }
 
     #[test]

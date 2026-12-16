@@ -1370,12 +1370,13 @@ impl BrowserRuntime {
         let Some(data) = params["data"].as_str() else {
             return;
         };
-        if !tab.screencasting.get() {
+        if !tab.is_casting() {
             return;
         }
         let metadata = &params["metadata"];
         let timestamp = metadata["timestamp"].as_f64();
-        if let (Some(current), Some(previous)) = (timestamp, tab.last_frame_timestamp.get())
+        if let (Some(current), Some(previous)) =
+            (timestamp, tab.capture.borrow().last_frame_timestamp)
             && current < previous
         {
             return;
@@ -1387,7 +1388,7 @@ impl BrowserRuntime {
             return;
         }
         if timestamp.is_some() {
-            tab.last_frame_timestamp.set(timestamp);
+            tab.capture.borrow_mut().last_frame_timestamp = timestamp;
         }
         let viewport = tab.snapshot().viewport;
         let viewport_width = metadata["deviceWidth"]
@@ -1406,20 +1407,21 @@ impl BrowserRuntime {
             viewport_width,
             viewport_height,
         };
-        tab.frame_retry.borrow_mut().clear();
+        tab.capture.borrow_mut().frame_retry.clear();
         let watchers: Vec<_> = tab
-            .watchers
+            .capture
             .borrow()
+            .watchers
             .iter()
             .map(|(route_id, sink)| (route_id.clone(), Rc::clone(sink)))
             .collect();
         for (route_id, sink) in watchers {
             if !sink.offer_frame(&frame) {
-                tab.frame_retry.borrow_mut().insert(route_id);
+                tab.capture.borrow_mut().frame_retry.insert(route_id);
             }
         }
-        tab.last_frame.replace(Some(frame));
-        if !tab.frame_retry.borrow().is_empty() {
+        tab.capture.borrow_mut().last_frame = Some(frame);
+        if !tab.capture.borrow().frame_retry.is_empty() {
             self.arm_frame_retry(tab);
         }
     }
@@ -1430,10 +1432,11 @@ impl BrowserRuntime {
         };
         let now = Instant::now();
         let due = tab
+            .capture
+            .borrow()
             .last_ack
-            .get()
             .map_or(now, |last| (last + FRAME_ACK_SPACING).max(now));
-        tab.last_ack.set(Some(due));
+        tab.capture.borrow_mut().last_ack = Some(due);
         let session_id = tab.session_id.clone();
         let ack = move || {
             connection.notify(
@@ -1453,7 +1456,7 @@ impl BrowserRuntime {
     }
 
     fn arm_frame_retry(&self, tab: &Rc<Tab>) {
-        if tab.frame_retry_armed.replace(true) {
+        if std::mem::replace(&mut tab.capture.borrow_mut().frame_retry_armed, true) {
             return;
         }
         let weak_runtime = Rc::downgrade(&self.0);
@@ -1465,16 +1468,17 @@ impl BrowserRuntime {
                 else {
                     return;
                 };
-                let frame = tab.last_frame.borrow().clone();
-                let pending: Vec<String> = tab.frame_retry.borrow().iter().cloned().collect();
+                let frame = tab.capture.borrow().last_frame.clone();
+                let pending: Vec<String> =
+                    tab.capture.borrow().frame_retry.iter().cloned().collect();
                 let (Some(frame), false) = (frame, pending.is_empty() || tab.is_closed()) else {
-                    tab.frame_retry_armed.set(false);
+                    tab.capture.borrow_mut().frame_retry_armed = false;
                     return;
                 };
                 for route_id in pending {
-                    let sink = tab.watchers.borrow().get(&route_id).cloned();
+                    let sink = tab.capture.borrow().watchers.get(&route_id).cloned();
                     if sink.is_none_or(|sink| sink.offer_frame(&frame)) {
-                        tab.frame_retry.borrow_mut().shift_remove(&route_id);
+                        tab.capture.borrow_mut().frame_retry.shift_remove(&route_id);
                     }
                 }
             }
@@ -1491,30 +1495,28 @@ impl BrowserRuntime {
         tab: &Rc<Tab>,
         restart: bool,
     ) -> Result<(), DomainError> {
-        let wanted = !tab.watchers.borrow().is_empty() && !tab.is_closed();
+        let wanted = !tab.capture.borrow().watchers.is_empty() && !tab.is_closed();
         let connection = self.connection(tab)?;
         let session = Some(tab.session_id.as_str());
-        if tab.screencasting.get() && (!wanted || restart) {
-            tab.screencasting.set(false);
-            tab.frame_retry.borrow_mut().clear();
+        if tab.is_casting() && (!wanted || restart) {
+            tab.stop_capture();
+            tab.capture.borrow_mut().frame_retry.clear();
             connection
                 .call(session, "Page.stopScreencast", json!({}))
                 .await
                 .map_err(errors::from_cdp)?;
         }
-        if wanted && !tab.screencasting.get() {
-            tab.reducing_capture.set(false);
-            tab.resume_requested.set(false);
-            tab.screencasting.set(true);
+        if wanted && !tab.is_casting() {
+            tab.start_capture();
             let started = connection
                 .call(session, "Page.startScreencast", screencast_params(tab))
                 .await;
             if let Err(error) = started {
-                tab.screencasting.set(false);
+                let resume = tab.stop_capture();
                 if !is_detached_page(&error) {
                     return Err(errors::from_cdp(error));
                 }
-                if tab.resume_requested.replace(false) {
+                if resume {
                     self.resume_screencast(tab);
                 }
             }
@@ -1523,9 +1525,7 @@ impl BrowserRuntime {
     }
 
     fn resume_screencast(&self, tab: &Rc<Tab>) {
-        if tab.screencasting.get() {
-            tab.resume_requested.set(true);
-        } else if !tab.watchers.borrow().is_empty() {
+        if tab.request_resume() {
             self.reconcile_later(tab, false);
         }
     }
@@ -1539,11 +1539,11 @@ impl BrowserRuntime {
     }
 
     fn lower_screencast_quality(&self, tab: &Rc<Tab>) {
-        let next = tab.screencast_quality.get() + 1;
+        let next = tab.capture.borrow().screencast_quality + 1;
         if next < SCREENCAST_QUALITIES.len() + SCREENCAST_REDUCTIONS
-            && !tab.reducing_capture.replace(true)
+            && !std::mem::replace(&mut tab.capture.borrow_mut().reducing_capture, true)
         {
-            tab.screencast_quality.set(next);
+            tab.capture.borrow_mut().screencast_quality = next;
             self.reconcile_later(tab, true);
         }
     }
@@ -1770,12 +1770,7 @@ impl BrowserRuntime {
     }
 
     fn remove_watcher(&self, tab: &Rc<Tab>, route_id: &str) {
-        let now_empty = {
-            let mut watchers = tab.watchers.borrow_mut();
-            watchers.shift_remove(route_id).is_some() && watchers.is_empty()
-        };
-        tab.frame_retry.borrow_mut().shift_remove(route_id);
-        if now_empty {
+        if tab.remove_watcher(route_id) {
             self.reconcile_later(tab, false);
         }
     }
@@ -1893,8 +1888,9 @@ fn screencast_params(tab: &Tab) -> Value {
     let width = f64::from(viewport.width) * viewport.device_scale_factor;
     let height = f64::from(viewport.height) * viewport.device_scale_factor;
     let reductions = tab
+        .capture
+        .borrow()
         .screencast_quality
-        .get()
         .saturating_sub(SCREENCAST_QUALITIES.len() - 1);
     let scale = (SCREENCAST_MAX_WIDTH / width)
         .min(SCREENCAST_MAX_HEIGHT / height)
@@ -1902,7 +1898,7 @@ fn screencast_params(tab: &Tab) -> Value {
         * 0.75_f64.powi(reductions as i32);
     json!({
         "format": "jpeg",
-        "quality": SCREENCAST_QUALITIES[tab.screencast_quality.get().min(SCREENCAST_QUALITIES.len() - 1)],
+        "quality": SCREENCAST_QUALITIES[tab.capture.borrow().screencast_quality.min(SCREENCAST_QUALITIES.len() - 1)],
         "maxWidth": (width * scale).round(),
         "maxHeight": (height * scale).round(),
         "everyNthFrame": 1,
@@ -2236,30 +2232,30 @@ impl ExecutionBrowserService for BrowserRuntime {
         let tab = self.tab(&request.target)?;
         let route_id = frames.route_id().to_owned();
         if !request.watching {
-            if tab
-                .watchers
-                .borrow()
-                .get(&route_id)
-                .is_some_and(|current| current.stream_id() == frames.stream_id())
-            {
+            let current = tab.capture.borrow().watchers.get(&route_id).cloned();
+            let matches = current.is_some_and(|current| {
+                current.stream_id() == frames.stream_id()
+                    && tab
+                        .capture
+                        .borrow()
+                        .watchers
+                        .get(&route_id)
+                        .is_some_and(|live| Rc::ptr_eq(live, &current))
+            });
+            if matches {
                 self.remove_watcher(&tab, &route_id);
             }
             return Ok(());
         }
-        if tab.watchers.borrow().is_empty() {
-            tab.screencast_quality.set(0);
-        }
-        tab.watchers
-            .borrow_mut()
-            .insert(route_id.clone(), Rc::clone(&frames));
-        let already_casting = tab.screencasting.get();
+        tab.add_watcher(route_id.clone(), Rc::clone(&frames));
+        let already_casting = tab.is_casting();
         self.reconcile_screencast(&tab, false).await?;
         if already_casting {
-            let frame = tab.last_frame.borrow().clone();
+            let frame = tab.capture.borrow().last_frame.clone();
             if let Some(frame) = frame
                 && !frames.offer_frame(&frame)
             {
-                tab.frame_retry.borrow_mut().insert(route_id);
+                tab.capture.borrow_mut().frame_retry.insert(route_id);
                 self.arm_frame_retry(&tab);
             }
         }
@@ -2291,9 +2287,10 @@ impl ExecutionBrowserService for BrowserRuntime {
         if tab.handoff().is_some() || tab.holder() == BrowserHolder::Agent {
             return Err(errors::agent_in_control().into());
         }
-        let changed = tab.metrics_uncertain.get() || tab.snapshot().viewport != request.viewport;
+        let changed =
+            tab.capture.borrow().metrics_uncertain || tab.snapshot().viewport != request.viewport;
         if changed {
-            tab.metrics_uncertain.set(true);
+            tab.capture.borrow_mut().metrics_uncertain = true;
             self.connection(&tab)?
                 .call(
                     Some(&tab.session_id),
@@ -2302,14 +2299,14 @@ impl ExecutionBrowserService for BrowserRuntime {
                 )
                 .await
                 .map_err(errors::from_cdp)?;
-            tab.metrics_uncertain.set(false);
+            tab.capture.borrow_mut().metrics_uncertain = false;
             tab.update(|state| state.viewport = request.viewport);
-            tab.screencast_quality.set(0);
+            tab.capture.borrow_mut().screencast_quality = 0;
             self.emit_tab(&tab);
         }
         let result = self.reconcile_screencast_locked(&tab, changed).await;
         let missing_capture =
-            !tab.is_closed() && !tab.screencasting.get() && !tab.watchers.borrow().is_empty();
+            !tab.is_closed() && !tab.is_casting() && !tab.capture.borrow().watchers.is_empty();
         match result {
             Ok(()) if missing_capture => Err(errors::unavailable(
                 "The browser preview is waiting for an active page after resizing.",

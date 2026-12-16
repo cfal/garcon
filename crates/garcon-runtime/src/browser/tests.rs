@@ -1216,8 +1216,8 @@ async fn static_overflow_restarts_at_lower_quality_then_smaller_dimensions() {
         let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("capture"));
         let (connection, mut reader, mut writer) = testing::connected();
         let tab = super::runtime::testing::install_browser(&runtime,connection,"target","session");
-        tab.watchers.borrow_mut().insert("test".into(), Rc::new(RecordingSink::default()));
-        tab.screencasting.set(true);
+        tab.capture.borrow_mut().watchers.insert("test".into(), Rc::new(RecordingSink::default()));
+        tab.start_capture();
         let large = "A".repeat(garcon_contract::browser::BROWSER_MAX_FRAME_BASE64_BYTES + 4);
         let frame = |data: &str| json!({"sessionId":"session","method":"Page.screencastFrame","params":{"sessionId":1,"data":data}});
         let mut previous = None;
@@ -1233,8 +1233,8 @@ async fn static_overflow_restarts_at_lower_quality_then_smaller_dimensions() {
             reply(&mut writer,json!({"id":start["id"],"result":{}})).await;
         }
         for data in ["!abc", "éé", "AA=="] { reply(&mut writer,frame(data)).await; }
-        eventually(async || tab.last_frame.borrow().clone()).await;
-        assert_eq!(tab.frame_seq.get(),1);
+        eventually(async || tab.capture.borrow().last_frame.clone()).await;
+        assert_eq!(tab.capture.borrow().frame_seq,1);
         runtime.shutdown();
     }).await;
 }
@@ -1310,10 +1310,10 @@ async fn older_paints_are_acknowledged_without_replacing_the_preview() {
             let ack = tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader)).await.unwrap();
             assert_eq!(ack["method"], "Page.screencastFrameAck");
             assert_eq!(ack["params"]["sessionId"], id);
-            assert_eq!(tab.frame_seq.get(), seq);
+            assert_eq!(tab.capture.borrow().frame_seq, seq);
             assert_eq!(sink.frames.borrow().len() as u64, seq);
             assert_eq!(sink.frames.borrow().last().unwrap().data_base64, expected);
-            assert_eq!(tab.last_frame.borrow().as_ref().unwrap().data_base64, expected);
+            assert_eq!(tab.capture.borrow().last_frame.as_ref().unwrap().data_base64, expected);
         }
         runtime.shutdown();
     }).await;
@@ -1519,8 +1519,8 @@ async fn a_watch_during_a_renderer_swap_starts_the_screencast_on_commit() {
             )
             .await;
             watch.await.expect("joined").expect("the watch stays registered");
-            assert!(!tab.screencasting.get());
-            assert!(tab.watchers.borrow().contains_key("test"));
+            assert!(!tab.is_casting());
+            assert!(tab.capture.borrow().watchers.contains_key("test"));
 
             reply(
                 &mut peer_writer,
@@ -1530,7 +1530,7 @@ async fn a_watch_during_a_renderer_swap_starts_the_screencast_on_commit() {
             .await;
             let request = read_until(&mut peer_reader, &mut peer_writer, "Page.startScreencast").await;
             reply(&mut peer_writer, json!({"id": request["id"], "result": {}})).await;
-            eventually(async || tab.screencasting.get().then_some(())).await;
+            eventually(async || tab.is_casting().then_some(())).await;
         })
         .await;
 }
@@ -1683,10 +1683,10 @@ async fn a_user_tab_streams_frames_and_arbitrates_control_with_agents() {
                 .into_iter()
                 .find(|tab| tab.id == opened.tab_id)
                 .expect("tab");
-            assert!(tab.screencasting.get());
+            assert!(tab.is_casting());
             fixture.runtime.end_frames("test");
-            assert!(tab.watchers.borrow().is_empty());
-            eventually(async || (!tab.screencasting.get()).then_some(())).await;
+            assert!(tab.capture.borrow().watchers.is_empty());
+            eventually(async || (!tab.is_casting()).then_some(())).await;
 
             assert_eq!(
                 automate(
