@@ -626,7 +626,10 @@ async fn a_publication_gap_makes_the_turn_unknown() {
 async fn one_watch_per_chat_until_the_previous_watch_is_dropped() {
     run(async |fixture| {
         let watch = fixture.observer.watch(key()).unwrap();
-        assert!(fixture.observer.watch(key()).is_err());
+        assert!(matches!(
+            fixture.observer.watch(key()),
+            Err(ManagedWatchError::AlreadyWatched { chat_id }) if chat_id == CHAT
+        ));
         drop(watch);
         let mut watch = fixture.observer.watch(key()).unwrap();
         let observer = Rc::downgrade(&fixture.observer);
