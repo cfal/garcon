@@ -1351,6 +1351,24 @@ async fn parent_deletion_detaches_all_children_before_reuse_and_across_restart()
 }
 
 #[tokio::test]
+async fn delegation_distinguishes_invalid_and_absent_children() {
+    let root = directory();
+    let registry = ChatRegistry::open(root.path()).await.unwrap();
+    assert!(matches!(
+        registry.set_delegation_parent_phased("invalid", None).await,
+        Err(RegistryError::Codec(_))
+    ));
+    assert!(
+        registry
+            .set_delegation_parent_phased(THIRD, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    registry.drain().await;
+}
+
+#[tokio::test]
 async fn pending_parent_write_cannot_attach_to_a_replacement_parent() {
     LocalSet::new().run_until(async {
         let root = directory();
