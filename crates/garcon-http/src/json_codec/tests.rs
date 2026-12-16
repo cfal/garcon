@@ -10,6 +10,16 @@ use crate::listener::RequestBody;
 
 const CODE: &str = "WORKFLOW_VALIDATION_FAILED";
 
+#[test]
+fn declared_bytes_allow_the_limit_and_preserve_numeric_header_coercion() {
+    for value in [" 008 ", "8.0", "8, 9", "NaN", "-1"] {
+        assert!(!exceeds_byte_limit(value, 8), "{value}");
+    }
+    for value in ["9", "8.1", "9e0", "18446744073709551616"] {
+        assert!(exceeds_byte_limit(value, 8), "{value}");
+    }
+}
+
 fn too_large(limit: usize) -> DomainError {
     DomainError::new(
         garcon_contract::error_codes::ErrorCode::WORKFLOW_REQUEST_TOO_LARGE,

@@ -96,9 +96,16 @@ pub enum EncodeError {
     Serialize(#[from] serde_json::Error),
 }
 
-fn declared_length(request: &HttpRequest) -> Option<f64> {
-    fetch_header_value(request.headers(), &CONTENT_LENGTH)
-        .and_then(|length| trim(&length).parse::<f64>().ok())
+fn exceeds_byte_limit(length: &str, limit: usize) -> bool {
+    let length = trim(length);
+    if let Ok(bytes) = length.parse::<usize>()
+        && (bytes.max(limit) as u64) < (1_u64 << 53)
+    {
+        return bytes > limit;
+    }
+    length
+        .parse::<f64>()
+        .is_ok_and(|value| value > limit as f64)
 }
 
 fn is_json_media(request: &HttpRequest) -> bool {
@@ -131,7 +138,9 @@ pub async fn read_bounded_body(
     budget: BodyBudget,
 ) -> ExecutorResult<JsonBody> {
     let fence = request.extensions().get::<WorkspaceWriteFence>().cloned();
-    if declared_length(&request).is_some_and(|length| length > limit.bytes as f64) {
+    if fetch_header_value(request.headers(), &CONTENT_LENGTH)
+        .is_some_and(|length| exceeds_byte_limit(&length, limit.bytes))
+    {
         return Err(limit.error().into());
     }
     let json = is_json_media(&request);
