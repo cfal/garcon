@@ -322,10 +322,21 @@ fn bounds_shared_guidance_and_function_expansion() {
 }
 
 #[test]
-fn manager_example_isolates_the_member_from_roster_and_parent_operations() -> Result<(), String> {
-    let library = parse_library(include_str!("../../../../docs/examples/garcon-manager.py"))?;
+fn bundled_manager_isolates_the_member_from_roster_and_parent_operations() -> Result<(), String> {
+    let library = parse_library(include_str!(
+        "../../../garcon-stores/src/preambles/bundled/garcon-manager.py"
+    ))?;
     assert_eq!(library.name, "Garcon Manager");
     assert!(library.groups["default"].requires_persist);
+    assert_eq!(
+        library.groups["default"].signatures,
+        [
+            "garcon_manager_init()",
+            "add_agent(label, task, *, agent_id=..., provider_id=..., executor_id=..., model=..., reasoning_effort=..., permission_mode=...)",
+            "message_team(label, body)",
+            "remove_agent(label)",
+        ]
+    );
     assert!(!library.groups["member"].requires_persist);
     let manager = library.select("team", "default")?;
     assert_eq!(
@@ -363,15 +374,17 @@ fn manager_example_isolates_the_member_from_roster_and_parent_operations() -> Re
 }
 
 #[test]
-fn amp_example_uses_a_private_specialist() -> Result<(), String> {
-    let library = parse_library(include_str!("../../../../docs/examples/garcon-amp.py"))?;
+fn bundled_amp_uses_a_private_specialist() -> Result<(), String> {
+    let library = parse_library(include_str!(
+        "../../../garcon-stores/src/preambles/bundled/garcon-amp.py"
+    ))?;
     assert_eq!(library.name, "Garcon Amp");
     let amp = library.select("amp", "default")?;
     assert_eq!(amp.exports, ["consult", "read_answer"]);
     assert_eq!(
         library.groups["default"].signatures,
         [
-            "consult(batch, task)",
+            "consult(batch, task, *, roles=..., archive=..., targets=...)",
             "read_answer(child_id, accepted_turn, *, offset=...)"
         ]
     );

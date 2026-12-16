@@ -53,8 +53,9 @@ fn example_commands(title: &str) -> Vec<Value> {
 }
 
 #[test]
-fn defines_six_valid_unique_disabled_global_entries_within_the_shared_budget() {
-    let entries = definitions().unwrap();
+fn bundled_entries_are_unique_disabled_global_and_within_the_shared_budget() {
+    let mut entries = definitions().unwrap();
+    entries.extend(script_definitions().unwrap());
     assert!(
         entries
             .iter()
@@ -66,6 +67,9 @@ fn defines_six_valid_unique_disabled_global_entries_within_the_shared_budget() {
                 "Garcon: Scheduled prompts",
                 "Garcon: Tickets",
                 "Garcon: Captain",
+                "Garcon: Script (overlap)",
+                "Garcon: Manager",
+                "Garcon: Amp",
             ])
     );
     assert_eq!(
@@ -76,23 +80,33 @@ fn defines_six_valid_unique_disabled_global_entries_within_the_shared_budget() {
             .len(),
         entries.len()
     );
-    let enabled: Vec<_> = entries.into_iter().map(|entry| {
-        let definition = serde_json::to_value(&entry.definition).unwrap();
-        assert_eq!(definition, json!({
-            "enabled":false, "title":entry.definition.title, "content":entry.definition.content,
-            "scope":{"type":"global"}, "agentIds":[], "tagFilter":{"mode":"any","tags":[]},
-        }));
-        assert_eq!(normalize_preamble_definition_input(&definition), Some(entry.definition.clone()));
-        let mut payload = definition;
-        payload["id"] = json!(entry.id);
-        payload["createdAt"] = json!(AT);
-        payload["updatedAt"] = json!(AT);
-        let mut parsed = normalize_preamble(&payload).unwrap();
-        assert_eq!(parsed.definition, entry.definition);
-        assert_eq!(parsed.id, entry.id);
-        parsed.definition.enabled = true;
-        parsed
-    }).collect();
+    let enabled: Vec<_> = entries
+        .into_iter()
+        .map(|entry| {
+            let definition = serde_json::to_value(&entry.definition).unwrap();
+            let mut expected = json!({
+                "enabled":false, "title":entry.definition.title, "content":entry.definition.content,
+                "scope":{"type":"global"}, "agentIds":[], "tagFilter":{"mode":"any","tags":[]},
+            });
+            if let Some(script) = &entry.definition.script {
+                expected["script"] = json!(script);
+            }
+            assert_eq!(definition, expected);
+            assert_eq!(
+                normalize_preamble_definition_input(&definition),
+                Some(entry.definition.clone())
+            );
+            let mut payload = definition;
+            payload["id"] = json!(entry.id);
+            payload["createdAt"] = json!(AT);
+            payload["updatedAt"] = json!(AT);
+            let mut parsed = normalize_preamble(&payload).unwrap();
+            assert_eq!(parsed.definition, entry.definition);
+            assert_eq!(parsed.id, entry.id);
+            parsed.definition.enabled = true;
+            parsed
+        })
+        .collect();
     assert!(composition_violation(&enabled).unwrap().is_none());
 }
 

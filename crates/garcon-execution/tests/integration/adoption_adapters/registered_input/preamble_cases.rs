@@ -243,7 +243,7 @@ async fn script_guidance_follows_the_admitted_turn_profile_and_preserves_text() 
     use garcon_execution::preamble_selection::StoredPreambleSelection;
     use garcon_js::ManualClock;
     use garcon_stores::preambles::setup::{
-        initialize_preamble_store, install_opt_in_script_preamble,
+        initialize_preamble_store, install_opt_in_script_preambles,
     };
 
     LocalSet::new()
@@ -253,11 +253,15 @@ async fn script_guidance_follows_the_admitted_turn_profile_and_preserves_text() 
             let store = initialize_preamble_store(f._root.path().to_str().unwrap(), &clock, None)
                 .await
                 .unwrap();
-            install_opt_in_script_preamble(&store, &clock, true, None)
+            install_opt_in_script_preambles(&store, &clock, true, None)
                 .await
                 .unwrap();
             let catalog = store.snapshot();
-            let marker = catalog.preambles.last().unwrap();
+            let marker = catalog
+                .preambles
+                .iter()
+                .find(|entry| entry.definition.title == "Garcon: Script (overlap)")
+                .unwrap();
             let mut library = preamble(SECOND, "Synthetic library", false);
             library.definition.content.clear();
             library.definition.script = Some(r#"def example_role(body):

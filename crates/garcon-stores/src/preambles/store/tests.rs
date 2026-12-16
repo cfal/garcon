@@ -105,8 +105,8 @@ async fn installs_bundled_preambles_into_a_fresh_workspace_and_leaves_them_uncha
 }
 
 #[tokio::test]
-async fn script_opt_in_seed_preserves_legacy_entries_and_does_not_restore_a_retired_marker() {
-    use crate::preambles::setup::install_opt_in_script_preamble;
+async fn script_opt_in_adds_manual_preambles_once_and_respects_retirement() {
+    use crate::preambles::setup::install_opt_in_script_preambles;
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -116,35 +116,65 @@ async fn script_opt_in_seed_preserves_legacy_entries_and_does_not_restore_a_reti
                 .await
                 .unwrap();
             let disabled = store.snapshot();
-            install_opt_in_script_preamble(&store, &clock, false, None)
+            install_opt_in_script_preambles(&store, &clock, false, None)
                 .await
                 .unwrap();
             assert_eq!(store.snapshot(), disabled);
-            install_opt_in_script_preamble(&store, &clock, true, None)
+            install_opt_in_script_preambles(&store, &clock, true, None)
                 .await
                 .unwrap();
             let enabled = store.snapshot();
-            assert_eq!(enabled.preambles.len(), disabled.preambles.len() + 1);
+            assert_eq!(enabled.preambles.len(), disabled.preambles.len() + 3);
             assert_eq!(
                 &enabled.preambles[..disabled.preambles.len()],
                 disabled.preambles.as_slice()
             );
-            let entry = enabled.preambles.last().unwrap();
-            assert_eq!(entry.id, bundled::SCRIPT_PREAMBLE_ID);
-            assert!(!entry.definition.enabled);
+            let [marker, manager, amp] = &enabled.preambles[disabled.preambles.len()..] else {
+                panic!("missing opt-in preambles")
+            };
+            assert_eq!(marker.id, bundled::SCRIPT_PREAMBLE_ID);
+            assert!(marker.definition.script.is_none());
+            assert!(!marker.definition.enabled);
+            for (entry, name) in [(manager, "Garcon Manager"), (amp, "Garcon Amp")] {
+                let definition = &entry.definition;
+                assert!(!definition.enabled);
+                assert_eq!(definition.scope, PreambleScope::Global);
+                assert!(definition.content.is_empty());
+                assert_eq!(definition.script.as_ref().unwrap().library().name, name);
+            }
+            let mut edit = amp.definition.clone();
+            edit.title = "My specialists".into();
+            store
+                .update(
+                    amp.id.clone(),
+                    edit,
+                    CatalogTimestamp::fixture(EPOCH),
+                    enabled.revision,
+                    || Ok(()),
+                    no_references(),
+                )
+                .await
+                .unwrap();
+            let edited = store.snapshot();
             let restarted = initialize_preamble_store(workspace, &clock, None)
                 .await
                 .unwrap();
-            install_opt_in_script_preamble(&restarted, &clock, true, None)
+            install_opt_in_script_preambles(&restarted, &clock, true, None)
                 .await
                 .unwrap();
-            assert_eq!(restarted.snapshot(), enabled);
-            restarted
-                .remove(entry.id.clone(), enabled.revision, no_references())
-                .await
-                .unwrap();
+            assert_eq!(restarted.snapshot(), edited);
+            for entry in [marker, manager] {
+                restarted
+                    .remove(
+                        entry.id.clone(),
+                        restarted.snapshot().revision,
+                        no_references(),
+                    )
+                    .await
+                    .unwrap();
+            }
             let retired = restarted.snapshot();
-            install_opt_in_script_preamble(&restarted, &clock, true, None)
+            install_opt_in_script_preambles(&restarted, &clock, true, None)
                 .await
                 .unwrap();
             assert_eq!(restarted.snapshot(), retired);

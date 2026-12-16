@@ -12,37 +12,113 @@ exporting them. Update the files and their guidance for the
 [keyword argument API](garcon-script.md#update-existing-scripts), then
 import them and reselect their roles after upgrading.
 
-## Try a team
+## Use the bundled preambles
 
-1. Enable agent commands and Scripts, then review the [permission defaults](script-permissions.md).
-   Check script evaluation on the executor that will run each chat.
-2. Review [garcon-manager.py](examples/garcon-manager.py), including its private
-   functions. In Preambles, choose **Import .py** and use **Preview groups**
-   to inspect the guidance and signatures before saving.
-   Keep automatic inclusion off. Choose a project and executor scope that
-   covers both the parent and the intended children. Agent and tag filters
-   apply to automatic defaults. Manual selection still respects scope.
-3. Select the entry's **default** group in the parent chat. Ask the assistant
-   to run the following block. The parent needs child listing, persistence
-   and start permissions. The member needs permission to reply.
+Enable Agent commands and Scripts in the workspace, then restart the controller.
+In the chat's **Preambles** picker, select **Garcon: Manager**, **Garcon: Amp**
+or both. Use the **default** group. Each works on its own, without the
+Script overlap preamble, an installed skill, a CLI launcher or a Python runtime
+on the user's path.
+
+Both are editable, global entries with automatic inclusion off. The controller
+installs missing entries at startup when the settings above are enabled and
+the catalog has space. It preserves edits and skips entries you deleted.
+Selection grants no permissions. Review the [script rules](script-permissions.md)
+and check script evaluation on the chosen executor.
+
+### Garcon Manager
+
+Use [Manager](../crates/garcon-stores/src/preambles/bundled/garcon-manager.py)
+for teammates you expect to contact again. Ask the lead to run
+`return garcon_manager_init()` to see the roster. To create a member, give it
+a short unique label and a self-contained assignment.
 
 ```xml
 <garcon-script>
-return add_agent("review", "Review the proposed interface and report risks.")
+return add_agent("review", "Review the staged interface changes and report risks.")
 </garcon-script>
 ```
 
-The child gets the **member** group on launch. The example inherits script
-settings. To deny child persistence explicitly, add
-`script_permissions={"mode": "custom", "rules": {"persist": "deny"}}`
-to the example's `start_chat` call. Check that inherited workspace
-defaults for the other rules do not broaden the parent's permissions.
-The child's assistant can call
-`message_manager("Found a missing error case")` without access to the
-parent's roster or permission to use its own `persist`. The parent can call
-`message_team("review", "Check the retry path too")` to start or steer work.
-Inspect the delivery receipt. Wait for the child to finish before calling
-`remove_agent("review")`, which requests retirement and keeps history.
+Use [keyword arguments](#select-execution-targets) to override the target.
+The member starts with a fresh conversation and the **member** group from
+the same installed file. Its only Manager export is `message_manager(body)`,
+which uses `reply_parent`. Garcon identifies the sender and destination.
+The member inherits script permissions, so review them independently of
+which helpers it sees. Reporting works with persistence and general messaging denied.
+
+Use `message_team("review", "Check the retry path too")` to start a follow-up
+or steer active work where supported. Check the delivery receipt. Wait for
+the member to finish before calling `remove_agent("review")`. Retirement
+revokes replies and archives the chat with its history intact.
+
+The lead needs `list_children` and `persist` to reconcile its roster, plus
+`start_chat`, `resume_chat` or `retire_child` for the requested action.
+The lead stores label-to-chat mappings in `persist["garcon_manager_roster"]`.
+It checks direct children before each action and recovers accepted launches
+even if a previous block failed before saving. Reserve the `team-` reference
+prefix for Manager. Use 1–59 ASCII letters, digits, dots, underscores or hyphens
+per label. See [recovery](#recover-work-safely) for ambiguous results.
+
+### Garcon Amp
+
+Use [Amp](../crates/garcon-stores/src/preambles/bundled/garcon-amp.py) for a
+fresh consultation. Give the specialists a complete brief. They receive the
+same task and different role instructions. They have Scripts off and are
+instructed to work read-only. Their ordinary provider tools and permissions
+still apply.
+
+| Role | Use it for |
+| --- | --- |
+| `oracle` | Evaluate a technical decision or review a change. |
+| `finder` | Locate relevant code and trace calls in the project. |
+| `librarian` | Research external primary sources. |
+| `reporter` | Extract evidence from supplied records. |
+
+```xml
+<garcon-script>
+return consult(
+    "audit7",
+    "Check the staged changes for missed cancellation.",
+    roles=["oracle", "finder"],
+)
+</garcon-script>
+```
+
+Omit `roles` for a single Oracle. Use each role at most once. Choose a fresh
+batch ID of 1–50 ASCII letters, digits, dots, underscores or hyphens starting
+with a letter or digit. The parent needs `start_chat` and `watch_turns`.
+By default, `archive=True` requests archival of settled specialists. This
+also requires `retire_child`, which defaults to Ask. Pass `archive=False` to
+leave chats available or when an unattended turn cannot ask.
+
+Amp checks the target options and the 48 KiB prompt limit for every role
+before starting the first chat. For multiple specialists, keep the shared
+brief within 60 KiB after JSON escaping. This reserves 4 KiB of each 64 KiB
+call for role instructions and target settings. Each start still depends
+on live permissions and availability, so a batch can start only partly.
+
+The calls start in sequence and work can overlap. The receipt lists roles
+and accepted turns in the same order. Match the single later aggregate by
+`watch_id`. Check each status, `best_effort` and, if requested, `archive_status`.
+For a longer answer, start with `read_answer(child_id, accepted_turn)`.
+If the page has a `next_offset`, pass it as `offset` on the next call, as in
+`read_answer(child_id, accepted_turn, offset=page["next_offset"])`.
+Offsets count UTF-8 bytes.
+
+### Select execution targets
+
+Both preambles inherit execution settings by default. Manager's `add_agent`
+accepts these [start_chat keywords](garcon-script-reference.md#discover-and-delegate)
+directly after the label and task. Use `agent_id`, `provider_id`, `executor_id`,
+`model`, `reasoning_effort` or `permission_mode`. Include a model when choosing
+an agent or provider. For example, `add_agent("review", brief, model=model_id)`
+selects a specific model.
+
+For Amp, `targets` maps each role you want to override to a dictionary
+with the same keys. For example, `consult("audit8", brief, archive=False, targets={"oracle": {"model": model_id}})`
+leaves the Oracle chat available.
+Target changes remain subject to [approval](script-permissions.md#script-rules-and-defaults).
+Confirm that the target executor can read the referenced files.
 
 ## Declare the interface
 
@@ -89,6 +165,11 @@ imports from the distributed file. Garcon parses the declaration statically.
 There is no standalone CLI script command.
 
 ## Select and share roles
+
+For your own file, choose **Import .py** in Preambles and use **Preview groups**
+to inspect guidance and signatures. Set a scope that covers both the parent
+and the intended children. Agent and tag filters apply to automatic defaults.
+Manual selection still respects project and executor scope.
 
 Choose one group per installed file. A chat sees guidance and callable
 signatures at preamble boundaries. Only selected exports are public. Helpers
@@ -143,39 +224,22 @@ launches before issuing a new block. A new invocation loads current code.
 
 ## Recover work safely
 
-The Manager example stores its roster in `persist["garcon_manager_roster"]`
-and reserves the `team-` reference prefix. Use unique labels such as
-`review` with at most 59 ASCII letters, digits, dots, underscores or hyphens.
-Run `garcon_manager_init()` to rebuild missing roster entries
-from accepted launches. It refuses ambiguous references, changed bindings
-and listings over 100 children. Inspect all pages manually in those cases.
-A failed script can leave an accepted launch even when its state never
-committed. A reference helps find it but cannot prevent duplicate launches.
-Never automatically repeat an uncertain launch or message.
+A reference helps find an accepted launch, but cannot prevent duplicates.
+Never automatically repeat an uncertain launch, watch or message.
 
-The example looks up existing labels in the saved roster for follow-ups
-and removals. Initialize it first. If retirement succeeded but saving the
-roster failed, reconcile the stale entry manually after verifying the
-child's identity and archive status. Retirement clears its launch binding.
+Manager stops on duplicate references, missing or changed bindings, or a
+listing above 100 children. At exactly 100 it can still message and retire
+members, but it refuses to start another. Inspect all pages manually if
+the listing spans multiple pages. If retirement
+succeeded but saving the roster failed, verify the child's identity, archive
+status and revoked launch binding before removing its stale roster entry.
 
-For independent consultations select [garcon-amp.py](examples/garcon-amp.py)
-and call `consult("audit7", "Assess the migration plan")`. Use a fresh batch
-reference of at most 56 characters to leave room for `-testing`. Two fresh children
-use inherited execution settings and give ordinary answers. The function
-starts them in sequence so their work can overlap, then registers one
-ordered watch. It leaves both chats available. If the second start or watch
-fails, look for `audit7-design` and `audit7-testing` in `list_children()`.
-Use the accepted child and turn IDs with `read_answer(child_id, accepted_turn)`.
-When the page includes `next_offset`, pass `offset=page["next_offset"]` on
-the next call. Treat missing evidence as uncertain.
-The example returns receipts and registers a watch. It does not merge the
-answers, retry failed starts, archive children or select different models.
-Both examples inherit the parent's execution target. Check artifact access
-on each executor. These examples coordinate Garcon
-chats only and provide no external process adapter.
-
-See the [delegation API](garcon-script-reference.md#child-turn-results)
-for delivery, paging and archival limits.
+If an Amp launch or watch fails, earlier specialists may still be running.
+Find `amp-audit7-oracle` and `amp-audit7-finder` in `list_children()` for the
+example above. Use the accepted chat and turn IDs with `read_answer`.
+Watch callbacks and exact-turn results are process-local. A restart can
+leave the outcome unknown. See the [delegation API](garcon-script-reference.md#child-turn-results)
+for retention, timeouts, paging and archival limits.
 
 ## Check an installation
 
@@ -186,4 +250,4 @@ Use disposable chats and review the script results after each block.
 | Select Manager's member group with persistence denied. Call `garcon_manager_init()` and then `message_manager("ready")` in separate blocks from a bound child with replies allowed. | The parent function is unavailable. The member can request delivery without reading the roster. |
 | Call `add_agent("review", "Check inputs")` twice in the parent after the first launch succeeds. | The second result reports the existing child ID. Only one launch appears under `team-review`. |
 | In Amp, request `watch_turns([])`. | Validation rejects the empty batch before registration. |
-| Consult two specialists and let testing finish first. | Match the aggregate by watch ID. Design still precedes testing. Check each status independently. |
+| Consult two specialists and let Finder finish first. | Match the aggregate by watch ID. Oracle still precedes Finder. Check each status independently. |

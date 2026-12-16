@@ -25,7 +25,7 @@ pub async fn initialize_preamble_store(
     Ok(store)
 }
 
-pub async fn install_opt_in_script_preamble(
+pub async fn install_opt_in_script_preambles(
     store: &Rc<PreambleStore>,
     clock: &dyn Clock,
     confirmed_script_opt_in: bool,
@@ -35,11 +35,11 @@ pub async fn install_opt_in_script_preamble(
         return Ok(());
     }
     let installation = store
-        .install_bundled(&[bundled::script_definition()], clock.now_ms(), retain)
+        .install_bundled(&bundled::script_definitions()?, clock.now_ms(), retain)
         .await?;
     if installation.deferred != 0 {
         create_logger("preambles")
-            .warn("Script opt-in preamble could not be installed because the catalog is full");
+            .warn("Some Script preambles could not be installed because the catalog is full");
     }
     Ok(())
 }
