@@ -294,7 +294,7 @@ async fn a_handoff_refuses_a_legacy_ledger_before_checkpointing_it() {
                 assert!(
                     matches!(
                         refused.downcast_ref::<LedgerError>(),
-                        Some(LedgerError::LegacyLedgerReadOnly { .. })
+                        Some(LedgerError::LegacyLedgerReadOnly { chat_id }) if chat_id == CHAT
                     ),
                     "wal {wal}: {refused}"
                 );
