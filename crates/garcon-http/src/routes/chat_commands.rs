@@ -281,17 +281,13 @@ pub fn create_chat_run_routes(
     commands: Rc<SessionCommands>,
     handoffs: Rc<HandoffCommands>,
 ) -> RouteMap<Route> {
-    chat_run_routes(move |path, input, context| {
-        let registry = registry.clone();
-        let commands = commands.clone();
-        let handoffs = handoffs.clone();
-        async move { run_chat(&registry, &commands, &handoffs, &path, input, context).await }
+    chat_run_routes(async move |path, input, context| {
+        run_chat(&registry, &commands, &handoffs, path, input, context).await
     })
 }
 
 fn chat_run_routes(
-    dispatch: impl AsyncFn(String, AgentRunCommandRequest, HttpRouteContext) -> RouteResult
-    + 'static,
+    dispatch: impl AsyncFn(&str, AgentRunCommandRequest, HttpRouteContext) -> RouteResult + 'static,
 ) -> RouteMap<Route> {
     let dispatch = Rc::new(dispatch);
     let post = Route::shared(Default::default(), move |mut request, context| {
@@ -306,7 +302,7 @@ fn chat_run_routes(
                 if input.handoff.is_some() {
                     request.disable_idle_timeout();
                 }
-                let path = request.addressed_path().to_owned();
+                let path = request.addressed_path();
                 dispatch(path, input, context).await
             }
             .await;
