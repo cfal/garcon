@@ -154,11 +154,8 @@
 	}
 
 	function onCloseAutoFocus(event: Event) {
-		if (!restoreFocus) event.preventDefault();
-		else if (overflowAnchor) {
-			event.preventDefault();
-			overflowAnchor.focus({ preventScroll: true });
-		}
+		event.preventDefault();
+		if (restoreFocus) (overflowAnchor ?? trigger)?.focus({ preventScroll: true });
 	}
 </script>
 

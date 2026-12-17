@@ -74,26 +74,32 @@
 	async function choose(taskId: string | null) {
 		if (!open || draft || !prompts.hasLoaded || !trigger) return;
 		const origin = trigger;
+		const pickerFocus = document.activeElement;
 		const panel = origin.closest<HTMLElement>('[data-conversation-panel]');
 		const source = chatId;
 		const mobile = isMobile;
 		close();
 		const token = generation;
 		await tick();
-		if (generation !== token || origin !== trigger || !origin.isConnected ||
-			source !== chatId || mobile !== isMobile || !sessions.hasChat(source) || sessions.isDraft(source)) return;
+		if (generation !== token || source !== chatId || mobile !== isMobile) return;
 		const returnFocus = () => {
-			if (document.activeElement && document.activeElement !== document.body) return;
+			const focused = document.activeElement;
+			if (focused && focused !== document.body && focused !== pickerFocus) return;
 			if (panel && panel.dataset.conversationPanelChatId !== source) return;
 			const target = origin.isConnected && origin === trigger ? origin :
 				panel?.querySelector<HTMLElement>('[data-composer-status-bar] button:enabled:not([hidden])') ?? panel;
 			target?.focus({ preventScroll: true });
 		};
+		if (origin !== trigger || !origin.isConnected || !sessions.hasChat(source) || sessions.isDraft(source)) {
+			returnFocus();
+			return;
+		}
 		if (taskId === null) {
 			appShell.openScheduledPromptEditor({ kind: 'create', initialExistingChatId: source }, returnFocus);
 		} else {
 			const task = prompts.promptsByChatId.get(source)?.find((item) => item.id === taskId);
-			if (task) appShell.openScheduledPromptEditor({ kind: 'edit', initialPrompt: task }, returnFocus);
+			if (!task) return returnFocus();
+			appShell.openScheduledPromptEditor({ kind: 'edit', initialPrompt: task }, returnFocus);
 		}
 	}
 

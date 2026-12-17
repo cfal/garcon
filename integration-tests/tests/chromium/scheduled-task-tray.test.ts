@@ -92,10 +92,27 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         await search.press('Escape');
         await expect(more).toBeFocused();
         await more.press('Enter');
+        await page.getByRole('menuitem', { name: /current ref/ }).click();
+        await page.getByRole('option', { selected: true }).click();
+        await expect(more).toBeFocused();
+        await more.press('Enter');
         await page.getByRole('menuitem', { name: /current ref/ }).focus();
         await resize(0);
         await expect(branch).toBeFocused();
         await expect(more).toHaveCount(0);
+
+        await resize(140);
+        await more.click();
+        const commit = page.getByRole('menuitem', { name: /Commit/ });
+        await expect(commit).not.toContainText(/[+-]0/);
+        await page.getByRole('menuitem', { name: /Agents/ }).click();
+        const agentsInput = page.getByRole('combobox', { name: 'Search agents' });
+        await expect(agentsInput).toBeFocused();
+        await resize(0);
+        const agents = tray.getByRole('button', { name: 'Agents' });
+        await expect(agents).toBeVisible();
+        await agentsInput.press('Escape');
+        await expect(agents).toBeFocused();
 
         for (const width of [240, 320, 375, 390]) {
           await resize(width);
@@ -139,6 +156,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await expect(remove).toHaveCount(0);
       await expect(edit).toHaveCount(0);
       await expect(tasks).toHaveCount(0);
+      await expect.poll(() => right.evaluate(panel => panel.contains(document.activeElement))).toBe(true);
       await expect(overview).toHaveCount(0);
       expect((await client.getScheduledPrompts()).prompts).toHaveLength(0);
       assertNoBrowserErrors();

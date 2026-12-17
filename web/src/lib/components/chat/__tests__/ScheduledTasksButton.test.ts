@@ -74,12 +74,13 @@ it('explains why a draft cannot be scheduled', async () => {
 
 it('rechecks target membership when closing the picker', async () => {
 	const first = task('first');
-	await open([first]);
+	const { trigger } = await open([first]);
 	const option = await screen.findByRole('option');
 	const selecting = fireEvent.click(option);
 	prompts.applySnapshot({ revision: 2, prompts: [], runLog: [] });
 	await selecting;
 	expect(shell.scheduledPromptEditor).toBeNull();
+	await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
 it('blocks creation until the first load succeeds and supports retry', async () => {

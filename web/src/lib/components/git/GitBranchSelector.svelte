@@ -84,6 +84,7 @@
 	let isSwitchingBranch = $state(false);
 	const isSwitchDialogOpen = $derived(pendingSwitchRef !== null);
 	let wasOpen = false;
+	let selectedCurrentRef = false;
 
 	const listboxId = $props.id();
 	const currentBranchLabel = $derived(currentBranch || remoteStatus?.branch || 'Branch');
@@ -135,6 +136,7 @@
 		const opening = isOpen && !wasOpen;
 		wasOpen = isOpen;
 		if (opening) {
+			selectedCurrentRef = false;
 			if (!isMobile) queueMicrotask(() => searchInput?.focus());
 			return;
 		}
@@ -188,9 +190,15 @@
 	}
 
 	function requestSwitchRef(ref: GitRefOption): void {
+		selectedCurrentRef = isCurrentRef(ref);
 		onClose();
-		if (isCurrentRef(ref)) return;
-		pendingSwitchRef = ref;
+		if (!selectedCurrentRef) pendingSwitchRef = ref;
+	}
+
+	function handlePickerCloseAutoFocus(event: Event) {
+		if (!selectedCurrentRef) return;
+		event.preventDefault();
+		(overflowAnchor ?? triggerRef)?.focus({ preventScroll: true });
 	}
 
 	async function confirmSwitchBranch(): Promise<void> {
@@ -296,6 +304,7 @@
 	<Popover.Content
 		customAnchor={overflowAnchor ?? undefined}
 		getFocusReturnTarget={() => overflowAnchor ?? triggerRef}
+		onCloseAutoFocus={handlePickerCloseAutoFocus}
 		class={resolvedMenuClass}
 		{align}
 		{side}
