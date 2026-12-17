@@ -43,6 +43,7 @@ import { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import type { WsPushEvents } from '$lib/ws/connection.svelte.js';
 import { panelMounts } from './ConversationPanelTestStub.svelte';
 
+const loadSchedules = vi.fn(async () => {});
 const testContext = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
 const chatApiMocks = vi.hoisted(() => ({
 	getChatMessages: vi.fn(),
@@ -50,7 +51,8 @@ const chatApiMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('$lib/context', () => ({
-	getAuth: () => ({ token: null }),
+	getAuth: () => ({ token: null, isAuthenticated: true }),
+	getScheduledPrompts: () => ({ loadInBackground: loadSchedules }),
 	getSidebarSearch: () => ({ transcript: { discardStaleTranscriptResult: vi.fn() } }),
 	setTicketSourceNavigation: () => {},
 	getAppShell: () => testContext.current?.appShell,
@@ -608,6 +610,7 @@ function panelPresentation(
 
 describe('WorkspaceRoot', () => {
 	beforeEach(() => {
+		loadSchedules.mockClear();
 		localStorage.clear();
 		vi.clearAllMocks();
 		chatApiMocks.getChatMessages.mockReset();
@@ -760,12 +763,14 @@ describe('WorkspaceRoot', () => {
 		await tick();
 		const draftPanel = screen.getByTestId('conversation-panel');
 		expect(draftPanel.dataset.chatId).toBe('chat-a');
+		expect(loadSchedules).not.toHaveBeenCalled();
 		expect(chatApiMocks.getChatMessages).not.toHaveBeenCalled();
 		expect(chatApiMocks.getCombinedChatMessages).not.toHaveBeenCalled();
 
 		sessions.patchChat('chat-a', { status: 'running', orderGroup: 'normal' });
 		await waitFor(() => expect(draftPanel.dataset.transcriptViewId).toBe('view-chat-a'));
 		expect(screen.getByTestId('conversation-panel')).toBe(draftPanel);
+		expect(loadSchedules).toHaveBeenCalledOnce();
 		sessions.byId = {};
 		await tick();
 		expect(screen.queryByTestId('conversation-panel')).toBeNull();
@@ -800,6 +805,7 @@ describe('WorkspaceRoot', () => {
 			},
 		]);
 		renderRoot();
+		expect(loadSchedules).toHaveBeenCalledOnce();
 		await waitFor(() =>
 			expect(
 				screen

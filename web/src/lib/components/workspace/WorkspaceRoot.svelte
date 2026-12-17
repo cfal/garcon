@@ -20,6 +20,7 @@
 	import {
 		getChatSessions,
 		getAuth,
+		getScheduledPrompts,
 		getNotifications,
 		getSidebarSearch,
 		setTicketSourceNavigation,
@@ -210,6 +211,14 @@
 				: [{ ...placement, snapshotAdmission: admission === 'd' ? 'deferred' : 'admitted' }];
 		}),
 	);
+	const scheduledPrompts = getScheduledPrompts();
+	const needsSchedules = $derived(
+		auth.isAuthenticated && chatPresentations.some((item) => item.snapshotAdmission === 'admitted'),
+	);
+	$effect(() => {
+		if (needsSchedules) untrack(() => void scheduledPrompts.loadInBackground());
+	});
+
 	const fullscreenHiddenChats = $derived(
 		fullscreenHiddenChatPresentations(snapshot, isMobile ? 'mobile' : 'desktop').filter(
 			(item) =>

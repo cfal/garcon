@@ -20,6 +20,19 @@ function snapshot(revision: number, ids: string[]): ScheduledPromptsSnapshot {
 }
 
 describe('ScheduledPromptsStore', () => {
+	it('indexes direct chat targets including paused tasks in catalog order and drops stale groups', () => {
+		const store = new ScheduledPromptsStore();
+		const first = scheduledPrompt('first');
+		const paused = { ...scheduledPrompt('paused'), enabled: false };
+		const other = { ...first, id: 'other', target: { ...first.target, chatId: '456' } };
+		store.applySnapshot({ revision: 1, prompts: [paused, other, first], runLog: [] });
+		expect(store.promptsByChatId.get('123')).toEqual([paused, first]);
+		expect(store.promptsByChatId.get('456')).toEqual([other]);
+		store.applySnapshot({ revision: 2, prompts: [{ ...first, target: other.target }], runLog: [] });
+		expect(store.promptsByChatId.has('123')).toBe(false);
+		expect(store.promptsByChatId.get('456')?.map((item) => item.id)).toEqual(['first']);
+	});
+
 	it.each([false, true])('refreshes unknown creation after an older read, without inferring success (%s)', async (refreshFails) => {
 		const earlier = Promise.withResolvers<ScheduledPromptsSnapshot>();
 		const unknown = new ApiMutationOutcomeUnknownError('Check the schedule list');

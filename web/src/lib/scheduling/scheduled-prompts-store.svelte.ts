@@ -10,6 +10,7 @@ import {
 	updateScheduledPrompt,
 } from '$lib/api/scheduled-prompts.js';
 import type {
+	ScheduledPrompt,
 	ScheduledPromptDefinitionInput,
 	ScheduledPromptsSnapshot,
 } from '$shared/scheduled-prompts';
@@ -43,6 +44,22 @@ export class ScheduledPromptsStore {
 
 	get prompts() {
 		return this.snapshot?.prompts ?? [];
+	}
+
+	#promptsByChatId = $derived.by(() => {
+		const groups = new Map<string, ScheduledPrompt[]>();
+		for (const task of this.prompts) {
+			if (task.target.type !== 'existing-chat') continue;
+			const id = task.target.chatId;
+			const group = groups.get(id);
+			if (group) group.push(task);
+			else groups.set(id, [task]);
+		}
+		return groups;
+	});
+
+	get promptsByChatId(): ReadonlyMap<string, readonly ScheduledPrompt[]> {
+		return this.#promptsByChatId;
 	}
 
 	get runLog() {
