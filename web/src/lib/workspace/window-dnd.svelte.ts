@@ -170,8 +170,10 @@ export class WorkspaceWindowDndController {
 		this.#setActiveTarget(target);
 	}
 
-	handleWindowDragLeave(event: DragEvent): void {
-		if (this.payload && dragLeftWorkspaceWindow(event)) this.activeTarget = null;
+	handleWindowDragLeave(windowId: WorkspaceWindowId, event: DragEvent): void {
+		if (this.activeTarget?.windowId === windowId && dragLeftWorkspaceWindow(event)) {
+			this.activeTarget = null;
+		}
 	}
 
 	handleWindowDrop(

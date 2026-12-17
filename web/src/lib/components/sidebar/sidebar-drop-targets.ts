@@ -86,7 +86,6 @@ export function sidebarFallbackDropInstruction(
 	source: SidebarChatDragData,
 	context: SidebarPointDropContext,
 	fallback: SidebarDropInstruction | null,
-	rows: readonly SidebarVirtualRow[],
 ): SidebarDropInstruction | null {
 	if (context.kind === 'compatible-row') return context.instruction;
 	if (
@@ -96,20 +95,5 @@ export function sidebarFallbackDropInstruction(
 		fallback.sourceScopeKey !== source.reorderScopeKey
 	)
 		return null;
-	if (context.kind === 'empty') return fallback;
-	if (context.kind !== 'source-row') return null;
-	const peers = rows.flatMap((row) =>
-		row.type === 'chat' && row.reorderScopeKey === source.reorderScopeKey ? [row.chat.id] : [],
-	);
-	const sourceIndex = peers.indexOf(source.chatId);
-	const targetIndex = peers.indexOf(fallback.targetChatId);
-	if (sourceIndex < 0 || targetIndex < 0) return null;
-	switch (fallback.closestEdge) {
-		case 'top':
-			return sourceIndex === targetIndex - 1 ? fallback : null;
-		case 'bottom':
-			return sourceIndex === targetIndex + 1 ? fallback : null;
-		default:
-			return Math.abs(sourceIndex - targetIndex) === 1 ? fallback : null;
-	}
+	return context.kind === 'empty' ? fallback : null;
 }
