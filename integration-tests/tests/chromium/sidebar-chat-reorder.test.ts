@@ -426,6 +426,15 @@ describe('Chromium sidebar chat reorder', () => {
       expect(capturedReorderRequests(fixture)).toHaveLength(2);
 
       const row = (id: string) => page.locator(`[data-sidebar-virtual-row="${id}"]`);
+      async function dragOverRowDirectly(id: string, heightFraction: number): Promise<void> {
+        const box = await row(id).boundingBox();
+        if (!box) throw new Error(`Missing sidebar row: ${id}`);
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height * heightFraction;
+        await page.mouse.move(x, y);
+        await page.mouse.move(x + 1, y);
+      }
+
       const topId = original[3];
       await row(topId).evaluate((row) => row.scrollIntoView({ block: 'start' }));
       const offset = await viewport.evaluate((el) => el.scrollTop);
@@ -438,9 +447,7 @@ describe('Chromium sidebar chat reorder', () => {
       ];
       for (const { id, heightFraction } of noOpDrops) {
         await previewRelativeDrag(page, { sourceId: middleId, targetId, edge: 'bottom' });
-        const box = await row(id).boundingBox();
-        if (!box) throw new Error('Missing original drop position.');
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height * heightFraction, { steps: 12 });
+        await dragOverRowDirectly(id, heightFraction);
         await page.locator('[data-sidebar-branch-drop-indicator]').waitFor({ state: 'detached' });
         await page.mouse.up();
         await page.locator('.opacity-45[data-sidebar-virtual-row]').waitFor({ state: 'detached' });
@@ -456,6 +463,10 @@ describe('Chromium sidebar chat reorder', () => {
       }, { times: 1 });
       await previewRelativeDrag(page, { sourceId: topId, targetId: middleId, edge: 'bottom' });
       await row(topId).evaluate((row) => row.scrollIntoView({ block: 'start' }));
+      await dragOverRowDirectly(middleId, 0.8);
+      await page.locator(
+        `[data-sidebar-virtual-row="${middleId}"] ~ [data-sidebar-branch-drop-indicator].bottom-0`,
+      ).waitFor();
       try {
         await Promise.all([page.waitForRequest(isReorderRequest), page.mouse.up()]);
         const optimistic = moveRelative(before, { sourceId: topId, targetId: middleId, position: 'after' });
