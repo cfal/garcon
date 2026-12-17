@@ -141,19 +141,26 @@ are likewise immutable only by workflow policy; use digest-pinned deployments.
 
 ## Linux installer
 
-Run [install.sh](../install.sh) as the user who will run Garcon. The script
-supports Linux x86-64 and needs a POSIX shell, curl, tar with gzip support,
-sha256sum and standard Linux utilities. No GitHub login is required.
+Run [install.sh](../install.sh) as the user who will run Garcon. To install
+or update to the latest stable release, run
 
 ```sh
-curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh -o install.sh
-sh install.sh                 # Latest stable release
-sh install.sh canary          # Latest tested main build
-sh install.sh stable musl     # Explicit libc, also accepts glibc
+curl -q -fsSL https://garconcode.com/install.sh | sh
 ```
 
-Choose one command after downloading the script. The default is glibc unless
-`ldd --version` identifies musl. The installer reads the channel's `SHA256SUMS`,
+To install or update to the rolling [Canary prerelease](#rolling-canary), run
+
+```sh
+curl -q -fsSL https://garconcode.com/install.sh | sh -s -- --canary
+```
+
+On Linux x86-64, the script needs a POSIX shell, curl, tar with gzip support,
+sha256sum and standard Linux utilities. No GitHub login is required.
+It defaults to glibc unless `ldd --version` identifies musl. To override detection,
+pass `glibc` or `musl` after the channel, for example `sh -s -- stable musl` or
+`sh -s -- --canary glibc`. The positional `canary` also works.
+
+The installer reads the channel's `SHA256SUMS`,
 selects exactly one full bundle for that libc and checks its SHA-256 before
 extraction. Stable downloads use the version tag from the selected filename.
 The pre-Rust releases lack these bundles. A missing build or a failed download

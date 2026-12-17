@@ -35,14 +35,14 @@ function install(args: string[] = [], libc = 'glibc') {
   });
 }
 
-async function bundle(channel: string, libc: string) {
+async function bundle(channel: string, libc: string, commit = 'a'.repeat(40)) {
   const stable = channel === 'stable';
   const tag = stable ? `v${version}` : 'canary';
   const download = join(home, 'releases/download', tag);
   const manifest = join(stable ? join(home, 'releases/latest/download') : download, 'SHA256SUMS');
   const archive = stable
     ? releaseInputs(version).find(entry => entry.kind === 'server-bundle' && 'libc' in entry && entry.libc === libc)!.archive
-    : canaryArchive('a'.repeat(40), 'controller', libc);
+    : canaryArchive(commit, 'controller', libc);
   const path = join(download, archive);
   const source = join(home, channel, libc);
   const folder = stable ? archive.slice(0, -'.tar.gz'.length) : '.';
@@ -50,7 +50,7 @@ async function bundle(channel: string, libc: string) {
   await mkdir(download, { recursive: true });
   if (stable) await mkdir(join(home, 'releases/latest/download'), { recursive: true });
   await mkdir(join(root, 'bin'), { recursive: true });
-  await writeFile(join(root, 'bin/garcon-web.tar'), channel);
+  await writeFile(join(root, 'bin/garcon-web.tar'), archive);
   const binaries = rustBundleBinaries.map(name => `bin/${name}`);
   for (const name of binaries) {
     await writeFile(join(root, name), archive, { mode: 0o755 });
@@ -80,27 +80,55 @@ linux('installs stable by default and switches the full bundle together across c
       expect(await realpath(join(bin, name))).toBe(await realpath(join(current, 'bin', name)));
       expect(await readFile(join(bin, name), 'utf8')).toBe(archive);
     }
-    expect(await readFile(join(current, 'bin/garcon-web.tar'), 'utf8')).toBe(channel);
+    expect(await readFile(join(current, 'bin/garcon-web.tar'), 'utf8')).toBe(archive);
     expect(await readdir(current)).not.toContain('web');
     expect((await readdir(join(current, 'bin'))).sort()).toEqual([...commands, 'garcon-web.tar']);
     expect(await readdir(bin)).not.toContain('garcon-web.tar');
     const target = await readlink(current);
-    retained.set(target, channel);
+    retained.set(target, archive);
     const requests = join(home, 'requests');
     const previous = await readFile(requests, 'utf8');
     expect(install(args).exitCode).toBe(0);
     expect(await readlink(current)).toBe(target);
     expect((await readFile(requests, 'utf8')).slice(previous.length)).toMatch(/^https:\/\/[^\n]+\/SHA256SUMS\n$/);
   }
-  for (const [target, channel] of retained) {
-    expect(await readFile(join(target, 'bin/garcon-web.tar'), 'utf8')).toBe(channel);
+  for (const [target, archive] of retained) {
+    expect(await readFile(join(target, 'bin/garcon-web.tar'), 'utf8')).toBe(archive);
   }
+});
+
+linux('rerunning --canary follows the updated manifest in the same installation', async () => {
+  const current = join(home, '.local/share/garcon/current');
+  const first = await bundle('canary', 'glibc');
+  expect(install(['--canary']).exitCode).toBe(0);
+  const previous = await readlink(current);
+  const next = await bundle('canary', 'glibc', 'b'.repeat(40));
+  expect(install(['--canary']).exitCode).toBe(0);
+  expect(await readlink(current)).not.toBe(previous);
+  expect(await readFile(join(current, 'bin/garcon-web.tar'), 'utf8')).toBe(next.archive);
+  expect(await readFile(join(previous, 'bin/garcon-web.tar'), 'utf8')).toBe(first.archive);
+  for (const name of rustBundleBinaries) {
+    expect(await readFile(join(bin, name), 'utf8')).toBe(next.archive);
+    expect(await readFile(join(previous, 'bin', name), 'utf8')).toBe(first.archive);
+  }
+});
+
+linux('rejects invalid flags and extra arguments before downloading', async () => {
+  for (const args of [['--unknown'], ['--canary', '--canary'], ['stable', '--canary'], ['--help', '--bad'], ['--canary', 'musl', 'extra']]) {
+    const result = install(args);
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr.toString()).toContain('Usage: sh install.sh [--canary|stable|canary]');
+  }
+  expect(await Bun.file(join(home, 'requests')).exists()).toBe(false);
 });
 
 linux('detects musl and supports an explicit libc', async () => {
   await bundle('stable', 'musl');
   expect(install([], 'musl libc').exitCode).toBe(0);
   expect(install(['stable', 'musl']).exitCode).toBe(0);
+  await bundle('canary', 'musl');
+  expect(install(['canary', 'musl']).exitCode).toBe(0);
+  expect(install(['--canary', 'musl']).exitCode).toBe(0);
   expect(install(['stable', 'unknown']).exitCode).not.toBe(0);
   expect(install(['unknown']).exitCode).not.toBe(0);
 });
@@ -127,7 +155,7 @@ linux('rejects the old stable format and incomplete cached bundles', async () =>
   expect(install().exitCode).toBe(0);
   const current = join(home, '.local/share/garcon/current');
   const old = await realpath(current);
-  await bundle('canary', 'glibc');
+  const canary = await bundle('canary', 'glibc');
   expect(install(['canary']).exitCode).toBe(0);
   await mkdir(join(old, 'web'));
   expect(install().stderr.toString()).toContain('Missing web app');
@@ -138,7 +166,7 @@ linux('rejects the old stable format and incomplete cached bundles', async () =>
   expect(install().stderr.toString()).toContain('Missing web app');
   await rm(join(old, 'bin/garcon-cli'));
   expect(install().stderr.toString()).toContain('Missing executable bin/garcon-cli');
-  expect(await readFile(join(current, 'bin/garcon-web.tar'), 'utf8')).toBe('canary');
+  expect(await readFile(join(current, 'bin/garcon-web.tar'), 'utf8')).toBe(canary.archive);
 });
 
 linux('rejects unsupported architectures before downloading', async () => {
