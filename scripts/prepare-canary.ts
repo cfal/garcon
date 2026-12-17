@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
+import { version } from '../package.json';
 import { canaryArchive, canaryArchives, canaryBinaryChecksum, canaryChecksums, canaryRoleBinaries, canaryRoleFiles, canaryRoles, checksumName, verifyCanaryAssets } from './canary-assets.js';
 import { bundleFiles } from './release-assets.js';
 import { linuxLibcs, sha256File } from './rust-packaging.js';
@@ -13,7 +14,7 @@ const manifestName = 'canary-manifest.json';
 
 function roleManifest(role: string, commit: string, libc: string) {
   const target = libc === 'glibc' ? 'x86_64-unknown-linux-gnu' : 'x86_64-unknown-linux-musl';
-  return { commit, role, target, linkage: 'static', binaries: canaryRoleBinaries(role) };
+  return { version, commit, role, target, linkage: 'static', binaries: canaryRoleBinaries(role) };
 }
 
 export async function extractCanaryRole(archive: string, extracted: string, role: string, commit: string, libc: string) {

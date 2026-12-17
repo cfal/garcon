@@ -10,6 +10,7 @@ import type { ChatMessage } from '../../../../contract/chat-types.ts';
 import { transcriptEntryCategoryForMessage, type TranscriptEntryOptionalCategory } from '../../../../contract/transcript-entry-categories.ts';
 import { runtimeProofPayload } from '../../../../contract/server-runtime.ts';
 import { newChatDefinition, scheduleDefinition, scheduleId, schedulePrompt, scheduleSnapshot } from './schedule-fixtures.ts';
+import { version as releaseVersion } from '../../../../package.json';
 import extra from '../fixtures/http-policy-extra.json';
 import { deepStrictEqual } from 'node:assert';
 import catalog from '../fixtures/catalog-query.json';
@@ -910,7 +911,8 @@ try {
     };
     {
       const args = invocation[mode]!;
-      const expected = extra[mode as keyof typeof extra] as Observation;
+      const expected = { ...extra[mode as keyof typeof extra] } as Observation;
+      if (mode === 'argv-version') expected.stdout = `${releaseVersion}\n`;
       if (['argv-local-file-cwd', 'argv-row-invalid-utf8', 'argv-resume-empty-stdin'].includes(mode)
         && (expected.status !== 2 || expected.targetRequests.length !== 0 || expected.stdout)) {
         throw new Error(`Invalid local input did not fail before discovery: ${JSON.stringify(expected)}`);

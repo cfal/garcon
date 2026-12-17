@@ -121,6 +121,11 @@ test('assembles exact archives, preserves preview manifests, and checksums final
     await mkdir(extracted);
     for (const entry of [linux, staticExecutor]) {
       command(['tar', '-xzf', join(options.output, entry.archive), '-C', extracted], options.directory);
+      const path = join(extracted, entry.artifact, 'bundle-manifest.json');
+      expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
+        version: options.version, tag: `v${options.version}`, repository: options.repository,
+        sourceCommit: options.sourceCommit, kind: entry.kind, libc,
+      });
     }
     const bundle = join(extracted, linux.artifact);
     for (const name of rustBundleBinaries) expect((await lstat(join(bundle, 'bin', name))).mode & 0o777).toBe(0o755);
@@ -133,7 +138,7 @@ test('assembles exact archives, preserves preview manifests, and checksums final
     const executor = join(extracted, staticExecutor.artifact);
     expect((await lstat(join(executor, name))).mode & 0o777).toBe(0o755);
     command(['sha256sum', '--check', '--strict', `${name}.sha256`], executor);
-    expect((await readdir(executor)).sort()).toEqual(['LICENSE', name, `${name}.sha256`]);
+    expect((await readdir(executor)).sort()).toEqual(['LICENSE', 'bundle-manifest.json', name, `${name}.sha256`]);
   }
   for (const mismatch of [{ sourceCommit: 'b'.repeat(40) }, { repository: 'another/project' }, { version: '0.4.1' }]) {
     await expect(verifyRelease(options.output, { ...options, ...mismatch })).rejects.toThrow('inventory or source');

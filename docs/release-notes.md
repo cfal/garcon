@@ -1,3 +1,12 @@
+## Upgrading from the Bun server
+
+Garcon now ships a Rust controller, executor and CLI. Back up your workspace
+before upgrading. If your workspace predates format 10, open it with
+[Garcon 0.4.2](https://github.com/cfal/garcon/releases/tag/v0.4.2) first.
+Open any chats with unimported carryover history in 0.4.2 as well. The Rust
+server cannot import those segments. Upgrade controllers and remote executors
+together and update launch commands to use the new binaries.
+
 ## Canvas Drafts Before A Future Upgrade
 
 This release does not change Canvas draft recovery. Before a future upgrade that introduces viewer-scoped recovery, return to the original signed-in tab, open Canvas, and resolve any unsaved work there. Save the edits or save a copy, then verify that the result is saved before upgrading. Older drafts stored only in the tab will not be imported by viewer-scoped recovery. Saved canvases are unaffected.

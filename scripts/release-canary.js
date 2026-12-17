@@ -1,13 +1,11 @@
-import { appendFile, lstat } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { canaryArchives, checksumName, verifyCanaryAssets } from './canary-assets.js';
 import { sha256File } from './rust-packaging.js';
 
 const repository = 'cfal/garcon';
 const mainRef = 'refs/heads/main';
-const canaryModes = ['none', 'dry-run', 'publish'];
-const canary = { tag_name: 'canary', name: 'Canary', prerelease: true, make_latest: 'false' };
-const mainBuild = { ...canary, tag_name: 'main-build', name: 'Main build' };
+const tag = 'canary';
 
 function run(args) {
   const result = Bun.spawnSync(args, { stdout: 'pipe', stderr: 'inherit' });
@@ -55,35 +53,17 @@ async function listAll(github, path) {
   }
 }
 
-export async function isCanaryCurrent(github, commit) {
-  const tag = canary.tag_name;
-  const release = await github.request(`releases/tags/${tag}`, { optional: true });
-  const ref = await github.request(`git/ref/tags/${tag}`, { optional: true });
-  return release?.target_commitish === commit && ref?.object.sha === commit;
-}
-
-export async function decideCanary(github, { event, ref, repo, mode, commit }) {
-  if (event === 'workflow_dispatch' && !canaryModes.includes(mode)) throw new Error(`Unknown canary mode: ${mode}`);
-  const canonical = repo === repository;
-  if (event !== 'schedule' && !(event === 'workflow_dispatch' && mode === 'publish')) {
-    const check = canonical && (event === 'pull_request' || (event === 'workflow_dispatch' && mode === 'dry-run'));
-    return { build: true, canary: check ? 'check' : 'none' };
-  }
-  if (event === 'schedule' && !canonical) return { build: false, canary: 'none' };
-  if (!canonical || ref !== mainRef) throw new Error(`Canary publication requires ${repository} main`);
-  if (!/^[a-f0-9]{40}$/.test(commit ?? '')) throw new Error('Expected the full commit being built');
-  return await isCanaryCurrent(github, commit) ? { build: false, canary: 'none' } : { build: true, canary: 'publish' };
-}
-
-async function inspectRelease(github, commit, tag) {
+async function inspectRelease(github, commit) {
   const published = await github.request(`releases/tags/${tag}`, { optional: true });
   const ref = await github.request(`git/ref/tags/${tag}`, { optional: true });
   const previous = ref?.object.sha ?? null;
   const drafts = (await listAll(github, 'releases')).filter(release => release.draft && release.tag_name === tag);
   let refusal = null;
-  if (published && (published.immutable || !published.prerelease)) {
+  if (!published || ref?.object.type !== 'commit' || drafts.length) {
+    refusal = 'Expected one published Canary with a lightweight tag and no drafts';
+  } else if (published.immutable || !published.prerelease) {
     refusal = `Refusing to replace an immutable or non-prerelease ${tag}`;
-  } else if (previous && previous !== commit) {
+  } else if (previous !== commit) {
     if (canaryArchives(previous)[0] === canaryArchives(commit)[0]) {
       refusal = `Short hash collides with the current ${tag} tag`;
     } else {
@@ -91,15 +71,13 @@ async function inspectRelease(github, commit, tag) {
       if (status !== 'ahead') refusal = `Refusing to move ${tag} from ${previous} to ${commit}: ${status}`;
     }
   }
-  return { published, previous, drafts, refusal };
+  return { published, previous, refusal };
 }
 
-function releaseBody(commit, runId, publishedAt, tag) {
+function releaseBody(commit, runId, publishedAt) {
   const archives = canaryArchives(commit);
   return [
-    tag === mainBuild.tag_name
-      ? 'Unsigned build from a push to main that passed Linux distribution checks. Use a versioned release for stable installs.'
-      : 'Unsigned, unstable build of main, refreshed daily when main has new commits. Use a versioned release for stable installs.',
+    'Unsigned, unstable build from a push to main that passed Linux distribution checks. Use a versioned release for stable installs.',
     '',
     `Commit: ${commit}`,
     `Published at: ${publishedAt}`,
@@ -111,93 +89,123 @@ function releaseBody(commit, runId, publishedAt, tag) {
     'The full bundle includes the controller, managed Local executor, CLI and web app. The remote executor archive includes the executor and CLI. The controller and executor each run script evaluation in a fresh child process with its own memory limit.',
     ...archives.map(name => `- ${name}`),
     '',
-    'Each publication replaces this release after the new assets have been uploaded and verified.',
     'Download addresses change with the commit. Use SHA256SUMS to find the current archive names and verify downloaded files.',
-    'Downloads by tag can fail briefly during replacement. Retry them after a few seconds.',
+    'Downloads by tag can fail briefly during the checksum switch. Retry them after a few seconds.',
   ].join('\n');
 }
 
-export async function planCanary(github, { directory, commit, runId }) {
-  const archives = canaryArchives(commit);
-  await verifyCanaryAssets(directory, archives);
-  const current = await isCanaryCurrent(github, commit);
-  const { published, previous, drafts, refusal } = await inspectRelease(github, commit, canary.tag_name);
+function metadata(commit, runId, publishedAt) {
   return {
-    wouldSkip: current, refusal, previousCommit: previous, commit,
-    metadata: { ...canary, target_commitish: commit, body: releaseBody(commit, runId, '<at publication>', canary.tag_name) },
-    deleteDrafts: drafts.map(release => release.id), replaceRelease: published?.id ?? null,
-    assets: [...archives, checksumName],
+    name: `Canary (${publishedAt.slice(0, 10)}) at ${commit.slice(0, 8)}`,
+    target_commitish: commit, prerelease: true, make_latest: 'false',
+    body: releaseBody(commit, runId, publishedAt),
   };
 }
 
-async function verifyUploads(github, draft, directory, expected) {
-  const assets = await listAll(github, `releases/${draft.id}/assets`);
-  if (assets.length !== expected.length) throw new Error(`${draft.name} draft has missing or extra assets`);
-  for (const name of expected) {
-    const asset = assets.find(candidate => candidate.name === name);
-    const path = join(directory, name);
-    if (asset?.state !== 'uploaded' || asset.size !== (await lstat(path)).size
-      || (asset.digest && asset.digest !== `sha256:${await sha256File(path)}`)) {
-      throw new Error(`${draft.name} asset ${name} did not upload intact`);
-    }
-  }
+export async function planCanary(github, { directory, commit, runId, now = () => new Date() }) {
+  const archives = canaryArchives(commit);
+  await verifyCanaryAssets(directory, archives);
+  const { published, previous, refusal } = await inspectRelease(github, commit);
+  return {
+    refusal, previousCommit: previous, commit, releaseId: published?.id,
+    metadata: metadata(commit, runId, now().toISOString()), assets: [...archives, checksumName],
+  };
 }
 
-export async function publishRolling(github, { directory, commit, runId, mode, now = () => new Date() }) {
-  if (mode !== 'publish' && mode !== 'publish-main') throw new Error('Unknown publication mode');
-  const metadata = mode === 'publish-main' ? mainBuild : canary;
-  const tag = metadata.tag_name;
-  const archives = canaryArchives(commit);
-  const expected = [...archives, checksumName];
-  await verifyCanaryAssets(directory, archives);
-  const { published, previous, drafts, refusal } = await inspectRelease(github, commit, tag);
+function ownedAsset(name) {
+  return /^garcon(?:-executor)?-(?:linux_x86_64-[a-f0-9]{8}|v\d+\.\d+\.\d+-[a-f0-9]{8}-linux-x86_64)-(?:glibc|musl)\.tar\.gz$/.test(name)
+    || /^SHA256SUMS(?:-[a-f0-9]{40})?$/.test(name);
+}
+
+async function matches(asset, file) {
+  return asset?.state === 'uploaded' && asset.size === (await lstat(file)).size
+    && asset.digest === `sha256:${await sha256File(file)}`;
+}
+
+export async function publishCanary(github, options) {
+  const { directory, commit, runId, now = () => new Date() } = options;
+  const { refusal, previousCommit, releaseId, assets } = await planCanary(github, options);
   if (refusal) throw new Error(refusal);
-  if (published?.target_commitish === commit && previous === commit) return;
-  for (const leftover of drafts) await github.request(`releases/${leftover.id}`, { method: 'DELETE' });
-  const draft = await github.request('releases', { method: 'POST', body: {
-    ...metadata, draft: true, target_commitish: commit,
-  } });
-  for (const name of expected) await github.upload(draft, name, join(directory, name));
-  await verifyUploads(github, draft, directory, expected);
-  if (published) await github.request(`releases/${published.id}`, { method: 'DELETE' });
-  if (!previous) {
-    await github.request('git/refs', { method: 'POST', body: { ref: `refs/tags/${tag}`, sha: commit } });
-  } else if (previous !== commit) {
-    await github.request(`git/refs/tags/${tag}`, { method: 'PATCH', body: { sha: commit, force: true } });
+  const list = () => listAll(github, `releases/${releaseId}/assets`);
+  const existing = await list();
+  if (existing.some(asset => !ownedAsset(asset.name))) throw new Error('Unexpected Canary asset');
+  const current = existing.find(asset => asset.name === checksumName);
+  const switching = !await matches(current, join(directory, checksumName));
+  const stagedName = `SHA256SUMS-${commit}`;
+  const uploadAs = name => switching && name === checksumName ? stagedName : name;
+  for (const name of assets) {
+    const uploadName = uploadAs(name);
+    const prior = existing.find(asset => asset.name === uploadName);
+    const file = join(directory, name);
+    if (prior?.state === 'starter') {
+      await github.request(`releases/assets/${prior.id}`, { method: 'DELETE' });
+    } else if (prior) {
+      if (!await matches(prior, file)) throw new Error(`Conflicting Canary asset ${uploadName}`);
+      continue;
+    }
+    await github.upload({ id: releaseId }, uploadName, file);
   }
-  const release = await github.request(`releases/${draft.id}`, { method: 'PATCH', body: {
-    ...metadata, draft: false, body: releaseBody(commit, runId, now().toISOString(), tag),
-  } });
-  if (release.draft || release.tag_name !== tag) throw new Error(`${tag} draft was not published`);
-  console.log(`Published ${tag} for ${commit}`);
+
+  const uploaded = await list();
+  const expectedNames = new Set(existing.map(asset => asset.name));
+  for (const name of assets) expectedNames.add(uploadAs(name));
+  if (uploaded.length !== expectedNames.size || uploaded.some(asset => !expectedNames.has(asset.name))) {
+    throw new Error('Canary uploads did not match the expected inventory');
+  }
+  for (const name of assets) {
+    const uploadName = uploadAs(name);
+    const asset = uploaded.find(item => item.name === uploadName);
+    if (!await matches(asset, join(directory, name))) throw new Error(`Canary asset ${name} did not upload intact`);
+  }
+  const live = await inspectRelease(github, commit);
+  if (live.refusal || live.published.id !== releaseId || live.previous !== previousCommit) {
+    throw new Error('Canary changed during upload');
+  }
+  if (previousCommit !== commit) {
+    await github.request(`git/refs/tags/${tag}`, { method: 'PATCH', body: { sha: commit, force: false } });
+  }
+  if (switching) {
+    const staged = uploaded.find(asset => asset.name === stagedName);
+    if (current) await github.request(`releases/assets/${current.id}`, { method: 'DELETE' });
+    await github.request(`releases/assets/${staged.id}`, { method: 'PATCH', body: { name: checksumName } });
+  }
+  if (switching || !live.published.body?.includes(`Commit: ${commit}\n`)) {
+    const body = metadata(commit, runId, now().toISOString());
+    const release = await github.request(`releases/${releaseId}`, { method: 'PATCH', body });
+    if (release.draft || !release.prerelease || release.tag_name !== tag || release.name !== body.name) {
+      throw new Error('Canary metadata update failed');
+    }
+  }
+  for (const asset of existing) {
+    if (!assets.includes(asset.name) && !(switching && asset.name === stagedName)) {
+      await github.request(`releases/assets/${asset.id}`, { method: 'DELETE' });
+    }
+  }
+  const final = await list();
+  if (final.length !== assets.length) throw new Error('Unexpected final Canary inventory');
+  for (const name of assets) {
+    if (!await matches(final.find(asset => asset.name === name), join(directory, name))) {
+      throw new Error(`Invalid published Canary asset ${name}`);
+    }
+  }
+  console.log(`Verified Canary ${releaseId} for ${commit}`);
 }
 
 async function main(mode, directory, ...extra) {
-  const { GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_SHA, GITHUB_RUN_ID, GITHUB_OUTPUT, GH_TOKEN } = process.env;
-  const usage = 'Usage: bun scripts/release-canary.js gate | <publish|publish-main|dry-run> <verified-asset-directory>';
-  if (!GH_TOKEN) throw new Error('Expected GH_TOKEN');
-  const github = githubClient(GH_TOKEN);
-  if (mode === 'gate') {
-    if (directory !== undefined || !GITHUB_OUTPUT) throw new Error(usage);
-    const decision = await decideCanary(github, { event: GITHUB_EVENT_NAME, ref: GITHUB_REF,
-      repo: GITHUB_REPOSITORY, mode: process.env.CANARY_MODE, commit: GITHUB_SHA });
-    await appendFile(GITHUB_OUTPUT, `build=${decision.build}\ncanary=${decision.canary}\n`);
-    console.log(`Canary decision for ${GITHUB_EVENT_NAME} at ${GITHUB_SHA}: ${JSON.stringify(decision)}`);
-    return;
+  const { GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_SHA, GITHUB_RUN_ID, GH_TOKEN } = process.env;
+  if (!['publish', 'dry-run'].includes(mode) || !directory || extra.length || !GH_TOKEN) {
+    throw new Error('Usage: bun scripts/release-canary.js <publish|dry-run> <verified-asset-directory> with GH_TOKEN');
   }
-  if (!['publish', 'publish-main', 'dry-run'].includes(mode) || !directory || extra.length) throw new Error(usage);
   if (GITHUB_REPOSITORY !== repository || !/^[a-f0-9]{40}$/.test(GITHUB_SHA ?? '')
     || !/^\d+$/.test(GITHUB_RUN_ID ?? '')) throw new Error('Expected the canonical repository, a run, and its commit');
-  if (mode === 'publish' && (!['schedule', 'workflow_dispatch'].includes(GITHUB_EVENT_NAME) || GITHUB_REF !== mainRef)) {
-    throw new Error('Canary publication requires a scheduled or dispatched run on main');
-  }
-  if (mode === 'publish-main' && (GITHUB_EVENT_NAME !== 'push' || GITHUB_REF !== mainRef)) {
-    throw new Error('Main build publication requires a push to main');
+  if (mode === 'publish' && (GITHUB_EVENT_NAME !== 'push' || GITHUB_REF !== mainRef)) {
+    throw new Error('Canary publication requires a push to main');
   }
   if (run(['git', 'rev-parse', 'HEAD']) !== GITHUB_SHA) throw new Error('Checkout does not match the build');
+  const github = githubClient(GH_TOKEN);
   const options = { directory, commit: GITHUB_SHA, runId: GITHUB_RUN_ID };
   if (mode === 'dry-run') console.log(JSON.stringify(await planCanary(github, options), null, 2));
-  else await publishRolling(github, { ...options, mode });
+  else await publishCanary(github, options);
 }
 
 if (import.meta.main) await main(...process.argv.slice(2));

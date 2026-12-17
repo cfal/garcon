@@ -12,14 +12,13 @@ download() {
 }
 
 install_garcon() {
-  usage='Usage: sh install.sh [stable|canary|main] [glibc|musl]'
+  usage='Usage: sh install.sh [stable|canary] [glibc|musl]'
   channel=${1:-stable}
   releases=https://github.com/cfal/garcon/releases
   case "$channel" in
     -h|--help) echo "$usage"; exit 0 ;;
     stable) source=$releases/latest/download ;;
     canary) source=$releases/download/canary ;;
-    main) source=$releases/download/main-build ;;
     *) die "$usage" ;;
   esac
   [ "$#" -le 2 ] || die "$usage"
@@ -55,7 +54,7 @@ install_garcon() {
   if [ "$channel" = stable ]; then
     pattern='garcon-v[0-9]+[.][0-9]+[.][0-9]+-linux-x86_64'
   else
-    pattern='garcon-linux_x86_64-[0-9a-f]{8}'
+    pattern='garcon-v[0-9]+[.][0-9]+[.][0-9]+-[0-9a-f]{8}-linux-x86_64'
   fi
   matches=$(LC_ALL=C grep -E "^[0-9a-f]{64}  $pattern-${libc}[.]tar[.]gz$" "$stage/SHA256SUMS") ||
     die "No Linux x86-64 $libc bundle available for $channel."
