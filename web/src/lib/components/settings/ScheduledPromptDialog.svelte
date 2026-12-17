@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import { ApiMutationOutcomeUnknownError } from '$lib/api/client';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
@@ -39,13 +39,20 @@
 
 	interface Props {
 		open: boolean;
+		initialExistingChatId?: string | null;
+		management?: Snippet;
+		locked?: boolean;
+		stale?: boolean;
 		scheduledPrompt: ScheduledPrompt | null;
 		currentTime: Date;
 		onSave: (definition: ScheduledPromptDefinitionInput) => Promise<void>;
 		onClose: () => void;
 	}
 
-	let { open, scheduledPrompt, currentTime, onSave, onClose }: Props = $props();
+	let {
+		open, scheduledPrompt, initialExistingChatId = null, currentTime, management,
+		locked = false, stale = false, onSave, onClose,
+	}: Props = $props();
 	const rootModelCatalog = getModelCatalog();
 	const executors = getExecutors();
 	const localSettings = getLocalSettings();
@@ -110,7 +117,8 @@
 	});
 	const timezone = $derived(browserTimeZoneLabel(currentTime));
 	const schedulePreview = $derived(form.schedulePreview(PREVIEW_RUN_COUNT, currentTime));
-	const canSave = $derived(form.canSaveAt(currentTime));
+	const busy = $derived(locked || form.saving);
+	const canSave = $derived(!busy && !stale && form.canSaveAt(currentTime));
 	const editingRecurrence = $derived(scheduledPrompt?.schedule.type === 'recurring');
 	const dateLabel = $derived.by(() => {
 		if (form.scheduleType === 'once') return m.scheduled_prompts_date();
@@ -125,16 +133,17 @@
 			: m.scheduled_prompts_first_run_time();
 	});
 
-	$effect(() => {
+	$effect.pre(() => {
 		if (!open) return;
 		const currentPrompt = scheduledPrompt;
+		const targetChatId = initialExistingChatId;
 		const token = ++initialization;
 		untrack(() => {
 			const nextForm = createForm();
 			form.dispose();
 			form = nextForm;
 			pickerOpen = false;
-			void nextForm.initialize(currentPrompt).catch((error) => {
+			void nextForm.initialize(currentPrompt, targetChatId).catch((error) => {
 				if (token !== initialization || form !== nextForm) return;
 				nextForm.error =
 					error instanceof Error ? error.message : m.scheduled_prompts_load_form_error();
@@ -180,7 +189,7 @@
 
 	async function save(): Promise<void> {
 		const submittingForm = form;
-		if (!submittingForm.canSave || submittingForm.saving) return;
+		if (!canSave || !submittingForm.canSave) return;
 		const definition = submittingForm.buildDefinition();
 		if (!definition) return;
 		submittingForm.saving = true;
@@ -206,7 +215,7 @@
 	}
 
 	function requestClose(): void {
-		if (!form.saving) onClose();
+		if (!busy) onClose();
 	}
 
 	const sectionClass = 'space-y-3 rounded-lg border border-border bg-card p-3 sm:space-y-4 sm:p-4';
@@ -228,16 +237,17 @@
 			title={scheduledPrompt ? m.scheduled_prompts_edit_title() : m.scheduled_prompts_add_title()}
 			description={m.scheduled_prompts_dialog_description()}
 			{onClose}
-			closeDisabled={form.saving}
+			closeDisabled={busy}
 		/>
 
 		<div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+			{@render management?.()}
 			<div class="space-y-1">
 				<label for="scheduled-prompt-name" class="text-sm font-medium">{m.scheduled_prompts_task_name()}</label>
 				<input
 					id="scheduled-prompt-name"
 					bind:value={form.taskName}
-					disabled={form.saving}
+					disabled={busy}
 					aria-invalid={form.nameError ? 'true' : undefined}
 					aria-describedby={form.nameError ? 'scheduled-prompt-name-error' : undefined}
 					onkeydown={handlePromptKeydown}
@@ -508,7 +518,7 @@
 		</div>
 
 		<Dialog.Footer class="shrink-0 border-t border-border bg-background px-4 py-3 sm:px-6 sm:py-4">
-			<Button variant="secondary" onclick={onClose} disabled={form.saving}>
+			<Button variant="secondary" onclick={onClose} disabled={busy}>
 				{m.scheduled_prompts_cancel()}
 			</Button>
 			<Button onclick={() => void save()} disabled={!canSave}>

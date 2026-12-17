@@ -10,10 +10,10 @@
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type {
 		ScheduledPrompt,
-		ScheduledPromptDefinitionInput,
 		ScheduledPromptRunLogEntry,
 	} from '$shared/scheduled-prompts';
-	import ScheduledPromptDialog from './ScheduledPromptDialog.svelte';
+	import ScheduledPromptEditorHost from './ScheduledPromptEditorHost.svelte';
+	import type { ScheduledPromptEditorRequest } from '$lib/scheduling/scheduled-prompt-editor';
 	import ScheduledPromptRemoveDialog from './ScheduledPromptRemoveDialog.svelte';
 	import ScheduledPromptRow from './ScheduledPromptRow.svelte';
 	import ScheduledPromptRunLogDialog from './ScheduledPromptRunLogDialog.svelte';
@@ -75,11 +75,8 @@
 			}
 		});
 	});
-	let formOpen = $state(false);
-	let editingPrompt = $state<ScheduledPrompt | null>(null);
+	let editor = $state.raw<ScheduledPromptEditorRequest | null>(null);
 	let removePrompt = $state<ScheduledPrompt | null>(null);
-	let removing = $state(false);
-	let removeError = $state<string | null>(null);
 	let runLogOpen = $state(false);
 	let movingPromptId = $state<string | null>(null);
 	let togglingPromptId = $state<string | null>(null);
@@ -102,35 +99,14 @@
 
 
 	function openCreate(): void {
-		editingPrompt = null;
 		operationError = null;
-		formOpen = true;
+		editor = { kind: 'create', initialExistingChatId: null };
 	}
 
 	function openEdit(scheduledPrompt: ScheduledPrompt): void {
 		if (scheduledPrompt.target.type === 'published-workflow') return;
-		editingPrompt = scheduledPrompt;
 		operationError = null;
-		formOpen = true;
-	}
-
-	async function save(definition: ScheduledPromptDefinitionInput): Promise<void> {
-		if (editingPrompt) await prompts.update(editingPrompt.id, definition);
-		else await prompts.create(definition);
-	}
-
-	async function confirmRemove(): Promise<void> {
-		if (!removePrompt || removing) return;
-		removing = true;
-		removeError = null;
-		try {
-			await prompts.remove(removePrompt.id);
-			removePrompt = null;
-		} catch (error) {
-			removeError = error instanceof Error ? error.message : m.scheduled_prompts_remove_error();
-		} finally {
-			removing = false;
-		}
+		editor = { kind: 'edit', initialPrompt: scheduledPrompt };
 	}
 
 	function executorLabelFor(
@@ -265,10 +241,7 @@
 						toggling={togglingPromptId === scheduledPrompt.id}
 						onToggle={() => void toggle(scheduledPrompt)}
 						onEdit={() => openEdit(scheduledPrompt)}
-						onRemove={() => {
-							removeError = null;
-							removePrompt = scheduledPrompt;
-						}}
+						onRemove={() => (removePrompt = scheduledPrompt)}
 						onMove={(direction) => void move(scheduledPrompt, direction)}
 						onOpenInNewChat={canOpenScheduledPromptInNewChat(scheduledPrompt, existingChat, executionPolicy(existingChat))
 							? () => void newChat.open(scheduledPrompt) : undefined}
@@ -285,22 +258,13 @@
 	{/if}
 </div>
 
-{#if formOpen}
-	<ScheduledPromptDialog
-		open
-		{currentTime}
-		scheduledPrompt={editingPrompt}
-		onSave={save}
-		onClose={() => (formOpen = false)}
-	/>
+{#if editor}
+	<ScheduledPromptEditorHost request={editor} onClose={() => (editor = null)} />
 {/if}
 {#if removePrompt}
 	<ScheduledPromptRemoveDialog
-		open
 		scheduledPrompt={removePrompt}
-		{removing}
-		error={removeError}
-		onConfirm={() => void confirmRemove()}
+		onRemoved={() => (removePrompt = null)}
 		onClose={() => (removePrompt = null)}
 	/>
 {/if}

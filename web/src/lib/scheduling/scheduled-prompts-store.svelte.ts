@@ -142,12 +142,13 @@ export class ScheduledPromptsStore {
 		}
 	}
 
-	async setEnabled(id: string, enabled: boolean): Promise<ScheduledPromptsSnapshot> {
+	async setEnabled(id: string, enabled: boolean): Promise<ScheduledPrompt | undefined> {
 		const snapshot = await this.#requireSnapshot();
 		try {
 			const setEnabled = this.deps.setEnabled ?? setScheduledPromptEnabled;
 			const result = await setEnabled({ expectedRevision: snapshot.revision, id, enabled });
-			return this.applySnapshot(result.snapshot);
+			this.applySnapshot(result.snapshot);
+			return result.snapshot.prompts.find((task) => task.id === id);
 		} catch (error) {
 			await this.#refreshAfterConflict(error);
 			throw error;

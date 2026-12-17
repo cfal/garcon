@@ -9,6 +9,8 @@ import { createSnippetsStore } from '$lib/snippets/snippets-store.svelte';
 import { createPreamblesStore } from '$lib/preambles/preambles-store.svelte';
 import type { ChatListEntry } from '$shared/chat-list';
 import type { ScheduledPrompt } from '$shared/scheduled-prompts';
+import ScheduledPromptEditorHost from '../ScheduledPromptEditorHost.svelte';
+import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 import ScheduledPromptDialog from '../ScheduledPromptDialog.svelte';
 import { expandSnippet } from '$lib/api/snippets';
 import { ApiMutationOutcomeUnknownError } from '$lib/api/client';
@@ -18,6 +20,7 @@ vi.mock('$lib/api/snippets', () => ({ expandSnippet: vi.fn() }));
 const snippet = { id: 'synthetic-snippet', shortName: 'command', template: 'printf {{project_path}}',
 	defaultArguments: '', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
 
+let prompts: ScheduledPromptsStore;
 let deps: ReturnType<typeof createExecutorStartupFixture>;
 let sessions: ChatSessionsStore;
 let settings: LocalSettingsStore;
@@ -25,6 +28,8 @@ let snippets: ReturnType<typeof createSnippetsStore>;
 let preambles: ReturnType<typeof createPreamblesStore>;
 vi.mock('$lib/context', async (original) => ({
 	...await original<typeof import('$lib/context')>(),
+	getScheduledPrompts: () => prompts,
+	getMinuteClock: () => ({ currentTime: new Date('2099-01-01T00:00:00.000Z') }),
 	getModelCatalog: () => deps.modelCatalog,
 	getExecutors: () => deps.executors,
 	getRemoteSettings: () => deps.remoteSettings,
@@ -38,7 +43,7 @@ vi.mock('../ScheduledNewChatComposer.svelte', async () => import('./ScheduledPro
 
 afterEach(() => { cleanup(); settings?.destroy(); vi.restoreAllMocks(); });
 
-function renderExistingSchedule() {
+function existingSchedule() {
 	localStorage.clear();
 	deps = createExecutorStartupFixture();
 	const snapshot = executorStartupSnapshot();
@@ -64,6 +69,11 @@ function renderExistingSchedule() {
 		createdAt: '2029-01-01T00:00:00.000Z', updatedAt: '2029-01-01T00:00:00.000Z',
 		target: { type: 'existing-chat', chatId: chat.id, busyBehavior: 'queue' },
 	};
+	return prompt;
+}
+
+function renderExistingSchedule() {
+	const prompt = existingSchedule();
 	const onSave = vi.fn();
 	render(ScheduledPromptDialog, { open: true, scheduledPrompt: prompt,
 		currentTime: new Date('2099-01-01T00:00:00.000Z'), onSave, onClose: vi.fn() });
@@ -129,4 +139,38 @@ it('retains fields but blocks click and keyboard retries after unknown creation'
 	await fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
 	expect(onSave).toHaveBeenCalledOnce();
 	expect(screen.getByText('Check Scheduled prompts before creating another.')).toBeTruthy();
+});
+
+it('preserves the draft on pause and blocks stale edits after another client changes the task', async () => {
+	const prompt = existingSchedule();
+	const paused = { ...prompt, enabled: false };
+	const setEnabled = vi.fn(async () => ({
+		success: true as const, snapshot: { revision: 2, prompts: [paused], runLog: [] },
+	}));
+	const update = vi.fn();
+	prompts = new ScheduledPromptsStore({ setEnabled, update });
+	prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] });
+	render(ScheduledPromptEditorHost, {
+		request: { kind: 'edit', initialPrompt: prompt }, onClose: vi.fn(),
+	});
+	const input = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
+	await fireEvent.input(input, { target: { value: 'Unsaved text' } });
+	const toggle = screen.getByRole('switch');
+	await fireEvent.click(toggle);
+	await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+	expect(setEnabled).toHaveBeenCalledWith({ expectedRevision: 1, id: prompt.id, enabled: false });
+	expect(input.value).toBe('Unsaved text');
+	const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save Prompt' });
+	prompts.applySnapshot({ revision: 3, prompts: [{ ...paused }], runLog: [] });
+	await waitFor(() => expect(save.disabled).toBe(false));
+	prompts.applySnapshot({ revision: 4, prompts: [{ ...paused, prompt: 'External edit' }], runLog: [] });
+	await waitFor(() => expect(save.disabled).toBe(true));
+	expect(input.value).toBe('Unsaved text');
+	await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+	expect(update).not.toHaveBeenCalled();
+	await fireEvent.click(screen.getByRole('button', { name: 'Discard edits and reload' }));
+	await waitFor(() => expect(input.value).toBe('External edit'));
+	prompts.applySnapshot({ revision: 5, prompts: [], runLog: [] });
+	expect(await screen.findByText(/has been removed or has already run/)).toBeTruthy();
+	expect(save.disabled).toBe(true);
 });
