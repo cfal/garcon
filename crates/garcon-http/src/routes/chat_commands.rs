@@ -281,27 +281,33 @@ pub fn create_chat_run_routes(
     commands: Rc<SessionCommands>,
     handoffs: Rc<HandoffCommands>,
 ) -> RouteMap<Route> {
-    let post = Route::shared(Default::default(), move |mut request, context| {
+    chat_run_routes(move |path, input, context| {
         let registry = registry.clone();
         let commands = commands.clone();
         let handoffs = handoffs.clone();
+        async move { run_chat(&registry, &commands, &handoffs, &path, input, context).await }
+    })
+}
+
+fn chat_run_routes(
+    dispatch: impl AsyncFn(String, AgentRunCommandRequest, HttpRouteContext) -> RouteResult
+    + 'static,
+) -> RouteMap<Route> {
+    let dispatch = Rc::new(dispatch);
+    let post = Route::shared(Default::default(), move |mut request, context| {
+        let dispatch = dispatch.clone();
         async move {
             let mut input: AgentRunCommandRequest = request
                 .read_json_request(ErrorCode::VALIDATION_FAILED.as_str())
                 .await?;
             let include_transcripts = context.chat_list_access().transcript_previews;
             let result = async {
-                if context.is_forwarded_cli() {
-                    input.permission_fallback_policy = Some(
-                        garcon_contract::chat_command_contracts::PermissionFallbackPolicy::RequireExplicitBypass,
-                    );
-                }
                 validate_attachments(&mut input.images)?;
                 if input.handoff.is_some() {
                     request.disable_idle_timeout();
                 }
-                let path = request.addressed_path();
-                run_chat(&registry, &commands, &handoffs, path, input, context).await
+                let path = request.addressed_path().to_owned();
+                dispatch(path, input, context).await
             }
             .await;
             match result {
@@ -459,6 +465,8 @@ mod object_form_tests;
 mod queue_entry_tests;
 #[cfg(test)]
 mod receipt_location_tests;
+#[cfg(test)]
+mod run_tests;
 
 fn validation(
     error: garcon_contract::command_request_validation::CommandRequestValidationError,

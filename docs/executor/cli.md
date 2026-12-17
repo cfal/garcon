@@ -346,11 +346,12 @@ qualified as `uuid:group` for a named script group. The controller resolves
 the selection against the installed catalog and target scope. Omission
 uses server defaults and `--no-preamble` sends an empty array.
 
-Forwarded starts must identify as CLI starts, and a new turn cannot inherit a
-saved bypass mode without explicit permission selection. A fresh direct Run
-that would otherwise be denied inherited bypass reports `SESSION_BUSY` when
-execution is already owned, so the CLI can request a separately authorized
-Steer without starting a new turn. Forwarded Steer requires Control and cannot
+Forwarded starts must identify as CLI starts. A forwarded direct Run requires
+`Execution` and inherits the chat's saved permission mode unless the request
+sets `permissionFallbackPolicy: "require-explicit-bypass"` (as synchronous
+`resume` does). When that policy denies inherited bypass while execution is
+already owned, a fresh direct Run reports `SESSION_BUSY` so the caller sees
+busy state before bypass denial. Forwarded Steer requires Control and cannot
 request `whenTurnUnavailable: "queue"`, even with Execution or Full access.
 The controller denies that option before dispatch, independently of the chat's
 current turn state. Structured question replies are not forwarded. Adding tags

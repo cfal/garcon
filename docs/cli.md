@@ -1232,10 +1232,12 @@ delegation parent, lineage, server instance, and workspace. Garcon bounds
 run/steer race retries and reports ambiguity rather than risking duplicate
 delivery.
 
-On a remote executor's CLI gateway, `--allow-steer` does not approve bypass
-permissions. It can deliver into an existing authorized turn, but an idle chat
-with a saved bypass mode will not start a new turn without explicit permission
-selection.
+On a remote executor's CLI gateway, `resume-async` requires the `Execution`
+grant to start a new turn (inheriting the chat's saved permission mode,
+including saved bypass modes) and the `Control` grant to steer an active turn
+with `--allow-steer`. Synchronous `resume` still requires explicit
+`--permissions` selection before starting a new turn on a chat saved with a
+bypass mode.
 
 Codex's asynchronous questions are conversational messages, not pending
 permissions. In the browser, each inline question can be answered independently
