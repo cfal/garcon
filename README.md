@@ -41,7 +41,7 @@ On Intel Macs, [build from source](#run-once). On Linux arm64, use [Docker](#doc
 Install the latest stable release as your normal user. Replace `~/repos` with an existing folder containing your projects.
 
 ```sh
-curl -q -fsSL https://garconcode.com/install.sh | sh
+curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 garcon-controller --project-base-dir ~/repos
 ```
@@ -55,7 +55,7 @@ The controller serves the web app and starts a Local executor. The controller, e
 Rerun the stable installer to update. For the rolling Canary prerelease, use this command instead.
 
 ```sh
-curl -q -fsSL https://garconcode.com/install.sh | sh -s -- --canary
+curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh -s -- --canary
 ```
 
 Canary tracks the latest main build that passed Linux and macOS distribution checks. Canary assets are replaced in place. Rerun the Canary command to get the latest build. Finish active work and restart Garcon after updating or switching channels.
