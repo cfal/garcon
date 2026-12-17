@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createExecutorStartupFixture, executorStartupSnapshot } from '$lib/chat/new-chat/__tests__/executor-startup-fixture';
 import { remoteExecutor } from '$lib/executors/__tests__/fixtures';
@@ -8,7 +8,7 @@ import { LocalSettingsStore } from '$lib/stores/local-settings.svelte';
 import { createSnippetsStore } from '$lib/snippets/snippets-store.svelte';
 import { createPreamblesStore } from '$lib/preambles/preambles-store.svelte';
 import type { ChatListEntry } from '$shared/chat-list';
-import type { ScheduledPrompt } from '$shared/scheduled-prompts';
+import type { ScheduledPrompt, ScheduledPromptsMutationResponse } from '$shared/scheduled-prompts';
 import ScheduledPromptEditorHost from '../ScheduledPromptEditorHost.svelte';
 import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 import ScheduledPromptDialog from '../ScheduledPromptDialog.svelte';
@@ -173,4 +173,55 @@ it('preserves the draft on pause and blocks stale edits after another client cha
 	prompts.applySnapshot({ revision: 5, prompts: [], runLog: [] });
 	expect(await screen.findByText(/has been removed or has already run/)).toBeTruthy();
 	expect(save.disabled).toBe(true);
+});
+
+it('does not accept an external edit that overtakes the pause response', async () => {
+	const prompt = existingSchedule();
+	const paused = { ...prompt, enabled: false };
+	const pending = Promise.withResolvers<ScheduledPromptsMutationResponse>();
+	const setEnabled = vi.fn(() => pending.promise);
+	const update = vi.fn();
+	prompts = new ScheduledPromptsStore({ setEnabled, update });
+	prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] });
+	render(ScheduledPromptEditorHost, {
+		request: { kind: 'edit', initialPrompt: prompt }, onClose: vi.fn(),
+	});
+	const input = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
+	await fireEvent.input(input, { target: { value: 'Unsaved text' } });
+	const toggle = screen.getByRole<HTMLButtonElement>('switch');
+	await fireEvent.click(toggle);
+	expect(toggle.disabled).toBe(true);
+	expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Remove prompt' }).disabled).toBe(true);
+	await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+	expect(update).not.toHaveBeenCalled();
+	prompts.applySnapshot({ revision: 3, prompts: [{ ...paused, prompt: 'Other edit' }], runLog: [] });
+	pending.resolve({ success: true, snapshot: { revision: 2, prompts: [paused], runLog: [] } });
+	expect(await screen.findByRole('button', { name: 'Discard edits and reload' })).toBeTruthy();
+	expect(input.value).toBe('Unsaved text');
+	expect(prompts.prompts[0].prompt).toBe('Other edit');
+});
+
+it('preserves draft fields on a refused resume and guards removal confirmation against a stale target', async () => {
+	const prompt = { ...existingSchedule(), enabled: false, name: 'Saved reminder' };
+	const remove = vi.fn();
+	const setEnabled = vi.fn().mockRejectedValue(new Error('Cannot resume this task'));
+	prompts = new ScheduledPromptsStore({ remove, setEnabled });
+	prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] });
+	render(ScheduledPromptEditorHost, {
+		request: { kind: 'edit', initialPrompt: prompt }, onClose: vi.fn(),
+	});
+	const input = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
+	await fireEvent.input(input, { target: { value: '' } });
+	await fireEvent.click(screen.getByRole('switch'));
+	expect(await screen.findByText('Cannot resume this task')).toBeTruthy();
+	const removeButton = screen.getByRole('button', { name: 'Remove prompt' });
+	await fireEvent.click(removeButton);
+	const dialog = () => screen.findByRole('dialog', { name: 'Remove Scheduled Prompt' });
+	await fireEvent.click(within(await dialog()).getByRole('button', { name: 'Cancel' }));
+	expect(input.value).toBe('');
+	await fireEvent.click(removeButton);
+	const confirm = within(await dialog()).getByRole<HTMLButtonElement>('button', { name: 'Remove prompt' });
+	prompts.applySnapshot({ revision: 2, prompts: [{ ...prompt, name: 'Renamed task' }], runLog: [] });
+	await waitFor(() => expect(confirm.disabled).toBe(true));
+	expect(remove).not.toHaveBeenCalled();
 });

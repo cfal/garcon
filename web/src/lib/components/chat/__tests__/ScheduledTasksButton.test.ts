@@ -81,3 +81,28 @@ it('rechecks target membership when closing the picker', async () => {
 	await selecting;
 	expect(shell.scheduledPromptEditor).toBeNull();
 });
+
+it('blocks creation until the first load succeeds and supports retry', async () => {
+	const get = vi.fn().mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({
+		revision: 1, prompts: [], runLog: [],
+	});
+	prompts = new ScheduledPromptsStore({ get });
+	render(ScheduledTasksButton, { chatId: 'a', tasks: [], draft: false, isMobile: false });
+	await fireEvent.click(screen.getByRole('button', { name: 'Scheduled tasks' }));
+	const create = await screen.findByRole<HTMLButtonElement>('button', { name: 'Create new task' });
+	expect(create.disabled).toBe(true);
+	await prompts.loadInBackground();
+	expect(await screen.findByText('Offline')).toBeTruthy();
+	await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+	await waitFor(() => expect(create.disabled).toBe(false));
+	expect(get).toHaveBeenCalledTimes(2);
+});
+
+it('keeps paused tasks visible and closes the picker on a change of chat', async () => {
+	const { view, trigger } = await open([task('only', false)]);
+	expect(trigger.title).toBe('0 enabled · 1 paused · 1 total');
+	expect(await screen.findByRole('option', { name: /Paused/ })).toBeTruthy();
+	await view.rerender({ chatId: 'b', tasks: [] });
+	await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull());
+	expect(shell.scheduledPromptEditor).toBeNull();
+});
