@@ -70,6 +70,7 @@ describe('Lightpanda minute scheduling', () => {
       await selectRadio(fixture.page, 'busy-behavior', 'skip');
       await app.waitForButtonEnabled('Save Prompt');
       await app.clickButton('Save Prompt');
+      await app.waitForTextAbsent('Edit Scheduled Prompt');
       await app.waitForText('Every 5 minutes');
       const saved = await integration.client.getScheduledPrompts();
       expect(saved.prompts[0]).toMatchObject({
