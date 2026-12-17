@@ -134,7 +134,7 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
                     fixture.pause_after.is_some_and(|after| checked >= after)
                 },
             )
-            .map_err(error_case)?;
+            .map_err(|error| error_case(error.into()))?;
             serialize(batch)
         }
         "anchorPageFixture" => {
@@ -152,7 +152,7 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
                     )
                     .await
                 })
-                .map_err(error_case)?;
+                .map_err(|error| error_case(error.into()))?;
             serialize(page)
         }
         _ => Err(CaseError::unhandled(function)),

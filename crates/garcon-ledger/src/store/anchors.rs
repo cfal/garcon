@@ -14,7 +14,9 @@ use crate::{
     ticket_outcome_query::find_ticket_outcome_ordinal,
 };
 
-use super::{TranscriptLedgerStore, assert_current, require_current};
+use super::{
+    CurrentViewError, LedgerOperationError, TranscriptLedgerStore, assert_current, require_current,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,6 +66,25 @@ impl<'a> TranscriptReadSignal<'a> {
     }
 }
 
+#[derive(Debug)]
+pub enum AnchorReadError {
+    Cancelled(Box<dyn Error>),
+    Ledger(LedgerError),
+    View(CurrentViewError),
+    Operation(LedgerOperationError),
+}
+
+impl From<AnchorReadError> for Box<dyn Error> {
+    fn from(error: AnchorReadError) -> Self {
+        match error {
+            AnchorReadError::Cancelled(error) => error,
+            AnchorReadError::Ledger(error) => error.into(),
+            AnchorReadError::View(error) => error.into(),
+            AnchorReadError::Operation(error) => error.into(),
+        }
+    }
+}
+
 impl TranscriptLedgerStore {
     pub async fn anchor_page(
         &self,
@@ -71,7 +92,7 @@ impl TranscriptLedgerStore {
         view_id: &TranscriptViewId,
         input: AnchorScanInput,
         signal: Option<TranscriptReadSignal<'_>>,
-    ) -> LedgerResult<AnchorScanResult> {
+    ) -> Result<AnchorScanResult, AnchorReadError> {
         self.anchor_page_in_steps(
             chat_id,
             view_id,
@@ -89,43 +110,53 @@ impl TranscriptLedgerStore {
         input: AnchorScanInput,
         signal: Option<TranscriptReadSignal<'_>>,
         steps: EventLoopSteps,
-    ) -> LedgerResult<AnchorScanResult> {
+    ) -> Result<AnchorScanResult, AnchorReadError> {
         let epoch = self.anchor_read_epoch.get();
         let generation = self.staging.generation(chat_id);
-        let precheck = || -> LedgerResult<()> {
+        let precheck = || -> Result<(), AnchorReadError> {
             if let Some(signal) = signal {
-                signal.check()?;
+                signal.check().map_err(AnchorReadError::Cancelled)?;
             }
             if self.anchor_read_epoch.get() != epoch {
-                return Err(LedgerError::BulkOperationAbandoned {
-                    chat_id: chat_id.into(),
-                }
-                .into());
+                return Err(AnchorReadError::Ledger(
+                    LedgerError::BulkOperationAbandoned {
+                        chat_id: chat_id.into(),
+                    },
+                ));
             }
-            self.staging.assert_generation(chat_id, generation)?;
-            self.existing_current_view(chat_id)?.ok_or_else(|| {
-                LedgerError::ViewNotInitialized {
+            self.staging
+                .assert_generation(chat_id, generation)
+                .map_err(|error| {
+                    AnchorReadError::Ledger(LedgerError::BulkOperationAbandoned {
+                        chat_id: error.chat_id,
+                    })
+                })?;
+            self.existing_current_view(chat_id)
+                .map_err(AnchorReadError::View)?
+                .ok_or_else(|| LedgerError::ViewNotInitialized {
                     chat_id: chat_id.into(),
-                }
-            })?;
+                })
+                .map_err(AnchorReadError::Ledger)?;
             Ok(())
         };
         read_anchor_page_in_steps(
             &input,
             |progress, due| {
                 precheck()?;
-                self.read(chat_id, |entry| {
+                self.read_classified(chat_id, |entry| {
                     assert_current(entry, view_id)?;
                     read_anchor_batch(entry.database(), view_id, &input, progress, due)
                 })
+                .map_err(AnchorReadError::Operation)
             },
             || {
                 precheck()?;
-                self.read(chat_id, |entry| {
+                self.read_classified(chat_id, |entry| {
                     assert_current(entry, view_id)
                         .map(|_| ())
                         .map_err(Into::into)
                 })
+                .map_err(AnchorReadError::Operation)
             },
             steps,
         )
@@ -133,7 +164,14 @@ impl TranscriptLedgerStore {
     }
 
     pub fn high_watermark(&self, chat_id: &str) -> LedgerResult<TranscriptWatermark> {
-        self.read(chat_id, |entry| {
+        self.read_watermark(chat_id).map_err(Into::into)
+    }
+
+    pub(crate) fn read_watermark(
+        &self,
+        chat_id: &str,
+    ) -> Result<TranscriptWatermark, LedgerOperationError> {
+        self.read_classified(chat_id, |entry| {
             let current = require_current(entry)?;
             Ok(TranscriptWatermark {
                 view_id: current.view_id.clone(),

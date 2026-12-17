@@ -176,6 +176,7 @@ async fn read_snapshot_transcript(
     match pages.page(chat_id, limit, None, None, &request, None).await {
         Ok(page) => Ok(Available(page)),
         Err(error) => {
+            let error: Box<dyn Error> = error.into();
             if let Some(history) = as_transcript_history_unavailable_error(error.as_ref())
                 && let ChatHistoryState::Degraded {
                     error_code,
@@ -238,11 +239,15 @@ mod tests {
             expected_view: Option<&str>,
             _: &CancellationToken,
             purpose: Option<TranscriptReadPurpose>,
-        ) -> Result<TranscriptPage, Box<dyn Error>> {
+        ) -> garcon_ledger::view_reader::HistoryReadResult<TranscriptPage> {
             assert!(before_ordinal.is_none());
             assert!(expected_view.is_none());
             assert!(purpose.is_none());
-            self.0.borrow_mut().take().expect("unexpected page read")
+            self.0
+                .borrow_mut()
+                .take()
+                .expect("unexpected page read")
+                .map_err(garcon_ledger::view_reader::TranscriptHistoryReadError::from_adoption)
         }
     }
 

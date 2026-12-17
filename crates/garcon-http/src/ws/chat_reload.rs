@@ -202,7 +202,10 @@ impl ChatReloadHandler {
             )
             .await?;
         garcon_base::panic_containment::test_fault::maybe_panic("ws.chat.reload.readback");
-        self.reader.page(chat_id, 100, None, None, None).await
+        self.reader
+            .page(chat_id, 100, None, None, None)
+            .await
+            .map_err(Into::into)
     }
 
     pub(super) fn cancel(&self, peer: &Rc<PrimaryPeer>, chat_id: &str, request_id: &str) {

@@ -10,17 +10,17 @@ use garcon_contract::{
 use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_ledger::{
     store::{LedgerAdmissionError, LedgerKeyError, TranscriptReadSignal},
-    view_reader::{HistoryPinError, TranscriptAnchorRead, TranscriptViewReader},
+    view_reader::{HistoryPinError, HistoryReadResult, TranscriptAnchorRead, TranscriptViewReader},
 };
 use tokio_util::sync::CancellationToken;
 
 pub type ResendCandidates = dyn Fn(&str) -> ExecutorResult<Vec<ResendCandidate>>;
-pub type CaptureResendRead = dyn Fn(&str) -> ExecutorResult<ResendRead>;
+pub type CaptureResendRead = dyn Fn(&str) -> HistoryReadResult<ResendRead>;
 pub type ResendRead = Box<
     dyn FnOnce(
         String,
         CancellationToken,
-    ) -> LocalBoxFuture<'static, ExecutorResult<Vec<ResendCandidate>>>,
+    ) -> LocalBoxFuture<'static, HistoryReadResult<Vec<ResendCandidate>>>,
 >;
 
 #[async_trait(?Send)]
@@ -33,7 +33,7 @@ pub trait TranscriptPageReader {
         expected_transcript_view_id: Option<&str>,
         signal: &CancellationToken,
         purpose: Option<TranscriptReadPurpose>,
-    ) -> ExecutorResult<TranscriptPage>;
+    ) -> HistoryReadResult<TranscriptPage>;
 }
 
 #[async_trait(?Send)]
@@ -51,7 +51,7 @@ pub trait TranscriptAnchorPageReader {
         &self,
         request: &TranscriptAnchorRequest,
         signal: &CancellationToken,
-    ) -> ExecutorResult<TranscriptAnchorRead>;
+    ) -> HistoryReadResult<TranscriptAnchorRead>;
 }
 
 #[async_trait(?Send)]
@@ -64,7 +64,7 @@ impl TranscriptPageReader for TranscriptViewReader {
         expected_transcript_view_id: Option<&str>,
         signal: &CancellationToken,
         _purpose: Option<TranscriptReadPurpose>,
-    ) -> ExecutorResult<TranscriptPage> {
+    ) -> HistoryReadResult<TranscriptPage> {
         self.page(
             chat_id,
             limit,
@@ -82,7 +82,7 @@ impl TranscriptAnchorPageReader for TranscriptViewReader {
         &self,
         request: &TranscriptAnchorRequest,
         signal: &CancellationToken,
-    ) -> ExecutorResult<TranscriptAnchorRead> {
+    ) -> HistoryReadResult<TranscriptAnchorRead> {
         self.anchor_page(request, Some(TranscriptReadSignal::new(signal)))
             .await
     }

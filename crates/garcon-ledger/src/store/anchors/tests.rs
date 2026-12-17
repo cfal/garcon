@@ -195,7 +195,7 @@ async fn check_held_anchor_batch() {
             );
         }
         hold.set(false);
-        let result = scan.await;
+        let result = scan.await.map_err(Box::<dyn Error>::from);
         match change {
             Append => {
                 let result = result.unwrap();
@@ -295,7 +295,7 @@ async fn check_final_anchor_batch() {
         assert!(futures::poll!(close.as_mut()).is_pending());
         hold.set(false);
         assert!(matches!(
-            scan.await.unwrap_err().downcast_ref::<LedgerError>(),
+            Box::<dyn Error>::from(scan.await.unwrap_err()).downcast_ref::<LedgerError>(),
             Some(LedgerError::BulkOperationAbandoned { .. })
         ));
         drop(pin);
@@ -327,7 +327,7 @@ async fn check_missing_chat() {
         )
         .await;
     assert!(matches!(
-        result.unwrap_err().downcast_ref::<LedgerAdmissionError>(),
+        Box::<dyn Error>::from(result.unwrap_err()).downcast_ref::<LedgerAdmissionError>(),
         Some(LedgerAdmissionError::UnknownChat)
     ));
     assert!(!root.path().join("missing").exists());
@@ -436,6 +436,7 @@ async fn check_missing_row() {
             else {
                 panic!("{direction:?} reported exhaustion with missing ordinal {missing}");
             };
+            let error: Box<dyn Error> = error.into();
             assert!(
                 matches!(error.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { chat_id, .. }) if chat_id == "ledger")
             );

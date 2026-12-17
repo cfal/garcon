@@ -259,6 +259,7 @@ async fn page_rejects_out_of_range_limits_and_unsafe_cursors_before_adoption() {
                     .page(CHAT_ID, limit, before, None, None)
                     .await
                     .unwrap_err();
+                let error: Box<dyn Error> = error.into();
                 assert_eq!(error.to_string(), message);
             }
             assert!(!root.path().join(CHAT_ID).exists());
@@ -283,6 +284,7 @@ async fn anchor_rejects_either_a_cursor_or_watermark_ahead_of_the_view() {
             };
             for input in [request(4, None), request(1, Some(3))] {
                 let error = reader.anchor_page(&input, None).await.unwrap_err();
+                let error: Box<dyn Error> = error.into();
                 let domain = as_domain_error(error.as_ref()).unwrap();
                 assert_eq!(
                     (domain.code, domain.status, domain.retryable),
@@ -418,6 +420,7 @@ async fn tlv5_l11_01_view_reader_unit_01_presents_fenced_reads_as_non_retryable_
                 .page(CHAT_ID, 1, None, Some("replaced"), None)
                 .await
                 .unwrap_err();
+            let error: Box<dyn Error> = error.into();
             assert!(matches!(
                 error.downcast_ref(),
                 Some(LedgerError::StaleView { .. })
@@ -435,6 +438,7 @@ async fn tlv5_l11_01_view_reader_unit_01_presents_fenced_reads_as_non_retryable_
                 .page(CHAT_ID, 1, None, Some(VIEW), None)
                 .await
                 .unwrap_err();
+            let error: Box<dyn Error> = error.into();
             let domain =
                 as_domain_error(error.as_ref()).expect("erased transcript error is a DomainError");
             assert_eq!(domain.code, ErrorCode::TRANSCRIPT_UNAVAILABLE);
@@ -576,6 +580,7 @@ async fn anchor_shutdown_and_cancellation_do_not_adopt_a_view() {
                 .anchor_page(&anchor_request(), None)
                 .await
                 .unwrap_err();
+            let error: Box<dyn Error> = error.into();
             assert_eq!(
                 as_domain_error(error.as_ref()).unwrap().code,
                 ErrorCode::SERVER_SHUTTING_DOWN
@@ -590,6 +595,7 @@ async fn anchor_shutdown_and_cancellation_do_not_adopt_a_view() {
                 )
                 .await
                 .unwrap_err();
+            let error: Box<dyn Error> = error.into();
             assert_eq!(error.to_string(), "synthetic abort");
             assert!(!root.path().join(CHAT_ID).exists());
         })

@@ -203,9 +203,13 @@ impl TranscriptPageReader for PinnedScriptPages<'_> {
         expected_view_id: Option<&str>,
         signal: &CancellationToken,
         _: Option<TranscriptReadPurpose>,
-    ) -> ExecutorResult<TranscriptPage> {
+    ) -> garcon_ledger::view_reader::HistoryReadResult<TranscriptPage> {
         if signal.is_cancelled() || !(self.allowed)() || chat_id != self.target.key.chat_id() {
-            return Err(LockAborted.into());
+            return Err(
+                garcon_ledger::view_reader::TranscriptHistoryReadError::Cancelled(
+                    LockAborted.into(),
+                ),
+            );
         }
         if expected_view_id.is_some_and(|view| view != self.target.view.as_str()) {
             return Err(DomainError::new(
