@@ -30,7 +30,7 @@ Garcon runs agents, terminals, files, Git, and pull request commands on the host
 
 Requirements: Git (2.29 or newer for Workbench Push), a modern browser, and at least one coding agent CLI (signed in) or API provider. Install the CLIs you use on each executor and put them on its service `PATH`. Source setup and prebuilt Garcon executables do not provision them; the Docker image does. Pull request features also need an authenticated GitHub CLI (`gh`).
 
-### Linux x86-64
+### Linux x86-64 and macOS on Apple Silicon
 
 Install the latest stable bundle and start the controller. Replace `~/repos` with your projects folder.
 
@@ -40,13 +40,17 @@ export PATH="$HOME/.local/bin:$PATH"
 garcon-controller --project-base-dir ~/repos
 ```
 
-To try Canary, the latest main build that passed the Linux build and distribution checks, run
+To try Canary, the latest main build that passed Linux and macOS distribution checks, run
 
 ```sh
 curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh -s -- canary
 ```
 
-The [installer](install.sh) uses `curl`, `tar`, and `sha256sum`. It defaults to glibc and detects musl via `ldd`. To override detection, pass the libc after the channel, for example `sh -s -- stable musl`. Rerun to update or switch channels, then restart Garcon. The installer leaves running processes, shell profiles and `~/.garcon` untouched. See [installation details](docs/releases.md#linux-installer).
+The [installer](install.sh) uses `curl` and `tar`. On Apple Silicon it selects `darwin-arm64` and verifies downloads with the system `shasum`. Use the installer on macOS. The server binaries have ad hoc signatures and no Apple notarization, so Gatekeeper may block browser downloads. Intel Macs can [build from source](#run-once).
+
+On Linux it uses `sha256sum`, defaults to glibc and detects musl via `ldd`. To override detection, pass the libc after the channel, for example `sh -s -- stable musl`.
+
+Rerun to update or switch channels, then restart Garcon. The installer leaves running processes, shell profiles and `~/.garcon` untouched. See [installation details](docs/releases.md#server-installer).
 
 ### Other installation options
 
@@ -55,7 +59,7 @@ The [installer](install.sh) uses `curl`, `tar`, and `sha256sum`. It defaults to 
 | Build from source                           | [Run once](#run-once)                         |
 | Keep it running, start at login, auto-restart | [Keep it running](#keep-it-running)         |
 | Run everything inside a container           | [Docker](#docker)                             |
-| Download a prebuilt Linux server            | [Release downloads](#release-downloads)       |
+| Download a prebuilt Linux or macOS server   | [Release downloads](#release-downloads)       |
 
 ### Run once
 
@@ -88,7 +92,7 @@ The image bundles Claude Code, Codex, Cursor Agent, OpenCode, Amp, Factory Droid
 
 ### Release downloads
 
-[GitHub releases](https://github.com/cfal/garcon/releases) include the full Linux x64 bundle (`garcon-controller`, `garcon-executor`, `garcon-cli`, and the web app, with `SHA256SUMS`), a standalone static Linux x64 executor, source, checksums, provenance, and explicitly labeled native previews. Choose the `garcon-` bundle for your libc (glibc by default, musl on Alpine). Extract the bundle. Leave `bin/garcon-web.tar` intact beside `bin/garcon-controller`. From the bundle root, run `bin/garcon-controller --project-base-dir ~/repos`. The controller runs the bundled `garcon-executor` as its Local executor, and no Bun or Node is needed. Windows server downloads return with the native Windows build. Native previews are not signed production distributions; Android connections remain disabled and iOS is simulator-only. Human publication starts Docker promotion to the exact version tag and, for the current stable release, `latest`. See [release verification and operations](docs/releases.md).
+[GitHub releases](https://github.com/cfal/garcon/releases) include full Linux x64 and Apple Silicon bundles (`garcon-controller`, `garcon-executor`, `garcon-cli`, and the web app, with `SHA256SUMS`), standalone executors, source, checksums, provenance, and explicitly labeled native previews. Choose `darwin-arm64` on Apple Silicon or the `garcon-` bundle for your Linux libc (glibc by default, musl on Alpine). Extract the bundle. Leave `bin/garcon-web.tar` intact beside `bin/garcon-controller`. From the bundle root, run `bin/garcon-controller --project-base-dir ~/repos`. The controller runs the bundled `garcon-executor` as its Local executor, and no Bun or Node is needed. Windows server downloads return with the native Windows build. Native previews are not signed production distributions; Android connections remain disabled and iOS is simulator-only. Human publication starts Docker promotion to the exact version tag and, for the current stable release, `latest`. See [release verification and operations](docs/releases.md).
 
 ## First Run
 
@@ -157,7 +161,7 @@ systemctl --user disable --now garcon && rm "${XDG_CONFIG_HOME:-$HOME/.config}/s
 
 ### macOS (LaunchAgent)
 
-Create `~/Library/LaunchAgents/` first. Save this as `~/Library/LaunchAgents/app.garcon.plist`, with `you` replaced by your user name:
+For an Apple Silicon install with `install.sh`, create `~/Library/LaunchAgents/` first. Save this as `~/Library/LaunchAgents/app.garcon.plist`, with `you` replaced by your user name:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -165,10 +169,10 @@ Create `~/Library/LaunchAgents/` first. Save this as `~/Library/LaunchAgents/app
 <plist version="1.0">
 <dict>
   <key>Label</key><string>app.garcon</string>
-  <key>WorkingDirectory</key><string>/Users/you/garcon</string>
+  <key>WorkingDirectory</key><string>/Users/you</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/you/garcon/target/release/garcon-controller</string>
+    <string>/Users/you/.local/bin/garcon-controller</string>
     <string>--project-base-dir</string>
     <string>/Users/you/repos</string>
   </array>
