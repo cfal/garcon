@@ -17,10 +17,7 @@
 	import type { WorkspaceWindowNode } from '$lib/workspace/surface-types.js';
 	import { resolveWorkspaceWindowCenterDropResult } from '$lib/workspace/window-dnd.svelte.js';
 	import { resolveWorkspaceChatSwap } from '$lib/workspace/workspace-chat-placement.js';
-	import {
-		WINDOW_DROP_RESULT_INSETS,
-		type WorkspaceWindowDropZone,
-	} from '$lib/workspace/window-drop-geometry.js';
+	import { WINDOW_DROP_RESULT_INSETS } from '$lib/workspace/window-drop-geometry.js';
 	import type { RenderedPortablePresentation } from '$lib/workspace/visible-presentations.js';
 	import type { SurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
 	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
@@ -120,78 +117,55 @@
 	const windowPresentations = $derived(
 		presentations.filter((item) => item.windowId === workspaceWindow.id),
 	);
-	const activeDropTarget = $derived.by(() => {
+	const isChatDrag = $derived(dnd.payload?.kind === 'chat');
+	const splitLabels = {
+		top: m.workspace_open_new_window_above,
+		bottom: m.workspace_open_new_window_below,
+		left: m.workspace_open_new_window_left,
+		right: m.workspace_open_new_window_right,
+	};
+	const blockedLabels = {
+		'same-window': m.workspace_drop_zone_same_window,
+		'too-small': m.workspace_drop_zone_too_small,
+		'resource-ceiling': m.workspace_drop_zone_window_limit,
+		fullscreen: m.workspace_drop_zone_exit_fullscreen,
+	};
+	const dropPreview = $derived.by(() => {
 		const target = dnd.activeTarget;
-		return target?.kind === 'window' && target.windowId === workspaceWindow.id ? target : null;
+		if (target?.kind !== 'window' || target.windowId !== workspaceWindow.id) return null;
+
+		const { zone, blockedReason } = target;
+		const payload = dnd.payload;
+		const existingChat = payload?.kind === 'chat' && dnd.hasChatPlacement(payload.chatId);
+		if (blockedReason && !existingChat) {
+			return {
+				zone,
+				className: 'border-destructive/50 bg-destructive/15',
+				label: blockedLabels[blockedReason](),
+			};
+		}
+		if (zone !== 'center' && !existingChat) {
+			return { zone, className: 'border-primary/50 bg-primary/20', label: splitLabels[zone]() };
+		}
+
+		let label: string;
+		if (zone === 'center' && payload?.kind === 'chat' && resolveChatSwap(payload.chatId)) {
+			label = m.workspace_drop_zone_swap_chats();
+		} else if (existingChat) {
+			label = m.workspace_show_existing_chat();
+		} else {
+			const result = resolveWorkspaceWindowCenterDropResult(snapshot, payload, workspaceWindow.id);
+			label =
+				result === 'replace-chat'
+					? m.workspace_drop_zone_replace_chat()
+					: m.workspace_drop_zone_add_tab();
+		}
+		return { zone: 'center' as const, className: 'border-accent/50 bg-accent/20', label };
 	});
-	const chatSwap = $derived(
-		dnd.payload?.kind === 'chat' && activeDropTarget?.zone === 'center'
-			? resolveChatSwap(dnd.payload.chatId)
-			: null,
-	);
-	const existingChat = $derived(
-		activeDropTarget && dnd.payload?.kind === 'chat' && dnd.hasChatPlacement(dnd.payload.chatId),
-	);
-	const resultZone = $derived(existingChat ? 'center' : activeDropTarget?.zone);
-	const blockedReason = $derived(existingChat ? undefined : activeDropTarget?.blockedReason);
-	const dropLayerInsetClass = $derived.by(() => {
-		if (dnd.payload?.kind === 'chat') return 'inset-0';
-		return 'inset-x-0 bottom-0';
-	});
-	const dropLayerTopPx = $derived(
-		dnd.payload?.kind === 'chat' ? undefined : titlebarMetrics.heightPx,
-	);
 
 	function resolveChatSwap(chatId: string) {
 		if (!localSettings.swapDraggedOpenChats) return null;
 		return resolveWorkspaceChatSwap(snapshot, chatId, workspaceWindow.id);
-	}
-
-	function dropZoneLabel(zone: WorkspaceWindowDropZone): string {
-		switch (zone) {
-			case 'top':
-				return m.workspace_open_new_window_above();
-			case 'bottom':
-				return m.workspace_open_new_window_below();
-			case 'left':
-				return m.workspace_open_new_window_left();
-			case 'right':
-				return m.workspace_open_new_window_right();
-			case 'center':
-				return m.workspace_drop_zone_add_tab();
-		}
-	}
-
-	function resultLabel(): string {
-		if (!activeDropTarget) return '';
-		switch (blockedReason) {
-			case 'same-window':
-				return m.workspace_drop_zone_same_window();
-			case 'too-small':
-				return m.workspace_drop_zone_too_small();
-			case 'resource-ceiling':
-				return m.workspace_drop_zone_window_limit();
-			case 'fullscreen':
-				return m.workspace_drop_zone_exit_fullscreen();
-		}
-		if (chatSwap) return m.workspace_drop_zone_swap_chats();
-		if (existingChat) {
-			return m.workspace_show_existing_chat();
-		}
-		if (
-			activeDropTarget.zone === 'center' &&
-			resolveWorkspaceWindowCenterDropResult(snapshot, dnd.payload, workspaceWindow.id) ===
-				'replace-chat'
-		) {
-			return m.workspace_drop_zone_replace_chat();
-		}
-		return dropZoneLabel(activeDropTarget.zone);
-	}
-
-	function dropResultClass(): string {
-		if (blockedReason) return 'border-destructive/50 bg-destructive/15';
-		if (resultZone === 'center') return 'border-accent/50 bg-accent/20';
-		return 'border-primary/50 bg-primary/20';
 	}
 
 	function notifyFailure(error: unknown): void {
@@ -378,25 +352,25 @@
 			{/each}
 		</div>
 	</div>
-	{#if dnd.isDragging && (!dnd.hasChatDropTarget(workspaceWindow.id) || activeDropTarget)}
+	{#if dnd.isDragging && (!dnd.hasChatDropTarget(workspaceWindow.id) || dropPreview)}
 		<div
-			class={cn('pointer-events-auto absolute z-45', dropLayerInsetClass)}
-			style:top={dropLayerTopPx === undefined ? undefined : `${dropLayerTopPx}px`}
+			class={cn('pointer-events-auto absolute z-45', isChatDrag ? 'inset-0' : 'inset-x-0 bottom-0')}
+			style:top={isChatDrag ? undefined : `${titlebarMetrics.heightPx}px`}
 			data-workspace-window-drop-layer={workspaceWindow.id}
 		>
-			{#if resultZone}
+			{#if dropPreview}
 				<div
-					data-workspace-window-drop-result={resultZone}
+					data-workspace-window-drop-result={dropPreview.zone}
 					role="status"
 					aria-label={m.workspace_window_drop_target()}
 					class={cn(
 						'pointer-events-none absolute flex items-center justify-center rounded-lg border-2 transition-all duration-150',
-						WINDOW_DROP_RESULT_INSETS[resultZone],
-						dropResultClass(),
+						WINDOW_DROP_RESULT_INSETS[dropPreview.zone],
+						dropPreview.className,
 					)}
 				>
 					<span class="rounded-md bg-background/90 px-2 py-0.5 text-[10px] font-medium shadow-sm">
-						{resultLabel()}
+						{dropPreview.label}
 					</span>
 				</div>
 			{/if}

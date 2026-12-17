@@ -658,6 +658,38 @@ async function openFile(page: Page, absolutePath: string): Promise<void> {
 
 type ChatDropTarget = 'center' | 'right' | 'bottom';
 
+async function verifyComposerDragLayers(page: Page, chatId: string): Promise<void> {
+  const source = page.locator(`[data-sidebar-virtual-row="${chatId}"]`);
+  const shield = page.locator('[data-workspace-window-drop-layer]').first();
+  await source.hover();
+  const box = await source.boundingBox();
+  if (!box) throw new Error('Missing sidebar drag geometry.');
+
+  await page.mouse.down();
+  try {
+    await page.mouse.move(box.x + box.width / 2 + 24, box.y + box.height / 2, { steps: 4 });
+    await shield.waitFor();
+    expect(await page.locator('[data-workspace-window-drop-result]').count()).toBe(0);
+    const composer = page.locator('[data-composer] textarea[placeholder="Reply..."]');
+    const layers = await composer.evaluate((editor) => {
+      const rect = editor.getBoundingClientRect();
+      const stack = document.elementsFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      const layers: string[] = [];
+      for (const element of stack) {
+        if (element === editor) layers.push('editor');
+        else if (element.hasAttribute('data-workspace-window-content')) layers.push('content');
+        else if (element.hasAttribute('data-workspace-window-drop-layer')) layers.push('shield');
+      }
+      return layers;
+    });
+    expect(layers).toEqual(['shield', 'editor', 'content']);
+  } finally {
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+  }
+  await shield.waitFor({ state: 'detached' });
+}
+
 async function dragChatToWindow(
   page: Page,
   input: {
@@ -678,8 +710,7 @@ async function dragChatToWindow(
   const sourceX = sourceBox.x + sourceBox.width / 2;
   const sourceY = sourceBox.y + sourceBox.height / 2;
   const targetKind = input.target ?? 'right';
-  const targetX =
-    targetBox.x + targetBox.width * (targetKind === 'right' ? 0.7 : 0.5);
+  const targetX = targetBox.x + targetBox.width * (targetKind === 'right' ? 0.7 : 0.5);
   const targetY =
     targetKind === 'bottom'
       ? targetBox.y + targetBox.height - 12
@@ -1504,26 +1535,7 @@ describe('Chromium workspace windows', () => {
       if (!chatWindowId) throw new Error('Missing initial Chat window.');
       const filesWindowId = await canonicalFilesWindowId(fixture.page);
       markPhase('keeping the composer visible during a sidebar drag');
-      const source = fixture.page.locator(`[data-sidebar-virtual-row="${chatB}"]`);
-      await source.hover();
-      const box = (await source.boundingBox())!;
-      await fixture.page.mouse.down();
-      try {
-        await fixture.page.mouse.move(box.x + box.width / 2 + 24, box.y + box.height / 2, { steps: 4 });
-        await fixture.page.locator('[data-workspace-window-drop-layer]').first().waitFor();
-        expect(await fixture.page.locator('[data-workspace-window-drop-result]').count()).toBe(0);
-        const layers = await fixture.page.locator('[data-composer] textarea[placeholder="Reply..."]').evaluate((editor) => {
-          const rect = editor.getBoundingClientRect();
-          const stack = document.elementsFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
-          return stack.filter((el) => el === editor || el.matches('[data-workspace-window-drop-layer], [data-workspace-window-content]'))
-            .map((el) => el === editor ? 'editor' : el.hasAttribute('data-workspace-window-content') ? 'content' : 'shield');
-        });
-        expect(layers).toEqual(['shield', 'editor', 'content']);
-        await fixture.page.keyboard.press('Escape');
-      } finally {
-        await fixture.page.mouse.up();
-      }
-      await fixture.page.locator('[data-workspace-window-drop-layer]').first().waitFor({ state: 'detached' });
+      await verifyComposerDragLayers(fixture.page, chatB);
       markPhase('verifying canonical separator geometry');
       await verifyChatFilesSeparatorGeometry(
         fixture.page,

@@ -150,14 +150,7 @@ async function verifyPanelTraversal(page: Page, dock: ChatListDock): Promise<voi
   }
 }
 
-async function verifyEdgeReveal(
-  page: Page,
-  dock: ChatListDock,
-  currentWindowId: string,
-): Promise<void> {
-  await activateWindow(page, currentWindowId);
-  await collapsePanel(page, dock);
-
+async function revealPanelFromEdge(page: Page, dock: ChatListDock): Promise<void> {
   const viewport = page.viewportSize();
   if (!viewport) throw new Error('Chromium viewport is unavailable.');
   const edgeX = dock === 'left' ? 4 : viewport.width - 4;
@@ -166,8 +159,37 @@ async function verifyEdgeReveal(
 
   await page.mouse.move(edgeX, edgeY);
   await waitForPanelHidden(page, false);
+}
+
+async function verifyEdgeReveal(
+  page: Page,
+  dock: ChatListDock,
+  currentWindowId: string,
+): Promise<void> {
+  await activateWindow(page, currentWindowId);
+  await collapsePanel(page, dock);
+  await revealPanelFromEdge(page, dock);
   await verifyPanelTraversal(page, dock);
   await collapsePanel(page, dock);
+}
+
+async function verifySidebarDragLayer(page: Page, chatId: string): Promise<void> {
+  const row = page.locator(`[data-sidebar-virtual-row="${chatId}"]`);
+  await row.hover();
+  const box = await row.boundingBox();
+  if (!box) throw new Error('Missing sidebar drag geometry.');
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2 + 16;
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x, y, { steps: 5 });
+    await page.locator('[data-workspace-window-drop-layer]').first().waitFor();
+    expect(await pointBelongsToChatList(page, x, y)).toBe(true);
+    expect(await page.locator('[data-workspace-window-drop-result]').count()).toBe(0);
+  } finally {
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+  }
 }
 
 describe('Chromium chat-list autohide layering', () => {
@@ -193,26 +215,8 @@ describe('Chromium chat-list autohide layering', () => {
           await collapsePanel(fixture.page, dock);
 
           markPhase('keeping the sidebar above workspace drop targets during a drag');
-          const { page } = fixture;
-          const edgeX = dock === 'left' ? 4 : page.viewportSize()!.width - 4;
-          await page.mouse.move(edgeX, 200);
-          await waitForPanelHidden(page, false);
-          const row = page.locator(`[data-sidebar-virtual-row="${chatId}"]`);
-          await row.hover();
-          const box = (await row.boundingBox())!;
-          const x = box.x + box.width / 2;
-          const y = box.y + box.height / 2 + 16;
-          await page.mouse.down();
-          try {
-            await page.mouse.move(x, y, { steps: 5 });
-            await page.locator('[data-workspace-window-drop-layer]').first().waitFor();
-            expect(await pointBelongsToChatList(page, x, y)).toBe(true);
-            expect(await page.locator('[data-workspace-window-drop-result]').count()).toBe(0);
-          } finally {
-            await page.keyboard.press('Escape');
-            await page.mouse.up();
-          }
-
+          await revealPanelFromEdge(fixture.page, dock);
+          await verifySidebarDragLayer(fixture.page, chatId);
           fixture.assertNoBrowserErrors();
         },
       );
