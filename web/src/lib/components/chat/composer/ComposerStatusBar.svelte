@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { TRAY_ACTION_BUTTON_CLASS } from '$lib/chat/composer/composer-status-bar';
 	import type { Snippet } from 'svelte';
 	import type { ChatMaxWidth } from '$lib/stores/local-settings.svelte.js';
 	import type { LoadingStatus as ChatLoadingStatus } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
@@ -335,7 +336,7 @@
 				onclick={stop}
 				aria-label={m.chat_loading_stop()}
 				title={m.chat_loading_stop()}
-				class="inline-flex h-[32px] {full.has('stop') ? 'px-2.5' : 'w-[32px]'} flex-shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-background/70 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				class="{TRAY_ACTION_BUTTON_CLASS} {full.has('stop') ? 'px-2.5' : 'w-[32px]'} flex-shrink-0 gap-1.5 font-medium text-muted-foreground hover:text-foreground"
 			>
 				<Square class="size-3" aria-hidden="true" />
 				<span class={full.has('stop') ? 'flex' : 'sr-only'}>

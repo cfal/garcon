@@ -195,10 +195,14 @@
 		if (!selectedCurrentRef) pendingSwitchRef = ref;
 	}
 
+	function focusTarget() {
+		return overflowAnchor ?? triggerRef;
+	}
+
 	function handlePickerCloseAutoFocus(event: Event) {
 		if (!selectedCurrentRef) return;
 		event.preventDefault();
-		(overflowAnchor ?? triggerRef)?.focus({ preventScroll: true });
+		focusTarget()?.focus({ preventScroll: true });
 	}
 
 	async function confirmSwitchBranch(): Promise<void> {
@@ -225,7 +229,7 @@
 			onSwitchDialogClose();
 			return;
 		}
-		(overflowAnchor ?? triggerRef)?.focus();
+		focusTarget()?.focus();
 	}
 </script>
 
@@ -303,7 +307,7 @@
 
 	<Popover.Content
 		customAnchor={overflowAnchor ?? undefined}
-		getFocusReturnTarget={() => overflowAnchor ?? triggerRef}
+		getFocusReturnTarget={focusTarget}
 		onCloseAutoFocus={handlePickerCloseAutoFocus}
 		class={resolvedMenuClass}
 		{align}

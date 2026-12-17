@@ -1,5 +1,8 @@
 import type { GitRepositoryClassification } from '$lib/git/surface/git-quick-summary.svelte.js';
 
+export const TRAY_ACTION_BUTTON_CLASS =
+	'inline-flex h-[32px] items-center justify-center rounded-md border border-border bg-background/70 text-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
 export interface ComposerStatusBarPreferences {
 	composerStatusBarProjectPath: boolean;
 	composerStatusBarGitBranch: boolean;

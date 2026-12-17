@@ -249,12 +249,18 @@
 	let scrollContainer = $state<HTMLDivElement | null>(null);
 	let conversationViewport = $state<ConversationViewportPort | null>(null);
 	let queueControlsContainer = $state<HTMLDivElement>();
-	let tasksButton = $state<{ close(): void }>();
+	let tasksButton = $state<ScheduledTasksButton>();
 	let agentsButton = $state<AgentsButton>();
 	let tray = $state<ComposerStatusBar>();
 	let queuePresentation = $state<{ prepareForHide(): void }>();
 	let feedPresentation = $state<ConversationFeedPresentationPort | null>(null);
 	let detachedRestoreTarget: ConversationPanelRestoreTarget | null = null;
+
+	function closeTrayPopovers() {
+		tray?.close();
+		agentsButton?.close();
+		tasksButton?.close();
+	}
 
 	function setFeedPresentation(port: ConversationFeedPresentationPort | null): void {
 		if (port) {
@@ -276,15 +282,11 @@
 				captureRestoreTarget: () =>
 					feedPresentation?.captureRestoreTarget() ?? detachedRestoreTarget,
 				closeTransients: () => {
-					tray?.close();
-					agentsButton?.close();
-					tasksButton?.close();
+					closeTrayPopovers();
 					feedPresentation?.closeTransients();
 				},
 				prepareForHide: () => {
-					tray?.close();
-					agentsButton?.close();
-					tasksButton?.close();
+					closeTrayPopovers();
 					feedPresentation?.prepareForHide();
 					queuePresentation?.prepareForHide();
 				},

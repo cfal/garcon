@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { TRAY_ACTION_BUTTON_CLASS } from '$lib/chat/composer/composer-status-bar';
 	import { tick } from 'svelte';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import Plus from '@lucide/svelte/icons/plus';
@@ -86,8 +87,9 @@
 			const focused = document.activeElement;
 			if (focused && focused !== document.body && focused !== pickerFocus) return;
 			if (panel && panel.dataset.conversationPanelChatId !== source) return;
-			const target = origin.isConnected && origin === trigger ? origin :
-				panel?.querySelector<HTMLElement>('[data-composer-status-bar] button:enabled:not([hidden])') ?? panel;
+			const target = origin.isConnected && origin === trigger
+				? origin
+				: panel?.querySelector<HTMLElement>('[data-composer-status-bar] button:enabled:not([hidden])') ?? panel;
 			target?.focus({ preventScroll: true });
 		};
 		if (origin !== trigger || !origin.isConnected || !sessions.hasChat(source) || sessions.isDraft(source)) {
@@ -96,11 +98,14 @@
 		}
 		if (taskId === null) {
 			appShell.openScheduledPromptEditor({ kind: 'create', initialExistingChatId: source }, returnFocus);
-		} else {
-			const task = prompts.promptsByChatId.get(source)?.find((item) => item.id === taskId);
-			if (!task) return returnFocus();
-			appShell.openScheduledPromptEditor({ kind: 'edit', initialPrompt: task }, returnFocus);
+			return;
 		}
+		const task = prompts.promptsByChatId.get(source)?.find((item) => item.id === taskId);
+		if (!task) {
+			returnFocus();
+			return;
+		}
+		appShell.openScheduledPromptEditor({ kind: 'edit', initialPrompt: task }, returnFocus);
 	}
 
 	function keydown(event: KeyboardEvent) {
@@ -199,7 +204,7 @@
 		aria-label={m.chat_scheduled_tasks()}
 		aria-describedby={uid + '-count'}
 		title={counts}
-		class="inline-flex h-[32px] {compact || !enabled ? 'w-[32px]' : 'px-1.5'} shrink-0 items-center justify-center gap-1 rounded-md border border-border bg-background/70 text-xs tabular-nums transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+		class="{TRAY_ACTION_BUTTON_CLASS} {compact || !enabled ? 'w-[32px]' : 'px-1.5'} shrink-0 gap-1 tabular-nums"
 	>
 		<CalendarClock class="size-3.5" />{#if enabled > 0 && !compact}<span>{enabled}</span>{/if}
 	</Trigger>

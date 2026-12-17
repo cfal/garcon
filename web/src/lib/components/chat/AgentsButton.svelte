@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { TRAY_ACTION_BUTTON_CLASS } from '$lib/chat/composer/composer-status-bar';
 	import { tick } from 'svelte';
 	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management';
 	import { attachProcessingPulse } from '$lib/chat/sessions/processing-pulse';
@@ -99,7 +100,7 @@
 		if (!open || !canNavigate(row)) return;
 		const source = parentChatId;
 		const mobile = isMobile;
-		const origin = overflowAnchor ?? trigger;
+		const origin = focusTarget();
 		const search = input;
 		const jumpToTool = onJumpToTool;
 		const anchorId = 'subagent' in row ? row.subagent.anchorId : undefined;
@@ -120,7 +121,7 @@
 		jumpToTool(anchorId);
 		if (
 			origin?.isConnected &&
-			origin === (overflowAnchor ?? trigger) &&
+			origin === focusTarget() &&
 			jumpToTool === onJumpToTool &&
 			(document.activeElement === document.body || document.activeElement === search)
 		) {
@@ -148,6 +149,10 @@
 		}
 	}
 
+	function focusTarget() {
+		return overflowAnchor ?? trigger;
+	}
+
 	function focusSearch(event: Event) {
 		event.preventDefault();
 		input?.focus({ preventScroll: true });
@@ -155,7 +160,7 @@
 
 	function onCloseAutoFocus(event: Event) {
 		event.preventDefault();
-		if (restoreFocus) (overflowAnchor ?? trigger)?.focus({ preventScroll: true });
+		if (restoreFocus) focusTarget()?.focus({ preventScroll: true });
 	}
 </script>
 
@@ -255,7 +260,7 @@
 			aria-label={m.chat_subagent_management_label()}
 			aria-describedby={`${uid}-count`}
 			title={counts}
-			class="inline-flex h-[32px] {compact || !running ? 'w-[32px]' : 'px-1.5'} shrink-0 items-center justify-center gap-1 rounded-md border border-border bg-background/70 text-xs leading-none tabular-nums transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			class="{TRAY_ACTION_BUTTON_CLASS} {compact || !running ? 'w-[32px]' : 'px-1.5'} shrink-0 gap-1 leading-none tabular-nums"
 		>
 			<Network class="size-3.5" />{#if running > 0 && !compact}<span>{running}</span>{/if}
 		</Trigger>
@@ -274,7 +279,7 @@
 				align="end"
 				aria-label={m.chat_subagent_management_label()}
 				customAnchor={overflowAnchor ?? undefined}
-				getFocusReturnTarget={() => overflowAnchor ?? trigger}
+				getFocusReturnTarget={focusTarget}
 				class="flex max-h-[min(24rem,var(--bits-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] flex-col gap-2 p-2"
 				onOpenAutoFocus={focusSearch}
 				{onCloseAutoFocus}
