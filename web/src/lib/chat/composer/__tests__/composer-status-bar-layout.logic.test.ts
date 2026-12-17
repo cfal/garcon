@@ -6,7 +6,7 @@ const processing = { ...idle, path: false, branch: false, stop: true };
 const measure = (width: number, visible = idle, loading = false) =>
 	fitComposerStatusBar({
 		width, visible, loading, processing: visible.stop, rem: 16,
-		fullWidths: { tasks: 40, agents: 40, commit: 230, stop: 78 },
+		labelWidths: { tasks: 5, agents: 5, commit: 207, stop: 37 },
 	});
 
 describe('quick tray layout', () => {
@@ -26,9 +26,17 @@ describe('quick tray layout', () => {
 		expect(measure(0).full.size).toBe(0);
 		const unmeasured = fitComposerStatusBar({
 			width: 400, visible: processing, processing: true, loading: false, rem: 16,
-			fullWidths: { tasks: 32, agents: 32, commit: 0, stop: 0 },
+			labelWidths: { tasks: 5, agents: 5, commit: 0, stop: 0 },
 		});
 		expect([...unmeasured.full]).toEqual(['tasks', 'agents']);
+	});
+
+	it('reserves no extra width for empty counts at larger font sizes', () => {
+		const layout = fitComposerStatusBar({
+			width: 245, visible: idle, processing: false, loading: false, rem: 24,
+			labelWidths: { tasks: 0, agents: 0, commit: 52, stop: 0 },
+		});
+		expect([...layout.full]).toEqual(['commit']);
 	});
 
 	it('spends spare width on counts before large stats', () => {

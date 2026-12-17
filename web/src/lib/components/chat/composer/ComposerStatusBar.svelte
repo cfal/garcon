@@ -1,15 +1,9 @@
 <script lang="ts">
-	import { TRAY_ACTION_BUTTON_CLASS } from '$lib/chat/composer/composer-status-bar';
 	import type { Snippet } from 'svelte';
 	import type { ChatMaxWidth } from '$lib/stores/local-settings.svelte.js';
 	import type { LoadingStatus as ChatLoadingStatus } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
-	import Ellipsis from '@lucide/svelte/icons/ellipsis';
-	import Network from '@lucide/svelte/icons/network';
-	import GitCommitHorizontal from '@lucide/svelte/icons/git-commit-horizontal';
-	import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '$lib/components/ui/dropdown-menu';
 	import { OverflowMenuState } from '$lib/components/shared/overflow-menu-state.svelte';
-	import { attachProcessingPulse } from '$lib/chat/sessions/processing-pulse';
-	import { fitComposerStatusBar } from '$lib/chat/composer/composer-status-bar-layout';
+	import { fitComposerStatusBar, type FoldableTrayAction } from '$lib/chat/composer/composer-status-bar-layout';
 	import { retainComposerToolbarFocus } from './composer-toolbar-focus';
 	import Square from '@lucide/svelte/icons/square';
 	import LoadingStatus from '../LoadingStatus.svelte';
@@ -17,14 +11,18 @@
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import { gitSummaryPresentation } from '$lib/components/git/git-summary-presentation';
 	import GitSummaryButton from '$lib/components/git/GitSummaryButton.svelte';
 	import GitBranchSelector from '$lib/components/git/GitBranchSelector.svelte';
 	import type { GitQuickSummaryReady } from '$lib/api/git.js';
 	import type { ComposerStatusBarBranchControls } from './composer-status-bar-types.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import ComposerStatusBarFrame from './ComposerStatusBarFrame.svelte';
-	import type { ComposerStatusBarPresentation } from '$lib/chat/composer/composer-status-bar.js';
+	import ComposerStatusBarOverflow from './ComposerStatusBarOverflow.svelte';
+	import {
+		TRAY_ACTION_BUTTON_CLASS,
+		TRAY_TARGET_BUTTON_CLASS,
+		type ComposerStatusBarPresentation,
+	} from '$lib/chat/composer/composer-status-bar.js';
 	import { cn } from '$lib/utils/cn';
 	import { splitProjectPath } from '$lib/project-paths/compact-project-path';
 
@@ -87,8 +85,6 @@
 			: '',
 	);
 	const projectPathLabel = $derived(`${m.sidebar_project_path_menu_item()}: ${projectPath}`);
-	const targetButtonClass =
-		'inline-flex h-[32px] items-center gap-1.5 rounded-md border border-border bg-background/65 px-2 py-1 text-xs text-muted-foreground hover:bg-muted transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 	const loading = $derived.by(() => {
 		if (loadingMessages) return { kind: 'messages', label: m.chat_chat_loading_chat_messages() };
@@ -98,7 +94,6 @@
 		return null;
 	});
 	const gitBusy = $derived((items.gitBranch || items.commit) && isRefreshing);
-	const showCommit = $derived(items.commit && (!processing || processing.isVisible));
 	const stop = $derived(
 		processing?.isVisible && processing.status?.can_interrupt !== false
 			? processing.onAbort
@@ -108,10 +103,7 @@
 	let width = $state(0);
 	let remSize = $state.raw<DOMRectReadOnly>();
 	const rem = $derived(remSize?.width || 16);
-	let stopWidth = $state(0);
-	let commitWidth = $state(0);
-	let agentsWidth = $state(0);
-	let tasksWidth = $state(0);
+	const labels = $state({ stop: 0, commit: 0, agents: 0, tasks: 0 });
 	let anchor = $state<HTMLButtonElement | null>(null);
 	const menu = new OverflowMenuState();
 	const visible = $derived({
@@ -119,25 +111,21 @@
 		branch: !processing && items.gitBranch && !!summary,
 		tasks: taskCount !== null,
 		agents: !!agentCounts?.total,
-		commit: showCommit,
+		commit: items.commit && (!processing || processing.isVisible),
 		stop: !!stop,
 	});
-	const layout = $derived(fitComposerStatusBar({
+	const { folded, full, hideLoader } = $derived(fitComposerStatusBar({
 		width, rem, visible, processing: !!processing?.isVisible, loading: !!loading,
-		fullWidths: {
-			tasks: taskCount && tasksWidth ? tasksWidth + 2 * rem + 3 : 0,
-			agents: agentCounts?.running && agentsWidth ? agentsWidth + 2 * rem + 3 : 0,
-			stop: stopWidth && stopWidth + 2.375 * rem + 3,
-			commit: commitWidth && commitWidth + 1.25 * rem + 3,
+		labelWidths: {
+			tasks: taskCount ? labels.tasks : 0,
+			agents: agentCounts?.running ? labels.agents : 0,
+			stop: labels.stop,
+			commit: labels.commit,
 		},
 	}));
-	const { full, folded } = $derived(layout);
+	const agentsFolded = $derived(folded.has('agents'));
 	const inlinePath = $derived(visible.path && !folded.has('path'));
 	const inlineBranch = $derived(visible.branch && !folded.has('branch'));
-	const hiddenActivity = $derived(folded.has('agents') && !!agentCounts?.running);
-	const overflowLabel = $derived(hiddenActivity && agentCounts
-		? m.chat_tray_more_actions() + ' · ' + m.chat_agents_counts({ active: agentCounts.running, total: agentCounts.total })
-		: m.chat_tray_more_actions());
 
 	let generation = 0;
 	export function close() {
@@ -150,22 +138,24 @@
 		close();
 	});
 	$effect.pre(() => {
-		if (!visible.commit || folded.has('commit')) commitWidth = 0;
-		if (!stop) stopWidth = 0;
+		if (!visible.commit || folded.has('commit')) labels.commit = 0;
+		if (!stop) labels.stop = 0;
+	});
+	$effect.pre(() => {
 		const ids = [...folded];
 		if (row) void retainComposerToolbarFocus(row, () => ids, (_, afterClose) => menu.closeThen(afterClose));
 		if (!ids.length) menu.setOpen(false);
 	});
 
-	function select(id: 'path' | 'branch' | 'agents' | 'commit') {
+	function select(id: FoldableTrayAction) {
 		const token = generation;
 		const source = identity;
 		menu.closeThen(() => {
 			if (token !== generation || source !== identity || !row?.isConnected || !visible[id]) return;
 			if (id === 'path') onProjectPath?.();
-			if (id === 'branch') branchSelector?.onToggle();
-			if (id === 'agents') onAgents?.();
-			if (id === 'commit') onCommit();
+			else if (id === 'branch') branchSelector?.onToggle();
+			else if (id === 'agents') onAgents?.();
+			else if (id === 'commit') onCommit();
 		});
 	}
 </script>
@@ -182,11 +172,11 @@
 >
 	<div aria-hidden="true" inert class="invisible absolute h-0 w-0 overflow-hidden whitespace-nowrap text-xs tabular-nums">
 		<span class="block w-4" bind:contentRect={remSize}></span>
-		<span class="block w-max" bind:offsetWidth={tasksWidth}>{taskCount || ''}</span>
-		<span class="block w-max" bind:offsetWidth={agentsWidth}>{agentCounts?.running || ''}</span>
+		<span class="block w-max" bind:offsetWidth={labels.tasks}>{taskCount || ''}</span>
+		<span class="block w-max" bind:offsetWidth={labels.agents}>{agentCounts?.running || ''}</span>
 	</div>
 	{#if loading}
-		<span class={layout.hideLoader ? 'sr-only' : 'shrink-0 text-muted-foreground'} data-tray-loading={loading.kind}>
+		<span class={hideLoader ? 'sr-only' : 'shrink-0 text-muted-foreground'} data-tray-loading={loading.kind}>
 			<LoaderCircle
 				class={cn('size-4', !reduceMotion && 'motion-safe:animate-spin')}
 				aria-hidden="true"
@@ -210,7 +200,7 @@
 				<button
 					type="button"
 					class={cn(
-						targetButtonClass,
+						TRAY_TARGET_BUTTON_CLASS,
 						'w-[32px] min-w-0 justify-center disabled:cursor-not-allowed disabled:opacity-50',
 						inlineBranch
 							? '@[18rem]/composer-targets:w-auto'
@@ -254,13 +244,13 @@
 				{#if branchSelector}
 					<GitBranchSelector
 						{...branchSelector}
-						folded={folded.has('branch')}
-						overflowAnchor={folded.has('branch') ? anchor : null}
+						folded={!inlineBranch}
+						overflowAnchor={inlineBranch ? null : anchor}
 						currentBranch={summary.branch || 'HEAD'}
 						{isMobile}
 						side="top"
 						menuClass="w-[min(36rem,calc(100vw-2rem))]"
-						triggerClass={cn(targetButtonClass, 'w-[32px] justify-center @[12rem]/composer-targets:w-auto min-w-0 max-w-44 sm:max-w-80')}
+						triggerClass={cn(TRAY_TARGET_BUTTON_CLASS, 'w-[32px] justify-center @[12rem]/composer-targets:w-auto min-w-0 max-w-44 sm:max-w-80')}
 						iconClass="h-3.5 w-3.5 shrink-0"
 						labelClass="hidden @[12rem]/composer-targets:block max-w-32 text-xs font-medium text-foreground"
 						chevronClass="hidden @[12rem]/composer-targets:block h-3.5 w-3.5 shrink-0"
@@ -282,54 +272,20 @@
 	{/if}
 	<div class="ml-auto flex shrink-0 items-center gap-[8px] empty:hidden">
 		{@render scheduledTasks?.(!full.has('tasks'))}
-		{@render agents?.(!full.has('agents'), folded.has('agents'), folded.has('agents') ? anchor : null)}
-		{#if showCommit && !folded.has('commit')}
+		{@render agents?.(!full.has('agents'), agentsFolded, agentsFolded ? anchor : null)}
+		{#if visible.commit && !folded.has('commit')}
 			<GitSummaryButton {summary} {isRefreshing} {lastError} {onCommit}
-				compact={!full.has('commit')} bind:labelWidth={commitWidth} />
+				compact={!full.has('commit')} bind:labelWidth={labels.commit} />
 		{/if}
-		{#if folded.size}
-			<DropdownMenu open={menu.open} onOpenChange={menu.setOpen}>
-				<DropdownMenuTrigger
-					bind:ref={anchor}
-					data-composer-overflow="tray"
-					data-agents-active={hiddenActivity ? '' : undefined}
-					{@attach hiddenActivity ? attachProcessingPulse : undefined}
-					title={overflowLabel}
-					aria-label={overflowLabel}
-					class={cn(targetButtonClass, 'w-[32px] justify-center px-0')}
-				>
-					<Ellipsis class="size-4" />
-				</DropdownMenuTrigger>
-				<DropdownMenuContent
-					align="end" side="top" sideOffset={8} collisionPadding={8}
-					class="w-64 max-w-[calc(100vw-1rem)]"
-					getFocusReturnTarget={() => anchor}
-					onCloseAutoFocus={menu.onCloseAutoFocus}
-				>
-					{#if folded.has('path')}
-						<DropdownMenuItem data-composer-control="path" disabled={!onProjectPath} onSelect={() => select('path')}>
-							<FolderOpen /><span class="truncate" title={projectPathLabel}>{projectPathLabel}</span>
-						</DropdownMenuItem>
-					{/if}
-					{#if folded.has('branch') && summary}
-						<DropdownMenuItem data-composer-control="branch" disabled={!branchSelector} onSelect={() => select('branch')}>
-							<GitBranch /><span class="truncate">{m.git_branch_selector_trigger_label({ branch: summary.branch || 'HEAD' })}</span>
-						</DropdownMenuItem>
-					{/if}
-					{#if folded.has('agents') && agentCounts}
-						<DropdownMenuItem data-composer-control="agents" onSelect={() => select('agents')}>
-							<Network />{m.chat_subagent_management_label()} · {m.chat_agents_counts({ active: agentCounts.running, total: agentCounts.total })}
-						</DropdownMenuItem>
-					{/if}
-					{#if folded.has('commit')}
-						<DropdownMenuItem data-composer-control="commit" onSelect={() => select('commit')}>
-							<GitCommitHorizontal />
-							<span class="truncate">{gitSummaryPresentation(summary, lastError).description}</span>
-						</DropdownMenuItem>
-					{/if}
-				</DropdownMenuContent>
-			</DropdownMenu>
-		{/if}
+		<ComposerStatusBarOverflow
+			bind:anchor
+			{menu} {folded}
+			{agentCounts} {summary} {lastError}
+			{projectPathLabel}
+			canChangePath={!!onProjectPath}
+			canChangeBranch={!!branchSelector}
+			onSelect={select}
+		/>
 		{#if stop}
 			<button
 				type="button"
@@ -340,7 +296,7 @@
 			>
 				<Square class="size-3" aria-hidden="true" />
 				<span class={full.has('stop') ? 'flex' : 'sr-only'}>
-					<span class="w-max inline-block" bind:offsetWidth={stopWidth}>{m.chat_loading_stop()}</span>
+					<span class="w-max inline-block" bind:offsetWidth={labels.stop}>{m.chat_loading_stop()}</span>
 				</span>
 			</button>
 		{/if}
