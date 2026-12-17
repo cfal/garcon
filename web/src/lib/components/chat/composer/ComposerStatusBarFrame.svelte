@@ -49,10 +49,10 @@
 			)}
 			data-conversation-panel-status-anchor
 		>
-			<div class={cn('relative z-10', ownsComposer && '-mb-[12px]')}>
+			<div class={cn('relative z-10 @container/tray', ownsComposer && '-mb-[12px]')}>
 				<div
 					class={cn(
-						'pointer-events-auto flex items-center gap-[8px] border border-border px-2 pt-[6px]',
+						'pointer-events-auto flex items-center gap-[8px] border border-border px-2 pt-[6px] @[8rem]/tray:px-3 @[28rem]/tray:px-4',
 						ownsComposer
 							? 'min-h-[58px] rounded-t-2xl pb-[18px]'
 							: 'min-h-[46px] rounded-2xl pb-[6px]',

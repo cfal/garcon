@@ -57,6 +57,7 @@ async function checkTrayResize(
 
   await branch.focus();
   await resize(200);
+  await expect(tray).toHaveCSS('padding-left', '12px');
   const more = tray.getByRole('button', { name: 'More tray actions' });
   const branchItem = page.getByRole('menuitem', { name: /current ref/ });
   await expect(more).toBeFocused();
@@ -77,6 +78,7 @@ async function checkTrayResize(
   await expect(more).toHaveCount(0);
 
   await resize(140);
+  await expect(tray).toHaveCSS('padding-left', '8px');
   await more.click();
   const commit = page.getByRole('menuitem', { name: /Commit/ });
   await expect(commit).not.toContainText(/[+-]0/);
