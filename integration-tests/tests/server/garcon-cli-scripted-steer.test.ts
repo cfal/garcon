@@ -105,19 +105,6 @@ describe('scripted Codex CLI steering', () => {
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       })).type);
 
-      if (fixture.client.executorId !== 'local') {
-        await fixture.client.waitForProcessing(chatId, false, {
-          afterIndex: releaseCursor,
-          timeoutMs: LIVE_TURN_TIMEOUT_MS,
-        });
-        const requestCursor = testEnvironment.model.markRequests();
-        const idle = await runCli([...resume, '--allow-steer', marker('CLI_IDLE_BYPASS')]);
-        expect(idle, idle.stderr).toMatchObject({ exitCode: 2, stdout: '' });
-        expect(idle.stderr).toContain('HTTP 422, EXPLICIT_BYPASS_REQUIRED');
-        expect((await fixture.client.getExecutionControl(chatId)).queue.entries).toEqual([]);
-        expect(testEnvironment.model.requestsSince(requestCursor)).toEqual([]);
-      }
-
       const requests = testEnvironment.model.requests();
       const steeredRequest = requests.at(-1);
       if (!steeredRequest) throw new Error('Codex did not make a steered model request.');
@@ -140,6 +127,38 @@ describe('scripted Codex CLI steering', () => {
           disclosure: 'collapsed',
         },
       });
+
+      if (fixture.client.executorId !== 'local') {
+        await fixture.client.waitForProcessing(chatId, false, {
+          afterIndex: releaseCursor,
+          timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        });
+        const syncResume = [...cliConnectionArguments(fixture), 'resume', chatId];
+        const requestCursor = testEnvironment.model.markRequests();
+        const syncIdle = await runCli([...syncResume, marker('CLI_SYNC_IDLE_BYPASS')]);
+        expect(syncIdle, syncIdle.stderr).toMatchObject({ exitCode: 2, stdout: '' });
+        expect(syncIdle.stderr).toContain('HTTP 422, EXPLICIT_BYPASS_REQUIRED');
+        expect((await fixture.client.getExecutionControl(chatId)).queue.entries).toEqual([]);
+        expect(testEnvironment.model.requestsSince(requestCursor)).toEqual([]);
+
+        const idlePrompt = marker('CLI_IDLE_BYPASS');
+        const idleReply = marker('CLI_IDLE_BYPASS_REPLY');
+        testEnvironment.model.scriptTurn([codexAssistantMessage(idleReply)]);
+        const idleCursor = fixture.client.markEvents();
+        const idle = await runCli([...resume, '--allow-steer', idlePrompt]);
+        expect(idle.exitCode, idle.stderr).toBe(0);
+        expect(idle.stderr).toBe('');
+        const idleTurnId = idle.stdout.match(/^turn id: (.+)$/m)?.[1];
+        expect(idle.stdout).toBe(`chat id: ${chatId}\ndelivery: new-turn\nturn id: ${idleTurnId}\n`);
+        if (!idleTurnId) throw new Error('Idle resume-async did not return a turn identity.');
+        expectFinished((await fixture.client.waitForTurnTerminal(chatId, idleTurnId, {
+          afterIndex: idleCursor,
+          timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        })).type);
+        const afterIdle = await fixture.client.getMessages(chatId);
+        expect(userContents(afterIdle.messages)).toEqual([firstPrompt, steerPrompt, idlePrompt]);
+      }
+
       testEnvironment.model.assertSettled();
     }, {
       serverEnvironment: testEnvironment.serverEnvironment,
