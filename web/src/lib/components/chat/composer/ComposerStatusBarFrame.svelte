@@ -54,8 +54,8 @@
 					class={cn(
 						'pointer-events-auto flex items-center gap-[8px] border border-border px-3 pt-[6px] @[28rem]/tray:px-4',
 						ownsComposer
-							? 'min-h-[56px] rounded-t-2xl border-b-0 pb-[19px]'
-							: 'min-h-[44px] rounded-2xl pb-[6px]',
+							? 'min-h-[58px] rounded-t-2xl border-b-0 pb-[19px]'
+							: 'min-h-[46px] rounded-2xl pb-[6px]',
 						processing ? 'bg-chat-thinking' : 'bg-card',
 					)}
 					bind:contentRect={null, onMeasure}

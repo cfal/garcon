@@ -46,8 +46,8 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await left.locator('[data-chat-scroll-viewport]').click();
       await expect(left).toHaveAttribute('data-conversation-panel-command-owner', 'true');
       await expect(right).not.toHaveAttribute('data-conversation-panel-command-owner', 'true');
-      await expect(left.locator('[data-composer-status-bar]')).toHaveCSS('height', '56px');
-      await expect(tray).toHaveCSS('height', '44px');
+      await expect(left.locator('[data-composer-status-bar]')).toHaveCSS('height', '58px');
+      await expect(tray).toHaveCSS('height', '46px');
 
       phase('creating a task in an empty split without opening the overview');
       await tasks.click();
@@ -72,6 +72,15 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
           panel.style.width = size ? size + 'px' : '';
         }, width);
         const branch = tray.getByRole('button', { name: /current ref/ });
+        await page.mouse.move(0, 0);
+        const styles = await Promise.all([
+          tasks, tray.locator('[data-agents-trigger]'), tray.locator('[data-git-summary-button] button'),
+        ].map(button => button.evaluate(element => {
+          const style = getComputedStyle(element);
+          return [style.borderTopColor, style.backgroundColor, style.borderRadius];
+        })));
+        expect(styles[0]).toEqual(styles[2]);
+        expect(styles[1]).toEqual(styles[2]);
         await branch.focus();
         await resize(200);
         const more = tray.getByRole('button', { name: 'More tray actions' });
@@ -94,7 +103,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
             const bounds = element.getBoundingClientRect();
             const buttons = [...element.querySelectorAll('button')].map(button => button.getBoundingClientRect())
               .filter(box => box.width > 0);
-            return buttons.every((box, index) => box.height === 30 && box.right <= bounds.right &&
+            return buttons.every((box, index) => box.height === 32 && box.right <= bounds.right &&
               box.top === buttons[0]!.top && box.left >= (buttons[index - 1]?.right ?? bounds.left));
           })).toBe(true);
           await expect(tasks).toBeVisible();

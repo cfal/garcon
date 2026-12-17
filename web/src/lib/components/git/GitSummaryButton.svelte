@@ -67,7 +67,7 @@
 				type="button"
 				onclick={onCommit}
 				aria-busy={isRefreshing}
-				class="inline-flex h-[30px] {compact ? 'w-[32px]' : 'px-2.5'} items-center justify-center whitespace-nowrap rounded-md border border-border bg-background/70 text-xs font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {summary?.hasChanges
+				class="inline-flex h-[32px] {compact ? 'w-[32px]' : 'px-2.5'} items-center justify-center whitespace-nowrap rounded-md border border-border bg-background/70 text-xs font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {summary?.hasChanges
 					? 'text-foreground'
 					: 'text-muted-foreground'}"
 			>

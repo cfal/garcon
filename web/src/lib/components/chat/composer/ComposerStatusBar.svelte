@@ -86,7 +86,7 @@
 	);
 	const projectPathLabel = $derived(`${m.sidebar_project_path_menu_item()}: ${projectPath}`);
 	const targetButtonClass =
-		'inline-flex h-[30px] items-center gap-1.5 rounded-md border border-border bg-background/65 px-2 py-1 text-xs text-muted-foreground hover:bg-muted transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+		'inline-flex h-[32px] items-center gap-1.5 rounded-md border border-border bg-background/65 px-2 py-1 text-xs text-muted-foreground hover:bg-muted transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 	const loading = $derived.by(() => {
 		if (loadingMessages) return { kind: 'messages', label: m.chat_chat_loading_chat_messages() };
@@ -264,7 +264,7 @@
 				{:else if inlineBranch}
 					<span
 						data-slot="chat-git-branch"
-						class="inline-flex h-[30px] w-[32px] min-w-0 items-center justify-center gap-1.5 rounded-md border border-border bg-background/65 px-2 py-1 text-muted-foreground @[12rem]/composer-targets:w-auto"
+						class="inline-flex h-[32px] w-[32px] min-w-0 items-center justify-center gap-1.5 rounded-md border border-border bg-background/65 px-2 py-1 text-muted-foreground @[12rem]/composer-targets:w-auto"
 						title={summary.branch}
 					>
 						<GitBranch class="h-3.5 w-3.5 shrink-0" />
@@ -336,7 +336,7 @@
 				onclick={stop}
 				aria-label={m.chat_loading_stop()}
 				title={m.chat_loading_stop()}
-				class="inline-flex h-[30px] {full.has('stop') ? 'px-2.5' : 'w-[32px]'} flex-shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-background/70 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				class="inline-flex h-[32px] {full.has('stop') ? 'px-2.5' : 'w-[32px]'} flex-shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-background/70 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				<Square class="size-3" aria-hidden="true" />
 				<span class={full.has('stop') ? 'flex' : 'sr-only'}>

@@ -258,7 +258,7 @@
 			aria-label={m.chat_subagent_management_label()}
 			aria-describedby={`${uid}-count`}
 			title={counts}
-			class="inline-flex h-[30px] {compact || !running ? 'w-[32px]' : 'px-1.5'} shrink-0 items-center justify-center gap-1 rounded-md border border-transparent text-xs leading-none tabular-nums hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+			class="inline-flex h-[32px] {compact || !running ? 'w-[32px]' : 'px-1.5'} shrink-0 items-center justify-center gap-1 rounded-md border border-border bg-background/70 text-xs leading-none tabular-nums transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 		>
 			<Network class="size-3.5" />{#if running > 0 && !compact}<span>{running}</span>{/if}
 		</Trigger>

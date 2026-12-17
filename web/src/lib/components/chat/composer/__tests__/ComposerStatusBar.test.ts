@@ -209,7 +209,7 @@ describe('ComposerStatusBar', () => {
 		const bar = screen.getByRole('status');
 		expect(bar.getAttribute('data-slot')).toBe('chat-git-status');
 		expect(bar.getAttribute('aria-busy')).toBe('true');
-		expect(bar.className).toContain('min-h-[56px]');
+		expect(bar.className).toContain('min-h-[58px]');
 		const commit = screen.getByRole('button', { name: /^Commit/ });
 		expect((commit as HTMLButtonElement).disabled).toBe(false);
 		expect(commit.parentElement?.className).toContain('ml-auto');
