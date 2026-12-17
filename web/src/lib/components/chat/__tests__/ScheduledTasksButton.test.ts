@@ -59,6 +59,18 @@ it.each([true, false])('searches and edits a paused task directly (mobile %s)', 
 	expect(shell.showScheduledPrompts).toBe(false);
 });
 
+it('keeps the active task when a refresh inserts a task above it', async () => {
+	const original = task('original');
+	const { view } = await open([original]);
+	const input = await screen.findByRole('combobox');
+	const tasks = [task('new'), original];
+	prompts.applySnapshot({ revision: 2, prompts: tasks, runLog: [] });
+	await view.rerender({ tasks });
+	expect(screen.getByRole('option', { selected: true }).textContent).toContain('Task original');
+	await fireEvent.keyDown(input, { key: 'Enter' });
+	await waitFor(() => expect(shell.scheduledPromptEditor).toEqual({ kind: 'edit', initialPrompt: original }));
+});
+
 it('offers creation for an empty chat using that panel as the target', async () => {
 	await open([]);
 	expect(await screen.findByText('No tasks scheduled for this chat')).toBeTruthy();
