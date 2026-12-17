@@ -1,5 +1,4 @@
 import { tick } from 'svelte';
-import type { ComposerToolbarLayout } from '$lib/chat/composer/composer-toolbar-layout';
 
 const visibleButton = 'button:not(:disabled):not([hidden]):not([hidden] *)';
 
@@ -30,7 +29,7 @@ function focusOrigin(root: HTMLElement, focused: HTMLElement) {
 
 export async function retainComposerToolbarFocus(
 	root: HTMLElement,
-	layout: ComposerToolbarLayout,
+	foldedFor: (group: string) => readonly string[],
 	closeOverflow: (group: string, afterClose: () => void) => void,
 ): Promise<void> {
 	const previous = document.activeElement;
@@ -38,7 +37,8 @@ export async function retainComposerToolbarFocus(
 	const origin = focusOrigin(root, previous);
 	if (!origin) return;
 	const focusReplacement = () => {
-		const group = root.querySelector<HTMLElement>(`[data-composer-group="${origin.group}"]`);
+		const selector = `[data-composer-group="${origin.group}"]`;
+		const group = root.matches(selector) ? root : root.querySelector<HTMLElement>(selector);
 		if (!root.isConnected || !group) return;
 		const control = origin.control
 			? group.querySelector<HTMLButtonElement>(
@@ -51,8 +51,7 @@ export async function retainComposerToolbarFocus(
 			group.querySelector<HTMLButtonElement>(visibleButton)
 		)?.focus({ preventScroll: true });
 	};
-	const inline: ReadonlySet<string> = layout.inline;
-	const folded: readonly string[] = origin.group === 'prompt' ? layout.foldedPrompt : layout.foldedSettings;
+	const folded = foldedFor(origin.group);
 	if (
 		origin.overflow?.getAttribute('aria-expanded') === 'true' &&
 		(!folded.length || (origin.control && !folded.includes(origin.control)))
@@ -60,7 +59,7 @@ export async function retainComposerToolbarFocus(
 		closeOverflow(origin.group, focusReplacement);
 		return;
 	}
-	const folding = !origin.overflow && origin.control && !inline.has(origin.control);
+	const folding = !origin.overflow && origin.control && folded.includes(origin.control);
 	await tick();
 	const current = document.activeElement;
 	if (

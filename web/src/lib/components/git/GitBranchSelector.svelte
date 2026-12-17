@@ -32,6 +32,8 @@
 		side?: DropdownSide;
 		align?: DropdownAlign;
 		showCreateBranch?: boolean;
+		folded?: boolean;
+		overflowAnchor?: HTMLElement | null;
 		triggerClass?: string;
 		iconClass?: string;
 		labelClass?: string;
@@ -58,6 +60,8 @@
 		side = 'bottom',
 		align = 'start',
 		showCreateBranch = true,
+		folded = false,
+		overflowAnchor,
 		triggerClass,
 		iconClass,
 		labelClass,
@@ -213,7 +217,7 @@
 			onSwitchDialogClose();
 			return;
 		}
-		triggerRef?.focus();
+		(overflowAnchor ?? triggerRef)?.focus();
 	}
 </script>
 
@@ -261,6 +265,8 @@
 <Popover.Root open={isOpen} onOpenChange={handleOpenChange}>
 	<Popover.Trigger
 		bind:ref={triggerRef}
+		hidden={folded}
+		data-composer-control="branch"
 		type="button"
 		aria-haspopup="listbox"
 		aria-expanded={isOpen}
@@ -288,6 +294,8 @@
 	</Popover.Trigger>
 
 	<Popover.Content
+		customAnchor={overflowAnchor ?? undefined}
+		getFocusReturnTarget={() => overflowAnchor ?? triggerRef}
 		class={resolvedMenuClass}
 		{align}
 		{side}

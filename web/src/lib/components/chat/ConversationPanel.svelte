@@ -4,6 +4,7 @@
 	import { getAsyncQuestionController, setAsyncQuestionPanel } from '$lib/chat/conversation/async-question-context.js';
 	import { panelSubagents, revealPanelSubagentTool } from '$lib/chat/transcript/panel-subagents.js';
 	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management.js';
+	import { agentCounts } from './agent-picker';
 	import ScheduledTasksButton from './ScheduledTasksButton.svelte';
 	import AgentsButton from './AgentsButton.svelte';
 	import ConversationFeed from './transcript/ConversationFeed.svelte';
@@ -159,6 +160,8 @@
 			? nativeEntries.map(({ anchorId: _anchorId, ...entry }) => entry)
 			: nativeEntries,
 	);
+	const counts = $derived(agentCounts(sessions.childrenByParent.get(chatId) ?? [], subagents));
+	const enabledCount = $derived(tasks.filter((task) => task.enabled).length);
 	const onJumpToTool = $derived.by(() => {
 		const source = panel;
 		const viewId = source.transcript.transcriptViewId;
@@ -247,7 +250,8 @@
 	let conversationViewport = $state<ConversationViewportPort | null>(null);
 	let queueControlsContainer = $state<HTMLDivElement>();
 	let tasksButton = $state<{ close(): void }>();
-	let agentsButton = $state<{ close(): void }>();
+	let agentsButton = $state<AgentsButton>();
+	let tray = $state<ComposerStatusBar>();
 	let queuePresentation = $state<{ prepareForHide(): void }>();
 	let feedPresentation = $state<ConversationFeedPresentationPort | null>(null);
 	let detachedRestoreTarget: ConversationPanelRestoreTarget | null = null;
@@ -272,11 +276,13 @@
 				captureRestoreTarget: () =>
 					feedPresentation?.captureRestoreTarget() ?? detachedRestoreTarget,
 				closeTransients: () => {
+					tray?.close();
 					agentsButton?.close();
 					tasksButton?.close();
 					feedPresentation?.closeTransients();
 				},
 				prepareForHide: () => {
+					tray?.close();
 					agentsButton?.close();
 					tasksButton?.close();
 					feedPresentation?.prepareForHide();
@@ -464,6 +470,11 @@
 	{/if}
 
 	<ComposerStatusBar
+		bind:this={tray}
+		identity={surfaceId + ':' + chatId}
+		taskCount={showTasks ? enabledCount : null}
+		agentCounts={counts}
+		onAgents={() => agentsButton?.openPicker()}
 		chatMaxWidth={localSettings.chatMaxWidth}
 		processing={isProcessing
 			? {
@@ -490,17 +501,25 @@
 		{announcementsEnabled}
 		onCommit={() => actions?.openCommit(surfaceId, chatId)}
 	>
-		{#snippet agents()}
+		{#snippet scheduledTasks(compact)}
 			{#if showTasks}
 				<ScheduledTasksButton
 					bind:this={tasksButton}
+					{compact}
+					{enabledCount}
 					{chatId}
 					{tasks}
 					draft={chat.status === 'draft'}
 					isMobile={appShell.isMobile}
 				/>
 			{/if}
+		{/snippet}
+		{#snippet agents(compact, folded, overflowAnchor)}
 			<AgentsButton
+				{counts}
+				{compact}
+				{folded}
+				{overflowAnchor}
 				bind:this={agentsButton}
 				{subagents}
 				{onJumpToTool}

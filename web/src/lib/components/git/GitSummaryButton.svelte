@@ -13,9 +13,11 @@
 		isRefreshing: boolean;
 		lastError?: string | null;
 		onCommit: () => void;
+		compact?: boolean;
+		labelWidth?: number;
 	}
 
-	let { summary, isRefreshing, lastError = null, onCommit }: Props = $props();
+	let { summary, isRefreshing, lastError = null, onCommit, compact = false, labelWidth = $bindable(0) }: Props = $props();
 	const transientLayers = getOptionalTransientLayers();
 	const tooltipLayerId = allocateTransientLayerId('git-summary-tooltip');
 	let tooltipOpen = $state(false);
@@ -41,9 +43,6 @@
 		if (stats && (stats.additions > 0 || stats.deletions > 0)) return stats;
 		return null;
 	});
-	const largeTotals = $derived(
-		lineStats && (lineStats.additions >= 10000 || lineStats.deletions >= 10000),
-	);
 	const description = $derived.by(() => {
 		const parts: string[] = [m.git_changes_commit()];
 		if (lineStats) {
@@ -59,34 +58,34 @@
 	});
 </script>
 
-<div class="relative ml-auto shrink-0" data-git-summary-button>
+<div class="relative ml-auto flex shrink-0" data-git-summary-button>
 	<Tooltip.Provider delayDuration={300}>
 		<Tooltip.Root bind:open={tooltipOpen}>
 			<Tooltip.Trigger
 				bind:ref={tooltipTrigger}
+				data-composer-control="commit"
 				type="button"
 				onclick={onCommit}
 				aria-busy={isRefreshing}
-				class="inline-flex h-7 max-w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-background/70 px-2.5 text-xs font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {summary?.hasChanges
+				class="inline-flex h-[30px] {compact ? 'w-[32px]' : 'px-2.5'} items-center justify-center whitespace-nowrap rounded-md border border-border bg-background/70 text-xs font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {summary?.hasChanges
 					? 'text-foreground'
 					: 'text-muted-foreground'}"
 			>
 				<span class="sr-only">{m.git_changes_commit()}</span>
-				{#if !summary && !lastError}
-					<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />
-				{:else}
-					<GitCommitHorizontal
-						class={largeTotals
-							? 'hidden size-3.5 @max-[40rem]/tray:block'
-							: 'hidden size-3.5 @max-[24rem]/tray:block'}
-						aria-hidden="true"
-					/>
-					<span
-						class={largeTotals
-							? 'inline-flex items-center gap-1.5 @max-[40rem]/tray:sr-only'
-							: 'inline-flex items-center gap-1.5 @max-[24rem]/tray:sr-only'}
-					>
-						{#if lineStats}
+				{#if compact}
+					{#if lastError}
+						<TriangleAlert class="size-3.5 text-status-warning-muted-foreground" aria-hidden="true" />
+					{:else if !summary}
+						<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />
+					{:else}
+						<GitCommitHorizontal class="size-3.5" aria-hidden="true" />
+					{/if}
+				{/if}
+				<span class={compact ? 'sr-only' : 'flex'}>
+					<span class="inline-flex w-max items-center gap-1.5" bind:offsetWidth={labelWidth}>
+						{#if !summary && !lastError}
+							<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />
+						{:else if lineStats}
 							<span class="inline-flex items-center gap-1 tabular-nums">
 								{#if lineStats.additions > 0}
 									<span class="text-git-added">
@@ -114,11 +113,12 @@
 								<span>{m.git_quick_status_new_files()}</span>
 							{/if}
 						{/if}
+						{#if lastError}
+							<TriangleAlert class="size-3.5 text-status-warning-muted-foreground" aria-hidden="true" />
+							<span class="sr-only">{lastError}</span>
+						{/if}
 					</span>
-				{/if}
-				{#if lastError}
-					<TriangleAlert class="size-3.5 text-status-warning-muted-foreground" aria-hidden="true" />
-				{/if}
+				</span>
 			</Tooltip.Trigger>
 			<Tooltip.Portal>
 				<Tooltip.Content

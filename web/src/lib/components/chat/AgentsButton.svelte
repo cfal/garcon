@@ -3,6 +3,7 @@
 	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management';
 	import { attachProcessingPulse } from '$lib/chat/sessions/processing-pulse';
 	import {
+		agentCounts,
 		agentSections,
 		canNavigate,
 		sortDelegatedChats,
@@ -19,12 +20,20 @@
 	import ChatSummary from './ChatSummary.svelte';
 
 	let {
+		counts: providedCounts,
+		compact = false,
+		folded = false,
+		overflowAnchor,
 		parentChatId,
 		isMobile,
 		onSelect,
 		subagents,
 		onJumpToTool,
 	}: {
+		counts?: ReturnType<typeof agentCounts>;
+		compact?: boolean;
+		folded?: boolean;
+		overflowAnchor?: HTMLElement | null;
 		parentChatId: string;
 		isMobile: boolean;
 		onSelect: (chatId: string) => void;
@@ -40,11 +49,7 @@
 	let input = $state<HTMLInputElement | null>(null);
 	let owner = $state<{ id: string; mobile: boolean } | null>(null);
 	const children = $derived(sessions.childrenByParent.get(parentChatId) ?? []);
-	const total = $derived(children.length + subagents.length);
-	const running = $derived(
-		children.filter((chat) => chat.isProcessing).length +
-			subagents.filter((entry) => entry.status === 'running').length,
-	);
+	const { total, running } = $derived(providedCounts ?? agentCounts(children, subagents));
 	const counts = $derived(m.chat_agents_counts({ active: running, total }));
 	const open = $derived(total > 0 && owner?.id === parentChatId && owner.mobile === isMobile);
 	let query = $state('');
@@ -70,6 +75,10 @@
 			document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
 	});
 
+	export function openPicker() {
+		if (total > 0) changeOpen(true);
+	}
+
 	export function close() {
 		restoreFocus = false;
 		owner = null;
@@ -90,7 +99,7 @@
 		if (!open || !canNavigate(row)) return;
 		const source = parentChatId;
 		const mobile = isMobile;
-		const origin = trigger;
+		const origin = overflowAnchor ?? trigger;
 		const search = input;
 		const jumpToTool = onJumpToTool;
 		const anchorId = 'subagent' in row ? row.subagent.anchorId : undefined;
@@ -111,7 +120,7 @@
 		jumpToTool(anchorId);
 		if (
 			origin?.isConnected &&
-			origin === trigger &&
+			origin === (overflowAnchor ?? trigger) &&
 			jumpToTool === onJumpToTool &&
 			(document.activeElement === document.body || document.activeElement === search)
 		) {
@@ -146,6 +155,10 @@
 
 	function onCloseAutoFocus(event: Event) {
 		if (!restoreFocus) event.preventDefault();
+		else if (overflowAnchor) {
+			event.preventDefault();
+			overflowAnchor.focus({ preventScroll: true });
+		}
 	}
 </script>
 
@@ -237,15 +250,17 @@
 		<Trigger
 			bind:ref={trigger}
 			type="button"
+			hidden={folded}
+			data-composer-control="agents"
 			data-agents-trigger
 			data-agents-active={running > 0 ? '' : undefined}
 			{@attach running > 0 ? attachProcessingPulse : undefined}
 			aria-label={m.chat_subagent_management_label()}
 			aria-describedby={`${uid}-count`}
 			title={counts}
-			class="inline-flex h-[26px] shrink-0 items-center justify-center gap-1 rounded-md border border-transparent px-1.5 text-xs leading-none tabular-nums hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+			class="inline-flex h-[30px] {compact || !running ? 'w-[32px]' : 'px-1.5'} shrink-0 items-center justify-center gap-1 rounded-md border border-transparent text-xs leading-none tabular-nums hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
 		>
-			<Network class="size-3.5" />{#if running > 0}<span>{running}</span>{/if}
+			<Network class="size-3.5" />{#if running > 0 && !compact}<span>{running}</span>{/if}
 		</Trigger>
 		{#if isMobile}
 			<Dialog.Content
@@ -261,7 +276,8 @@
 				side="top"
 				align="end"
 				aria-label={m.chat_subagent_management_label()}
-				getFocusReturnTarget={() => trigger}
+				customAnchor={overflowAnchor ?? undefined}
+				getFocusReturnTarget={() => overflowAnchor ?? trigger}
 				class="flex max-h-[min(24rem,var(--bits-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] flex-col gap-2 p-2"
 				onOpenAutoFocus={focusSearch}
 				{onCloseAutoFocus}

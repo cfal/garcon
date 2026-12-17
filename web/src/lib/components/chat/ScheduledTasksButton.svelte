@@ -11,7 +11,9 @@
 	import { recurringCadenceLabel, scheduledInstantLabel, scheduledPromptTitle } from '$lib/scheduling/schedule-labels';
 	import type { ScheduledPrompt } from '$shared/scheduled-prompts';
 
-	let { chatId, tasks, draft, isMobile }: {
+	let { chatId, tasks, draft, isMobile, compact = false, enabledCount }: {
+		compact?: boolean;
+		enabledCount?: number;
 		chatId: string;
 		tasks: readonly ScheduledPrompt[];
 		draft: boolean;
@@ -33,7 +35,7 @@
 	let restoreFocus = false;
 	let generation = 0;
 	const open = $derived(owner?.chatId === chatId && owner.mobile === isMobile);
-	const enabled = $derived(tasks.filter((task) => task.enabled).length);
+	const enabled = $derived(enabledCount ?? tasks.filter((task) => task.enabled).length);
 	const counts = $derived(m.chat_scheduled_tasks_counts({
 		enabled, paused: tasks.length - enabled, total: tasks.length,
 	}));
@@ -191,9 +193,9 @@
 		aria-label={m.chat_scheduled_tasks()}
 		aria-describedby={uid + '-count'}
 		title={counts}
-		class="inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md border border-transparent px-1.5 text-xs tabular-nums hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+		class="inline-flex h-[30px] {compact || !enabled ? 'w-[32px]' : 'px-1.5'} shrink-0 items-center justify-center gap-1 rounded-md border border-transparent text-xs tabular-nums hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
 	>
-		<CalendarClock class="size-3.5" />{#if enabled > 0}<span>{enabled}</span>{/if}
+		<CalendarClock class="size-3.5" />{#if enabled > 0 && !compact}<span>{enabled}</span>{/if}
 	</Trigger>
 	{#if isMobile}
 		<Dialog.Content

@@ -714,7 +714,7 @@
 	--composer-thinking-status-border: hsl(var(--composer-thinking-static-start));
 }
 
-[data-agents-trigger][data-agents-active] {
+:is([data-agents-trigger], [data-composer-overflow="tray"])[data-agents-active] {
 	border-color: hsl(var(--composer-thinking-static-start));
 	animation: none;
 }
@@ -728,7 +728,7 @@
 		--composer-thinking-status-border: hsl(var(--border));
 	}
 
-	:root:not([data-reduce-motion]) [data-agents-trigger][data-agents-active] {
+	:root:not([data-reduce-motion]) :is([data-agents-trigger], [data-composer-overflow="tray"])[data-agents-active] {
 		animation: composer-thinking-border-pulse var(--processing-pulse-duration)
 			var(--processing-motion-timing) infinite;
 	}

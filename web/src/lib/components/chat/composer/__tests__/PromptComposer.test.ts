@@ -1422,7 +1422,7 @@ describe('PromptComposer focus', () => {
 		expect(processingBar.parentElement?.className).toContain('z-10');
 		expect(processingBar.className).toContain('min-h-[56px]');
 		expect(processingBar.className).toContain('border-b-0');
-		expect(processingBar.className).toContain('pb-[20px]');
+		expect(processingBar.className).toContain('pb-[19px]');
 		expect(statusAnchor?.className).toContain('composer-thinking-active');
 
 		await rerender({
@@ -1442,7 +1442,7 @@ describe('PromptComposer focus', () => {
 		expect(idleBar.parentElement?.className).toContain('z-10');
 		expect(idleBar.className).toContain('min-h-[56px]');
 		expect(idleBar.className).toContain('border-b-0');
-		expect(idleBar.className).toContain('pb-[20px]');
+		expect(idleBar.className).toContain('pb-[19px]');
 		expect(statusAnchor?.className).not.toContain('composer-thinking-active');
 	});
 

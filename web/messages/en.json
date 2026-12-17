@@ -2305,6 +2305,7 @@
 	"chat_scheduled_tasks_create": "Create new task",
 	"chat_scheduled_tasks_draft": "Start this chat before scheduling a task.",
 	"chat_scheduled_tasks_editor_error": "The scheduled task editor could not be loaded. Try again.",
+	"chat_tray_more_actions": "More tray actions",
 	"scheduled_prompts_add_prompt": "Add Prompt",
 	"scheduled_prompts_description": "Send prompts automatically to new or existing chats.",
 	"scheduled_prompts_add_title": "Add Scheduled Prompt",
