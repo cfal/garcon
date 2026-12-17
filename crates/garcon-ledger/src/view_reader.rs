@@ -2,6 +2,7 @@ use std::{cell::Cell, error::Error, future::Future, rc::Rc};
 
 use futures::future::LocalBoxFuture;
 use garcon_base::{errors::NamedError, event_loop::EventLoopSteps};
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::{
     chat_view::{
         CHAT_MESSAGES_MAX_LIMIT, TranscriptAppend, TranscriptMessage, TranscriptPage,
@@ -16,7 +17,7 @@ use garcon_contract::{
 };
 use garcon_interface::domain_error::DomainError;
 pub use garcon_interface::domain_error::TranscriptHistoryUnavailableError;
-use garcon_js::{Number, is_safe_integer};
+use garcon_js::Number;
 use serde::Serialize;
 
 use crate::{
@@ -165,19 +166,17 @@ impl TranscriptViewReader {
     pub async fn page(
         &self,
         chat_id: &str,
-        limit: Number,
-        before_ordinal: Option<Number>,
+        limit: u64,
+        before_ordinal: Option<u64>,
         expected_view_id: Option<&str>,
         signal: Option<TranscriptReadSignal<'_>>,
     ) -> LedgerResult<TranscriptPage> {
-        let limit = limit.0;
-        let before = before_ordinal.map(|ordinal| ordinal.0);
-        if !is_safe_integer(limit) || !(1.0..=1000.0).contains(&limit) {
+        if !(1..=1000).contains(&limit) {
             return Err(type_error(
                 "Transcript page limit must be between 1 and 1000",
             ));
         }
-        if before.is_some_and(|ordinal| !is_safe_integer(ordinal) || ordinal < 1.0) {
+        if before_ordinal.is_some_and(|ordinal| JsSafeU64::new(ordinal).is_none() || ordinal == 0) {
             return Err(type_error(
                 "Transcript page cursor must be a positive integer",
             ));
@@ -190,13 +189,8 @@ impl TranscriptViewReader {
             }
             let pin = self.pin_current_view(&key, &view.view_id, signal).await?;
             check_signal(signal)?;
-            self.store.read_pinned_transcript_page(
-                &key,
-                &pin,
-                &view.view_id,
-                limit as u64,
-                before.map(|ordinal| ordinal as u64),
-            )
+            self.store
+                .read_pinned_transcript_page(&key, &pin, &view.view_id, limit, before_ordinal)
         }
         .await;
         result.map_err(translate_read_fence)
@@ -206,8 +200,8 @@ impl TranscriptViewReader {
         &self,
         chat_id: &str,
         view_id: &TranscriptViewId,
-        after_ordinal: Number,
-        through_ordinal: Option<Number>,
+        after_ordinal: u64,
+        through_ordinal: Option<u64>,
         signal: Option<TranscriptReadSignal<'_>>,
     ) -> LedgerResult<TranscriptReplayResult> {
         let result = async {
@@ -215,27 +209,25 @@ impl TranscriptViewReader {
             let key = self.capture_chat_key(chat_id)?;
             let view = self.adoption.ensure(&key, signal).await?;
             assert_expected_view(chat_id, view_id.as_str(), &view.view_id)?;
-            let after = after_ordinal.0;
-            if !is_safe_integer(after) || after < 0.0 {
+            let after = after_ordinal;
+            if JsSafeU64::new(after).is_none() {
                 return Err(invalid_replay(
                     "Transcript replay cursor must be a non-negative safe integer",
                 ));
             }
             let _pin = self.pin_current_view(&key, view_id, signal).await?;
             let high = self.store.high_watermark(chat_id)?.ordinal;
-            let through = through_ordinal.map_or(high as f64, |ordinal| ordinal.0);
-            if !is_safe_integer(through) || through < after {
+            let through = through_ordinal.unwrap_or(high);
+            if JsSafeU64::new(through).is_none() || through < after {
                 return Err(invalid_replay(
                     "Transcript replay watermark must not precede its cursor",
                 ));
             }
-            if through > high as f64 {
+            if through > high {
                 return Err(invalid_replay(
                     "Transcript replay watermark is ahead of the current view",
                 ));
             }
-            let after = after as u64;
-            let through = through as u64;
             let rows = self.store.replay_rows(
                 chat_id,
                 view_id,

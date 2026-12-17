@@ -8,7 +8,6 @@ use garcon_contract::{
     transcript_anchor_page::TranscriptAnchorRequest,
 };
 use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
-use garcon_js::Number;
 use garcon_ledger::{
     store::{LedgerAdmissionError, LedgerKeyError, TranscriptReadSignal},
     view_reader::{HistoryPinError, TranscriptAnchorRead, TranscriptViewReader},
@@ -68,8 +67,8 @@ impl TranscriptPageReader for TranscriptViewReader {
     ) -> ExecutorResult<TranscriptPage> {
         self.page(
             chat_id,
-            Number(limit as f64),
-            before_ordinal.map(|ordinal| Number(ordinal as f64)),
+            limit,
+            before_ordinal,
             expected_transcript_view_id,
             Some(TranscriptReadSignal::new(signal)),
         )

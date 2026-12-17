@@ -23,7 +23,6 @@ use garcon_contract::{
 };
 use garcon_interface::domain_error::as_domain_error;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::Number;
 use garcon_ledger::{
     reload::{ReloadWorkPanic, TranscriptReloadOptions, TranscriptReloadService},
     view_reader::TranscriptViewReader,
@@ -203,9 +202,7 @@ impl ChatReloadHandler {
             )
             .await?;
         garcon_base::panic_containment::test_fault::maybe_panic("ws.chat.reload.readback");
-        self.reader
-            .page(chat_id, Number(100.0), None, None, None)
-            .await
+        self.reader.page(chat_id, 100, None, None, None).await
     }
 
     pub(super) fn cancel(&self, peer: &Rc<PrimaryPeer>, chat_id: &str, request_id: &str) {
