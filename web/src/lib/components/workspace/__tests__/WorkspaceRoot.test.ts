@@ -283,6 +283,8 @@ function installContext({
 		releaseWindowPointerInteraction: vi.fn(),
 		cancelWindowPointerInteraction: vi.fn(),
 		focusSurface,
+		isOtherTabsCloseBlocked: () => true,
+		closeOtherTabs: vi.fn(async () => false),
 		isOtherWindowsCloseBlocked: () => true,
 		closeOtherWindows: vi.fn(async () => false),
 		isWindowCloseBlocked: (windowId: WorkspaceWindowId) =>

@@ -1570,6 +1570,7 @@ describe('Chromium workspace windows', () => {
         'move-new-right',
         'move-new-top',
         'move-new-bottom',
+        'close-other-tabs',
         'close-other-windows',
         'close-tab',
       ]);
@@ -2059,6 +2060,34 @@ describe('Chromium workspace windows', () => {
     }
   });
 
+  test('closes only sibling tabs from the window menu', async () => {
+    await withChromiumFixture('workspace-close-other-tabs', async (fixture) => {
+      const { page } = fixture;
+      await createGitFixture(fixture.integration.dirs.project);
+      await openChat(fixture, await createChat(fixture, 'Synthetic close-other-tabs fixture'));
+      const windowId = await page
+        .locator('[data-workspace-window-current="true"]')
+        .getAttribute('data-workspace-window-id');
+      if (!windowId) throw new Error('Missing Chat window');
+      const filesWindowId = await canonicalFilesWindowId(page);
+      const tabs = page.locator(`[data-workspace-window-tabs="${windowId}"] [role="tab"]`);
+      const trigger = page.locator(`[data-workspace-window-menu-trigger="${windowId}"]`);
+      const action = page.getByRole('menuitem', { name: 'Close all other tabs', exact: true });
+      await openWindowTab(page, windowId, 'Open Chat Map');
+      await openWindowTab(page, windowId, 'Open Compare');
+      await browserExpect(tabs).toHaveCount(3);
+      await page.locator(`[id="${windowId}-tab-chat-view:${windowId}"]`).click();
+      await trigger.click();
+      await action.click();
+      await browserExpect(tabs).toHaveCount(1);
+      await browserExpect(tabs).toHaveAttribute('id', `${windowId}-tab-chat-view:${windowId}`);
+      expect(await canonicalFilesWindowId(page)).toBe(filesWindowId);
+      await trigger.click();
+      await browserExpect(action).toBeDisabled();
+      fixture.assertNoBrowserErrors();
+    });
+  });
+
   test('closes all other windows from the menu and persists the kept window', async () => {
     await withChromiumFixture('workspace-close-other-windows', async (fixture) => {
       const { page } = fixture;
@@ -2092,7 +2121,7 @@ describe('Chromium workspace windows', () => {
             'data-workspace-window-tab-action',
           ),
         ),
-      ).toBe('move-new-bottom');
+      ).toBe('close-other-tabs');
       await action.click();
       await page.waitForFunction(
         () => document.querySelectorAll('[data-workspace-window-id]').length === 1,

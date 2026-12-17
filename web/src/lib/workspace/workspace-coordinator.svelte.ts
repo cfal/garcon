@@ -51,7 +51,11 @@ import type { ChatSurfaceTransferPort } from './chat-surface-transfer.js';
 import { WorkspacePresentationController } from './workspace-presentation-controller.svelte.js';
 import { WorkspaceTabMovementService } from './workspace-tab-movement-service.js';
 import { WorkspaceWindowDestructionService } from './workspace-window-destruction-service.js';
-import { disposeClosedSurface, prepareSurfaceClose } from './workspace-surface-lifecycle.js';
+import {
+	disposeClosedSurface,
+	prepareSurfaceClose,
+	surfaceCloseMutation,
+} from './workspace-surface-lifecycle.js';
 import { type DelegatePlacement, WorkspaceChatPlacementService } from './workspace-chat-placement.js';
 import {
 	clampWorkspacePartitionRatio,
@@ -370,6 +374,10 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		return this.windowCount === 1 || this.#windowDestruction.isWindowBlocked(windowId);
 	}
 
+	isOtherTabsCloseBlocked(windowId: WorkspaceWindowId, surfaceId: string): boolean {
+		return this.#windowDestruction.isOtherTabsBlocked(windowId, surfaceId);
+	}
+
 	isOtherWindowsCloseBlocked(windowId: WorkspaceWindowId): boolean {
 		return this.#windowDestruction.isOtherWindowsBlocked(windowId);
 	}
@@ -579,10 +587,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 					removalBlocked = true;
 					return [];
 				}
-				const removalMutation: WorkspaceLayoutMutation =
-					surface.type === 'terminal'
-						? { type: 'unplace-terminal', terminalId: surface.terminalId }
-						: { type: 'remove-surface', surfaceId };
+				const removalMutation = surfaceCloseMutation(surface);
 				const mutations: WorkspaceLayoutMutation[] = [removalMutation];
 				if (this.isMobile && latest.mobileActiveSurfaceId === surfaceId) {
 					const fallback = this.#presentation.resolveMobileReturn(
@@ -632,6 +637,10 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 
 	async closeWindow(windowId: WorkspaceWindowId): Promise<boolean> {
 		return this.#windowDestruction.close(windowId);
+	}
+
+	closeOtherTabs(windowId: WorkspaceWindowId, surfaceId: string): Promise<boolean> {
+		return this.#windowDestruction.closeOtherTabs(windowId, surfaceId);
 	}
 
 	async closeOtherWindows(windowId: WorkspaceWindowId): Promise<boolean> {
