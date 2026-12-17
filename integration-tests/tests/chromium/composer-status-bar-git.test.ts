@@ -85,10 +85,11 @@ test('Composer status bar shows the path during repository classification and ke
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       const idleBox = await composer.boundingBox();
       const buttonBox = await gitButton.boundingBox();
-      if (!idleBox || !buttonBox) throw new Error('Missing idle geometry');
-      const inset = idleBox.x + idleBox.width - buttonBox.x - buttonBox.width;
-      expect(inset).toBeGreaterThan(10);
-      expect(inset).toBeLessThan(19);
+      const toolbar = await composer.locator('[data-composer-toolbar]').boundingBox();
+      const path = await page.locator('[data-composer-project-path]:visible').boundingBox();
+      if (!idleBox || !buttonBox || !toolbar || !path) throw new Error('Missing idle geometry');
+      expect(path.x).toBeCloseTo(toolbar.x, 1);
+      expect(buttonBox.x + buttonBox.width).toBeCloseTo(toolbar.x + toolbar.width, 1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       const idleScreenshot = join(integration.dirs.root, `composer-status-bar-idle-${width}.png`);
       await page.screenshot({ path: idleScreenshot });
@@ -110,6 +111,9 @@ test('Composer status bar shows the path during repository classification and ke
         const stopBox = await stop.boundingBox();
         if (!runningGit || !stopBox) throw new Error('Missing running geometry');
         expect(runningGit.x + runningGit.width).toBeLessThan(stopBox.x);
+        const status = await page.locator('[data-slot="loading-status-spinner"]:visible').locator('..').boundingBox();
+        expect(status?.x).toBeCloseTo(toolbar.x, 1);
+        expect(stopBox.x + stopBox.width).toBeCloseTo(toolbar.x + toolbar.width, 1);
         expect((await composer.boundingBox())?.y).toBe(idleBox.y);
         await browserExpect(input).toBeFocused();
         await browserExpect(input).toHaveValue('Retained draft');
