@@ -50,7 +50,7 @@
 					class={cn(
 						'pointer-events-auto flex items-center gap-1.5 border border-border px-3 pt-[7px] @[28rem]/tray:gap-3 @[28rem]/tray:px-4',
 						ownsComposer
-							? 'min-h-[56px] rounded-t-2xl border-b-0 pb-[20px]'
+							? 'min-h-[56px] rounded-t-2xl pb-[19px]'
 							: 'min-h-[44px] rounded-2xl pb-[7px]',
 						processing ? 'bg-chat-thinking' : 'bg-card',
 					)}
