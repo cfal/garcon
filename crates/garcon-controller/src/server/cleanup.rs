@@ -68,7 +68,7 @@ pub(super) struct ControllerResources {
     pub(super) ledger_retirement: Option<LedgerRetirement>,
     pub(super) search_retirement: Option<SearchRetirement>,
     #[cfg(test)]
-    pub test: super::ControllerTestHooks,
+    pub(super) test: super::tests::ResourceObservations,
     pub(super) timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
 }
 

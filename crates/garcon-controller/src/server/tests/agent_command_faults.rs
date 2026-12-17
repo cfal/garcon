@@ -92,7 +92,7 @@ use crate::{
 };
 
 use super::{
-    Controller, ControllerResources, ControllerTestHooks, bind_listener, config,
+    Controller, ControllerOptions, ControllerResources, bind_listener, config, for_test,
     hold_metadata_repair,
 };
 use provider::{AGENT, Local, MODEL, Provider, session, settings};
@@ -130,14 +130,14 @@ async fn probe_fixture_writer(store: &Rc<TranscriptLedgerStore>, chat: &str) -> 
     store.probe_existing_pinned(&key).await.unwrap().unwrap()
 }
 
-async fn start_with_hooks(
+async fn start_local_fixture(
     config: ServerConfig,
     local: Rc<dyn ExecutionRuntimeApi>,
-    hooks: ControllerTestHooks,
+    transport: Option<crate::telegram::TelegramTransport>,
 ) -> Controller {
-    Controller::start_with_test_hooks(config, Some(local), hooks)
-        .await
-        .unwrap()
+    let mut options = for_test(ControllerOptions::with_local_runtime(config, local));
+    options.telegram_transport = transport;
+    Controller::start_with(options).await.unwrap()
 }
 
 struct Fixture {
@@ -155,14 +155,18 @@ impl Fixture {
         Self::open_using(with_session, Rc::new(Provider::default())).await
     }
 
-    async fn open_with_hooks(with_session: bool, hooks: ControllerTestHooks) -> Self {
-        Self::open_with_resources(
+    async fn open_with_telegram(
+        with_session: bool,
+        transport: crate::telegram::TelegramTransport,
+    ) -> Self {
+        Self::open_configured(
             tempfile::tempdir().unwrap(),
             with_session,
             Rc::new(Provider::default()),
             None,
             None,
-            ControllerResources::with_test_hooks(hooks),
+            ControllerResources::default(),
+            Some(transport),
         )
         .await
     }
@@ -209,8 +213,29 @@ impl Fixture {
         with_session: bool,
         provider: Rc<Provider>,
         target: Option<(&Rc<Provider>, &str)>,
+        phases: Option<&mut WatchdogPhases>,
+        resources: ControllerResources,
+    ) -> Self {
+        Self::open_configured(
+            root,
+            with_session,
+            provider,
+            target,
+            phases,
+            resources,
+            None,
+        )
+        .await
+    }
+
+    async fn open_configured(
+        root: tempfile::TempDir,
+        with_session: bool,
+        provider: Rc<Provider>,
+        target: Option<(&Rc<Provider>, &str)>,
         mut phases: Option<&mut WatchdogPhases>,
         resources: ControllerResources,
+        transport: Option<crate::telegram::TelegramTransport>,
     ) -> Self {
         let mut config = config(root.path());
         config.bind_address = "127.0.0.1".into();
@@ -236,15 +261,12 @@ impl Fixture {
         } else {
             Rc::new(local)
         };
-        let controller = Box::pin(Controller::start_with_resources(
-            config,
-            async move |_| Ok(Some(local)),
-            resources,
-            Rc::new(create_logger("server")),
-            bind_listener,
-        ))
-        .await
-        .unwrap();
+        let mut options = ControllerOptions::with_local_runtime(config, local);
+        options.resources = resources;
+        options.telegram_transport = transport;
+        let controller = Box::pin(Controller::start_with(for_test(options)))
+            .await
+            .unwrap();
         if let Some(phases) = phases.as_deref_mut() {
             phases.enter("write and flush fixture registry");
         }

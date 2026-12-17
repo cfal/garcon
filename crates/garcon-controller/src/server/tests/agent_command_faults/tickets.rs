@@ -56,10 +56,7 @@ async fn held_ticket_commit_leaves_other_requests_live_and_publishes_after_disco
             options.auth_disabled = true;
             let workspace = PathBuf::from(&options.workspace_dir);
             seed_ticket_chat(&workspace).await;
-            let controller =
-                Controller::start_with_test_hooks(options, None, ControllerTestHooks::default())
-                    .await
-                    .unwrap();
+            let controller = Controller::start_for_test(options).await.unwrap();
             let mut commit = test_fault::hold(
                 TICKETS_BEFORE_COMMIT,
                 &realpath(&workspace).await.unwrap().join("tickets.sqlite"),
@@ -139,7 +136,7 @@ async fn shutdown_keeps_the_workspace_lease_under_an_admitted_private_cli_ticket
             let workspace = PathBuf::from(&options.workspace_dir);
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
             let controller =
-                Controller::start_with_test_hooks(options, None, ControllerTestHooks::default())
+                Controller::start_for_test(options)
                     .await
                     .unwrap();
             let mut commit = test_fault::hold(

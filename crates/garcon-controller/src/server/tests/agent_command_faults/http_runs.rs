@@ -1062,10 +1062,10 @@ async fn handoff_details_expose_ledger_metadata_only_after_startup_repair() {
             let base = root.path().to_str().unwrap().to_owned();
             config.project_base_path = base.clone();
             let repair = hold_metadata_repair(root.path()).await;
-            let restarted = start_with_hooks(
+            let restarted = start_local_fixture(
                 config,
                 Rc::new(Local::new(base, &provider).with_agent(&target, "codex")),
-                ControllerTestHooks::default(),
+                None,
             )
             .await;
             let details = async || {

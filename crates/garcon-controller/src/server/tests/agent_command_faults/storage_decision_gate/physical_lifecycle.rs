@@ -177,7 +177,7 @@ pub(super) async fn start_managed_with_provider(
     let local = configure(Local::new(config.project_base_path.clone(), provider))
         .with_agent(&Rc::new(Provider::default()), "codex");
     let mut resources = ControllerResources::default();
-    resources.test.ledger_connection_cache_size = Some(cache_size);
+    resources.test.startup.ledger_connection_cache_size = Some(cache_size);
     Controller::start_with_resources(
         config,
         async move |_| Ok(Some(Rc::new(local) as Rc<dyn ExecutionRuntimeApi>)),
