@@ -22,6 +22,15 @@ describe('quick tray layout', () => {
 		expect([...measure(width).folded]).toEqual(folded);
 	});
 
+	it('waits for actual dimensions before showing variable-width labels', () => {
+		expect(measure(0).full.size).toBe(0);
+		const unmeasured = fitComposerStatusBar({
+			width: 400, visible: processing, processing: true, loading: false, rem: 16,
+			fullWidths: { tasks: 32, agents: 32, commit: 0, stop: 0 },
+		});
+		expect([...unmeasured.full]).toEqual(['tasks', 'agents']);
+	});
+
 	it('spends spare width on counts before large stats', () => {
 		expect([...measure(192).full]).toEqual([]);
 		expect([...measure(208).full]).toEqual(['tasks', 'agents']);

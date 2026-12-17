@@ -20,10 +20,10 @@ export function fitComposerStatusBar({ width, rem, loading, processing, visible,
 	const candidates = foldOrder.filter((id) => visible[id]);
 	const folded = new Set<Foldable>();
 	const full = new Set<Action>();
-	const available = width > 0 ? width : Infinity;
+	if (width <= 0) return { folded, full, hideLoader: false };
 	const status = processing ? 5 * rem + gap : 0;
 	const loader = loading ? rem + gap : 0;
-	let remaining = available - status - loader - slots(count);
+	let remaining = width - status - loader - slots(count);
 
 	if (remaining < 0 && candidates.length >= 2) {
 		for (const id of candidates) {
@@ -36,7 +36,9 @@ export function fitComposerStatusBar({ width, rem, loading, processing, visible,
 	const hideLoader = loading && processing && remaining + status < rem + gap;
 	for (const id of ['tasks', 'agents', 'stop', 'commit'] as const) {
 		if (!visible[id] || (id !== 'tasks' && id !== 'stop' && folded.has(id))) continue;
-		const extra = Math.max(0, (fullWidths[id] ?? Infinity) - icon);
+		const measured = fullWidths[id];
+		if (!measured) continue;
+		const extra = Math.max(0, measured - icon);
 		if (extra <= remaining) {
 			full.add(id);
 			remaining -= extra;

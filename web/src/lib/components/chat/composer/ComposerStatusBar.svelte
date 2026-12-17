@@ -123,10 +123,10 @@
 	const layout = $derived(fitComposerStatusBar({
 		width, rem, visible, processing: !!processing?.isVisible, loading: !!loading,
 		fullWidths: {
-			tasks: tasksWidth + 2 * rem + 3,
-			agents: agentsWidth + 2 * rem + 3,
-			stop: stopWidth + 2.375 * rem + 3,
-			commit: commitWidth + 1.25 * rem + 3,
+			tasks: taskCount && tasksWidth ? tasksWidth + 2 * rem + 3 : 0,
+			agents: agentCounts?.running && agentsWidth ? agentsWidth + 2 * rem + 3 : 0,
+			stop: stopWidth && stopWidth + 2.375 * rem + 3,
+			commit: commitWidth && commitWidth + 1.25 * rem + 3,
 		},
 	}));
 	const { full, folded } = $derived(layout);
@@ -148,6 +148,8 @@
 		close();
 	});
 	$effect.pre(() => {
+		if (!visible.commit || folded.has('commit')) commitWidth = 0;
+		if (!stop) stopWidth = 0;
 		const ids = [...folded];
 		if (row) void retainComposerToolbarFocus(row, () => ids, (_, afterClose) => menu.closeThen(afterClose));
 		if (!ids.length) menu.setOpen(false);
