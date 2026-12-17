@@ -1384,7 +1384,7 @@ fn ticket_commands_recordings() {
 #[test]
 fn ticket_query_recordings() {
     use garcon_contract::ticket_query::*;
-    assert_recording("ticket-query", |function, args| {
+    assert_recording_with_wildcards("ticket-query", 201, |function, args| {
         let value = unknown(function, args.first())?;
         let value = value.as_ref();
         match function {
@@ -1999,7 +1999,7 @@ fn chat_row_contracts_recordings() {
     use garcon_contract::chat_row_contracts::*;
     use garcon_contract::command_request_validation::CommandRequestValidationError;
 
-    assert_recording("chat-row-contracts", |function, args| {
+    assert_recording_with_wildcards("chat-row-contracts", 47, |function, args| {
         let value = unknown(function, args.first())?;
         let error = |error: CommandRequestValidationError| {
             CaseError::new("CommandRequestValidationError", error.message)
@@ -2027,7 +2027,7 @@ fn chat_row_contracts_recordings() {
 fn auth_recordings() {
     use garcon_contract::auth::*;
 
-    assert_recording("auth", |function, args| {
+    assert_recording_with_wildcards("auth", 102, |function, args| {
         let value = unknown(function, args.first())?;
         let error = |error: AuthValidationError| CaseError::new("Error", error.to_string());
         Ok(match function {

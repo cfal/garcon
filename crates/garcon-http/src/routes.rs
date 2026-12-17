@@ -41,6 +41,8 @@ pub mod prompt_refinement;
 pub mod pull_request_browser;
 pub mod pull_request_reviews_worker;
 pub mod pull_request_triggers;
+#[cfg(test)]
+mod recorded_refusals;
 pub mod saved_searches;
 pub mod scheduled_prompts;
 pub mod script_permissions;

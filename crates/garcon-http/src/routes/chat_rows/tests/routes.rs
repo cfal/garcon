@@ -398,3 +398,24 @@ async fn forwarded_row_appends_answer_like_the_synthetic_requests_they_replace()
     );
     assert_eq!(reply["transcriptViewId"], "cancelled");
 }
+
+#[tokio::test]
+async fn recorded_row_refusals_never_dispatch() {
+    let routes = chat_row_routes(
+        async |_, _| panic!("invalid chat dispatched"),
+        async |_, _, _| panic!("invalid mutation dispatched"),
+    );
+    for (_, input) in crate::routes::recorded_refusals::inputs(
+        "chat-row-contracts",
+        &[("parseAddChatRowRequest", 47)],
+    ) {
+        let (status, body) = call(&routes, Method::POST, "", input.clone()).await;
+        let (forwarded, _, other) =
+            post_forwarded(&routes, input.into(), CancellationToken::new()).await;
+        for (status, body) in [(status, body), (forwarded, other)] {
+            assert_eq!(status, 400);
+            assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+            assert_eq!(body["success"], false);
+        }
+    }
+}
