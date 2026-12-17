@@ -4,7 +4,6 @@
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { DropTargetRecord, Input } from '@atlaskit/pragmatic-drag-and-drop/types';
-	import type { Edge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/types';
 	import { getAppShell, getWorkspaceWindowDnd } from '$lib/context';
 	import SidebarProjectHeaderRow from './SidebarProjectHeaderRow.svelte';
 	import SidebarExecutorHeaderRow from './SidebarExecutorHeaderRow.svelte';
@@ -104,11 +103,10 @@
 	const desktopBottomPadding = 16;
 	const mobileBottomPadding = 112;
 
-	let activeDrop = $state<{ chatId: string; edge: Edge | null } | null>(null);
+	let activeDrop = $state.raw<SidebarDropInstruction | null>(null);
 	let draggingChatId = $state<string | null>(null);
 	let dragScopeKey: string | null = null;
 	let listWidth = $state(0);
-	let lastValidDrop: SidebarDropInstruction | null = null;
 	let separatorPixelRatio = $state(1);
 	let pendingRecenter = $state<string | null>(null);
 	let bottomPadding = $derived(isMobile ? mobileBottomPadding : desktopBottomPadding);
@@ -133,9 +131,10 @@
 		hidesIdleDelegatedChats(displayOptions) ? filteredMoveBoundaryLabels() : moveBoundaryLabels,
 	);
 	const indicatorIndex = $derived.by(() => {
-		if (!activeDrop) return -1;
-		let index = rows.findIndex((row) => row.type === 'chat' && row.chat.id === activeDrop!.chatId);
-		if (index < 0 || activeDrop.edge !== 'bottom') return index;
+		const drop = activeDrop;
+		if (!drop) return -1;
+		let index = rows.findIndex((row) => row.type === 'chat' && row.chat.id === drop.targetChatId);
+		if (index < 0 || drop.closestEdge === 'top') return index;
 		const depth = rows[index].depth;
 		while (index + 1 < rows.length && rows[index + 1].depth > depth) index++;
 		return index;
@@ -163,7 +162,10 @@
 				reorder.cancel();
 				touchPress.cancel();
 				activeDrop = null;
-				lastValidDrop = null;
+			});
+		} else {
+			untrack(() => {
+				if (activeDrop) applySidebarDropInstruction(activeDrop);
 			});
 		}
 	});
@@ -222,7 +224,10 @@
 		return null;
 	});
 
+	let hadPendingMove = false;
 	$effect.pre(() => {
+		const preserveScrollOffset = hadPendingMove !== reorder.hasPendingMove;
+		hadPendingMove = reorder.hasPendingMove;
 		const nextRows = rows;
 		const chatItemLayout = displayOptions.chatItemLayout;
 		const showProjectPath = displayOptions.showProjectPath;
@@ -237,6 +242,7 @@
 				chatFontScale,
 				rowHeight: explicitRowHeight,
 				overscan: rowOverscan,
+				preserveScrollOffset,
 			}),
 		);
 	});
@@ -275,7 +281,6 @@
 		activeDrop = null;
 		draggingChatId = null;
 		dragScopeKey = null;
-		lastValidDrop = null;
 	}
 
 	function startSidebarDrag(row: SidebarVirtualChatRow): void {
@@ -317,7 +322,7 @@
 		sourceData: SidebarChatDragData,
 		context: SidebarPointDropContext,
 	): SidebarDropInstruction | null {
-		return sidebarFallbackDropInstruction(sourceData, context, lastValidDrop, rows);
+		return sidebarFallbackDropInstruction(sourceData, context, activeDrop);
 	}
 
 	function applySidebarDropInstruction(instruction: SidebarDropInstruction): void {
@@ -333,19 +338,18 @@
 			clearDropPreview();
 			return;
 		}
-		activeDrop = { chatId: instruction.targetChatId, edge: instruction.closestEdge };
-		reorder.preview({
+		const valid = reorder.preview({
 			list: instruction.sourceList,
 			sourceChatId: instruction.sourceChatId,
 			targetChatId: instruction.targetChatId,
 			closestEdge: instruction.closestEdge,
 		});
+		activeDrop = valid ? instruction : null;
 	}
 
 	function clearDropPreview(): void {
 		reorder.clearPreview();
 		activeDrop = null;
-		lastValidDrop = null;
 	}
 
 	function persistReorderRequest(request: SidebarChatReorderRequest | null): void {
@@ -364,10 +368,7 @@
 			clearDropPreview();
 			return;
 		}
-		if (context.kind === 'compatible-row') {
-			lastValidDrop = instruction;
-			applySidebarDropInstruction(instruction);
-		}
+		applySidebarDropInstruction(instruction);
 	}
 
 	function previewSidebarDrop(
@@ -388,7 +389,6 @@
 			return;
 		}
 
-		lastValidDrop = instruction;
 		applySidebarDropInstruction(instruction);
 	}
 
@@ -492,7 +492,6 @@
 			reorder.begin(source.list, source.chatId, {
 				ids: chatRowForId(source.chatId)?.reorderScopeIds ?? [source.chatId],
 			});
-			workspaceChatDrag.begin(source.chatId);
 		},
 		onMove: previewPointDrop,
 		onFinish(source, x, y) {
@@ -504,12 +503,10 @@
 			} else {
 				reorder.cancel();
 			}
-			workspaceChatDrag.endIfOwned(source.chatId);
 			clearDragPresentation();
 		},
-		onCancel(source) {
+		onCancel() {
 			reorder.cancel();
-			workspaceChatDrag.endIfOwned(source.chatId);
 			clearDragPresentation();
 		},
 	});
@@ -647,8 +644,8 @@
 				{#if virtualItem.index === indicatorIndex}
 					<div
 						class="pointer-events-none absolute inset-x-2 z-20 h-0.5 bg-primary"
-						class:top-0={activeDrop?.edge === 'top'}
-						class:bottom-0={activeDrop?.edge !== 'top'}
+						class:top-0={activeDrop?.closestEdge === 'top'}
+						class:bottom-0={activeDrop?.closestEdge !== 'top'}
 						data-sidebar-branch-drop-indicator
 					></div>
 				{/if}

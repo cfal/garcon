@@ -10,7 +10,6 @@ import type { Edge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/types';
 import {
 	buildSidebarChatOrderMap,
 	buildSidebarChatListProjection,
-	buildSidebarRowModel,
 	type SidebarRowModelInput,
 } from './sidebar-row-model';
 import type { SidebarChatOrderMap, SidebarVirtualChatRow } from './sidebar-virtual-chat-list';
@@ -82,14 +81,8 @@ export class SidebarOrderController {
 		presentationKey: string;
 		placement: RelativeChatOrderPlacement | null;
 	} | null>(null);
+	#dragPeers = $derived(this.#drag && this.#visibleScopeIds(this.#drag.scopeKey));
 	#disposed = false;
-	#canonicalRows = $derived.by(
-		() =>
-			buildSidebarRowModel({
-				...this.#deps.input,
-				orders: buildSidebarChatOrderMap(this.#deps.input.allChats),
-			}).rows,
-	);
 	projection = $derived.by(() =>
 		buildSidebarChatListProjection({ ...this.#deps.input, orders: this.orders }),
 	);
@@ -105,6 +98,9 @@ export class SidebarOrderController {
 	}
 	get dragPresentationChanged(): boolean {
 		return this.#drag !== null && this.#drag.presentationKey !== presentationKey(this.#deps.input);
+	}
+	get hasPendingMove(): boolean {
+		return this.#pending !== null;
 	}
 	get busy(): boolean {
 		return this.#phase !== 'idle';
@@ -125,16 +121,6 @@ export class SidebarOrderController {
 				request.placement,
 			);
 		}
-		if (
-			this.#drag?.placement &&
-			!this.dragPresentationChanged &&
-			this.#liveScope(this.#drag)?.includes(this.#drag.placement.referenceChatId)
-		)
-			orders[this.#drag.list] = applySidebarRelativeMove(
-				orders[this.#drag.list],
-				this.#drag.chatId,
-				this.#drag.placement,
-			);
 		return orders;
 	}
 
@@ -142,7 +128,7 @@ export class SidebarOrderController {
 		if (this.#disposed || this.busy || this.#drag || !scope.ids.includes(chatId)) return;
 		const input = this.#deps.input;
 		if (input.sortMode !== 'manual') return;
-		const row = this.#canonicalChatRow(list, chatId);
+		const row = this.#chatRow(list, chatId);
 		if (!row?.reorderScopeIds.includes(chatId)) return;
 		this.#drag = {
 			list,
@@ -158,28 +144,20 @@ export class SidebarOrderController {
 		sourceChatId: string;
 		targetChatId: string;
 		closestEdge: Edge | null;
-	}): void {
+	}): boolean {
 		const drag = this.#drag;
-		if (!drag || drag.chatId !== input.sourceChatId || drag.list !== input.list) return;
-		if (
-			this.dragPresentationChanged ||
-			drag.chatId === input.targetChatId ||
-			!this.#liveScope(drag)?.includes(input.targetChatId)
-		) {
-			drag.placement = null;
-			return;
-		}
-		const position = input.closestEdge === 'top' ? 'before' : 'after';
-		if (
-			drag.placement?.referenceChatId === input.targetChatId &&
-			drag.placement.position === position
-		)
-			return;
-		drag.placement = {
+		if (!drag || drag.chatId !== input.sourceChatId || drag.list !== input.list) return false;
+		const placement: RelativeChatOrderPlacement = {
 			kind: 'relative',
 			referenceChatId: input.targetChatId,
-			position,
+			position: input.closestEdge === 'top' ? 'before' : 'after',
 		};
+		if (!this.#valid({ ...drag, placement })) {
+			drag.placement = null;
+			return false;
+		}
+		drag.placement = placement;
+		return true;
 	}
 
 	clearPreview(): void {
@@ -210,7 +188,7 @@ export class SidebarOrderController {
 		boundary: 'start' | 'end';
 	}): SidebarChatReorderRequest | null {
 		if (this.busy || this.#drag) return null;
-		const row = this.#canonicalChatRow(input.list, input.chatId);
+		const row = this.#chatRow(input.list, input.chatId);
 		if (!row) return null;
 		const ids = row.reorderScopeIds;
 		const anchor = input.boundary === 'start' ? ids[0] : ids.at(-1);
@@ -231,7 +209,7 @@ export class SidebarOrderController {
 		offset: -1 | 1;
 	}): SidebarChatReorderRequest | null {
 		if (this.busy || this.#drag) return null;
-		const row = this.#canonicalChatRow(input.list, input.chatId);
+		const row = this.#chatRow(input.list, input.chatId);
 		if (!row) return null;
 		const ids = row.reorderScopeIds;
 		const index = ids.indexOf(input.chatId);
@@ -255,15 +233,17 @@ export class SidebarOrderController {
 		return this.finish(input.list);
 	}
 
-	#canonicalChatRow(list: PersistedChatOrderGroup, chatId: string): SidebarVirtualChatRow | null {
-		const row = this.#canonicalRows.find((row) => row.type === 'chat' && row.chat.id === chatId);
+	#chatRow(list: PersistedChatOrderGroup, chatId: string): SidebarVirtualChatRow | null {
+		const row = this.projection.rowModel.rows.find(
+			(row) => row.type === 'chat' && row.chat.id === chatId,
+		);
 		return row?.type === 'chat' && row.list === list ? row : null;
 	}
 
 	#liveScope(
 		source: Pick<SidebarChatReorderRequest, 'chatId' | 'list' | 'scopeKey'>,
 	): readonly string[] | null {
-		const row = this.#canonicalChatRow(source.list, source.chatId);
+		const row = this.#chatRow(source.list, source.chatId);
 		if (
 			!row ||
 			row.reorderScopeKey !== source.scopeKey ||
@@ -274,7 +254,7 @@ export class SidebarOrderController {
 	}
 
 	#visibleScopeIds(scopeKey: string): string[] {
-		return this.#canonicalRows.flatMap((row) =>
+		return this.projection.rowModel.rows.flatMap((row) =>
 			row.type === 'chat' && row.reorderScopeKey === scopeKey ? [row.chat.id] : [],
 		);
 	}
@@ -282,7 +262,7 @@ export class SidebarOrderController {
 	#valid(request: SidebarChatReorderRequest): boolean {
 		if (request.presentationKey !== presentationKey(this.#deps.input)) return false;
 		if (!this.#liveScope(request)?.includes(request.placement.referenceChatId)) return false;
-		const ids = this.#visibleScopeIds(request.scopeKey);
+		const ids = this.#dragPeers ?? this.#visibleScopeIds(request.scopeKey);
 		const source = ids.indexOf(request.chatId);
 		const target = ids.indexOf(request.placement.referenceChatId);
 		if (target < 0 || source === target) return false;

@@ -138,6 +138,7 @@ interface RelativeDrag {
 async function previewRelativeDrag(page: Page, input: RelativeDrag): Promise<void> {
   const source = page.locator(`[data-sidebar-virtual-row="${input.sourceId}"]`);
   const target = page.locator(`[data-sidebar-virtual-row="${input.targetId}"]`);
+  const originalOrder = await sidebarOrder(page);
   await source.hover();
   const targetBox = await target.boundingBox();
   if (!targetBox) throw new Error('Missing sidebar drag geometry.');
@@ -150,6 +151,7 @@ async function previewRelativeDrag(page: Page, input: RelativeDrag): Promise<voi
   );
   await page.locator(`[data-sidebar-virtual-row="${input.sourceId}"].opacity-45`).waitFor();
   await page.locator('[data-sidebar-branch-drop-indicator]').waitFor();
+  expect(await sidebarOrder(page)).toEqual(originalOrder);
 }
 
 async function dragRelative(page: Page, input: RelativeDrag): Promise<ReorderChatResponse> {
@@ -380,6 +382,46 @@ describe('Chromium sidebar chat reorder', () => {
       await expectRelativeDrag(fixture, original, [], {
         sourceId: move.sourceId, targetId: move.targetId, position: 'after',
       });
+    });
+  }, 120_000);
+
+  test('keeps the viewport fixed when moving the first visible chat down and back', async () => {
+    await withSidebarChromiumFixture('sidebar-overflow-reorder', async (fixture) => {
+      const { page, integration } = fixture;
+      await page.setViewportSize({ width: 1280, height: 640 });
+      await page.addInitScript(seedLocalSettings, {
+        sidebarSortMode: 'manual',
+        sidebarNestDelegatedChats: false,
+      });
+      await createChats(integration, 16);
+      const original = await normalOrder(integration);
+      await page.goto(`${integration.garcon.baseUrl}/chat/${original[0]}`);
+      const viewport = page.locator('[data-scroll-area-viewport]').filter({
+        has: page.locator('[data-sidebar-virtual-list]'),
+      });
+      await page.locator(CHAT_ROW_SELECTOR).first().waitFor();
+      expect(await viewport.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+      for (const edge of ['bottom', 'top'] as const) {
+        const sourceId = original[0]!;
+        const targetId = edge === 'bottom' ? original[2]! : original[1]!;
+        const [refresh] = await Promise.all([
+          page.waitForResponse((response) =>
+            response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/v1/chats',
+          ),
+          dragRelative(page, { sourceId, targetId, edge }),
+        ]);
+        await refresh.finished();
+        const expected = edge === 'bottom'
+          ? moveRelative(original, { sourceId, targetId, position: 'after' })
+          : original;
+        expect(await normalOrder(integration)).toEqual(expected);
+        await page.waitForFunction(({ selector, prefix }) => {
+          const rows = document.querySelectorAll<HTMLElement>(selector);
+          return prefix.every((id, index) => rows[index]?.dataset.sidebarVirtualRow === id);
+        }, { selector: CHAT_ROW_SELECTOR, prefix: expected.slice(0, 3) });
+        expect(await viewport.evaluate((el) => el.scrollTop)).toBe(0);
+      }
+      expect(capturedReorderRequests(fixture)).toHaveLength(2);
     });
   }, 120_000);
 
