@@ -72,18 +72,10 @@
 		selectedId = null;
 	}
 
-	async function choose(taskId: string | null) {
-		if (!open || draft || !prompts.hasLoaded || !trigger) return;
-		const origin = trigger;
+	function captureReturnFocus(origin: HTMLButtonElement, source: string) {
 		const pickerFocus = document.activeElement;
 		const panel = origin.closest<HTMLElement>('[data-conversation-panel]');
-		const source = chatId;
-		const mobile = isMobile;
-		close();
-		const token = generation;
-		await tick();
-		if (generation !== token || source !== chatId || mobile !== isMobile) return;
-		const returnFocus = () => {
+		return () => {
 			const focused = document.activeElement;
 			if (focused && focused !== document.body && focused !== pickerFocus) return;
 			if (panel && panel.dataset.conversationPanelChatId !== source) return;
@@ -92,6 +84,18 @@
 				: panel?.querySelector<HTMLElement>('[data-composer-status-bar] button:enabled:not([hidden])') ?? panel;
 			target?.focus({ preventScroll: true });
 		};
+	}
+
+	async function choose(taskId: string | null) {
+		if (!open || draft || !prompts.hasLoaded || !trigger) return;
+		const origin = trigger;
+		const source = chatId;
+		const mobile = isMobile;
+		const returnFocus = captureReturnFocus(origin, source);
+		close();
+		const token = generation;
+		await tick();
+		if (generation !== token || source !== chatId || mobile !== isMobile) return;
 		if (origin !== trigger || !origin.isConnected || !sessions.hasChat(source) || sessions.isDraft(source)) {
 			returnFocus();
 			return;
