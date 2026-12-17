@@ -18,9 +18,9 @@ test('release assembly depends on same-run server and native gates, with distinc
   expect(build.jobs['build-exe'].needs).toEqual(['version', 'web']);
   expect(build.jobs.native.uses).toBe('./.github/workflows/native-app.yml');
   expect(build.jobs.native.secrets).toBeUndefined();
-  expect(build.jobs.assemble.needs).toEqual(['version', 'build-exe', 'native']);
-  expect(build.jobs.release.needs).toBe('assemble');
-  expect(build.jobs.release.if).toBe("github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')");
+  expect(build.jobs.assemble.needs).toEqual(['version', 'build-exe', 'darwin', 'native']);
+  expect(build.jobs.release.needs).toEqual(['assemble', 'darwin-install']);
+  expect(build.jobs.release.if).toBe("!cancelled() && needs.assemble.result == 'success' && needs.darwin-install.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')");
   expect(Object.hasOwn(native.on, 'workflow_call')).toBe(true);
   expect(native.on.push.tags).toBeUndefined();
   expect(build.concurrency.group).toStartWith('build-exe-${{ github.ref }}');
@@ -46,15 +46,18 @@ test('Node 24 is pinned only for the release checks that run Vitest', () => {
   expect(web.steps.find(step => step.run === 'bun run build').if).toBeUndefined();
 });
 
-test('the required build-exe check fails unless the entire Linux matrix succeeds', () => {
+test('the required build-exe check requires the Linux matrix and Apple Silicon build', () => {
   const check = Object.values(workflow('build-exe').jobs).find(job => job.name === 'build-exe');
-  expect(check.needs).toBe('build-exe');
+  expect(check.needs).toEqual(['build-exe', 'darwin']);
   expect(check.if).toBe("${{ !cancelled() && github.event_name == 'pull_request' }}");
   const [step] = check.steps;
-  expect(step.env.RESULT).toBe('${{ needs.build-exe.result }}');
+  expect(step.env).toEqual({ LINUX: '${{ needs.build-exe.result }}', DARWIN: '${{ needs.darwin.result }}' });
   for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {
-    const run = Bun.spawnSync(['bash', '-ec', step.run], { env: { RESULT: result } });
-    expect(run.exitCode === 0).toBe(result === 'success');
+    for (const key of ['LINUX', 'DARWIN']) {
+      const env = { LINUX: 'success', DARWIN: 'success', [key]: result };
+      const run = Bun.spawnSync(['bash', '-ec', step.run], { env });
+      expect(run.exitCode === 0).toBe(result === 'success');
+    }
   }
 });
 
@@ -93,6 +96,28 @@ test('the release job smokes and uploads exactly the Linux Rust release inputs',
   expect(steps.indexOf(cache)).toBeLessThan(compile);
 });
 
+test('Apple Silicon builds and installed archives gate both channels on native runners', () => {
+  const { darwin, 'darwin-install': install } = workflow('build-exe').jobs;
+  expect(darwin.needs).toEqual(['version', 'web']);
+  expect(darwin['runs-on']).toBe('macos-15');
+  const steps = darwin.steps;
+  const compile = steps.findIndex(step => step.run === 'bash scripts/build-darwin.sh');
+  const smoke = steps.findIndex(step => step.run?.includes('bun run build-exe:smoke'));
+  const download = steps.findIndex(step => step.with?.name === 'web-build');
+  expect(download).toBeGreaterThanOrEqual(0);
+  expect(compile).toBeGreaterThan(download);
+  expect(smoke).toBeGreaterThan(compile);
+  const uploads = steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'));
+  expect(steps.indexOf(uploads[0])).toBeGreaterThan(smoke);
+  expect(uploads.map(step => step.with.name.replace('${{ needs.version.outputs.version }}', version)))
+    .toEqual(releaseInputs(version).filter(entry => entry.linkage === 'dynamic').map(entry => entry.artifact));
+  expect(install.needs).toEqual(['assemble', 'canary-verify']);
+  expect(install.if).toBe("!cancelled() && (needs.assemble.result == 'success' || needs.canary-verify.result == 'success')");
+  expect(install['runs-on']).toBe('macos-15');
+  expect(install.steps.at(-2).with.name).toBe("${{ needs.assemble.result == 'success' && 'release-candidate' || 'canary-verified-assets' }}");
+  expect(install.steps.at(-1).run).toBe('bun scripts/smoke-darwin.ts downloads "$CHANNEL"');
+});
+
 test('only the publishers can mutate releases, and only the stable publisher can attest', () => {
   const build = workflow('build-exe');
   expect(build.jobs.release.permissions).toEqual({ contents: 'write', 'id-token': 'write', attestations: 'write' });
@@ -127,10 +152,10 @@ test('only tested canonical main pushes update Canary, separate from release tag
     'cancel-in-progress': "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}",
   });
   expect(build.jobs.native.if).toBe("(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.canary == 'none')");
-  expect(verify.needs).toEqual(['version', 'build-exe']);
+  expect(verify.needs).toEqual(['version', 'build-exe', 'darwin']);
   expect(verify.if).toBe("github.repository == 'cfal/garcon' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.canary == 'dry-run'))");
-  expect(publish.needs).toEqual(['canary-verify', 'rust-dist']);
-  expect(publish.if).toBe("always() && needs.canary-verify.result == 'success' && needs.rust-dist.result == 'success' && " + push);
+  expect(publish.needs).toEqual(['canary-verify', 'darwin-install', 'rust-dist']);
+  expect(publish.if).toBe("always() && needs.canary-verify.result == 'success' && needs.darwin-install.result == 'success' && needs.rust-dist.result == 'success' && " + push);
   expect(publish.steps.at(-2).id).toBe('assets');
   expect(publish.steps.at(-1).if).toBe("always() && steps.assets.outcome == 'success'");
   expect(publish.env).toBeUndefined();
@@ -142,11 +167,11 @@ test('only tested canonical main pushes update Canary, separate from release tag
   expect(plan.if).toBe("github.event_name == 'workflow_dispatch' && inputs.canary == 'dry-run'");
   expect(plan.env).toEqual({ GH_TOKEN: '${{ github.token }}' });
   const archiveUpload = verify.steps.at(-1);
-  expect(archiveUpload.if).toBe(push);
+  expect(archiveUpload.if).toBeUndefined();
   for (const job of [verify, publish]) {
     expect(job['continue-on-error']).toBeUndefined();
     for (const step of job.steps) {
-      if (step !== plan && step !== archiveUpload && step !== publish.steps.at(-1)) expect(step.if).toBeUndefined();
+      if (step !== plan && step !== publish.steps.at(-1)) expect(step.if).toBeUndefined();
       expect(step['continue-on-error']).toBeUndefined();
       expect(step.permissions).toBeUndefined();
       if (job === verify && step !== plan) expect(step.env).toBeUndefined();
@@ -155,8 +180,9 @@ test('only tested canonical main pushes update Canary, separate from release tag
   }
   const downloads = job => job.steps.filter(step => step.uses?.startsWith('actions/download-artifact@')).map(step => step.with);
   expect(downloads(verify)).toEqual([
-    { name: 'garcon-v${{ needs.version.outputs.version }}-linux-x86_64-glibc', path: 'canary-input/glibc' },
-    { name: 'garcon-v${{ needs.version.outputs.version }}-linux-x86_64-musl', path: 'canary-input/musl' },
+    { name: 'garcon-v${{ needs.version.outputs.version }}-linux-x86_64-glibc', path: 'canary-input/linux-x86_64-glibc' },
+    { name: 'garcon-v${{ needs.version.outputs.version }}-linux-x86_64-musl', path: 'canary-input/linux-x86_64-musl' },
+    { name: 'garcon-v${{ needs.version.outputs.version }}-darwin-arm64', path: 'canary-input/darwin-arm64' },
   ]);
   expect(verify.steps.filter(step => step.run).map(step => step.run)).toEqual([
     'bun install --frozen-lockfile',
@@ -259,6 +285,8 @@ test('canary names pin an eight-digit hash and each role has only its own files'
     `garcon-executor-v${version}-01234567-linux-x86_64-glibc.tar.gz`,
     `garcon-v${version}-01234567-linux-x86_64-musl.tar.gz`,
     `garcon-executor-v${version}-01234567-linux-x86_64-musl.tar.gz`,
+    `garcon-v${version}-01234567-darwin-arm64.tar.gz`,
+    `garcon-executor-v${version}-01234567-darwin-arm64.tar.gz`,
   ]);
   expect(() => canaryArchives('01234567')).toThrow('Expected a full canary commit SHA');
   expect(() => canaryRoleFiles('server')).toThrow('Unknown canary role: server');
@@ -283,7 +311,7 @@ test('the publishing verifier rejects missing, extra, or changed assets without 
     await expect(verifyCanaryAssets(directory, archives)).rejects.toThrow('expected inventory');
     await rm(join(directory, 'stale.tar.gz'));
     await writeFile(join(directory, archives[0]), 'changed');
-    await expect(verifyCanaryAssets(directory, archives)).rejects.toThrow('does not match the 4 archives');
+    await expect(verifyCanaryAssets(directory, archives)).rejects.toThrow('does not match the 6 archives');
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
@@ -297,18 +325,21 @@ test('canary staging and extraction enforce all role files and their metadata', 
     await writeFile(join(bundle, 'bin/garcon-web.tar'), 'archive');
     for (const role of ['controller', 'executor', 'cli']) await writeFile(join(bin, `garcon-${role}`), role);
 
-    for (const libc of ['glibc', 'musl']) {
+    for (const [platform, target, linkage] of [
+      ['linux-x86_64-glibc', 'x86_64-unknown-linux-gnu', 'static'],
+      ['linux-x86_64-musl', 'x86_64-unknown-linux-musl', 'static'],
+      ['darwin-arm64', 'aarch64-apple-darwin', 'dynamic'],
+    ]) {
       for (const role of ['controller', 'executor']) {
-        const archive = join(dir, `${libc}-${role}.tar.gz`);
-        const extracted = await packageCanaryRole({ role, commit, bundle, libc, archive, scratch: dir });
+        const archive = join(dir, `${platform}-${role}.tar.gz`);
+        const extracted = await packageCanaryRole({ role, commit, bundle, platform, archive, scratch: dir });
         if (role === 'controller') {
           const web = join(extracted, 'bin/garcon-web.tar');
           expect(await readFile(web, 'utf8')).toBe('archive');
           expect((await lstat(web)).mode & 0o111).toBe(0);
         }
         const manifest = JSON.parse(await readFile(join(extracted, 'canary-manifest.json'), 'utf8'));
-        expect(manifest).toMatchObject({ version, commit, role });
-        expect(manifest.target).toBe(libc === 'glibc' ? 'x86_64-unknown-linux-gnu' : 'x86_64-unknown-linux-musl');
+        expect(manifest).toMatchObject({ version, commit, role, target, linkage });
         const sums = canaryRoleFiles(role).filter(file => file.endsWith('.sha256'));
         const check = Bun.spawnSync(['sha256sum', '--check', '--strict', ...sums], { cwd: extracted });
         expect(check.exitCode, check.stderr.toString()).toBe(0);
@@ -333,11 +364,11 @@ test('canary staging and extraction enforce all role files and their metadata', 
     ]) {
       const stage = join(dir, name);
       const archive = join(dir, `${name}.tar.gz`);
-      await cp(join(dir, 'glibc-controller-extracted'), stage, { recursive: true });
+      await cp(join(dir, 'linux-x86_64-glibc-controller-extracted'), stage, { recursive: true });
       await plant(stage);
       const tar = Bun.spawnSync(['tar', '-czf', archive, '-C', stage, '.']);
       expect(tar.exitCode).toBe(0);
-      await expect(extractCanaryRole(archive, join(dir, `${name}-extracted`), 'controller', commit, 'glibc')).rejects.toThrow(error);
+      await expect(extractCanaryRole(archive, join(dir, `${name}-extracted`), 'controller', commit, 'linux-x86_64-glibc')).rejects.toThrow(error);
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -406,6 +437,6 @@ test('Windows dist smoke is absent from the release allowlist', () => {
   for (const input of releaseInputs('0.4.0')) {
     expect(input.artifact).not.toBe(upload.name);
     expect(input.archive).not.toBe(upload.path.split('/').at(-1));
-    if (input.kind === 'server-bundle') expect(input.archive).toContain('-linux-x86_64-');
+    if (input.kind === 'server-bundle') expect(input.archive).toMatch(/-(linux-x86_64-(glibc|musl)|darwin-arm64)\.tar\.gz$/);
   }
 });

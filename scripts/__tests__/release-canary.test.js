@@ -149,6 +149,7 @@ test.each([
 
 test('the first update replaces legacy filenames in place and reruns are idempotent', async () => {
   const release = completeRelease(1, OLD);
+  release.assets = release.assets.filter(asset => !asset.name.includes('-darwin-'));
   for (const asset of release.assets) {
     asset.name = asset.name.replace(/-v[\d.]+-22222222-linux-x86_64/, '-linux_x86_64-22222222');
   }
@@ -201,7 +202,7 @@ test.each([
   world.tamper = (assets, asset) => { if (asset.name.startsWith(checksumName)) tamper(assets, asset); };
   await expect(publish(github, NEW)).rejects.toThrow(/did not upload intact|did not match the expected inventory/);
   expect(world.tag).toBe(OLD);
-  expect(world.releases[0].assets.slice(0, 5)).toEqual(before.assets);
+  expect(world.releases[0].assets.slice(0, before.assets.length)).toEqual(before.assets);
   expect(world.mutations.every(item => item.startsWith('upload '))).toBe(true);
 });
 

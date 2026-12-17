@@ -35,16 +35,17 @@ function install(args: string[] = [], libc = 'glibc') {
   });
 }
 
-async function bundle(channel: string, libc: string) {
+async function bundle(channel: string, variant: string) {
+  const platform = variant === 'darwin-arm64' ? variant : `linux-x86_64-${variant}`;
   const stable = channel === 'stable';
   const tag = stable ? `v${version}` : 'canary';
   const download = join(home, 'releases/download', tag);
   const manifest = join(stable ? join(home, 'releases/latest/download') : download, 'SHA256SUMS');
   const archive = stable
-    ? releaseInputs(version).find(entry => entry.kind === 'server-bundle' && 'libc' in entry && entry.libc === libc)!.archive
-    : canaryArchive('a'.repeat(40), 'controller', libc);
+    ? releaseInputs(version).find(entry => entry.kind === 'server-bundle' && entry.archive.endsWith(`-${platform}.tar.gz`))!.archive
+    : canaryArchive('a'.repeat(40), 'controller', platform);
   const path = join(download, archive);
-  const source = join(home, channel, libc);
+  const source = join(home, channel, platform);
   const folder = stable ? archive.slice(0, -'.tar.gz'.length) : '.';
   const root = join(source, folder);
   await mkdir(download, { recursive: true });
@@ -95,6 +96,33 @@ linux('installs stable by default and switches the full bundle together across c
   for (const [target, channel] of retained) {
     expect(await readFile(join(target, 'bin/garcon-web.tar'), 'utf8')).toBe(channel);
   }
+});
+
+linux('Apple Silicon installs both channels with macOS utilities and rejects libc overrides', async () => {
+  await writeFile(join(home, 'uname'), '#!/bin/sh\nif [ "$1" = -s ]; then echo Darwin; else echo arm64; fi\n', { mode: 0o755 });
+  await writeFile(join(home, 'mv'), '#!/bin/sh\n[ "$1" = -hf ] || exit 1\nexec /bin/mv -Tf "$2" "$3"\n', { mode: 0o755 });
+  await writeFile(join(home, 'sha256sum'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  expect(install(['stable', 'glibc']).stderr.toString()).toContain('only supported on Linux');
+  expect(await Bun.file(join(home, 'requests')).exists()).toBe(false);
+  for (const channel of ['stable', 'canary']) {
+    const linuxBundle = await bundle(channel, 'glibc');
+    const { manifest, sum, archive } = await bundle(channel, 'darwin-arm64');
+    await writeFile(manifest, linuxBundle.sum + sum.replace('garcon-', 'garcon-executor-') + sum);
+    const result = install([channel]);
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    for (const name of rustBundleBinaries) expect(await readFile(join(bin, name), 'utf8')).toBe(archive);
+    expect(await readFile(join(home, 'requests'), 'utf8')).toContain(`/download/${channel === 'stable' ? 'v' + version : channel}/${archive}`);
+  }
+  const other = await bundle('stable', 'musl');
+  await writeFile(other.manifest, other.sum);
+  expect(install().stderr.toString()).toContain('No macOS arm64 bundle');
+  expect(await readFile(join(home, '.local/share/garcon/current/bin/garcon-web.tar'), 'utf8')).toBe('canary');
+});
+
+linux('Intel Macs fail before downloading', async () => {
+  await writeFile(join(home, 'uname'), '#!/bin/sh\nif [ "$1" = -s ]; then echo Darwin; else echo x86_64; fi\n', { mode: 0o755 });
+  expect(install().stderr.toString()).toContain('Apple Silicon');
+  expect(await Bun.file(join(home, 'requests')).exists()).toBe(false);
 });
 
 linux('detects musl and supports an explicit libc', async () => {
