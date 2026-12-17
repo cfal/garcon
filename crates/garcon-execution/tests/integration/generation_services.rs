@@ -33,7 +33,9 @@ use garcon_execution::{
     },
     generation_model_test::test_generation_model,
     generation_services::{GenerationQuery, GenerationServices, GenerationUiSettings},
-    refine_prompt::{PromptRefinementError, refine_prompt, refine_prompt_with_logger},
+    refine_prompt::{
+        PromptRefinementError, decode_refinement_request, refine_prompt, refine_prompt_with_logger,
+    },
     runtime_router::SingleQueryOptions,
     title_generator::{RecentTitleIconSource, TitleGenerationSettings, TitleGenerator},
     types::ExecutionOperationResult,
@@ -298,7 +300,7 @@ async fn refinement_passes_the_explicit_remote_selection_and_keeps_snippet_token
         let draft = "abc $& {{arguments}}";
         let request = json!({"draft":draft,"target":"snippet-template"});
         fixture.response.replace("  improved {{arguments}}  ".into());
-        let value = refine_prompt(&request, &services, None).await.unwrap();
+        let value = refine_value(&request, &services, None).await.unwrap();
         assert_eq!(value.refined_prompt, "improved {{arguments}}");
         let prompt = fixture.prompt.borrow_mut().take().unwrap();
         assert!(prompt.starts_with(&format!("Edit: {draft}\n\n")));
@@ -311,13 +313,13 @@ async fn refinement_passes_the_explicit_remote_selection_and_keeps_snippet_token
 
         fixture.response.replace("improved \\{{arguments}}".into());
         assert_eq!(
-            code(refine_prompt(&request, &services, None).await.unwrap_err().as_ref()),
+            code(refine_value(&request, &services, None).await.unwrap_err().as_ref()),
             ErrorCode::PROMPT_REFINEMENT_TOKEN_SIGNATURE_CHANGED,
         );
         fixture.prompt.take();
         fixture.unsafe_agent.set(true);
         assert_eq!(
-            code(refine_prompt(&request, &services, None).await.unwrap_err().as_ref()),
+            code(refine_value(&request, &services, None).await.unwrap_err().as_ref()),
             ErrorCode::PROMPT_REFINEMENT_UNSAFE_AGENT,
         );
         assert!(fixture.prompt.borrow().is_none());
@@ -343,7 +345,7 @@ async fn refinement_maps_auth_failure_and_refuses_an_expanding_template() {
             ));
             let services = fixture.services();
             let input = json!({"draft":"draft","target":"prompt"});
-            let error = refine_prompt(&input, &services, None).await.unwrap_err();
+            let error = refine_value(&input, &services, None).await.unwrap_err();
             let error = error.downcast_ref::<PromptRefinementError>().unwrap();
             assert_eq!(error.0.code, ErrorCode::PROMPT_REFINEMENT_AUTH_REQUIRED);
             assert_eq!(error.0.status, 401);
@@ -357,7 +359,7 @@ async fn refinement_maps_auth_failure_and_refuses_an_expanding_template() {
                 .into(),
             );
             let input = json!({"draft":"x".repeat(50_000),"target":"prompt"});
-            let error = refine_prompt(&input, &services, None).await.unwrap_err();
+            let error = refine_value(&input, &services, None).await.unwrap_err();
             assert_eq!(
                 code(error.as_ref()),
                 ErrorCode::PROMPT_REFINEMENT_TEMPLATE_INVALID
@@ -365,6 +367,14 @@ async fn refinement_maps_auth_failure_and_refuses_an_expanding_template() {
             assert!(fixture.prompt.borrow().is_none());
         })
         .await;
+}
+
+async fn refine_value(
+    value: &Value,
+    services: &GenerationServices,
+    external: Option<&AbortSignal>,
+) -> ExecutionOperationResult<garcon_contract::prompt_refinement::RefinePromptResponse> {
+    refine_prompt(&decode_refinement_request(value)?, services, external).await
 }
 
 fn refinement(config: Value) -> Rc<Fixture> {
@@ -386,7 +396,7 @@ async fn refinement_failure(
 ) -> Box<PromptRefinementError> {
     let services = fixture.services();
     let request = json!({"draft": draft, "target": target});
-    let error = refine_prompt(&request, &services, None).await.unwrap_err();
+    let error = refine_value(&request, &services, None).await.unwrap_err();
     error.downcast::<PromptRefinementError>().unwrap()
 }
 
@@ -661,7 +671,7 @@ async fn propagates_caller_cancellation_and_logs_metadata_only() {
             let reason = SharedDiagnosticError::from_diagnostic(abort_error_with_message(
                 "private cancellation detail",
             ));
-            let request = json!({"draft":"private draft sentinel","target":"prompt"});
+            let request = decode_refinement_request(&json!({"draft":"private draft sentinel","target":"prompt"})).unwrap();
             let logs = RefinementLogs::default();
             let logger = ScopedLogger::with_sink("prompt-refinement", LogLevel::Debug, &logs);
             let running =
@@ -840,7 +850,7 @@ fn refinement_requests_and_results_match_original() {
             });
             let services = fixture.services();
             let result = tasks
-                .block_on(&runtime, refine_prompt(&input["request"], &services, None))
+                .block_on(&runtime, refine_value(&input["request"], &services, None))
                 .map_err(|error| match error.downcast::<PromptRefinementError>() {
                     Ok(error) => CaseError::new("PromptRefinementError", error.0.message)
                         .with_property("code", error.0.code.as_str())
