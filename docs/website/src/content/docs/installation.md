@@ -34,7 +34,7 @@ git clone https://github.com/cfal/garcon.git
 cd garcon
 bun run setup
 bun run build
-bun run rust:build
+cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli
 export PATH="$PWD/target/release:$PATH"
 garcon-controller --project-base-dir ~/repos
 ```

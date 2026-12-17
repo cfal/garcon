@@ -7,11 +7,11 @@ Notifications help you notice completed turns and requests that need attention w
 
 ## Browser notifications
 
-Open **Settings > Server > Notifications** and enable browser notifications, then accept the browser's permission request. The Notification API requires a supported browser and a secure context, normally HTTPS or localhost.
+In each browser, open **Settings > Server > Notifications**, enable browser notifications and grant site permission. The preference defaults to off and applies to that browser. There is no per-chat switch. The Notification API requires a supported browser and a secure context, normally HTTPS or localhost.
 
-Garcon routes completion, approval and structured-question notifications when the application is unfocused and the chat permits them. Permission notifications retire when the corresponding request disappears. Browser and operating-system notification policies can still suppress delivery.
+When Garcon is unfocused, it sends completion, approval and structured-question notifications for AI conversations. Shell and Notes chats are excluded. Permission notifications retire when the corresponding request disappears. Browser and operating-system notification policies can still suppress delivery.
 
-If nothing appears, check site permission, OS focus/do-not-disturb settings, HTTPS, the global preference and the chat's own notification setting. A focused application may intentionally avoid a desktop notification.
+If nothing appears, check that Garcon is connected, switch to another application and verify site permissions and OS focus settings.
 
 ## Telegram
 

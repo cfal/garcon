@@ -16,7 +16,7 @@ parent:1785337200123456
 project:api status:unread
 ```
 
-Supported metadata operators include `title:`, `tag:`, `agent:`, `model:`, `project:`, `id:`, `parent:`, `status:active`, `status:unread` and `is:` order groups. `is:!archived` excludes archived chats. Repeated tag groups combine constraints; a pipe inside one group offers alternatives.
+Supported metadata operators include `title:`, `tag:`, `agent:`, `model:`, `project:`, `id:`, `parent:`, `source:`, `status:active`, `status:unread` and `is:` order groups. `is:!archived` excludes archived chats. Repeated tag groups combine constraints; a pipe inside one group offers alternatives.
 
 Save useful filters for repeated work instead of rebuilding them. Invalid operator values should be corrected, not assumed to be ignored. `is:` accepts `pinned`, `normal` or `archived`, optionally prefixed by `!` to exclude that group.
 
@@ -49,4 +49,4 @@ garcon-cli --runtime controller read <chat-id> <ordinal> -B 5 -A 5 --transcript-
 
 Use the returned chat ID, ordinal and transcript view ID to read bounded context. Retained search results may report incomplete or truncated coverage. Absence from an incomplete index is not proof that an operation never happened.
 
-For coordination, combine search with [Chat Map](/chat-map/) and explicit parent relationships. For durable work records, use the separate [ticket filters](/tickets/).
+Use `parent:<id>` for direct delegated children and `source:<id>` for direct forks and handoffs shown in [Chat Map](/chat-map/). For durable work records, use the separate [ticket filters](/tickets/).

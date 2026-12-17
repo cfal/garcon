@@ -7,7 +7,7 @@ Garcon Script lets a live assistant call Garcon functions from a chat. The origi
 
 ## Try a read-only request
 
-1. In **Settings > General**, enable agent commands and open **Script defaults**. Review the rules before applying them. **Apply command rules** permanently replaces the legacy category switches even if scripts remain disabled.
+1. In **Settings > Server > General**, enable agent commands and open **Script defaults**. Review the rules before applying them. **Apply command rules** permanently replaces the legacy category switches even if scripts remain disabled.
 2. Turn on **Enable scripts**. After first enabling scripts, restart the controller to make the optional `Garcon: Script (overlap)` preamble available. Select it explicitly for guidance tailored to this chat.
 3. Open **Script permissions** beside the provider shield in a saved chat. Confirm that `chat_id` is allowed and the executor is ready.
 4. Ask the assistant to return its own chat ID using Garcon Script. Its response should contain a single block like this.

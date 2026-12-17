@@ -26,7 +26,7 @@
   </a>
 </p>
 
-<p align="center"><em>Review agent reports and trace related chats in Chat Map.</em></p>
+<p align="center"><em>Review agent reports and follow forks in Chat Map.</em></p>
 
 ## Install
 
@@ -76,7 +76,7 @@ Queue a follow-up for the next turn or use `/steer` or Ctrl+Enter to guide activ
 
 ## Why Garcon
 
-- **Organize parallel work.** Group chats on [canvases](https://docs.garconcode.com/canvases/), track progress on [boards](https://docs.garconcode.com/boards/) and trace forks and delegation in [Chat Map](https://docs.garconcode.com/chat-map/).
+- **Organize parallel work.** Group chats on [canvases](https://docs.garconcode.com/canvases/), track progress on [boards](https://docs.garconcode.com/boards/) and trace forks and handoffs in [Chat Map](https://docs.garconcode.com/chat-map/).
 - **Review changes.** Edit files, run tests, stage individual hunks in [Git](https://docs.garconcode.com/git/) and [review pull requests](https://docs.garconcode.com/pull-request-reviews/).
 - **Preview a dev server.** Install Chromium on a Linux or macOS executor and open a [browser tab](https://docs.garconcode.com/browser/) there. Its localhost reaches that machine. You can take control of the same tab an agent drives with `garcon-cli browser`.
 - **Reuse context.** [Search transcripts](https://docs.garconcode.com/search/), share snapshots and [schedule follow-ups](https://docs.garconcode.com/schedules/).
@@ -141,6 +141,8 @@ With the controller running, list recent chats from a terminal on its host.
 garcon-cli --runtime controller chats --limit 5 --json
 ```
 
+When starting a delegated chat, pass `--parent <id>` to nest it under its parent in the sidebar. Filter by `parent:<id>` to find that parent’s delegated chats.
+
 The [CLI](https://docs.garconcode.com/cli/) can start chats, search transcripts and steer work. Chats stay visible in the browser. See the [command reference](https://docs.garconcode.com/cli-reference/) and [companion skills](https://github.com/cfal/garcon-skills).
 
 When enabled for both the workspace and chat, [Garcon Script](https://docs.garconcode.com/garcon-script/) lets a live assistant request operations from a message. Review [script permissions](docs/script-permissions.md) and try the [examples](docs/garcon-script-preambles.md).
@@ -162,7 +164,7 @@ git clone https://github.com/cfal/garcon.git
 cd garcon
 bun run setup   # install dependencies (build time only)
 bun run build   # build the web app the server serves (build time only)
-cargo build --release -p garcon-controller -p garcon-executor -p garcon-cli
+cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli
 target/release/garcon-controller --project-base-dir ~/repos
 ```
 

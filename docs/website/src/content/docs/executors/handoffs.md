@@ -25,7 +25,7 @@ Use `/handoff` with a continuation prompt when you want a new chat with compacte
 
 Fork when both lines of investigation should remain available. Integration capabilities determine whether native forking, forking at a selected message or forking during a running turn is available. Forking is not a repository snapshot. Use separate Git worktrees for concurrent editing.
 
-Delegated task `fork="true"` copies committed transcript context into a child; it does not clone the provider's native process. Read [agent commands](/agent-commands/) for that separate mechanism.
+In Garcon Script, `start_chat("Review the changes", copy_history=True)` starts a delegated child with the parent’s conversation through the request that starts it. This requires the `copy_history` permission and records a fork in Chat Map. Later messages stay in their respective chats.
 
 ## Failure and recovery
 

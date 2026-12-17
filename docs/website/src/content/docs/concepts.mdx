@@ -29,11 +29,13 @@ Two machines can both have `/work/api` and contain completely different files. A
 
 A Garcon chat has a stable chat ID, executor, directory, agent settings and a visible transcript. Its native session belongs to the selected integration. The retained transcript and the provider's native history are related but not interchangeable.
 
-**Fork** starts a branch of a conversation. **Handoff** carries context into a continuation or a new execution configuration. **Delegation** establishes a parent-child work relationship. Chat Map makes those relationships visible. None of these actions copies your repository automatically.
+**Fork** starts a branch of a conversation. **Handoff** carries context into a continuation or a new execution configuration. Neither copies your repository.
+
+**Delegation** sets a parent for sidebar nesting and `parent:<id>` filters. Use `--parent` when starting a chat from the CLI or `set-parent` to change the relationship later. A script’s `start_chat` creates a fresh child by default. With `copy_history=True`, it also records a fork.
 
 ## Three ways to organize work
 
-- **Chat Map:** follow conversation lineage, including forks, handoffs and delegation.
+- **Chat Map:** follow immutable fork and handoff lineage. Changing a delegation parent leaves the map unchanged.
 - **Canvas:** arrange selected chats spatially, group them into boxes and connect related work.
 - **Chat Board:** place chats in tag-matching columns and apply tag transitions when work moves.
 

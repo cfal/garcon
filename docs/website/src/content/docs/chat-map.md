@@ -1,6 +1,6 @@
 ---
 title: "Chat Map"
-description: "Follow fork, handoff and delegation relationships in Chat Map without confusing recorded lineage with an execution scheduler."
+description: "Trace forks and handoffs in Chat Map and find delegated children with sidebar filters."
 ---
 
 Chat Map shows how conversations are related. It answers "where did this work come from?" without requiring you to reconstruct a sequence of tabs or timestamps.
@@ -11,16 +11,18 @@ Chat Map shows how conversations are related. It answers "where did this work co
 
 Open **Chat Map** from a workspace window's add menu. Search for a chat, expand its descendants and select an entry to open the conversation. Use expand/collapse controls to focus on one workstream in a larger workspace.
 
-Edges distinguish forks, handoffs and delegated children. Those relationships describe conversation provenance, not Git branches or dependency locks. A child can run independently of its parent, and a completed parent does not imply every descendant has finished.
+Each connection follows a fork or handoff back to its recorded source chat. To find just the immediate forks and handoffs from one chat, use `source:<chat-id>` in [sidebar search](/search/).
 
 ## Create meaningful lineage
 
-Fork an existing chat for an alternate investigation. Use a handoff for a continuation with prepared context. Start delegated CLI work with `--parent <chat-id>`, or use the [Garcon Script child launch](/agent-commands/#delegated-work), when you want a direct delegation edge.
+Fork a chat to explore an alternative or use a handoff to continue with prepared context. Either action creates a connection in Chat Map. Neither assigns a delegation parent by default.
 
-CLI `--parent` records lineage only. It does not copy the parent's transcript or inherit its execution settings. For a script launch, check the selected target and whether the parent requested a history copy. Do not infer shared memory from a line on the map.
+For delegated work, use sidebar nesting or the `parent:<chat-id>` filter. A CLI start with `--parent` or a fresh [Garcon Script](/agent-commands/#delegated-work) `start_chat` assigns a parent without creating a map connection. Changing the parent with `set-parent` leaves the map unchanged.
+
+A script launch with `start_chat(..., copy_history=True)` records both relationships. The sidebar shows the delegation parent and Chat Map shows a fork from the chat whose history was copied.
 
 ## Missing or archived context
 
-The map is a view over available chats and their recorded parentage. A missing parent is not proof that a chat was originally independent. Deleted source conversations cannot be reopened even when their relationship remains meaningful in retained work.
+Drafts are excluded. If the recorded source is unavailable, the map can show a missing source in its place. Try [search](/search/) to locate an archived conversation. A deleted source cannot be reopened.
 
-Use [search](/search/) to find a title, tag, parent ID or transcript fragment. Use a [Canvas](/canvases/) when you want a manually arranged plan; Canvas links do not rewrite Chat Map's provenance.
+Use a [Canvas](/canvases/) to draw your own connections without changing fork or handoff history.

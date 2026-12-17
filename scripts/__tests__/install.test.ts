@@ -113,6 +113,16 @@ linux('rerunning --canary follows the updated manifest in the same installation'
   }
 });
 
+linux('prints usage for both help flags without downloading', async () => {
+  for (const flag of ['-h', '--help']) {
+    const result = install([flag]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toBe('Usage: sh install.sh [--canary|stable|canary] [glibc|musl]\n');
+    expect(result.stderr.toString()).toBe('');
+  }
+  expect(await Bun.file(join(home, 'requests')).exists()).toBe(false);
+});
+
 linux('rejects invalid flags and extra arguments before downloading', async () => {
   for (const args of [['--unknown'], ['--canary', '--canary'], ['stable', '--canary'], ['--help', '--bad'], ['--canary', 'musl', 'extra']]) {
     const result = install(args);

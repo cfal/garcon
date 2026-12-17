@@ -13,7 +13,9 @@ Place the terminal beside the chat or Git view. Use multiple terminals for separ
 
 ## Configuration and credentials
 
-`GARCON_TERMINAL_SHELL` selects the controller's terminal shell. Worker terminals use worker configuration and environment. A Docker terminal sees the container's filesystem and toolchains; install missing language runtimes in the image instead of assuming the host's tools are available.
+On Unix hosts, the executor running the terminal uses `GARCON_TERMINAL_SHELL`, falling back to `SHELL` and then `/bin/bash`. Set the variable in the controller environment for managed Local and separately in each remote worker's environment. Windows executors use `powershell.exe`.
+
+A Docker terminal sees the container's filesystem and toolchains; install missing language runtimes in the image instead of assuming the host's tools are available.
 
 Provider and Git logins performed in a terminal belong to that execution account. Do not paste a controller connection credential into an agent-visible command or transcript. Worker-side CLI access requires its separate [executor CLI permissions](/permissions/#keep-boundaries-explicit).
 

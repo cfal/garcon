@@ -3,7 +3,7 @@ title: "Settings reference"
 description: "Locate browser-local interface preferences and server settings for providers, automation, notifications, GitHub and executors."
 ---
 
-Settings has two groups: App preferences stored in the current browser, and Server settings shared by clients of the controller. Use the search field to locate a setting by its label.
+App preferences apply to the current browser. Most Server settings are shared across clients, but browser notifications are local to each browser. Use the search field to locate a setting by its label.
 
 ## App
 
@@ -24,7 +24,7 @@ Changing an App preference on your laptop does not configure a phone or another 
 | Other Agents | Executor-specific status and configuration for other native integrations |
 | General | Transcript search, agent-command gates, pinned insertion behavior, hidden Bash display patterns and app title |
 | Automation | Automatic titles, agent-switch compaction, commit messages, prompt refinement and ticket-chat template |
-| Notifications | Browser notification preferences and Telegram setup |
+| Notifications | [Browser notifications](/notifications/#browser-notifications) for this browser and Telegram setup |
 | GitHub | Executor GitHub CLI status and connected PR-review repositories |
 | Executors | Machine connections, availability and CLI access grants |
 | Browser | Defaults and site rules for agent access, uploads and downloads in executor browser tabs |

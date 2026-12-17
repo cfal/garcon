@@ -13,7 +13,7 @@ The desktop workspace supports up to 25 windows. Each split must leave both new 
 
 Each window has its own active tab. A fullscreen window temporarily concentrates on one view without discarding the rest of the layout. Closing a view is not the same operation as deleting a chat or stopping an agent. Check running work in the sidebar before leaving it unattended.
 
-For code review, open Git Workbench beside the chat. For coordination, keep Chat Map or Tickets beside the parent chat. Avoid opening more windows than your screen can show comfortably.
+For code review, open Git Workbench beside the chat. Use Chat Map to trace forks and handoffs, or follow delegated work in the sidebar. Avoid opening more windows than your screen can show comfortably.
 
 [![Revision-aware caching chat with TypeScript and regression test results beside Git Workbench showing staged, unstaged and untracked files](../../../../../screenshots/readme-development-loop-dark.png)](/screenshots/readme-development-loop-dark.png)
 

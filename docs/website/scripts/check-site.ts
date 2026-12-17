@@ -12,8 +12,7 @@ for (const href of [site + '/', 'https://garconcode.com/']) {
 }
 const sitemap = await Bun.file('dist/sitemap-0.xml').text();
 
-for (const file of new Bun.Glob('**/index.html').scanSync('dist')) {
-  const route = '/' + file.slice(0, -'index.html'.length);
+async function readPage(file: string, route: string) {
   const ids = new Set<string>();
   const targets = new Set<string>();
   const html = await Bun.file(`dist/${file}`).text();
@@ -45,18 +44,30 @@ for (const file of new Bun.Glob('**/index.html').scanSync('dist')) {
     })
     .transform(html);
   assert(html.includes(`rel="canonical" href="${site}${route}"`), `${route}: wrong canonical URL`);
-  assert(sitemap.includes(`<loc>${site}${route}</loc>`), `${route}: missing from sitemap`);
   assert(targets.has(`${repository}/commit/${sourceRef}`), `${route}: missing source revision`);
   assert(targets.has('https://garconcode.com/'), `${route}: missing product link`);
   assert.doesNotMatch(html, /trygarcon\.com|\{\{(?:DIAGRAM:|CONTENTS\}\})|Screenshot pending/);
+  return { ids, targets };
+}
+
+for (const file of new Bun.Glob('**/index.html').scanSync('dist')) {
+  const route = '/' + file.slice(0, -'index.html'.length);
+  const { ids, targets } = await readPage(file, route);
+  assert(sitemap.includes(`<loc>${site}${route}</loc>`), `${route}: missing from sitemap`);
   pages.set(route, ids);
   links.set(route, targets);
+}
+
+const notFoundRoute = '/404/';
+const notFound = await readPage('404.html', notFoundRoute);
+for (const path of [notFoundRoute, '/404.html']) {
+  assert(!sitemap.includes(`<loc>${site}${path}</loc>`), '404 page in sitemap');
 }
 
 function checkLink(source: string, url: URL) {
   if (url.origin !== site) return;
   const path = decodeURIComponent(url.pathname);
-  const ids = pages.get(path);
+  const ids = source === notFoundRoute && path === source ? notFound.ids : pages.get(path);
   if (!ids) {
     assert(statSync('dist' + path, { throwIfNoEntry: false })?.isFile(), `${source}: missing ${url}`);
   } else if (url.hash) {
@@ -68,6 +79,8 @@ for (const [route, targets] of links) {
   assert(links.get('/')?.has(route), `${route}: missing from manual navigation`);
   for (const href of targets) checkLink(route, new URL(href, site + route));
 }
+
+for (const href of notFound.targets) checkLink(notFoundRoute, new URL(href, site + notFoundRoute));
 
 for (const [href] of readme.matchAll(/https:\/\/docs\.garconcode\.com\/[^\s)"'<>]*/g)) {
   checkLink('README.md', new URL(href));

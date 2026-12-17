@@ -28,7 +28,7 @@ Browser-local drafts are not a substitute for a file save or a server backup. Sa
 
 ## Docker volumes
 
-The controller Compose file persists Garcon data, agent configuration, skills, Claude/Codex/Cursor/Factory/Pi histories, OpenCode XDG data and state, Amp device state and SSH configuration in named volumes. Worker Compose uses independent worker-prefixed volumes.
+The controller Compose file persists Garcon data, agent configuration, skills, Claude/Codex/Cursor/Factory/Pi histories, OpenCode XDG data and state, Amp device state and SSH configuration in named volumes. Include Google Antigravity’s `gemini-home` volume, mounted at `/home/garcon/.gemini`. Worker Compose uses separate volumes, including `executor-gemini-home` for that same path.
 
 Use a distinct Compose project for each worker. Keep the controller and worker volumes separate. `docker compose down` preserves named volumes; `docker compose down -v` deletes them permanently.
 
