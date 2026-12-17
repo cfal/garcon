@@ -359,7 +359,10 @@ async fn forwarded_cli_run_inherits_saved_bypass_modes_without_strict_fallback_p
     LocalSet::new()
         .run_until(async {
             let allow: AssertAuthority = Rc::new(|| Ok(()));
-            for mode in [PermissionMode::BypassPermissions, PermissionMode::ManualBypass] {
+            for mode in [
+                PermissionMode::BypassPermissions,
+                PermissionMode::ManualBypass,
+            ] {
                 let root = tempfile::tempdir().unwrap();
                 let (queue, ports) = fixture("receipt");
                 let commands = commands(root.path(), queue.clone()).await;
@@ -389,7 +392,9 @@ async fn forwarded_cli_run_inherits_saved_bypass_modes_without_strict_fallback_p
                         let allow = allow.clone();
                         let strict = strict.clone();
                         move |deadline| async move {
-                            commands.submit_cli_run_locked(strict, deadline, &allow).await
+                            commands
+                                .submit_cli_run_locked(strict, deadline, &allow)
+                                .await
                         }
                     })
                     .await
@@ -413,7 +418,9 @@ async fn forwarded_cli_run_inherits_saved_bypass_modes_without_strict_fallback_p
                         let allow = allow.clone();
                         let inherit = inherit.clone();
                         move |deadline| async move {
-                            commands.submit_cli_run_locked(inherit, deadline, &allow).await
+                            commands
+                                .submit_cli_run_locked(inherit, deadline, &allow)
+                                .await
                         }
                     })
                     .await
