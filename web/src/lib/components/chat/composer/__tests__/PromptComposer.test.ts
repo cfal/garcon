@@ -133,6 +133,84 @@ describe('PromptComposer focus', () => {
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		expect(onsubmit).toHaveBeenCalledOnce();
 	});
+	it('offers Clear for the literal chat while a different agent is displayed', async () => {
+		const catalog = conversationalCatalog();
+		const target = catalog.forExecutor(remoteExecutor.id);
+		const metadata = target.agentMetadata.claude;
+		target.agentMetadata = {
+			claude: { ...metadata, executionPolicy: 'literal' },
+			codex: { ...metadata, id: 'codex' },
+		};
+		vi.spyOn(target, 'refreshIfStale').mockResolvedValue();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id, executors: [localExecutor, remoteExecutor],
+			executionAgentId: 'codex', catalog,
+		});
+		const input = screen.getByRole<HTMLTextAreaElement>('textbox');
+		await inputAtCaret(input, '/cl', 3);
+		await waitFor(() => expect(screen.getByText('/clear')).toBeTruthy());
+		await inputAtCaret(input, '/compact', 8);
+		expect(screen.queryByText('/compact')).toBeNull();
+	});
+
+	it('refreshes the current remote chat catalog independently of the displayed destination', async () => {
+		const catalog = conversationalCatalog();
+		const current = catalog.forExecutor(remoteExecutor.id);
+		const refreshCurrent = vi.spyOn(current, 'refreshIfStale').mockResolvedValue();
+		const refreshTarget = vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id, executionExecutorId: 'local',
+			executors: [localExecutor, remoteExecutor], catalog,
+		});
+		await waitFor(() => expect(refreshTarget).toHaveBeenCalled());
+		refreshCurrent.mockClear();
+		current.invalidate();
+		await waitFor(() => expect(refreshCurrent).toHaveBeenCalled());
+	});
+
+	it('holds commands when only the destination catalog is loaded', async () => {
+		const catalog = conversationalCatalog();
+		catalog.forExecutor(remoteExecutor.id).lastValidatedAt = Date.now();
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		vi.spyOn(catalog.forExecutor(remoteExecutor.id), 'refreshIfStale').mockResolvedValue();
+		const onsubmit = vi.fn();
+		const onSteerPreferredSubmit = vi.fn();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: 'local', executionExecutorId: remoteExecutor.id,
+			executors: [localExecutor, remoteExecutor], catalog, onsubmit, onSteerPreferredSubmit,
+		});
+		const input = screen.getByRole('textbox');
+		for (const text of ['/fork', '/compact', '/handoff next', '/steer next', '/in 5m   echo hi  ', '/tag add test']) {
+			await fireEvent.input(input, { target: { value: text } });
+			expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled).toBe(true);
+			await fireEvent.keyDown(input, { key: 'Enter' });
+			await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+		}
+		expect(onsubmit).not.toHaveBeenCalled();
+		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+		await fireEvent.input(input, { target: { value: 'Ordinary input' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onsubmit).toHaveBeenCalledOnce();
+	});
+
+	it('keeps controller commands available when the displayed agent catalog entry is missing', async () => {
+		const catalog = conversationalCatalog();
+		vi.spyOn(catalog.forExecutor(remoteExecutor.id), 'refreshIfStale').mockResolvedValue();
+		const onsubmit = vi.fn();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id, executors: [localExecutor, remoteExecutor],
+			executionAgentId: 'codex', catalog, onsubmit,
+		});
+		const input = screen.getByRole('textbox');
+		await fireEvent.input(input, { target: { value: '/rename Synthetic title' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onsubmit).toHaveBeenCalledOnce();
+		catalog.forExecutor(remoteExecutor.id).lastValidatedAt = Date.now();
+		await fireEvent.input(input, { target: { value: '/compact' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onsubmit).toHaveBeenCalledTimes(2);
+	});
+
 	it('hides Clear autocomplete for conversational chats', async () => {
 		const commands = vi.spyOn(commandsApi, 'getSlashCommands').mockResolvedValue([
 			{ name: 'clear', source: 'command', description: 'Synthetic native command' },
@@ -2598,6 +2676,30 @@ describe('PromptComposer focus', () => {
 			await waitFor(() => expect(fetchProjectResolution).toHaveBeenCalledTimes(2));
 		},
 	);
+
+	it('keeps the durable chat folder action off an unavailable handoff destination', async () => {
+		const onChooseProjectFolder = vi.fn();
+		const fetchProjectResolution = vi.fn(async (target: ProjectTarget) => ({
+			target,
+			resolution: { kind: 'unavailable' as const, reason: 'not-found' as const },
+		}));
+		render(PromptComposerTestHost, {
+			projectPath: '/workspace/source',
+			executionProjectPath: '/workspace/destination',
+			fetchProjectResolution,
+			onChooseProjectFolder,
+		});
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: '@' } });
+		await screen.findByText('Project folder unavailable');
+		expect(fetchProjectResolution.mock.calls[0]?.[0]).toMatchObject({
+			kind: 'path',
+			projectPath: '/workspace/destination',
+		});
+		expect(screen.queryByRole('button', { name: 'Choose folder' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await waitFor(() => expect(fetchProjectResolution).toHaveBeenCalledTimes(2));
+		expect(onChooseProjectFolder).not.toHaveBeenCalled();
+	});
 
 	it('publishes chat-scoped recovery actions and clears the notice when hidden or destroyed', async () => {
 		const fetchProjectResolution = vi.fn(async (target: ProjectTarget) => ({

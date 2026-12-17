@@ -1,3 +1,8 @@
+import { isExecutorId } from './executors.js';
+import type { AgentHandoffTarget } from './chat-command-contracts.js';
+import { parseAgentSettingsEnvelope } from './agent-integration.js';
+import { isPermissionMode, isThinkingMode } from './chat-modes.js';
+
 export type QueueEntryKind = 'turn' | 'steer';
 
 export interface QueueEntryAttachment {
@@ -5,17 +10,24 @@ export interface QueueEntryAttachment {
   mimeType: string;
 }
 
+export interface QueueEntryOwner extends AgentHandoffTarget {
+  executorId: string;
+}
+
 export interface QueueEntry {
+  handoffMessageId?: string;
   id: string;
   content: string;
   kind: QueueEntryKind;
   attachments: QueueEntryAttachment[];
+  owner?: QueueEntryOwner;
   revision: number;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface RecentlyDispatchedQueueEntry {
+  handoffMessageId?: string;
   entryId: string;
   revision: number;
   dispatchedAt: string;
@@ -62,6 +74,35 @@ function parseQueueEntryAttachment(value: unknown): QueueEntryAttachment | null 
   return { name: item.name, mimeType: item.mimeType };
 }
 
+function parseQueueEntryOwner(value: unknown): QueueEntryOwner | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const item = value as Record<string, unknown>;
+  if (typeof item.agentId !== 'string' || !item.agentId.trim() || typeof item.model !== 'string') return null;
+  const agentId = item.agentId.trim();
+  if (!isExecutorId(item.executorId)) return null;
+  if (item.projectPath !== undefined && typeof item.projectPath !== 'string') return null;
+  if (item.permissionMode !== undefined && !isPermissionMode(item.permissionMode)) return null;
+  if (item.thinkingMode !== undefined && !isThinkingMode(item.thinkingMode)) return null;
+  const { apiProviderId, modelEndpointId, modelProtocol } = item;
+  if (apiProviderId != null && typeof apiProviderId !== 'string') return null;
+  if (modelEndpointId != null && (typeof modelEndpointId !== 'string' || apiProviderId == null)) return null;
+  if (modelProtocol != null && modelProtocol !== 'anthropic-messages' && modelProtocol !== 'openai-compatible') return null;
+  const agentSettings = item.agentSettings === undefined ? undefined : parseAgentSettingsEnvelope(item.agentSettings);
+  if (agentSettings === null || (agentSettings && agentSettings.ownerId !== agentId)) return null;
+  return {
+    agentId,
+    executorId: item.executorId,
+    ...(item.projectPath === undefined ? {} : { projectPath: item.projectPath }),
+    model: item.model,
+    ...(item.permissionMode === undefined ? {} : { permissionMode: item.permissionMode }),
+    ...(item.thinkingMode === undefined ? {} : { thinkingMode: item.thinkingMode }),
+    ...(apiProviderId === undefined ? {} : { apiProviderId: apiProviderId?.trim() ?? null }),
+    ...(modelEndpointId === undefined ? {} : { modelEndpointId: modelEndpointId?.trim() ?? null }),
+    ...(modelProtocol === undefined ? {} : { modelProtocol }),
+    ...(agentSettings ? { agentSettings } : {}),
+  };
+}
+
 function parseQueueEntry(value: unknown): QueueEntry | null {
   if (!value || typeof value !== 'object') return null;
   const item = value as Record<string, unknown>;
@@ -77,16 +118,27 @@ function parseQueueEntry(value: unknown): QueueEntry | null {
   if (!Array.isArray(item.attachments)) return null;
   const attachments = item.attachments.map(parseQueueEntryAttachment);
   if (attachments.some((attachment) => attachment === null)) return null;
+  const owner = item.owner === undefined ? undefined : parseQueueEntryOwner(item.owner);
+  if (owner === null || !hasValidHandoffMessageId(item)) return null;
 
   return {
     id,
     content,
     kind,
     attachments: attachments as QueueEntryAttachment[],
+    ...(owner ? { owner } : {}),
+    ...(item.handoffMessageId === undefined ? {} : { handoffMessageId: item.handoffMessageId }),
     revision,
     createdAt,
     updatedAt,
   };
+}
+
+function hasValidHandoffMessageId(
+  item: Record<string, unknown>,
+): item is Record<string, unknown> & { handoffMessageId?: string } {
+  return item.handoffMessageId === undefined ||
+    (typeof item.handoffMessageId === 'string' && item.handoffMessageId.trim().length > 0);
 }
 
 function parseRecentlyDispatched(value: unknown): RecentlyDispatchedQueueEntry | null {
@@ -99,8 +151,13 @@ function parseRecentlyDispatched(value: unknown): RecentlyDispatchedQueueEntry |
     ? item.revision
     : null;
   const dispatchedAt = typeof item.dispatchedAt === 'string' ? item.dispatchedAt : '';
-  return entryId && revision !== null && dispatchedAt
-    ? { entryId, revision, dispatchedAt }
+  return entryId && revision !== null && dispatchedAt && hasValidHandoffMessageId(item)
+    ? {
+        entryId,
+        revision,
+        dispatchedAt,
+        ...(item.handoffMessageId === undefined ? {} : { handoffMessageId: item.handoffMessageId }),
+      }
     : null;
 }
 

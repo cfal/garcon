@@ -21,12 +21,23 @@ pub fn optional_agent_handoff_request(
     };
     let handoff = request_record(value)?;
     let target = request_record(handoff.get("target").unwrap_or(&Value::Null))?;
+    let target = parse_agent_handoff_target(target, required_string(target, "model")?)?;
+    Ok(Some(AgentHandoffRequest {
+        target,
+        expected_agent_ownership_epoch: required_string(handoff, "expectedAgentOwnershipEpoch")?
+            .to_owned(),
+    }))
+}
+
+pub(crate) fn parse_agent_handoff_target(
+    target: &Map<String, Value>,
+    model: &str,
+) -> Result<AgentHandoffTarget, ValidationError> {
     let raw_executor_id = target.get("executorId");
     let executor_id = parse_executor_id(raw_executor_id.unwrap_or(&Value::Null))
         .ok_or_else(|| ValidationError::new("handoff.target.executorId is invalid"))?;
     let project_path = optional_string(target, "projectPath", false)?;
     let agent_id = required_string(target, "agentId")?;
-    let model = required_string(target, "model")?;
     let api_provider_id = nullable_string(target, "apiProviderId")?;
     let model_endpoint_id = nullable_string(target, "modelEndpointId")?;
     let model_protocol = optional_api_protocol(target.get("modelProtocol"))?;
@@ -47,22 +58,18 @@ pub fn optional_agent_handoff_request(
             "handoff.target.agentSettings must be owned by handoff.target.agentId",
         ));
     }
-    Ok(Some(AgentHandoffRequest {
-        target: AgentHandoffTarget {
-            executor_id: raw_executor_id.map(|_| executor_id),
-            project_path: project_path.map(str::to_owned),
-            agent_id: agent_id.to_owned(),
-            model: model.to_owned(),
-            api_provider_id,
-            model_endpoint_id,
-            model_protocol,
-            permission_mode,
-            thinking_mode,
-            agent_settings,
-        },
-        expected_agent_ownership_epoch: required_string(handoff, "expectedAgentOwnershipEpoch")?
-            .to_owned(),
-    }))
+    Ok(AgentHandoffTarget {
+        executor_id: raw_executor_id.map(|_| executor_id),
+        project_path: project_path.map(str::to_owned),
+        agent_id: agent_id.to_owned(),
+        model: model.to_owned(),
+        api_provider_id,
+        model_endpoint_id,
+        model_protocol,
+        permission_mode,
+        thinking_mode,
+        agent_settings,
+    })
 }
 
 pub fn optional_permission_mode(

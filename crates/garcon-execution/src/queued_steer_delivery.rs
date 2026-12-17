@@ -160,6 +160,7 @@ impl QueuedSteerDelivery {
         };
         if control.pause.is_some()
             || head.kind != QueueEntryKind::Steer
+            || !self.options.controls.owner_matches_chat(chat_id, head)
             || control
                 .entries
                 .iter()

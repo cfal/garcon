@@ -4,6 +4,8 @@ import { parseScheduleDuration, type ScheduleDurationError } from '$shared/sched
 import { SNIPPET_SHORT_NAME_PATTERN, type SnippetArgumentsInput } from '$shared/snippets';
 import type { ChatOrderBoundary } from '$shared/chat-order-contracts';
 import { normalizeTags } from '$shared/tags';
+import { parseForkCommand } from './fork-command.js';
+import { parseHandoffCommand } from './handoff-command.js';
 
 export const BUILTIN_SLASH_COMMANDS: readonly SlashCommand[] = [
 	{
@@ -239,6 +241,22 @@ export function isControllerSlashCommand(input: string, policy: 'conversation' |
 		parseMoveChatBoundaryCommand(input).kind !== 'not-command' ||
 		parseTagCommand(input).kind !== 'not-command' ||
 		parseScheduleInCommand(input).kind !== 'not-command';
+}
+
+export function chatCommandTarget(
+	input: string,
+	policy: 'conversation' | 'literal' | undefined,
+	supportsFork: boolean,
+): 'controller' | 'executor' | 'unavailable' | null {
+	if (!input.trimStart().startsWith('/')) return null;
+	if (isClearCommand(input)) return 'controller';
+	if (isControllerSlashCommand(input, policy)) return policy ? 'controller' : 'unavailable';
+	if (policy === 'literal') return null;
+	const executionCommand = parseSteerCommand(input).kind !== 'not-command' ||
+		((!policy || supportsFork) && parseForkCommand(input) !== null) ||
+		parseHandoffCommand(input) !== null || parseCompactCommand(input) !== null;
+	if (!executionCommand) return null;
+	return policy ? 'executor' : 'unavailable';
 }
 
 export function isClearCommand(input: string): boolean {

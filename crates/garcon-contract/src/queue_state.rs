@@ -5,7 +5,10 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::ws_value_parsing::non_negative_int;
+use crate::{
+    chat_command_contracts::AgentHandoffTarget,
+    chat_execution_command_parsing::parse_agent_handoff_target, ws_value_parsing::non_negative_int,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -24,10 +27,14 @@ pub struct QueueEntryAttachment {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueEntry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_message_id: Option<String>,
     pub id: String,
     pub content: String,
     pub kind: QueueEntryKind,
     pub attachments: Vec<QueueEntryAttachment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<AgentHandoffTarget>,
     pub revision: u64,
     pub created_at: String,
     pub updated_at: String,
@@ -36,6 +43,8 @@ pub struct QueueEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentlyDispatchedQueueEntry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_message_id: Option<String>,
     pub entry_id: String,
     pub revision: u64,
     pub dispatched_at: String,
@@ -121,6 +130,23 @@ fn positive_revision(value: &Value) -> Option<u64> {
     non_negative_int(value).filter(|value| *value > 0)
 }
 
+fn parse_queue_entry_owner(value: &Value) -> Option<AgentHandoffTarget> {
+    let owner = value.as_object()?;
+    owner.get("executorId")?.as_str()?;
+    let model = owner.get("model")?.as_str()?;
+    for field in [
+        "projectPath",
+        "permissionMode",
+        "thinkingMode",
+        "agentSettings",
+    ] {
+        if owner.get(field).is_some_and(Value::is_null) {
+            return None;
+        }
+    }
+    parse_agent_handoff_target(owner, model).ok()
+}
+
 fn parse_queue_entry(value: &Value) -> Option<QueueEntry> {
     let item = value.as_object()?;
     let id = item
@@ -143,7 +169,13 @@ fn parse_queue_entry(value: &Value) -> Option<QueueEntry> {
         .iter()
         .map(parse_queue_entry_attachment)
         .collect::<Option<_>>()?;
+    let owner = match item.get("owner") {
+        Some(value) => Some(parse_queue_entry_owner(value)?),
+        None => None,
+    };
     Some(QueueEntry {
+        handoff_message_id: parse_handoff_message_id(item)?,
+        owner,
         id: id.to_owned(),
         content: content.to_owned(),
         kind,
@@ -154,9 +186,20 @@ fn parse_queue_entry(value: &Value) -> Option<QueueEntry> {
     })
 }
 
+fn parse_handoff_message_id(item: &serde_json::Map<String, Value>) -> Option<Option<String>> {
+    match item.get("handoffMessageId") {
+        None => Some(None),
+        Some(id) => {
+            let id = id.as_str().filter(|text| !trim(text).is_empty())?;
+            Some(Some(id.to_owned()))
+        }
+    }
+}
+
 fn parse_recently_dispatched(value: &Value) -> Option<RecentlyDispatchedQueueEntry> {
     let item = value.as_object()?;
     Some(RecentlyDispatchedQueueEntry {
+        handoff_message_id: parse_handoff_message_id(item)?,
         entry_id: nonempty(item.get("entryId")?)?.to_owned(),
         revision: positive_revision(item.get("revision")?)?,
         dispatched_at: nonempty(item.get("dispatchedAt")?)?.to_owned(),
@@ -361,6 +404,32 @@ mod tests {
         assert_eq!(parse_chat_queue_state(&queue), None);
         queue["entries"][0].as_object_mut().unwrap().remove("kind");
         assert_eq!(parse_chat_queue_state(&queue), None);
+    }
+
+    #[test]
+    fn preserves_pinned_owners_and_handoff_receipts_in_queue_snapshots() {
+        let mut queue = baseline();
+        let at = "2026-07-22T00:00:00.000Z";
+        queue["entries"] = json!([{
+            "id":"entry","content":"test","kind":"turn","attachments":[],"revision":1,
+            "createdAt":at,"updatedAt":at,"handoffMessageId":"first",
+            "owner":{"executorId":"local","agentId":"synthetic","model":"","projectPath":"/project"}
+        }]);
+        queue["recentlyDispatched"] = json!([{
+            "entryId":"previous","revision":1,"dispatchedAt":at,"handoffMessageId":"prior"
+        }]);
+        assert_eq!(json!(parse_chat_queue_state(&queue).unwrap()), queue);
+        for (path, invalid) in [
+            ("/entries/0/owner/executorId", Value::Null),
+            ("/entries/0/owner/model", Value::Null),
+            ("/entries/0/owner/projectPath", Value::Null),
+            ("/entries/0/handoffMessageId", json!(" ")),
+            ("/recentlyDispatched/0/handoffMessageId", json!(43)),
+        ] {
+            let mut bad = queue.clone();
+            *bad.pointer_mut(path).unwrap() = invalid;
+            assert!(parse_chat_queue_state(&bad).is_none(), "{path}");
+        }
     }
 
     #[test]

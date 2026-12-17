@@ -130,7 +130,7 @@ impl AcceptedInputTranscriptPort for DispatchPorts {
 
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for DispatchPorts {
-    async fn assert_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<()> {
+    async fn resolve_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<String> {
         unreachable!()
     }
 }
@@ -168,6 +168,20 @@ fn dispatch_fixture_with_id(
     new_id: impl Fn() -> String + 'static,
 ) -> Rc<ChatExecutionCoordinator> {
     use crate::chat_execution_control_repository::InMemoryChatExecutionControlRepository;
+    dispatch_fixture_with_controls(
+        log,
+        new_id,
+        Rc::new(InMemoryChatExecutionControlRepository::new(
+            "fixture".into(),
+        )),
+    )
+}
+
+fn dispatch_fixture_with_controls(
+    log: Rc<DispatchLog>,
+    new_id: impl Fn() -> String + 'static,
+    controls: Rc<dyn crate::chat_execution_control_repository::ChatExecutionControlRepository>,
+) -> Rc<ChatExecutionCoordinator> {
     use garcon_base::detached_failures::DetachedFailures;
 
     let ports = Rc::new(DispatchPorts { log: log.clone() });
@@ -176,9 +190,7 @@ fn dispatch_fixture_with_id(
             turn_runner: ports.clone(),
             input_transcript: ports.clone(),
             get_drain_options: Rc::new(|_| unreachable!()),
-            controls: Rc::new(InMemoryChatExecutionControlRepository::new(
-                "fixture".into(),
-            )),
+            controls,
             options: ChatExecutionCoordinatorOptions {
                 host: ports.clone(),
                 working_directory_settlement: None,
@@ -192,6 +204,77 @@ fn dispatch_fixture_with_id(
         new_id,
         || 0.0,
     )
+}
+
+#[tokio::test]
+async fn shutdown_while_reading_handoff_control_finishes_dispatch_without_reserving() {
+    use crate::types::ChatExecutionCommands;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let chat = "1700000000000001";
+            let log = Rc::new(DispatchLog::default());
+            let coordinator = dispatch_fixture(log.clone());
+            let mut hold = Box::pin(coordinator.controls.with_control(chat, |_| {
+                std::future::pending::<ExecutionOperationResult<()>>()
+            }));
+            assert!(futures::poll!(&mut hold).is_pending());
+            let owner = coordinator.clone();
+            coordinator.track_dispatch(Box::pin(async move {
+                if owner.read_queued_handoff_control(chat).await?.is_some() {
+                    owner.reserve_transcript_snapshot(chat)?;
+                }
+                Ok(())
+            }));
+            coordinator.begin_shutdown();
+            drop(hold);
+            coordinator.wait_for_dispatches().await.unwrap();
+            assert!(log.0.borrow().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shutdown_while_waiting_for_queue_control_suppresses_handoff_failure() {
+    use crate::{
+        chat_execution_control_repository::{
+            ChatExecutionControlRepository, InMemoryChatExecutionControlRepository,
+        },
+        control_state::{StoredQueueEntry, StoredQueueEntryStatus},
+    };
+    let chat = "1700000000000001";
+    let controls = Rc::new(InMemoryChatExecutionControlRepository::new(
+        "fixture".into(),
+    ));
+    let mut before = controls.load(chat);
+    before.entries.push(StoredQueueEntry {
+        id: "switch".into(),
+        content: "synthetic".into(),
+        kind: garcon_contract::queue_state::QueueEntryKind::Turn,
+        images: vec![],
+        revision: 1,
+        status: StoredQueueEntryStatus::Queued,
+        created_at: "2026-07-01T00:00:00.000Z".into(),
+        updated_at: "2026-07-01T00:00:00.000Z".into(),
+        submission: None,
+        owner: None,
+    });
+    let before = controls.save(chat, &before).unwrap();
+    let coordinator = dispatch_fixture_with_controls(
+        Rc::new(DispatchLog::default()),
+        || "synthetic".into(),
+        controls.clone(),
+    );
+    let mut hold = Box::pin(coordinator.controls.with_control(chat, |_| {
+        std::future::pending::<ExecutionOperationResult<()>>()
+    }));
+    assert!(futures::poll!(&mut hold).is_pending());
+    let error = std::io::Error::other("handoff aborted");
+    let mut fail = Box::pin(coordinator.fail_queued_handoff(chat, &before.entries[0], &error));
+    assert!(futures::poll!(&mut fail).is_pending());
+    coordinator.begin_shutdown();
+    drop(hold);
+    assert!(!fail.await.unwrap());
+    assert_eq!(controls.load(chat), before);
 }
 
 #[tokio::test]

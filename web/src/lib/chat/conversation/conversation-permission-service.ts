@@ -34,6 +34,7 @@ export interface ConversationPermissionServiceOptions {
 	readonly acceptedInputs: AcceptedInputSubmissionService;
 	readonly queue: ConversationQueueController;
 	executionSelectionForChat(chatId: string): ConversationExecutionSelection | null;
+	showsActiveAgentSettings(chatId: string): boolean;
 }
 
 export class ConversationPermissionService {
@@ -138,9 +139,15 @@ export class ConversationPermissionService {
 		const buildApprovalMessage = () =>
 			`User has approved your plan. You can now start coding. Start with updating your todo list if applicable\n\n## Approved Plan:\n${plan}`;
 
-		const resumeWithApproval = (mode: PermissionMode) => {
+		const finishPlan = (mode: PermissionMode) => {
 			deps.conversationUi.finishPlanModeForChat(chatId);
-			if (deps.sessions.selectedChatId === chatId) deps.agentState.permissionMode = mode;
+			if (deps.sessions.selectedChatId === chatId && this.options.showsActiveAgentSettings(chatId)) {
+				deps.agentState.permissionMode = mode;
+			}
+		};
+
+		const resumeWithApproval = (mode: PermissionMode) => {
+			finishPlan(mode);
 			if (!path) return;
 			const selection = this.options.executionSelectionForChat(chatId);
 			if (!selection) {
@@ -192,10 +199,7 @@ export class ConversationPermissionService {
 		switch (choice) {
 			case 'bypass-new': {
 				const restoreMode = deps.conversationUi.previousPermissionModeFor(chatId) || 'default';
-				deps.conversationUi.finishPlanModeForChat(chatId);
-				if (deps.sessions.selectedChatId === chatId) {
-					deps.agentState.permissionMode = restoreMode;
-				}
+				finishPlan(restoreMode);
 
 				const planMessage = `Implement the following plan:\n\n${plan}`;
 				deps.appShell.openNewChatDialog({ prefill: planMessage });

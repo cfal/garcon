@@ -115,6 +115,7 @@ function createHarness() {
 		),
 	};
 	const conversationUi = {
+		getExecutionControl: () => null,
 		captureExecutionResponse: (): ExecutionResponseReceiver => ({
 			setExecutionControlFromLiveUpdate: conversationUi.setExecutionControlFromLiveUpdate,
 			setExecutionControlFromRefresh: conversationUi.setExecutionControlFromRefresh,

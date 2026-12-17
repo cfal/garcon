@@ -11,6 +11,9 @@ import type {
 } from './executor-handoff-project.svelte.js';
 import type { ConversationExecutionSelection } from './conversation-execution-selection.js';
 import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
+import { ApiError } from '$lib/api/client.js';
+import { isSameAgentDestination, type AgentOwnerLocation } from './effective-agent-owner.js';
+import type { PendingAgentHandoff, PendingAgentHandoffStore } from './pending-agent-handoff-store.svelte.js';
 
 interface AgentSwitchSessions {
 	selectedChat: ChatSessionRecord | null;
@@ -60,6 +63,13 @@ export interface ConversationAgentSwitchDeps {
 		model: ExecutorHandoffModel,
 	): Promise<ExecutorHandoffDestination | null>;
 	commitHandoff(chatId: string, handoff: AgentHandoffRequest): Promise<void>;
+	pendingHandoffs: Pick<PendingAgentHandoffStore, 'set' | 'discard'>;
+	currentPendingHandoff(chatId: string): PendingAgentHandoff | null;
+	restoreEffectiveOwner(chatId: string, modelValue?: string): void;
+
+	effectiveOwner(chatId: string): AgentOwnerLocation;
+
+	handoffMustWait(chatId: string): boolean;
 	projectUnavailable(chatId: string): boolean;
 	getExecutionDefaults(
 		agentId: SessionAgentId,
@@ -68,6 +78,7 @@ export interface ConversationAgentSwitchDeps {
 }
 
 export interface AgentSwitchSelection {
+	source?: 'model' | 'executor';
 	executorId?: string;
 	agentId: SessionAgentId;
 	modelValue: string;
@@ -81,23 +92,39 @@ export class ConversationAgentSwitchService {
 		const version = ++this.#selectionVersion;
 		const durable = this.deps.sessions.selectedChat;
 		if (!durable || durable.id !== chatId) return;
+		const isDraft = this.deps.sessions.isDraft(chatId);
 		const ownershipEpoch = durable.agentOwnershipEpoch;
-		const executorId = effectiveExecutorId(next.executorId ?? durable.executorId);
+		const stillCurrent = () =>
+			version === this.#selectionVersion &&
+			this.deps.sessions.selectedChat?.id === chatId &&
+			this.deps.sessions.selectedChat.agentOwnershipEpoch === ownershipEpoch;
+		const durableExecutorId = effectiveExecutorId(durable.executorId);
+		const executorId = effectiveExecutorId(next.executorId ?? this.deps.agentState.executorId);
+		const pending = isDraft ? null : this.deps.currentPendingHandoff(chatId);
+		const tail = isDraft ? null : this.deps.effectiveOwner(chatId);
+		const base = pending?.selection ?? (tail?.projectPath ? tail : durable);
+		const baseExecutorId = effectiveExecutorId(
+			isDraft ? this.deps.agentState.executorId : base.executorId,
+		);
+		const switchingExecutor = executorId !== baseExecutorId;
+		let { agentId, modelValue } = next;
+		let projectPath = base.projectPath ?? durable.projectPath;
 		if (
-			!this.deps.sessions.isDraft(chatId) &&
-			next.agentId === durable.agentId &&
-			executorId === effectiveExecutorId(durable.executorId)
-		) {
-			return;
-		}
+			!isDraft &&
+			this.#returnsToEffectiveOwner(
+				chatId,
+				{ agentId, executorId, projectPath: switchingExecutor ? undefined : projectPath },
+				next.source === 'executor' ? undefined : modelValue,
+			)
+		) return;
 
-		let agentId = next.agentId;
-		let modelValue = next.modelValue;
-		let projectPath = durable.projectPath;
 		let model: ResolvedModelSelection;
-		const chooseFolder = !this.deps.sessions.isDraft(chatId) && this.deps.projectUnavailable(chatId);
-		if (executorId !== effectiveExecutorId(this.deps.agentState.executorId) || chooseFolder) {
-			if (executorId === effectiveExecutorId(durable.executorId)) projectPath = durable.projectPath;
+		const chooseFolder = !isDraft &&
+			executorId === durableExecutorId &&
+			projectPath === durable.projectPath &&
+			this.deps.projectUnavailable(chatId);
+		if (switchingExecutor || chooseFolder) {
+			if (executorId === durableExecutorId) projectPath = durable.projectPath;
 			const current = this.deps.agentState;
 			const catalog = this.deps.modelCatalogForExecutor(current.executorId);
 			if (agentId === current.agentId && modelValue === current.model) {
@@ -128,20 +155,10 @@ export class ConversationAgentSwitchService {
 			if (!resolved) return;
 			model = resolved;
 		}
-		if (
-			version !== this.#selectionVersion ||
-			!projectPath ||
-			this.deps.sessions.selectedChat?.id !== chatId ||
-			this.deps.sessions.selectedChat.agentOwnershipEpoch !== ownershipEpoch
-		)
-			return;
-		if (
-			!this.deps.sessions.isDraft(chatId) &&
-			agentId === durable.agentId &&
-			executorId === effectiveExecutorId(durable.executorId)
-		) {
-			return;
-		}
+		if (!projectPath || !stillCurrent()) return;
+
+		const draftNow = this.deps.sessions.isDraft(chatId);
+		if (!draftNow && this.#returnsToEffectiveOwner(chatId, { agentId, executorId, projectPath }, modelValue)) return;
 		const defaults = this.deps.getExecutionDefaults(agentId, executorId);
 		const selection: ConversationExecutionSelection = {
 			executorId,
@@ -156,8 +173,8 @@ export class ConversationAgentSwitchService {
 			agentSettings: defaults.agentSettings,
 		};
 
-		if (this.deps.sessions.isDraft(chatId)) {
-			this.#applyAgentState(selection, modelValue);
+		if (draftNow) {
+			this.applySelection(selection, modelValue);
 			this.deps.sessions.patchDraftStartup(chatId, { ...selection, executorId });
 			this.deps.sessions.patchChat(chatId, selection);
 			return;
@@ -167,19 +184,35 @@ export class ConversationAgentSwitchService {
 			throw new Error('Literal execution agents cannot receive handoffs. Start a new chat instead.');
 		}
 		const { projectPath: destinationProjectPath, ...target } = selection;
-		await this.deps.commitHandoff(chatId, {
-			target: {
-				...target,
-				...(executorId !== effectiveExecutorId(durable.executorId) ||
-				destinationProjectPath !== durable.projectPath
-					? { projectPath: destinationProjectPath }
-					: {}),
-			},
+		const request: AgentHandoffRequest = {
+			target: { ...target, projectPath: destinationProjectPath },
 			expectedAgentOwnershipEpoch: ownershipEpoch,
-		});
+		};
+		const deferred = { request, selection };
+		if (this.deps.currentPendingHandoff(chatId) || this.deps.handoffMustWait(chatId)) {
+			this.deps.pendingHandoffs.set(chatId, deferred);
+			return;
+		}
+
+		const sameFolder = executorId === durableExecutorId && destinationProjectPath === durable.projectPath;
+		try {
+			await this.deps.commitHandoff(chatId, sameFolder ? { ...request, target } : request);
+		} catch (error) {
+			if (!(error instanceof ApiError) || error.errorCode !== 'AGENT_HANDOFF_REQUIRES_IDLE') throw error;
+			if (stillCurrent()) this.deps.pendingHandoffs.set(chatId, deferred);
+		}
 	}
 
-	#applyAgentState(selection: ConversationExecutionSelection, modelValue?: string): void {
+	#returnsToEffectiveOwner(chatId: string, destination: AgentOwnerLocation, modelValue?: string): boolean {
+		if (!isSameAgentDestination(this.deps.effectiveOwner(chatId), destination)) return false;
+		if (this.deps.currentPendingHandoff(chatId)) {
+			this.deps.pendingHandoffs.discard(chatId);
+			this.deps.restoreEffectiveOwner(chatId, modelValue);
+		}
+		return true;
+	}
+
+	applySelection(selection: ConversationExecutionSelection, modelValue?: string): void {
 		const { agentState } = this.deps;
 		agentState.executorId = effectiveExecutorId(selection.executorId);
 		agentState.projectPath = selection.projectPath ?? '';

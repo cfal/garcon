@@ -17,7 +17,8 @@ import type {
 	QueueEntryMoveCommandRequest,
 	QueueEntryPlacement,
 } from '$shared/chat-command-contracts';
-import type { QueueEntry } from '$shared/queue-state';
+import type { QueueEntry, QueueEntryOwner } from '$shared/queue-state';
+import { canSteerQueuedEntry, matchesQueueOwner, queueDestination, queuedTailEntry } from './effective-agent-owner.js';
 import { createClientCommandId } from './client-command-id.js';
 import type { AcceptedInputSubmissionService } from './accepted-input-submission-service.js';
 import type { SessionControllerDeps } from './conversation-session-controller.svelte.js';
@@ -46,6 +47,7 @@ export interface ConversationQueueControllerOptions {
 	>;
 	get conversationUi(): Pick<
 		SessionControllerDeps['conversationUi'],
+		| 'getExecutionControl'
 		| 'captureExecutionResponse'
 		| 'isExecutionControlSocketInstanceConfirmed'
 	>;
@@ -176,12 +178,20 @@ export class ConversationQueueController {
 		}
 	}
 
-	async createForChat(chatId: string, content: string): Promise<void> {
+	async createForChat(chatId: string, content: string, owner: QueueEntryOwner | null): Promise<void> {
 		const chat = this.options.sessions.byId[chatId];
 		if (!chat) return;
+		const tail = queuedTailEntry(this.options.conversationUi.getExecutionControl(chatId));
+		const expectedQueueDestination = queueDestination(chat, tail);
+		const current = tail?.owner
+			? { ...tail.owner, projectPath: expectedQueueDestination?.projectPath }
+			: chat;
+		if (!owner || !expectedQueueDestination || !matchesQueueOwner(owner, current))
+			throw new ApiError(409, m.chat_queue_draft_destination_changed(), 'STALE_CHAT_OWNERSHIP');
 		const response = this.options.conversationUi.captureExecutionResponse();
 		const submission = this.options.acceptedInputs.enqueue({
 			chatId,
+			expectedQueueDestination,
 			expectedModel: chat.model ?? undefined,
 			expectedAgentId: chat.agentId,
 			expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch ?? undefined,
@@ -289,7 +299,8 @@ export class ConversationQueueController {
 		entry: QueueEntry,
 		expectedReorderRevision: number,
 	): Promise<void> {
-		if (!this.#hasChat(chatId)) return;
+		const chat = this.options.sessions.byId[chatId];
+		if (!chat || !canSteerQueuedEntry(entry, chat)) return;
 		const response = this.options.conversationUi.captureExecutionResponse();
 		this.options.chatState.clearLocalNoticesForChat(chatId);
 		const submission = this.options.acceptedInputs.steerQueuedEntry({

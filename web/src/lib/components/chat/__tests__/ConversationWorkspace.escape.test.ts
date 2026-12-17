@@ -385,6 +385,44 @@ describe('ConversationWorkspace Escape abort handling', () => {
 		await waitFor(() => expect(screen.getByTestId('queue-can-steer').textContent).toBe('false'));
 	});
 
+	it.each([true, false])('retires a pending return after deleting the switch with a remaining source entry = %s', async (keepSource) => {
+		render(ConversationWorkspaceEscapeHost);
+		const router = vi.mocked(mountConversationRouter).mock.calls.at(-1)?.[0];
+		if (!router) throw new Error('Expected a mounted workspace');
+		const { conversationUi, agentState } = router;
+		const source = {
+			agentId: 'claude', executorId: 'local', projectPath: '/workspace/project', model: 'sonnet',
+			apiProviderId: null, modelEndpointId: null, modelProtocol: null,
+			permissionMode: 'default' as const, thinkingMode: 'none' as const,
+			agentSettings: { ownerId: 'claude', schemaVersion: 1, values: {} },
+		};
+		const head = {
+			id: 'source', content: 'Earlier input', kind: 'turn' as const, attachments: [], owner: source,
+			revision: 1, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+		};
+		const tail = {
+			...head, id: 'switch', owner: { agentId: 'codex', executorId: 'local', model: 'next' },
+		};
+		const update = (version: number, switching: boolean) => {
+			conversationUi.setExecutionControlFromLiveUpdate('chat-1', {
+				serverInstanceId: 'server-instance-test', version, updatedAt: null,
+				queue: {
+					entries: [...(keepSource ? [head] : []), ...(switching ? [tail] : [])],
+					recentlyDispatched: [], steeringEntryId: null, pause: null, reorderRevision: 0,
+				},
+			});
+		};
+		update(1, true);
+		await waitFor(() => expect(agentState.agentId).toBe('codex'));
+		conversationUi.pendingAgentHandoffs.set('chat-1', {
+			selection: source, request: { expectedAgentOwnershipEpoch: 'epoch-1', target: source },
+		});
+		await waitFor(() => expect(agentState.agentId).toBe('claude'));
+		expect(conversationUi.pendingAgentHandoffs.get('chat-1')).not.toBeNull();
+		update(2, false);
+		await waitFor(() => expect(conversationUi.pendingAgentHandoffs.get('chat-1')).toBeNull());
+	});
+
 	it('uses the submit classifier processing predicate for composer queue mode', async () => {
 		render(ConversationWorkspaceEscapeHost);
 

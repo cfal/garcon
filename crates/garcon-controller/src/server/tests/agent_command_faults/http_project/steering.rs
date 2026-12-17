@@ -173,8 +173,8 @@ impl AcceptedInputTranscriptPort for SteerPorts {
 
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for SteerPorts {
-    async fn assert_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<()> {
-        Ok(())
+    async fn resolve_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<String> {
+        Ok("/workspace".into())
     }
 }
 
@@ -403,6 +403,7 @@ async fn project_path_update_still_discards_unreserved_queued_guidance() {
     with_project(true, async |fixture, _, next, input| {
         let f = ProjectSteering::new(fixture, input);
         f.enqueue().await;
+        assert!(!f.queue.owns_execution(CHAT));
         assert_eq!(
             f.control().await.entries[0].status,
             StoredQueueEntryStatus::Queued
