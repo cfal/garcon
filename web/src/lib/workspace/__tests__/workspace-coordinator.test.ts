@@ -4270,6 +4270,89 @@ describe('generic terminal creation', () => {
 	});
 });
 
+describe('closing all other tabs', () => {
+	const chat = CANONICAL_CHAT_SURFACE_ID;
+
+	it('keeps an inactive tab and closes only its siblings in one publication', async () => {
+		const { coordinator, layout, files, terminals, singletons } = createHarness();
+		await coordinator.placeFileSession('kept', { type: 'window', windowId: 'window-files' });
+		const otherTabs = windowTabs(layout.snapshot, 'window-files');
+		await coordinator.placeFileSession('closed', { type: 'window', windowId: 'window-main' });
+		const terminalId = await coordinator.createTerminal('window-main');
+		const revision = layout.revision;
+		expect(coordinator.isOtherTabsCloseBlocked('window-main', chat)).toBe(false);
+		expect(await coordinator.closeOtherTabs('window-main', chat)).toBe(true);
+		expect(layout.revision).toBe(revision + 1);
+		expect(windowTabs(layout.snapshot, 'window-main')).toEqual({
+			order: [chat],
+			activeId: chat,
+			mru: [chat],
+		});
+		expect(windowTabs(layout.snapshot, 'window-files')).toEqual(otherTabs);
+		expect(coordinator.currentWindowId).toBe('window-main');
+		expect(files.destroy).toHaveBeenCalledExactlyOnceWith('closed');
+		expect(singletons.disposeSurface).toHaveBeenCalledWith('git');
+		expect(layout.snapshot.unplacedTerminalIds).toContain(terminalId);
+		expect(terminals.requestTermination).not.toHaveBeenCalled();
+		expect(coordinator.isOtherTabsCloseBlocked('window-main', chat)).toBe(true);
+	});
+
+	it('protects missing, misplaced and sole tabs and the last Chat view', async () => {
+		const { coordinator, layout } = createHarness();
+		const before = layout.snapshot;
+		for (const [windowId, kept] of [
+			['window-main', 'missing'],
+			['window-main', CANONICAL_FILES_SURFACE_ID],
+			['window-files', CANONICAL_FILES_SURFACE_ID],
+			['window-main', 'singleton:git'],
+		] as const) {
+			expect(coordinator.isOtherTabsCloseBlocked(windowId, kept)).toBe(true);
+			expect(await coordinator.closeOtherTabs(windowId, kept)).toBe(false);
+		}
+		expect(layout.snapshot).toBe(before);
+		await coordinator.showChatInWindow('another', 'window-files');
+		expect(await coordinator.closeOtherTabs('window-main', 'singleton:git')).toBe(true);
+		expect(windowTabs(layout.snapshot, 'window-main').order).toEqual(['singleton:git']);
+	});
+
+	it('prevents concurrent closes and honors a later file cancellation', async () => {
+		const confirmDestructive = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+		const { coordinator, layout, files, singletons } = createHarness({ confirmDestructive });
+		await coordinator.placeFileSession('first', { type: 'window', windowId: 'window-main' });
+		await coordinator.placeFileSession('second', { type: 'window', windowId: 'window-main' });
+		const before = layout.snapshot;
+		const closing = coordinator.closeOtherTabs('window-main', chat);
+		expect(await coordinator.closeOtherTabs('window-main', chat)).toBe(false);
+		expect(await closing).toBe(false);
+		expect(confirmDestructive).toHaveBeenCalledTimes(2);
+		expect(layout.snapshot).toBe(before);
+		expect(files.destroy).not.toHaveBeenCalled();
+		expect(singletons.disposeSurface).not.toHaveBeenCalled();
+		expect(coordinator.isOtherTabsCloseBlocked('window-main', chat)).toBe(false);
+	});
+
+	it('does not start when the tab to keep is already closing', async () => {
+		const guard = deferred<boolean>();
+		const { coordinator, layout } = createHarness({ confirmDestructive: () => guard.promise });
+		await coordinator.placeFileSession('kept', { type: 'window', windowId: 'window-files' });
+		const before = layout.snapshot;
+		const kept = fileSurfaceId('kept');
+		const closing = coordinator.closeSurface(kept);
+		expect(await coordinator.closeOtherTabs('window-files', kept)).toBe(false);
+		guard.resolve(false);
+		expect(await closing).toBe(false);
+		expect(layout.snapshot).toBe(before);
+	});
+
+	it('blocks the entire close when a sibling is busy', async () => {
+		const { coordinator, layout } = createHarness({ pendingGitSurfaceIds: ['singleton:git'] });
+		const before = layout.snapshot;
+		expect(coordinator.isOtherTabsCloseBlocked('window-main', chat)).toBe(true);
+		expect(await coordinator.closeOtherTabs('window-main', chat)).toBe(false);
+		expect(layout.snapshot).toBe(before);
+	});
+});
+
 describe('closing all other windows', () => {
 	it('keeps the requested window and active tab while releasing other windows together', async () => {
 		const { coordinator, layout, files, terminals } = createHarness({ includePortableTabs: false });

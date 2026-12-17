@@ -5,7 +5,11 @@ import type {
 	WorkspaceSingletons,
 	WorkspaceWorkflows,
 } from './workspace-resource-ports.js';
-import { isWorkflowSurface, type SurfaceDescriptor } from './surface-types.js';
+import {
+	isWorkflowSurface,
+	type SurfaceDescriptor,
+	type WorkspaceLayoutMutation,
+} from './surface-types.js';
 
 export interface SurfaceCloseGuardRequest {
 	surfaceId: string;
@@ -120,6 +124,12 @@ export function prepareSurfaceClose(
 			if (!releaseRemaining) releaseCanvas();
 		}
 	});
+}
+
+export function surfaceCloseMutation(surface: SurfaceDescriptor): WorkspaceLayoutMutation {
+	return surface.type === 'terminal'
+		? { type: 'unplace-terminal', terminalId: surface.terminalId }
+		: { type: 'remove-surface', surfaceId: surface.id };
 }
 
 export function disposeClosedSurface(
