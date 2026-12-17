@@ -448,6 +448,77 @@ async fn manager_readiness_waits_for_replacement_metadata_publication() {
         .await;
 }
 
+async fn superseded_preparation(release_first: impl FnOnce(oneshot::Sender<()>)) {
+    LocalSet::new()
+        .run_until(tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            async {
+                let (_root, manager, remote) = fixture().await;
+                let controller = manager.inbound_link(ID).unwrap();
+                let address = controller.listen(0, "0.0.0.0", None).await.unwrap();
+                let mut options = WebSocketLinkOptions::new(LinkRole::Worker, SECRET.into());
+                options.no_tls = true;
+                let worker = WebSocketLink::new(options).unwrap();
+                let ready = Rc::new(tokio::sync::Notify::new());
+                let publications = Rc::new(Cell::new(0));
+                let _listener = manager.on_availability_changed(Rc::new({
+                    let manager = manager.clone();
+                    let ready = ready.clone();
+                    let publications = publications.clone();
+                    move |id, phase| {
+                        if id == ID && phase == ExecutorAvailability::Ready {
+                            let snapshot = manager.list();
+                            if manager.is_ready(ID)
+                                && snapshot[1].project_base_path.as_deref() == Some("/replacement")
+                            {
+                                ready.notify_one();
+                            }
+                            publications.update(|count| count + 1);
+                        }
+                    }
+                }));
+                let (release, hold) = oneshot::channel();
+                remote.hold_info.replace(Some(hold));
+                remote.set_availability(ExecutorAvailability::Ready);
+                yield_now().await;
+                assert!(remote.hold_info.borrow().is_none());
+                remote.set_availability(ExecutorAvailability::Offline);
+                remote.info.borrow_mut().project_base_path = "/replacement".into();
+                worker.dial(&address).unwrap();
+                ready.notified().await;
+                let primary = controller.current().unwrap();
+                remote.info.borrow_mut().project_base_path = "/obsolete".into();
+                release_first(release);
+                yield_now().await;
+                assert_eq!(publications.get(), 1);
+                assert!(manager.is_ready(ID));
+                let snapshot = &manager.list()[1];
+                assert!(snapshot.last_error.is_none());
+                assert_eq!(snapshot.project_base_path.as_deref(), Some("/replacement"));
+                assert_eq!(
+                    snapshot.bulk.as_ref().unwrap().availability,
+                    garcon_contract::executors::ExecutorBulkAvailability::Offline
+                );
+                assert!(primary.connected());
+                assert!(Rc::ptr_eq(&primary, &controller.current().unwrap()));
+                manager.dispose().await.unwrap();
+                worker.dispose().await;
+            },
+        ))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn stale_success_cannot_publish_over_replacement() {
+    superseded_preparation(|release| release.send(()).unwrap()).await;
+}
+
+#[tokio::test]
+async fn stale_failure_cannot_report_or_close_replacement() {
+    superseded_preparation(drop).await;
+}
+
 #[tokio::test]
 async fn dropping_the_mutation_waiter_does_not_drop_reconciliation() {
     LocalSet::new()
@@ -805,4 +876,48 @@ async fn listeners_may_query_and_mutate_the_manager_while_it_announces_a_change(
             manager.dispose().await.unwrap();
         })
         .await;
+}
+
+#[tokio::test]
+async fn failure_listener_can_start_a_new_preparation_without_losing_the_primary() {
+    LocalSet::new()
+        .run_until(tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            async {
+                let (_root, manager, remote) = fixture().await;
+                let controller = manager.inbound_link(ID).unwrap();
+                let address = controller.listen(0, "0.0.0.0", None).await.unwrap();
+                let mut options = WebSocketLinkOptions::new(LinkRole::Worker, SECRET.into());
+                options.no_tls = true;
+                let worker = WebSocketLink::new(options).unwrap();
+                let ready = Rc::new(tokio::sync::Notify::new());
+                let retried = Rc::new(Cell::new(false));
+                let _listener = manager.on_changed(Rc::new({
+                    let manager = manager.clone();
+                    let remote = remote.clone();
+                    let retried = retried.clone();
+                    let ready = ready.clone();
+                    move || {
+                        let snapshot = manager.list();
+                        if manager.is_ready(ID) {
+                            ready.notify_one();
+                        } else if snapshot[1].last_error.is_some() && !retried.replace(true) {
+                            remote.set_availability(ExecutorAvailability::Ready);
+                        }
+                    }
+                }));
+                let (release, hold) = oneshot::channel();
+                remote.hold_info.replace(Some(hold));
+                drop(release);
+                worker.dial(&address).unwrap();
+                ready.notified().await;
+                assert!(retried.get());
+                assert!(controller.current().unwrap().connected());
+                assert!(manager.list()[1].last_error.is_none());
+                manager.dispose().await.unwrap();
+                worker.dispose().await;
+            },
+        ))
+        .await
+        .unwrap();
 }

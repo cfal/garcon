@@ -188,6 +188,7 @@ async fn remote_unsubscribe_can_list_after_runtime_disposal() {
                     (owner.clone(), observations.clone(), remote.id.clone());
                 move |disposed| {
                     let manager = owner.borrow().upgrade().unwrap();
+                    assert!(!manager.is_ready(&id));
                     let mapped = manager.list().iter().any(|entry| entry.id == id);
                     observations.borrow_mut().push((disposed, mapped));
                 }
@@ -238,6 +239,8 @@ async fn remote_factory_can_resolve_the_link_before_installing_the_runtime() {
                 let observed_link = observed_link.clone();
                 move |options: &CreateRemoteExecutor| {
                     let manager = owner.borrow().upgrade().unwrap();
+                    assert!(!manager.is_ready(&options.executor_id));
+                    (options.report_setup_error)("Synthetic setup failure");
                     let link = manager
                         .inbound_link(&options.executor_id)
                         .filter(|link| Rc::ptr_eq(link, &options.link));
