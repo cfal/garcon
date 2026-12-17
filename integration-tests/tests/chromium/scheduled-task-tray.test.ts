@@ -4,7 +4,7 @@ import { setTypography } from '../../support/typography.js';
 import { canonicalWorkspaceSnapshot } from '../../../web/src/lib/workspace/canonical-layout.js';
 import { serializeWorkspaceLayout } from '../../../web/src/lib/workspace/layout-schema.js';
 import { reduceWorkspaceLayout } from '../../../web/src/lib/workspace/workspace-layout.svelte.js';
-import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { type ChromiumFixture, withChromiumFixture } from '../../support/chromium-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 
@@ -25,9 +25,112 @@ async function expectTrayFits(tray: Locator) {
   await expect(tray.locator('[data-scheduled-tasks-trigger]')).toBeVisible();
 }
 
+function buttonStyle(button: Locator) {
+  return button.evaluate(element => {
+    const style = getComputedStyle(element);
+    return [style.borderTopColor, style.backgroundColor, style.borderRadius];
+  });
+}
+
+async function checkTrayResize(
+  { page, integration }: ChromiumFixture,
+  panel: Locator,
+  chatId: string,
+  phase: (name: string) => void,
+) {
+  const tray = panel.locator('[data-composer-status-bar]');
+  phase('compacting both pickers, branching from overflow and restoring focus on resize');
+  const resize = (width: number) => panel.evaluate(async (element, size) => {
+    element.style.width = size ? size + 'px' : '';
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  }, width);
+  const branch = tray.getByRole('button', { name: /current ref/ });
+  await page.mouse.move(0, 0);
+  const [taskStyle, agentStyle, commitStyle] = await Promise.all([
+    buttonStyle(tray.getByRole('button', { name: 'Scheduled tasks' })),
+    buttonStyle(tray.locator('[data-agents-trigger]')),
+    buttonStyle(tray.locator('[data-git-summary-button] button')),
+  ]);
+  expect(taskStyle).toEqual(commitStyle);
+  expect(agentStyle).toEqual(commitStyle);
+
+  await branch.focus();
+  await resize(200);
+  const more = tray.getByRole('button', { name: 'More tray actions' });
+  const branchItem = page.getByRole('menuitem', { name: /current ref/ });
+  await expect(more).toBeFocused();
+  await more.press('Enter');
+  await branchItem.click();
+  const search = page.getByRole('combobox', { name: 'Find a ref' });
+  await expect(search).toBeFocused();
+  await search.press('Escape');
+  await expect(more).toBeFocused();
+  await more.press('Enter');
+  await branchItem.click();
+  await page.getByRole('option', { selected: true }).click();
+  await expect(more).toBeFocused();
+  await more.press('Enter');
+  await branchItem.focus();
+  await resize(0);
+  await expect(branch).toBeFocused();
+  await expect(more).toHaveCount(0);
+
+  await resize(140);
+  await more.click();
+  const commit = page.getByRole('menuitem', { name: /Commit/ });
+  await expect(commit).not.toContainText(/[+-]0/);
+  await page.getByRole('menuitem', { name: /Agents/ }).click();
+  const agentsInput = page.getByRole('combobox', { name: 'Search agents' });
+  await expect(agentsInput).toBeFocused();
+  await resize(0);
+  const agents = tray.getByRole('button', { name: 'Agents' });
+  await expect(agents).toBeVisible();
+  await agentsInput.press('Escape');
+  await expect(agents).toBeFocused();
+
+  for (const width of [240, 320, 375, 390]) {
+    await resize(width);
+    await expectTrayFits(tray);
+  }
+
+  phase('fitting compact targets and processing controls with enlarged text');
+  await setTypography(page, { interfaceFontSize: '20' });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+  await resize(280);
+  await expect(branch).toHaveCSS('width', '32px');
+  await expectTrayFits(tray);
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+
+  const held = integration.fakeProviders.openAi.holdNext({ lastUserText: 'Hold tray open' });
+  try {
+    await integration.client.runDirectChat({ chatId, content: 'Hold tray open', agent: integration.directAgents.openAi });
+    await held.received;
+    const stop = tray.getByRole('button', { name: 'Stop', exact: true });
+    await expect(stop).toBeVisible();
+    const spinner = tray.locator('[data-slot="loading-status-spinner"]');
+    await expect(spinner).toHaveCount(1);
+    for (const [width, hideSpinner] of [
+      [140, true], [145.484375, true], [175, true], [209, false], [240, false], [320, false],
+    ] as const) {
+      await resize(width);
+      const hidden = await spinner.evaluate(element => !!element.closest('.sr-only'));
+      expect(hidden).toBe(hideSpinner);
+      await expectTrayFits(tray);
+      await expect(stop).toBeVisible();
+    }
+  } finally {
+    held.releaseEcho();
+  }
+  await expect(tray).toHaveAttribute('data-composer-status-bar', 'idle');
+  await resize(0);
+  await setTypography(page, { interfaceFontSize: 'default' });
+}
+
 for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`scheduled tasks belong to the originating tray (${executionBackend})`, async () => {
-    await withChromiumFixture(`scheduled-task-tray-${executionBackend}`, async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    await withChromiumFixture(`scheduled-task-tray-${executionBackend}`, async (fixture, phase) => {
+      const { page, integration, assertNoBrowserErrors } = fixture;
       const { client } = integration;
       const projectPath = integration.executionDirs.project;
       await initializeFixtureRepository(projectPath);
@@ -85,91 +188,7 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await expect(tasks).toHaveAccessibleDescription(/1 enabled/);
 
       if (executionBackend === 'local') {
-        phase('compacting both pickers, branching from overflow and restoring focus on resize');
-        const resize = (width: number) => right.evaluate(async (panel, size) => {
-          panel.style.width = size ? size + 'px' : '';
-          await new Promise(requestAnimationFrame);
-          await new Promise(requestAnimationFrame);
-        }, width);
-        const branch = tray.getByRole('button', { name: /current ref/ });
-        await page.mouse.move(0, 0);
-        const styles = await Promise.all([
-          tasks, tray.locator('[data-agents-trigger]'), tray.locator('[data-git-summary-button] button'),
-        ].map(button => button.evaluate(element => {
-          const style = getComputedStyle(element);
-          return [style.borderTopColor, style.backgroundColor, style.borderRadius];
-        })));
-        expect(styles[0]).toEqual(styles[2]);
-        expect(styles[1]).toEqual(styles[2]);
-        await branch.focus();
-        await resize(200);
-        const more = tray.getByRole('button', { name: 'More tray actions' });
-        await expect(more).toBeFocused();
-        await more.press('Enter');
-        await page.getByRole('menuitem', { name: /current ref/ }).click();
-        const search = page.getByRole('combobox', { name: 'Find a ref' });
-        await expect(search).toBeFocused();
-        await search.press('Escape');
-        await expect(more).toBeFocused();
-        await more.press('Enter');
-        await page.getByRole('menuitem', { name: /current ref/ }).click();
-        await page.getByRole('option', { selected: true }).click();
-        await expect(more).toBeFocused();
-        await more.press('Enter');
-        await page.getByRole('menuitem', { name: /current ref/ }).focus();
-        await resize(0);
-        await expect(branch).toBeFocused();
-        await expect(more).toHaveCount(0);
-
-        await resize(140);
-        await more.click();
-        const commit = page.getByRole('menuitem', { name: /Commit/ });
-        await expect(commit).not.toContainText(/[+-]0/);
-        await page.getByRole('menuitem', { name: /Agents/ }).click();
-        const agentsInput = page.getByRole('combobox', { name: 'Search agents' });
-        await expect(agentsInput).toBeFocused();
-        await resize(0);
-        const agents = tray.getByRole('button', { name: 'Agents' });
-        await expect(agents).toBeVisible();
-        await agentsInput.press('Escape');
-        await expect(agents).toBeFocused();
-
-        for (const width of [240, 320, 375, 390]) {
-          await resize(width);
-          await expectTrayFits(tray);
-        }
-
-        phase('fitting compact targets and processing controls with enlarged text');
-        await setTypography(page, { interfaceFontSize: '20' });
-        await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
-        await resize(280);
-        await expect(branch).toHaveCSS('width', '32px');
-        await expectTrayFits(tray);
-        await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
-
-        const held = integration.fakeProviders.openAi.holdNext({ lastUserText: 'Hold tray open' });
-        try {
-          await client.runDirectChat({ chatId: rightId, content: 'Hold tray open', agent: integration.directAgents.openAi });
-          await held.received;
-          const stop = tray.getByRole('button', { name: 'Stop', exact: true });
-          await expect(stop).toBeVisible();
-          const spinner = tray.locator('[data-slot="loading-status-spinner"]');
-          await expect(spinner).toHaveCount(1);
-          for (const [width, hideSpinner] of [
-            [140, true], [145.484375, true], [175, true], [209, false], [240, false], [320, false],
-          ] as const) {
-            await resize(width);
-            const hidden = await spinner.evaluate(element => !!element.closest('.sr-only'));
-            expect(hidden).toBe(hideSpinner);
-            await expectTrayFits(tray);
-            await expect(stop).toBeVisible();
-          }
-        } finally {
-          held.releaseEcho();
-        }
-        await expect(tray).toHaveAttribute('data-composer-status-bar', 'idle');
-        await resize(0);
-        await setTypography(page, { interfaceFontSize: 'default' });
+        await checkTrayResize(fixture, right, rightId, phase);
       }
 
       phase('pausing and resuming independently of the unsaved draft');
