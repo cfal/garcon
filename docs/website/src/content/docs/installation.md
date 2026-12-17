@@ -5,6 +5,8 @@ description: "Install Garcon on Linux x86-64 or macOS, from source or with Docke
 
 Install a controller first. Add executors only when you need another machine's repositories, credentials or compute. Controllers and workers should run the same Garcon commit.
 
+After the first run, [start Garcon at login](/services/) with systemd, a macOS LaunchAgent or Windows Task Scheduler.
+
 ## Linux and macOS
 
 <span id="linux-x86-64"></span>

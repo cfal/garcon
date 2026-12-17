@@ -23,7 +23,7 @@ Use the provider shield for agent tool permissions and the adjacent Garcon mark 
 
 Use the queue for follow-up turns. Use steering only when the integration supports injecting guidance into the current turn. Stop or interrupt deliberately when the current work should not continue. These controls have different effects; see [queues and steering](/queues-and-steering/).
 
-Changing the model, agent, executor or project may require an idle state, a new native session or a handoff. Do not assume a selector change preserves every provider-native behavior. Garcon checks destination capabilities rather than silently substituting a route.
+When you [switch agents in the same chat](/switching-agents/), the new agent starts a fresh session with carried history. If the composer shows a pending switch, your next message applies it. Choose **Cancel agent switch** to keep the current agent.
 
 ## End and retain work
 

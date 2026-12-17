@@ -86,17 +86,27 @@ for (const [href] of readme.matchAll(/https:\/\/docs\.garconcode\.com\/[^\s)"'<>
   checkLink('README.md', new URL(href));
 }
 
-for (const route of ['/browser/', '/garcon-script/', '/workflows/']) {
+for (const route of ['/browser/', '/garcon-script/', '/services/', '/switching-agents/', '/workflows/']) {
   assert(pages.has(route), `Missing article ${route}`);
 }
 
+const readmeImages = new HTMLRewriter();
+const linkedImages = new Set<string>();
 for (const name of screenshots) {
   const path = `screenshots/${name}.png`;
-  assert(readme.includes(`src="${path}"`), `README missing image ${path}`);
-  assert(readme.includes(`href="${path}"`), `README missing link ${path}`);
+  const image = name === 'readme-agent-coordination-dark' ? 'screenshots/readme-devices.png' : path;
+  readmeImages.on(`a[href="${path}"] img[src="${image}"]`, {
+    element() {
+      linkedImages.add(name);
+    },
+  });
+  if (image !== path) assert(await Bun.file(`../../${image}`).exists(), `Missing source ${image}`);
   assert(await Bun.file(`../../${path}`).exists(), `Missing source ${path}`);
   assert(previews.has(name), `Missing linked preview for ${path}`);
 }
+
+readmeImages.transform(readme);
+for (const name of screenshots) assert(linkedImages.has(name), `README missing linked image for ${name}`);
 
 const bookmarks = {
   '/': ['requirements', 'install', 'account', 'connect', 'first-chat', 'skills', 'configuration', 'security'],

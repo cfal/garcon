@@ -7,9 +7,33 @@ Open **Workflows** from a window's add menu or the mobile chat drawer. A workflo
 
 ## Try a simulation
 
-1. Find **Auto-review** under **Templates** and choose **Use template**. This makes a local draft with a sample scenario.
-2. Choose **Simulate**. The scenario supplies the outcomes, so you can explore the review without GitHub access, an agent or live execution.
-3. Change the scenario to request changes and simulate again. Choose **Inspect first change** and expand **Compare inputs and result** to see where the paths diverge. After editing source or inputs, simulate again before acting on an earlier result.
+Use [Garcon Script](/garcon-script/) to coordinate work during a conversation. Use a workflow to repeat the same steps and try different decisions before authorizing a live run.
+
+In **Workflows**, find **Release note review** under **Templates** and choose **Use template**. The draft includes this Python program and sample responses. You can simulate it without an agent or live execution.
+
+```python
+writer = agent(name="write", prompt="Draft a release note about the supplied topic.")
+fixer = agent(name="fix", prompt="Revise the draft using the supplied feedback.")
+review = user_decision(
+    name="review",
+    prompt="Approve the note or request edits.",
+    choices=[{"id": "approved"}, {"id": "changes_requested", "fields": {"feedback": "text"}}],
+)
+
+async def run(wf, inputs):
+    draft = await wf.run(writer, {"topic": inputs["topic"]})
+    while True:
+        verdict = await wf.ask(review, {"text": draft["text"]})
+        if verdict["choice"] == "approved":
+            return draft
+        draft = await wf.fork(fixer, draft["checkpoint"], {"feedback": verdict["feedback"]})
+
+workflow(name="Review a release note", inputs={"topic": "text"}, run=run)
+```
+
+1. Under **Scenario > Preset**, choose **Approve immediately** and select **Simulate**. The writer produces draft A. The first review approves it and the workflow returns A.
+2. In the same draft, choose **Request changes twice** and simulate again. The first request forks draft A's checkpoint with feedback to produce B. The second forks B's checkpoint to produce C. The third review approves C.
+3. Choose **Inspect first change** and expand **Compare inputs and result**. Look for the first review where the decision changed. In a live run a person supplies that decision and any requested feedback.
 
 Drafts and scenarios stay in this browser and are cleared on logout. **Publish** saves an immutable revision on the controller. Publishing a correction leaves existing runs unchanged.
 

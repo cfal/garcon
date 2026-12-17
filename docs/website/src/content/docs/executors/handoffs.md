@@ -3,7 +3,7 @@ title: "Forks and handoffs"
 description: "Continue or fork a conversation and explicitly change its executor without assuming project files or native sessions are copied."
 ---
 
-A handoff changes where or how a conversation continues. It carries retained context, not your filesystem, credentials or a running process.
+To continue in the same checkout with a different agent, [switch agents in the composer](/switching-agents/). Use the executor selector to move work to another machine or `/handoff` to continue in a new chat.
 
 ## Move a chat to another executor
 

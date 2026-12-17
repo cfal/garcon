@@ -71,6 +71,8 @@ Confirm readiness in Executors. Test directory browsing on the target, inspect i
 
 Every connection uses mandatory Noise shared-secret encryption, including `ws:` connections. TLS also protects outer transport metadata and certificate identity. Do not enable unverified certificates as a routine fix for a bad hostname or missing CA. See [security](/security/).
 
+To check a running app, [preview a remote change from your phone](/browser/#preview-a-remote-change-from-your-phone). Keep the dev server bound to the worker's localhost and open the tab on that worker.
+
 ## CLI grants
 
 In **Settings > Server > Executors**, select the terminal icon beside the remote worker to open **CLI permissions**. Leave it **Off** unless processes running under the worker account need to issue Garcon CLI commands.

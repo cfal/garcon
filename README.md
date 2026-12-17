@@ -3,30 +3,28 @@
 </p>
 <h1 align="center">Garcon</h1>
 
-<p align="center"><strong>Run the agents. See the work. Ship the change.</strong></p>
+<p align="center"><strong>Switch coding agents without starting over.</strong></p>
 
 <p align="center">
-  Garcon is a self-hosted workspace for coding agents. Run agents side by side, preview changes and review diffs from a desktop or mobile browser.
+  Garcon is a self-hosted workspace for coding agents. Ask Claude Code to trace a bug, <a href="https://docs.garconcode.com/switching-agents/">switch to Codex in the same chat</a> to fix it, then review the diff from your phone. Run agents on your laptop or a remote machine you control.
 </p>
 
 <p align="center">
   <a href="https://garconcode.com/">Website</a> &middot;
   <a href="https://docs.garconcode.com/">Documentation</a> &middot;
   <a href="#install">Install</a> &middot;
-  <a href="#keep-it-running">Keep It Running</a> &middot;
-  <a href="#trusted-local-use">Security</a> &middot;
-  <a href="#build-and-develop">Development</a> &middot;
-  <a href="#for-ai-agents">For AI Agents</a> &middot;
+  <a href="https://docs.garconcode.com/executors/connect/">Connect another machine</a> &middot;
+  <a href="https://docs.garconcode.com/security/">Security</a> &middot;
   <a href="#why-garcon">Why Garcon</a>
 </p>
 
 <p align="center">
   <a href="screenshots/readme-agent-coordination-dark.png">
-    <img src="screenshots/readme-agent-coordination-dark.png" alt="Release review and agent reports between nested sidebar chats and Chat Map" width="100%" />
+    <img src="screenshots/readme-devices.png" alt="Release review on desktop and phone with Chat Map showing forks on desktop" width="100%" />
   </a>
 </p>
 
-<p align="center"><em>Review agent reports and follow forks in Chat Map.</em></p>
+<p align="center"><em>Follow the same release review on desktop and phone. Open Chat Map to see where the work forked.</em></p>
 
 ## Install
 
@@ -62,11 +60,23 @@ Canary assets are replaced in place. Rerun the Canary command to get the latest 
 
 See [other installation options](#other-installation-options) for Docker, manual downloads and source builds, including [Windows](#windows-notes).
 
+## Why Garcon
+
+Garcon brings chats, terminals, browser tabs and Git together in one agent development environment (ADE).
+
+- **Keep the conversation when you [switch agents](https://docs.garconcode.com/switching-agents/).** Pick another agent in the same chat. Garcon carries the conversation into a fresh session. For long chats, enable agent switch compaction to summarize older turns.
+- **Work where the code lives.** Run a dev server on a [remote executor](#remote-executors), open its localhost in a [browser tab](https://docs.garconcode.com/browser/) and take control of the same tab your agent is using.
+- **Get a second opinion.** Use [Garcon Script](https://docs.garconcode.com/garcon-script/) to ask one agent to check the implementation and another to look for missed tests. Collect both reports in the original chat.
+- **Turn a review into a [repeatable workflow](https://docs.garconcode.com/workflows/).** Combine agent work, shell commands and a human decision in Python. Simulate approval and revision before you run it live.
+- **Review the result.** Follow forks in [Chat Map](https://docs.garconcode.com/chat-map/), inspect changes, stage individual hunks in [Git Workbench](https://docs.garconcode.com/git/) and [review pull requests](https://docs.garconcode.com/pull-request-reviews/) from the browser.
+
 ## First Run
 
-1. Create your account at [local setup](http://127.0.0.1:8080/setup). Keep authentication enabled. Agents and terminals run with your account's access to the host. Review [security](#trusted-local-use) before sharing access.
+1. Create your account at [local setup](http://127.0.0.1:8080/setup). Keep authentication enabled. Garcon is single-user. Agents and terminals inherit the executor account’s access. [Review the security guide](https://docs.garconcode.com/security/) before connecting other machines.
 2. Install and sign in to a [supported agent CLI](#works-with) on the executor or add an [API provider](https://docs.garconcode.com/providers/) in **Settings**. Install Git for version control and authenticate the GitHub CLI (`gh`) for pull requests.
 3. Start a chat, choose a project folder and an agent, and ask how to run the project's tests. Open a [terminal](https://docs.garconcode.com/terminals/) alongside the chat to try the command.
+
+For parallel edits, create a separate Git worktree for each task and select its folder in the corresponding chat. Garcon does not isolate checkouts automatically.
 
 See [Getting started](https://docs.garconcode.com/getting-started/) for a walkthrough and [Workspace](https://docs.garconcode.com/workspace/) for arranging tabs.
 
@@ -74,31 +84,15 @@ See [Getting started](https://docs.garconcode.com/getting-started/) for a walkth
 
 Queue a follow-up for the next turn or use `/steer` or Ctrl+Enter to guide active work where supported. **Waiting to steer** means the guidance is queued. You can edit or remove it while it waits. Restarting the controller clears the queue. See [Queues and steering](https://docs.garconcode.com/queues-and-steering/).
 
-## Why Garcon
+## Remote Executors
 
-- **Organize parallel work.** Group chats on [canvases](https://docs.garconcode.com/canvases/), track progress on [boards](https://docs.garconcode.com/boards/) and trace forks and handoffs in [Chat Map](https://docs.garconcode.com/chat-map/).
-- **Review changes.** Edit files, run tests, stage individual hunks in [Git](https://docs.garconcode.com/git/) and [review pull requests](https://docs.garconcode.com/pull-request-reviews/).
-- **Preview a dev server.** Install Chromium on a Linux or macOS executor and open a [browser tab](https://docs.garconcode.com/browser/) there. Its localhost reaches that machine. You can take control of the same tab an agent drives with `garcon-cli browser`.
-- **Reuse context.** [Search transcripts](https://docs.garconcode.com/search/), share snapshots and [schedule follow-ups](https://docs.garconcode.com/schedules/).
-- **Automate a review.** Combine chats, Shell commands and human decisions in a [Python workflow](https://docs.garconcode.com/workflows/). Simulate it before starting a run.
+[Connect another machine](https://docs.garconcode.com/executors/connect/) in **Executors**, then select it and choose a project folder on that host. Make sure the checkout, agent CLIs and credentials you need are available there. Files, Git and terminals use that machine too.
+
+For previews, install Chromium on the Linux or macOS executor running the dev server. Open **New browser tab** on that executor and enter the local URL. You and the agent share the tab’s signed-in sessions.
+
+Workspace-wide CLI access is a separate grant, off by default. See [executor setup](https://docs.garconcode.com/executors/) and [trust, credentials and revocation](docs/security.md#executor-trust-boundary).
 
 ## See It In Action
-
-<p align="center">
-  <a href="screenshots/readme-chat-canvas-dark.png">
-    <img src="screenshots/readme-chat-canvas-dark.png" alt="Chat Canvas with Discovery, Implementation and Validation groups" width="100%" />
-  </a>
-</p>
-
-<p align="center"><strong>Group chats by phase on the canvas.</strong></p>
-
-<p align="center">
-  <a href="screenshots/readme-chat-board-light.png">
-    <img src="screenshots/readme-chat-board-light.png" alt="Chat Board with 20 chats across Planned, Building, Review and Verified" width="100%" />
-  </a>
-</p>
-
-<p align="center"><strong>Track 20 chats from Planned to Verified.</strong></p>
 
 <p align="center">
   <a href="screenshots/readme-development-loop-dark.png">
@@ -107,6 +101,22 @@ Queue a follow-up for the next turn or use `/steer` or Ctrl+Enter to guide activ
 </p>
 
 <p align="center"><strong>Compare the caching fix and regression results with changes in Git Workbench.</strong></p>
+
+<p align="center">
+  <a href="screenshots/readme-chat-canvas-dark.png">
+    <img src="screenshots/readme-chat-canvas-dark.png" alt="Chat Canvas with Discovery, Implementation and Validation groups" width="100%" />
+  </a>
+</p>
+
+<p align="center"><strong>Group chats by phase on the <a href="https://docs.garconcode.com/canvases/">canvas</a>.</strong></p>
+
+<p align="center">
+  <a href="screenshots/readme-chat-board-light.png">
+    <img src="screenshots/readme-chat-board-light.png" alt="Chat Board with 20 chats across Planned, Building, Review and Verified" width="100%" />
+  </a>
+</p>
+
+<p align="center"><strong>Track 20 chats from Planned to Verified on a <a href="https://docs.garconcode.com/boards/">board</a>.</strong></p>
 
 <table>
   <tr>
@@ -126,6 +136,8 @@ Queue a follow-up for the next turn or use `/steer` or Ctrl+Enter to guide activ
     <td align="center"><strong>Browse the canvas in List view.</strong></td>
   </tr>
 </table>
+
+[Search transcripts](https://docs.garconcode.com/search/), share snapshots and [schedule follow-ups](https://docs.garconcode.com/schedules/).
 
 ## Works With
 
@@ -152,6 +164,8 @@ When enabled for both the workspace and chat, [Garcon Script](https://docs.garco
 Track workspace work without starting a chat: list and board views, comments, relationships, attributed history, and **New chat from ticket**. See the [tickets guide](https://docs.garconcode.com/tickets/) and [ticket CLI](docs/cli.md#tickets).
 
 ## Other installation options
+
+See also [Keep it running](#keep-it-running), [For AI agents](#for-ai-agents) and [Build and develop](#build-and-develop).
 
 [Download a release](#release-downloads), [run in Docker](#docker) or [build from source](#run-once). See the [installation manual](https://docs.garconcode.com/installation/) for details.
 
@@ -188,7 +202,7 @@ Choose the full bundle for your platform from [GitHub releases](https://github.c
 | ------------------- | -------------------------------- | --------------------------------------------------- |
 | Config and state    | `~/.garcon`                      | `--config-dir` or `GARCON_CONFIG_DIR`               |
 | Workspace data      | `<config>/workspace-default/`    | `--workspace <name>` or `--workspace-dir <path>`    |
-| Local CLI endpoint  | `<config>/.ipc/cli.sock` on Unix  | Config root and role select the [private endpoint](docs/cli.md#connection-rules); Windows uses a named pipe |
+| Local CLI endpoint  | `<config>/.ipc/cli.sock` on Unix  | Config root and role select the [private endpoint](docs/cli.md#connection-rules). Windows uses a named pipe |
 | Projects root       | your home folder                 | `--project-base-dir` or `GARCON_PROJECT_BASE_DIR`   |
 | Address             | `127.0.0.1:8080`                 | `--port`, `--bind-address`                          |
 
@@ -202,138 +216,11 @@ See the [configuration guide](https://docs.garconcode.com/configuration/) for se
 
 ## Keep It Running
 
-Each recipe starts Garcon at login, restarts it after a crash, writes a log, pins the config folder, and runs as your normal user. While the service runs, do not also start Garcon by hand on the same config folder.
+<a id="linux-systemd-user-service"></a>
+<a id="macos-launchagent"></a>
+<a id="windows-task-scheduler"></a>
 
-The Linux and macOS examples use the installer's commands in `~/.local/bin`. Adjust the project folder and include your agent CLIs in the service `PATH`. For a source build or extracted bundle, substitute the absolute path to the controller.
-
-### Linux (systemd user service)
-
-Create `~/.config/systemd/user/` first, or `$XDG_CONFIG_HOME/systemd/user/` if customized. Save this as `garcon.service` in that directory:
-
-```ini
-[Unit]
-Description=Garcon
-After=network-online.target
-
-[Service]
-Environment=GARCON_CONFIG_DIR=%h/.garcon
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/.local/bin/garcon-controller --project-base-dir %h/repos
-Restart=always
-RestartSec=10
-
-[Install]
-WantedBy=default.target
-```
-
-```bash
-systemctl --user daemon-reload
-systemctl --user enable --now garcon
-loginctl enable-linger "$USER"     # optional: start at boot without logging in
-systemctl --user status garcon     # status
-journalctl --user -u garcon -f     # log
-systemctl --user restart garcon    # restart
-systemctl --user disable --now garcon && rm "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/garcon.service"  # remove
-```
-
-### macOS (LaunchAgent)
-
-Create `~/Library/LaunchAgents/` first. Save this as `~/Library/LaunchAgents/app.garcon.plist`, with `you` replaced by your user name:
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>app.garcon</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/Users/you/.local/bin/garcon-controller</string>
-    <string>--project-base-dir</string>
-    <string>/Users/you/repos</string>
-  </array>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>GARCON_CONFIG_DIR</key><string>/Users/you/.garcon</string>
-    <key>PATH</key><string>/Users/you/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
-  </dict>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ThrottleInterval</key><integer>10</integer>
-  <key>StandardOutPath</key><string>/Users/you/Library/Logs/garcon.log</string>
-  <key>StandardErrorPath</key><string>/Users/you/Library/Logs/garcon.log</string>
-</dict>
-</plist>
-```
-
-```bash
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/app.garcon.plist  # install and start
-launchctl print gui/$(id -u)/app.garcon       # status
-tail -f ~/Library/Logs/garcon.log             # log
-launchctl kickstart -k gui/$(id -u)/app.garcon  # restart
-launchctl bootout gui/$(id -u)/app.garcon && rm ~/Library/LaunchAgents/app.garcon.plist  # remove
-```
-
-### Windows (Task Scheduler)
-
-[Build from source](#run-once) first. In a non-administrator PowerShell window, set the repository and projects paths below.
-
-```powershell
-$repo = 'D:\repos\garcon'
-$projects = 'D:\repos'
-$config = "$env:USERPROFILE\.garcon"
-$server = Join-Path $repo 'target\release\garcon-controller.exe'
-$powershell = (Get-Command powershell.exe -CommandType Application -ErrorAction Stop).Source
-$hostDir = "$env:LOCALAPPDATA\garcon-host"
-foreach ($folder in @($repo, $projects)) {
-  if (!(Test-Path -LiteralPath $folder -PathType Container)) { throw "Folder does not exist: $folder" }
-}
-if (!(Test-Path -LiteralPath $server -PathType Leaf)) { throw "Build the server first: $server" }
-New-Item -ItemType Directory -Force $hostDir | Out-Null
-
-@{ repo = $repo; projects = $projects; config = $config; server = $server; path = $env:PATH } |
-  ConvertTo-Json | Set-Content "$hostDir\host.json" -Encoding UTF8
-@'
-$ErrorActionPreference = 'Continue'
-$hostConfig = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'host.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$env:GARCON_CONFIG_DIR = $hostConfig.config
-$env:PATH = $hostConfig.path
-Set-Location -LiteralPath $hostConfig.repo
-while ($true) {
-  & $hostConfig.server --config-dir $hostConfig.config --project-base-dir $hostConfig.projects *>> (Join-Path $PSScriptRoot 'garcon.log')
-  Start-Sleep -Seconds 10
-}
-'@ | Set-Content "$hostDir\run.ps1" -Encoding UTF8
-
-$action = New-ScheduledTaskAction -Execute $powershell `
-  -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$hostDir\run.ps1`""
-$taskUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $taskUser
-$principal = New-ScheduledTaskPrincipal -UserId $taskUser `
-  -LogonType Interactive -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) `
-  -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName Garcon -Action $action -Trigger $trigger -Principal $principal -Settings $settings
-Start-ScheduledTask -TaskName Garcon
-```
-
-```powershell
-Get-ScheduledTask -TaskName Garcon | Get-ScheduledTaskInfo                 # status
-Get-Content "$env:LOCALAPPDATA\garcon-host\garcon.log" -Tail 50 -Wait     # log
-$hostConfig = Get-Content "$env:LOCALAPPDATA\garcon-host\host.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-$cli = Join-Path (Split-Path -Parent $hostConfig.server) 'garcon-cli.exe'
-& $cli --config-dir $hostConfig.config --runtime controller chats --limit 1 --json
-Stop-ScheduledTask -TaskName Garcon                                        # stop the restart loop
-Start-ScheduledTask -TaskName Garcon                                       # start
-Unregister-ScheduledTask -TaskName Garcon -Confirm:$false                  # remove
-```
-
-Run the CLI check in a second shell if you are tailing the log. Use the same
-Windows account as the task so the CLI can open the controller's private pipe.
-For the browser URL, use the `Started at` line in the log. Stopping only the
-server process makes the loop restart it within about 10 seconds. Stop the
-task first; if its server child is still running, use Task Manager to confirm
-the executable and its config-root argument before stopping that process.
+[Run Garcon as a service](https://docs.garconcode.com/services/) to start at login and restart after a crash. Choose [Linux (systemd)](https://docs.garconcode.com/services/#linux-systemd-user-service), [macOS (LaunchAgent)](https://docs.garconcode.com/services/#macos-launchagent) or [Windows (Task Scheduler)](https://docs.garconcode.com/services/#windows-task-scheduler).
 
 ## Windows Notes
 
@@ -350,7 +237,7 @@ See the [troubleshooting guide](https://docs.garconcode.com/troubleshooting/) fo
 | `Workspace is already in use or could not be locked` | Another copy may be using the config folder or workspace. Check the service status and log before starting or stopping a process. |
 | Port 8080 is in use                               | Another Garcon or app owns it. Stop it or pass `--port`.                                          |
 | Chats or settings disappeared                     | Garcon started with a different config folder. Find every `.garcon` folder and pin the right one with `GARCON_CONFIG_DIR`. |
-| Projects open in the wrong folder                 | Pass `--project-base-dir`; the default is your home folder.                                       |
+| Projects open in the wrong folder                 | Pass `--project-base-dir`. The default is your home folder.                                       |
 | An agent shows Not connected or is missing        | Its CLI is not on the service's `PATH` or not signed in. Add its folder to `PATH` or set its binary override. |
 | Permission or access denied on the config folder  | It was created by another user or an administrator copy. Return ownership to your user.           |
 
@@ -372,7 +259,7 @@ switch to a different role to recover from a CLI connection failure.
 
 ### Developing Garcon
 
-Read [AGENTS.md](AGENTS.md) for the repository's engineering rules, then [docs/file-structure.md](docs/file-structure.md). Validate changes with `bun run check`, `bun run test`, and a timed `target/release/garcon-controller --port 0` after `cargo build --release -p garcon-controller -p garcon-executor`; never stop a server you did not start.
+Read [AGENTS.md](AGENTS.md) for the repository's engineering rules, then [docs/file-structure.md](docs/file-structure.md). Validate changes with `bun run check`, `bun run test`, and a timed `target/release/garcon-controller --port 0` after `cargo build --release -p garcon-controller -p garcon-executor`. Never stop a server you did not start.
 
 ## Path-Prefix Deployments
 
@@ -380,34 +267,9 @@ The webapp, API, and WebSockets can share a runtime URL prefix without rebuildin
 the frontend: set `--base-path /garcon` or `GARCON_BASE_PATH=/garcon`. Reverse
 proxies must preserve that prefix. See [path-prefix deployments](https://docs.garconcode.com/deployment/).
 
-## Remote Executors
-
-Garcon can run agents, files, Git, and terminals on Local and on trusted remote
-workers. Either side may initiate the connection; both directions use an
-authenticated Noise-encrypted WebSocket. Worker listeners support native TLS
-or explicit `--no-tls` behind a protected TLS proxy.
-
-Add a target in the Executors dialog. Dialing workers receive their full
-connection credential through `GARCON_CONTROLLER_URL`, never `--connect`.
-Configure the controller's external address with `--public-url` or
-`GARCON_PUBLIC_URL`; its path must match `--base-path`. Proxy deployments should not rely on Host fallback.
-Workspace-wide CLI access is a separate default-off grant.
-
-See [executor deployment and onboarding](https://docs.garconcode.com/executors/) and
-[executor trust, credentials, and revocation](docs/security.md#executor-trust-boundary)
-before enabling remote access.
-
 ## Trusted Local Use
 
-To disable authentication for a trusted single-user environment:
-
-```bash
-garcon-controller --disable-auth
-# or
-GARCON_DISABLE_AUTH=true garcon-controller
-```
-
-Do not expose an unauthenticated instance to an untrusted network. Garcon does not sandbox agents or their commands. Review the [security notes](https://docs.garconcode.com/security/) before exposing it beyond a trusted network.
+Keep authentication enabled. Garcon does not sandbox agent commands. Separate worktrees keep edits apart but share the executor account’s permissions. See [Security and authentication](https://docs.garconcode.com/security/).
 
 ## Build And Develop
 

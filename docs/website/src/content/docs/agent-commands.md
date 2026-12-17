@@ -25,6 +25,8 @@ return start_chat("Review the parser diff without editing files.", notify=True)
 
 Check direct children with `list_children()` before starting another. Use `resume_chat(chat_id, prompt)` for a follow-up and `stop_chat(chat_id)` to stop work while retaining the chat. Copying history requires separate authority and leaves project files in place.
 
+For two independent reviews and one combined report, [watch both child turns](/garcon-script/#collect-two-independent-reviews).
+
 ## Schedules and tickets
 
 To create, update or enable [scheduled prompts](/schedules/) through Python, the interactive turn needs both `schedule` and `manage_schedules`. For [tickets](/tickets/), read the record before making a revision-dependent change such as a claim.
