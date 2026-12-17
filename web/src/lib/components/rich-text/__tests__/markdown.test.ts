@@ -314,6 +314,12 @@ describe('Markdown', () => {
 			'file:///%2Fhost/share/preview.png',
 			'file:///%5Chost/share/preview.png',
 			'file:relative.png',
+			'sandbox:relative.png',
+			'sandbox://host/share/preview.png',
+			'sandbox:///workspace/preview.png',
+			'sandbox:/workspace/assets\\preview.png',
+			'sandbox:/workspace/assets%2Fpreview.png',
+			'custom:/workspace/preview.png',
 		])('never turns %s into a navigable link or image source', async (href) => {
 			const onLinkNavigate = vi.fn();
 			const resolveImageFile = vi.fn(() => null);
