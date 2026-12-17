@@ -1009,11 +1009,11 @@ async fn damaged_interior_blocks_and_misdirected_lookups_fence_only_the_affected
                     *frame.last_mut().unwrap() ^= 1;
                     db.execute("UPDATE transcript_blocks SET payload_zstd = ? WHERE id = ?", rusqlite::params![frame, id]).unwrap();
                     assert_eq!(store.page(chat, &view, 1, None).unwrap().rows.len(), 1);
-                    store.page(chat, &view, 132, None).unwrap_err()
+                    store.page(chat, &view, 132, None).unwrap_err().into()
                 }
                 "session" => {
                     db.execute("INSERT INTO transcript_sessions(view_seq, ordinal) SELECT view_seq, 1 FROM transcript_views", []).unwrap();
-                    store.current_session(chat).unwrap_err()
+                    store.current_session(chat).unwrap_err().into()
                 }
                 "proof-hot" | "proof-sealed" => {
                     db.execute(

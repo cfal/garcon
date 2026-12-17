@@ -530,7 +530,7 @@ async fn reload_survives_fault(site: &'static str, cutover_committed: bool) {
                 }),
                 provider_meta: None,
             }] }).unwrap();
-            let stored = store.with_pin_for_test(CHAT, |pinned| pinned.page(CHAT, &view, 10, None))
+            let stored = store.with_pin_for_test(CHAT, |pinned| pinned.page(CHAT, &view, 10, None).map_err(Into::into))
 .await.unwrap();
             assert!(stored.rows.iter().any(|row| matches!(&row.data,
                 LedgerRowData::ProviderRow { message: ChatMessage::Assistant(message) }

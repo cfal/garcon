@@ -50,7 +50,7 @@ impl TranscriptLedgerStore {
                 let entry = entry.ok_or("Handoff checkpoint did not take a ledger writer")?;
                 if let Err(error) = require_writable_ledger(&entry)
                     .map_err(Into::into)
-                    .and_then(|()| require_current(&entry))
+                    .and_then(|()| require_current(&entry).map_err(Into::into))
                 {
                     return store.finish_return(ticket, entry, Err(error));
                 }

@@ -121,7 +121,11 @@ impl TranscriptLedgerStore {
             },
             || {
                 precheck()?;
-                self.read(chat_id, |entry| assert_current(entry, view_id).map(|_| ()))
+                self.read(chat_id, |entry| {
+                    assert_current(entry, view_id)
+                        .map(|_| ())
+                        .map_err(Into::into)
+                })
             },
             steps,
         )
