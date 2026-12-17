@@ -61,32 +61,22 @@ describe('branch drop fallback', () => {
 			pointAt('b', { ...source, chatId: 'a1', reorderScopeKey: child.reorderScopeKey }),
 		).toEqual({ kind: 'blocked-row' });
 	});
-	it('uses peer adjacency despite intervening descendants', () => {
-		expect(sidebarFallbackDropInstruction(source, { kind: 'source-row' }, previous, rows)).toBe(
-			previous,
-		);
+	it('keeps a preview over empty space but clears it on return to the source', () => {
+		expect(sidebarFallbackDropInstruction(source, { kind: 'empty' }, previous)).toBe(previous);
+		expect(sidebarFallbackDropInstruction(source, { kind: 'source-row' }, previous)).toBeNull();
 	});
 	it.each(['blocked-row', 'blocked-item', 'outside'] as const)(
 		'never reuses a target over %s',
 		(kind) => {
-			expect(sidebarFallbackDropInstruction(source, { kind }, previous, rows)).toBeNull();
+			expect(sidebarFallbackDropInstruction(source, { kind }, previous)).toBeNull();
 		},
 	);
-	it('rejects an obsolete source or edge', () => {
-		expect(
-			sidebarFallbackDropInstruction(
-				source,
-				{ kind: 'source-row' },
-				{ ...previous, closestEdge: 'top' },
-				rows,
-			),
-		).toBeNull();
+	it('rejects an obsolete source', () => {
 		expect(
 			sidebarFallbackDropInstruction(
 				source,
 				{ kind: 'empty' },
 				{ ...previous, sourceChatId: 'c' },
-				rows,
 			),
 		).toBeNull();
 	});
