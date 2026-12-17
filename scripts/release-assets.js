@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inspectArtifact, targets } from '../native/scripts/distribution.js';
 import { readReleaseVersion, releaseTag } from './release-version.js';
@@ -204,6 +204,12 @@ export async function assembleRelease({ input, output, version, sourceCommit, re
           if (file === webArchive) await chmod(destination, 0o644);
         }
         await copyFile(join(directory, 'LICENSE'), join(work, 'LICENSE'));
+        const identity = { version, tag, repository, sourceCommit, kind: entry.kind, libc: entry.libc };
+        const manifest = join(work, 'bundle-manifest.json');
+        await writeFile(manifest, `${JSON.stringify(identity, null, 2)}\n`);
+        if (entry.kind === 'server-bundle') {
+          await appendFile(join(work, 'SHA256SUMS'), `${await sha256File(manifest)}  bundle-manifest.json\n`);
+        }
         command(['tar', '--sort=name', '--owner=0', '--group=0', '--numeric-owner', '-czf', archive, entry.artifact], staging);
       }
       artifacts.push({ ...await record(archive), kind: entry.kind, ...(entry.target ? { target: entry.target } : {}) });
