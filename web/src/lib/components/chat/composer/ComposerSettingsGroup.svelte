@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import ShieldAlert from '@lucide/svelte/icons/shield-alert';
-	import GarconMark from '$lib/components/shared/GarconMark.svelte';
+	import { COMPOSER_DEFAULT_TONE, COMPOSER_SETTING_BUTTON_CLASS } from '$lib/chat/composer/composer-controls';
 	import type { ModelTriggerWidths } from '$lib/agents/model-trigger-fit';
 	import ModelSelectorMenuItem from '$lib/components/model-selector/ModelSelectorMenuItem.svelte';
 	import type {
@@ -20,6 +20,7 @@
 	} from '$lib/components/ui/dropdown-menu';
 	import AgentSettingControl from './AgentSettingControl.svelte';
 	import ComposerModeControl from './ComposerModeControl.svelte';
+	import ScriptPermissionIcon from './ScriptPermissionIcon.svelte';
 	import type { ComposerToolbarSettings } from './composer-toolbar-types';
 	import { OverflowMenuState } from '$lib/components/shared/overflow-menu-state.svelte';
 	import * as m from '$lib/paraglide/messages.js';
@@ -62,6 +63,7 @@
 			? permission.options.find(({ value }) => value === permission.selected)
 			: undefined,
 	);
+	const scriptBypassTone = 'border-status-warning-border bg-status-warning/20';
 	const scriptLabel = $derived(scriptPermission
 		? m.script_permissions_mode_label({ mode: scriptPermission.modeLabel })
 		: '');
@@ -122,11 +124,9 @@
 				aria-label={scriptLabel}
 				{disabled}
 				onclick={(event) => settings.onOpen(event.currentTarget)}
-				class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70 {settings.bypass
-					? 'border-status-warning-border bg-status-warning/20'
-					: 'border-border bg-background hover:bg-muted'}"
+				class="{COMPOSER_SETTING_BUTTON_CLASS} {settings.bypass ? scriptBypassTone : COMPOSER_DEFAULT_TONE}"
 			>
-				<GarconMark class="size-4" />
+				<ScriptPermissionIcon />
 			</button>
 		{:else if placement === 'menu'}
 			<DropdownMenuItem
@@ -142,7 +142,7 @@
 					});
 				}}
 			>
-				<GarconMark class="size-4 shrink-0" />
+				<ScriptPermissionIcon />
 				<span class="min-w-0 break-words">{scriptLabel}</span>
 			</DropdownMenuItem>
 		{/if}
@@ -187,10 +187,10 @@
 		title={menuLabel}
 		aria-label={menuLabel}
 		class="inline-flex size-9 shrink-0 items-center justify-center gap-0.5 rounded-lg border focus-visible:ring-2 focus-visible:ring-ring {hiddenBypass?.toneClass ??
-			(hiddenScriptBypass ? 'border-status-warning-border bg-status-warning/20' : 'border-border bg-background hover:bg-muted')}"
+			(hiddenScriptBypass ? scriptBypassTone : 'border-border bg-background hover:bg-muted')}"
 	>
 		{#if hiddenBypass}<ShieldAlert class="size-4" aria-hidden="true" />{/if}
-		{#if hiddenScriptBypass}<GarconMark class="size-4" />{/if}
+		{#if hiddenScriptBypass}<ScriptPermissionIcon />{/if}
 		{#if !hiddenBypass && !hiddenScriptBypass}<Ellipsis class="size-4" aria-hidden="true" />{/if}
 	</DropdownMenuTrigger>
 	<DropdownMenuContent

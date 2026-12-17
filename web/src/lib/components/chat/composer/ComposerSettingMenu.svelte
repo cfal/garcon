@@ -6,6 +6,7 @@
 		DropdownMenuTrigger,
 	} from '$lib/components/ui/dropdown-menu';
 	import ComposerSettingSubmenu from '$lib/components/shared/ComposerSettingSubmenu.svelte';
+	import { COMPOSER_SETTING_BUTTON_CLASS } from '$lib/chat/composer/composer-controls';
 	import type { ComposerControlPlacement } from '$lib/chat/composer/composer-toolbar-layout';
 
 	let {
@@ -60,7 +61,7 @@
 			data-composer-control={id}
 			data-slot={triggerSlot}
 			data-rainbow={rainbow || undefined}
-			class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 {tone}"
+			class="{COMPOSER_SETTING_BUTTON_CLASS} {tone}"
 		>
 			{@render icon()}
 		</DropdownMenuTrigger>

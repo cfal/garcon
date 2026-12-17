@@ -41,8 +41,18 @@ test('script permissions preview without saving and persist only on their owning
     const enabled = await client.put<WorkspaceScriptPolicySnapshot>(workspacePolicyPath, { ...policy, scriptsEnabled: true });
     expect(enabled).toMatchObject({ scriptPolicyConfigured: true, scriptsEnabled: true });
 
-    phase('previewing presets with keyboard dismissal');
+    phase('matching the default permission button with a monochrome script icon');
     await expect(script).toHaveAccessibleName('Script permissions: Global');
+    const shield = toolbar.locator('button[data-composer-control="permission"]');
+    const tone = await shield.evaluate(element => {
+      const style = getComputedStyle(element);
+      return { background: style.backgroundColor, border: style.borderColor, foreground: style.color };
+    });
+    await expect(script).toHaveCSS('background-color', tone.background);
+    await expect(script).toHaveCSS('border-color', tone.border);
+    await expect(script.locator('svg')).toHaveCSS('fill', tone.foreground);
+
+    phase('previewing presets with keyboard dismissal');
     await script.press('Enter');
     await expect(mode).toHaveValue('global');
     await expect(dialog.getByRole('combobox')).toHaveCount(1);
