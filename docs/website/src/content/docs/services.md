@@ -199,5 +199,8 @@ Start-ScheduledTask -TaskName Garcon
 To remove automatic startup, stop the task and unregister it.
 
 ```powershell
+Stop-ScheduledTask -TaskName Garcon -ErrorAction Stop
 Unregister-ScheduledTask -TaskName Garcon -Confirm:$false
 ```
+
+Check Task Manager for a remaining child controller. Before stopping it, verify that its executable path and `--config-dir` match this task’s `host.json`.
