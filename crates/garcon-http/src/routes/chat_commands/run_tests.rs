@@ -30,15 +30,12 @@ async fn forwarded_cli_run_preserves_omitted_and_explicit_permission_fallback_po
     let recorded = Rc::new(RefCell::new(Vec::new()));
     let routes = chat_run_routes({
         let recorded = recorded.clone();
-        move |path, input, context| {
-            let recorded = recorded.clone();
-            async move {
-                assert_eq!(path, "/api/v1/chats/run");
-                recorded
-                    .borrow_mut()
-                    .push((context.is_forwarded_cli(), input.permission_fallback_policy));
-                Ok(json_response(StatusCode::ACCEPTED, &json!({ "ok": true }))?)
-            }
+        async move |path, input, context| {
+            assert_eq!(path, "/api/v1/chats/run");
+            recorded
+                .borrow_mut()
+                .push((context.is_forwarded_cli(), input.permission_fallback_policy));
+            Ok(json_response(StatusCode::ACCEPTED, &json!({ "ok": true }))?)
         }
     });
     let route = &routes["/api/v1/chats/run"][&Method::POST];
