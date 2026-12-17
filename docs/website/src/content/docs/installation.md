@@ -1,6 +1,6 @@
 ---
 title: "Installation"
-description: "Install Garcon on Linux x86-64 or macOS, from source or with Docker, prepare project mounts and agent credentials, and keep controller and worker builds aligned."
+description: "Install Garcon on Linux x86-64 or macOS on Apple Silicon, from source or with Docker, prepare project mounts and agent credentials, and keep controller and worker builds aligned."
 ---
 
 Install a controller first. Add executors only when you need another machine's repositories, credentials or compute. Controllers and workers should run the same Garcon commit.
@@ -11,7 +11,7 @@ After the first run, [start Garcon at login](/services/) with systemd, a macOS L
 
 <span id="linux-x86-64"></span>
 
-Use the installer on Linux x86-64 or macOS. On Linux arm64, use [Docker](#docker) or [build from source](#source-installation).
+Use the installer on Linux x86-64 or macOS on Apple Silicon. On Intel Macs, [build from source](#source-installation). On Linux arm64, use [Docker](#docker) or [build from source](#source-installation).
 
 The controller, executor and CLI are native Rust programs. You only need Rust and Bun to build Garcon from source.
 
@@ -23,7 +23,11 @@ export PATH="$HOME/.local/bin:$PATH"
 garcon-controller --project-base-dir ~/repos
 ```
 
-The installer selects the latest stable bundle and links `garcon-controller`, `garcon-executor` and `garcon-cli` into `~/.local/bin`. Add that directory to your shell profile for future sessions. To install manually, download the [release bundle](https://github.com/cfal/garcon/releases), keep its contents together and start `bin/garcon-controller` from the extracted directory.
+The installer selects the latest stable bundle and links `garcon-controller`, `garcon-executor` and `garcon-cli` into `~/.local/bin`. Add that directory to your shell profile for future sessions.
+
+The installer uses `curl` and `tar`. On Linux it detects musl with `ldd`, defaults to glibc and verifies downloads with `sha256sum`. On Apple Silicon it selects `darwin-arm64` and verifies downloads with the system `shasum`. Prefer the installer on macOS because Gatekeeper may block browser downloads of binaries without Apple notarization.
+
+To install manually, download the [release bundle](https://github.com/cfal/garcon/releases), keep its contents together and start `bin/garcon-controller` from the extracted directory.
 
 The controller serves the workspace at `http://127.0.0.1:8080` and stores configuration in `~/.garcon` by default. It launches the adjacent executor for Local work. Continue with [account setup](/getting-started/#install-and-start).
 
@@ -77,7 +81,7 @@ docker compose exec garcon gh auth login
 
 ## Updates
 
-The [Linux x86-64 and macOS installer](#linux-and-macos) installs the latest stable release. To try the rolling [Canary prerelease](https://github.com/cfal/garcon/releases/tag/canary), run
+The [installer for Linux x86-64 and macOS on Apple Silicon](#linux-and-macos) installs the latest stable release. To try the rolling [Canary prerelease](https://github.com/cfal/garcon/releases/tag/canary), run
 
 ```sh
 curl -q -fsSL https://garconcode.com/install.sh | sh -s -- --canary

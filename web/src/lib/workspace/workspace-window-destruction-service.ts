@@ -8,6 +8,7 @@ import type { GitMutationCoordinator } from '$lib/git/surface/git-mutations.svel
 import {
 	disposeClosedSurface,
 	prepareSurfaceClose,
+	surfaceCloseMutation,
 	type SurfaceCloseGuardRequest,
 } from './workspace-surface-lifecycle.js';
 import type {
@@ -19,6 +20,10 @@ import type {
 import { workspaceChatViewCount } from './surface-types.js';
 import { collectWindowNodes, windowIdOfSurface, windowNodeById } from './window-tree.js';
 import type { WorkspaceMutationPlan } from './workspace-transition-arbiter.js';
+
+type CloseTarget =
+	| { windowIds: readonly WorkspaceWindowId[] }
+	| { windowId: WorkspaceWindowId; keptSurfaceId: string };
 
 interface ReservationSet<T> {
 	has(value: T): boolean;
@@ -63,54 +68,52 @@ export class WorkspaceWindowDestructionService {
 	}
 
 	isWindowBlocked(windowId: WorkspaceWindowId): boolean {
-		if (this.deps.windowReservations.has(windowId)) return true;
-		const workspaceWindow = windowNodeById(this.deps.layout.snapshot.desktopRoot, windowId);
-		if (!workspaceWindow) return true;
-		if (this.#removesFinalChat(this.deps.layout.snapshot, [windowId])) return true;
-		return workspaceWindow.tabs.order.some((surfaceId) => this.#isSurfaceUnavailable(surfaceId));
+		return !this.#availableSurfaceIds({ windowIds: [windowId] });
 	}
 
 	async close(windowId: WorkspaceWindowId): Promise<boolean> {
-		return this.#destroy([windowId]);
+		return this.#destroy({ windowIds: [windowId] });
+	}
+
+	isOtherTabsBlocked(windowId: WorkspaceWindowId, keptSurfaceId: string): boolean {
+		return !this.#availableSurfaceIds({ windowId, keptSurfaceId });
+	}
+
+	closeOtherTabs(windowId: WorkspaceWindowId, keptSurfaceId: string): Promise<boolean> {
+		return this.#destroy({ windowId, keptSurfaceId }, windowId);
 	}
 
 	isOtherWindowsBlocked(keptWindowId: WorkspaceWindowId): boolean {
-		const snapshot = this.deps.layout.snapshot;
-		if (!windowNodeById(snapshot.desktopRoot, keptWindowId)) return true;
-		const windows = collectWindowNodes(snapshot.desktopRoot);
-		const targets = windows.filter((window) => window.id !== keptWindowId);
-		if (targets.length === 0) return true;
-		if (windows.some((window) => this.deps.windowReservations.has(window.id))) return true;
-		const targetWindowIds = targets.map((window) => window.id);
-		if (this.#removesFinalChat(snapshot, targetWindowIds)) return true;
-		return targets.some((window) => window.tabs.order.some((id) => this.#isSurfaceUnavailable(id)));
+		return !this.#availableSurfaceIds(this.#otherWindows(keptWindowId));
 	}
 
 	async closeOthers(keptWindowId: WorkspaceWindowId): Promise<boolean> {
-		if (this.isOtherWindowsBlocked(keptWindowId)) return false;
-		const targetWindowIds = collectWindowNodes(this.deps.layout.snapshot.desktopRoot)
-			.filter((window) => window.id !== keptWindowId)
-			.map((window) => window.id);
-		return this.#destroy(targetWindowIds, keptWindowId);
+		return this.#destroy(this.#otherWindows(keptWindowId), keptWindowId);
 	}
 
-	async #destroy(
-		targetWindowIds: readonly WorkspaceWindowId[],
-		focusWindowId?: WorkspaceWindowId,
-	): Promise<boolean> {
-		const initial = this.deps.layout.snapshot;
-		const initialWindows = collectWindowNodes(initial.desktopRoot);
-		const targets = initialWindows.filter((window) => targetWindowIds.includes(window.id));
-		if (targets.length === 0 || targets.length !== targetWindowIds.length) return false;
-		if (this.#removesFinalChat(initial, targetWindowIds)) return false;
-		const reservedWindowIds = initialWindows.map((workspaceWindow) => workspaceWindow.id);
-		const affectedSurfaceIds = targets.flatMap((window) => window.tabs.order);
-		if (
-			reservedWindowIds.some((windowId) => this.deps.windowReservations.has(windowId)) ||
-			affectedSurfaceIds.some((surfaceId) => this.#isSurfaceUnavailable(surfaceId))
-		) {
-			return false;
+	#otherWindows(keptWindowId: WorkspaceWindowId): CloseTarget {
+		const windows = collectWindowNodes(this.deps.layout.snapshot.desktopRoot);
+		return {
+			windowIds: windows.filter((window) => window.id !== keptWindowId).map((window) => window.id),
+		};
+	}
+
+	#availableSurfaceIds(target: CloseTarget): string[] | null {
+		const snapshot = this.deps.layout.snapshot;
+		const windows = collectWindowNodes(snapshot.desktopRoot);
+		if (windows.some((window) => this.deps.windowReservations.has(window.id))) return null;
+		if ('keptSurfaceId' in target && this.deps.surfaceReservations.has(target.keptSurfaceId)) {
+			return null;
 		}
+		const ids = surfacesToClose(snapshot, target);
+		return ids?.some((id) => this.#isSurfaceUnavailable(id)) ? null : ids;
+	}
+
+	async #destroy(target: CloseTarget, focusWindowId?: WorkspaceWindowId): Promise<boolean> {
+		const initial = this.deps.layout.snapshot;
+		const affectedSurfaceIds = this.#availableSurfaceIds(target);
+		if (!affectedSurfaceIds) return false;
+		const reservedWindowIds = collectWindowNodes(initial.desktopRoot).map((window) => window.id);
 		for (const windowId of reservedWindowIds) this.deps.windowReservations.add(windowId);
 		for (const surfaceId of affectedSurfaceIds) this.deps.surfaceReservations.add(surfaceId);
 		let removedDescriptors = descriptorsForSurfaces(initial, affectedSurfaceIds);
@@ -123,21 +126,21 @@ export class WorkspaceWindowDestructionService {
 			const plan: WorkspaceMutationPlan = (latest) => {
 				removalPlanned = false;
 				const latestWindows = collectWindowNodes(latest.desktopRoot);
-				const latestTargets = latestWindows.filter((window) => targetWindowIds.includes(window.id));
-				if (latestTargets.length !== targetWindowIds.length) return [];
 				if (
 					latestWindows.some((workspaceWindow) => !reservedWindowIds.includes(workspaceWindow.id))
 				) {
 					return [];
 				}
-				const latestAffectedSurfaceIds = latestTargets.flatMap((window) => window.tabs.order);
-				if (this.#removesFinalChat(latest, targetWindowIds)) return [];
+				const latestAffectedSurfaceIds = surfacesToClose(latest, target);
+				if (!latestAffectedSurfaceIds) return [];
 				if (latestAffectedSurfaceIds.some((surfaceId) => !affectedSurfaceIds.includes(surfaceId))) {
 					return [];
 				}
 				removedDescriptors = descriptorsForSurfaces(latest, latestAffectedSurfaceIds);
 				removalPlanned = true;
-				return targetWindowIds.map((windowId) => ({ type: 'close-window', windowId }));
+				return 'windowIds' in target
+					? target.windowIds.map((windowId) => ({ type: 'close-window', windowId }))
+					: removedDescriptors.map(surfaceCloseMutation);
 			};
 			const current = await this.deps.commitDestroyedRemovals(affectedSurfaceIds, plan);
 			if (!removalPlanned) return false;
@@ -166,17 +169,6 @@ export class WorkspaceWindowDestructionService {
 		}
 	}
 
-	#removesFinalChat(
-		snapshot: WorkspaceLayoutSnapshot,
-		windowIds: readonly WorkspaceWindowId[],
-	): boolean {
-		return !collectWindowNodes(snapshot.desktopRoot).some(
-			(window) =>
-				!windowIds.includes(window.id) &&
-				window.tabs.order.some((id) => snapshot.surfaces[id]?.type === 'chat'),
-		);
-	}
-
 	#isSurfaceUnavailable(surfaceId: string): boolean {
 		if (this.deps.surfaceReservations.has(surfaceId)) return true;
 		const surface = this.deps.layout.surface(surfaceId);
@@ -192,6 +184,24 @@ export class WorkspaceWindowDestructionService {
 			return this.deps.singletons.ticketsIfPresent()?.drafts.pending ?? false;
 		return false;
 	}
+}
+
+function surfacesToClose(snapshot: WorkspaceLayoutSnapshot, target: CloseTarget): string[] | null {
+	let ids: string[];
+	if ('windowIds' in target) {
+		const windows = collectWindowNodes(snapshot.desktopRoot).filter((window) =>
+			target.windowIds.includes(window.id),
+		);
+		if (windows.length !== target.windowIds.length) return null;
+		ids = windows.flatMap((window) => window.tabs.order);
+	} else {
+		const window = windowNodeById(snapshot.desktopRoot, target.windowId);
+		if (!window?.tabs.order.includes(target.keptSurfaceId)) return null;
+		ids = window.tabs.order.filter((id) => id !== target.keptSurfaceId);
+	}
+	if (ids.length === 0) return null;
+	const closingChats = ids.filter((id) => snapshot.surfaces[id]?.type === 'chat');
+	return closingChats.length >= workspaceChatViewCount(snapshot) ? null : ids;
 }
 
 function descriptorsForSurfaces(

@@ -57,9 +57,9 @@ async function fixture(run) {
         await writeBundleSums(folder, Object.keys(bundleFiles));
         continue;
       }
-      if (entry.kind === 'static-executor') {
+      if (entry.binary) {
         const folder = join(input, entry.artifact);
-        const name = staticExecutorName(entry.libc);
+        const name = entry.binary;
         await writeFiles(folder, { [name]: `synthetic ${name}` });
         await writeStaticSum(folder, name);
         continue;
@@ -99,8 +99,8 @@ async function fixture(run) {
 test('assembles exact archives, preserves preview manifests, and checksums final bytes', () => fixture(async options => {
   const manifest = await assembleRelease(options);
   expect(manifest.sourceCommit).toBe(options.sourceCommit);
-  expect(manifest.artifacts).toHaveLength(11);
-  expect(await readdir(options.output)).toHaveLength(13);
+  expect(manifest.artifacts).toHaveLength(13);
+  expect(await readdir(options.output)).toHaveLength(15);
   expect(await verifyRelease(options.output, options)).toEqual(manifest);
   command(['sha256sum', '--check', '--strict', 'SHA256SUMS'], options.output);
   const checksumFiles = (await readFile(join(options.output, 'SHA256SUMS'), 'utf8'))
@@ -140,6 +140,21 @@ test('assembles exact archives, preserves preview manifests, and checksums final
     command(['sha256sum', '--check', '--strict', `${name}.sha256`], executor);
     expect((await readdir(executor)).sort()).toEqual(['LICENSE', 'bundle-manifest.json', name, `${name}.sha256`]);
   }
+  for (const [prefix, kind] of [['garcon', 'server-bundle'], ['garcon-executor', 'executor']]) {
+    const name = `${prefix}-v0.4.0-darwin-arm64`;
+    const directory = join(options.directory, name);
+    command(['tar', '-xzf', join(options.output, `${name}.tar.gz`)], options.directory);
+    expect(JSON.parse(await readFile(join(directory, 'bundle-manifest.json'), 'utf8'))).toEqual({
+      version: options.version, tag: 'v0.4.0', repository: options.repository, sourceCommit: options.sourceCommit,
+      kind, target: 'aarch64-apple-darwin', linkage: 'dynamic',
+    });
+    const full = kind === 'server-bundle';
+    const binary = 'garcon-executor-darwin-arm64';
+    for (const file of full ? rustBundleBinaries.map(bin => `bin/${bin}`) : [binary]) {
+      expect((await lstat(join(directory, file))).mode & 0o777).toBe(0o755);
+    }
+    command(['sha256sum', '--check', '--strict', full ? 'SHA256SUMS' : `${binary}.sha256`], directory);
+  }
   for (const mismatch of [{ sourceCommit: 'b'.repeat(40) }, { repository: 'another/project' }, { version: '0.4.1' }]) {
     await expect(verifyRelease(options.output, { ...options, ...mismatch })).rejects.toThrow('inventory or source');
   }
@@ -161,7 +176,7 @@ test.each([
   ['missing checksummed web file', 'Rust bundle files differ from its SHA256SUMS', async ({ bundle }) => {
     await rm(join(bundle, 'bin/garcon-web.tar'));
   }],
-  ['damaged static executor', 'Static executor checksum mismatch', async ({ executor }) => {
+  ['damaged static executor', 'Standalone executor checksum mismatch', async ({ executor }) => {
     await writeFile(join(executor, muslExecutor), 'changed');
   }],
 ])('stages PR distribution inputs only after verification: %s', (_name, error, plant) => fixture(async ({ directory, input }) => {
@@ -234,12 +249,12 @@ test.each([
 }));
 
 test.each([
-  ['a missing checksum', 'Invalid static executor artifact', async folder => rm(join(folder, `${muslExecutor}.sha256`))],
-  ['an extra binary', 'Invalid static executor artifact', async folder => writeFile(join(folder, 'extra'), 'extra')],
-  ['a renamed binary', 'Invalid static executor artifact', async folder => {
+  ['a missing checksum', 'Invalid standalone executor artifact', async folder => rm(join(folder, `${muslExecutor}.sha256`))],
+  ['an extra binary', 'Invalid standalone executor artifact', async folder => writeFile(join(folder, 'extra'), 'extra')],
+  ['a renamed binary', 'Invalid standalone executor artifact', async folder => {
     await rename(join(folder, muslExecutor), join(folder, 'garcon-executor'));
   }],
-  ['a stale checksum', 'Static executor checksum mismatch', async folder => writeFile(join(folder, muslExecutor), 'changed')],
+  ['a stale checksum', 'Standalone executor checksum mismatch', async folder => writeFile(join(folder, muslExecutor), 'changed')],
   ['an empty binary', 'Empty or non-regular release file', async folder => {
     await writeFile(join(folder, muslExecutor), '');
     await writeStaticSum(folder);

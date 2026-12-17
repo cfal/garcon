@@ -658,6 +658,38 @@ async function openFile(page: Page, absolutePath: string): Promise<void> {
 
 type ChatDropTarget = 'center' | 'right' | 'bottom';
 
+async function verifyComposerDragLayers(page: Page, chatId: string): Promise<void> {
+  const source = page.locator(`[data-sidebar-virtual-row="${chatId}"]`);
+  const shield = page.locator('[data-workspace-window-drop-layer]').first();
+  await source.hover();
+  const box = await source.boundingBox();
+  if (!box) throw new Error('Missing sidebar drag geometry.');
+
+  await page.mouse.down();
+  try {
+    await page.mouse.move(box.x + box.width / 2 + 24, box.y + box.height / 2, { steps: 4 });
+    await shield.waitFor();
+    expect(await page.locator('[data-workspace-window-drop-result]').count()).toBe(0);
+    const composer = page.locator('[data-composer] textarea[placeholder="Reply..."]');
+    const layers = await composer.evaluate((editor) => {
+      const rect = editor.getBoundingClientRect();
+      const stack = document.elementsFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      const layers: string[] = [];
+      for (const element of stack) {
+        if (element === editor) layers.push('editor');
+        else if (element.hasAttribute('data-workspace-window-content')) layers.push('content');
+        else if (element.hasAttribute('data-workspace-window-drop-layer')) layers.push('shield');
+      }
+      return layers;
+    });
+    expect(layers).toEqual(['shield', 'editor', 'content']);
+  } finally {
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+  }
+  await shield.waitFor({ state: 'detached' });
+}
+
 async function dragChatToWindow(
   page: Page,
   input: {
@@ -678,8 +710,7 @@ async function dragChatToWindow(
   const sourceX = sourceBox.x + sourceBox.width / 2;
   const sourceY = sourceBox.y + sourceBox.height / 2;
   const targetKind = input.target ?? 'right';
-  const targetX =
-    targetKind === 'right' ? targetBox.x + targetBox.width - 12 : targetBox.x + targetBox.width / 2;
+  const targetX = targetBox.x + targetBox.width * (targetKind === 'right' ? 0.7 : 0.5);
   const targetY =
     targetKind === 'bottom'
       ? targetBox.y + targetBox.height - 12
@@ -1470,6 +1501,86 @@ describe('Chromium workspace windows', () => {
     });
   });
 
+  test('hands off a sidebar drag between windows and opens a right split at 70% width', async () => {
+    await withChromiumFixture('workspace-sidebar-split', async (fixture, markPhase) => {
+      const { page } = fixture;
+      await page.setViewportSize({ width: 1920, height: 900 });
+      await page.addInitScript(seedLocalSettings, { sidebarSortMode: 'manual' });
+      const first = await createChat(fixture, 'original-pane');
+      const second = await createChat(fixture, 'new-pane');
+      await openChat(fixture, first);
+      const originalIds = await workspaceWindowIds(page);
+      expect(originalIds).toHaveLength(2);
+      const filesId = await canonicalFilesWindowId(page);
+      const chatWindowId = originalIds.find((id) => id !== filesId);
+      if (!chatWindowId) throw new Error('Missing initial Chat window.');
+      const chat = page.locator(`[data-workspace-window-id="${chatWindowId}"]`);
+      const files = page.locator(`[data-workspace-window-id="${filesId}"]`);
+      const source = page.locator(`[data-sidebar-virtual-row="${second}"]`);
+      const peer = page.locator(`[data-sidebar-virtual-row="${first}"]`);
+      await source.hover();
+      const from = await source.boundingBox();
+      const to = await peer.boundingBox();
+      const pane = await chat.boundingBox();
+      const other = await files.boundingBox();
+      if (!from || !to || !pane || !other) throw new Error('Missing sidebar or window geometry.');
+      const indicator = page.locator('[data-sidebar-branch-drop-indicator]');
+      const results = page.locator('[data-workspace-window-drop-result]');
+      const right = chat.locator('[data-workspace-window-drop-result="right"]');
+      const splitX = pane.x + pane.width / 2;
+
+      markPhase('keeping both windows clear during a sidebar preview');
+      await page.mouse.down();
+      try {
+        const peerX = to.x + to.width / 2;
+        const peerY = to.y + to.height * (to.y < from.y ? 0.2 : 0.8);
+        await page.mouse.move(peerX, peerY, { steps: 12 });
+        await indicator.waitFor();
+        const shields = page.locator('[data-workspace-window-drop-layer]');
+        await browserExpect(shields).toHaveCount(2);
+        await browserExpect(page.locator('[data-workspace-window-drop-layer] > *')).toHaveCount(0);
+        for (const shield of await shields.all()) {
+          await browserExpect(shield).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          await browserExpect(shield).toHaveCSS('border-width', '0px');
+        }
+
+        markPhase('moving across two windows and returning to the sidebar');
+        await page.mouse.move(pane.x + pane.width * 0.85, pane.y + pane.height * 0.2, { steps: 16 });
+        await right.waitFor();
+        await browserExpect(results).toHaveCount(1);
+        await browserExpect(files.locator('[data-workspace-window-drop-layer] > *')).toHaveCount(0);
+        await browserExpect(indicator).toHaveCount(0);
+        await page.mouse.move(other.x + other.width / 2, other.y + other.height / 2, { steps: 16 });
+        await files.locator('[data-workspace-window-drop-result="center"]').waitFor();
+        await browserExpect(results).toHaveCount(1);
+        await browserExpect(chat.locator('[data-workspace-window-drop-layer] > *')).toHaveCount(0);
+        await page.mouse.move(peerX, peerY, { steps: 16 });
+        await indicator.waitFor();
+        await browserExpect(results).toHaveCount(0);
+
+        markPhase('previewing the right half inside the widened split area');
+        await page.mouse.move(pane.x + pane.width * 0.7, pane.y + pane.height / 2, { steps: 16 });
+        await browserExpect(right).toHaveText('Open new window right');
+        await browserExpect.poll(async () => (await right.boundingBox())?.x).toBeCloseTo(splitX, 0);
+        const preview = await right.boundingBox();
+        if (!preview) throw new Error('Missing right split preview.');
+        expect(Math.abs(preview.x + preview.width - (pane.x + pane.width))).toBeLessThanOrEqual(8);
+      } finally {
+        await page.mouse.up();
+      }
+
+      await browserExpect(page.locator(WINDOW_SELECTOR)).toHaveCount(3);
+      const addedId = (await workspaceWindowIds(page)).find((id) => !originalIds.includes(id));
+      if (!addedId) throw new Error('Missing new Chat window.');
+      await conversationPanel(page, addedId).getByText('echo:new-pane', { exact: true }).waitFor();
+      const added = await page.locator(`[data-workspace-window-id="${addedId}"]`).boundingBox();
+      if (!added) throw new Error('Missing new Chat geometry.');
+      expect(Math.abs(added.x - splitX)).toBeLessThanOrEqual(1);
+      expect(added.y).toBe(pane.y);
+      await browserExpect(results).toHaveCount(0);
+    });
+  });
+
   test('drags Chat onto any window, enforces split geometry, and persists pointer resizing', async () => {
     await withChromiumFixture('workspace-window-native-dnd-resize', async (fixture, markPhase) => {
       await fixture.page.setViewportSize({ width: 1440, height: 900 });
@@ -1503,6 +1614,8 @@ describe('Chromium workspace windows', () => {
         .getAttribute('data-workspace-window-id');
       if (!chatWindowId) throw new Error('Missing initial Chat window.');
       const filesWindowId = await canonicalFilesWindowId(fixture.page);
+      markPhase('keeping the composer visible during a sidebar drag');
+      await verifyComposerDragLayers(fixture.page, chatB);
       markPhase('verifying canonical separator geometry');
       await verifyChatFilesSeparatorGeometry(
         fixture.page,
@@ -1570,6 +1683,7 @@ describe('Chromium workspace windows', () => {
         'move-new-right',
         'move-new-top',
         'move-new-bottom',
+        'close-other-tabs',
         'close-other-windows',
         'close-tab',
       ]);
@@ -2059,6 +2173,34 @@ describe('Chromium workspace windows', () => {
     }
   });
 
+  test('closes only sibling tabs from the window menu', async () => {
+    await withChromiumFixture('workspace-close-other-tabs', async (fixture) => {
+      const { page } = fixture;
+      await createGitFixture(fixture.integration.dirs.project);
+      await openChat(fixture, await createChat(fixture, 'Synthetic close-other-tabs fixture'));
+      const windowId = await page
+        .locator('[data-workspace-window-current="true"]')
+        .getAttribute('data-workspace-window-id');
+      if (!windowId) throw new Error('Missing Chat window');
+      const filesWindowId = await canonicalFilesWindowId(page);
+      const tabs = page.locator(`[data-workspace-window-tabs="${windowId}"] [role="tab"]`);
+      const trigger = page.locator(`[data-workspace-window-menu-trigger="${windowId}"]`);
+      const action = page.getByRole('menuitem', { name: 'Close all other tabs', exact: true });
+      await openWindowTab(page, windowId, 'Open Chat Map');
+      await openWindowTab(page, windowId, 'Open Compare');
+      await browserExpect(tabs).toHaveCount(3);
+      await page.locator(`[id="${windowId}-tab-chat-view:${windowId}"]`).click();
+      await trigger.click();
+      await action.click();
+      await browserExpect(tabs).toHaveCount(1);
+      await browserExpect(tabs).toHaveAttribute('id', `${windowId}-tab-chat-view:${windowId}`);
+      expect(await canonicalFilesWindowId(page)).toBe(filesWindowId);
+      await trigger.click();
+      await browserExpect(action).toBeDisabled();
+      fixture.assertNoBrowserErrors();
+    });
+  });
+
   test('closes all other windows from the menu and persists the kept window', async () => {
     await withChromiumFixture('workspace-close-other-windows', async (fixture) => {
       const { page } = fixture;
@@ -2092,7 +2234,7 @@ describe('Chromium workspace windows', () => {
             'data-workspace-window-tab-action',
           ),
         ),
-      ).toBe('move-new-bottom');
+      ).toBe('close-other-tabs');
       await action.click();
       await page.waitForFunction(
         () => document.querySelectorAll('[data-workspace-window-id]').length === 1,

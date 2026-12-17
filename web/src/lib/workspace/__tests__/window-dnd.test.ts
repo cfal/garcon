@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resolveWorkspaceWindowDropZone } from '../window-drop-geometry.js';
 import { createWorkspaceLayoutStore, reduceWorkspaceLayout } from '../workspace-layout.svelte.js';
 import {
 	resolveWorkspaceWindowCenterDropResult,
@@ -67,6 +68,24 @@ function twoWindowLayout() {
 
 afterEach(() => {
 	document.body.replaceChildren();
+});
+
+describe('workspace split targets', () => {
+	it.each([
+		[30, 50, 'left'],
+		[70, 50, 'right'],
+		[50, 30, 'top'],
+		[50, 70, 'bottom'],
+		[35, 65, 'center'],
+		[90, 20, 'right'],
+		[20, 10, 'top'],
+		[20, 20, 'top'],
+		[10, 80, 'left'],
+		[80, 90, 'bottom'],
+	] as const)('selects the nearest edge or center at (%i%%, %i%%)', (x, y, zone) => {
+		const rect = new DOMRect(300, 100, 900, 300);
+		expect(resolveWorkspaceWindowDropZone(rect, 300 + x * 9, 100 + y * 3)).toBe(zone);
+	});
 });
 
 describe('WorkspaceWindowDndController', () => {
@@ -372,6 +391,16 @@ describe('WorkspaceWindowDndController', () => {
 		expect(dnd.activeTarget).toBeNull();
 	});
 
+	it('ignores a late leave from a previous window', () => {
+		const dnd = new WorkspaceWindowDndController(twoWindowLayout(), resolveUnmeasuredWorkspaceSplit);
+		const previous = windowElement('window-main');
+		const next = windowElement('window-files');
+		dnd.beginChatDrag('chat-a');
+		dnd.handleWindowDragOver('window-files', dragEvent('dragover', next, { clientX: 70, clientY: 50 }));
+		dnd.handleWindowDragLeave('window-main', dragEvent('dragleave', previous, { relatedTarget: next }));
+		expect(dnd.activeTarget).toMatchObject({ windowId: 'window-files', zone: 'right' });
+	});
+
 	it('keeps the active target when a null dragleave target remains inside the window', () => {
 		const layout = createWorkspaceLayoutStore();
 		const dnd = new WorkspaceWindowDndController(layout, resolveUnmeasuredWorkspaceSplit);
@@ -383,6 +412,7 @@ describe('WorkspaceWindowDndController', () => {
 		);
 
 		dnd.handleWindowDragLeave(
+			'window-main',
 			dragEvent('dragleave', target, {
 				clientX: 50,
 				clientY: 50,
@@ -404,6 +434,7 @@ describe('WorkspaceWindowDndController', () => {
 		);
 
 		dnd.handleWindowDragLeave(
+			'window-main',
 			dragEvent('dragleave', target, {
 				clientX: 110,
 				clientY: 50,

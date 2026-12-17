@@ -91,22 +91,28 @@ for (const route of ['/browser/', '/garcon-script/', '/services/', '/switching-a
 }
 
 const readmeImages = new HTMLRewriter();
-const linkedImages = new Set<string>();
-for (const name of screenshots) {
-  const path = `screenshots/${name}.png`;
-  const image = name === 'readme-agent-coordination-dark' ? 'screenshots/readme-devices.png' : path;
-  readmeImages.on(`a[href="${path}"] img[src="${image}"]`, {
+const missingImages = new Set<string>();
+function requireReadmeImage(target: string, source = target) {
+  missingImages.add(target);
+  readmeImages.on(`a[href="screenshots/${target}.png"] img[src="screenshots/${source}.png"]`, {
     element() {
-      linkedImages.add(name);
+      missingImages.delete(target);
     },
   });
-  if (image !== path) assert(await Bun.file(`../../${image}`).exists(), `Missing source ${image}`);
+}
+
+requireReadmeImage('readme-workspace', 'readme-devices');
+for (const name of screenshots) {
+  assert(previews.has(name), `Missing linked preview for screenshots/${name}.png`);
+  if (name !== 'readme-agent-coordination-dark') requireReadmeImage(name);
+}
+for (const name of [...screenshots, 'readme-workspace', 'readme-devices']) {
+  const path = `screenshots/${name}.png`;
   assert(await Bun.file(`../../${path}`).exists(), `Missing source ${path}`);
-  assert(previews.has(name), `Missing linked preview for ${path}`);
 }
 
 readmeImages.transform(readme);
-for (const name of screenshots) assert(linkedImages.has(name), `README missing linked image for ${name}`);
+assert.equal(missingImages.size, 0, `README missing linked images for ${[...missingImages].join(', ')}`);
 
 const bookmarks = {
   '/': ['requirements', 'install', 'account', 'connect', 'first-chat', 'skills', 'configuration', 'security'],

@@ -35,16 +35,17 @@ function install(args: string[] = [], libc = 'glibc') {
   });
 }
 
-async function bundle(channel: string, libc: string, commit = 'a'.repeat(40)) {
+async function bundle(channel: string, variant: string, commit = 'a'.repeat(40)) {
+  const platform = variant === 'darwin-arm64' ? variant : `linux-x86_64-${variant}`;
   const stable = channel === 'stable';
   const tag = stable ? `v${version}` : 'canary';
   const download = join(home, 'releases/download', tag);
   const manifest = join(stable ? join(home, 'releases/latest/download') : download, 'SHA256SUMS');
   const archive = stable
-    ? releaseInputs(version).find(entry => entry.kind === 'server-bundle' && 'libc' in entry && entry.libc === libc)!.archive
-    : canaryArchive(commit, 'controller', libc);
+    ? releaseInputs(version).find(entry => entry.kind === 'server-bundle' && entry.archive.endsWith(`-${platform}.tar.gz`))!.archive
+    : canaryArchive(commit, 'controller', platform);
   const path = join(download, archive);
-  const source = join(home, channel, libc);
+  const source = join(home, channel, platform);
   const folder = stable ? archive.slice(0, -'.tar.gz'.length) : '.';
   const root = join(source, folder);
   await mkdir(download, { recursive: true });
@@ -117,7 +118,7 @@ linux('prints usage for both help flags without downloading', async () => {
   for (const flag of ['-h', '--help']) {
     const result = install([flag]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString()).toBe('Usage: sh install.sh [--canary|stable|canary] [glibc|musl]\n');
+    expect(result.stdout.toString()).toBe('Usage: sh install.sh [--canary|stable|canary] [glibc|musl] (libc on Linux only)\n');
     expect(result.stderr.toString()).toBe('');
   }
   expect(await Bun.file(join(home, 'requests')).exists()).toBe(false);
@@ -129,6 +130,37 @@ linux('rejects invalid flags and extra arguments before downloading', async () =
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr.toString()).toContain('Usage: sh install.sh [--canary|stable|canary]');
   }
+  expect(await Bun.file(join(home, 'requests')).exists()).toBe(false);
+});
+
+linux('Apple Silicon installs both channels with macOS utilities and rejects libc overrides', async () => {
+  await writeFile(join(home, 'uname'), '#!/bin/sh\nif [ "$1" = -s ]; then echo Darwin; else echo arm64; fi\n', { mode: 0o755 });
+  await writeFile(join(home, 'mv'), '#!/bin/sh\n[ "$1" = -hf ] || exit 1\nexec /bin/mv -Tf "$2" "$3"\n', { mode: 0o755 });
+  await writeFile(join(home, 'sha256sum'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  expect(install(['--canary', 'musl']).stderr.toString()).toContain('only supported on Linux');
+  expect(install(['stable', 'glibc']).stderr.toString()).toContain('only supported on Linux');
+  expect(await Bun.file(join(home, 'requests')).exists()).toBe(false);
+  const web = join(home, '.local/share/garcon/current/bin/garcon-web.tar');
+  for (const channel of ['stable', 'canary']) {
+    const linuxBundle = await bundle(channel, 'glibc');
+    const { manifest, sum, archive } = await bundle(channel, 'darwin-arm64');
+    await writeFile(manifest, linuxBundle.sum + sum.replace('garcon-', 'garcon-executor-') + sum);
+    const result = install([channel]);
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    expect(await readFile(web, 'utf8')).toBe(archive);
+    for (const name of rustBundleBinaries) expect(await readFile(join(bin, name), 'utf8')).toBe(archive);
+    expect(await readFile(join(home, 'requests'), 'utf8')).toContain(`/download/${channel === 'stable' ? 'v' + version : channel}/${archive}`);
+  }
+  const active = await readFile(web, 'utf8');
+  const other = await bundle('stable', 'musl');
+  await writeFile(other.manifest, other.sum);
+  expect(install().stderr.toString()).toContain('No macOS arm64 bundle');
+  expect(await readFile(web, 'utf8')).toBe(active);
+});
+
+linux('Intel Macs fail before downloading', async () => {
+  await writeFile(join(home, 'uname'), '#!/bin/sh\nif [ "$1" = -s ]; then echo Darwin; else echo x86_64; fi\n', { mode: 0o755 });
+  expect(install().stderr.toString()).toContain('Apple Silicon');
   expect(await Bun.file(join(home, 'requests')).exists()).toBe(false);
 });
 

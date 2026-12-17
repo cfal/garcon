@@ -4,7 +4,7 @@ import { appendFile, chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, 
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inspectArtifact, targets } from '../native/scripts/distribution.js';
 import { readReleaseVersion, releaseTag } from './release-version.js';
-import { linuxLibcs, rustBundleBinaries, sha256File, staticExecutorName } from './rust-packaging.js';
+import { serverPlatforms, rustBundleBinaries, sha256File, staticExecutorName } from './rust-packaging.js';
 
 const root = resolve(import.meta.dir, '..');
 const nativePlatforms = {
@@ -19,11 +19,13 @@ const nativePlatforms = {
 export function releaseInputs(version) {
   const tag = releaseTag(version);
   return [
-    ...linuxLibcs.flatMap(libc => {
-      const suffix = `${tag}-linux-x86_64-${libc}`;
+    ...serverPlatforms.flatMap(({ suffix, target, libc }) => {
+      const name = `${tag}-${suffix}`;
+      const platform = libc ? { libc } : { target, linkage: 'dynamic' };
       return [
-        { artifact: `garcon-${suffix}`, archive: `garcon-${suffix}.tar.gz`, kind: 'server-bundle', libc },
-        { artifact: `garcon-executor-${suffix}`, archive: `garcon-executor-${suffix}.tar.gz`, kind: 'static-executor', libc },
+        { artifact: `garcon-${name}`, archive: `garcon-${name}.tar.gz`, kind: 'server-bundle', ...platform },
+        { artifact: `garcon-executor-${name}`, archive: `garcon-executor-${name}.tar.gz`,
+          kind: libc ? 'static-executor' : 'executor', binary: `garcon-executor-${suffix}`, ...platform },
       ];
     }),
     ...Object.entries(nativePlatforms).map(([target, platform]) => ({
@@ -106,16 +108,19 @@ export async function bundleFiles(directory) {
   return files;
 }
 
-export async function staticExecutorFiles(directory, libc) {
-  const name = staticExecutorName(libc);
+export function staticExecutorFiles(directory, libc) {
+  return executorFiles(directory, staticExecutorName(libc));
+}
+
+async function executorFiles(directory, name) {
   const files = relativeFiles(directory, await filesUnder(directory));
   if (!sameNames(files, [name, `${name}.sha256`])) {
-    throw new Error('Invalid static executor artifact');
+    throw new Error('Invalid standalone executor artifact');
   }
   const binary = join(directory, name);
   await regularFileInfo(binary);
   if (await readFile(`${binary}.sha256`, 'utf8') !== `${await sha256File(binary)}  ${name}\n`) {
-    throw new Error('Static executor checksum mismatch');
+    throw new Error('Standalone executor checksum mismatch');
   }
   return files;
 }
@@ -186,7 +191,7 @@ export async function assembleRelease({ input, output, version, sourceCommit, re
       const work = join(staging, entry.artifact);
       const archive = join(output, entry.archive);
       await mkdir(work);
-      if (entry.target) {
+      if (entry.kind === 'native-preview') {
         const selected = await nativeFiles(entry, await filesUnder(source), version);
         for (const path of selected) {
           await regularFileInfo(path);
@@ -195,16 +200,17 @@ export async function assembleRelease({ input, output, version, sourceCommit, re
         await copyFile(join(directory, 'LICENSE'), join(work, 'LICENSE'));
         command(['zip', '-q', '-X', '-0', archive, ...selected.map(path => basename(path)).sort(), 'LICENSE'], work);
       } else {
-        const files = entry.kind === 'server-bundle' ? await bundleFiles(source) : await staticExecutorFiles(source, entry.libc);
+        const files = entry.kind === 'server-bundle' ? await bundleFiles(source) : await executorFiles(source, entry.binary);
         for (const file of files) {
           const destination = join(work, file);
           await mkdir(dirname(destination), { recursive: true });
           await copyFile(join(source, file), destination);
-          if (bundleExecutables.includes(file) || file === staticExecutorName(entry.libc)) await chmod(destination, 0o755);
+          if (bundleExecutables.includes(file) || file === entry.binary) await chmod(destination, 0o755);
           if (file === webArchive) await chmod(destination, 0o644);
         }
         await copyFile(join(directory, 'LICENSE'), join(work, 'LICENSE'));
-        const identity = { version, tag, repository, sourceCommit, kind: entry.kind, libc: entry.libc };
+        const platform = entry.libc ? { libc: entry.libc } : { target: entry.target, linkage: entry.linkage };
+        const identity = { version, tag, repository, sourceCommit, kind: entry.kind, ...platform };
         const manifest = join(work, 'bundle-manifest.json');
         await writeFile(manifest, `${JSON.stringify(identity, null, 2)}\n`);
         if (entry.kind === 'server-bundle') {

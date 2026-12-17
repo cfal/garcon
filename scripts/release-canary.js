@@ -77,7 +77,7 @@ async function inspectRelease(github, commit) {
 function releaseBody(commit, runId, publishedAt) {
   const archives = canaryArchives(commit);
   return [
-    'Unsigned, unstable build from a push to main that passed Linux distribution checks. Use a versioned release for stable installs.',
+    'Unstable build from a push to main that passed Linux and macOS distribution checks. Use a versioned release for stable installs.',
     '',
     `Commit: ${commit}`,
     `Published at: ${publishedAt}`,
@@ -86,6 +86,7 @@ function releaseBody(commit, runId, publishedAt) {
     `License: https://github.com/${repository}/blob/${commit}/LICENSE`,
     '',
     'Static Linux x86-64 builds. Prefer glibc on glibc hosts. Choose musl on Alpine or for a self-contained resolver.',
+    'macOS arm64 server builds use system libraries. Install with install.sh canary. No Developer ID signing or notarization.',
     'The full bundle includes the controller, managed Local executor, CLI and web app. The remote executor archive includes the executor and CLI. The controller and executor each run script evaluation in a fresh child process with its own memory limit.',
     ...archives.map(name => `- ${name}`),
     '',
@@ -113,7 +114,8 @@ export async function planCanary(github, { directory, commit, runId, now = () =>
 }
 
 function ownedAsset(name) {
-  return /^garcon(?:-executor)?-(?:linux_x86_64-[a-f0-9]{8}|v\d+\.\d+\.\d+-[a-f0-9]{8}-linux-x86_64)-(?:glibc|musl)\.tar\.gz$/.test(name)
+  return /^garcon(?:-executor)?-linux_x86_64-[a-f0-9]{8}-(?:glibc|musl)\.tar\.gz$/.test(name)
+    || /^garcon(?:-executor)?-v\d+\.\d+\.\d+-[a-f0-9]{8}-(?:linux-x86_64-(?:glibc|musl)|darwin-arm64)\.tar\.gz$/.test(name)
     || /^SHA256SUMS(?:-[a-f0-9]{40})?$/.test(name);
 }
 

@@ -19,12 +19,12 @@
 </p>
 
 <p align="center">
-  <a href="screenshots/readme-agent-coordination-dark.png">
-    <img src="screenshots/readme-devices.png" alt="Release review on desktop and phone with Chat Map showing forks on desktop" width="100%" />
+  <a href="screenshots/readme-workspace.png">
+    <img src="screenshots/readme-devices.png" alt="Tablet showing two active chats alongside Git Compare and Usage, with a release review on the phone" width="100%" />
   </a>
 </p>
 
-<p align="center"><em>Follow the same release review on desktop and phone. Open Chat Map to see where the work forked.</em></p>
+<p align="center"><em>Track two active chats alongside Git Compare and Usage on your tablet. Review the release on your phone.</em></p>
 
 ## Install
 
@@ -32,9 +32,11 @@
 
 <a id="linux-and-macos"></a>
 
-### Linux x86-64 and macOS
+<a id="linux-x86-64-and-macos"></a>
 
-On Linux arm64, use [Docker](#docker) or [build from source](#run-once).
+### Linux x86-64 and macOS on Apple Silicon
+
+On Intel Macs, [build from source](#run-once). On Linux arm64, use [Docker](#docker) or [build from source](#run-once).
 
 Install the latest stable release as your normal user. Replace `~/repos` with an existing folder containing your projects.
 
@@ -56,7 +58,7 @@ Rerun the stable installer to update. For the rolling Canary prerelease, use thi
 curl -q -fsSL https://garconcode.com/install.sh | sh -s -- --canary
 ```
 
-Canary assets are replaced in place. Rerun the Canary command to get the latest build. Finish active work and restart Garcon after updating or switching channels.
+Canary tracks the latest main build that passed Linux and macOS distribution checks. Canary assets are replaced in place. Rerun the Canary command to get the latest build. Finish active work and restart Garcon after updating or switching channels.
 
 See [other installation options](#other-installation-options) for Docker, manual downloads and source builds, including [Windows](#windows-notes).
 
@@ -194,7 +196,9 @@ The image bundles Claude Code, Codex, Cursor Agent, Google Antigravity, OpenCode
 
 ### Release downloads
 
-Choose the full bundle for your platform from [GitHub releases](https://github.com/cfal/garcon/releases). Keep the contents of its `bin` directory together, including `garcon-web.tar`. Run `bin/garcon-controller --project-base-dir ~/repos` from the extracted folder. See [release verification](docs/releases.md).
+[GitHub releases](https://github.com/cfal/garcon/releases) include full bundles for Linux x86-64 and Apple Silicon. Choose `darwin-arm64` on Apple Silicon or the bundle for your Linux libc (glibc by default, musl on Alpine). On macOS, use the [installer](#install). The binaries have ad hoc signatures and no Apple notarization, so Gatekeeper may block browser downloads.
+
+Keep the contents of the bundle’s `bin` directory together, including `garcon-web.tar`. Run `bin/garcon-controller --project-base-dir ~/repos` from the extracted folder. See [release verification](docs/releases.md).
 
 ## Where Things Live
 
