@@ -35,6 +35,33 @@ async function guardsExit(page: Page) {
   });
 }
 
+test('dismisses overflow when Chat Views moves inline before opening Canvas', async () => {
+  await withChromiumFixture('canvas-add-menu-promotion', async ({ page, integration }) => {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await page.goto(integration.garcon.baseUrl, { waitUntil: 'domcontentloaded' });
+    const overflow = page.locator('[data-workspace-window-add-trigger="window-files"]');
+    await overflow.click();
+    const menu = page.locator('[data-workspace-window-add-menu="window-files"][data-state="open"]');
+    await menu.locator('[data-workspace-window-add-action="chat-views"]').waitFor();
+    await page.setViewportSize({ width: 1310, height: 900 });
+    const group = page.locator(
+      '[data-workspace-window-add-controls="window-files"] [data-workspace-window-add-group-trigger="chat-views"]',
+    );
+    await group.waitFor();
+    expect(await overflow.getAttribute('aria-expanded')).toBe('true');
+    const overflowContent = await menu.elementHandle();
+    await group.evaluate((trigger, content) => {
+      trigger.addEventListener('click', () => {
+        content.setAttribute('data-connected-at-click', String(content.isConnected));
+      }, { once: true });
+    }, overflowContent);
+    await clickWorkspaceWindowAddAction(page, 'Open Canvas', 'window-files');
+    await page.locator('[data-canvas-panel]').waitFor();
+    expect(await menu.count()).toBe(0);
+    expect(await overflowContent.getAttribute('data-connected-at-click')).toBe('false');
+  });
+}, 120_000);
+
 for (const kind of ['tab', 'window', 'other-windows']) {
   test(`retains Canvas when saving and recovery both fail during ${kind} close`, async () => {
     await withChromiumFixture(`canvas-close-denied-${kind}`, async (fixture) => {

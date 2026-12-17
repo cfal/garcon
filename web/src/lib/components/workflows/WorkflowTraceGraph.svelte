@@ -79,10 +79,8 @@
 		if (event) record(viewport);
 	}
 
-	function userMoveEnded(event: unknown, viewport: WorkflowCamera): void {
-		if (!event) return;
-		record(viewport);
-		commitCamera();
+	function userMoveEnded(event: unknown): void {
+		if (event) recordCurrent();
 	}
 
 	onDestroy(() => {
