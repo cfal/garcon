@@ -128,6 +128,10 @@
 		void workspace.closeSurface(surfaceId).catch(notifyFailure);
 	}
 
+	function closeOtherTabs(): void {
+		void workspace.closeOtherTabs(windowId, surfaceId).catch(notifyFailure);
+	}
+
 	function closeOtherWindows(): void {
 		void workspace.closeOtherWindows(windowId).catch(notifyFailure);
 	}
@@ -219,6 +223,14 @@
 	>
 		<PanelTop class="rotate-180" />
 		{m.workspace_move_tab_to_new_window_below()}
+	</menu.Item>
+	<menu.Item
+		data-workspace-window-tab-action="close-other-tabs"
+		disabled={workspace.isOtherTabsCloseBlocked(windowId, surfaceId)}
+		onSelect={closeOtherTabs}
+	>
+		<X />
+		{m.workspace_close_other_tabs()}
 	</menu.Item>
 	<menu.Item
 		data-workspace-window-tab-action="close-other-windows"
