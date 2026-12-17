@@ -20,7 +20,7 @@ The parent owns implementation, verification and user communication. Specialists
 
 Install the companion skill on the machine where the parent runs. Ask the parent to use `garcon-amp` for a bounded task, for example: "Consult Oracle on this migration, then implement and verify the selected approach."
 
-The skill requests the current Garcon chat ID through the supported in-band identity command. It must use the disclosure from that activation, not a number recovered from filesystem state or a prior conversation. The setup script supplies generated launchers and a runtime instruction packet. The agent reads that packet before calling a specialist.
+Obtain the current chat identity through the installed skill’s setup procedure. Never reuse an ID from another activation. Check [script and CLI permissions](/permissions/) on the parent’s executor if setup fails.
 
 Follow the installed skill's current setup and recovery protocol. Launcher locations and saved model configuration are runtime details; copying a launcher path from another chat is not valid setup. After compaction or uncertain state, obtain a fresh disclosure and follow the skill's setup instructions again.
 

@@ -41,4 +41,4 @@ Saving stores the expanded editable text, not a live reference. Later snippet ed
 
 Automatic slash/snippet interpretation is disabled for Shell's literal input, but explicit insertion remains available as an authoring action. Inspect every inserted command before submitting. The snippet system is not shell-aware escaping or safety validation.
 
-Templates and arguments are each limited to 32,000 characters; expanded snippets are limited to 64,000. Change the inline trigger in **Settings > App > Interface** if it conflicts with your normal text.
+Templates and arguments are each limited to 32,000 characters; expanded snippets are limited to 64,000. Change the inline trigger in **Settings > App > Behavior** if it conflicts with your normal text.

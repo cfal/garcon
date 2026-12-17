@@ -5,6 +5,8 @@ description: "Create tag-based chat boards, configure matching columns and move 
 
 Chat Boards turn chat tags into a workflow view. Unlike Canvas, placement is derived from metadata. Unlike Tickets, the cards are conversations rather than independent work records.
 
+[![Chats in Planned, Building, Review and Verified columns](../../../../../screenshots/readme-chat-board-light.png)](/screenshots/readme-chat-board-light.png)
+
 ## Configure columns
 
 Open **Chat Board** from a workspace window's add menu. Create a board and add named columns. Each column matches all or any of its configured tags.

@@ -15,6 +15,16 @@ Run `bun run check` to build and validate the static site. Use `bun run preview`
 
 Edit articles in `src/content/docs/` and keep the sidebar in `astro.config.mjs` in reading order. Link to the manual root as `/` and articles as `/installation/`, including the trailing slash. Edit the CLI reference in [docs/cli.md](../cli.md). Development startup and production builds regenerate its manual page. Restart the dev server after changing that source.
 
+## Shared images
+
+Development and build startup copy the Jade favicon from `web/src/lib/assets/favicon.svg` and the full-resolution PNGs listed in `scripts/screenshots.ts` from the repository's `screenshots/` directory into `public/`. Edit the originals and restart after changes. No application build is required.
+
+For a top-level article, use a relative Markdown image so Astro optimizes the preview, wrapped in a link to the original. The site check verifies the root README references, linked previews and built files.
+
+```md
+[![Chats grouped by progress on a board](../../../../../screenshots/readme-chat-board-light.png)](/screenshots/readme-chat-board-light.png)
+```
+
 ## Publishing
 
 The [documentation workflow](../../.github/workflows/docs.yml) checks pull requests and pushes to `main`. A separate publisher in `garconcode/garconcode.github.io` can select a successful push of `docs.yml`, check out that exact Garcon commit, and run the following in `docs/website/`:

@@ -38,6 +38,8 @@ Back up the project bind mount separately. Changing an image does not install ho
 
 Read relevant changes, back up and settle active work before upgrading. Controllers, workers, CLI and browser assets must agree on the current protocol. Matching package version strings alone are insufficient; use the same source revision or `sha-<full commit SHA>` image tag.
 
+For installed bundles, rerun the [stable or Canary installer](/installation/#updates) on each machine and restart. Keep a copy of the exact bundle if you need to reproduce a Canary deployment.
+
 For a source checkout, update to the chosen revision, repeat the [source build](/installation/#source-installation) and restart. For a moving Docker tag:
 
 ```sh

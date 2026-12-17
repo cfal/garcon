@@ -195,7 +195,7 @@ chat or script. An account with the appropriate grants and all-executor scope
 can execute agents and answer provider permissions on other hosts. A provider
 sandbox can independently deny access to the local CLI endpoint.
 
-Every executor connection requires [Noise NNpsk0 encryption](https://github.com/cfal/noise-ws/tree/6cf4a4b2ab25d300316a21c23cbcef1bb3558556), on both `ws:` and `wss:`. Each physical reconnect negotiates fresh keys before the existing authenticated Garcon session resumes. There is no plaintext fallback. Upgrade the controller and all workers together. The pinned library is new and unaudited; vector, interoperability, and integration tests are not a security audit.
+Every executor connection requires [Noise NNpsk0 encryption](./executor/transport.md) on both `ws:` and `wss:`. The Rust `noise_ws` module in `garcon-link` negotiates fresh keys on each reconnect. Garcon authenticates the new connection before exchanging application traffic. There is no plaintext fallback. Upgrade the controller and all workers together. Vector, interoperability, and integration tests do not replace a security audit.
 
 Remote executors use two sockets to the identical configured URL: primary control
 and subordinate bulk traffic. Proxies must allow both concurrent upgrades. Bulk
@@ -222,8 +222,8 @@ Connection URLs are credentials. Their `#secret` fragment is removed before dial
 ## Executor Management
 
 `garcon-cli executor` configures the running controller. It does not install or
-start worker processes; `garcon executor` with `GARCON_CONTROLLER_URL` or
-`--listen` still does that.
+start worker processes. Run `garcon-executor` with `GARCON_CONTROLLER_URL` or
+`--listen <port>` to start a worker.
 Every command works through direct controller HTTP and an authorized executor
 gateway. Keep the same explicit `--config-dir` and `--runtime` selectors when
 following up on a mutation.

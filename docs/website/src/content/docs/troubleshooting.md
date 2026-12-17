@@ -5,16 +5,20 @@ description: "Diagnose unavailable executors, missing models, stuck queues, auth
 
 Start with the selected executor, not just the browser. Most operations have both a controller and an execution-machine context. Record the Garcon revision, target machine, operation and sanitized error before changing configuration.
 
+## Local is unavailable
+
+Check for `--without-local-executor` or a disabled `GARCON_LOCAL_EXECUTOR`. If startup reports a missing executor, restore the matching `garcon-executor` beside the controller or pass its absolute path with `--executor-binary`. The controller does not search `PATH` for Local.
+
 ## An executor is unavailable
 
 Confirm the worker process is running and matches the controller revision. Check the configured connection direction, reachable URL, TLS certificate and private shared secret. The secret-bearing URL must not be pasted into public logs or issue reports.
 
 For an outward-dialing worker, `GARCON_CONTROLLER_URL` must contain the full connection descriptor. The old `--connect` argument is rejected. For a listener, configure both TLS files, or explicit `--no-tls` only on a protected backend. Renewed certificate files require a restart.
 
-Use a bounded readiness check:
+Set `EXECUTOR_ID` to the worker UUID and run a bounded readiness check:
 
 ```sh
-garcon-cli --runtime controller executor wait <executor-id> --ready --timeout 60
+garcon-cli --runtime controller executor wait "$EXECUTOR_ID" --ready --timeout 60
 ```
 
 An offline executor never falls back to Local. Do not change the target just to hide a connection failure if work must run on the original machine.

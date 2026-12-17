@@ -7,14 +7,23 @@ Use the same image revision for the controller and every worker. The standalone 
 
 ## Prepare a dialing worker
 
-On the controller host, configure `GARCON_PUBLIC_URL` in its `.env` when behind TLS, recreate the controller and confirm that the worker can reach the public executor endpoint. From the controller checkout:
+This recipe requires an [HTTPS reverse proxy](/deployment/#reverse-proxy) reachable from the worker. Forward both WebSocket connections to the controller. Set the external HTTPS URL in the controller's `.env`, replacing the example hostname with your own.
+
+```dotenv
+GARCON_PUBLIC_URL=https://garcon.example.com
+```
+
+Without that setting, the container's wildcard listener advertises `ws://127.0.0.1` on the controller port. From the worker, that address points back to the worker itself.
+
+Recreate the controller before generating the connection URL. From the controller checkout, run
 
 ```sh
+docker compose up --no-build -d garcon
 docker compose exec garcon garcon-cli executor create \
   --label 'Build machine' --direction executor-connects
 ```
 
-Retain the returned executor UUID. Export the connection into a new private environment file without displaying it:
+Replace `<executor-id>` throughout with the returned UUID, omitting the angle brackets. Export the connection into a new private environment file without displaying it:
 
 ```sh
 (
@@ -34,7 +43,7 @@ GARCON_IMAGE=ghcr.io/cfal/garcon:main
 GARCON_PROJECT_DIR=/home/you/repos
 ```
 
-Use a matching pinned `sha-<full commit SHA>` image for repeatable deployment. The project directory must be accessible to UID/GID 1000 and appears as `/projects` inside the container.
+Confirm the worker can reach the proxy and trusts its TLS certificate before starting the container. Use a matching pinned `sha-<full commit SHA>` image for repeatable deployment. The project directory must be accessible to UID/GID 1000 and appears as `/projects` inside the container.
 
 ```sh
 docker compose -p garcon-worker -f docker-compose.executor.yml pull executor
@@ -109,7 +118,7 @@ From the controller:
 docker compose exec garcon garcon-cli executor wait <executor-id> --ready --timeout 60
 ```
 
-Assign needed API profiles and authenticate native agents on the worker. Test browsing `/projects`, then run a harmless task. Workspace CLI access is optional; enable it only for worker-side shells or agents that need workspace control. Executor-management access is a separate, broader grant.
+Assign needed API profiles and authenticate native agents on the worker. Test browsing `/projects`, then run a harmless task. Leave [CLI permissions](/executors/connect/#cli-grants) **Off** unless container processes need to control Garcon through the CLI. Executor management requires a separate grant.
 
 ## Persist and upgrade
 

@@ -35,12 +35,12 @@ Request a bounded workflow: "Use Garcon to ask for an independent review of this
 
 ## Requirements and authority
 
-The server must be running and the applicable agent-command gates enabled under **Settings > Server > General**. CLI-based skills need a discoverable runtime; on a remote worker they also need **Allow workspace CLI access**. That grant is workspace-wide, not limited to the worker's own chats.
+Check [script rules and executor CLI permissions](/permissions/) for the operations the skill uses. A remote CLI launcher needs an authorized worker account and a discoverable runtime.
 
 Skills use exact live catalog values and return visible chats, messages or results. They do not grant bypass permissions, synchronize files or guarantee successful work. Inspect each result and the actual diff.
 
 ## Skills versus preambles
 
-The six built-in command preambles provide selected protocol instructions without installing the companion repository. Skills contain more complete workflows and specialist orchestration. A preamble's presence is not evidence that a CLI launcher exists, and a skill's presence is not evidence that a required server grant is enabled.
+[Preambles](/preambles/) can supply instructions or Python functions for a chat. A skill may also require local files or launchers on the executor.
 
-Keep the companion repository current with the controller's supported contracts. Where the raw protocol allows omitted route attributes, a skill may deliberately require explicit agent/model selection. Follow the skill for skill-driven work; see [agent commands](/agent-commands/) for protocol behavior.
+Check the installed skill against the current [agent command controls](/agent-commands/) before using older XML examples.

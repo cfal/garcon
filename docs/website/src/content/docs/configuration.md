@@ -18,6 +18,9 @@ garcon-controller --port 8080 --bind-address 127.0.0.1 \
 | `--bind-address` | `GARCON_BIND_ADDRESS` | Listener interface; default loopback |
 | `--base-path` | `GARCON_BASE_PATH` | Runtime mount for UI, API and WebSockets |
 | `--public-url` | `GARCON_PUBLIC_URL` | External HTTP(S) base for onboarding and share metadata |
+| `--with-local-executor`, `--without-local-executor` | `GARCON_LOCAL_EXECUTOR` | Start the managed Local worker by default, or disable it for remote-only execution |
+| `--executor-binary` | `GARCON_EXECUTOR_BINARY` | Local worker path, defaults to the executable beside the controller |
+| `--trust-proxy` | `GARCON_TRUST_PROXY` | Use forwarded client addresses for rate limits behind a [trusted proxy](/deployment/#reverse-proxy) |
 | `--config-dir` | `GARCON_CONFIG_DIR` | Config root, default `~/.garcon` |
 | `--workspace` | `GARCON_WORKSPACE` | Named controller workspace below config root |
 | `--workspace-dir` | `GARCON_WORKSPACE_DIR` | Explicit controller workspace directory |
@@ -48,11 +51,14 @@ Do not combine TLS files with `--no-tls`. A dialing worker rejects `--no-tls` wi
 | `CLAUDE_BINARY` | Claude Code executable |
 | `GARCON_CODEX_CLI` | Codex executable |
 | `GARCON_ANTIGRAVITY_BINARY` | Google Antigravity CLI |
+| `GARCON_ANTIGRAVITY_AUTH_METHOD` | `oauth-personal`, `oauth-business`, `gemini-api-key` or `agent-platform` |
+| `GEMINI_API_KEY` | Antigravity API key |
 | `GARCON_CURSOR_BINARY` | Cursor Agent executable |
 | `CURSOR_API_KEY` | Cursor native API key |
 | `AMP_BINARY` | Amp executable |
 | `FACTORY_BINARY` | Factory Droid executable |
 | `GARCON_PI_BINARY`, `PI_BINARY` | Pi executable |
+| `PI_CODING_AGENT_DIR` | Pi configuration and data, default `~/.pi/agent` |
 | `PI_CODING_AGENT_SESSION_DIR` | Pi native session directory |
 | `GARCON_TERMINAL_SHELL` | Terminal shell |
 

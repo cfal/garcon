@@ -3,7 +3,7 @@ title: "Command surfaces"
 description: "Choose the right Garcon command surface: composer slash commands, agent-authored commands, reusable skills or the external CLI."
 ---
 
-Garcon has several command surfaces with different callers and authority. Choose the one that matches the workflow rather than treating all slash commands or XML-like text as interchangeable.
+Choose by who initiates the operation and where it runs.
 
 <h2 id="slash">Composer slash commands</h2>
 
@@ -11,7 +11,9 @@ Type `/` in a conversation composer to see built-ins and discovered agent comman
 
 <h2 id="composer">Composer input</h2>
 
-Ordinary text becomes a prompt, or queued input when the agent is busy. Attachments and file mentions add context. Snippets insert editable text; they do not execute an independent task. Shell and Notes preserve literal input except the explicitly supported clear action.
+Ordinary chat text becomes a prompt or joins the queue when the agent is busy. Attachments and file mentions add context. Snippets insert editable text.
+
+In a saved [Shell or Notes chat](/shell/#literal-input), the composer handles `/rename`, `/move`, `/tag`, `/in`, bare `/fork` and confirmed `/clear`. Leading whitespace bypasses these actions. Shell can still execute the input. **`/in` can schedule an unattended command.** Check [Scheduled prompts](/schedules/#delayed-shell-commands-and-notes) for pending work.
 
 <h2 id="skills">Skills and reusable instructions</h2>
 
@@ -19,7 +21,9 @@ Ordinary text becomes a prompt, or queued input when the agent is busy. Attachme
 
 <h2 id="agent-commands">Agent-authored commands</h2>
 
-An agent can emit recognized commands for messages, delegated work, schedules and tickets when enabled. Placement, caller identity, request correlation and returned envelopes are part of this protocol. Fenced examples and tool output are not executable agent commands. Read [Agent-authored commands](/agent-commands/).
+A live assistant can request [Garcon Script](/garcon-script/) operations such as messaging, child launches and ticket updates. See [agent-authored commands](/agent-commands/) for examples and legacy command controls.
+
+For a repeatable process involving multiple chats, Shell steps or decisions, [simulate a workflow](/workflows/) before approving live execution.
 
 <h2 id="results">Results and uncertainty</h2>
 

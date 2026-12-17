@@ -3,7 +3,7 @@ title: "Slash command reference"
 description: "Look up Garcon's built-in slash commands for context, forks, scheduling, renaming, ordering, tags, steering and snippet insertion."
 ---
 
-Composer slash commands are handled by Garcon or the selected integration. They are distinct from assistant-emitted XML commands and from the external CLI.
+Composer slash commands are handled by Garcon or the selected integration. They are distinct from [Garcon Script](/garcon-script/) blocks and from the external CLI.
 
 ## Built-in reference
 
@@ -25,7 +25,7 @@ The menu is capability- and mode-aware. It also shows discovered agent commands 
 
 ## Compaction and handoff
 
-Garcon-driven native compaction is available on Codex and OpenCode. Other routes reject it with guidance to use handoff. Claude's own automatic context management is separate from Garcon exposing a native compaction action.
+Check the selected integration for native compaction support. If unavailable, use a handoff to continue with less context.
 
 Use handoff to prepare a bounded continuation when changing sessions. Neither compaction nor handoff copies project files. Changing the executor from the composer uses the explicit destination workflow in [handoffs](/executors/handoffs/).
 
@@ -33,6 +33,10 @@ Use handoff to prepare a bounded continuation when changing sessions. Neither co
 
 `/in` accepts ordered `d`, `h` and `m` units, from one minute through 365 days, and requires an established chat. The scheduling editor handles recurring work and pause/resume controls.
 
-Shell and Notes treat slash-like text literally except the confirmed standalone lowercase `/clear`. `/md ` and `/markdown ` are Shell-specific stdout-rendering prefixes. Do not paste an AI-chat command into Shell expecting the same behavior.
+In saved Shell and Notes chats the composer recognizes `/rename <title>`, `/move top|bottom`, `/tag add|rm <tags>`, `/in <duration> <text>`, bare `/fork` and confirmed `/clear`. Start at column zero in lowercase. Separate the name from arguments with ASCII whitespace. Only trailing whitespace is allowed after `/fork` and `/clear`.
+
+Leading whitespace bypasses composer actions. Other forms such as `/fork text`, `/compact` and `/steer` pass through as input. Shell handles `/md ` and `/markdown ` as stdout formatting prefixes. See [Shell input](/shell/#literal-input).
+
+**`/in` saves a one-off input that can run unattended.** In every chat mode, it skips the run if the chat is busy, has pending input or has a paused queue. Review [delayed commands and notes](/schedules/#delayed-shell-commands-and-notes) before scheduling.
 
 For a complete explanation of queue versus steer versus stop, see [live turn control](/queues-and-steering/).

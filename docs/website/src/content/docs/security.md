@@ -27,13 +27,17 @@ Each executor is a trusted machine and OS-account boundary. Provider subprocesse
 
 API profiles and assignments belong to the controller. An assigned worker can receive credentials when executing a provider request. Assume those keys are disclosed to the worker account. Unassigning a profile or disconnecting the worker cannot recall a disclosed key; rotate it at the provider after compromise.
 
+Review [proxy settings](/providers/#provider-proxies) before saving a shared profile. Changing the route affects future requests from every assigned executor, and HTTP traffic is readable by the proxy.
+
 Native logins, Git credentials, SSH keys and toolchains remain executor-local. A project filesystem boundary is not containment of arbitrary native commands.
 
 ## CLI grants
 
-**Allow workspace CLI access** is default-off. It trusts the worker account with allowlisted workspace-wide chat and ticket operations, permission decisions and agent execution on other machines, including Local. It is not limited to that worker's chats and is not necessary for basic remote agent execution.
+A worker's connection credential authenticates its link to the controller. Ordinary remote execution works with **CLI permissions** set to **Off**, the default. Grants apply to the worker's OS account. Shell commands can use them even when chat scripts are disabled. See [permission boundaries](/permissions/#keep-boundaries-explicit).
 
-**Allow executor management via CLI** is separately default-off and requires workspace CLI access. It permits administrative configuration, connection credential access and existing provider assignment across executors. New workers cannot grant themselves these privileges.
+Review both the [operation rules and target scope](/executors/connect/#cli-grants). **Global** follows CLI defaults. **Custom** lets you grant specific operations on this executor or across executors. **Full** allows all ordinary operations across executors, including starting work on Local and answering provider approvals.
+
+**Allow executor management via CLI** is a separate opt-in, disabled by default and ineffective in **Off** mode. It permits executor administration, revealing connection secrets and assigning existing provider profiles to other machines. Those machines can receive provider credentials. Only the controller operator can change CLI grants.
 
 Revoking a grant invalidates old authorization leases and cancels bridge waits best effort. It does not roll back admitted operations or stop unrelated running work.
 
@@ -49,7 +53,7 @@ Listener credentials live in `<config-dir>/executor/executor-secret.json`; contr
 
 ## Compromise response
 
-1. Contain network access and revoke the worker's workspace CLI grant.
+1. Contain network access and set the worker's **CLI permissions** to **Off**.
 2. Stop native work on the worker as needed. Disabling an in-use executor or editing its connection can be refused; these controls are not an emergency process kill switch.
 3. Disable the executor and replace its shared secret on both endpoints, retaining its ID when saved chats still reference it.
 4. Rotate any provider, Git or other credentials disclosed to the compromised account.

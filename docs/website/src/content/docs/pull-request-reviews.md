@@ -9,7 +9,13 @@ Garcon can scan connected GitHub repositories, run reviews as ordinary agent cha
 
 Open **Settings > Server > GitHub** or the Repositories dialog in the GitHub Views inbox. Select an executor and a folder containing the checkout. That executor needs an authenticated `gh` CLI with the required JSON/pagination support.
 
-Choose the agent, model, effort, permissions, tags, preambles and review prompt. The executor resolves the GitHub host, owner/name and current login. The same repository on the same executor cannot be connected twice. Identical names on different GitHub hosts remain distinct.
+Connecting for browsing leaves reviews disabled. For a chat reviewer, choose the agent, model, effort, permissions, tags, preambles and review prompt. The executor resolves the GitHub host, owner/name and current login. The same repository on the same executor cannot be connected twice. Identical names on different GitHub hosts remain distinct.
+
+## Workflow triggers
+
+To transfer an existing review connection, disable automatic reviews and automatic posting first. Wait for queued and running reviews to finish and resolve outstanding posts. Verify the GitHub login on the selected executor before confirming the handover in the browser.
+
+Handover preserves history and stops legacy launches and posting for that connection. Preview and approve a [published workflow revision](/workflows/#start-real-work) separately. Results stay in Garcon unless you authorize GitHub posting.
 
 ## Scan and review
 

@@ -7,7 +7,7 @@ The Files view browses the selected executor's filesystem inside its configured 
 
 ## Browse and open
 
-Open **Files** from the workspace add menu. Confirm the executor and directory, browse the tree and open a file in the editor. Text, Markdown and image views use the relevant viewer; placement preferences are in **Settings > App > Interface**.
+Open **Files** from the workspace add menu. Confirm the executor and directory, browse the tree and open a file in the editor. Text, Markdown and image views use the relevant viewer; placement preferences are in **Settings > App > Behavior**.
 
 Use file search and editor navigation for larger repositories. Directory listings and reads are bounded; a large tree or binary is not guaranteed to load as an unlimited text document. File mentions in chat use the same executor-qualified project context.
 

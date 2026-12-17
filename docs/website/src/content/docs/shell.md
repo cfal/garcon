@@ -27,9 +27,17 @@ Stdout and stderr appear after process exit and output draining, not as live out
 
 ## Literal input
 
-Shell does not automatically interpret ordinary slash commands, file mentions, snippets or preambles. Attachments are disabled. Explicit snippet insertion and prose refinement remain authoring tools, not shell-safe validation. Inspect their output before running it.
+In saved Shell and Notes chats, Garcon handles these composer actions without sending the command text to the executor.
 
-The app's confirmed standalone `/clear` action is intercepted; variants such as `/clear argument` are ordinary input. Printed Garcon command envelopes are inert output, not controller instructions.
+- `/rename TITLE`, `/move top`, `/move bottom`, `/tag add TAGS` and `/tag rm TAGS` organize the chat.
+- Bare `/fork` copies retained history without submitting input. Bare `/clear` asks for confirmation before clearing displayed history.
+- `/in 5m pwd` saves a [delayed input](/schedules/#delayed-shell-commands-and-notes). In Shell, this leaves a command pending that can run unattended. In Notes, it schedules the text as a note.
+
+These actions run on the controller and can work while the executor is offline if its capabilities are known. Use lowercase at the start of the first line, followed by ASCII whitespace or the end of input. Only whitespace may follow `/fork` or `/clear`. Forms such as `/fork text` and `/clear argument` pass through literally.
+
+**Start with a space to bypass composer actions.** In Notes, the space stays in the note. In Shell, the shell still interprets the input as a command. CLI input, automatic initial input, printed output and Reload never trigger these composer actions.
+
+The composer does not discover provider commands or skills in these modes. File mentions, snippets and preambles do not expand automatically. Attachments are disabled. Check inserted snippets and refined text before running them.
 
 ## Notes
 

@@ -6,7 +6,7 @@
 <p align="center"><strong>Run the agents. See the work. Ship the change.</strong></p>
 
 <p align="center">
-  Garcon is a self-hosted visual workspace for coding agents. Run Claude Code, Codex, Cursor Agent, Google Antigravity, OpenCode, Amp, Factory Droid, and Pi side by side, coordinate their work, and move from prompt to reviewed commit without leaving the browser.
+  Garcon is a self-hosted workspace for coding agents. Run agents side by side, preview changes and review diffs from a desktop or mobile browser.
 </p>
 
 <p align="center">
@@ -14,50 +14,144 @@
   <a href="https://docs.garconcode.com/">Documentation</a> &middot;
   <a href="#install">Install</a> &middot;
   <a href="#keep-it-running">Keep It Running</a> &middot;
+  <a href="#trusted-local-use">Security</a> &middot;
+  <a href="#build-and-develop">Development</a> &middot;
   <a href="#for-ai-agents">For AI Agents</a> &middot;
   <a href="#why-garcon">Why Garcon</a>
 </p>
 
 <p align="center">
   <a href="screenshots/readme-agent-coordination-dark.png">
-    <img src="screenshots/readme-agent-coordination-dark.png" alt="Garcon's dark windowed workspace showing a delegated agent result, Chat Map lineage across 33 chats, and project files" width="100%" />
+    <img src="screenshots/readme-agent-coordination-dark.png" alt="Release review and agent reports between nested sidebar chats and Chat Map" width="100%" />
   </a>
 </p>
 
-<p align="center"><em>Keep delegated results, chat lineage, files, terminals, and Git visible in one resizable workspace.</em></p>
-
-Garcon runs agents, terminals, files, Git, and pull request commands on the host under your account, using the agent logins and model endpoints you configure.
+<p align="center"><em>Review agent reports and trace related chats in Chat Map.</em></p>
 
 ## Install
 
-Requirements: Git (2.29 or newer for Workbench Push), a modern browser, and at least one coding agent CLI (signed in) or API provider. Install the CLIs you use on each executor and put them on its service `PATH`. Source setup and prebuilt Garcon executables do not provision them; the Docker image does. Pull request features also need an authenticated GitHub CLI (`gh`).
+<a id="linux-x86-64"></a>
 
-### Linux x86-64
+<a id="linux-and-macos"></a>
 
-Install the latest stable bundle and start the controller. Replace `~/repos` with your projects folder.
+### Linux x86-64 and macOS
+
+On Linux arm64, use [Docker](#docker) or [build from source](#run-once).
+
+Install the latest stable release as your normal user. Replace `~/repos` with an existing folder containing your projects.
 
 ```sh
-curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh
+curl -q -fsSL https://garconcode.com/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 garcon-controller --project-base-dir ~/repos
 ```
 
-To try Canary, the latest main build that passed the Linux build and distribution checks, run
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080) and [create your account](#first-run). Leave the terminal open while you work. Press Ctrl+C to stop or [install a service](#keep-it-running) to start at login.
+
+The controller serves the web app and starts a Local executor. The controller, executor and CLI are native Rust binaries. Garcon only needs Rust and Bun when building from source.
+
+### Updates and Canary
+
+Rerun the stable installer to update. For the rolling Canary prerelease, use this command instead.
 
 ```sh
-curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh -s -- canary
+curl -q -fsSL https://garconcode.com/install.sh | sh -s -- --canary
 ```
 
-The [installer](install.sh) uses `curl`, `tar`, and `sha256sum`. It defaults to glibc and detects musl via `ldd`. To override detection, pass the libc after the channel, for example `sh -s -- stable musl`. Rerun to update or switch channels, then restart Garcon. The installer leaves running processes, shell profiles and `~/.garcon` untouched. See [installation details](docs/releases.md#linux-installer).
+Canary assets are replaced in place. Rerun the Canary command to get the latest build. Finish active work and restart Garcon after updating or switching channels.
 
-### Other installation options
+See [other installation options](#other-installation-options) for Docker, manual downloads and source builds, including [Windows](#windows-notes).
 
-| You want to                                 | Do this                                       |
-| ------------------------------------------- | --------------------------------------------- |
-| Build from source                           | [Run once](#run-once)                         |
-| Keep it running, start at login, auto-restart | [Keep it running](#keep-it-running)         |
-| Run everything inside a container           | [Docker](#docker)                             |
-| Download a prebuilt Linux server            | [Release downloads](#release-downloads)       |
+## First Run
+
+1. Create your account at [local setup](http://127.0.0.1:8080/setup). Keep authentication enabled. Agents and terminals run with your account's access to the host. Review [security](#trusted-local-use) before sharing access.
+2. Install and sign in to a [supported agent CLI](#works-with) on the executor or add an [API provider](https://docs.garconcode.com/providers/) in **Settings**. Install Git for version control and authenticate the GitHub CLI (`gh`) for pull requests.
+3. Start a chat, choose a project folder and an agent, and ask how to run the project's tests. Open a [terminal](https://docs.garconcode.com/terminals/) alongside the chat to try the command.
+
+See [Getting started](https://docs.garconcode.com/getting-started/) for a walkthrough and [Workspace](https://docs.garconcode.com/workspace/) for arranging tabs.
+
+### Steering a running chat
+
+Queue a follow-up for the next turn or use `/steer` or Ctrl+Enter to guide active work where supported. **Waiting to steer** means the guidance is queued. You can edit or remove it while it waits. Restarting the controller clears the queue. See [Queues and steering](https://docs.garconcode.com/queues-and-steering/).
+
+## Why Garcon
+
+- **Organize parallel work.** Group chats on [canvases](https://docs.garconcode.com/canvases/), track progress on [boards](https://docs.garconcode.com/boards/) and trace forks and delegation in [Chat Map](https://docs.garconcode.com/chat-map/).
+- **Review changes.** Edit files, run tests, stage individual hunks in [Git](https://docs.garconcode.com/git/) and [review pull requests](https://docs.garconcode.com/pull-request-reviews/).
+- **Preview a dev server.** Install Chromium on a Linux or macOS executor and open a [browser tab](https://docs.garconcode.com/browser/) there. Its localhost reaches that machine. You can take control of the same tab an agent drives with `garcon-cli browser`.
+- **Reuse context.** [Search transcripts](https://docs.garconcode.com/search/), share snapshots and [schedule follow-ups](https://docs.garconcode.com/schedules/).
+- **Automate a review.** Combine chats, Shell commands and human decisions in a [Python workflow](https://docs.garconcode.com/workflows/). Simulate it before starting a run.
+
+## See It In Action
+
+<p align="center">
+  <a href="screenshots/readme-chat-canvas-dark.png">
+    <img src="screenshots/readme-chat-canvas-dark.png" alt="Chat Canvas with Discovery, Implementation and Validation groups" width="100%" />
+  </a>
+</p>
+
+<p align="center"><strong>Group chats by phase on the canvas.</strong></p>
+
+<p align="center">
+  <a href="screenshots/readme-chat-board-light.png">
+    <img src="screenshots/readme-chat-board-light.png" alt="Chat Board with 20 chats across Planned, Building, Review and Verified" width="100%" />
+  </a>
+</p>
+
+<p align="center"><strong>Track 20 chats from Planned to Verified.</strong></p>
+
+<p align="center">
+  <a href="screenshots/readme-development-loop-dark.png">
+    <img src="screenshots/readme-development-loop-dark.png" alt="Revision-aware caching chat with TypeScript and regression results beside Git Workbench showing staged, unstaged and untracked files" width="100%" />
+  </a>
+</p>
+
+<p align="center"><strong>Compare the caching fix and regression results with changes in Git Workbench.</strong></p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="screenshots/readme-mobile-coordination-dark.png">
+        <img src="screenshots/readme-mobile-coordination-dark.png" alt="Mobile release review with agent reports and performance checks" width="100%" />
+      </a>
+    </td>
+    <td width="50%" align="center">
+      <a href="screenshots/readme-mobile-canvas-light.png">
+        <img src="screenshots/readme-mobile-canvas-light.png" alt="Mobile Chat Canvas in List view showing Discovery chats" width="100%" />
+      </a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Read the release review on mobile.</strong></td>
+    <td align="center"><strong>Browse the canvas in List view.</strong></td>
+  </tr>
+</table>
+
+## Works With
+
+[Coding agents](https://docs.garconcode.com/agents/) include Claude Code (2.1.238+), Codex (0.177.1+), Cursor Agent, Google Antigravity, OpenCode, Amp, Factory Droid and Pi. See [agent CLI updates](docs/agent-cli-updates.md) for Claude Code and Codex.
+
+Connect [local models](https://docs.garconcode.com/local-models/) or hosted endpoints compatible with Anthropic Messages, OpenAI Responses or OpenAI Chat Completions. Use [Shell](https://docs.garconcode.com/shell/) to run commands without a model.
+
+## Automate And Delegate
+
+With the controller running, list recent chats from a terminal on its host.
+
+```sh
+garcon-cli --runtime controller chats --limit 5 --json
+```
+
+The [CLI](https://docs.garconcode.com/cli/) can start chats, search transcripts and steer work. Chats stay visible in the browser. See the [command reference](https://docs.garconcode.com/cli-reference/) and [companion skills](https://github.com/cfal/garcon-skills).
+
+When enabled for both the workspace and chat, [Garcon Script](https://docs.garconcode.com/garcon-script/) lets a live assistant request operations from a message. Review [script permissions](docs/script-permissions.md) and try the [examples](docs/garcon-script-preambles.md).
+
+## Tickets
+
+Track workspace work without starting a chat: list and board views, comments, relationships, attributed history, and **New chat from ticket**. See the [tickets guide](https://docs.garconcode.com/tickets/) and [ticket CLI](docs/cli.md#tickets).
+
+## Other installation options
+
+[Download a release](#release-downloads), [run in Docker](#docker) or [build from source](#run-once). See the [installation manual](https://docs.garconcode.com/installation/) for details.
 
 ### Run once
 
@@ -68,17 +162,11 @@ git clone https://github.com/cfal/garcon.git
 cd garcon
 bun run setup   # install dependencies (build time only)
 bun run build   # build the web app the server serves (build time only)
-cargo build --release -p garcon-controller -p garcon-executor
+cargo build --release -p garcon-controller -p garcon-executor -p garcon-cli
 target/release/garcon-controller --project-base-dir ~/repos
 ```
 
-Replace `~/repos` with the folder that holds your projects. Open `http://127.0.0.1:8080`. The first `cargo build` compiles the server, which takes several minutes, and can take half an hour on a small machine. Later runs can start `target/release/garcon-controller` directly; it discovers `garcon-web.tar` at the checkout root and runs the `garcon-executor` built beside it as its Local executor. The server stops when the terminal closes or you press Ctrl+C. Contributors running integration tests or the full `bun run check` also need `bun run setup:integration`; normal setup skips those test tools.
-
-Want to use your own domain, such as `https://garcon.example.com`? Interactive setup offers **Connect a custom domain with Cloudflare Tunnel** (optional, default No). The [Cloudflare Tunnel guide](docs/cloudflare-tunnel.md) covers prerequisites, background startup, Docker, and removal. You can also connect later, after starting Garcon and creating your account:
-
-```bash
-bun run setup:tunnel
-```
+On later runs, start the controller directly from the checkout. Keep the executor beside it and the built `garcon-web.tar` at the checkout root.
 
 ### Docker
 
@@ -86,21 +174,11 @@ bun run setup:tunnel
 docker pull ghcr.io/cfal/garcon:main
 ```
 
-The image bundles Claude Code, Codex, Cursor Agent, OpenCode, Amp, Factory Droid, Pi, Git, SSH, and the GitHub CLI. Agents, terminals, and Git run inside the container, so your host's agent logins and language toolchains are not visible there. See the [Docker guide](docs/docker.md) for compose setup, volumes, agent login, and toolchains.
+The image bundles Claude Code, Codex, Cursor Agent, Google Antigravity, OpenCode, Amp, Factory Droid, Pi, Git, SSH, and the GitHub CLI. Agents, terminals, and Git run inside the container, so your host's agent logins and language toolchains are not visible there. See the [Docker guide](docs/docker.md) for compose setup, volumes, agent login, and toolchains.
 
 ### Release downloads
 
-[GitHub releases](https://github.com/cfal/garcon/releases) include the full Linux x64 bundle (`garcon-controller`, `garcon-executor`, `garcon-cli`, and the web app, with `SHA256SUMS`), a standalone static Linux x64 executor, source, checksums, provenance, and explicitly labeled native previews. Choose the `garcon-` bundle for your libc (glibc by default, musl on Alpine). Extract the bundle. Leave `bin/garcon-web.tar` intact beside `bin/garcon-controller`. From the bundle root, run `bin/garcon-controller --project-base-dir ~/repos`. The controller runs the bundled `garcon-executor` as its Local executor, and no Bun or Node is needed. Windows server downloads return with the native Windows build. Native previews are not signed production distributions; Android connections remain disabled and iOS is simulator-only. Human publication starts Docker promotion to the exact version tag and, for the current stable release, `latest`. See [release verification and operations](docs/releases.md).
-
-## First Run
-
-1. Open `http://127.0.0.1:8080`. On first launch, `/setup` asks you to create an account. Authentication is on by default.
-2. Open **Settings**. Coding agents use their existing CLI login; sign in from the agent's settings page if it shows **Not connected**. Add API endpoints under **Providers**.
-3. Start a chat and pick a project folder under your `--project-base-dir`.
-
-### Steering a running chat
-
-Send guidance with `/steer` or the Ctrl+Enter steering shortcut. In the tab that sent it, the bubble shows **Sending** while submission is unresolved. **Waiting to steer** means the server queued the guidance, not that the agent received it. Edit or remove it in the queue tray while it waits. The committed message appears without a waiting indicator. After guidance leaves the queue or is accepted directly, the local bubble disappears without fetching history or changing cache freshness. If its committed message was missed, it may stay absent until ordinary history or reconnect recovery. Disappearance does not prove cancellation or delivery. Reloading the tab drops the local bubble; restarting the server clears the queue. Local and remote executors behave the same way.
+Choose the full bundle for your platform from [GitHub releases](https://github.com/cfal/garcon/releases). Keep the contents of its `bin` directory together, including `garcon-web.tar`. Run `bin/garcon-controller --project-base-dir ~/repos` from the extracted folder. See [release verification](docs/releases.md).
 
 ## Where Things Live
 
@@ -118,13 +196,13 @@ The projects root is also a file-access boundary: Garcon's file browser and proj
 
 Only one server can use a workspace at a time. A second copy fails with `Workspace is already in use or could not be locked`.
 
-Run `garcon-controller --help` for every option, and see the [server configuration reference](docs/cli.md#server-configuration) for agent CLI overrides such as `CLAUDE_BINARY` and `GARCON_CODEX_CLI`.
+See the [configuration guide](https://docs.garconcode.com/configuration/) for setup and the [server configuration reference](docs/cli.md#server-configuration) for agent CLI overrides such as `CLAUDE_BINARY` and `GARCON_CODEX_CLI`.
 
 ## Keep It Running
 
 Each recipe starts Garcon at login, restarts it after a crash, writes a log, pins the config folder, and runs as your normal user. While the service runs, do not also start Garcon by hand on the same config folder.
 
-Use absolute paths. The recipes run a source build's `target/release/garcon-controller`; for a release bundle, use its `bin/garcon-controller` instead. Keep `garcon-executor` beside the controller for Local execution. Both binaries include the [Python evaluator](docs/cli.md#python-evaluator). Services do not load your shell profile, so set `PATH` to include the folders that hold your agent CLIs. Copy the value from `echo $PATH` in a working terminal.
+The Linux and macOS examples use the installer's commands in `~/.local/bin`. Adjust the project folder and include your agent CLIs in the service `PATH`. For a source build or extracted bundle, substitute the absolute path to the controller.
 
 ### Linux (systemd user service)
 
@@ -136,10 +214,9 @@ Description=Garcon
 After=network-online.target
 
 [Service]
-WorkingDirectory=%h/garcon
 Environment=GARCON_CONFIG_DIR=%h/.garcon
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/garcon/target/release/garcon-controller --project-base-dir %h/repos
+ExecStart=%h/.local/bin/garcon-controller --project-base-dir %h/repos
 Restart=always
 RestartSec=10
 
@@ -167,10 +244,9 @@ Create `~/Library/LaunchAgents/` first. Save this as `~/Library/LaunchAgents/app
 <plist version="1.0">
 <dict>
   <key>Label</key><string>app.garcon</string>
-  <key>WorkingDirectory</key><string>/Users/you/garcon</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/you/garcon/target/release/garcon-controller</string>
+    <string>/Users/you/.local/bin/garcon-controller</string>
     <string>--project-base-dir</string>
     <string>/Users/you/repos</string>
   </array>
@@ -198,7 +274,7 @@ launchctl bootout gui/$(id -u)/app.garcon && rm ~/Library/LaunchAgents/app.garco
 
 ### Windows (Task Scheduler)
 
-Windows runs a source build of the native server; CI builds and tests the controller and executor on Windows, and Windows downloads return with the native Windows build. Run in a normal, non-administrator PowerShell window. Set the first two paths:
+[Build from source](#run-once) first. In a non-administrator PowerShell window, set the repository and projects paths below.
 
 ```powershell
 $repo = 'D:\repos\garcon'
@@ -265,6 +341,8 @@ the executable and its config-root argument before stopping that process.
 
 ## Troubleshooting
 
+See the [troubleshooting guide](https://docs.garconcode.com/troubleshooting/) for more help.
+
 | Symptom                                           | Cause and fix                                                                                     |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `Workspace is already in use or could not be locked` | Another copy may be using the config folder or workspace. Check the service status and log before starting or stopping a process. |
@@ -276,20 +354,11 @@ the executable and its config-root argument before stopping that process.
 
 ## For AI Agents
 
-For live assistant messages, see [Garcon Script](docs/garcon-script.md), the [interactive API reference](docs/garcon-script-reference.md) and [operator permissions](docs/script-permissions.md).
+For live assistant messages, see [Garcon Script](https://docs.garconcode.com/garcon-script/), the [interactive API reference](docs/garcon-script-reference.md) and [operator permissions](docs/script-permissions.md).
 
 ### Setting up Garcon for a user
 
-Follow these rules when asked to install or host Garcon:
-
-- Use the [Keep it running](#keep-it-running) recipe for the user's OS. Do not write a custom service manager or edit files in the Garcon repository.
-- Confirm these with the user before writing anything: the repository path, the projects folder (`--project-base-dir`), and the config folder (`GARCON_CONFIG_DIR`). Resolve the `garcon-controller` binary, the `garcon-executor` beside it, and every path to an absolute path and check that each exists.
-- Before starting, check the service status and log, then probe the intended root with `garcon-cli --config-dir <directory> --runtime controller chats --limit 1 --json`. A failed probe is not proof the service is stopped. Check whether the configured web port is in use separately. Never start a second controller on the same config folder.
-- If more than one `.garcon` folder exists, show the user what each contains and ask which to keep. Do not merge or delete workspaces without explicit approval.
-- Run as the user's normal account, never as root or administrator.
-- For a requested custom domain, follow the [Cloudflare Tunnel guide](docs/cloudflare-tunnel.md) and use `bun run setup:tunnel`. Finish local account setup first, retain authentication, and confirm the hostname before publishing DNS. The tunnel and Garcon have separate startup controls.
-- Verify the result: `curl -fsS http://127.0.0.1:8080/api/v1/auth/status` returns JSON, the log shows no startup error, and after killing the server process the service brings it back with the same chats.
-- Give the user the status, log, stop, start, and remove commands from the recipe.
+Check the user's [config and projects folders](#where-things-live), existing services and logs before starting anything. Run as the user's normal account. Use the [service recipes](#keep-it-running) and verify the browser opens the intended workspace. For a custom domain, complete local setup before following the [Cloudflare Tunnel guide](docs/cloudflare-tunnel.md).
 
 ### Using Garcon from an agent
 
@@ -303,133 +372,11 @@ switch to a different role to recover from a CLI connection failure.
 
 Read [AGENTS.md](AGENTS.md) for the repository's engineering rules, then [docs/file-structure.md](docs/file-structure.md). Validate changes with `bun run check`, `bun run test`, and a timed `target/release/garcon-controller --port 0` after `cargo build --release -p garcon-controller -p garcon-executor`; never stop a server you did not start.
 
-## Why Garcon
-
-One agent chat is easy. The hard part begins when several agents are running, one needs approval, another has finished, and their changes still need to be understood and shipped.
-
-Garcon keeps that development loop coherent:
-
-- **Orchestrate visually.** Tile up to four resizable windows, move local tabs between them, organize live chats on durable canvases, track work on tag-driven boards, and inspect fork, handoff, and delegation lineage in Chat Map.
-- **Stay in control of every turn.** Queue and reorder instructions, steer active work, approve tools, answer agent questions, pause the queue, interrupt, or stop without losing the transcript.
-- **Coordinate agents visibly.** Exchange provenance-labeled messages between chats, launch delegated children, receive their final results, and keep parentage auditable instead of hiding it in a side channel.
-- **Track durable work.** Create workspace tickets in a list or status board, assign and claim work, discuss progress, and retain attributed change history across chat deletion and server restarts.
-- **Review the real change.** Browse and edit files, run terminals, inspect reasoning and tool calls, review diffs, then stage individual lines, hunks, files, or folders before committing and pushing.
-- **Preview what agents build.** Open [browser tabs](docs/executor/browser.md) on any executor to see its dev servers, let agents drive the same tabs with `garcon-cli browser`, take control when you need to, and limit agents per site with a browser policy.
-- **Find and reuse context.** Search chat metadata and indexed transcripts, save filters, tag, pin, archive, export Markdown or XML, build bounded handoffs, share snapshots, and [schedule prompts](docs/scheduled-prompts.md) with per-prompt pause and resume.
-- **Know what agents cost.** See [token usage and estimated API cost](docs/usage.md) per day, agent, and model from the Claude and Codex transcripts on each executor, with cache hit rates and cost by token type.
-- **Work from any screen.** Use the responsive workspace on desktop or phone and choose Classic, Phosphor, or colorblind-aware themes in light or dark mode.
-
-## See It In Action
-
-<p align="center">
-  <a href="screenshots/readme-chat-canvas-dark.png">
-    <img src="screenshots/readme-chat-canvas-dark.png" alt="Garcon Chat Canvas in dark mode with 24 content-rich chat cards arranged into connected Research, Implementation, Review, and Validation and Release boxes" width="100%" />
-  </a>
-</p>
-
-<p align="center"><strong>Shape parallel work on a canvas.</strong> Group live chats into named boxes, connect related work, save multiple canvases, and switch to a structured list when that view fits better.</p>
-
-<p align="center">
-  <a href="screenshots/readme-chat-board-light.png">
-    <img src="screenshots/readme-chat-board-light.png" alt="Garcon Chat Board in light mode with 32 detailed chats distributed across Backlog, In progress, Review, and Done columns" width="100%" />
-  </a>
-</p>
-
-<p align="center"><strong>Turn live metadata into a delivery board.</strong> Define columns from chat filters and move work by applying the configured tag transitions.</p>
-
-<p align="center">
-  <a href="screenshots/readme-development-loop-dark.png">
-    <img src="screenshots/readme-development-loop-dark.png" alt="Garcon's dark workspace showing a detailed agent chat, a passing test run in a terminal, and staged, unstaged, and untracked Git changes" width="100%" />
-  </a>
-</p>
-
-<p align="center"><strong>Keep the development loop together.</strong> Follow the agent, run focused checks, inspect changed files, stage precisely, and commit from the same workspace.</p>
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <a href="screenshots/readme-mobile-coordination-dark.png">
-        <img src="screenshots/readme-mobile-coordination-dark.png" alt="Garcon on mobile showing a completed delegated agent review with detailed checks and bottom workspace navigation" width="100%" />
-      </a>
-    </td>
-    <td width="50%" align="center">
-      <a href="screenshots/readme-mobile-canvas-light.png">
-        <img src="screenshots/readme-mobile-canvas-light.png" alt="Garcon Chat Canvas list view on mobile showing detailed chats in the Research workstream" width="100%" />
-      </a>
-    </td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Steer and unblock from anywhere.</strong></td>
-    <td align="center"><strong>Carry the same visual plan to mobile.</strong></td>
-  </tr>
-</table>
-
-## Works With
-
-**Coding agents:** Claude Code, Codex, Cursor Agent, Google Antigravity, OpenCode, Amp, Factory Droid, and Pi.
-
-**Direct model access:** Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions compatible endpoints.
-
-**Provider presets and discovery:** Ollama, OpenRouter, Gemini, Fireworks, Together, Alibaba Cloud, Z.AI, and custom OpenAI or Anthropic compatible services.
-
-Use an existing agent login or subscription where its CLI supports one, or configure API providers in Settings. Each chat keeps its own agent, model, effort, permission, provider, endpoint, and preamble settings where supported.
-
-In a Codex composer, use **Selected speed** (the gauge) to choose **Standard**, **Fast**, or **Ultrafast**. Fast and Ultrafast request faster routing for the same model and reasoning effort and use more credits or incur higher API charges. A change applies to subsequent turns, including queued prompts. Existing chats without a selection use Standard, regardless of the executor's `service_tier` setting. Background generation such as chat titles also uses Standard.
-
-Availability depends on your model, account, and workspace policy. Speed is saved as a preference, then checked when starting a turn, fork, or compaction. Fast and Ultrafast freshly resume the native session each time, adding startup latency but verifying the effective tier before inference. Unavailable tiers fail without falling back to Standard. Choose Standard or select a supported model rather than changing the executor's config. See [Codex speed settings](https://developers.openai.com/codex/speed).
-
-Changing speed does not affect an active operation. After Codex exhausts its own capacity retries, Fast and Ultrafast fail without an additional Garcon retry; submit again to recheck availability. Standard retains bounded automatic retries at its admitted speed, unless the native model or tier changed. Stop and submit again to use a new speed.
-
-Claude Code 2.1.238 or newer is required. Settings > Providers shows the installed Claude Code and Codex CLI versions on each executor and can update them in place; see [agent CLI updates](docs/agent-cli-updates.md). Model names ending in `[Nk]` set a per-chat auto-compaction window; see [Claude context windows](docs/claude-context-windows.md).
-
-## Automate And Delegate
-
-The CLI drives ordinary visible Garcon chats through an already-running server. It covers live catalog discovery, synchronous or detached starts and resumes, steering, exact-turn waiting, status and fenced permission decisions, chat metadata, transcript search and bounded reads, export, handoff, and stop controls.
-
-```bash
-# Start detached work with explicit lineage.
-garcon-cli --runtime controller start-async --cwd /path/to/project \
-  --parent 1785337200123456 --agent codex --model gpt-5.4 \
-  --permissions acceptEdits "Implement the validation and run focused tests."
-
-# Find prior work, then read exact context around a durable transcript row.
-garcon-cli --runtime controller search '"version bump"' --json
-garcon-cli --runtime controller read 1785337200123456 84 -B 5 -A 5
-
-# Inspect or steer work without creating a hidden session.
-garcon-cli --runtime controller status 1785337200123456 --messages 20
-garcon-cli --runtime controller resume-async 1785337200123456 \
-  --allow-steer "Address the review finding and rerun the tests."
-```
-
-See the [CLI and server guide](docs/cli.md) for the full command and connection reference. `garcon-cli` ships in the server bundle and builds with `cargo build --release -p garcon-cli`.
-
-The companion [cfal/garcon-skills](https://github.com/cfal/garcon-skills) package exposes the same control plane to Claude, Codex, Pi, and other skill-aware agents:
-
-- `garcon-captain` searches, reads, organizes, monitors, and coordinates chats; `garcon-agent` starts or resumes a selected agent through the CLI.
-- `garcon-task` starts, resumes, stops, or removes delegated child chats and returns their final output; `garcon-message` exchanges in-band messages with up to 16 existing chats.
-- `garcon-schedule` creates future or recurring prompts for the current chat; `garcon-amp` equips a parent with fresh Oracle, Finder, Librarian, and Reporter specialists.
-- `garcon-ticket` manages durable workspace tickets from a chat.
-
-Garcon also installs six editable preambles: a Captain control room for CLI-based chat discovery and coordination, plus the in-chat protocols for chat identity, inter-chat messages, delegated agents, scheduled prompts, and tickets. They are excluded from automatic defaults but can be selected per chat. Fresh workspaces receive all six; existing workspaces receive only missing entries on startup, without overwriting edits or restoring deleted entries. The companion skills provide deeper workflows and Garcon-Amp orchestration.
-
-```bash
-git clone https://github.com/cfal/garcon-skills.git
-cd garcon-skills
-./link.sh
-```
-
-The installer links the skills for Claude, Codex, Pi, and other compatible agents. Messages, delegated work, results, and lineage remain visible in Garcon.
-
-## Tickets
-
-Track workspace work without starting a chat: list and board views, comments, relationships, attributed history, and **New chat from ticket**. See the [tickets guide](docs/tickets.md) and [ticket CLI](docs/cli.md#tickets).
-
 ## Path-Prefix Deployments
 
 The webapp, API, and WebSockets can share a runtime URL prefix without rebuilding
 the frontend: set `--base-path /garcon` or `GARCON_BASE_PATH=/garcon`. Reverse
-proxies must preserve that prefix. See [path-prefix deployments](docs/cli.md#path-prefix-deployments).
+proxies must preserve that prefix. See [path-prefix deployments](https://docs.garconcode.com/deployment/).
 
 ## Remote Executors
 
@@ -444,7 +391,7 @@ Configure the controller's external address with `--public-url` or
 `GARCON_PUBLIC_URL`; its path must match `--base-path`. Proxy deployments should not rely on Host fallback.
 Workspace-wide CLI access is a separate default-off grant.
 
-See [executor deployment and onboarding](docs/cli.md#executor-connections) and
+See [executor deployment and onboarding](https://docs.garconcode.com/executors/) and
 [executor trust, credentials, and revocation](docs/security.md#executor-trust-boundary)
 before enabling remote access.
 
@@ -458,17 +405,22 @@ garcon-controller --disable-auth
 GARCON_DISABLE_AUTH=true garcon-controller
 ```
 
-Do not expose an unauthenticated instance to an untrusted network. Garcon does not sandbox agents or their commands. Review the [security notes](docs/security.md) before exposing it beyond a trusted network.
+Do not expose an unauthenticated instance to an untrusted network. Garcon does not sandbox agents or their commands. Review the [security notes](https://docs.garconcode.com/security/) before exposing it beyond a trusted network.
 
 ## Build And Develop
 
+Start with the [source build](#run-once). Run `bun run setup:integration` to install the additional check and integration tools.
+
 ```bash
-bun run build      # Build the SvelteKit frontend
-bun run build-exe  # Build the Linux x64 server bundle in dist/rust and smoke-test it without Bun
-bun run check      # Lint and type-check
-bun run test       # Run server, CLI, and web tests
+bun run build
+bun run check
+bun run test
+bun run rust:test
 ```
 
+`bun run test` covers contracts, scripts, parity, native JavaScript and web tests. Use `bun run rust:test` for the Rust suite.
+
+- `docs/website/` contains the Starlight source for the [user manual](https://docs.garconcode.com/).
 - `web/`: SvelteKit and Svelte 5 frontend.
 - `crates/`: the native server, executor, and CLI, with the Cargo workspace manifest at the root. See [docs/rust/README.md](docs/rust/README.md).
 - `parity/`: native replay of recorded HTTP, WebSocket, and disk scenarios.

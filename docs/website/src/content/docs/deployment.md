@@ -10,11 +10,11 @@ Run a controller on a machine you trust, then expose only the endpoints your bro
 The default controller listens on `127.0.0.1:8080`. For a proxy on the same host, leave that loopback binding in place. For a container or a separate protected proxy, bind to the reachable interface and restrict backend access with firewall or network rules.
 
 ```sh
-garcon-controller --bind-address 0.0.0.0 --port 8080 \
+garcon-controller --bind-address 127.0.0.1 --port 8080 \
   --public-url https://garcon.example.com
 ```
 
-Open the public URL, complete account setup and confirm sign-in. Use HTTPS for remote browser access. Do not use the trusted-local authentication bypass for an Internet-facing server.
+Complete account setup over loopback before opening public access. Then confirm sign-in through the public URL. Use HTTPS for remote browser access. Do not use the trusted-local authentication bypass for an Internet-facing server.
 
 ## Reverse proxy
 
@@ -46,6 +46,13 @@ location / {
 
 These blocks assume certificate issuance, HTTP-to-HTTPS redirects and access controls are configured separately. Forwarded headers do not determine Garcon's public URL; set `--public-url` explicitly.
 
+To rate-limit by client address behind a single trusted nginx proxy, add these directives inside the location and start the controller with `--trust-proxy`. Only enable this when clients cannot reach the backend directly and the proxy overwrites both headers.
+
+```nginx
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header X-Real-IP $remote_addr;
+```
+
 The body limit matches Garcon's default 50 MiB request limit (`GARCON_MAX_REQUEST_BODY_SIZE=52428800`). Keep the proxy limit aligned if you change that setting. nginx's default 1 MiB limit can reject attachments and file saves with HTTP 413 before Garcon receives them; individual attachment limits still apply.
 
 ## Path prefixes
@@ -65,7 +72,7 @@ One origin is intended for one Garcon installation. URL prefixes do not isolate 
 
 ## Worker networking
 
-A worker that dials the controller needs access to `/executor/<executor-id>` under the configured mount. A controller that dials a listening worker uses that worker's `/executor` endpoint, or its configured proxy path. Do not expose unrelated controller routes solely to connect a worker.
+Public executor URLs may use custom paths and query strings. Route both WebSocket upgrades to the appropriate internal path. A worker that dials the controller needs access to `/executor/<executor-id>` under the configured mount. A controller that dials a listening worker uses that worker's `/executor` endpoint, or its configured proxy path. Do not expose unrelated controller routes solely to connect a worker.
 
 Keep TLS certificate verification enabled. For a worker behind a TLS terminator, use `--no-tls` only on its protected backend and advertise the external `wss:` endpoint. Noise encryption does not secure browser HTTP or conceal outer transport metadata. See [Connecting a machine](/executors/connect/).
 

@@ -1,6 +1,6 @@
 ---
 title: "Connecting a machine"
-description: "Connect a Garcon worker in either direction with TLS, private credentials, readiness checks and optional workspace CLI grants."
+description: "Connect a Garcon worker in either direction with TLS, private credentials, readiness checks and optional CLI permissions."
 ---
 
 Configure both ends with the same Garcon build. Connection URLs contain a secret: keep them out of commits, screenshots, agent transcripts, command arguments and routine logs.
@@ -39,6 +39,8 @@ garcon-executor \
   --project-base-dir /srv/repos
 ```
 
+To export the URL on the controller without printing it, run `garcon-cli executor connection <executor-id> --output ./worker-connection.txt` with the actual executor ID. Transfer the new file privately to the worker. The command refuses to overwrite an existing file.
+
 Use mode `0600` and a trusted operator account for the credential file. Garcon consumes the variable before starting provider and terminal children, but privileged processes and service diagnostics can still inspect the initial environment.
 
 ## Controller connects to a listener
@@ -71,9 +73,18 @@ Every connection uses mandatory Noise shared-secret encryption, including `ws:` 
 
 ## CLI grants
 
-**Allow workspace CLI access** is default-off and is not needed merely to run a remote agent. Enable it when worker-side shells or agents need to control the Garcon workspace. It grants workspace-wide operations, including work on other machines and permission decisions.
+In **Settings > Server > Executors**, select the terminal icon beside the remote worker to open **CLI permissions**. Leave it **Off** unless processes running under the worker account need to issue Garcon CLI commands.
 
-**Allow executor management via CLI** is a separate default-off administrative grant, effective only with workspace CLI access. New workers cannot grant themselves authority. See [CLI targeting](/cli/#runtime-and-execution-target).
+| Mode | Operations and targets |
+| --- | --- |
+| Off | Denies worker CLI access. New workers start here and can still run remote agents. |
+| Global | Uses **CLI defaults** for rules and scope. Initially all operations are denied and scope is **This executor only**. |
+| Custom | Allow, deny or inherit each rule from CLI defaults. Scope starts at **This executor only**. |
+| Full | Allows every ordinary CLI operation on **All executors**, including Local. |
+
+In **Custom**, **Start and resume** and **Answer provider permissions** are separate rules. Select **All executors** only when the worker needs other targets. Even **Full** requires a separate [executor management grant](/security/#cli-grants) to reveal connection credentials or assign providers.
+
+See [permission boundaries](/permissions/#keep-boundaries-explicit) and [CLI targeting](/cli/#runtime-and-execution-target).
 
 ## Docker workers
 

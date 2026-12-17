@@ -11,7 +11,7 @@ Garcon separates the place where you coordinate work from the machines that exec
 
 <ExecutionDiagram />
 
-The **controller** serves the browser interface and owns the workspace's chats, retained transcripts, tickets, schedules and shared configuration. **Local** is execution on the controller's own machine. A **remote executor** is a trusted worker process on another machine, with its own account, directories, tools and native agent sessions.
+The **controller** serves the browser interface and owns the workspace's chats, retained transcripts, tickets, schedules and shared configuration. By default the controller starts a separate `garcon-executor` process on its own machine for **Local** work. A **remote executor** is a trusted worker process on another machine, with its own account, directories, tools and native agent sessions.
 
 The browser connects to the controller. Executors connect to it, or the controller connects to listening executors. Both directions use authenticated, encrypted WebSockets. This is one controller with several execution targets, not a fleet of independent browser sessions.
 

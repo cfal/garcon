@@ -15,7 +15,7 @@ A handoff changes where or how a conversation continues. It carries retained con
 
 Selection opens a configuration dialog; it does not move the chat immediately. Cancel keeps the original configuration. Confirmation performs a promptless handoff without sending or consuming the draft in your composer.
 
-The destination gets a fresh native execution context with carried transcript context. Garcon does not copy files, Git changes, environment variables or native login state. Push/clone or otherwise synchronize the checkout yourself before moving.
+Changing only the model leaves the executor and folder in place. For an executor change, the destination gets a fresh native execution context with carried transcript context. Garcon does not copy files, Git changes, environment variables or native login state. Push/clone or otherwise synchronize the checkout yourself before moving.
 
 ## Continue in a new chat
 

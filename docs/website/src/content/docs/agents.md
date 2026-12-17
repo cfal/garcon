@@ -17,10 +17,10 @@ Select an executor before an agent. The machine must have the agent's executable
 | Amp | Settings > Server > Other Agents | Executor-local Amp CLI and login |
 | Factory Droid | Settings > Server > Other Agents | Executor-local Factory CLI and login |
 | Pi | Settings > Server > Other Agents | Executor-local Pi CLI and configuration |
-| Direct Chat | Settings > App > Interface, then Providers | Direct model conversation without a native coding-agent tool session |
+| Direct Chat | Settings > App > Behavior > Allow direct chats (off by default), then Server > Providers | Direct model conversation without a native coding-agent tool session |
 | Shell | Select Shell when creating a chat | Executor shell commands or Notes; no model credential required for commands |
 
-The official container includes the native CLIs. A source installation may require installing or updating them separately. **Other Agents** shows each integration's status and login command, not an enable switch. For agents without a managed login action, sign in from a terminal on the executor as the same OS account that runs Garcon.
+The official container includes the native CLIs. For prebuilt bundles and source builds, install the CLIs you need on each executor and check the service account’s `PATH`. **Other Agents** shows each integration's status and login command, not an enable switch. For agents without a managed login action, sign in from a terminal on the executor as the same OS account that runs Garcon.
 
 ## Claude Code
 
@@ -36,7 +36,7 @@ Codex exposes native compaction through Garcon. A native-session reload reads th
 
 ## Google Antigravity
 
-Install the Antigravity CLI (`agy`) on the executor. Sign in through Providers or set `GEMINI_API_KEY` on that machine. Use `GARCON_ANTIGRAVITY_BINARY` if the executable is outside the service account's search path. The Gemini API provider is a separate way to chat directly with a model.
+Install the Antigravity CLI (`agy`) on the executor. Sign in through Providers or set `GEMINI_API_KEY` on that machine. Use `GARCON_ANTIGRAVITY_BINARY` if the executable is outside the service account's search path. `GARCON_ANTIGRAVITY_AUTH_METHOD` defaults to `gemini-api-key` when the key is present and `oauth-personal` otherwise. See [configuration](/configuration/#native-executables-and-environment) for other sign-in methods.
 
 ## Cursor Agent
 
@@ -56,7 +56,7 @@ Install Factory Droid and authenticate its native CLI on the executor. `FACTORY_
 
 ## Pi
 
-Install Pi and configure credentials in its native CLI on the executor. `GARCON_PI_BINARY` or `PI_BINARY` selects its executable. `PI_CODING_AGENT_SESSION_DIR` optionally changes its session directory. Preserve that location if native history is needed after replacement or migration.
+Install Pi and configure credentials in its native CLI on the executor. `GARCON_PI_BINARY` or `PI_BINARY` selects its executable. `PI_CODING_AGENT_DIR` changes the default `~/.pi/agent` data directory. `PI_CODING_AGENT_SESSION_DIR` overrides just the session directory. Preserve that location if native history is needed after replacement or migration.
 
 ## Direct Chat and Shell
 

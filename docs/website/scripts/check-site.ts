@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { statSync } from 'node:fs';
 import { repository, site, sourceRef } from '../metadata.mjs';
+import { screenshots } from './screenshots';
 
+const previews = new Set<string>();
 const pages = new Map<string, Set<string>>();
 const links = new Map<string, Set<string>>();
 const readme = await Bun.file('../../README.md').text();
@@ -15,7 +17,20 @@ for (const file of new Bun.Glob('**/index.html').scanSync('dist')) {
   const ids = new Set<string>();
   const targets = new Set<string>();
   const html = await Bun.file(`dist/${file}`).text();
-  new HTMLRewriter()
+  const rewriter = new HTMLRewriter();
+  for (const name of screenshots) {
+    rewriter.on(`a[href="/screenshots/${name}.png"] img`, {
+      element(el) {
+        const src = el.getAttribute('src');
+        assert(src, `${route}: missing preview for ${name}`);
+        const url = new URL(src, site + route);
+        assert.equal(url.origin, site);
+        assert.match(url.pathname, new RegExp(`^/_astro/${name}[._]`), `${route}: unexpected preview ${src}`);
+        previews.add(name);
+      },
+    });
+  }
+  rewriter
     .on('[id]', {
       element(el) {
         const id = el.getAttribute('id')!;
@@ -38,19 +53,36 @@ for (const file of new Bun.Glob('**/index.html').scanSync('dist')) {
   links.set(route, targets);
 }
 
+function checkLink(source: string, url: URL) {
+  if (url.origin !== site) return;
+  const path = decodeURIComponent(url.pathname);
+  const ids = pages.get(path);
+  if (!ids) {
+    assert(statSync('dist' + path, { throwIfNoEntry: false })?.isFile(), `${source}: missing ${url}`);
+  } else if (url.hash) {
+    assert(ids.has(decodeURIComponent(url.hash.slice(1))), `${source}: missing ${url}`);
+  }
+}
+
 for (const [route, targets] of links) {
   assert(links.get('/')?.has(route), `${route}: missing from manual navigation`);
-  for (const href of targets) {
-    const url = new URL(href, site + route);
-    if (url.origin !== site) continue;
-    const path = decodeURIComponent(url.pathname);
-    const ids = pages.get(path);
-    if (!ids) {
-      assert(statSync('dist' + path, { throwIfNoEntry: false })?.isFile(), `${route}: missing ${href}`);
-    } else if (url.hash) {
-      assert(ids.has(decodeURIComponent(url.hash.slice(1))), `${route}: missing ${href}`);
-    }
-  }
+  for (const href of targets) checkLink(route, new URL(href, site + route));
+}
+
+for (const [href] of readme.matchAll(/https:\/\/docs\.garconcode\.com\/[^\s)"'<>]*/g)) {
+  checkLink('README.md', new URL(href));
+}
+
+for (const route of ['/browser/', '/garcon-script/', '/workflows/']) {
+  assert(pages.has(route), `Missing article ${route}`);
+}
+
+for (const name of screenshots) {
+  const path = `screenshots/${name}.png`;
+  assert(readme.includes(`src="${path}"`), `README missing image ${path}`);
+  assert(readme.includes(`href="${path}"`), `README missing link ${path}`);
+  assert(await Bun.file(`../../${path}`).exists(), `Missing source ${path}`);
+  assert(previews.has(name), `Missing linked preview for ${path}`);
 }
 
 const bookmarks = {
@@ -65,6 +97,7 @@ for (const [route, anchors] of Object.entries(bookmarks)) {
 for (const file of new Bun.Glob('**/*.{md,mdx}').scanSync('src/content/docs')) {
   const article = await Bun.file(`src/content/docs/${file}`).text();
   assert.doesNotMatch(article, /bun (?:run start\b|(?:cli|server)\/main\.ts)/, `${file}: retired TypeScript command`);
+  assert.doesNotMatch(article, /(?:`|^[ \t]*)(?:\$ )?garcon[ \t]+executor(?=[\s`]|$)/m, `${file}: retired garcon executor command`);
 }
 
 const index = await Bun.file('dist/pagefind/pagefind-entry.json').json();

@@ -9,17 +9,17 @@ Garcon runs coding agents in a browser workspace. Start on one machine, then add
 
 ## Install and start
 
-On Linux x86-64, install the stable bundle on the machine that will host your controller. You need Git, a modern browser and a signed-in agent CLI or API provider. Replace `~/repos` with an existing directory containing your projects.
+On Linux x86-64 or macOS, install the stable bundle on the machine that will host your controller. You need Git, a modern browser and a signed-in agent CLI or API provider. Replace `~/repos` with an existing directory containing your projects.
 
 ```sh
-curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh | sh
+curl -q -fsSL https://garconcode.com/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 garcon-controller --project-base-dir ~/repos
 ```
 
-For other setups, follow the [source build](/installation/#source-installation) or [Docker guide](/installation/#docker).
+The bundle includes the native Rust controller, executor and CLI. Install any coding agent CLI separately on the machine running it. On Linux arm64, use [Docker](/installation/#docker) or [build from source](/installation/#source-installation). See [Canary updates](/installation/#updates) for prereleases.
 
-Open `http://127.0.0.1:8080`. First launch opens `/setup`: create your account, then sign in. Authentication is enabled by default. To use another computer's browser, configure a reachable bind address and HTTPS rather than disabling authentication. See [deployment](/deployment/).
+Open `http://127.0.0.1:8080`. On first launch, create your account at `/setup`. Garcon signs you in automatically and opens the workspace. Authentication is enabled by default. To use another computer's browser, configure a reachable bind address and HTTPS rather than disabling authentication. See [deployment](/deployment/).
 
 ## Connect an agent
 

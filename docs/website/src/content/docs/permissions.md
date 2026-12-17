@@ -3,7 +3,7 @@ title: "Permissions and questions"
 description: "Select supported agent permission modes, answer tool approvals and structured questions, and understand what bypass does not guarantee."
 ---
 
-Permission controls belong to the selected agent integration. Garcon displays the modes and decisions that integration supports; there is no universal approval policy shared by every agent.
+Provider tool approvals, Garcon Script operations and executor CLI access have separate controls. Garcon displays the modes and decisions that integration supports; there is no universal approval policy shared by every agent.
 
 ## Choose a mode
 
@@ -27,11 +27,33 @@ Pending requests are tied to a specific live turn and request identity. Answer o
 
 CLI automation should retrieve current status and use `permission-decision` or `permission-answer` with the identities it returns. See the [CLI reference](/cli-reference/#wait-and-status) for the exact grammar.
 
+## Script permissions
+
+In a saved chat, open **Script permissions** beside the provider shield. Preview the effective rules and choose **Save** to apply changes.
+
+| Mode | Effect |
+| --- | --- |
+| Global | Follow workspace defaults |
+| Bypass | Allow operations marked Ask while retaining Deny |
+| Custom | Override selected rules and inherit the rest |
+| Off | Disable ordinary scripts in this chat |
+
+Workspace queries such as transcript search require both the script rule and a workspace read grant on the originating executor. Interactive-only operations such as chat status also require this grant, except adding a row to the current chat.
+
+- **Local** — Open **Settings > General > Script defaults** and enable **Allow workspace reads on Local**.
+- **Remote** — Open **Settings > Executors**, choose **CLI permissions** for the worker and enable **Allow workspace reads for scripts on this executor**.
+
+This grant can expose other chats to the worker account and its model provider. It is separate from CLI access.
+
+Review the operation and target in the script approval card. Allow once or, where offered, approve for the session. Revoke temporary grants in **Script permissions**. They expire on controller restart. Provider decisions and CLI commands cannot answer script approvals. Unattended turns cannot ask. See [Garcon Script](/garcon-script/) for setup.
+
 ## Keep boundaries explicit
 
 Garcon is not a sandbox. Native commands, files, terminals and Git operations use the execution account's authority. A project path or file-browser boundary does not contain arbitrary commands. Use appropriate OS accounts, containers and network controls for the work you permit.
 
-The remote **Allow workspace CLI access** grant can also authorize permission decisions, including bypass execution, across the workspace. It is not limited to that worker's chats. Do not enable it just to make ordinary remote agent execution work.
+In **Settings > Executors**, open **CLI permissions** for a remote worker. New workers default to **Off**, which also disables management. **Global** follows **CLI defaults**, initially all denied. **Custom** lets you limit operations and execution scope, initially **This executor only**. Unspecified rules inherit CLI defaults. **Full** grants ordinary operations across executors, including provider approvals. Management requires a separate opt-in.
+
+Shell commands on that worker can use its account's grants even with chat scripts off. Ordinary remote execution needs no CLI grant.
 
 ## Recover a blocked turn
 

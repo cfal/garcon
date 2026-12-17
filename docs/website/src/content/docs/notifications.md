@@ -15,13 +15,16 @@ If nothing appears, check site permission, OS focus/do-not-disturb settings, HTT
 
 ## Telegram
 
-Configure Telegram under Notifications with the intended bot credentials and destination. Keep the token private and test delivery to your own chat before relying on it. Review what message content is sent to Telegram when handling proprietary projects.
+1. Under **Telegram notifications**, enter the private bot token and select **Save token**.
+2. Open the setup link with the intended Telegram account and start the bot.
+3. Select **Check for user message** and verify the linked account.
+4. Select **Send test** and confirm receipt. Review what content leaves your workspace before enabling delivery for sensitive projects.
 
 Telegram is an external service. Enabling it is separate from selecting a local model and from how executor transport is encrypted.
 
 ## Sound and interface preferences
 
-Completion sounds and visual preferences are in **Settings > App > Interface**. They belong to the current browser. A muted tab or browser autoplay policy can affect sound even when a turn completed successfully.
+Choose **Task completion sound** in **Settings > App > Behavior**. Theme settings are under **App > Appearance**. Both preferences apply to the current browser. A muted tab or browser autoplay policy can affect sound even when a turn completed successfully.
 
 ## Operational limits
 

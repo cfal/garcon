@@ -9,7 +9,8 @@ Settings has two groups: App preferences stored in the current browser, and Serv
 
 | Section | Controls |
 | --- | --- |
-| Interface | Theme, motion, workspace presentation, transcript display, tool grouping, Direct Chat visibility, editor placement, file recovery, snippet trigger and related browser preferences |
+| Appearance | Theme, typography and workspace presentation |
+| Behavior | Allow direct chats (off by default), task completion sound and file recovery |
 | Shortcuts | Keyboard bindings, composer send/steer preferences and command reference |
 
 Changing an App preference on your laptop does not configure a phone or another browser profile. Clearing site data can remove these preferences and local recovery drafts.
@@ -18,7 +19,7 @@ Changing an App preference on your laptop does not configure a phone or another 
 
 | Section | Controls |
 | --- | --- |
-| Providers | Native Claude/Codex setup, custom provider profiles, models and executor assignments |
+| Providers | Claude Code, Codex and Google Antigravity sign-in, custom profiles, [proxies](/providers/#provider-proxies), models and executor assignments |
 | Authentication | Log out, change username or password |
 | Other Agents | Executor-specific status and configuration for other native integrations |
 | General | Transcript search, agent-command gates, pinned insertion behavior, hidden Bash display patterns and app title |
@@ -26,6 +27,7 @@ Changing an App preference on your laptop does not configure a phone or another 
 | Notifications | Browser notification preferences and Telegram setup |
 | GitHub | Executor GitHub CLI status and connected PR-review repositories |
 | Executors | Machine connections, availability and CLI access grants |
+| Browser | Defaults and site rules for agent access, uploads and downloads in executor browser tabs |
 
 Preambles, Snippets and Scheduled prompts are separate entries in the sidebar's More actions menu, not hidden Settings tabs.
 

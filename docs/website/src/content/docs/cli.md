@@ -3,7 +3,7 @@ title: "CLI workflows"
 description: "Discover executors and models, start visible chats, wait for exact turns and inspect uncertain outcomes through the Garcon CLI."
 ---
 
-The CLI operates ordinary visible Garcon chats through a running controller. Run `garcon-cli` under the same OS account as the controller or executor. Discover exact agents, models and providers instead of guessing IDs.
+The native Rust CLI ships alongside the controller and executor. Release binaries run without Bun or a Rust toolchain. The CLI operates ordinary visible Garcon chats through a running controller. Run `garcon-cli` under the same OS account as the controller or executor. Discover exact agents, models and providers instead of guessing IDs.
 
 ## Runtime and execution target
 
@@ -11,7 +11,7 @@ The CLI operates ordinary visible Garcon chats through a running controller. Run
 
 The CLI connects over private local IPC. Automatic selection works when exactly one role has an endpoint. If both exist, specify the role explicitly. In Docker, run the CLI inside the container. See [connection rules](/cli-reference/#connection-rules).
 
-Remote gateway use needs workspace CLI access. Its management grant is additional, not required for ordinary starts. Resumes and forks retain a chat's saved executor and reject a replacement `--executor` option.
+Remote gateway use requires [CLI permissions](/permissions/#keep-boundaries-explicit) for the operation and target. Management is a separate grant. Resumes and forks retain a chat's saved executor and reject a replacement `--executor` option.
 
 ## Discover and start
 
@@ -33,7 +33,7 @@ Cross-executor starts require an explicit absolute target `--cwd`. The CLI does 
 ```sh
 garcon-cli --runtime controller resume-async <chat-id> 'Check the regression test.'
 garcon-cli --runtime controller status <chat-id> --messages 20
-garcon-cli --runtime controller wait <chat-id> --help
+garcon-cli --runtime controller wait <chat-id> --turn <turn-id> --json
 garcon-cli --runtime controller stop <chat-id>
 ```
 
@@ -49,6 +49,8 @@ Use the exact returned turn handle with `wait` when a later turn must not satisf
 | Organization | Rename, tag, archive and metadata operations described in CLI help |
 | Approvals | `permission-decision`, `permission-answer` |
 | Work records | `ticket list/read/create/update/claim/release/close` and related operations |
+| [Browser tabs](/browser/) | `browser open`, `browser snapshot`, `browser release` |
+| [Schedules](/schedules/) | `schedule list`, `schedule show`, `schedule history`, `schedule disable` |
 | Machines | `executor list/create/update/connection/wait/enable/disable/delete` and provider assignment |
 
 See the [CLI reference](/cli-reference/) for complete examples or run `garcon-cli --help` for the commands in your installed build.

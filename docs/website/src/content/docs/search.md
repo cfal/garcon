@@ -44,9 +44,9 @@ Run against the intended controller configuration:
 garcon-cli --runtime controller transcript-search enable
 garcon-cli --runtime controller transcript-search status --json
 garcon-cli --runtime controller search '"version bump"' --json
-garcon-cli --runtime controller read <chat-id> <ordinal> -B 5 -A 5
+garcon-cli --runtime controller read <chat-id> <ordinal> -B 5 -A 5 --transcript-view-id <view-id>
 ```
 
-Use the returned chat ID and ordinal to read bounded context. Retained search results may report incomplete or truncated coverage. Absence from an incomplete index is not proof that an operation never happened.
+Use the returned chat ID, ordinal and transcript view ID to read bounded context. Retained search results may report incomplete or truncated coverage. Absence from an incomplete index is not proof that an operation never happened.
 
 For coordination, combine search with [Chat Map](/chat-map/) and explicit parent relationships. For durable work records, use the separate [ticket filters](/tickets/).

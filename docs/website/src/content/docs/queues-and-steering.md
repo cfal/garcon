@@ -31,6 +31,6 @@ Neither operation rolls back file edits, Git commits, network calls or other sid
 
 ## Disconnects and restarts
 
-Controller queues and pending result delivery are not a durable job scheduler. Do not rely on a controller restart to preserve pending work. Use [scheduled prompts](/schedules/) for persisted future configuration, while recognizing that missed or uncertain runs are not blindly replayed.
+Controller restart clears queued entries and pending approvals. Check the transcript and executor before resubmitting work. Use [scheduled prompts](/schedules/) for persisted future configuration, while recognizing that missed or uncertain runs are not blindly replayed.
 
 When a remote executor disconnects, its work does not move to Local. Inspect the machine and transcript after reconnection. An unknown outcome is a reason to investigate, not automatic permission to repeat a command.

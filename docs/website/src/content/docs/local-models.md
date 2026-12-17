@@ -20,9 +20,9 @@ The second command should list available models. Install and configure Ollama se
 
 1. Open **Settings > Server > Providers**.
 2. In Custom Providers, choose Add provider, then **Add Ollama** in the appropriate protocol section.
-3. Select the executor that will run the chats. The new provider is assigned to that executor only; Local is the initial default.
+3. Under **Available on**, select the executors that may use this provider. **Local** starts selected. For a remote-only setup, clear **Local** and select the intended worker.
 4. Use `http://localhost:11434` for Anthropic Messages, or `http://localhost:11434/v1` for OpenAI-compatible access. Change the host when Ollama runs elsewhere.
-5. Leave the key blank for an unauthenticated local Ollama instance. Fetch models, then save.
+5. Leave the key blank for an unauthenticated local Ollama instance. Set **Test from** to the machine that should contact Ollama, then fetch models and save. **Test from** controls testing and discovery only. It leaves the assignments unchanged.
 
 Garcon reads Ollama's model inventory from the selected executor and labels local models `(local)`. Claude Code and Direct Chat can use the Anthropic route; Codex and Direct Chat can use compatible OpenAI routes. Codex requires Responses API support.
 
@@ -35,6 +35,7 @@ After pulling another model, Fetch models again and save the inventory. For seve
 ## Troubleshooting
 
 - **Connection refused:** run the `curl` check on the executor, not only on your browser machine.
+- **Requests reach a proxy:** check the [provider proxy](/providers/#provider-proxies) and include the Ollama host in its bypass list.
 - **Model absent:** verify assignment, refresh the provider's saved inventory, and choose the correct protocol/integration.
 - **Works on host, not in Docker:** `localhost` inside the container is the container. Configure a reachable address and appropriate network policy.
 - **Unexpected cloud traffic:** local inference does not automatically change title generation, prompt refinement or other configured one-shot models. Review those preferences in **Automation**.

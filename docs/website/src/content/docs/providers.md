@@ -17,21 +17,35 @@ Not every integration supports custom endpoints or every control. For example, C
 
 Under **Providers**, add an Anthropic Messages or OpenAI-compatible profile. A profile describes a concrete account, endpoint configuration and model inventory, not merely a provider brand. Presets include Ollama, OpenRouter, Gemini, Fireworks, Together, Alibaba Cloud and Z.AI.
 
-Enter the endpoint and credentials, choose the intended executors, test from the selected machine, fetch models and save. Discovery results are draft data until saved. Use separate profiles for separate accounts or machine-specific inventories.
+Enter the endpoint and credentials. Under **Available on**, select the allowed executors. New profiles start with **Local** selected, so clear it for remote-only use. Choose **Test from** separately to test the endpoint and fetch models, then save. Discovery results are draft data until saved. Use separate profiles for separate accounts or machine-specific inventories.
 
 Read [executor assignments](/executors/providers/) before sharing a profile across machines. `localhost` in an endpoint always means the executor making the request.
 
+## Provider proxies
+
+For a native login, open **Configure proxy** under the sign-in controls in **Providers** or on the **Other Agents** card. This changes the agent on the selected executor. For a custom profile, choose **Edit > Configure proxy**, then **Apply** and **Save**. The profile policy applies across assigned executors, even when a native CLI uses the profile.
+
+| Mode | Behavior |
+| --- | --- |
+| Inherit | Use the executor's proxy environment. This is the default. |
+| Direct | Clear proxy variables for the agent and bypass proxies for direct API calls. |
+| Custom | Enter an HTTP proxy origin such as `http://proxy.example:3128` for HTTP or HTTPS destinations. Leave a scheme blank to connect directly. |
+
+Custom proxies use CONNECT for HTTPS destinations. Omit credentials and paths. The default bypass list is `localhost,127.0.0.1`. Existing agent processes keep their launch environment. Tools they start may inherit it.
+
+**Test** and **Fetch models** protect saved keys when the draft proxy differs. Verify the route before saving or supply an explicit key for the test. A proxy can read unencrypted HTTP traffic.
+
 ## Direct Chat
 
-Enable Direct Chat in **Settings > App > Interface** when you want model-only conversations through Anthropic Messages, OpenAI Responses or Chat Completions. Direct chats keep a project binding and can receive explicitly supplied context, but have no coding-agent filesystem tools.
+Direct Chat is off by default. Turn on **Settings > App > Behavior > Allow direct chats** for model-only conversations through Anthropic Messages, OpenAI Responses or Chat Completions. Direct chats keep a project binding and can receive explicitly supplied context, but have no coding-agent filesystem tools.
 
-Do not describe Direct Chat as an isolated or context-free model: mentions, preambles and your messages can still disclose project content. Use an agent integration when the task needs tool execution.
+Mentions, preambles and messages can still send project content to the model. Use an agent integration when the task needs tool execution.
 
 ## Claude context windows
 
 Claude Code requires version 2.1.238 or newer. A model ID ending in `[Nk]`, with integer N from 100 through 1000, configures a per-chat auto-compaction window in thousands of tokens. The cap should reflect the supported input limit, not input plus output. Custom provider inventories must include the exact annotated ID.
 
-Existing `[1m]` IDs retain Claude's native compaction policy. Numeric annotations and startup-only changes have specific session behavior; consult the linked source reference rather than assuming every model change is a hot swap.
+Existing `[1m]` IDs retain Claude's native compaction policy. Start a new session to verify a changed window.
 
 ## A model is missing
 

@@ -5,6 +5,8 @@ description: "Arrange chats, named boxes and labelled connections on saved canva
 
 Canvas is a durable visual arrangement of live chats. Use it to group research, implementation, review and release work without changing the chats themselves.
 
+[![Canvas with chats grouped into Discovery, Implementation and Validation](../../../../../screenshots/readme-chat-canvas-dark.png)](/screenshots/readme-chat-canvas-dark.png)
+
 ## Build a canvas
 
 1. Open **Canvas** from a workspace window's add menu.
@@ -14,6 +16,8 @@ Canvas is a durable visual arrangement of live chats. Use it to group research, 
 5. Connect related items and label the connections where the relationship needs explanation.
 
 Use Fit canvas and zoom controls to navigate. Search within the canvas to locate a chat. The list view provides a more compact way to scan the same grouped work, particularly on mobile.
+
+[![Discovery chats in the mobile Canvas List view](../../../../../screenshots/readme-mobile-canvas-light.png)](/screenshots/readme-mobile-canvas-light.png)
 
 ## Keep the distinction clear
 

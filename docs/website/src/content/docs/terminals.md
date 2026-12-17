@@ -15,7 +15,7 @@ Place the terminal beside the chat or Git view. Use multiple terminals for separ
 
 `GARCON_TERMINAL_SHELL` selects the controller's terminal shell. Worker terminals use worker configuration and environment. A Docker terminal sees the container's filesystem and toolchains; install missing language runtimes in the image instead of assuming the host's tools are available.
 
-Provider and Git logins performed in a terminal belong to that execution account. Do not paste a controller connection credential into an agent-visible command or transcript. Worker-side CLI access requires its separate [workspace grant](/executors/connect/#cli-grants).
+Provider and Git logins performed in a terminal belong to that execution account. Do not paste a controller connection credential into an agent-visible command or transcript. Worker-side CLI access requires its separate [executor CLI permissions](/permissions/#keep-boundaries-explicit).
 
 ## Lifecycle
 

@@ -1,17 +1,21 @@
 ---
 title: "Workspace navigation"
-description: "Arrange up to eight Garcon windows, navigate tabs and project surfaces, organize chats and use the workspace from a phone."
+description: "Arrange up to 25 desktop windows as space allows, navigate tabs and project surfaces, organize chats and use the workspace from a phone."
 ---
 
 The workspace brings chats, files, Git and terminals into the same browser. Desktop windows organize views; they do not start separate controllers or isolate repository changes.
 
 ## Windows and tabs
 
-Use a window's add menu to open chats, Files, Git, history, comparison, Chat Map, Canvas, Chat Board, Tickets or a terminal. Split beside an existing view and resize the partition to suit the task. Move tabs between windows when the work changes. The current resource ceiling is eight windows.
+Use a window's add menu to open chats, Files, Git, history, comparison, Chat Map, Canvas, Chat Board, Tickets, [Workflows](/workflows/), a [browser tab](/browser/) or a terminal. Split beside an existing view and resize the partition to suit the task. Move tabs between windows when the work changes.
+
+The desktop workspace supports up to 25 windows. Each split must leave both new windows at least 360 pixels wide and 240 pixels tall. If you cannot split a window, exit fullscreen and give the window more space.
 
 Each window has its own active tab. A fullscreen window temporarily concentrates on one view without discarding the rest of the layout. Closing a view is not the same operation as deleting a chat or stopping an agent. Check running work in the sidebar before leaving it unattended.
 
-A useful review layout is a conversation on the left, Git on the right and a terminal below. For coordination, keep Chat Map or Tickets beside the parent chat. Avoid opening more windows than your screen can show comfortably.
+For code review, open Git Workbench beside the chat. For coordination, keep Chat Map or Tickets beside the parent chat. Avoid opening more windows than your screen can show comfortably.
+
+[![Revision-aware caching chat with TypeScript and regression test results beside Git Workbench showing staged, unstaged and untracked files](../../../../../screenshots/readme-development-loop-dark.png)](/screenshots/readme-development-loop-dark.png)
 
 ## Sidebar organization
 
@@ -29,9 +33,11 @@ On narrow screens, use the Chat, Git, Files and Terminal navigation. Other views
 
 Use Canvas list view for structured reading on a small screen. Layout and visual preferences belong to your browser; a phone does not need to mimic your desktop arrangement.
 
+[![Release review chat on mobile](../../../../../screenshots/readme-mobile-coordination-dark.png)](/screenshots/readme-mobile-coordination-dark.png)
+
 ## Keyboard and appearance
 
-Open **Settings > App > Shortcuts** to inspect, change or disable bindings. The command palette defaults to Cmd/Ctrl+P. **Settings > App > Interface** controls themes, text/display preferences, tool expansion, editor placement and reduced motion.
+Open **Settings > App > Shortcuts** to inspect, change or disable bindings. The command palette defaults to Cmd/Ctrl+P. Use **Appearance** for themes and mobile navigation and **Behavior** for file placement and snippet triggers.
 
 For detailed tasks, continue to [chat controls](/chats/), [Git review](/git/), or [tickets](/tickets/).
 

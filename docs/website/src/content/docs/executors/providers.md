@@ -9,8 +9,8 @@ Custom provider configuration is stored on the controller, but availability is e
 
 1. Open **Settings > Server > Providers**.
 2. Add or edit a custom provider with the correct protocol, endpoint URL, credentials and model inventory.
-3. Select the executors allowed to use the profile, including Local if needed.
-4. Run **Test** or **Fetch models** on the intended executor, then save.
+3. Under **Available on**, select the allowed executors. Clear the preselected **Local** for a new remote-only profile.
+4. Set **Test from** separately to the intended executor. Run **Test** or **Fetch models**, then save.
 5. Create a chat on that executor and select the assigned provider and exact model.
 
 No assignment means unavailable, not "inherit Local's configuration." A saved profile can be assigned to several machines when its account, URL, headers and model list should be identical. Use separate profiles when those values differ.
@@ -18,6 +18,8 @@ No assignment means unavailable, not "inherit Local's configuration." A saved pr
 ## Understand address resolution
 
 `localhost`, DNS, private addresses, outbound IP and TLS trust belong to the executor making the request. A profile pointing at `http://localhost:11434` reaches each selected worker's own Ollama instance. Assigning it does not tunnel network traffic or copy a model onto a machine.
+
+A shared [provider proxy](/providers/#provider-proxies) also runs under the executor’s network settings. With **Inherit**, the same profile may take different routes on different machines.
 
 Saved model discovery belongs to the shared profile. Fetching and saving a model list changes what every assigned executor sees. If inventories differ by machine, use separate profiles rather than repeatedly overwriting one shared list.
 
