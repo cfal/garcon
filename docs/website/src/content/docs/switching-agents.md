@@ -29,4 +29,4 @@ If compaction fails, the switch stops. Check that the compaction model is availa
 | Reduce context in the current session | Use [`/compact`](/slash-commands/#compaction-and-handoff) | Native compaction where supported |
 | Start a separate continuation | Send [`/handoff <prompt>`](/executors/handoffs/#continue-in-a-new-chat) | New chat with compacted context |
 | Run on another machine | [Select an executor and confirm the project folder](/executors/handoffs/#move-a-chat-to-another-executor) | Same chat on a machine where you’ve prepared the checkout and credentials |
-| Export context | Use [`garcon-cli handoff`](/cli/#reference-families) | A bounded XML file for another model. The chat stays unchanged. |
+| Export context | Use [`garcon-cli handoff <chat-id> --output handoff.xml`](/cli-reference/#handoff-artifacts) | Writes a bounded XML artifact and leaves the chat unchanged. Omit `--output` to write XML to stdout. |
