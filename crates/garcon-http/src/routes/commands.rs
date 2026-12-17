@@ -71,7 +71,8 @@ fn commands_routes(
             let result: RouteResult = async {
                 let target = capture_executor(&url, &registry)?;
                 let path = project_path(&target, &url)?;
-                let resolution = inspect(path.clone(), &target.executor_id, signal.clone()).await?;
+                let resolution =
+                    inspect(path.0.clone(), &target.executor_id, signal.clone()).await?;
                 check_binding(&registry, &target)?;
                 let project_path = match resolution {
                     ProjectResolution::Available {

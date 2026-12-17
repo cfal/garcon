@@ -182,7 +182,7 @@ impl SteerCommands {
         outcome_turn: &mut Option<String>,
     ) -> ExecutionOperationResult<QueueEntrySteerResponse> {
         let queue = self.options.queue.as_ref();
-        let chat = input.request.chat_id.as_str();
+        let chat = &input.request.chat_id;
         let acceptance = queued_acceptance(&input);
         if observed.binding.is_none() {
             if let Some(record) = self.options.ledger.observe(&acceptance).await? {
@@ -327,7 +327,7 @@ impl SteerCommands {
 
     async fn valid_observed_entry(
         &self,
-        chat: &str,
+        chat: &ChatId,
         entry_id: &str,
         observed: Option<StoredQueueEntry>,
     ) -> ExecutionOperationResult<StoredQueueEntry> {

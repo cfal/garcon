@@ -9,10 +9,10 @@ use crate::{
     errors::{CliError, CliErrorPhase, CliExitCode},
 };
 
-const INITIAL_POLL_DELAY_MS: u64 = 250;
-const MAX_POLL_DELAY_MS: u64 = 2_000;
+const INITIAL_POLL_DELAY: Duration = Duration::from_millis(250);
+const MAX_POLL_DELAY: Duration = Duration::from_secs(2);
 const MAX_CONSECUTIVE_TRANSPORT_FAILURES: u8 = 8;
-const MAX_TRANSPORT_RECOVERY_MS: u64 = 30_000;
+const MAX_TRANSPORT_RECOVERY: Duration = Duration::from_secs(30);
 
 #[async_trait::async_trait(?Send)]
 pub trait ReceiptClient {
@@ -109,7 +109,7 @@ async fn poll_correlated_turn_receipt(
     dependencies: &dyn ReceiptPollerDependencies,
 ) -> Result<AgentTurnReceipt, GarconClientError> {
     let mut identity = expected_client_request_id.map(str::to_owned);
-    let mut poll_delay = INITIAL_POLL_DELAY_MS;
+    let mut poll_delay = INITIAL_POLL_DELAY;
     let mut consecutive_failures = 0;
     let mut recovery_started_at = None;
 
@@ -142,7 +142,7 @@ async fn poll_correlated_turn_receipt(
             Ok(None)
         }
         .await;
-        let mut retry_after = 0;
+        let mut retry_after = Duration::ZERO;
         match read {
             Ok(Some(receipt)) => return Ok(receipt),
             Ok(None) => {}
@@ -162,7 +162,7 @@ async fn poll_correlated_turn_receipt(
                         (410, Some("TURN_RESULT_EXPIRED")) => return Err(
                             polling_error("the turn result expired before the CLI could read it; view the complete transcript in Garcon").with_cause(error).into(),
                         ),
-                        _ => retry_after = http.retry_after_ms.unwrap_or(0),
+                        _ => retry_after = Duration::from_millis(http.retry_after_ms.unwrap_or(0)),
                     }
                 }
                 if !is_retryable(&error) {
@@ -175,10 +175,14 @@ async fn poll_correlated_turn_receipt(
                 }
             }
         }
-        let jittered = (poll_delay as f64 * (0.9 + dependencies.random() * 0.2)).round() as u64;
-        let next = jittered.min(MAX_POLL_DELAY_MS).max(retry_after);
+        let jittered =
+            (poll_delay.as_millis() as f64 * (0.9 + dependencies.random() * 0.2)).round() as u64;
+        let next = Duration::from_millis(jittered)
+            .min(MAX_POLL_DELAY)
+            .max(retry_after)
+            .as_millis() as u64;
         if recovery_started_at.is_some_and(|start| {
-            dependencies.now_ms() + next as i64 - start >= MAX_TRANSPORT_RECOVERY_MS as i64
+            dependencies.now_ms() + next as i64 - start >= MAX_TRANSPORT_RECOVERY.as_millis() as i64
         }) {
             return Err(recovery_failure().into());
         }
@@ -186,7 +190,7 @@ async fn poll_correlated_turn_receipt(
             .delay(next, signal)
             .await
             .map_err(|_| interrupted())?;
-        poll_delay = (poll_delay * 2).min(MAX_POLL_DELAY_MS);
+        poll_delay = (poll_delay * 2).min(MAX_POLL_DELAY);
     }
 }
 

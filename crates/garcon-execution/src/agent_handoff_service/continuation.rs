@@ -49,8 +49,8 @@ impl AgentHandoffService {
 
     pub(crate) async fn seed_continuation_ledger(
         &self,
-        source: &str,
-        target: &str,
+        source: &ChatId,
+        target: &ChatId,
         ledgers: &ContinuationLedgers,
         signal: Option<TranscriptReadSignal<'_>>,
     ) -> ExecutionOperationResult<(TranscriptWatermark, TranscriptViewId)> {
@@ -59,7 +59,7 @@ impl AgentHandoffService {
             .probe_existing_pinned(&ledgers.source)
             .await?
             .ok_or_else(|| LedgerError::ViewNotInitialized {
-                chat_id: source.into(),
+                chat_id: source.to_string(),
             })?;
         let watermark = store.high_watermark(source)?;
         let rows = store.rows_through(source, &watermark).await?;
@@ -93,7 +93,7 @@ impl AgentHandoffService {
 
     pub(crate) async fn discard_continuation_ledger(
         &self,
-        chat_id: &str,
+        chat_id: &ChatId,
         ledgers: &ContinuationLedgers,
     ) {
         if let Err(cleanup) = self.deps.store.delete_chat(ledgers.target.key()).await {

@@ -172,6 +172,11 @@ struct ScriptPolicyUpdate {
     permissions: ScriptPermissions,
 }
 
+enum PhasedTarget {
+    Lookup(String),
+    Delegation(ChatId, DelegationWrite),
+}
+
 struct DelegationWrite {
     child: Rc<()>,
     parent_revision: u64,
@@ -181,13 +186,9 @@ struct DelegationWrite {
 impl DelegationWrite {
     fn capture(
         snapshot: &ChatRegistrySnapshot,
-        id: &str,
+        entry: &StoredEntry,
         update: &Update,
     ) -> Result<Self, RegistryError> {
-        let entry = snapshot
-            .sessions
-            .get(id)
-            .ok_or_else(|| invalid("Missing delegation child"))?;
         let target = if let Some(Some(parent)) = &update.parent {
             match snapshot.sessions.get(parent) {
                 Some(target) => Some((parent.clone(), target.incarnation.clone())),
@@ -204,7 +205,7 @@ impl DelegationWrite {
         })
     }
 
-    fn check(&self, snapshot: &ChatRegistrySnapshot, id: &str) -> Result<(), RegistryError> {
+    fn check(&self, snapshot: &ChatRegistrySnapshot, id: &ChatId) -> Result<(), RegistryError> {
         if snapshot.sessions.get(id).is_none_or(|entry| {
             !Rc::ptr_eq(&self.child, &entry.incarnation)
                 || entry.parent_revision != self.parent_revision
@@ -552,23 +553,27 @@ impl ChatRegistry {
             return self.remove_chat(chat_id, reason);
         };
         self.persistence.check()?;
-        let Some((id, incarnation)) = self.removal_target(chat_id) else {
-            return Ok(false);
+        let (id, incarnation) = {
+            let state = self.state.borrow();
+            let Some((id, stored)) = state.snapshot.sessions.get_key_value(chat_id) else {
+                return Ok(false);
+            };
+            (id.clone(), stored.incarnation.clone())
         };
-        let prepared = prepare(id).await;
-        if self
-            .removal_target(chat_id)
-            .is_none_or(|(_, current)| !Rc::ptr_eq(&current, &incarnation))
-        {
+        let prepared = prepare(id.clone()).await;
+        if !self.is_removal_target(&id, &incarnation) {
             return Ok(false);
         }
-        self.remove_chat_with(chat_id, reason, prepared)
+        self.remove_chat_with(&id, reason, prepared)
     }
 
-    fn removal_target(&self, chat_id: &str) -> Option<(ChatId, Rc<()>)> {
-        let state = self.state.borrow();
-        let (id, stored) = state.snapshot.sessions.get_key_value(chat_id)?;
-        Some((id.clone(), stored.incarnation.clone()))
+    fn is_removal_target(&self, chat_id: &ChatId, incarnation: &Rc<()>) -> bool {
+        self.state
+            .borrow()
+            .snapshot
+            .sessions
+            .get(chat_id)
+            .is_some_and(|stored| Rc::ptr_eq(&stored.incarnation, incarnation))
     }
 
     fn remove_chat_with(
@@ -1131,39 +1136,35 @@ impl ChatRegistry {
         update: Update,
         authority: Option<AssertAuthority>,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
-        let delegation = if update.parent.is_some() || update.revoke_script_launch {
-            if !self.has_chat(id) {
+        let target = if update.parent.is_some() || update.revoke_script_launch {
+            let state = self.state.borrow();
+            let Some((child, entry)) = state.snapshot.sessions.get_key_value(id) else {
                 return Ok(None);
-            }
-            Some(DelegationWrite::capture(
-                &self.state.borrow().snapshot,
-                id,
-                &update,
-            )?)
+            };
+            PhasedTarget::Delegation(
+                child.clone(),
+                DelegationWrite::capture(&state.snapshot, entry, &update)?,
+            )
         } else {
-            None
+            PhasedTarget::Lookup(id.to_owned())
         };
         let owner = self.clone();
-        let id = id.to_owned();
         self.writes
-            .run_started(
-                async move { owner.write_phased(&id, update, authority, delegation).await },
-            )
+            .run_started(async move { owner.write_phased(target, update, authority).await })
             .await
     }
 
     async fn write_phased(
         &self,
-        id: &str,
+        target: PhasedTarget,
         update: Update,
         authority: Option<AssertAuthority>,
-        delegation: Option<DelegationWrite>,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
         let _lock = self.persistence.lock(&self.write_lock).await?;
         if let Some(check) = authority {
             check()?;
         }
-        let written = self.write_phased_locked(id, update, delegation).await;
+        let written = self.write_phased_locked(target, update).await;
         let Some((result, events)) = written? else {
             return Ok(None);
         };
@@ -1176,15 +1177,18 @@ impl ChatRegistry {
 
     async fn write_phased_locked(
         &self,
-        id: &str,
+        target: PhasedTarget,
         mut update: Update,
-        delegation: Option<DelegationWrite>,
     ) -> Result<Option<(PhasedChatUpdate, Vec<RegistryEvent>)>, RegistryError> {
         let (id, candidate, candidate_snapshot, base, changed) = {
             let state = self.state.borrow();
-            if let Some(binding) = &delegation {
-                binding.check(&state.snapshot, id)?;
-            }
+            let id = match &target {
+                PhasedTarget::Lookup(id) => id.as_str(),
+                PhasedTarget::Delegation(child, binding) => {
+                    binding.check(&state.snapshot, child)?;
+                    child.as_str()
+                }
+            };
             let Some((id, existing)) = state.snapshot.sessions.get_key_value(id) else {
                 return Ok(None);
             };
@@ -1244,8 +1248,8 @@ impl ChatRegistry {
         };
         let events = {
             let mut state = self.state.borrow_mut();
-            if let Some(binding) = &delegation {
-                binding.check(&state.snapshot, &id)?;
+            if let PhasedTarget::Delegation(child, binding) = &target {
+                binding.check(&state.snapshot, child)?;
             }
             let Some(current) = Rc::make_mut(&mut state.snapshot).sessions.get_mut(&id) else {
                 return Ok(None);

@@ -309,13 +309,9 @@ impl Listener {
         drop(next);
 
         tokio::time::timeout(OPEN_LIMIT, async {
-            #[cfg(test)]
-            let began = tokio::time::Instant::now();
             while is_present(&address).await? {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            #[cfg(test)]
-            eprintln!("CLI pipe name released after {:?}", began.elapsed());
             Ok(())
         })
         .await

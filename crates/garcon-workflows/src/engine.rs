@@ -130,8 +130,22 @@ impl Rejection {
     }
 }
 
+struct BranchPath(Vec<String>);
+
+impl BranchPath {
+    fn root() -> Self {
+        Self(Vec::new())
+    }
+
+    fn child(parent: &OperationKey, segment: String) -> Self {
+        let mut segments = parent.branch_path.clone();
+        segments.push(segment);
+        Self(segments)
+    }
+}
+
 struct Branch {
-    path: Vec<String>,
+    path: BranchPath,
     key: String,
     phase: Phase,
     sequence: u32,
@@ -147,7 +161,7 @@ impl Branch {
     fn next_key(&mut self) -> OperationKey {
         self.sequence += 1;
         OperationKey {
-            branch_path: self.path.clone(),
+            branch_path: self.path.0.clone(),
             sequence: self.sequence,
         }
     }
@@ -430,7 +444,7 @@ impl Engine {
             return;
         }
 
-        if let Some(root) = self.spawn(Vec::new(), Rc::new(WorkflowCause::Entry), None) {
+        if let Some(root) = self.spawn(BranchPath::root(), Rc::new(WorkflowCause::Entry), None) {
             self.command = Some(Command::Reply {
                 call: self.last_call,
                 value: HostValue::Ref {
@@ -499,7 +513,7 @@ impl Engine {
 
     fn spawn(
         &mut self,
-        path: Vec<String>,
+        path: BranchPath,
         cause: Rc<WorkflowCause>,
         parent_group: Option<usize>,
     ) -> Option<usize> {
@@ -578,8 +592,7 @@ impl Engine {
                 let group = self.open_group(branch, &key, None);
                 let cause = self.branches[branch].cause.clone();
                 for name in members {
-                    let mut child_path = key.branch_path.clone();
-                    child_path.push(parallel_segment(key.sequence, &name));
+                    let child_path = BranchPath::child(&key, parallel_segment(key.sequence, &name));
                     if self
                         .spawn(child_path, Rc::clone(&cause), Some(group))
                         .is_none()
@@ -1378,8 +1391,8 @@ impl Engine {
         let mut keys = Vec::new();
         for subscriber in subscribers {
             let producer = &self.ops[index].key;
-            let mut path = producer.branch_path.clone();
-            path.push(each_segment(producer.sequence, &subscriber, key));
+            let path =
+                BranchPath::child(producer, each_segment(producer.sequence, &subscriber, key));
             let delivery = self.deliveries.len();
             self.deliveries.push(Delivery {
                 producer: producer.clone(),
@@ -1387,7 +1400,7 @@ impl Engine {
                 item_key: key.to_owned(),
                 occurrence_id: occurrence_id.clone(),
                 subscriber,
-                branch_path: path.clone(),
+                branch_path: path.0.clone(),
                 settled: false,
             });
             let Some(child) = self.spawn(path, Rc::clone(&cause), Some(group)) else {

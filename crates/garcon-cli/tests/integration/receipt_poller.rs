@@ -417,3 +417,22 @@ async fn distinguishes_restarts_from_missing_and_expired_results() {
         assert!(time.delays.borrow().is_empty());
     }
 }
+
+#[tokio::test]
+async fn caps_poll_backoff_without_shortening_a_server_retry_delay() {
+    let client = Client::new([
+        Ok(pending()),
+        Ok(pending()),
+        Ok(pending()),
+        Ok(pending()),
+        Err(http(503, Some(3_500))),
+        Ok(pending()),
+        Ok(completed()),
+    ]);
+    let time = Time::default();
+    let receipt = poll_turn_receipt(&client, CHAT, TURN, REQUEST, None, &time)
+        .await
+        .unwrap();
+    assert_eq!(receipt, completed());
+    assert_eq!(*time.delays.borrow(), [250, 500, 1000, 2000, 3500, 2000]);
+}

@@ -19,6 +19,9 @@ use garcon_stores::pull_request_reviews::{
 use tokio::task::JoinHandle;
 use tokio_util::task::TaskTracker;
 
+#[cfg(any(test, feature = "test-support"))]
+mod testing;
+
 enum ProviderReferences {
     Ready(HashMap<String, Option<String>>),
     Unavailable,
@@ -60,7 +63,6 @@ impl Publication {
             self.references.replace(ProviderReferences::Unavailable);
         });
         if let ProviderReferences::Ready(repositories) = &mut *self.references.borrow_mut() {
-            #[cfg(test)]
             garcon_base::panic_containment::test_fault::maybe_panic("review_references.install");
             match delta {
                 ReferenceDelta::Set {
@@ -147,23 +149,6 @@ impl ReviewStorage {
     pub(crate) async fn open(workspace: &Path, now: i64) -> ExecutorResult<Rc<Self>> {
         let publication = Publication::new();
         let opened = ReviewDb::open(workspace, now, Publication::publisher(&publication)).await;
-        Self::from_opened(publication, opened).await
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) async fn open_with_test_options(
-        workspace: &Path,
-        now: i64,
-        options: garcon_stores::pull_request_reviews::store::ReviewStoreTestOptions,
-    ) -> ExecutorResult<Rc<Self>> {
-        let publication = Publication::new();
-        let opened = ReviewDb::open_with_test_options(
-            workspace,
-            now,
-            Publication::publisher(&publication),
-            options,
-        )
-        .await;
         Self::from_opened(publication, opened).await
     }
 

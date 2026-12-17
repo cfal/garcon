@@ -461,7 +461,12 @@ async fn shutdown_drains_a_parked_scan_without_publishing_its_stale_result() {
             tokio::time::timeout(Duration::from_secs(5), gh.read_started.notified())
                 .await
                 .unwrap();
+            let stopped = reviews.stop_observer_for_test();
+            let sealed = reviews.seal_observer_for_test();
+            assert!(!stopped.is_cancelled());
             reviews.stop();
+            assert!(stopped.is_cancelled());
+            assert!(!sealed.is_cancelled());
             assert!(reviews.check_database().is_ok());
             release.send(()).unwrap();
             tokio::time::timeout(Duration::from_secs(5), reviews.close())
@@ -473,6 +478,7 @@ async fn shutdown_drains_a_parked_scan_without_publishing_its_stale_result() {
                 store.pulls(REPOSITORY).unwrap()[0].head_ref_oid,
                 gh.pulls[0].head_ref_oid
             );
+            assert!(sealed.is_cancelled());
             assert!(reviews.check_database().is_err());
         })
         .await;

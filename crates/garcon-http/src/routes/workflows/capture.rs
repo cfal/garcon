@@ -35,7 +35,7 @@ use crate::{
     listener::HttpRequest,
 };
 
-use super::super::project_path_resolver::UnavailableProject;
+use super::super::project_path_resolver::{ProjectPath, UnavailableProject};
 use super::{
     CAPTURE_BODY, REPLY_LIMIT, WORKFLOW_BODIES, WORKFLOWS_PATH, browser_route, codec_failure,
 };
@@ -167,7 +167,7 @@ async fn capture(
         } => effective_project_key,
         ProjectResolution::Unavailable { reason } => {
             return Ok(Capture::Unavailable(UnavailableProject {
-                path: request.project_path,
+                path: ProjectPath(request.project_path),
                 reason,
             }));
         }

@@ -310,7 +310,7 @@ async fn evaluation_rejects_context_replacement_during_authorization() {
             reply(&mut writer,tree(&initial)).await;
             let check = read_message(&mut reader).await;
             assert_eq!(check["method"],"Page.getFrameTree");
-            assert_eq!(tab.main_context.borrow().as_deref(),Some("first"));
+            assert_eq!(tab.document.borrow().main_context.as_deref(),Some("first"));
             reply(&mut writer,created("replacement",true)).await;
             reply(&mut writer,tree(&check)).await;
         };
@@ -329,7 +329,7 @@ async fn evaluation_fences_main_commits_through_authorization_and_reply() {
             let (connection, mut reader, mut writer) = testing::connected();
             let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
             runtime.control(user_control(&tab.snapshot(), BrowserControlAction::Release), None).await.unwrap();
-            tab.main_context.replace(Some("first".into()));
+            tab.document.borrow_mut().main_context = Some("first".into());
             let action = runtime.automate(BrowserAutomationRequest {
                 target: target(&tab.snapshot()), policy: Default::default(),
                 action: BrowserAutomationAction::Evaluate { expression: "1".into() },
@@ -385,7 +385,7 @@ async fn an_abandoned_take_does_not_invalidate_an_outstanding_agent_evaluation()
             let (connection, mut reader, mut writer) = testing::connected();
             let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
             tab.control(&BrowserActor::User, BrowserControlAction::Release, 0).unwrap();
-            tab.main_context.replace(Some("authorized".into()));
+            tab.document.borrow_mut().main_context = Some("authorized".into());
             let action = runtime.automate(BrowserAutomationRequest {
                 target: target(&tab.snapshot()),
                 policy: Default::default(),
@@ -408,7 +408,7 @@ async fn an_abandoned_take_does_not_invalidate_an_outstanding_agent_evaluation()
                     target: target(&tab.snapshot()), actor: BrowserActor::User, action: BrowserControlAction::Take,
                 }, Some(options));
                 let interrupt = async {
-                    eventually(async || tab.handoff.get().is_some().then_some(())).await;
+                    eventually(async || tab.handoff().is_some().then_some(())).await;
                     if cancel { signal.cancel(); }
                 };
                 let (failed, ()) = tokio::join!(take, interrupt);
@@ -419,7 +419,7 @@ async fn an_abandoned_take_does_not_invalidate_an_outstanding_agent_evaluation()
                 } else {
                     assert!(message.contains("Browser work is still running"));
                 }
-                assert!(tab.handoff.get().is_none());
+                assert!(tab.handoff().is_none());
                 assert_eq!(tab.holder(), BrowserHolder::Agent);
                 reply(&mut writer, json!({"id":evaluation["id"],"result":{"result":{"value":"123"}}})).await;
             };
@@ -438,7 +438,7 @@ async fn take_waits_for_evaluate_after_timeout_or_cancellation() {
             let (connection,mut reader,mut writer) = testing::connected();
             let tab = super::runtime::testing::install_browser(&runtime,connection,"target","session");
             tab.control(&BrowserActor::User,BrowserControlAction::Release,0).unwrap();
-            tab.main_context.replace(Some("authorized".into()));
+            tab.document.borrow_mut().main_context = Some("authorized".into());
             let signal = tokio_util::sync::CancellationToken::new();
             let options = garcon_interface::browser::BrowserCall::Executor(garcon_interface::resources::ExecutorCallOptions {signal: Some(signal.clone()),..Default::default()});
             let action = runtime.automate(BrowserAutomationRequest {target:target(&tab.snapshot()),policy:Default::default(),action:BrowserAutomationAction::Evaluate{expression:"new Promise(()=>{})".into()}},Some(options));
@@ -460,9 +460,9 @@ async fn take_waits_for_evaluate_after_timeout_or_cancellation() {
             let take = control(BrowserControlAction::Take);
             let settle = async {
                 tokio::task::yield_now().await;
-                assert!(tab.handoff.get().is_some());
+                assert!(tab.handoff().is_some());
                 assert_eq!(tab.holder(),BrowserHolder::Agent);
-                assert!(tab.agent_policy.borrow().is_some());
+                assert!(tab.ownership.borrow().agent_policy.is_some());
                 assert!(control(BrowserControlAction::Release).await.is_err());
                 assert!(runtime.input(BrowserInputRequest{target:target(&tab.snapshot()),event:BrowserInputEvent::Text{text:"blocked".into()}}).await.is_err());
                 reply(&mut writer,json!({"id":eval["id"],"result":{}})).await;
@@ -482,7 +482,7 @@ async fn snapshot_shares_a_long_frame_url_across_refs() {
         evaluate(&fixture,&tab,"history.replaceState(null,'','/?'+ 'x'.repeat(131072)); document.body.innerHTML='<button>test</button>'.repeat(512);true").await;
         snapshot_text(&fixture,&tab).await;
         let owner = &fixture.runtime.tabs()[0];
-        let refs = owner.refs.borrow();
+        let refs = std::cell::Ref::map(owner.document.borrow(), |document| &document.refs);
         assert!(refs.len() >= 512);
         let url = &refs.values().next().expect("button").frame_url;
         assert!(url.len() >= 131072);
@@ -524,7 +524,7 @@ async fn user_navigation_reports_load_failure_without_closing_the_tab() {
                     code(result.expect_err("load failure")),
                     "BROWSER_ACTION_FAILED"
                 );
-                assert!(!tab.closed.get());
+                assert!(!tab.is_closed());
             }
             runtime.shutdown();
         })
@@ -801,7 +801,7 @@ async fn takeover_interrupts_a_pending_load() {
             tab.claim(&agent(BrowserAgentPolicy::default()), 0)
                 .expect("claim");
             tab.state.borrow_mut().loading = true;
-            let wait = super::runtime::wait_for_load(&tab, tab.control_epoch.get());
+            let wait = super::runtime::wait_for_load(&tab, tab.control_epoch());
             let takeover = async {
                 tokio::task::yield_now().await;
                 runtime
@@ -836,7 +836,7 @@ async fn queued_input_stops_at_a_control_handoff() {
             runtime.input(input("first")).await.expect("first");
             let first = read_until(&mut reader, &mut writer, "Input.insertText").await;
             runtime.input(input("second")).await.expect("second");
-            let epoch = tab.control_epoch.get();
+            let epoch = tab.control_epoch();
             runtime
                 .control(
                     BrowserControlRequest {
@@ -848,7 +848,7 @@ async fn queued_input_stops_at_a_control_handoff() {
                 )
                 .await
                 .unwrap();
-            assert_eq!(tab.control_epoch.get(), epoch);
+            assert_eq!(tab.control_epoch(), epoch);
             runtime
                 .control(
                     BrowserControlRequest {
@@ -1029,7 +1029,7 @@ async fn check_initial_take(outcome: InitialTake) {
             let lock = tab.automation.lock().await;
             reply(&mut writer, failure).await;
             assert!(pending.await.unwrap().is_err());
-            assert!(!tab.closed.get());
+            assert!(!tab.is_closed());
             if matches!(outcome, InitialTake::RetireAfterFailure) {
                 signal.cancel();
             }
@@ -1074,10 +1074,10 @@ async fn check_initial_take(outcome: InitialTake) {
         outcome,
         InitialTake::Commit | InitialTake::CancelBeforeSuccess
     ) {
-        assert!(!tab.closed.get());
+        assert!(!tab.is_closed());
         assert_eq!(runtime.tabs().len(), 2);
     } else {
-        assert!(tab.closed.get());
+        assert!(tab.is_closed());
         assert_eq!(runtime.tabs().len(), 1);
         let close = read_message(&mut reader).await;
         assert_eq!(close["method"], "Target.closeTarget");
@@ -1216,8 +1216,8 @@ async fn static_overflow_restarts_at_lower_quality_then_smaller_dimensions() {
         let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("capture"));
         let (connection, mut reader, mut writer) = testing::connected();
         let tab = super::runtime::testing::install_browser(&runtime,connection,"target","session");
-        tab.watchers.borrow_mut().insert("test".into(), Rc::new(RecordingSink::default()));
-        tab.screencasting.set(true);
+        tab.capture.borrow_mut().watchers.insert("test".into(), Rc::new(RecordingSink::default()));
+        tab.start_capture();
         let large = "A".repeat(garcon_contract::browser::BROWSER_MAX_FRAME_BASE64_BYTES + 4);
         let frame = |data: &str| json!({"sessionId":"session","method":"Page.screencastFrame","params":{"sessionId":1,"data":data}});
         let mut previous = None;
@@ -1233,8 +1233,8 @@ async fn static_overflow_restarts_at_lower_quality_then_smaller_dimensions() {
             reply(&mut writer,json!({"id":start["id"],"result":{}})).await;
         }
         for data in ["!abc", "éé", "AA=="] { reply(&mut writer,frame(data)).await; }
-        eventually(async || tab.last_frame.borrow().clone()).await;
-        assert_eq!(tab.frame_seq.get(),1);
+        eventually(async || tab.capture.borrow().last_frame.clone()).await;
+        assert_eq!(tab.capture.borrow().frame_seq,1);
         runtime.shutdown();
     }).await;
 }
@@ -1310,10 +1310,10 @@ async fn older_paints_are_acknowledged_without_replacing_the_preview() {
             let ack = tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader)).await.unwrap();
             assert_eq!(ack["method"], "Page.screencastFrameAck");
             assert_eq!(ack["params"]["sessionId"], id);
-            assert_eq!(tab.frame_seq.get(), seq);
+            assert_eq!(tab.capture.borrow().frame_seq, seq);
             assert_eq!(sink.frames.borrow().len() as u64, seq);
             assert_eq!(sink.frames.borrow().last().unwrap().data_base64, expected);
-            assert_eq!(tab.last_frame.borrow().as_ref().unwrap().data_base64, expected);
+            assert_eq!(tab.capture.borrow().last_frame.as_ref().unwrap().data_base64, expected);
         }
         runtime.shutdown();
     }).await;
@@ -1519,8 +1519,8 @@ async fn a_watch_during_a_renderer_swap_starts_the_screencast_on_commit() {
             )
             .await;
             watch.await.expect("joined").expect("the watch stays registered");
-            assert!(!tab.screencasting.get());
-            assert!(tab.watchers.borrow().contains_key("test"));
+            assert!(!tab.is_casting());
+            assert!(tab.capture.borrow().watchers.contains_key("test"));
 
             reply(
                 &mut peer_writer,
@@ -1530,7 +1530,7 @@ async fn a_watch_during_a_renderer_swap_starts_the_screencast_on_commit() {
             .await;
             let request = read_until(&mut peer_reader, &mut peer_writer, "Page.startScreencast").await;
             reply(&mut peer_writer, json!({"id": request["id"], "result": {}})).await;
-            eventually(async || tab.screencasting.get().then_some(())).await;
+            eventually(async || tab.is_casting().then_some(())).await;
         })
         .await;
 }
@@ -1683,10 +1683,10 @@ async fn a_user_tab_streams_frames_and_arbitrates_control_with_agents() {
                 .into_iter()
                 .find(|tab| tab.id == opened.tab_id)
                 .expect("tab");
-            assert!(tab.screencasting.get());
+            assert!(tab.is_casting());
             fixture.runtime.end_frames("test");
-            assert!(tab.watchers.borrow().is_empty());
-            eventually(async || (!tab.screencasting.get()).then_some(())).await;
+            assert!(tab.capture.borrow().watchers.is_empty());
+            eventually(async || (!tab.is_casting()).then_some(())).await;
 
             assert_eq!(
                 automate(
@@ -2567,7 +2567,7 @@ async fn unrelated_commit_during_click_preserves_release() {
         let (connection, mut reader, mut writer) = testing::connected();
         let tab = super::runtime::testing::install_browser(&runtime,connection,"target","session");
         tab.control(&BrowserActor::User,BrowserControlAction::Release,0).expect("release");
-        tab.refs.borrow_mut().insert("e1".into(),super::tab::RefTarget { backend_node_id:1,frame_id:None,frame_url:"about:blank".into() });
+        tab.document.borrow_mut().refs.insert("e1".into(),super::tab::RefTarget { backend_node_id:1,frame_id:None,frame_url:"about:blank".into() });
         let request = BrowserAutomationRequest {target:target(&tab.snapshot()),policy:Default::default(),action:BrowserAutomationAction::Click {reference:"e1".into(),button:BrowserMouseButton::Left,click_count:1}};
         let mut pressed = false;
         let mut committed = false;
@@ -3138,8 +3138,9 @@ async fn browser_loss_removes_staged_download() {
             let (connection, _reader, writer) = testing::connected();
             let tab =
                 super::runtime::testing::install_browser(&runtime, connection, "target", "session");
-            tab.frames
+            tab.document
                 .borrow_mut()
+                .frames
                 .insert("target".into(), "https://example.org".into());
             let staging =
                 super::downloads::staging_dir(&runtime.0.base_dir, tab.browser_generation);
@@ -3153,7 +3154,7 @@ async fn browser_loss_removes_staged_download() {
                 &runtime,
                 &json!({"frameId":"target","guid":"pending","url":"https://example.org/file"}),
             );
-            assert!(runtime.0.downloads.borrow().contains_key("pending"));
+            assert!(runtime.0.state.borrow().downloads.contains_key("pending"));
             tokio::fs::write(staging.join("pending.crdownload"), b"partial")
                 .await
                 .expect("stage");
@@ -4554,7 +4555,7 @@ async fn takeover_rechecks_late_dialogs_without_granting_input_early() {
         };
         let take = runtime.control(BrowserControlRequest{target:target(&tab.snapshot()),actor:BrowserActor::User,action:BrowserControlAction::Take},None);
         let peer = async {
-            eventually(async || tab.handoff.get().is_some().then_some(())).await;
+            eventually(async || tab.handoff().is_some().then_some(())).await;
             for message in ["first","closed concurrently","second"] {
                 reply(&mut writer,json!({"sessionId":"session","method":"Page.javascriptDialogOpening","params":{"frameId":"target","type":"confirm","message":message}})).await;
                 let dismissal = read_message(&mut reader).await;
@@ -4604,8 +4605,8 @@ async fn context_loss_retires_only_the_evaluation_when_chromium_never_replies() 
             let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("context-loss"));
             let (connection, mut reader, mut writer) = testing::connected();
             let tab = super::runtime::testing::install_browser(&runtime, connection.clone(), "target", "session");
-            tab.main_context.replace(Some("first".into()));
-            tab.context_number.set(Some(7));
+            tab.document.borrow_mut().main_context = Some("first".into());
+            tab.document.borrow_mut().context_number = Some(7);
             let timeout = Duration::from_secs(10);
             let evaluation = connection.agent_call("session", "session", "Runtime.evaluate", json!({"uniqueContextId":"first"}), timeout);
             let navigate = connection.agent_call("session", "session", "Page.navigate", json!({}), timeout);
@@ -4638,7 +4639,7 @@ async fn text_wait_reauthorizes_after_context_destruction() {
         let (connection,mut reader,mut writer) = testing::connected();
         let tab = super::runtime::testing::install_browser(&runtime,connection,"target","session");
         tab.control(&BrowserActor::User,BrowserControlAction::Release,0).unwrap();
-        tab.main_context.replace(Some("first".into()));
+        tab.document.borrow_mut().main_context = Some("first".into());
         let wait = runtime.automate(BrowserAutomationRequest {target:target(&tab.snapshot()),policy:Default::default(),action:BrowserAutomationAction::Wait{text:Some("ready".into()),url_includes:None,timeout_ms:5000}},None);
         let peer = async {
             for context in ["first","second"] {
@@ -4718,8 +4719,8 @@ async fn agent_inventory_checks_dialog_origins_without_changing_viewer_inventory
         tab.control(&BrowserActor::User,BrowserControlAction::Release,0).unwrap();
         assert_eq!(list().await,Some(dialog.clone()));
         for origin in ["https://allowed.example","https://denied.example"] {
-            tab.frames.borrow_mut().insert(tab.target_id.clone(),origin.into());
-            tab.dialog_origin.replace(Some((tab.target_id.clone(),origin.into())));
+            tab.document.borrow_mut().frames.insert(tab.target_id.clone(),origin.into());
+            tab.dialog.borrow_mut().origin = Some((tab.target_id.clone(),origin.into()));
             assert_eq!(list().await.is_some(),origin=="https://allowed.example");
         }
         assert_eq!(runtime.list(None).await.unwrap().tabs[0].dialog,Some(dialog));
@@ -5075,7 +5076,7 @@ async fn uploads_distinguish_invalid_targets_from_uncertain_dispatch() {
             let (connection, mut reader, mut writer) = testing::connected();
             let tab = super::runtime::testing::install_browser(&runtime, connection, "target", "session");
             tab.control(&BrowserActor::User, BrowserControlAction::Release, 0).unwrap();
-            tab.refs.borrow_mut().insert("e1".into(), super::tab::RefTarget {
+            tab.document.borrow_mut().refs.insert("e1".into(), super::tab::RefTarget {
                 backend_node_id: 7,
                 frame_id: None,
                 frame_url: "about:blank".into(),

@@ -727,13 +727,15 @@ async fn managed_continuation_removes_a_failed_seed_before_retrying_the_same_cha
             let ledger_root = root.path().join("ledger");
             let store = &service.deps.store;
             seed_batch_failure_fixture(store, &ledger_root, CHAT, TARGET).await;
+            let source_id = ChatId::parse_str(CHAT).unwrap();
+            let target_id = ChatId::parse_str(TARGET).unwrap();
 
             let ledgers = service
                 .reserve_continuation_ledgers(CHAT, TARGET)
                 .await
                 .unwrap();
             let error = service
-                .seed_continuation_ledger(CHAT, TARGET, &ledgers, None)
+                .seed_continuation_ledger(&source_id, &target_id, &ledgers, None)
                 .await
                 .unwrap_err();
             assert_seed_batch_failure(error.as_ref());
@@ -745,7 +747,7 @@ async fn managed_continuation_removes_a_failed_seed_before_retrying_the_same_cha
                 .await
                 .unwrap();
             let (source, view) = service
-                .seed_continuation_ledger(CHAT, TARGET, &ledgers, None)
+                .seed_continuation_ledger(&source_id, &target_id, &ledgers, None)
                 .await
                 .unwrap();
             assert_eq!(source.ordinal, 501);
@@ -991,7 +993,12 @@ async fn copies_a_frozen_conversational_prefix_into_a_target_ledger() {
                 .await
                 .unwrap();
             let (watermark, seeded_view) = service
-                .seed_continuation_ledger(CHAT, target, &ledgers, None)
+                .seed_continuation_ledger(
+                    &ChatId::parse_str(CHAT).unwrap(),
+                    &ChatId::parse_str(target).unwrap(),
+                    &ledgers,
+                    None,
+                )
                 .await
                 .unwrap();
             assert_eq!(watermark.view_id.as_str(), VIEW);

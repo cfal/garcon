@@ -74,26 +74,54 @@ pub(super) struct Operation {
     signal: CancellationToken,
     retired: CancellationToken,
     caller_admission: Option<Rc<dyn AgentExecutionAdmission>>,
-    cancelled_locally: Cell<bool>,
-    agent_session_id: RefCell<Option<String>>,
-    aborted_session_on_close: RefCell<Option<String>>,
-    ended: Cell<bool>,
     handle: AgentExecutionHandle,
-    rejected_permissions: RefCell<HashSet<String>>,
-    permission_limit_noticed: Cell<bool>,
+    state: RefCell<OperationState>,
+}
+
+#[derive(Default)]
+enum Completion {
+    #[default]
+    Running,
+    AbortClaimed(String),
+    Ended,
+}
+
+#[derive(Default)]
+struct OperationState {
+    completion: Completion,
+    cancelled_locally: bool,
+    agent_session_id: Option<String>,
+    rejected_permissions: HashSet<String>,
+    permission_limit_noticed: bool,
 }
 
 impl Operation {
+    fn ended(&self) -> bool {
+        matches!(self.state.borrow().completion, Completion::Ended)
+    }
+
+    fn finish(&self) {
+        let mut state = self.state.borrow_mut();
+        state.completion = Completion::Ended;
+        state.rejected_permissions.clear();
+    }
+
+    fn reject_permission(&self, occurrence: &str) -> bool {
+        let mut state = self.state.borrow_mut();
+        state.rejected_permissions.insert(occurrence.to_owned());
+        !std::mem::replace(&mut state.permission_limit_noticed, true)
+    }
+
     fn cancel(&self) {
         if !self.signal.is_cancelled() {
-            self.cancelled_locally.set(true);
+            self.state.borrow_mut().cancelled_locally = true;
             self.signal.cancel();
         }
     }
 
     pub(super) fn matches_target(&self, chat_id: &str, agent_session_id: &str) -> bool {
         self.binding.chat_id == chat_id
-            && self.agent_session_id.borrow().as_deref() == Some(agent_session_id)
+            && self.state.borrow().agent_session_id.as_deref() == Some(agent_session_id)
     }
 }
 
@@ -176,7 +204,7 @@ impl AgentExecutionAdmission for Admission {
     }
 
     fn abort_reason(&self) -> Option<String> {
-        if self.operation.cancelled_locally.get() {
+        if self.operation.state.borrow().cancelled_locally {
             return None;
         }
         self.operation.caller_admission.as_ref()?.abort_reason()
@@ -229,7 +257,7 @@ impl AgentProducerAdapter {
         Ok(operation.filter(|operation| {
             Rc::ptr_eq(&operation.binding, &binding)
                 && operation.run_id == request.expected_run_id
-                && !operation.ended.get()
+                && !operation.ended()
         }))
     }
 
@@ -289,9 +317,7 @@ impl AgentProducerAdapter {
             context,
             publish,
         } = self.state.prepare(context, options, admission)?;
-        operation
-            .agent_session_id
-            .replace(Some(agent_session_id.clone()));
+        operation.state.borrow_mut().agent_session_id = Some(agent_session_id.clone());
         Ok((
             PreparedResume { operation, publish },
             AgentRuntimeResumeRequest {
@@ -460,9 +486,7 @@ impl AgentExecutionV5 for AgentProducerAdapter {
             )
             .await;
         if let Ok(session) = &result {
-            operation
-                .agent_session_id
-                .replace(Some(session.agent_session_id.clone()));
+            operation.state.borrow_mut().agent_session_id = Some(session.agent_session_id.clone());
         }
         if operation.binding.closed.get() {
             self.state.abort_closed_operation(&operation).await;
@@ -507,7 +531,7 @@ impl AgentExecutionV5 for AgentProducerAdapter {
         let pending = operation.binding.pending.clone();
         let mut work = Box::pin(pending.track_future(async move {
             if let Err(error) = runtime.resume(request, publish.clone()).await
-                && !operation.ended.get()
+                && !operation.ended()
             {
                 publish(AgentRuntimeEvent::RunEnded {
                     run_id: operation.run_id.clone(),
@@ -533,7 +557,7 @@ impl AgentExecutionV5 for AgentProducerAdapter {
         let operation = self.state.handles.get(&reference)?;
         self.assert_current(&operation)?;
         operation.cancel();
-        let session = operation.agent_session_id.borrow().clone();
+        let session = operation.state.borrow().agent_session_id.clone();
         match session {
             Some(session) => self.state.runtime.abort(&session).await,
             None => Ok(false),
@@ -600,13 +624,8 @@ impl State {
                 .map_or_else(CancellationToken::new, CancellationToken::child_token),
             retired: CancellationToken::new(),
             caller_admission,
-            cancelled_locally: Cell::new(false),
             binding,
-            agent_session_id: RefCell::default(),
-            aborted_session_on_close: RefCell::default(),
-            ended: Cell::new(false),
-            rejected_permissions: RefCell::default(),
-            permission_limit_noticed: Cell::new(false),
+            state: RefCell::default(),
         });
         operation
             .binding
@@ -650,7 +669,7 @@ impl State {
     }
 
     fn assert_current(&self, operation: &Rc<Operation>) -> ExecutorResult<()> {
-        if operation.ended.get()
+        if operation.ended()
             || operation.binding.closed.get()
             || operation.binding.detached.get()
             || !self.is_active(operation)
@@ -661,9 +680,8 @@ impl State {
     }
 
     fn retire(&self, operation: &Rc<Operation>) {
-        operation.ended.set(true);
+        operation.finish();
         operation.retired.cancel();
-        operation.rejected_permissions.borrow_mut().clear();
         if self.is_active(operation) {
             self.active
                 .borrow_mut()
@@ -702,11 +720,7 @@ impl State {
         capability: Rc<dyn RuntimePermissionResponse>,
         limit: PermissionLimit,
     ) -> ExecutorResult<()> {
-        operation
-            .rejected_permissions
-            .borrow_mut()
-            .insert(occurrence.to_owned());
-        let publish_notice = !operation.permission_limit_noticed.replace(true);
+        let publish_notice = operation.reject_permission(occurrence);
         let (limit, title, content) = match limit {
             PermissionLimit::Chat => (
                 MAX_PENDING_PERMISSIONS_PER_CHAT,
@@ -743,8 +757,9 @@ impl State {
                 match response {
                     Ok(()) => {
                         operation
-                            .rejected_permissions
+                            .state
                             .borrow_mut()
+                            .rejected_permissions
                             .remove(&occurrence);
                     }
                     Err(error) => warn(
@@ -785,11 +800,12 @@ impl State {
     }
 
     fn claim_closed_abort(&self, operation: &Rc<Operation>) -> Option<String> {
-        let session = operation.agent_session_id.borrow().clone()?;
-        if operation.ended.get()
-            || operation.aborted_session_on_close.borrow().as_ref() == Some(&session)
-        {
-            return None;
+        let mut state = operation.state.borrow_mut();
+        let session = state.agent_session_id.clone()?;
+        match &state.completion {
+            Completion::Ended => return None,
+            Completion::AbortClaimed(previous) if previous == &session => return None,
+            _ => {}
         }
         if self
             .active
@@ -797,14 +813,12 @@ impl State {
             .get(&operation.binding.chat_id)
             .is_some_and(|replacement| {
                 !Rc::ptr_eq(replacement, operation)
-                    && replacement.agent_session_id.borrow().as_ref() == Some(&session)
+                    && replacement.state.borrow().agent_session_id.as_ref() == Some(&session)
             })
         {
             return None;
         }
-        operation
-            .aborted_session_on_close
-            .replace(Some(session.clone()));
+        state.completion = Completion::AbortClaimed(session.clone());
         Some(session)
     }
 
@@ -897,9 +911,8 @@ impl State {
                 title,
             },
             AgentRuntimeEvent::Session { session } => {
-                operation
-                    .agent_session_id
-                    .replace(Some(session.agent_session_id.clone()));
+                operation.state.borrow_mut().agent_session_id =
+                    Some(session.agent_session_id.clone());
                 if binding.closed.get()
                     && let Some(session) = self.claim_closed_abort(operation)
                 {
@@ -943,7 +956,7 @@ impl State {
                             self.deny_detached_permission(capability);
                             return Ok(());
                         }
-                        let response = if !operation.ended.get() && self.is_active(operation) {
+                        let response = if !operation.ended() && self.is_active(operation) {
                             if self.responses.count_where(|entry| {
                                 entry.operation.binding.chat_id == binding.chat_id
                             }) >= MAX_PENDING_PERMISSIONS_PER_CHAT
@@ -998,8 +1011,9 @@ impl State {
                             } => permission_occurrence_id,
                         };
                         if operation
-                            .rejected_permissions
+                            .state
                             .borrow_mut()
+                            .rejected_permissions
                             .remove(occurrence)
                         {
                             return Ok(());
@@ -1037,7 +1051,7 @@ impl State {
                 return self.emit(binding, control(AgentProducerControlEvent::PublicationGap));
             }
             AgentRuntimeEvent::Steerable => {
-                if operation.ended.get() || !self.is_active(operation) {
+                if operation.ended() || !self.is_active(operation) {
                     return Ok(());
                 }
                 return self.emit(

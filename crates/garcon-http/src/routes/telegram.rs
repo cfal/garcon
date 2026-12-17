@@ -1,4 +1,4 @@
-use std::{error::Error, future::Future, rc::Rc};
+use std::{error::Error, future::Future, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
 use garcon_base::{
@@ -29,7 +29,7 @@ use crate::{
     route_error::{RouteError, shutting_down},
 };
 
-const TELEGRAM_LINK_POLL_SECONDS: f64 = 20.0;
+const TELEGRAM_LINK_POLL: Duration = Duration::from_secs(20);
 
 #[async_trait(?Send)]
 pub trait TelegramDelivery {
@@ -373,7 +373,7 @@ async fn resolve(
         .resolve_link(
             &pending.link_code,
             pending.offset,
-            Number(TELEGRAM_LINK_POLL_SECONDS),
+            Number(TELEGRAM_LINK_POLL.as_secs_f64()),
         )
         .await?;
     context.assert_workspace_write()?;

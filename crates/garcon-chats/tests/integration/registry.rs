@@ -1111,6 +1111,12 @@ async fn a_prepared_removal_of_an_absent_chat_changes_nothing() {
                     .await
                     .unwrap()
             );
+            assert!(
+                !registry
+                    .remove_chat_prepared(&format!(" {LOCAL}"), ChatRemovalReason::UserDeletion)
+                    .await
+                    .unwrap()
+            );
             assert!(!prepared.get(), "an absent chat is never prepared");
             assert!(registry.has_chat(LOCAL));
         })
@@ -1342,6 +1348,24 @@ async fn parent_deletion_detaches_all_children_before_reuse_and_across_restart()
             registry.drain().await;
         })
         .await;
+}
+
+#[tokio::test]
+async fn delegation_distinguishes_invalid_and_absent_children() {
+    let root = directory();
+    let registry = ChatRegistry::open(root.path()).await.unwrap();
+    assert!(matches!(
+        registry.set_delegation_parent_phased("invalid", None).await,
+        Err(RegistryError::Codec(_))
+    ));
+    assert!(
+        registry
+            .set_delegation_parent_phased(THIRD, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    registry.drain().await;
 }
 
 #[tokio::test]

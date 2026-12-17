@@ -139,6 +139,13 @@ async fn concurrent_clients_share_the_runtime_plugin_and_prepared_process() {
                     entered.send(path.to_owned()).unwrap();
                 }
             }));
+            let spawns = Arc::new(AtomicUsize::new(0));
+            plugin.before_spawn = Some(Arc::new({
+                let spawns = spawns.clone();
+                move || {
+                    spawns.fetch_add(1, Ordering::Relaxed);
+                }
+            }));
             let runtime = runtime_at(executable, TaskTracker::new(), plugin);
             let (first, second) = timeout(Duration::from_secs(5), async {
                 tokio::join!(runtime.get_client(), runtime.get_client())
@@ -149,6 +156,7 @@ async fn concurrent_clients_share_the_runtime_plugin_and_prepared_process() {
             let path = entering.try_recv().unwrap();
             assert!(path.is_file());
             assert_eq!(writes.load(Ordering::Relaxed), 1);
+            assert_eq!(spawns.load(Ordering::Relaxed), 1);
             timeout(Duration::from_secs(5), runtime.shutdown())
                 .await
                 .unwrap();
@@ -180,7 +188,10 @@ async fn shutdown_during_plugin_write_does_not_spawn_the_provider() {
                     .recv_timeout(Duration::from_secs(10))
                     .unwrap();
             }));
-            plugin.attempted_spawn = Some(attempted.clone());
+            plugin.before_spawn = Some(Arc::new({
+                let attempted = attempted.clone();
+                move || attempted.store(true, Ordering::Relaxed)
+            }));
 
             let runtime = runtime_at(executable.clone(), TaskTracker::new(), plugin);
             let startup = spawn_local({

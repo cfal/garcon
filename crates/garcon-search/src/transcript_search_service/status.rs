@@ -48,6 +48,12 @@ struct ActiveResync {
     progress: TranscriptSearchResync,
 }
 
+#[derive(Clone)]
+struct CountRetry {
+    timer: CancellationToken,
+    deadline: Instant,
+}
+
 pub(super) struct Status {
     listeners: Rc<ListenerSet<StatusListener>>,
     next_resync: u64,
@@ -62,7 +68,8 @@ pub(super) struct Status {
     counts_dirty: bool,
     counts_revision: u64,
     active: bool,
-    retry: Option<CancellationToken>,
+    inline_counts: Option<Box<dyn FnOnce() -> SearchStatusCounts>>,
+    retry: Option<CountRetry>,
     retry_step: usize,
     emit: Option<CancellationToken>,
     emit_pending: bool,
@@ -100,6 +107,7 @@ impl Default for Status {
             counts_dirty: false,
             counts_revision: 0,
             active: false,
+            inline_counts: None,
             retry: None,
             retry_step: 0,
             emit: None,
@@ -216,7 +224,7 @@ impl TranscriptSearchService {
             status.retry.take()
         };
         if let Some(retry) = retry {
-            retry.cancel();
+            retry.timer.cancel();
         }
     }
 
@@ -363,9 +371,9 @@ impl TranscriptSearchService {
     }
 
     async fn read_status_snapshot(&self) -> SearchResult<IndexerEvent> {
-        #[cfg(test)]
-        if let Some(counts) = tests::take_inline_counts() {
-            return Ok(IndexerEvent::Status { counts });
+        let inline = self.state.borrow_mut().status.inline_counts.take();
+        if let Some(read) = inline {
+            return Ok(IndexerEvent::Status { counts: read() });
         }
         self.request_indexer(IndexerRequest::StatusSnapshot).await
     }
@@ -373,19 +381,20 @@ impl TranscriptSearchService {
     fn schedule_retry(self: &Rc<Self>) {
         let running = self.running();
         let lifetime = self.lifecycle_token();
-        let (timer, deadline) = {
+        let CountRetry { timer, deadline } = {
             let status = &mut self.state.borrow_mut().status;
             if status.retry.is_some() || !running || self.indexer.worker().is_none() {
                 return;
             }
             let delay = COUNTS_RETRY_DELAYS[status.retry_step];
             status.retry_step = (status.retry_step + 1).min(COUNTS_RETRY_DELAYS.len() - 1);
-            let timer = lifetime.child_token();
-            status.retry = Some(timer.clone());
-            (timer, Instant::now() + delay)
+            let retry = CountRetry {
+                timer: lifetime.child_token(),
+                deadline: Instant::now() + delay,
+            };
+            status.retry = Some(retry.clone());
+            retry
         };
-        #[cfg(test)]
-        tests::retry_scheduled(deadline);
         let weak = Rc::downgrade(self);
         tokio::task::spawn_local(async move {
             tokio::select! { biased;

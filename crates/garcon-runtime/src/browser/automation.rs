@@ -128,7 +128,7 @@ impl Page<'_> {
         method: &str,
         params: Value,
     ) -> Result<Value, DomainError> {
-        if self.tab.closed.get() || self.tab.control_epoch.get() != self.epoch {
+        if self.tab.is_closed() || self.tab.control_epoch() != self.epoch {
             return Err(errors::user_in_control());
         }
         self.tab.can_claim(self.actor)?;
@@ -159,8 +159,9 @@ impl Page<'_> {
     fn target(&self, reference: &str) -> Result<RefTarget, DomainError> {
         let target = self
             .tab
-            .refs
+            .document
             .borrow()
+            .refs
             .get(reference)
             .cloned()
             .ok_or_else(|| errors::stale_ref(reference))?;
@@ -276,10 +277,9 @@ impl Page<'_> {
     }
 
     async fn authorize_point(&self, point: (f64, f64)) -> Result<(), DomainError> {
-        let generation = self.tab.document_generation.get();
+        let generation = self.tab.document_generation();
         let chain = self.hit_chain(point).await?;
-        if generation != self.tab.document_generation.get() && self.hit_chain(point).await? != chain
-        {
+        if generation != self.tab.document_generation() && self.hit_chain(point).await? != chain {
             return Err(errors::site_denied("pointer input", "an unknown frame"));
         }
         Ok(())
@@ -309,7 +309,7 @@ impl Page<'_> {
                 frame["loaderId"].as_str().unwrap_or_default().into(),
             ));
             if root["childFrames"].as_array().is_none_or(Vec::is_empty)
-                && self.tab.isolated_sessions.borrow().is_empty()
+                && self.tab.document.borrow().isolated_sessions.is_empty()
             {
                 return Ok(chain);
             }
@@ -356,8 +356,9 @@ impl Page<'_> {
             )?;
             let next = self
                 .tab
-                .isolated_sessions
+                .document
                 .borrow()
+                .isolated_sessions
                 .iter()
                 .find(|(_, frame)| {
                     frame.ready && frame.parent_session == session && frame.frame_id == child
@@ -394,7 +395,7 @@ pub(super) async fn authorize_focus(
     tab: &Tab,
     actor: &BrowserActor,
 ) -> Result<(), DomainError> {
-    let epoch = tab.control_epoch.get();
+    let epoch = tab.control_epoch();
     let mut chain = Vec::new();
     let mut session = tab.session_id.clone();
     let mut tree = connection
@@ -444,8 +445,8 @@ pub(super) async fn authorize_focus(
         if chain
             .iter()
             .any(|(id, origin)| tab.frame_origin(id) != *origin)
-            || epoch != tab.control_epoch.get()
-            || tab.closed.get()
+            || epoch != tab.control_epoch()
+            || tab.is_closed()
         {
             return Err(unknown());
         }
@@ -463,8 +464,9 @@ pub(super) async fn authorize_focus(
             continue;
         }
         session = tab
-            .isolated_sessions
+            .document
             .borrow()
+            .isolated_sessions
             .iter()
             .find(|(_, frame)| {
                 frame.ready && frame.parent_session == session && frame.frame_id == child
@@ -632,15 +634,19 @@ impl Page<'_> {
     async fn authorized_context(&self) -> Result<String, DomainError> {
         let changed =
             || errors::action_failed("The authorized browser document is no longer available.");
-        let context = self.tab.main_context.borrow().clone().ok_or_else(changed)?;
-        let generation = self.tab.main_document_generation.get();
+        let context = self
+            .tab
+            .document
+            .borrow()
+            .main_context
+            .clone()
+            .ok_or_else(changed)?;
+        let generation = self.tab.document.borrow().main_document_generation;
         self.runtime
             .authorized_document(self.tab, self.actor)
             .await?;
         self.fence()?;
-        if self.tab.main_document_generation.get() != generation
-            || self.tab.main_context.borrow().as_ref() != Some(&context)
-        {
+        if !self.tab.matches_context(generation, &context) {
             return Err(changed());
         }
         Ok(context)
@@ -652,7 +658,7 @@ impl Page<'_> {
         mutation: Option<&Cell<bool>>,
     ) -> Result<Value, DomainError> {
         let context = self.authorized_context().await?;
-        let generation = self.tab.main_document_generation.get();
+        let generation = self.tab.document.borrow().main_document_generation;
         if let Some(dispatched) = mutation {
             dispatched.set(true);
         }
@@ -674,9 +680,7 @@ impl Page<'_> {
             .await
             .map_err(errors::from_cdp)?;
         self.fence()?;
-        if self.tab.main_document_generation.get() != generation
-            || self.tab.main_context.borrow().as_ref() != Some(&context)
-        {
+        if !self.tab.matches_context(generation, &context) {
             return Err(errors::action_failed(
                 "The browser document changed during evaluation.",
             ));
@@ -709,7 +713,7 @@ pub(super) async fn preflight(
         connection: runtime.connection(tab)?,
         tab,
         actor,
-        epoch: tab.control_epoch.get(),
+        epoch: tab.control_epoch(),
     };
     match action {
         BrowserAutomationAction::Click { reference, .. }
@@ -980,7 +984,7 @@ struct SnapshotFrame {
 }
 
 async fn snapshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainError> {
-    let generation = page.tab.document_generation.get();
+    let generation = page.tab.document_generation();
     let tree = page.call("Page.getFrameTree", json!({})).await?;
     let mut frames = Vec::new();
     let mut queue = vec![(&tree["frameTree"], true)];
@@ -1057,17 +1061,18 @@ async fn snapshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainErro
         }
     }
     page.fence()?;
-    let issued = page.tab.issued_refs.get();
+    let issued = page.tab.document.borrow().issued_refs;
     omitted |= trees.len() < frames.len();
     let rendered = tokio::task::spawn_blocking(move || snapshot::render(&trees, issued))
         .await
         .map_err(|_| errors::action_failed("Snapshot rendering failed."))?;
     page.fence()?;
-    if generation != page.tab.document_generation.get() {
+    if generation != page.tab.document_generation() {
         return Err(errors::stale_ref("snapshot"));
     }
-    page.tab.issued_refs.set(issued + rendered.refs.len());
-    let mut refs = page.tab.refs.borrow_mut();
+    let mut document = page.tab.document.borrow_mut();
+    document.issued_refs = issued + rendered.refs.len();
+    let refs = &mut document.refs;
     refs.clear();
     for (reference, backend_node_id, frame_index) in &rendered.refs {
         let frame = &frames[*frame_index];
@@ -1277,11 +1282,12 @@ pub(super) async fn authorize_capture(
     tab: &Tab,
     actor: &BrowserActor,
 ) -> Result<(), DomainError> {
-    let generation = tab.document_generation.get();
+    let generation = tab.document_generation();
     let mut sessions = vec![(tab.session_id.clone(), tab.target_id.clone())];
     for (id, frame) in tab
-        .isolated_sessions
+        .document
         .borrow()
+        .isolated_sessions
         .iter()
         .take(MAX_SNAPSHOT_FRAMES)
     {
@@ -1301,8 +1307,7 @@ pub(super) async fn authorize_capture(
             .call(Some(&session), "Page.getFrameTree", json!({}))
             .await
             .map_err(errors::from_cdp)?;
-        if tree["frameTree"]["frame"]["id"] != frame || generation != tab.document_generation.get()
-        {
+        if tree["frameTree"]["frame"]["id"] != frame || generation != tab.document_generation() {
             return Err(errors::site_denied(
                 "screenshots",
                 "an unknown or changed frame",
@@ -1341,7 +1346,7 @@ fn authorize_frames(
 async fn screenshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainError> {
     let viewport = page.tab.snapshot().viewport;
     for scale in SCREENSHOT_SCALES {
-        let generation = page.tab.document_generation.get();
+        let generation = page.tab.document_generation();
         page.fence()?;
         authorize_capture(&page.connection, page.tab, page.actor).await?;
         let metrics = page.call("Page.getLayoutMetrics", json!({})).await?;
@@ -1363,7 +1368,7 @@ async fn screenshot(page: &Page<'_>) -> Result<BrowserAutomationResult, DomainEr
             .await?;
         authorize_capture(&page.connection, page.tab, page.actor).await?;
         page.fence()?;
-        if generation != page.tab.document_generation.get() {
+        if generation != page.tab.document_generation() {
             return Err(errors::action_failed(
                 "The document changed during capture.",
             ));

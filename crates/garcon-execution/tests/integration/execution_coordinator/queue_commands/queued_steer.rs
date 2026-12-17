@@ -108,6 +108,7 @@ async fn delivered_queue_entry_replays_after_chat_removal_without_delivering_aga
             f.ports.steer_released.notify_one();
             let accepted = first.await.unwrap();
             assert_eq!(accepted["status"], "accepted");
+            assert_eq!(accepted["chatId"], CHAT);
             assert_eq!(accepted["turnId"], "active");
             assert_eq!(accepted["serverInstanceId"], "server");
             let entries = accepted["control"]["queue"]["entries"].as_array().unwrap();

@@ -659,7 +659,7 @@ async fn denies_at_the_integration_budget_without_claiming_the_chat_is_full() {
         publish(event);
         wait_for_denials(&fixture).await;
         assert_denied(&denied);
-        assert!(fixture.adapter.state.active.borrow()["chat-1"].rejected_permissions.borrow().is_empty());
+        assert!(fixture.adapter.state.active.borrow()["chat-1"].state.borrow().rejected_permissions.is_empty());
         assert_eq!(fixture.wire_events(), [json!({
             "type": "notice", "runId": "run-1", "title": "Integration permission limit reached",
             "content": "A permission or question request was automatically denied because this integration has reached its limit of 4,096 pending requests. Resolve an existing request and try again.",
@@ -1847,6 +1847,60 @@ async fn refuses_a_binding_without_a_chat_with_a_native_error() {
                 garcon_interface::diagnostics::error_metadata(error.as_ref()).name,
                 "Error"
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn abort_can_publish_completion_before_returning() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let publish = start_publishing(&fixture, fixture.source.clone()).await;
+            let operation = fixture.adapter.state.active.borrow()["chat-1"].clone();
+            let handle = operation.handle.clone();
+            fixture.runtime.abort.replace(Rc::new({
+                let operation = operation.clone();
+                move |session| {
+                    assert_eq!(session, "chat-1");
+                    assert!(operation.signal.is_cancelled());
+                    assert!(operation.state.borrow().cancelled_locally);
+                    assert!(!operation.ended());
+                    publish(ended("run-1"));
+                    assert!(operation.ended());
+                    Box::pin(async { Ok(true) })
+                }
+            }));
+            assert!(fixture.adapter.abort(handle, None).await.unwrap());
+            assert!(operation.retired.is_cancelled());
+            assert!(fixture.adapter.state.active.borrow().is_empty());
+            assert_eq!(fixture.wire_events().last().unwrap()["type"], "run-ended");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn close_claims_each_session_once_and_never_reclaims_a_finished_run() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let publish = start_publishing(&fixture, fixture.source.clone()).await;
+            let owner = &fixture.adapter.state;
+            let operation = owner.active.borrow()["chat-1"].clone();
+            assert_eq!(
+                owner.claim_closed_abort(&operation).as_deref(),
+                Some("chat-1")
+            );
+            assert_eq!(owner.claim_closed_abort(&operation), None);
+            publish(AgentRuntimeEvent::Session {
+                session: session("late"),
+            });
+            assert_eq!(
+                owner.claim_closed_abort(&operation).as_deref(),
+                Some("late")
+            );
+            publish(ended("run-1"));
+            assert_eq!(owner.claim_closed_abort(&operation), None);
         })
         .await;
 }

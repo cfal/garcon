@@ -265,7 +265,7 @@ impl SteerCommands {
             message_id,
             deadline,
         } = steer;
-        let chat = input.chat_id.as_str();
+        let chat = &input.chat_id;
         let queue = self.options.queue.as_ref();
         if initial_chat.is_none() {
             if let Some(result) = self.options.ledger.observe(&acceptance).await? {
@@ -443,7 +443,7 @@ impl SteerCommands {
 
     async fn queueable_target(
         &self,
-        chat: &str,
+        chat: &ChatId,
         observed: Option<CapturedSteerTarget>,
         deadline: f64,
     ) -> ExecutionOperationResult<Option<CapturedSteerTarget>> {
@@ -460,7 +460,7 @@ impl SteerCommands {
             .await
     }
 
-    fn assert_steerable(&self, chat: &str) -> ExecutionOperationResult<()> {
+    fn assert_steerable(&self, chat: &ChatId) -> ExecutionOperationResult<()> {
         if let Some(chat) = self.options.support.chats.get_chat(chat)
             && let Some(integration) = self
                 .options
@@ -475,7 +475,7 @@ impl SteerCommands {
 
     async fn capture_queueable_target(
         &self,
-        chat: &str,
+        chat: &ChatId,
         observed: Option<CapturedSteerTarget>,
         deadline: f64,
     ) -> ExecutionOperationResult<Option<CapturedSteerTarget>> {
@@ -493,7 +493,7 @@ impl SteerCommands {
 
     async fn current_target(
         &self,
-        chat: &str,
+        chat: &ChatId,
         observed: Option<CapturedSteerTarget>,
         deadline: f64,
     ) -> ExecutionOperationResult<Option<CapturedSteerTarget>> {

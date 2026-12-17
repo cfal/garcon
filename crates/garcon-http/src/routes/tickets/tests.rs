@@ -659,6 +659,9 @@ async fn refuses_mutation_envelopes_that_do_not_fit_with_the_ticket_code() {
                 json!({"requestId":request_id,"expectedStoreId":store_id,"fromChatId":"chat","payload":payload}),
                 json!({"requestId":request_id,"expectedStoreId":store_id}),
                 json!({"requestId":request_id,"expectedStoreId":store_id,"payload":{"action":"create"}}),
+                json!({"requestId":request_id,"expectedStoreId":store_id,"payload":{"action":"create","input":{"title":"Synthetic","project":"Frozen","status":null}}}),
+                json!({"requestId":request_id,"expectedStoreId":store_id,"payload":{"action":"claim","ticketId":"G-42","expectedRevision":1,"comment":null}}),
+                json!({"requestId":request_id,"expectedStoreId":store_id,"payload":{"action":"update","ticketId":"G-42","expectedRevision":1,"patch":{"title":null}}}),
                 json!([request_id, store_id, payload]),
             ] {
                 let path = "/api/v1/tickets/mutate";

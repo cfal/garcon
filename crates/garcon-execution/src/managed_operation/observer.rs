@@ -10,6 +10,7 @@ use garcon_base::{
 };
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
+    chat_id::ChatId,
     chat_types::{ChatMessage, CommandOutputChannel},
     command_output::{CommandCapture, CommandOutcome, CommandOutcomeKind},
     executors::effective_executor_id,
@@ -143,7 +144,7 @@ impl Watch {
 pub struct ManagedTurnObserver {
     chats: Rc<ChatRegistry>,
     ledger: Rc<TranscriptLedgerService>,
-    watches: RefCell<HashMap<String, Rc<Watch>>>,
+    watches: RefCell<HashMap<ChatId, Rc<Watch>>>,
     binding: RefCell<Option<Subscription>>,
     closed: Cell<bool>,
     logger: ScopedLogger,
@@ -185,10 +186,10 @@ impl Drop for ManagedTurnWatch {
         if let (Some(observer), Some(watch)) = (self.observer.upgrade(), self.watch.upgrade()) {
             let mut watches = observer.watches.borrow_mut();
             if watches
-                .get(self.key.chat_id.as_str())
+                .get(&self.key.chat_id)
                 .is_some_and(|current| Rc::ptr_eq(current, &watch))
             {
-                watches.remove(self.key.chat_id.as_str());
+                watches.remove(&self.key.chat_id);
             }
         }
     }
@@ -239,7 +240,7 @@ impl ManagedTurnObserver {
             return Err(ManagedWatchError::ObserverClosed);
         }
         let mut watches = self.watches.borrow_mut();
-        if watches.contains_key(key.chat_id.as_str()) {
+        if watches.contains_key(&key.chat_id) {
             return Err(ManagedWatchError::AlreadyWatched {
                 chat_id: key.chat_id.to_string(),
             });
@@ -266,7 +267,7 @@ impl ManagedTurnObserver {
                 },
             )),
         });
-        watches.insert(key.chat_id.to_string(), watch.clone());
+        watches.insert(key.chat_id.clone(), watch.clone());
         Ok(ManagedTurnWatch {
             key,
             events: receiver,

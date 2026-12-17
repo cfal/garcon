@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -38,59 +38,192 @@ pub(super) enum PendingTake {
     DiscardFailedOpen,
 }
 
+#[derive(Default)]
+pub(super) struct TabOwnership {
+    pub agent_policy: Option<BrowserAgentPolicy>,
+    pub last_agent_activity_ms: i64,
+    pub control_epoch: u64,
+    pub handoff: Option<PendingTake>,
+    pub closed: bool,
+}
+
+#[derive(Default)]
+pub(super) struct DocumentState {
+    pub refs: HashMap<String, RefTarget>,
+    pub issued_refs: usize,
+    pub document_generation: u64,
+    pub main_document_generation: u64,
+    pub main_context: Option<String>,
+    pub context_number: Option<i64>,
+    pub isolated_sessions: IndexMap<String, IsolatedFrame>,
+    pub inherited_origin: Option<String>,
+    pub frames: HashMap<String, String>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum Metadata {
+    #[default]
+    Idle,
+    Dirty,
+    Coalescing,
+}
+
+#[derive(Default)]
+pub(super) struct DeliveryState {
+    metadata: Metadata,
+    pub history_armed: bool,
+    pub history_revision: u64,
+}
+
+impl DeliveryState {
+    pub(super) fn queue_metadata(&mut self) -> bool {
+        std::mem::replace(&mut self.metadata, Metadata::Dirty) == Metadata::Idle
+    }
+
+    pub(super) fn consume_metadata(&mut self) -> bool {
+        if self.metadata != Metadata::Dirty {
+            return false;
+        }
+        self.metadata = Metadata::Coalescing;
+        true
+    }
+
+    pub(super) fn finish_metadata(&mut self) -> bool {
+        if self.metadata == Metadata::Dirty {
+            return false;
+        }
+        self.metadata = Metadata::Idle;
+        true
+    }
+
+    pub(super) fn queue_history(&mut self) -> bool {
+        self.history_revision += 1;
+        !std::mem::replace(&mut self.history_armed, true)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct DialogState {
+    pub origin: Option<(String, String)>,
+    pub generation: u64,
+    pub prompt_default: Option<String>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum CapturePhase {
+    #[default]
+    Stopped,
+    Running,
+    ResumeRequested,
+}
+
+#[derive(Default)]
+pub(super) struct CaptureState {
+    pub watchers: IndexMap<String, Rc<dyn BrowserFrameSink>>,
+    phase: CapturePhase,
+    pub metrics_uncertain: bool,
+    pub last_frame_timestamp: Option<f64>,
+    pub frame_seq: u64,
+    pub last_frame: Option<BrowserFrame>,
+    pub frame_retry: IndexSet<String>,
+    pub frame_retry_armed: bool,
+    pub last_ack: Option<tokio::time::Instant>,
+    pub screencast_quality: usize,
+    pub reducing_capture: bool,
+}
+
 pub(super) struct Tab {
+    pub capture: RefCell<CaptureState>,
+    pub dialog: RefCell<DialogState>,
+    pub delivery: RefCell<DeliveryState>,
+    pub document: RefCell<DocumentState>,
+    pub ownership: RefCell<TabOwnership>,
     pub id: String,
     pub target_id: String,
     pub session_id: String,
     pub browser_generation: u64,
     pub state: RefCell<BrowserTab>,
-    pub agent_policy: RefCell<Option<BrowserAgentPolicy>>,
-    pub last_agent_activity_ms: Cell<i64>,
-    pub watchers: RefCell<IndexMap<String, Rc<dyn BrowserFrameSink>>>,
-    pub screencasting: Cell<bool>,
-    pub metrics_uncertain: Cell<bool>,
-    pub resume_requested: Cell<bool>,
-    pub last_frame_timestamp: Cell<Option<f64>>,
-    pub frame_seq: Cell<u64>,
-    pub last_frame: RefCell<Option<BrowserFrame>>,
-    pub frame_retry: RefCell<IndexSet<String>>,
-    pub frame_retry_armed: Cell<bool>,
-    pub last_ack: Cell<Option<tokio::time::Instant>>,
-    pub refs: RefCell<HashMap<String, RefTarget>>,
-    pub issued_refs: Cell<usize>,
-    pub document_generation: Cell<u64>,
-    pub main_document_generation: Cell<u64>,
-    pub main_context: RefCell<Option<String>>,
-    pub context_number: Cell<Option<i64>>,
-    pub isolated_sessions: RefCell<IndexMap<String, IsolatedFrame>>,
-    pub dialog_origin: RefCell<Option<(String, String)>>,
-    pub dialog_generation: Cell<u64>,
-    pub prompt_default: RefCell<Option<String>>,
-    pub inherited_origin: RefCell<Option<String>>,
-    pub control_epoch: Cell<u64>,
-    pub handoff: Cell<Option<PendingTake>>,
-    pub metadata_dirty: Cell<bool>,
-    pub metadata_armed: Cell<bool>,
-    pub history_armed: Cell<bool>,
-    pub history_revision: Cell<u64>,
     pub screencast_lock: tokio::sync::Mutex<()>,
-    pub screencast_quality: Cell<usize>,
-    pub reducing_capture: Cell<bool>,
     pub downloads_lock: tokio::sync::Mutex<()>,
-    pub frames: RefCell<HashMap<String, String>>,
     pub input: mpsc::Sender<(u64, BrowserInputEvent)>,
     pub automation: tokio::sync::Mutex<()>,
-    pub closed: Cell<bool>,
 }
 
 impl Tab {
+    pub(super) fn is_casting(&self) -> bool {
+        self.capture.borrow().phase != CapturePhase::Stopped
+    }
+
+    pub(super) fn start_capture(&self) {
+        let mut capture = self.capture.borrow_mut();
+        capture.reducing_capture = false;
+        capture.phase = CapturePhase::Running;
+    }
+
+    pub(super) fn stop_capture(&self) -> bool {
+        let mut capture = self.capture.borrow_mut();
+        std::mem::take(&mut capture.phase) == CapturePhase::ResumeRequested
+    }
+
+    pub(super) fn request_resume(&self) -> bool {
+        let mut capture = self.capture.borrow_mut();
+        if capture.phase == CapturePhase::Stopped {
+            return !capture.watchers.is_empty();
+        }
+        capture.phase = CapturePhase::ResumeRequested;
+        false
+    }
+
+    pub(super) fn add_watcher(&self, route_id: String, sink: Rc<dyn BrowserFrameSink>) {
+        let previous = {
+            let mut capture = self.capture.borrow_mut();
+            if capture.watchers.is_empty() {
+                capture.screencast_quality = 0;
+            }
+            capture.watchers.insert(route_id, sink)
+        };
+        drop(previous);
+    }
+
+    pub(super) fn remove_watcher(&self, route_id: &str) -> bool {
+        let (removed, empty) = {
+            let mut capture = self.capture.borrow_mut();
+            let removed = capture.watchers.shift_remove(route_id);
+            capture.frame_retry.shift_remove(route_id);
+            (removed, capture.watchers.is_empty())
+        };
+        removed.is_some() && empty
+    }
+
+    pub(super) fn is_closed(&self) -> bool {
+        self.ownership.borrow().closed
+    }
+
+    pub(super) fn mark_closed(&self) -> bool {
+        let mut owner = self.ownership.borrow_mut();
+        !std::mem::replace(&mut owner.closed, true)
+    }
+
+    pub(super) fn control_epoch(&self) -> u64 {
+        self.ownership.borrow().control_epoch
+    }
+
+    pub(super) fn handoff(&self) -> Option<PendingTake> {
+        self.ownership.borrow().handoff
+    }
+
+    pub(super) fn finish_handoff(&self) -> Option<PendingTake> {
+        self.ownership.borrow_mut().handoff.take()
+    }
+
     pub(super) fn frame_origin(&self, id: &str) -> Option<String> {
-        self.isolated_sessions
+        self.document
             .borrow()
+            .isolated_sessions
             .values()
             .rev()
             .find_map(|session| session.origins.get(id).cloned())
-            .or_else(|| self.frames.borrow().get(id).cloned())
+            .or_else(|| self.document.borrow().frames.get(id).cloned())
     }
 
     pub(super) fn new(
@@ -108,6 +241,14 @@ impl Tab {
             BrowserOpener::Agent => BrowserHolder::Agent,
         };
         let tab = Tab {
+            capture: RefCell::default(),
+            dialog: RefCell::default(),
+            delivery: RefCell::default(),
+            document: RefCell::new(DocumentState {
+                frames: HashMap::from([(target_id.clone(), "about:blank".into())]),
+                ..Default::default()
+            }),
+            ownership: RefCell::default(),
             state: RefCell::new(BrowserTab {
                 tab_id: id.clone(),
                 url: "about:blank".to_owned(),
@@ -123,46 +264,13 @@ impl Tab {
                 created_at_ms,
             }),
             id,
-            frames: RefCell::new(HashMap::from([(target_id.clone(), "about:blank".into())])),
             target_id,
             session_id,
             browser_generation,
-            agent_policy: RefCell::default(),
-            last_agent_activity_ms: Cell::new(0),
-            watchers: RefCell::default(),
-            screencasting: Cell::new(false),
-            metrics_uncertain: Cell::default(),
-            resume_requested: Cell::default(),
-            last_frame_timestamp: Cell::default(),
-            frame_seq: Cell::new(0),
-            last_frame: RefCell::default(),
-            frame_retry: RefCell::default(),
-            frame_retry_armed: Cell::new(false),
-            last_ack: Cell::new(None),
-            refs: RefCell::default(),
-            issued_refs: Cell::default(),
-            document_generation: Cell::default(),
-            main_document_generation: Cell::default(),
-            main_context: RefCell::default(),
-            context_number: Cell::default(),
-            isolated_sessions: RefCell::default(),
-            dialog_origin: RefCell::default(),
-            dialog_generation: Cell::default(),
-            prompt_default: RefCell::default(),
-            inherited_origin: RefCell::default(),
-            control_epoch: Cell::new(0),
-            handoff: Cell::default(),
-            metadata_dirty: Cell::default(),
-            metadata_armed: Cell::default(),
-            history_armed: Cell::default(),
-            history_revision: Cell::default(),
             screencast_lock: tokio::sync::Mutex::new(()),
-            screencast_quality: Cell::new(0),
-            reducing_capture: Cell::default(),
             downloads_lock: tokio::sync::Mutex::new(()),
             input,
             automation: tokio::sync::Mutex::new(()),
-            closed: Cell::new(false),
         };
         (tab, receiver)
     }
@@ -173,8 +281,9 @@ impl Tab {
 
     pub(super) fn should_close_for_inactivity(&self, now_ms: i64) -> bool {
         self.holder() == BrowserHolder::Agent
-            && self.watchers.borrow().is_empty()
-            && now_ms - self.last_agent_activity_ms.get() > AGENT_IDLE_CLOSE.as_millis() as i64
+            && self.capture.borrow().watchers.is_empty()
+            && now_ms - self.ownership.borrow().last_agent_activity_ms
+                > AGENT_IDLE_CLOSE.as_millis() as i64
     }
 
     pub(super) fn holder(&self) -> BrowserHolder {
@@ -182,7 +291,7 @@ impl Tab {
     }
 
     pub(super) fn can_claim(&self, actor: &BrowserActor) -> Result<(), DomainError> {
-        if self.handoff.get().is_some() {
+        if self.handoff().is_some() {
             return Err(errors::agent_in_control());
         }
         match (self.holder(), actor) {
@@ -229,51 +338,63 @@ impl Tab {
 
     fn note_agent(&self, actor: &BrowserActor, now_ms: i64) {
         if let BrowserActor::Agent { policy } = actor {
-            self.agent_policy.replace(Some(policy.clone()));
-            self.last_agent_activity_ms.set(now_ms);
+            let mut owner = self.ownership.borrow_mut();
+            owner.agent_policy = Some(policy.clone());
+            owner.last_agent_activity_ms = now_ms;
         }
     }
 
     fn set_holder(&self, holder: BrowserHolder) -> bool {
         if holder == BrowserHolder::User {
-            self.agent_policy.take();
+            self.ownership.borrow_mut().agent_policy = None;
         }
         let mut state = self.state.borrow_mut();
         let changed = state.holder != holder;
         state.holder = holder;
         if changed {
-            self.control_epoch.set(self.control_epoch.get() + 1);
+            self.ownership.borrow_mut().control_epoch += 1;
         }
         changed
     }
 
     pub(super) fn agent_may_continue(&self, epoch: u64) -> Result<(), DomainError> {
         self.check_agent_holder(epoch)?;
-        if self.handoff.get().is_some() {
+        if self.handoff().is_some() {
             return Err(errors::user_in_control());
         }
         Ok(())
     }
 
     pub(super) fn check_agent_holder(&self, epoch: u64) -> Result<(), DomainError> {
-        if self.closed.get() {
+        if self.is_closed() {
             return Err(errors::tab_not_found(&self.id));
         }
-        if self.control_epoch.get() != epoch || self.holder() != BrowserHolder::Agent {
+        if self.control_epoch() != epoch || self.holder() != BrowserHolder::Agent {
             return Err(errors::user_in_control());
         }
         Ok(())
     }
 
+    pub(super) fn document_generation(&self) -> u64 {
+        self.document.borrow().document_generation
+    }
+
+    pub(super) fn matches_context(&self, generation: u64, context: &str) -> bool {
+        let document = self.document.borrow();
+        document.main_document_generation == generation
+            && document.main_context.as_deref() == Some(context)
+    }
+
     pub(super) fn invalidate_main_document(&self) {
-        self.main_document_generation
-            .set(self.main_document_generation.get() + 1);
-        self.main_context.take();
+        let mut document = self.document.borrow_mut();
+        document.main_document_generation += 1;
+        document.main_context = None;
     }
 
     pub(super) fn forget_frame_refs(&self, frame_id: &str) {
-        self.refs
+        self.document
             .borrow_mut()
+            .refs
             .retain(|_, target| target.frame_id.as_deref() != Some(frame_id));
     }
 
@@ -284,11 +405,18 @@ impl Tab {
         *state != before
     }
 
+    pub(super) fn dialog_generation(&self) -> u64 {
+        self.dialog.borrow().generation
+    }
+
     pub(super) fn set_dialog(&self, dialog: Option<BrowserDialog>) -> bool {
-        self.dialog_generation.set(self.dialog_generation.get() + 1);
-        if dialog.is_none() {
-            self.prompt_default.take();
-            self.dialog_origin.take();
+        {
+            let mut current = self.dialog.borrow_mut();
+            current.generation += 1;
+            if dialog.is_none() {
+                current.prompt_default = None;
+                current.origin = None;
+            }
         }
         self.update(|state| state.dialog = dialog)
     }
@@ -314,9 +442,9 @@ impl Tab {
     }
 
     pub(super) fn next_frame_seq(&self) -> u64 {
-        let seq = self.frame_seq.get() + 1;
-        self.frame_seq.set(seq);
-        seq
+        let mut capture = self.capture.borrow_mut();
+        capture.frame_seq += 1;
+        capture.frame_seq
     }
 }
 
@@ -346,9 +474,91 @@ mod tests {
     }
 
     #[test]
+    fn watcher_cleanup_can_reenter_capture_after_removal() {
+        struct Sink(std::rc::Weak<Tab>, Rc<std::cell::Cell<bool>>);
+        impl BrowserFrameSink for Sink {
+            fn route_id(&self) -> &str {
+                "route"
+            }
+            fn offer_frame(&self, _: &BrowserFrame) -> bool {
+                true
+            }
+        }
+        impl Drop for Sink {
+            fn drop(&mut self) {
+                let tab = self.0.upgrade().unwrap();
+                assert!(!tab.remove_watcher("route"));
+                self.1.set(true);
+            }
+        }
+        let tab = Rc::new(tab(BrowserOpener::User));
+        let released = Rc::new(std::cell::Cell::new(false));
+        tab.add_watcher(
+            "route".into(),
+            Rc::new(Sink(Rc::downgrade(&tab), released.clone())),
+        );
+        assert!(tab.remove_watcher("route"));
+        assert!(released.get());
+    }
+
+    #[test]
+    fn retiring_a_dialog_invalidates_its_origin_and_prompt() {
+        let tab = tab(BrowserOpener::User);
+        {
+            let mut dialog = tab.dialog.borrow_mut();
+            dialog.origin = Some(("frame".into(), "about:blank".into()));
+            dialog.prompt_default = Some("answer".into());
+        }
+        tab.set_dialog(None);
+        let dialog = tab.dialog.borrow();
+        assert_eq!(dialog.generation, 1);
+        assert!(dialog.origin.is_none());
+        assert!(dialog.prompt_default.is_none());
+    }
+
+    #[test]
+    fn metadata_queued_during_delivery_reuses_the_active_sender() {
+        let tab = tab(BrowserOpener::User);
+        assert!(tab.delivery.borrow_mut().queue_metadata());
+        assert!(tab.delivery.borrow_mut().consume_metadata());
+        assert!(!tab.delivery.borrow_mut().queue_metadata());
+        assert!(!tab.delivery.borrow_mut().finish_metadata());
+        assert!(tab.delivery.borrow_mut().consume_metadata());
+        assert!(tab.delivery.borrow_mut().finish_metadata());
+        assert!(tab.delivery.borrow_mut().queue_metadata());
+    }
+
+    #[test]
+    fn invalidating_the_main_document_fences_the_context_without_reusing_refs() {
+        let tab = tab(BrowserOpener::User);
+        {
+            let mut document = tab.document.borrow_mut();
+            document.main_context = Some("context".into());
+            document.issued_refs = 7;
+        }
+        tab.invalidate_main_document();
+        let document = tab.document.borrow();
+        assert!(document.main_context.is_none());
+        assert_eq!(document.main_document_generation, 1);
+        assert_eq!(document.issued_refs, 7);
+    }
+
+    #[test]
+    fn closing_during_take_preserves_the_pending_cleanup_once() {
+        let tab = tab(BrowserOpener::Agent);
+        tab.ownership.borrow_mut().handoff = Some(PendingTake::DiscardFailedOpen);
+        let epoch = tab.control_epoch();
+        assert!(tab.mark_closed());
+        assert!(!tab.mark_closed());
+        assert!(tab.check_agent_holder(epoch).is_err());
+        assert!(tab.finish_handoff() == Some(PendingTake::DiscardFailedOpen));
+        assert!(tab.finish_handoff().is_none());
+    }
+
+    #[test]
     fn unwatched_agent_tabs_expire_after_thirty_idle_minutes() {
         let agent_tab = tab(BrowserOpener::Agent);
-        agent_tab.last_agent_activity_ms.set(7);
+        agent_tab.ownership.borrow_mut().last_agent_activity_ms = 7;
         assert!(!agent_tab.should_close_for_inactivity(1_800_007));
         assert!(agent_tab.should_close_for_inactivity(1_800_008));
         assert!(!tab(BrowserOpener::User).should_close_for_inactivity(1_800_008));
@@ -361,7 +571,7 @@ mod tests {
         let refused = user_tab.claim(&agent(), 5).expect_err("agent refused");
         assert_eq!(refused.code.as_str(), "BROWSER_USER_IN_CONTROL");
         assert_eq!(refused.status, 409);
-        assert!(user_tab.agent_policy.borrow().is_none());
+        assert!(user_tab.ownership.borrow().agent_policy.is_none());
 
         assert!(
             user_tab
@@ -370,7 +580,7 @@ mod tests {
         );
         assert!(user_tab.claim(&agent(), 7).expect("agent claims"));
         assert_eq!(user_tab.holder(), BrowserHolder::Agent);
-        assert_eq!(user_tab.last_agent_activity_ms.get(), 7);
+        assert_eq!(user_tab.ownership.borrow().last_agent_activity_ms, 7);
         let blocked = user_tab
             .claim(&BrowserActor::User, 8)
             .expect_err("input waits for take control");
@@ -392,7 +602,7 @@ mod tests {
     #[test]
     fn taking_control_fences_an_agent_action_in_progress() {
         let tab = tab(BrowserOpener::Agent);
-        let epoch = tab.control_epoch.get();
+        let epoch = tab.control_epoch();
         assert!(tab.agent_may_continue(epoch).is_ok());
         tab.control(&BrowserActor::User, BrowserControlAction::Take, 1)
             .expect("take");
@@ -402,7 +612,7 @@ mod tests {
             .expect("release");
         tab.claim(&agent(), 3).expect("agent again");
         assert!(tab.agent_may_continue(epoch).is_err());
-        assert!(tab.agent_may_continue(tab.control_epoch.get()).is_ok());
+        assert!(tab.agent_may_continue(tab.control_epoch()).is_ok());
     }
 
     #[test]
@@ -412,7 +622,7 @@ mod tests {
             .expect("release");
         assert!(tab.can_claim(&agent()).is_ok());
         assert_eq!(tab.holder(), BrowserHolder::None);
-        assert!(tab.agent_policy.borrow().is_none());
+        assert!(tab.ownership.borrow().agent_policy.is_none());
     }
 
     #[test]

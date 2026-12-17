@@ -23,16 +23,13 @@ impl Drop for PluginDirectory {
     }
 }
 
-#[cfg(test)]
 type WriteObserver = Arc<dyn Fn(&Path) + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub(super) struct SessionIdentityPlugin {
     directory: Arc<Mutex<Option<PluginDirectory>>>,
-    #[cfg(test)]
     pub(super) before_write: Option<WriteObserver>,
-    #[cfg(test)]
-    pub(super) attempted_spawn: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub(super) before_spawn: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 type BlockingResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -40,7 +37,6 @@ type BlockingResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 impl SessionIdentityPlugin {
     pub(super) async fn resolve(&self) -> Result<String, Box<dyn Error>> {
         let mut directory = self.directory.clone().lock_owned().await;
-        #[cfg(test)]
         let before_write = self.before_write.clone();
         spawn_blocking(move || -> BlockingResult<String> {
             let plugin_path = match directory.as_ref().and_then(|entry| entry.0.as_ref()) {
@@ -48,7 +44,6 @@ impl SessionIdentityPlugin {
                 None => {
                     let root = create_private_directory()?;
                     let plugin_path = root.join(PLUGIN_FILE_NAME);
-                    #[cfg(test)]
                     if let Some(before_write) = before_write {
                         before_write(&plugin_path);
                     }
@@ -141,11 +136,13 @@ fn temporary_directory() -> PathBuf {
     std::env::temp_dir()
 }
 
-#[cfg(unix)]
 pub fn path_to_file_url(path: &str) -> String {
     let cwd = std::env::current_dir()
         .map(|cwd| cwd.to_string_lossy().into_owned())
         .unwrap_or_default();
+    if cfg!(windows) {
+        return windows_path_to_file_url(&cwd, path);
+    }
     let resolved = garcon_js::path::posix::resolve(&cwd, &[path]);
     let mut url = String::from("file://");
     for byte in resolved.bytes() {
@@ -177,15 +174,6 @@ pub fn path_to_file_url(path: &str) -> String {
     url
 }
 
-#[cfg(windows)]
-pub fn path_to_file_url(path: &str) -> String {
-    let cwd = std::env::current_dir()
-        .map(|cwd| cwd.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    windows_path_to_file_url(&cwd, path)
-}
-
-#[cfg(any(windows, test))]
 fn windows_path_to_file_url(cwd: &str, path: &str) -> String {
     let resolved = garcon_js::path::win32::resolve(cwd, &[path]);
     let (host, rest) = resolved
