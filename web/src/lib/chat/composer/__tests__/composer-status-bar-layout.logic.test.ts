@@ -49,8 +49,23 @@ describe('quick tray layout', () => {
 	it('preserves Stop, tasks and status while loading', () => {
 		expect(measure(264, processing, true).folded.size).toBe(0);
 		expect([...measure(263.99, processing, true).folded]).toEqual(['commit', 'agents']);
-		expect(measure(159, processing, true).hideLoader).toBe(true);
-		expect(measure(160, processing, true).hideLoader).toBe(false);
+		expect(measure(175.99, processing, true).hideLoader).toBe(true);
+		expect(measure(176, processing, true).hideLoader).toBe(false);
+		expect(measure(143.99, processing, true).hideStatus).toBe(true);
+		expect(measure(144, processing, true).hideStatus).toBe(false);
+	});
+
+	it('keeps compact actions inside the available width even with a single foldable action', () => {
+		for (const visible of [processing, { ...processing, agents: false }, { ...processing, commit: false }]) {
+			for (const width of [96, 98, 104.5, 111.99, 112, 120, 136, 160, 175]) {
+				const { folded, full, actionGap } = measure(width, visible, true);
+				expect(folded.has('tasks') || folded.has('stop')).toBe(false);
+				expect(folded.size).not.toBe(1);
+				expect(full.size).toBe(0);
+				expect(3 * 32 + 2 * actionGap).toBeLessThanOrEqual(width);
+				expect(actionGap).toBeGreaterThanOrEqual(0);
+			}
+		}
 	});
 
 	it('never replaces a single foldable action with a menu', () => {

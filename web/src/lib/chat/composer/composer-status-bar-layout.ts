@@ -26,7 +26,7 @@ export function fitComposerStatusBar({ width, rem, loading, processing, visible,
 	const count = Object.values(visible).filter(Boolean).length;
 	const folded = new Set<TrayAction>();
 	const full = new Set<LabelledAction>();
-	if (width <= 0) return { folded, full, hideLoader: false };
+	if (width <= 0) return { folded, full, actionGap: gap, hideLoader: false, hideStatus: false };
 	const status = processing ? 5 * rem + gap : 0;
 	const loader = loading ? rem + gap : 0;
 	let remaining = width - status - loader - compactWidth(count);
@@ -40,8 +40,14 @@ export function fitComposerStatusBar({ width, rem, loading, processing, visible,
 		}
 	}
 
-	const spaceForStatus = remaining + status;
-	const hideLoader = loading && processing && spaceForStatus < loader;
+	const slots = count - Math.max(0, folded.size - 1);
+	const spaceBesideActions = width - compactWidth(slots);
+	const actionGap = slots > 1 && spaceBesideActions < 0
+		? Math.max(0, (width - slots * icon) / (slots - 1))
+		: gap;
+	const hideLoader = loading && spaceBesideActions < loader + (processing ? 2 * rem + gap : 0);
+	const hideStatus = processing && spaceBesideActions < 1.5 * rem + gap;
+
 	for (const id of expandOrder) {
 		if (!visible[id] || folded.has(id) || !labelWidths[id]) continue;
 		const fullWidth = labelWidths[id] + paddingAndIconsRem[id] * rem + borderAndRoundingPx;
@@ -51,5 +57,5 @@ export function fitComposerStatusBar({ width, rem, loading, processing, visible,
 			remaining -= extra;
 		}
 	}
-	return { folded, full, hideLoader };
+	return { folded, full, actionGap, hideLoader, hideStatus };
 }

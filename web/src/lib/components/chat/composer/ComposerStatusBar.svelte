@@ -101,8 +101,12 @@
 	);
 	let row = $state<HTMLDivElement>();
 	let width = $state(0);
-	let remSize = $state.raw<DOMRectReadOnly>();
-	const rem = $derived(remSize?.width || 16);
+	let rem = $state(16);
+
+	function measureRem({ width }: DOMRectReadOnly) {
+		if (width) rem = width;
+	}
+
 	const labels = $state({ stop: 0, commit: 0, agents: 0, tasks: 0 });
 	let anchor = $state<HTMLButtonElement | null>(null);
 	const menu = new OverflowMenuState();
@@ -114,7 +118,7 @@
 		commit: items.commit && (!processing || processing.isVisible),
 		stop: !!stop,
 	});
-	const { folded, full, hideLoader } = $derived(fitComposerStatusBar({
+	const { folded, full, actionGap, hideLoader, hideStatus } = $derived(fitComposerStatusBar({
 		width, rem, visible, processing: !!processing?.isVisible, loading: !!loading,
 		labelWidths: {
 			tasks: taskCount ? labels.tasks : 0,
@@ -171,7 +175,7 @@
 	busy={loading !== null || gitBusy}
 >
 	<div aria-hidden="true" inert class="invisible absolute h-0 w-0 overflow-hidden whitespace-nowrap text-xs tabular-nums">
-		<span class="block w-4" bind:contentRect={remSize}></span>
+		<span class="block w-4" bind:contentRect={null, measureRem}></span>
 		<span class="block w-max" bind:offsetWidth={labels.tasks}>{taskCount || ''}</span>
 		<span class="block w-max" bind:offsetWidth={labels.agents}>{agentCounts?.running || ''}</span>
 	</div>
@@ -187,6 +191,7 @@
 	{#if processing}
 		<LoadingStatus
 			isVisible={processing.isVisible}
+			visuallyHidden={hideStatus}
 			status={processing.status}
 			spinnerSelectionKey={processing.spinnerSelectionKey}
 			{reduceMotion}
@@ -203,8 +208,8 @@
 						TRAY_TARGET_BUTTON_CLASS,
 						'w-[32px] min-w-0 justify-center disabled:cursor-not-allowed disabled:opacity-50',
 						inlineBranch
-							? '@[18rem]/composer-targets:w-auto'
-							: '@[10rem]/composer-targets:w-auto',
+							? '@[18rem]/composer-targets:w-auto @[18rem]/composer-targets:px-2'
+							: '@[10rem]/composer-targets:w-auto @[10rem]/composer-targets:px-2',
 					)}
 					onclick={onProjectPath}
 					disabled={!onProjectPath}
@@ -250,7 +255,7 @@
 						{isMobile}
 						side="top"
 						menuClass="w-[min(36rem,calc(100vw-2rem))]"
-						triggerClass={cn(TRAY_TARGET_BUTTON_CLASS, 'w-[32px] justify-center @[12rem]/composer-targets:w-auto min-w-0 max-w-44 sm:max-w-80')}
+						triggerClass={cn(TRAY_TARGET_BUTTON_CLASS, 'w-[32px] justify-center @[12rem]/composer-targets:w-auto @[12rem]/composer-targets:px-2 min-w-0 max-w-44 sm:max-w-80')}
 						iconClass="h-3.5 w-3.5 shrink-0"
 						labelClass="hidden @[12rem]/composer-targets:block max-w-32 text-xs font-medium text-foreground"
 						chevronClass="hidden @[12rem]/composer-targets:block h-3.5 w-3.5 shrink-0"
@@ -258,11 +263,11 @@
 				{:else if inlineBranch}
 					<span
 						data-slot="chat-git-branch"
-						class="inline-flex h-[32px] w-[32px] min-w-0 items-center justify-center gap-1.5 rounded-md border border-border bg-background/65 px-2 py-1 text-muted-foreground @[12rem]/composer-targets:w-auto"
+						class="inline-flex h-[32px] w-[32px] min-w-0 items-center justify-center gap-1.5 rounded-md border border-border bg-background/65 px-0 py-1 text-muted-foreground @[12rem]/composer-targets:w-auto @[12rem]/composer-targets:px-2"
 						title={summary.branch}
 					>
 						<GitBranch class="h-3.5 w-3.5 shrink-0" />
-						<span class="sr-only max-w-32 truncate font-medium text-foreground @[12rem]/composer-targets:not-sr-only"
+						<span class="absolute max-w-0 truncate font-medium text-foreground @[12rem]/composer-targets:static @[12rem]/composer-targets:max-w-32"
 							>{summary.branch || 'HEAD'}</span
 						>
 					</span>
@@ -270,7 +275,7 @@
 			{/if}
 		</div>
 	{/if}
-	<div class="ml-auto flex shrink-0 items-center gap-[8px] empty:hidden">
+	<div class="ml-auto flex shrink-0 items-center empty:hidden" style:gap="{actionGap}px">
 		{@render scheduledTasks?.(!full.has('tasks'))}
 		{@render agents?.(!full.has('agents'), agentsFolded, agentsFolded ? anchor : null)}
 		{#if visible.commit && !folded.has('commit')}

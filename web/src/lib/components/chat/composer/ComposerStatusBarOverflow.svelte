@@ -52,7 +52,7 @@
 			{@attach hiddenActivity ? attachProcessingPulse : undefined}
 			title={overflowLabel}
 			aria-label={overflowLabel}
-			class={cn(TRAY_TARGET_BUTTON_CLASS, 'w-[32px] justify-center px-0')}
+			class={cn(TRAY_TARGET_BUTTON_CLASS, 'w-[32px] justify-center')}
 		>
 			<Ellipsis class="size-4" />
 		</DropdownMenuTrigger>

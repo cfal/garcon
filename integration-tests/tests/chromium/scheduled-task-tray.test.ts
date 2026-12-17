@@ -1,11 +1,29 @@
 import { test } from 'bun:test';
-import { expect } from 'playwright/test';
+import { expect, type Locator } from 'playwright/test';
+import { setTypography } from '../../support/typography.js';
 import { canonicalWorkspaceSnapshot } from '../../../web/src/lib/workspace/canonical-layout.js';
 import { serializeWorkspaceLayout } from '../../../web/src/lib/workspace/layout-schema.js';
 import { reduceWorkspaceLayout } from '../../../web/src/lib/workspace/workspace-layout.svelte.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
+
+async function expectTrayFits(tray: Locator) {
+  await expect.poll(() => tray.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const left = bounds.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
+    const right = bounds.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+    const spinner = element.querySelector('[data-slot="loading-status-spinner"]');
+    const start = spinner && !spinner.closest('.sr-only') ? spinner.getBoundingClientRect().right : left;
+    const buttons = [...element.querySelectorAll('button')].map(button => button.getBoundingClientRect())
+      .filter(box => box.width > 0);
+    return element.scrollWidth <= element.clientWidth && buttons.length > 0 &&
+      buttons.every((box, index) => box.height === 32 && box.width >= 32 && box.right <= right &&
+        box.top === buttons[0]!.top && box.left >= (buttons[index - 1]?.right ?? start));
+  })).toBe(true);
+  await expect(tray.locator('[data-scheduled-tasks-trigger]')).toBeVisible();
+}
 
 for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`scheduled tasks belong to the originating tray (${executionBackend})`, async () => {
@@ -116,16 +134,34 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
 
         for (const width of [240, 320, 375, 390]) {
           await resize(width);
-          await expect.poll(() => tray.evaluate(element => {
-            const bounds = element.getBoundingClientRect();
-            const buttons = [...element.querySelectorAll('button')].map(button => button.getBoundingClientRect())
-              .filter(box => box.width > 0);
-            return buttons.every((box, index) => box.height === 32 && box.right <= bounds.right &&
-              box.top === buttons[0]!.top && box.left >= (buttons[index - 1]?.right ?? bounds.left));
-          })).toBe(true);
-          await expect(tasks).toBeVisible();
+          await expectTrayFits(tray);
         }
+
+        phase('fitting compact targets and processing controls with enlarged text');
+        await setTypography(page, { interfaceFontSize: '20' });
+        await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+        await resize(280);
+        await expect(branch).toHaveCSS('width', '32px');
+        await expectTrayFits(tray);
+        await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+
+        const held = integration.fakeProviders.openAi.holdNext({ lastUserText: 'Hold tray open' });
+        try {
+          await client.runDirectChat({ chatId: rightId, content: 'Hold tray open', agent: integration.directAgents.openAi });
+          await held.received;
+          const stop = tray.getByRole('button', { name: 'Stop', exact: true });
+          await expect(stop).toBeVisible();
+          for (const width of [140, 175, 209, 240, 320]) {
+            await resize(width);
+            await expectTrayFits(tray);
+            await expect(stop).toBeVisible();
+          }
+        } finally {
+          held.releaseEcho();
+        }
+        await expect(tray).toHaveAttribute('data-composer-status-bar', 'idle');
         await resize(0);
+        await setTypography(page, { interfaceFontSize: 'default' });
       }
 
       phase('pausing and resuming independently of the unsaved draft');
