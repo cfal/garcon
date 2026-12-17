@@ -213,15 +213,16 @@ jobs:
           path: dist/darwin-executor/
           if-no-files-found: error
 
-  linux-check:
+  build-check:
     name: build-exe
-    needs: build-exe
+    needs: [build-exe, darwin]
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
       - env:
-          RESULT: ${{ needs.build-exe.result }}
-        run: test "$RESULT" = success
+          LINUX: ${{ needs.build-exe.result }}
+          DARWIN: ${{ needs.darwin.result }}
+        run: test "$LINUX/$DARWIN" = success/success
 
   rust-dist:
     needs: [version, build-exe]

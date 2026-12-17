@@ -46,15 +46,18 @@ test('Node 24 is pinned only for the release checks that run Vitest', () => {
   expect(web.steps.find(step => step.run === 'bun run build').if).toBeUndefined();
 });
 
-test('the required build-exe check fails unless the entire Linux matrix succeeds', () => {
+test('the required build-exe check requires the Linux matrix and Apple Silicon build', () => {
   const check = Object.values(workflow('build-exe').jobs).find(job => job.name === 'build-exe');
-  expect(check.needs).toBe('build-exe');
+  expect(check.needs).toEqual(['build-exe', 'darwin']);
   expect(check.if).toBe("${{ !cancelled() && github.event_name == 'pull_request' }}");
   const [step] = check.steps;
-  expect(step.env.RESULT).toBe('${{ needs.build-exe.result }}');
+  expect(step.env).toEqual({ LINUX: '${{ needs.build-exe.result }}', DARWIN: '${{ needs.darwin.result }}' });
   for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {
-    const run = Bun.spawnSync(['bash', '-ec', step.run], { env: { RESULT: result } });
-    expect(run.exitCode === 0).toBe(result === 'success');
+    for (const key of ['LINUX', 'DARWIN']) {
+      const env = { LINUX: 'success', DARWIN: 'success', [key]: result };
+      const run = Bun.spawnSync(['bash', '-ec', step.run], { env });
+      expect(run.exitCode === 0).toBe(result === 'success');
+    }
   }
 });
 

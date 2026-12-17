@@ -67,7 +67,7 @@ install_garcon() {
   download "$source/SHA256SUMS" "$stage/SHA256SUMS"
   pattern='garcon-v[0-9]+[.][0-9]+[.][0-9]+'
   if [ "$channel" = canary ]; then pattern=$pattern'-[0-9a-f]{8}'; fi
-  matches=$(LC_ALL=C grep -E "^[0-9a-f]{64}  $pattern-$platform[.]tar[.]gz$" "$stage/SHA256SUMS") ||
+  matches=$(LC_ALL=C grep -E "^[0-9a-f]{64}  $pattern-${platform}[.]tar[.]gz$" "$stage/SHA256SUMS") ||
     die "No $label bundle available for $channel."
   # shellcheck disable=SC2086 # Splits the validated fields to reject multiple matches.
   set -- $matches

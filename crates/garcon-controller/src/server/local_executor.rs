@@ -33,7 +33,7 @@ use tokio_util::sync::CancellationToken;
 use super::options::LocalExecutorOptions;
 use crate::{config::ServerConfig, workspace_lease::ControllerLease};
 
-const EXECUTOR_FILE_NAME: &str = if cfg!(windows) {
+pub(super) const EXECUTOR_FILE_NAME: &str = if cfg!(windows) {
     "garcon-executor.exe"
 } else {
     "garcon-executor"
