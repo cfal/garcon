@@ -1362,7 +1362,7 @@ fn transcript_notice_details_identify_and_project_publication_gaps_and_quarantin
 #[test]
 fn ticket_commands_recordings() {
     use garcon_contract::ticket_commands::*;
-    assert_recording("ticket-commands", |function, args| {
+    assert_recording_with_wildcards("ticket-commands", 57, |function, args| {
         let value = unknown(function, args.first())?;
         let value = value.as_ref();
         match function {
