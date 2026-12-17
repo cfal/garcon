@@ -12,7 +12,6 @@
 	import type { FoldableTrayAction, TrayAction } from '$lib/chat/composer/composer-status-bar-layout';
 	import { TRAY_TARGET_BUTTON_CLASS } from '$lib/chat/composer/composer-status-bar';
 	import * as m from '$lib/paraglide/messages.js';
-	import { cn } from '$lib/utils/cn';
 
 	interface Props {
 		anchor: HTMLButtonElement | null;
@@ -52,7 +51,7 @@
 			{@attach hiddenActivity ? attachProcessingPulse : undefined}
 			title={overflowLabel}
 			aria-label={overflowLabel}
-			class={cn(TRAY_TARGET_BUTTON_CLASS, 'w-[32px] justify-center')}
+			class={TRAY_TARGET_BUTTON_CLASS}
 		>
 			<Ellipsis class="size-4" />
 		</DropdownMenuTrigger>

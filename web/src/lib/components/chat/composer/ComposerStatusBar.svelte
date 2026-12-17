@@ -206,7 +206,7 @@
 					type="button"
 					class={cn(
 						TRAY_TARGET_BUTTON_CLASS,
-						'w-[32px] min-w-0 justify-center disabled:cursor-not-allowed disabled:opacity-50',
+						'min-w-0 disabled:cursor-not-allowed disabled:opacity-50',
 						inlineBranch
 							? '@[18rem]/composer-targets:w-auto @[18rem]/composer-targets:px-2'
 							: '@[10rem]/composer-targets:w-auto @[10rem]/composer-targets:px-2',
@@ -255,7 +255,7 @@
 						{isMobile}
 						side="top"
 						menuClass="w-[min(36rem,calc(100vw-2rem))]"
-						triggerClass={cn(TRAY_TARGET_BUTTON_CLASS, 'w-[32px] justify-center @[12rem]/composer-targets:w-auto @[12rem]/composer-targets:px-2 min-w-0 max-w-44 sm:max-w-80')}
+						triggerClass={cn(TRAY_TARGET_BUTTON_CLASS, '@[12rem]/composer-targets:w-auto @[12rem]/composer-targets:px-2 min-w-0 max-w-44 sm:max-w-80')}
 						iconClass="h-3.5 w-3.5 shrink-0"
 						labelClass="hidden @[12rem]/composer-targets:block max-w-32 text-xs font-medium text-foreground"
 						chevronClass="hidden @[12rem]/composer-targets:block h-3.5 w-3.5 shrink-0"
