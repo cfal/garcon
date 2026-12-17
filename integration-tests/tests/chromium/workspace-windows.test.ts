@@ -1501,6 +1501,86 @@ describe('Chromium workspace windows', () => {
     });
   });
 
+  test('hands off a sidebar drag between windows and opens a right split at 70% width', async () => {
+    await withChromiumFixture('workspace-sidebar-split', async (fixture, markPhase) => {
+      const { page } = fixture;
+      await page.setViewportSize({ width: 1920, height: 900 });
+      await page.addInitScript(seedLocalSettings, { sidebarSortMode: 'manual' });
+      const first = await createChat(fixture, 'original-pane');
+      const second = await createChat(fixture, 'new-pane');
+      await openChat(fixture, first);
+      const originalIds = await workspaceWindowIds(page);
+      expect(originalIds).toHaveLength(2);
+      const filesId = await canonicalFilesWindowId(page);
+      const chatWindowId = originalIds.find((id) => id !== filesId);
+      if (!chatWindowId) throw new Error('Missing initial Chat window.');
+      const chat = page.locator(`[data-workspace-window-id="${chatWindowId}"]`);
+      const files = page.locator(`[data-workspace-window-id="${filesId}"]`);
+      const source = page.locator(`[data-sidebar-virtual-row="${second}"]`);
+      const peer = page.locator(`[data-sidebar-virtual-row="${first}"]`);
+      await source.hover();
+      const from = await source.boundingBox();
+      const to = await peer.boundingBox();
+      const pane = await chat.boundingBox();
+      const other = await files.boundingBox();
+      if (!from || !to || !pane || !other) throw new Error('Missing sidebar or window geometry.');
+      const indicator = page.locator('[data-sidebar-branch-drop-indicator]');
+      const results = page.locator('[data-workspace-window-drop-result]');
+      const right = chat.locator('[data-workspace-window-drop-result="right"]');
+      const splitX = pane.x + pane.width / 2;
+
+      markPhase('keeping both windows clear during a sidebar preview');
+      await page.mouse.down();
+      try {
+        const peerX = to.x + to.width / 2;
+        const peerY = to.y + to.height * (to.y < from.y ? 0.2 : 0.8);
+        await page.mouse.move(peerX, peerY, { steps: 12 });
+        await indicator.waitFor();
+        const shields = page.locator('[data-workspace-window-drop-layer]');
+        await browserExpect(shields).toHaveCount(2);
+        await browserExpect(page.locator('[data-workspace-window-drop-layer] > *')).toHaveCount(0);
+        for (const shield of await shields.all()) {
+          await browserExpect(shield).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          await browserExpect(shield).toHaveCSS('border-width', '0px');
+        }
+
+        markPhase('moving across two windows and returning to the sidebar');
+        await page.mouse.move(pane.x + pane.width * 0.85, pane.y + pane.height * 0.2, { steps: 16 });
+        await right.waitFor();
+        await browserExpect(results).toHaveCount(1);
+        await browserExpect(files.locator('[data-workspace-window-drop-layer] > *')).toHaveCount(0);
+        await browserExpect(indicator).toHaveCount(0);
+        await page.mouse.move(other.x + other.width / 2, other.y + other.height / 2, { steps: 16 });
+        await files.locator('[data-workspace-window-drop-result="center"]').waitFor();
+        await browserExpect(results).toHaveCount(1);
+        await browserExpect(chat.locator('[data-workspace-window-drop-layer] > *')).toHaveCount(0);
+        await page.mouse.move(peerX, peerY, { steps: 16 });
+        await indicator.waitFor();
+        await browserExpect(results).toHaveCount(0);
+
+        markPhase('previewing the right half inside the widened split area');
+        await page.mouse.move(pane.x + pane.width * 0.7, pane.y + pane.height / 2, { steps: 16 });
+        await browserExpect(right).toHaveText('Open new window right');
+        await browserExpect.poll(async () => (await right.boundingBox())?.x).toBeCloseTo(splitX, 0);
+        const preview = await right.boundingBox();
+        if (!preview) throw new Error('Missing right split preview.');
+        expect(Math.abs(preview.x + preview.width - (pane.x + pane.width))).toBeLessThanOrEqual(8);
+      } finally {
+        await page.mouse.up();
+      }
+
+      await browserExpect(page.locator(WINDOW_SELECTOR)).toHaveCount(3);
+      const addedId = (await workspaceWindowIds(page)).find((id) => !originalIds.includes(id));
+      if (!addedId) throw new Error('Missing new Chat window.');
+      await conversationPanel(page, addedId).getByText('echo:new-pane', { exact: true }).waitFor();
+      const added = await page.locator(`[data-workspace-window-id="${addedId}"]`).boundingBox();
+      if (!added) throw new Error('Missing new Chat geometry.');
+      expect(Math.abs(added.x - splitX)).toBeLessThanOrEqual(1);
+      expect(added.y).toBe(pane.y);
+      await browserExpect(results).toHaveCount(0);
+    });
+  });
+
   test('drags Chat onto any window, enforces split geometry, and persists pointer resizing', async () => {
     await withChromiumFixture('workspace-window-native-dnd-resize', async (fixture, markPhase) => {
       await fixture.page.setViewportSize({ width: 1440, height: 900 });

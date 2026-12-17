@@ -185,6 +185,7 @@ async function verifySidebarDragLayer(page: Page, chatId: string): Promise<void>
     await page.mouse.move(x, y, { steps: 5 });
     await page.locator('[data-workspace-window-drop-layer]').first().waitFor();
     expect(await pointBelongsToChatList(page, x, y)).toBe(true);
+    expect(await page.locator('[data-workspace-window-drop-layer] > *').count()).toBe(0);
     expect(await page.locator('[data-workspace-window-drop-result]').count()).toBe(0);
   } finally {
     await page.keyboard.press('Escape');
