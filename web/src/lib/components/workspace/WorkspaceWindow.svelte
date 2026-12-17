@@ -18,8 +18,8 @@
 	import { resolveWorkspaceWindowCenterDropResult } from '$lib/workspace/window-dnd.svelte.js';
 	import { resolveWorkspaceChatSwap } from '$lib/workspace/workspace-chat-placement.js';
 	import {
-		WORKSPACE_WINDOW_DROP_ZONES,
-		type WorkspaceWindowDropZonePresentation,
+		WINDOW_DROP_RESULT_INSETS,
+		type WorkspaceWindowDropZone,
 	} from '$lib/workspace/window-drop-geometry.js';
 	import type { RenderedPortablePresentation } from '$lib/workspace/visible-presentations.js';
 	import type { SurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
@@ -129,12 +129,11 @@
 			? resolveChatSwap(dnd.payload.chatId)
 			: null,
 	);
-	const activeResultInset = $derived(
-		activeDropTarget
-			? (WORKSPACE_WINDOW_DROP_ZONES.find((entry) => entry.zone === activeDropTarget.zone)
-					?.resultInsetClass ?? null)
-			: null,
+	const existingChat = $derived(
+		activeDropTarget && dnd.payload?.kind === 'chat' && dnd.hasChatPlacement(dnd.payload.chatId),
 	);
+	const resultZone = $derived(existingChat ? 'center' : activeDropTarget?.zone);
+	const blockedReason = $derived(existingChat ? undefined : activeDropTarget?.blockedReason);
 	const dropLayerInsetClass = $derived.by(() => {
 		if (dnd.payload?.kind === 'chat') return 'inset-0';
 		return 'inset-x-0 bottom-0';
@@ -148,8 +147,8 @@
 		return resolveWorkspaceChatSwap(snapshot, chatId, workspaceWindow.id);
 	}
 
-	function dropZoneLabel(zone: WorkspaceWindowDropZonePresentation): string {
-		switch (zone.zone) {
+	function dropZoneLabel(zone: WorkspaceWindowDropZone): string {
+		switch (zone) {
 			case 'top':
 				return m.workspace_open_new_window_above();
 			case 'bottom':
@@ -165,7 +164,7 @@
 
 	function resultLabel(): string {
 		if (!activeDropTarget) return '';
-		switch (activeDropTarget.blockedReason) {
+		switch (blockedReason) {
 			case 'same-window':
 				return m.workspace_drop_zone_same_window();
 			case 'too-small':
@@ -176,7 +175,7 @@
 				return m.workspace_drop_zone_exit_fullscreen();
 		}
 		if (chatSwap) return m.workspace_drop_zone_swap_chats();
-		if (dnd.payload?.kind === 'chat' && dnd.hasChatPlacement(dnd.payload.chatId)) {
+		if (existingChat) {
 			return m.workspace_show_existing_chat();
 		}
 		if (
@@ -186,13 +185,12 @@
 		) {
 			return m.workspace_drop_zone_replace_chat();
 		}
-		const zone = WORKSPACE_WINDOW_DROP_ZONES.find((entry) => entry.zone === activeDropTarget.zone);
-		return zone ? dropZoneLabel(zone) : '';
+		return dropZoneLabel(activeDropTarget.zone);
 	}
 
 	function dropResultClass(): string {
-		if (activeDropTarget?.blockedReason) return 'border-destructive/50 bg-destructive/15';
-		if (activeDropTarget?.zone === 'center') return 'border-accent/50 bg-accent/20';
+		if (blockedReason) return 'border-destructive/50 bg-destructive/15';
+		if (resultZone === 'center') return 'border-accent/50 bg-accent/20';
 		return 'border-primary/50 bg-primary/20';
 	}
 
@@ -281,9 +279,7 @@
 	data-workspace-window-current={isCurrent ? 'true' : undefined}
 	data-workspace-window-active-surface={workspaceWindow.tabs.activeId}
 	class={cn(
-		'absolute z-0 flex min-h-0 min-w-0 flex-col overflow-hidden bg-background',
-		isCurrent && 'z-10',
-		dnd.isDragging && 'z-50',
+		'absolute flex min-h-0 min-w-0 flex-col overflow-hidden',
 		!isVisible && 'hidden',
 	)}
 	{style}
@@ -298,108 +294,104 @@
 	}}
 	oncontextmenucapture={() => workspace.commitWindowPointerInteraction(workspaceWindow.id)}
 	ondragover={(event) => dnd.handleWindowDragOver(workspaceWindow.id, event)}
-	ondragleave={(event) => dnd.handleWindowDragLeave(event)}
+	ondragleave={(event) => dnd.handleWindowDragLeave(workspaceWindow.id, event)}
 	ondrop={(event) => void handleDrop(event)}
 >
-	<WorkspaceWindowTitleBar
-		{workspaceWindow}
-		{labelFor}
-		{dnd}
-		{isCurrent}
-		{surfaceMenuItems}
-		{titlebarMetrics}
-	/>
 	<div
 		class={cn(
-			'relative min-h-0 flex-1 overflow-hidden',
-			hasLeftSeparator && 'any-pointer-coarse:ml-3',
-			hasRightSeparator && 'any-pointer-coarse:mr-3',
+			'relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background',
+			isCurrent ? 'z-10' : 'z-0',
 		)}
-		data-workspace-window-content={workspaceWindow.id}
 	>
-		{#if chatSurface}
-			<div
-				data-workspace-surface-id={chatSurface.id}
-				id={`${workspaceWindow.id}-panel-${chatSurface.id}`}
-				role="tabpanel"
-				tabindex="-1"
-				aria-labelledby={`${workspaceWindow.id}-tab-${chatSurface.id}`}
-				inert={!chatIsActive}
-				aria-hidden={!chatIsActive}
-				class="absolute inset-0"
-				class:invisible={!chatIsActive}
-				class:pointer-events-none={!chatIsActive}
-				onfocusin={() => workspace.noteSurfaceFocus(chatSurface.id)}
-			>
-				{#if chatIsActive && activeChat && activePanel && (isVisible || retainedInThisWindow)}
-					{#key activePanel}
-						{const panel = activePanel}
-						{const surfaceId = chatSurface.id}
-						{const initialChat = activeChat}
-						{const panelChat = $derived(activeChat?.id === panel.chatId ? activeChat : initialChat)}
-						<ConversationPanel
-							{surfaceId}
-							chat={panelChat}
-							{panel}
-							isCommandOwner={activeSurfaceIsCommandOwner}
-							ownsComposer={activeChatOwnsComposer}
-							isVisible={isVisible && chatIsActive}
-							actions={panelActions}
-							composerInsetPx={activeChatOwnsComposer ? composerInsetPx : 0}
-							composerNotice={activeChatOwnsComposer ? composerNotice : null}
+		<WorkspaceWindowTitleBar
+			{workspaceWindow}
+			{labelFor}
+			{dnd}
+			{isCurrent}
+			{surfaceMenuItems}
+			{titlebarMetrics}
+		/>
+		<div
+			class={cn(
+				'relative min-h-0 flex-1 overflow-hidden',
+				hasLeftSeparator && 'any-pointer-coarse:ml-3',
+				hasRightSeparator && 'any-pointer-coarse:mr-3',
+			)}
+			data-workspace-window-content={workspaceWindow.id}
+		>
+			{#if chatSurface}
+				<div
+					data-workspace-surface-id={chatSurface.id}
+					id={`${workspaceWindow.id}-panel-${chatSurface.id}`}
+					role="tabpanel"
+					tabindex="-1"
+					aria-labelledby={`${workspaceWindow.id}-tab-${chatSurface.id}`}
+					inert={!chatIsActive}
+					aria-hidden={!chatIsActive}
+					class="absolute inset-0"
+					class:invisible={!chatIsActive}
+					class:pointer-events-none={!chatIsActive}
+					onfocusin={() => workspace.noteSurfaceFocus(chatSurface.id)}
+				>
+					{#if chatIsActive && activeChat && activePanel && (isVisible || retainedInThisWindow)}
+						{#key activePanel}
+							{const panel = activePanel}
+							{const surfaceId = chatSurface.id}
+							{const initialChat = activeChat}
+							{const panelChat = $derived(activeChat?.id === panel.chatId ? activeChat : initialChat)}
+							<ConversationPanel
+								{surfaceId}
+								chat={panelChat}
+								{panel}
+								isCommandOwner={activeSurfaceIsCommandOwner}
+								ownsComposer={activeChatOwnsComposer}
+								isVisible={isVisible && chatIsActive}
+								actions={panelActions}
+								composerInsetPx={activeChatOwnsComposer ? composerInsetPx : 0}
+								composerNotice={activeChatOwnsComposer ? composerNotice : null}
+							/>
+						{/key}
+					{:else if isVisible && chatIsActive && (activeChatPresentation === 'loading' || (activeChat && !activePanel))}
+						<ChatLoadingState announcementsEnabled={activeChatIsComposerAnchor} />
+					{:else if isVisible && chatIsActive}
+						<div class="grid h-full place-items-center text-sm text-muted-foreground">
+							<ChatEmptyState />
+						</div>
+					{/if}
+				</div>
+			{/if}
+			{#each windowPresentations as item (`${item.presentation}:${item.surfaceId}`)}
+				{@const surface = snapshot.surfaces[item.surfaceId]}
+				{#if surface}
+					{#key `${item.presentation}:${surface.id}`}
+						<PortableSurfaceFrame
+							{surface}
+							presentation={item.presentation}
+							visible={item.visible}
+							style={surfaceStyle}
+							{onAppendToChatDraft}
+							{onChooseProjectFolder}
+							frameBridge={frameBridge(surface.id)}
 						/>
 					{/key}
-				{:else if isVisible && chatIsActive && (activeChatPresentation === 'loading' || (activeChat && !activePanel))}
-					<ChatLoadingState announcementsEnabled={activeChatIsComposerAnchor} />
-				{:else if isVisible && chatIsActive}
-					<div class="grid h-full place-items-center text-sm text-muted-foreground">
-						<ChatEmptyState />
-					</div>
 				{/if}
-			</div>
-		{/if}
-		{#each windowPresentations as item (`${item.presentation}:${item.surfaceId}`)}
-			{@const surface = snapshot.surfaces[item.surfaceId]}
-			{#if surface}
-				{#key `${item.presentation}:${surface.id}`}
-					<PortableSurfaceFrame
-						{surface}
-						presentation={item.presentation}
-						visible={item.visible}
-						style={surfaceStyle}
-						{onAppendToChatDraft}
-						{onChooseProjectFolder}
-						frameBridge={frameBridge(surface.id)}
-					/>
-				{/key}
-			{/if}
-		{/each}
+			{/each}
+		</div>
 	</div>
 	{#if dnd.isDragging && (!dnd.hasChatDropTarget(workspaceWindow.id) || activeDropTarget)}
 		<div
-			class={cn('pointer-events-auto absolute z-50', dropLayerInsetClass)}
+			class={cn('pointer-events-auto absolute z-45', dropLayerInsetClass)}
 			style:top={dropLayerTopPx === undefined ? undefined : `${dropLayerTopPx}px`}
 			data-workspace-window-drop-layer={workspaceWindow.id}
-			role="status"
-			aria-label={m.workspace_window_drop_target()}
 		>
-			{#each WORKSPACE_WINDOW_DROP_ZONES as dropZone (dropZone.zone)}
+			{#if resultZone}
 				<div
-					data-workspace-window-drop-zone={dropZone.zone}
-					class={cn(
-						'absolute rounded-md border border-dashed border-primary/20 bg-primary/[0.04] transition-all duration-150',
-						dropZone.hitInsetClass,
-						activeDropTarget?.zone === dropZone.zone &&
-							'border-solid border-primary/40 bg-primary/10',
-					)}
-				></div>
-			{/each}
-			{#if activeDropTarget && activeResultInset}
-				<div
-					data-workspace-window-drop-result
+					data-workspace-window-drop-result={resultZone}
+					role="status"
+					aria-label={m.workspace_window_drop_target()}
 					class={cn(
 						'pointer-events-none absolute flex items-center justify-center rounded-lg border-2 transition-all duration-150',
-						activeResultInset,
+						WINDOW_DROP_RESULT_INSETS[resultZone],
 						dropResultClass(),
 					)}
 				>

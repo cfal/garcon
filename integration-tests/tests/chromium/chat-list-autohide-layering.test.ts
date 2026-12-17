@@ -191,6 +191,28 @@ describe('Chromium chat-list autohide layering', () => {
 
           markPhase('dismissing from actual workspace content');
           await collapsePanel(fixture.page, dock);
+
+          markPhase('keeping the sidebar above workspace drop targets during a drag');
+          const { page } = fixture;
+          const edgeX = dock === 'left' ? 4 : page.viewportSize()!.width - 4;
+          await page.mouse.move(edgeX, 200);
+          await waitForPanelHidden(page, false);
+          const row = page.locator(`[data-sidebar-virtual-row="${chatId}"]`);
+          await row.hover();
+          const box = (await row.boundingBox())!;
+          const x = box.x + box.width / 2;
+          const y = box.y + box.height / 2 + 16;
+          await page.mouse.down();
+          try {
+            await page.mouse.move(x, y, { steps: 5 });
+            await page.locator('[data-workspace-window-drop-layer]').first().waitFor();
+            expect(await pointBelongsToChatList(page, x, y)).toBe(true);
+            expect(await page.locator('[data-workspace-window-drop-result]').count()).toBe(0);
+          } finally {
+            await page.keyboard.press('Escape');
+            await page.mouse.up();
+          }
+
           fixture.assertNoBrowserErrors();
         },
       );

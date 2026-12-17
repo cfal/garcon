@@ -679,7 +679,7 @@ async function dragChatToWindow(
   const sourceY = sourceBox.y + sourceBox.height / 2;
   const targetKind = input.target ?? 'right';
   const targetX =
-    targetKind === 'right' ? targetBox.x + targetBox.width - 12 : targetBox.x + targetBox.width / 2;
+    targetBox.x + targetBox.width * (targetKind === 'right' ? 0.7 : 0.5);
   const targetY =
     targetKind === 'bottom'
       ? targetBox.y + targetBox.height - 12
@@ -1503,6 +1503,27 @@ describe('Chromium workspace windows', () => {
         .getAttribute('data-workspace-window-id');
       if (!chatWindowId) throw new Error('Missing initial Chat window.');
       const filesWindowId = await canonicalFilesWindowId(fixture.page);
+      markPhase('keeping the composer visible during a sidebar drag');
+      const source = fixture.page.locator(`[data-sidebar-virtual-row="${chatB}"]`);
+      await source.hover();
+      const box = (await source.boundingBox())!;
+      await fixture.page.mouse.down();
+      try {
+        await fixture.page.mouse.move(box.x + box.width / 2 + 24, box.y + box.height / 2, { steps: 4 });
+        await fixture.page.locator('[data-workspace-window-drop-layer]').first().waitFor();
+        expect(await fixture.page.locator('[data-workspace-window-drop-result]').count()).toBe(0);
+        const layers = await fixture.page.locator('[data-composer] textarea[placeholder="Reply..."]').evaluate((editor) => {
+          const rect = editor.getBoundingClientRect();
+          const stack = document.elementsFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+          return stack.filter((el) => el === editor || el.matches('[data-workspace-window-drop-layer], [data-workspace-window-content]'))
+            .map((el) => el === editor ? 'editor' : el.hasAttribute('data-workspace-window-content') ? 'content' : 'shield');
+        });
+        expect(layers).toEqual(['shield', 'editor', 'content']);
+        await fixture.page.keyboard.press('Escape');
+      } finally {
+        await fixture.page.mouse.up();
+      }
+      await fixture.page.locator('[data-workspace-window-drop-layer]').first().waitFor({ state: 'detached' });
       markPhase('verifying canonical separator geometry');
       await verifyChatFilesSeparatorGeometry(
         fixture.page,
