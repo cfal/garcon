@@ -23,6 +23,7 @@ interface SidebarVirtualGeometryUpdate {
 	readonly chatFontScale: number;
 	readonly rowHeight: number | undefined;
 	readonly overscan: number;
+	readonly preserveScrollOffset: boolean;
 }
 
 export class SidebarVirtualChatListController {
@@ -85,7 +86,7 @@ export class SidebarVirtualChatListController {
 		const result = this.#virt.apply({
 			kind: 'update',
 			...nextSource,
-			anchor: normalizedAnchor ? { kind: 'none' } : this.#currentAnchor(),
+			anchor: normalizedAnchor || input.preserveScrollOffset ? { kind: 'none' } : this.#currentAnchor(),
 		});
 		if (result.kind === 'rejected') {
 			console.error(`Sidebar virtualization rejected source geometry: ${result.reason}`);

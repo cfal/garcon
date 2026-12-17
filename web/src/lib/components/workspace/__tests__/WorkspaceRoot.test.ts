@@ -1239,6 +1239,7 @@ describe('WorkspaceRoot', () => {
 			windowDnd.beginChatDrag('chat-a');
 			await fireEvent(destination, positionedDragEvent('dragover', x, y));
 			expect(dropResultText(destination)).toBe(m.workspace_show_existing_chat());
+			expect(destination.querySelector('[data-workspace-window-drop-result="center"]')).toBeTruthy();
 
 			await fireEvent(destination, positionedDragEvent('drop', x, y));
 
@@ -1518,8 +1519,15 @@ describe('WorkspaceRoot', () => {
 				positionedDragEvent('dragstart', 0, 0),
 			);
 			await tick();
+			expect(container.querySelector('[data-workspace-window-drop-layer] > *')).toBeNull();
+			expect(container.querySelector('[data-workspace-window-drop-result]')).toBeNull();
+			const target = container.querySelector<HTMLElement>('[data-workspace-window-id="window-2"]')!;
+			vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100));
+			await fireEvent(target, positionedDragEvent('dragover', 70, 50));
+			expect(container.querySelectorAll('[data-workspace-window-drop-result]')).toHaveLength(1);
+			expect(target.querySelector('[data-workspace-window-drop-result="right"]')).toBeTruthy();
 			expect(
-				container.querySelector<HTMLElement>('[data-workspace-window-drop-layer]')?.style.top,
+				target.querySelector<HTMLElement>('[data-workspace-window-drop-layer]')?.style.top,
 			).toBe(`${height}px`);
 		},
 	);

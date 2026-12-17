@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Page, Request } from 'playwright';
+import { expect as browserExpect } from 'playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -138,6 +139,7 @@ interface RelativeDrag {
 async function previewRelativeDrag(page: Page, input: RelativeDrag): Promise<void> {
   const source = page.locator(`[data-sidebar-virtual-row="${input.sourceId}"]`);
   const target = page.locator(`[data-sidebar-virtual-row="${input.targetId}"]`);
+  const originalOrder = await sidebarOrder(page);
   await source.hover();
   const targetBox = await target.boundingBox();
   if (!targetBox) throw new Error('Missing sidebar drag geometry.');
@@ -150,6 +152,7 @@ async function previewRelativeDrag(page: Page, input: RelativeDrag): Promise<voi
   );
   await page.locator(`[data-sidebar-virtual-row="${input.sourceId}"].opacity-45`).waitFor();
   await page.locator('[data-sidebar-branch-drop-indicator]').waitFor();
+  expect(await sidebarOrder(page)).toEqual(originalOrder);
 }
 
 async function dragRelative(page: Page, input: RelativeDrag): Promise<ReorderChatResponse> {
@@ -380,6 +383,95 @@ describe('Chromium sidebar chat reorder', () => {
       await expectRelativeDrag(fixture, original, [], {
         sourceId: move.sourceId, targetId: move.targetId, position: 'after',
       });
+    });
+  }, 120_000);
+
+  test('preserves the viewport across moves, cancelled previews and rejected drops', async () => {
+    await withSidebarChromiumFixture('sidebar-overflow-reorder', async (fixture) => {
+      const { page, integration } = fixture;
+      await page.setViewportSize({ width: 1280, height: 640 });
+      await page.addInitScript(seedLocalSettings, {
+        sidebarSortMode: 'manual',
+        sidebarNestDelegatedChats: false,
+      });
+      await createChats(integration, 16);
+      const original = await normalOrder(integration);
+      await page.goto(`${integration.garcon.baseUrl}/chat/${original[0]}`);
+      const viewport = page.locator('[data-scroll-area-viewport]').filter({
+        has: page.locator('[data-sidebar-virtual-list]'),
+      });
+      await page.locator(CHAT_ROW_SELECTOR).first().waitFor();
+      expect(await viewport.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+      const [sourceId, secondId, thirdId] = original;
+      const moved = moveRelative(original, { sourceId, targetId: thirdId, position: 'after' });
+      const moves = [
+        { edge: 'bottom', targetId: thirdId, expected: moved },
+        { edge: 'top', targetId: secondId, expected: original },
+      ] as const;
+      for (const { edge, targetId, expected } of moves) {
+        const [refresh] = await Promise.all([
+          page.waitForResponse((response) =>
+            response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/v1/chats',
+          ),
+          dragRelative(page, { sourceId, targetId, edge }),
+        ]);
+        await refresh.finished();
+        expect(await normalOrder(integration)).toEqual(expected);
+        await page.waitForFunction(({ selector, prefix }) => {
+          const rows = document.querySelectorAll<HTMLElement>(selector);
+          return prefix.every((id, index) => rows[index]?.dataset.sidebarVirtualRow === id);
+        }, { selector: CHAT_ROW_SELECTOR, prefix: expected.slice(0, 3) });
+        expect(await viewport.evaluate((el) => el.scrollTop)).toBe(0);
+      }
+      expect(capturedReorderRequests(fixture)).toHaveLength(2);
+
+      const row = (id: string) => page.locator(`[data-sidebar-virtual-row="${id}"]`);
+      const topId = original[3];
+      await row(topId).evaluate((row) => row.scrollIntoView({ block: 'start' }));
+      const offset = await viewport.evaluate((el) => el.scrollTop);
+      expect(offset).toBeGreaterThan(0);
+      const before = await sidebarOrder(page);
+      const [middleId, neighborId, targetId] = original.slice(8, 11);
+      const noOpDrops = [
+        { id: neighborId, heightFraction: 0.2 },
+        { id: middleId, heightFraction: 0.8 },
+      ];
+      for (const { id, heightFraction } of noOpDrops) {
+        await previewRelativeDrag(page, { sourceId: middleId, targetId, edge: 'bottom' });
+        const box = await row(id).boundingBox();
+        if (!box) throw new Error('Missing original drop position.');
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height * heightFraction, { steps: 12 });
+        await page.locator('[data-sidebar-branch-drop-indicator]').waitFor({ state: 'detached' });
+        await page.mouse.up();
+        await page.locator('.opacity-45[data-sidebar-virtual-row]').waitFor({ state: 'detached' });
+        expect(capturedReorderRequests(fixture)).toHaveLength(2);
+        expect(await sidebarOrder(page)).toEqual(before);
+        expect(await viewport.evaluate((el) => el.scrollTop)).toBe(offset);
+      }
+
+      const release = Promise.withResolvers<void>();
+      await page.route('**/api/v1/chats/reorder', async (route) => {
+        await release.promise;
+        await route.fulfill({ status: 400, json: { error: 'Rejected', errorCode: 'VALIDATION_FAILED' } });
+      }, { times: 1 });
+      await previewRelativeDrag(page, { sourceId: topId, targetId: middleId, edge: 'bottom' });
+      await row(topId).evaluate((row) => row.scrollIntoView({ block: 'start' }));
+      try {
+        await Promise.all([page.waitForRequest(isReorderRequest), page.mouse.up()]);
+        const optimistic = moveRelative(before, { sourceId: topId, targetId: middleId, position: 'after' });
+        await browserExpect.poll(() => sidebarOrder(page)).toEqual(optimistic);
+        expect(await viewport.evaluate((el) => el.scrollTop)).toBe(offset);
+      } finally {
+        release.resolve();
+      }
+      await page.getByText('Failed to reorder chats.', { exact: true }).waitFor();
+      await browserExpect.poll(() => sidebarOrder(page)).toEqual(before);
+      expect(await viewport.evaluate((el) => el.scrollTop)).toBe(offset);
+      expect(capturedReorderRequests(fixture)).toHaveLength(3);
+      expect(await normalOrder(integration)).toEqual(original);
+      fixture.consumeExpectedBrowserErrors([
+        'console.error: Failed to load resource: the server responded with a status of 400 (Bad Request)',
+      ]);
     });
   }, 120_000);
 
