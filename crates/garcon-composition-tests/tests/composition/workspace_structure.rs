@@ -1,3 +1,4 @@
+mod borrow_sites;
 mod comments;
 mod diagnostics;
 mod lifecycle;
