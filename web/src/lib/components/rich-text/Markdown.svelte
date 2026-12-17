@@ -41,13 +41,13 @@
 		blockKatex: MathRenderer,
 	};
 
-	const hostlessFileUrlPrefix = /^file:\/\/\/(?!\/)/i;
+	const hostlessFileUrlPrefix = /^(?:file:\/\/|sandbox:)\/(?!\/)/i;
 	const invalidFileUrlCharacter = /[\\\t\r\n]/;
 	const encodedPathSeparator = /%(?:2f|5c)/i;
 
 	function pathFromFileUrl(href: string | undefined): string | undefined {
 		if (!href || !hostlessFileUrlPrefix.test(href)) return;
-		return href.slice('file://'.length);
+		return href.replace(hostlessFileUrlPrefix, '/');
 	}
 
 	const sanitizeMarkdownUrl: SanitizeUrlFn = (url, context) => {

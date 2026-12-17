@@ -148,6 +148,8 @@ describe('ConversationMessage file links', () => {
 		{ href: 'file:///workspace/', relativePath: '.' },
 		{ href: 'file:///workspace/build.v1', relativePath: 'build.v1' },
 		{ href: 'file:///workspace/shared/preview%20one.png', relativePath: 'shared/preview one.png' },
+		{ href: 'sandbox:/mnt/data/report%20one.pdf', root: '/mnt/data', relativePath: 'report one.pdf' },
+		{ href: 'SANDBOX:/workspace/src/main.ts#L42', relativePath: 'src/main.ts', line: 42 },
 		{ href: 'FILE:///workspace/src/main.ts#L42', relativePath: 'src/main.ts', line: 42 },
 		{ href: 'file:///workspace/report%23v1%3F.md#L7', relativePath: 'report#v1?.md', line: 7 },
 		{ href: 'file:///workspace/report.md?ref=a%5Cb%2Fc#L7', relativePath: 'report.md', line: 7 },
@@ -436,6 +438,7 @@ describe('ConversationMessage local images', () => {
 		['capture.png', 'project/capture.png'],
 		['/worker/shared/capture.png', 'shared/capture.png'],
 		['file:///worker/shared/capture%20%231.png', 'shared/capture #1.png'],
+		['sandbox:/worker/shared/capture.png', 'shared/capture.png'],
 	])(
 		'loads %s from the owning executor, not the selected Local executor',
 		async (href, filePath) => {
@@ -490,7 +493,12 @@ describe('ConversationMessage local images', () => {
 		expect(screen.getByRole('alert').textContent).toContain('valid file path');
 	});
 
-	it.each(['/outside/capture.png', '../../capture.png', 'file:///workspace/../outside.png'])(
+	it.each([
+		'/outside/capture.png',
+		'../../capture.png',
+		'file:///workspace/../outside.png',
+		'sandbox:/workspace/../outside.png',
+	])(
 		'does not request an image outside the configured root: %s',
 		async (href) => {
 			render(ConversationMessageHost, {
