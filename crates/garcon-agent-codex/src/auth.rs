@@ -1,8 +1,10 @@
 use std::{
     cell::{Cell, RefCell},
+    error::Error,
     ffi::OsStr,
     io,
     process::Stdio,
+    rc::Rc,
     time::Duration,
 };
 
@@ -11,7 +13,8 @@ use base64::{
     Engine, alphabet,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
+use garcon_agents_common::shared::shared_probe::{shared_probe, wait_unless_aborted, InFlightProbes};
+use garcon_base::event_loop::spawn_started;
 use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
@@ -34,6 +37,9 @@ use crate::{
 
 const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 const AUTH_STATUS_ERROR_OUTPUT_LIMIT: usize = 1_000;
+const AUTH_PROBE: &str = "codex-auth";
+
+type ProbeEnvironment = Rc<dyn Fn() -> IndexMap<String, String>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -77,20 +83,42 @@ impl CodexAuthStatus {
     }
 }
 
-pub(crate) struct CodexAuthStatusResolver {
+struct AuthProbeState {
     config: CodexConfig,
     cached: RefCell<Option<CodexAuthStatus>>,
     generation: Cell<u64>,
     probe_timeout: Duration,
+    environment: ProbeEnvironment,
+    inflight: InFlightProbes<CodexAuthStatus>,
+    /// A probe already waited out `probe_timeout`. Later reads return that
+    /// timeout at once while at most one probe keeps retrying.
+    timed_out: Cell<bool>,
+}
+
+pub(crate) struct CodexAuthStatusResolver {
+    state: Rc<AuthProbeState>,
 }
 
 impl CodexAuthStatusResolver {
     pub(crate) fn new(config: CodexConfig, probe_timeout: Option<Duration>) -> Self {
+        Self::with_environment(config, probe_timeout, Rc::new(super::app_server::cli_process::process_environment))
+    }
+
+    pub(crate) fn with_environment(
+        config: CodexConfig,
+        probe_timeout: Option<Duration>,
+        environment: ProbeEnvironment,
+    ) -> Self {
         Self {
-            config,
-            cached: RefCell::default(),
-            generation: Cell::new(0),
-            probe_timeout: probe_timeout.unwrap_or(AUTH_STATUS_TIMEOUT),
+            state: Rc::new(AuthProbeState {
+                config,
+                cached: RefCell::default(),
+                generation: Cell::new(0),
+                probe_timeout: probe_timeout.unwrap_or(AUTH_STATUS_TIMEOUT),
+                environment,
+                inflight: Rc::default(),
+                timed_out: Cell::new(false),
+            }),
         }
     }
 
@@ -103,7 +131,7 @@ impl CodexAuthStatusResolver {
     }
 
     async fn current_or_load(&self, signal: &CancellationToken) -> ExecutorResult<CodexAuthStatus> {
-        let cached = self.cached.borrow().clone();
+        let cached = self.state.cached.borrow().clone();
         match cached {
             Some(status) => Ok(status),
             None => self.load(signal).await,
@@ -119,8 +147,9 @@ impl CodexAuthStatusResolver {
     }
 
     pub(crate) fn invalidate(&self) {
-        self.cached.take();
-        self.generation.set(self.generation.get() + 1);
+        self.state.cached.take();
+        self.state.generation.set(self.state.generation.get() + 1);
+        self.state.timed_out.set(false);
     }
 
     pub(crate) async fn for_exec(
@@ -128,20 +157,99 @@ impl CodexAuthStatusResolver {
         signal: &CancellationToken,
     ) -> ExecutorResult<CodexAuthStatus> {
         check_aborted(signal)?;
-        if self.config.codex_api_key()?.is_some() {
+        if self.state.config.codex_api_key()?.is_some() {
             return Ok(CodexAuthStatus::new(CodexAuthKind::ApiKey, String::new()));
         }
         self.current_or_load(signal).await
     }
 
     async fn load(&self, signal: &CancellationToken) -> ExecutorResult<CodexAuthStatus> {
-        let generation = self.generation.get();
-        let status = get_codex_auth_status(&self.config, Some(signal), self.probe_timeout).await?;
-        if self.generation.get() == generation {
-            self.cached.replace(Some(status.clone()));
+        if self.state.timed_out.get() {
+            kick_auth_retry(&self.state);
+            return Err(auth_timeout(self.state.probe_timeout).into());
         }
-        Ok(status)
+        let generation = self.state.generation.get();
+        let status = auth_probe(&self.state, Some(signal)).await;
+        match &status {
+            Ok(status) => {
+                self.state.timed_out.set(false);
+                if self.state.generation.get() == generation {
+                    self.state.cached.replace(Some(status.clone()));
+                }
+            }
+            Err(error) if is_auth_timeout(error.as_ref()) && self.state.generation.get() == generation => {
+                self.state.timed_out.set(true);
+                kick_auth_retry(&self.state);
+            }
+            Err(_) => {}
+        }
+        status
     }
+}
+
+fn auth_timeout(timeout: Duration) -> AgentIntegrationError {
+    AgentIntegrationError::new(
+        Code::TIMEOUT,
+        format!(
+            "Codex authentication check timed out after {}ms.",
+            timeout.as_millis()
+        ),
+        true,
+        None,
+    )
+}
+
+fn is_auth_timeout(error: &(dyn Error + 'static)) -> bool {
+    error
+        .downcast_ref::<AgentIntegrationError>()
+        .is_some_and(|error| error.code == Code::TIMEOUT)
+}
+
+fn probe_key(generation: u64) -> String {
+    format!("{AUTH_PROBE}-{generation}")
+}
+
+fn auth_probe(
+    state: &Rc<AuthProbeState>,
+    signal: Option<&CancellationToken>,
+) -> impl std::future::Future<Output = ExecutorResult<CodexAuthStatus>> {
+    let config = state.config.clone();
+    let timeout = state.probe_timeout;
+    let environment = Rc::clone(&state.environment);
+    let signal = signal.cloned();
+    let key = probe_key(state.generation.get());
+    shared_probe(&state.inflight, &key, move || {
+        Box::pin(async move {
+            get_auth_status_with_environment(&config, signal.as_ref(), timeout, || environment())
+                .await
+        })
+    })
+}
+
+/// One follow-up probe after a timeout. Callers do not wait for it. A result
+/// from an older generation (an `invalidate` in between) is dropped.
+fn kick_auth_retry(state: &Rc<AuthProbeState>) {
+    let generation = state.generation.get();
+    if state.inflight.borrow().contains_key(&probe_key(generation)) {
+        return;
+    }
+    let state = Rc::clone(state);
+    let probe = auth_probe(&state, None);
+    spawn_started(async move {
+        match probe.await {
+            Ok(status) if state.generation.get() == generation => {
+                state.timed_out.set(false);
+                state.cached.replace(Some(status));
+            }
+            Err(error) if is_auth_timeout(error.as_ref()) && state.generation.get() == generation => {
+                state.timed_out.set(true);
+            }
+            Err(_) if state.generation.get() == generation => {
+                state.timed_out.set(false);
+            }
+            _ => {}
+        }
+    });
 }
 
 pub(crate) async fn get_codex_auth_status(
