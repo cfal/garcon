@@ -3,6 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use super::local_executor::EXECUTOR_FILE_NAME;
 use crate::config::{ServerConfig, WEB_BUILD_ARCHIVE, initialize_server_config, is_help_requested};
 
 pub struct ControllerStartup(pub(super) Result<Option<ServerConfig>, String>);
@@ -40,17 +41,15 @@ fn prepare(args: &[String]) -> Result<Option<ServerConfig>, Box<dyn Error>> {
                 .into(),
         );
     }
-    let server_root = install_root()?;
-    Ok(Some(initialize_server_config(
-        args,
-        &server_root.to_string_lossy(),
-    )?))
-}
-
-fn install_root() -> std::io::Result<PathBuf> {
     let executable = std::env::current_exe()?;
-    let cwd = std::env::current_dir()?;
-    Ok(discover_root(&executable, &cwd))
+    #[cfg(target_os = "macos")]
+    let executable = executable.canonicalize()?;
+    let server_root = discover_root(&executable, &std::env::current_dir()?);
+    let mut config = initialize_server_config(args, &server_root.to_string_lossy())?;
+    if cfg!(target_os = "macos") && config.executor_binary.is_none() {
+        config.executor_binary = Some(executable.with_file_name(EXECUTOR_FILE_NAME));
+    }
+    Ok(Some(config))
 }
 
 fn discover_root(executable: &Path, cwd: &Path) -> PathBuf {

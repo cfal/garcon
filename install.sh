@@ -22,13 +22,27 @@ install_garcon() {
     *) die "$usage" ;;
   esac
   [ "$#" -le 2 ] || die "$usage"
-  [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || die 'Prebuilt bundles require Linux x86-64.'
-  libc=${2:-}
-  if [ -z "$libc" ]; then
-    libc=glibc
-    if ldd --version 2>&1 | grep -qi musl; then libc=musl; fi
-  fi
-  case "$libc" in glibc|musl) ;; *) die "$usage" ;; esac
+  arch=$(uname -m)
+  case "$(uname -s)-$arch" in
+    Linux-x86_64)
+      libc=${2:-}
+      if [ -z "$libc" ]; then
+        libc=glibc
+        if ldd --version 2>&1 | grep -qi musl; then libc=musl; fi
+      fi
+      case "$libc" in glibc|musl) ;; *) die "$usage" ;; esac
+      platform=linux-x86_64-$libc
+      label="Linux x86-64 $libc"
+      move=-Tf
+      ;;
+    Darwin-arm64)
+      [ "$#" -le 1 ] || die 'The libc option is only supported on Linux.'
+      platform=darwin-$arch
+      label="macOS $arch"
+      move=-hf
+      ;;
+    *) die 'Prebuilt bundles require Linux x86-64 or Apple Silicon macOS (arm64).' ;;
+  esac
 
   root=${HOME:?}/.local/share/garcon
   bin=$HOME/.local/bin
@@ -51,21 +65,18 @@ install_garcon() {
   trap 'rm -rf "$stage"' EXIT
   trap 'exit 1' HUP INT TERM
   download "$source/SHA256SUMS" "$stage/SHA256SUMS"
-  if [ "$channel" = stable ]; then
-    pattern='garcon-v[0-9]+[.][0-9]+[.][0-9]+-linux-x86_64'
-  else
-    pattern='garcon-v[0-9]+[.][0-9]+[.][0-9]+-[0-9a-f]{8}-linux-x86_64'
-  fi
-  matches=$(LC_ALL=C grep -E "^[0-9a-f]{64}  $pattern-${libc}[.]tar[.]gz$" "$stage/SHA256SUMS") ||
-    die "No Linux x86-64 $libc bundle available for $channel."
+  pattern='garcon-v[0-9]+[.][0-9]+[.][0-9]+'
+  if [ "$channel" = canary ]; then pattern=$pattern'-[0-9a-f]{8}'; fi
+  matches=$(LC_ALL=C grep -E "^[0-9a-f]{64}  $pattern-${platform}[.]tar[.]gz$" "$stage/SHA256SUMS") ||
+    die "No $label bundle available for $channel."
   # shellcheck disable=SC2086 # Splits the validated fields to reject multiple matches.
   set -- $matches
-  [ "$#" -eq 2 ] || die "Ambiguous $channel checksums for $libc."
+  [ "$#" -eq 2 ] || die "Ambiguous $channel checksums for $label."
   digest=$1
   archive=$2
   if [ "$channel" = stable ]; then
     version=${archive#garcon-}
-    source=$releases/download/${version%%-linux-*}
+    source=$releases/download/${version%%-*}
   fi
 
   target=$root/versions/${archive%.tar.gz}-$digest
@@ -73,7 +84,10 @@ install_garcon() {
   if [ ! -d "$bundle" ]; then
     echo "Downloading $archive"
     download "$source/$archive" "$stage/archive"
-    actual=$(sha256sum < "$stage/archive")
+    case "$platform" in
+      darwin-*) actual=$(shasum -a 256 < "$stage/archive") ;;
+      *) actual=$(sha256sum < "$stage/archive") ;;
+    esac
     [ "${actual%% *}" = "$digest" ] || die "Checksum mismatch for $archive"
     mkdir "$stage/bundle"
     tar -xzf "$stage/archive" -C "$stage/bundle"
@@ -84,13 +98,13 @@ install_garcon() {
     [ -f "$bundle/bin/$name" ] && [ -x "$bundle/bin/$name" ] || die "Missing executable bin/$name"
   done
   [ -f "$bundle/bin/garcon-web.tar" ] && [ -s "$bundle/bin/garcon-web.tar" ] && [ ! -e "$bundle/web" ] || die 'Missing web app'
-  if [ "$bundle" != "$target" ]; then mv -T "$bundle" "$target"; fi
+  if [ "$bundle" != "$target" ]; then mv "$move" "$bundle" "$target"; fi
 
   for name in $commands; do
     if [ ! -L "$bin/$name" ]; then ln -s "$root/current/bin/$name" "$bin/$name"; fi
   done
   ln -s "$target" "$stage/current"
-  mv -Tf "$stage/current" "$root/current"
+  mv "$move" "$stage/current" "$root/current"
   echo "Installed ${archive%.tar.gz} ($channel)"
   case ":${PATH}:" in
     *:"$bin":*) ;;

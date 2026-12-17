@@ -90,6 +90,13 @@ It still uses host programs such as Git, a shell and enabled provider CLIs.
 See [Static Linux Executor](../executor/static-linux.md) for toolchain
 setup and deployment in both dial directions.
 
+On Apple Silicon, run `bun run build` followed by
+`bash scripts/build-darwin.sh` to stage the same server layout in `dist/rust`
+and the standalone executor in `dist/darwin-executor`. Run
+`bun scripts/packaged-worker-probe.js` and `bun run build-exe:smoke` to
+exercise the bundle. See [server installation](../releases.md#server-installer)
+for macOS signing limitations.
+
 Shipped binaries use the `dist` profile in [Cargo.toml](../../Cargo.toml): release
 with thin LTO and one codegen unit, unwinding kept for panic containment, and
 debug info and symbol stripping at the release defaults, so backtraces still

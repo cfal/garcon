@@ -11,11 +11,14 @@ flowchart LR
   Version --> Web[Build web app once]
   Web --> Glibc[Static glibc binaries]
   Web --> Musl[Static musl binaries]
+  Web --> Darwin[Apple Silicon binaries]
   Version --> Native[Native platform gates/builds]
   Glibc --> Assets[Verify and package same-run artifacts]
   Musl --> Assets
+  Darwin --> Assets
   Native --> Assets
-  Assets --> Draft[Checksums, attestations, draft]
+  Assets --> Install[Install and start on Apple Silicon]
+  Install --> Draft[Checksums, attestations, draft]
   Draft --> Human[Human publication]
   Human --> Docker[Resolve source, reuse/build commit image]
   Docker --> Smoke[Native amd64 and arm64 smokes]
@@ -58,14 +61,18 @@ flowchart LR
 
 The Cargo workspace and packaging commands use the repository root.
 Packaging stages artifacts under `dist/`. Build Executable shares one web build
-across two parallel Cargo jobs. Each job builds all three binaries once, checks
-their ELF headers, stages the standalone executor from the same build
-and smoke-tests both layouts. On branch pushes and pull requests, the distribution
-suite downloads the glibc bundle and musl executor from that run. It compiles
+across three parallel Cargo jobs. Each builds all three binaries once and
+stages the standalone executor from the same build. Linux jobs verify static
+ELF linkage. The macOS job verifies arm64 Mach-O binaries, code signatures
+and system library dependencies. A second Apple Silicon job runs the installer
+against the assembled stable or Canary downloads, then exercises the CLI,
+web app, managed Local executor and standalone executor. On branch pushes
+and pull requests, the distribution suite downloads the glibc bundle and
+musl executor from that run. It compiles
 only the IPC and evaluator test probes. The separate Rust Parity workflow keeps its workspace
 tests and release-profile builds.
 
-The draft contains 13 assets. Both Linux x86-64 downloads are built for
+The draft contains 15 assets. Both Linux x86-64 downloads are built for
 `glibc` and `musl`. Prefer glibc on glibc hosts. Use musl on Alpine. Both
 variants link statically. Both the full bundle and the standalone executor
 include `bundle-manifest.json` with the version, tag, repository, source commit,
@@ -79,8 +86,12 @@ may still need matching shared libraries for hostname and account lookups.
   bundled `garcon-executor` as its Local executor and needs no Bun or Node. The bundle is smoke-tested with Bun absent from PATH.
 - `garcon-executor-v<version>-linux-x86_64-<libc>.tar.gz`: the statically linked
   Linux x64 executor with its `.sha256` file and LICENSE.
-- There is no Windows or macOS server download; Windows downloads return with
-  the native Windows build.
+- `garcon-v<version>-darwin-arm64.tar.gz` and
+  `garcon-executor-v<version>-darwin-arm64.tar.gz` provide the same two
+  layouts on Apple Silicon. Their manifests record `aarch64-apple-darwin`
+  and dynamic linkage to macOS system libraries. The standalone binary is
+  `garcon-executor-darwin-arm64`.
+- Windows server downloads return with the native Windows build.
 - Six `garcon-native-preview-v<version>-<platform>.zip` files: Linux x64
   (`.deb` and AppImage), Windows x64 (NSIS), macOS arm64 and x64 (DMG), Android
   (universal build-only debug APK), and iOS simulator (original `.app.zip`). Each
@@ -90,10 +101,10 @@ may still need matching shared libraries for hostname and account lookups.
   tracked lockfiles, scripts, and license, not from a dirty working directory.
 - `release-manifest.json`, recording source repository, commit, version, tag,
   payload sizes/hashes, and preview target identities.
-- `SHA256SUMS`, covering the other 12 assets after final packaging.
+- `SHA256SUMS`, covering the other 14 assets after final packaging.
 
-All 13 final files receive GitHub build provenance attestations. Attestations
-are stored by GitHub, not added as a fourteenth asset. Download all assets into
+All 15 final files receive GitHub build provenance attestations. GitHub
+stores the attestations separately. Download all assets into
 an empty directory and verify:
 
 ```bash
@@ -139,22 +150,28 @@ updates/deletions and immutable published releases where available. These are
 repository settings, not protections this workflow can enforce. Docker aliases
 are likewise immutable only by workflow policy; use digest-pinned deployments.
 
-## Linux installer
+## Server installer
 
 Run [install.sh](../install.sh) as the user who will run Garcon. The script
-supports Linux x86-64 and needs a POSIX shell, curl, tar with gzip support,
-sha256sum and standard Linux utilities. No GitHub login is required.
+supports Linux x86-64 and macOS on Apple Silicon. It uses a POSIX shell,
+curl, tar with gzip support and either sha256sum (Linux) or shasum (macOS).
+No GitHub login is required.
+
+On macOS, use a native arm64 terminal. The server binaries retain the
+linker’s ad hoc signatures and have no Developer ID signature or notarization.
+Gatekeeper may block archives downloaded in a browser. The server downloads
+are separate from the desktop preview DMGs.
 
 ```sh
 curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh -o install.sh
 sh install.sh                 # Latest stable release
 sh install.sh canary          # Latest tested main build
-sh install.sh stable musl     # Explicit libc, also accepts glibc
+sh install.sh stable musl     # Linux only, also accepts glibc
 ```
 
-Choose one command after downloading the script. The default is glibc unless
+Choose one command after downloading the script. On Linux, the default is glibc unless
 `ldd --version` identifies musl. The installer reads the channel's `SHA256SUMS`,
-selects exactly one full bundle for that libc and checks its SHA-256 before
+selects exactly one full bundle for the platform and checks its SHA-256 before
 extraction. Stable downloads use the version tag from the selected filename.
 The pre-Rust releases lack these bundles. A missing build or a failed download
 leaves the active version unchanged.
@@ -171,7 +188,8 @@ can be removed. Leave the directory pointed to by `current` in place.
 
 Pushes to `cfal/garcon`'s `main` branch update the existing
 [Canary prerelease](https://github.com/cfal/garcon/releases/tag/canary) after
-both Linux builds, archive smoke tests and **Validate Linux Distribution** pass.
+both Linux builds, the macOS build, archive and installation smoke tests and
+**Validate Linux Distribution** pass.
 New pushes cancel superseded builds. Pull requests verify the archives without
 publishing. A manual **Build Executable** run with `canary` set to `dry-run`
 checks the archives and prints the publication plan with read-only permissions.
@@ -179,14 +197,16 @@ checks the archives and prints the publication plan with read-only permissions.
 The title `Canary (YYYY-MM-DD) at <hash8>` gives the UTC update date and first
 eight characters of the commit. GitHub's original publication date stays fixed.
 The notes give the exact timestamp, full commit and source run. Canary is
-unsigned and unstable. It never becomes GitHub's latest stable release.
+unstable. It never becomes GitHub's latest stable release.
 
 - `garcon-v<version>-<hash8>-linux-x86_64-<libc>.tar.gz` contains the controller,
   managed Local executor, CLI and web archive.
 - `garcon-executor-v<version>-<hash8>-linux-x86_64-<libc>.tar.gz` contains the
   remote executor and CLI.
 
-Choose glibc or musl. Each archive includes LICENSE, binary checksums and
+On Apple Silicon the same archives use `darwin-arm64` in place of
+`linux-x86_64-<libc>`. On Linux choose glibc or musl.
+Each archive includes LICENSE, binary checksums and
 `canary-manifest.json` with the version, full commit, role and target. The
 controller and executor each launch their own [confined evaluator](cli.md#python-evaluator).
 Read [SHA256SUMS](https://github.com/cfal/garcon/releases/download/canary/SHA256SUMS)
