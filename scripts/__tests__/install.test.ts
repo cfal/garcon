@@ -37,7 +37,7 @@ function install(args: string[] = [], libc = 'glibc') {
 
 async function bundle(channel: string, libc: string) {
   const stable = channel === 'stable';
-  const tag = stable ? `v${version}` : channel === 'main' ? 'main-build' : 'canary';
+  const tag = stable ? `v${version}` : 'canary';
   const download = join(home, 'releases/download', tag);
   const manifest = join(stable ? join(home, 'releases/latest/download') : download, 'SHA256SUMS');
   const archive = stable
@@ -67,7 +67,7 @@ const linux = test.skipIf(process.platform !== 'linux' || process.arch !== 'x64'
 
 linux('installs stable by default and switches the full bundle together across channels', async () => {
   const retained = new Map<string, string>();
-  for (const channel of ['stable', 'canary', 'main']) {
+  for (const channel of ['stable', 'canary']) {
     const { archive } = await bundle(channel, 'glibc');
     const args = channel === 'stable' ? [] : [channel];
     const result = install(args);
@@ -127,8 +127,8 @@ linux('rejects the old stable format and incomplete cached bundles', async () =>
   expect(install().exitCode).toBe(0);
   const current = join(home, '.local/share/garcon/current');
   const old = await realpath(current);
-  await bundle('main', 'glibc');
-  expect(install(['main']).exitCode).toBe(0);
+  await bundle('canary', 'glibc');
+  expect(install(['canary']).exitCode).toBe(0);
   await mkdir(join(old, 'web'));
   expect(install().stderr.toString()).toContain('Missing web app');
   await rm(join(old, 'web'), { recursive: true });
@@ -138,7 +138,7 @@ linux('rejects the old stable format and incomplete cached bundles', async () =>
   expect(install().stderr.toString()).toContain('Missing web app');
   await rm(join(old, 'bin/garcon-cli'));
   expect(install().stderr.toString()).toContain('Missing executable bin/garcon-cli');
-  expect(await readFile(join(current, 'bin/garcon-web.tar'), 'utf8')).toBe('main');
+  expect(await readFile(join(current, 'bin/garcon-web.tar'), 'utf8')).toBe('canary');
 });
 
 linux('rejects unsupported architectures before downloading', async () => {

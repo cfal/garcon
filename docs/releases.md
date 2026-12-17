@@ -67,7 +67,9 @@ tests and release-profile builds.
 
 The draft contains 13 assets. Both Linux x86-64 downloads are built for
 `glibc` and `musl`. Prefer glibc on glibc hosts. Use musl on Alpine. Both
-variants link statically. Hosts configured with external glibc NSS modules
+variants link statically. Both the full bundle and the standalone executor
+include `bundle-manifest.json` with the version, tag, repository, source commit,
+artifact kind and libc. Hosts configured with external glibc NSS modules
 may still need matching shared libraries for hostname and account lookups.
 
 - `garcon-v<version>-linux-x86_64-<libc>.tar.gz`: the native Linux x64 server bundle,
@@ -146,8 +148,7 @@ sha256sum and standard Linux utilities. No GitHub login is required.
 ```sh
 curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh -o install.sh
 sh install.sh                 # Latest stable release
-sh install.sh canary          # Daily prerelease
-sh install.sh main            # Latest tested main build
+sh install.sh canary          # Latest tested main build
 sh install.sh stable musl     # Explicit libc, also accepts glibc
 ```
 
@@ -168,69 +169,44 @@ can be removed. Leave the directory pointed to by `current` in place.
 
 ## Rolling Canary
 
-The [Canary prerelease](https://github.com/cfal/garcon/releases/tag/canary)
-publishes the full bundle and the remote executor for each Linux x86-64
-libc, normally once a day. It is unsigned and unstable, and is never GitHub's
-latest release. Use `glibc` by default or `musl` on Alpine. The musl controller, executor and CLI
-use jemalloc through `tikv-jemallocator`. The controller and executor each launch their own
-[confined evaluator](cli.md#python-evaluator) with a separate memory ceiling.
-Each archive includes `LICENSE`, `canary-manifest.json`, and `bin/garcon-cli`. Each binary has a checksum file at the archive root.
+Pushes to `cfal/garcon`'s `main` branch update the existing
+[Canary prerelease](https://github.com/cfal/garcon/releases/tag/canary) after
+both Linux builds, archive smoke tests and **Validate Linux Distribution** pass.
+New pushes cancel superseded builds. Pull requests verify the archives without
+publishing. A manual **Build Executable** run with `canary` set to `dry-run`
+checks the archives and prints the publication plan with read-only permissions.
 
-- `garcon-linux_x86_64-<hash8>-<libc>.tar.gz`: `bin/garcon-controller`,
-  `bin/garcon-executor` for its managed Local executor, and `bin/garcon-web.tar`. Start
-  it with `--without-local-executor` to run agents only on remote executors.
-- `garcon-executor-linux_x86_64-<hash8>-<libc>.tar.gz`: `bin/garcon-executor` and
-  its checksum sidecar. Use it on a remote executor host. The included CLI can
-  access the controller through the worker's local gateway when enabled.
+The title `Canary (YYYY-MM-DD) at <hash8>` gives the UTC update date and first
+eight characters of the commit. GitHub's original publication date stays fixed.
+The notes give the exact timestamp, full commit and source run. Canary is
+unsigned and unstable. It never becomes GitHub's latest stable release.
 
-The tag stays `canary`, but the archive addresses change with the commit. The
-[stable checksum URL](https://github.com/cfal/garcon/releases/download/canary/SHA256SUMS)
-lists the four current archive names and their hashes. Download the archive for your
-role and verify its hash against `SHA256SUMS` before extracting it. For a stable
-install, use a versioned release.
+- `garcon-v<version>-<hash8>-linux-x86_64-<libc>.tar.gz` contains the controller,
+  managed Local executor, CLI and web archive.
+- `garcon-executor-v<version>-<hash8>-linux-x86_64-<libc>.tar.gz` contains the
+  remote executor and CLI.
 
-A scheduled Build Executable run at 06:17 UTC builds main's head and publishes
-it unless the canary already has that commit. A manual run with `canary` set to
-`publish` does the same out of cycle. Pull requests build and verify the
-archives without publishing them. Pushes to main leave the canary unchanged. The
-notes give the built commit and the actual publication time, which can be later
-than the schedule.
+Choose glibc or musl. Each archive includes LICENSE, binary checksums and
+`canary-manifest.json` with the version, full commit, role and target. The
+controller and executor each launch their own [confined evaluator](cli.md#python-evaluator).
+Read [SHA256SUMS](https://github.com/cfal/garcon/releases/download/canary/SHA256SUMS)
+for the current filenames and hashes.
 
-## Rolling main builds
+### Updating and recovering Canary
 
-The [main-build prerelease](https://github.com/cfal/garcon/releases/tag/main-build)
-advances on pushes to `cfal/garcon`'s `main` branch after **Build Executable**
-passes both Linux builds, archive smoke tests and **Validate Linux Distribution**.
-It does not wait for unrelated workflows. A newer commit still building or a
-failed build leaves the last successful download available. The job reuses the
-same run's binaries and the canary archive format, with a separate
-[`SHA256SUMS`](https://github.com/cfal/garcon/releases/download/main-build/SHA256SUMS).
-Both rolling channels are unsigned prereleases.
+The serialized publisher requires an existing mutable prerelease and a
+lightweight `canary` tag. It refuses drafts, unexpected assets, short-hash
+collisions and non-fast-forward updates. It uploads the new archives alongside
+the old ones and stages the new checksums under a commit-specific name. After
+checking the uploaded sizes and digests, it advances the tag, switches
+`SHA256SUMS`, edits the release in place and removes obsolete Canary assets.
+The checksum switch takes two requests. If a download fails during an update,
+fetch the checksum list again and retry.
 
-## Publishing rolling builds
-
-Each publication creates a draft release for the built commit, uploads and
-verifies its assets, deletes the previous release, moves the tag, and publishes
-the draft. The release date and target therefore match the build. Between
-deletion and publication, normally a few seconds, downloads by tag fail.
-Retry them. An interrupted publication leaves either the previous release or none,
-never a partial one, and the next run publishes again because a missing release
-or tag never counts as current. A run refuses to move the tag to a commit that
-does not descend from the current tag. Every publication has a new release
-ID, so link to the release by tag; watchers subscribed to releases are notified
-of each one.
-
-GitHub's documentation does not say whether a draft can be created while a
-published release holds its tag. If creating the draft is refused for that
-reason, the run stops with the previous canary untouched. The remedy is to
-create the draft under a temporary staging tag name and set the `canary` tag
-name when publishing it.
-
-To rehearse publication, manually run Build Executable with `canary` set to
-`dry-run`. A read-only job packs and extracts each archive on its own, runs the
-role's smoke checks, and prints the plan without changing the tag or release.
-The publisher rechecks the verified artifact's inventory and hashes without
-extracting or executing it.
+If publication is interrupted, rerun the failed job with the same verified
+artifacts or let the next successful main push finish the update. Matching
+uploads are reused. Investigate conflicting bytes or unexpected assets before
+retrying. Preserve the release and its tag.
 
 ## Opt-in Linux aarch64 executor verification
 

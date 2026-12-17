@@ -1,5 +1,6 @@
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { version } from '../package.json';
 import { linuxLibcs, sha256File } from './rust-packaging.js';
 
 export const canaryRoles = ['controller', 'executor'];
@@ -7,7 +8,7 @@ export const checksumName = 'SHA256SUMS';
 
 export function canaryArchive(commit, role, libc) {
   const prefix = role === 'controller' ? 'garcon' : 'garcon-executor';
-  return `${prefix}-linux_x86_64-${commit.slice(0, 8)}-${libc}.tar.gz`;
+  return `${prefix}-v${version}-${commit.slice(0, 8)}-linux-x86_64-${libc}.tar.gz`;
 }
 
 export function canaryArchives(commit) {
