@@ -42,7 +42,6 @@ export interface DrawerComposerSelection {
 export class AppShellStore {
 	showSettings = $state(false);
 	scheduledPromptEditor = $state.raw<ScheduledPromptEditorRequest | null>(null);
-	#scheduledPromptReturnFocus: (() => void) | null = null;
 	showScheduledPrompts = $state(false);
 	scheduledPromptFocusId = $state<string | null>(null);
 	showPreambles = $state(false);
@@ -66,6 +65,7 @@ export class AppShellStore {
 	#deleteSelected = createActionSignal();
 	#newChatDialogSeed = createActionSignal();
 	#sidebarSearch = createActionSignal();
+	#scheduledPromptReturnFocus: (() => void) | null = null;
 	#snippetsReturnFocus: (() => void) | null = null;
 	#preamblesReturnFocus: (() => void) | null = null;
 
@@ -94,22 +94,22 @@ export class AppShellStore {
 		this.showOnboardingWizard = false;
 	}
 
-	openScheduledPrompts(focusId: string | null = null): void {
+	#prepareScheduledPrompts(): void {
 		this.dismissSnippets();
+		this.dismissPreambles();
 		this.showSettings = false;
 		this.showOnboardingWizard = false;
-		this.dismissPreambles();
 		this.closeScheduledPrompts();
+	}
+
+	openScheduledPrompts(focusId: string | null = null): void {
+		this.#prepareScheduledPrompts();
 		this.showScheduledPrompts = true;
 		this.scheduledPromptFocusId = focusId;
 	}
 
 	openScheduledPromptEditor(request: ScheduledPromptEditorRequest, returnFocus: () => void): void {
-		this.dismissSnippets();
-		this.dismissPreambles();
-		this.showSettings = false;
-		this.showOnboardingWizard = false;
-		this.closeScheduledPrompts();
+		this.#prepareScheduledPrompts();
 		this.scheduledPromptEditor = request;
 		this.#scheduledPromptReturnFocus = returnFocus;
 	}

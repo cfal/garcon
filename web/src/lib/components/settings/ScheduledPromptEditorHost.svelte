@@ -5,7 +5,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import { scheduledPromptTitle } from '$lib/scheduling/schedule-labels';
 	import { sameSavedTask, type ScheduledPromptEditorRequest } from '$lib/scheduling/scheduled-prompt-editor';
-	import type { ScheduledPrompt, ScheduledPromptDefinitionInput } from '$shared/scheduled-prompts';
+	import type { ScheduledPromptDefinitionInput } from '$shared/scheduled-prompts';
 	import ScheduledPromptDialog from './ScheduledPromptDialog.svelte';
 	import ScheduledPromptSwitch from './ScheduledPromptSwitch.svelte';
 	import ScheduledPromptRemoveDialog from './ScheduledPromptRemoveDialog.svelte';
@@ -17,21 +17,26 @@
 
 	const prompts = getScheduledPrompts();
 	const clock = getMinuteClock();
-	let initial = $state.raw(untrack(() => request.kind === 'edit' ? request.initialPrompt : null));
-	let baseline = $state.raw(untrack(() => initial));
+	const openedPrompt = untrack(() => request.kind === 'edit' ? request.initialPrompt : null);
+	let initial = $state.raw(openedPrompt);
+	let baseline = $state.raw(openedPrompt);
 	let pending = $state<'save' | 'toggle' | 'remove' | null>(null);
 	let error = $state<string | null>(null);
-	const current = $derived(prompts.prompts.find((item) => item.id === baseline?.id));
+	const busy = $derived(pending !== null);
+	const current = $derived(
+		openedPrompt ? prompts.prompts.find((item) => item.id === openedPrompt.id) : undefined,
+	);
 	const stale = $derived(baseline !== null && !sameSavedTask(baseline, current));
 
-	function reload(task: ScheduledPrompt) {
-		initial = task;
-		baseline = task;
+	function reload() {
+		if (!current) return;
+		initial = current;
+		baseline = current;
 		error = null;
 	}
 
 	async function save(definition: ScheduledPromptDefinitionInput) {
-		if (pending || stale) throw new Error(m.scheduled_prompts_stale());
+		if (busy || stale) throw new Error(m.scheduled_prompts_stale());
 		pending = 'save';
 		error = null;
 		try {
@@ -43,7 +48,7 @@
 	}
 
 	async function toggle() {
-		if (!current || pending || stale) return;
+		if (!current || busy || stale) return;
 		pending = 'toggle';
 		error = null;
 		try {
@@ -62,18 +67,18 @@
 	currentTime={clock.currentTime}
 	scheduledPrompt={initial}
 	initialExistingChatId={request.kind === 'create' ? request.initialExistingChatId : null}
-	locked={pending !== null}
+	locked={busy}
 	{stale}
 	onSave={save}
 	{onClose}
 >
 	{#snippet management()}
 		{#if baseline}
-			{#if stale && !pending}
+			{#if stale && !busy}
 				<div role="alert" class="space-y-2 text-sm text-destructive">
 					{#if current}
 						<p>{m.scheduled_prompts_stale()}</p>
-						<Button variant="secondary" onclick={() => current && reload(current)}>
+						<Button variant="secondary" onclick={reload}>
 							{m.scheduled_prompts_reload_task()}
 						</Button>
 					{:else}
@@ -86,14 +91,14 @@
 						title={baseline.name ?? scheduledPromptTitle(baseline.prompt)}
 						enabled={current?.enabled ?? baseline.enabled}
 						toggling={pending === 'toggle'}
-						disabled={pending !== null}
+						disabled={busy}
 						onToggle={toggle}
 					/>
 					<div class="min-w-36 flex-1">
 						<p class="text-sm font-medium">{m.scheduled_prompts_automatic_runs()}</p>
 						<p class="text-xs text-muted-foreground">{m.scheduled_prompts_toggle_immediate()}</p>
 					</div>
-					<Button variant="destructive" disabled={pending !== null} onclick={() => (pending = 'remove')}>
+					<Button variant="destructive" disabled={busy} onclick={() => (pending = 'remove')}>
 						{m.scheduled_prompts_remove()}
 					</Button>
 				</div>

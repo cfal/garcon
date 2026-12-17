@@ -11,6 +11,11 @@
 		exhausted?: boolean;
 		onToggle: () => void;
 	} = $props();
+
+	const hint = $derived.by(() => {
+		if (exhausted) return m.workflow_schedule_exhausted();
+		return enabled ? m.scheduled_prompts_pause_hint() : m.scheduled_prompts_resume_hint();
+	});
 </script>
 
 <button
@@ -19,7 +24,7 @@
 	aria-checked={enabled}
 	aria-label={m.scheduled_prompts_enabled_label({ title })}
 	aria-busy={toggling}
-	title={exhausted ? m.workflow_schedule_exhausted() : enabled ? m.scheduled_prompts_pause_hint() : m.scheduled_prompts_resume_hint()}
+	title={hint}
 	disabled={disabled || toggling || exhausted}
 	onclick={onToggle}
 	class="group inline-flex min-h-11 min-w-11 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-60"
@@ -40,10 +45,9 @@
 					: 'translate-x-0.5 bg-(color:--switch-thumb-unchecked)',
 			)}
 		>
-			{#if toggling}<Loader2
-					class="size-2.5 animate-spin text-muted-foreground"
-					aria-hidden="true"
-				/>{/if}
+			{#if toggling}
+				<Loader2 class="size-2.5 animate-spin text-muted-foreground" aria-hidden="true" />
+			{/if}
 		</span>
 	</span>
 </button>

@@ -10,7 +10,7 @@ import { createPreamblesStore } from '$lib/preambles/preambles-store.svelte';
 import type { ChatListEntry } from '$shared/chat-list';
 import type { ScheduledPrompt, ScheduledPromptsMutationResponse } from '$shared/scheduled-prompts';
 import ScheduledPromptEditorHost from '../ScheduledPromptEditorHost.svelte';
-import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
+import { ScheduledPromptsStore, type ScheduledPromptsStoreDeps } from '$lib/scheduling/scheduled-prompts-store.svelte';
 import ScheduledPromptDialog from '../ScheduledPromptDialog.svelte';
 import { expandSnippet } from '$lib/api/snippets';
 import { ApiMutationOutcomeUnknownError } from '$lib/api/client';
@@ -141,6 +141,15 @@ it('retains fields but blocks click and keyboard retries after unknown creation'
 	expect(screen.getByText('Check Scheduled prompts before creating another.')).toBeTruthy();
 });
 
+function renderEditor(prompt: ScheduledPrompt, mutations: ScheduledPromptsStoreDeps) {
+	prompts = new ScheduledPromptsStore(mutations);
+	prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] });
+	render(ScheduledPromptEditorHost, {
+		request: { kind: 'edit', initialPrompt: prompt }, onClose: vi.fn(),
+	});
+	return screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
+}
+
 it('preserves the draft on pause and blocks stale edits after another client changes the task', async () => {
 	const prompt = existingSchedule();
 	const paused = { ...prompt, enabled: false };
@@ -148,12 +157,7 @@ it('preserves the draft on pause and blocks stale edits after another client cha
 		success: true as const, snapshot: { revision: 2, prompts: [paused], runLog: [] },
 	}));
 	const update = vi.fn();
-	prompts = new ScheduledPromptsStore({ setEnabled, update });
-	prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] });
-	render(ScheduledPromptEditorHost, {
-		request: { kind: 'edit', initialPrompt: prompt }, onClose: vi.fn(),
-	});
-	const input = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
+	const input = await renderEditor(prompt, { setEnabled, update });
 	await fireEvent.input(input, { target: { value: 'Unsaved text' } });
 	const toggle = screen.getByRole('switch');
 	await fireEvent.click(toggle);
@@ -181,12 +185,7 @@ it('does not accept an external edit that overtakes the pause response', async (
 	const pending = Promise.withResolvers<ScheduledPromptsMutationResponse>();
 	const setEnabled = vi.fn(() => pending.promise);
 	const update = vi.fn();
-	prompts = new ScheduledPromptsStore({ setEnabled, update });
-	prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] });
-	render(ScheduledPromptEditorHost, {
-		request: { kind: 'edit', initialPrompt: prompt }, onClose: vi.fn(),
-	});
-	const input = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
+	const input = await renderEditor(prompt, { setEnabled, update });
 	await fireEvent.input(input, { target: { value: 'Unsaved text' } });
 	const toggle = screen.getByRole<HTMLButtonElement>('switch');
 	await fireEvent.click(toggle);
@@ -205,12 +204,7 @@ it('preserves draft fields on a refused resume and guards removal confirmation a
 	const prompt = { ...existingSchedule(), enabled: false, name: 'Saved reminder' };
 	const remove = vi.fn();
 	const setEnabled = vi.fn().mockRejectedValue(new Error('Cannot resume this task'));
-	prompts = new ScheduledPromptsStore({ remove, setEnabled });
-	prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] });
-	render(ScheduledPromptEditorHost, {
-		request: { kind: 'edit', initialPrompt: prompt }, onClose: vi.fn(),
-	});
-	const input = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' });
+	const input = await renderEditor(prompt, { remove, setEnabled });
 	await fireEvent.input(input, { target: { value: '' } });
 	await fireEvent.click(screen.getByRole('switch'));
 	expect(await screen.findByText('Cannot resume this task')).toBeTruthy();

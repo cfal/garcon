@@ -7,9 +7,9 @@
 	import { scheduledPromptTitle } from '$lib/scheduling/schedule-labels';
 	import { sameSavedTask } from '$lib/scheduling/scheduled-prompt-editor';
 
-	let { scheduledPrompt, onRemoved, onClose }: {
+	let { scheduledPrompt, onClose, onRemoved = onClose }: {
 		scheduledPrompt: ScheduledPrompt;
-		onRemoved: () => void;
+		onRemoved?: () => void;
 		onClose: () => void;
 	} = $props();
 	const prompts = getScheduledPrompts();

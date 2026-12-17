@@ -264,7 +264,6 @@
 {#if removePrompt}
 	<ScheduledPromptRemoveDialog
 		scheduledPrompt={removePrompt}
-		onRemoved={() => (removePrompt = null)}
 		onClose={() => (removePrompt = null)}
 	/>
 {/if}
