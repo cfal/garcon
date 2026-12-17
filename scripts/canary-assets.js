@@ -1,19 +1,19 @@
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { version } from '../package.json';
-import { linuxLibcs, sha256File } from './rust-packaging.js';
+import { serverPlatforms, sha256File } from './rust-packaging.js';
 
 export const canaryRoles = ['controller', 'executor'];
 export const checksumName = 'SHA256SUMS';
 
-export function canaryArchive(commit, role, libc) {
+export function canaryArchive(commit, role, suffix) {
   const prefix = role === 'controller' ? 'garcon' : 'garcon-executor';
-  return `${prefix}-v${version}-${commit.slice(0, 8)}-linux-x86_64-${libc}.tar.gz`;
+  return `${prefix}-v${version}-${commit.slice(0, 8)}-${suffix}.tar.gz`;
 }
 
 export function canaryArchives(commit) {
   if (!/^[a-f0-9]{40}$/.test(commit ?? '')) throw new Error('Expected a full canary commit SHA');
-  return linuxLibcs.flatMap(libc => canaryRoles.map(role => canaryArchive(commit, role, libc)));
+  return serverPlatforms.flatMap(({ suffix }) => canaryRoles.map(role => canaryArchive(commit, role, suffix)));
 }
 
 export function canaryBinaryChecksum(binary) {

@@ -170,6 +170,49 @@ jobs:
           path: dist/rust-static-executor/
           if-no-files-found: error
 
+  darwin:
+    needs: [version, web]
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: "1"
+      TMPDIR: /tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.3
+      - uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        with:
+          key: dist-darwin-arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: web-build
+          path: .
+      - name: Build and verify Apple Silicon binaries
+        run: bash scripts/build-darwin.sh
+      - name: Smoke-test the bundle without Bun on PATH
+        run: |
+          bun install --frozen-lockfile
+          bun scripts/packaged-worker-probe.js
+          bun run build-exe:smoke
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: garcon-v${{ needs.version.outputs.version }}-darwin-arm64
+          path: dist/rust/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: garcon-executor-v${{ needs.version.outputs.version }}-darwin-arm64
+          path: dist/darwin-executor/
+          if-no-files-found: error
+
   linux-check:
     name: build-exe
     needs: build-exe
@@ -198,7 +241,7 @@ jobs:
 
   assemble:
     name: Assemble Release Candidate
-    needs: [version, build-exe, native]
+    needs: [version, build-exe, darwin, native]
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -226,10 +269,36 @@ jobs:
           path: release/*
           if-no-files-found: error
 
+  darwin-install:
+    name: Install and start macOS downloads
+    needs: [assemble, canary-verify]
+    if: "!cancelled() && (needs.assemble.result == 'success' || needs.canary-verify.result == 'success')"
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.3
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.assemble.result == 'success' && 'release-candidate' || 'canary-verified-assets' }}
+          path: downloads
+      - name: Verify downloads and run install.sh on Apple Silicon
+        env:
+          TMPDIR: /tmp
+          CHANNEL: ${{ needs.assemble.result == 'success' && 'stable' || 'canary' }}
+        run: bun scripts/smoke-darwin.ts downloads "$CHANNEL"
+
   release:
     name: Create Draft Release
-    needs: assemble
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: [assemble, darwin-install]
+    if: >-
+      !cancelled() && needs.assemble.result == 'success' && needs.darwin-install.result == 'success'
+      && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -270,7 +339,7 @@ jobs:
 
   canary-verify:
     name: Verify rolling archives
-    needs: [version, build-exe]
+    needs: [version, build-exe, darwin]
     if: >-
       github.repository == 'cfal/garcon' &&
       (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
@@ -291,11 +360,15 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: garcon-v${{ needs.version.outputs.version }}-linux-x86_64-glibc
-          path: canary-input/glibc
+          path: canary-input/linux-x86_64-glibc
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: garcon-v${{ needs.version.outputs.version }}-linux-x86_64-musl
-          path: canary-input/musl
+          path: canary-input/linux-x86_64-musl
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: garcon-v${{ needs.version.outputs.version }}-darwin-arm64
+          path: canary-input/darwin-arm64
       - name: Package and smoke-test rolling archives
         run: bun scripts/prepare-canary.ts canary-input canary-assets
       - name: Print the publication plan
@@ -304,7 +377,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/release-canary.js dry-run canary-assets
       - name: Upload verified rolling archives
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: canary-verified-assets
@@ -314,9 +386,9 @@ jobs:
 
   canary:
     name: Publish canary
-    needs: [canary-verify, rust-dist]
+    needs: [canary-verify, darwin-install, rust-dist]
     if: >-
-      always() && needs.canary-verify.result == 'success' && needs.rust-dist.result == 'success'
+      always() && needs.canary-verify.result == 'success' && needs.darwin-install.result == 'success' && needs.rust-dist.result == 'success'
       && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'
     runs-on: ubuntu-latest
     timeout-minutes: 10

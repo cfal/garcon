@@ -188,7 +188,7 @@ async function withWebProcess<T>(command: string[], cwd: string, env: Record<str
   }
 }
 
-async function smokeController(install: string, cwd: string) {
+export async function smokeController(install: string, cwd: string, bin = join(install, 'bin')) {
   const root = await mkdtemp(join(cwd, 'web-smoke-'));
   try {
     const config = join(root, 'config');
@@ -206,7 +206,7 @@ async function smokeController(install: string, cwd: string) {
     }
     const credentials = await prepareFixtureAuth(config, 'canary');
     await seedWorkspace(workspace, project);
-    const command = [join(install, 'bin/garcon-controller'), '--port', '0', '--bind-address', '127.0.0.1',
+    const command = [join(bin, 'garcon-controller'), '--port', '0', '--bind-address', '127.0.0.1',
       '--config-dir', config, '--workspace-dir', workspace, '--project-base-dir', project];
     const env = isolatedEnvironment(home, { PATH: path, GARCON_TERMINAL_SHELL: '/bin/sh' });
     const first = await withWebProcess(command, cwd, env, async baseUrl => {
@@ -232,11 +232,11 @@ async function smokeController(install: string, cwd: string) {
   }
 }
 
-async function smokeExecutor(install: string, cwd: string) {
+export async function smokeExecutor(executable: string, cwd: string) {
   const config = await mkdtemp(join(cwd, 'worker-'));
   const env = { PATH: systemPath, HOME: config };
   assert.equal(Bun.which('bun', { PATH: env.PATH }), null);
-  const child = Bun.spawn([join(install, 'bin/garcon-executor'), '--listen', '0', '--bind-address', '127.0.0.1',
+  const child = Bun.spawn([executable, '--listen', '0', '--bind-address', '127.0.0.1',
     '--no-tls', '--config-dir', config, '--project-base-dir', config], { cwd, env, stdout: 'pipe', stderr: 'pipe' });
   const ready = new Deferred<void>();
   let diagnostic = '';
@@ -268,7 +268,7 @@ export async function smokeCanaryRole(role: string, install: string, cwd: string
   const cli = join(install, 'bin/garcon-cli');
   runSmokeCommand([cli, '--help'], { cwd, env: { PATH: '/usr/bin:/bin', HOME: cwd } });
   if (role === 'executor') {
-    await smokeExecutor(install, cwd);
+    await smokeExecutor(join(install, 'bin/garcon-executor'), cwd);
   } else {
     await smokeController(install, cwd);
   }

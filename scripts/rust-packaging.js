@@ -3,7 +3,12 @@ import path from 'node:path';
 import { repoRoot } from './web-build-cache.js';
 
 export const rustBundleBinaries = ['garcon-controller', 'garcon-executor', 'garcon-cli'];
-export const linuxLibcs = ['glibc', 'musl'];
+export const serverPlatforms = [
+  { suffix: 'linux-x86_64-glibc', target: 'x86_64-unknown-linux-gnu', libc: 'glibc' },
+  { suffix: 'linux-x86_64-musl', target: 'x86_64-unknown-linux-musl', libc: 'musl' },
+  { suffix: 'darwin-arm64', target: 'aarch64-apple-darwin' },
+];
+export const linuxLibcs = serverPlatforms.flatMap(({ libc }) => libc ? [libc] : []);
 export const staticExecutorName = libc => `garcon-executor-linux-x86_64-${libc}`;
 export const shippedRustProfile = 'dist';
 
