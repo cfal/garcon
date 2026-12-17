@@ -26,7 +26,19 @@ const SCHEMA: &str = "CREATE TABLE session (version INTEGER NOT NULL, id TEXT NO
 mod database;
 use database::{Database, Session, SessionGuard};
 
-pub(crate) struct ShellNativeStore {
+pub(crate) trait StoreIo: Clone + 'static {
+    async fn after_open(&self, _log: &NativeLog) {}
+    async fn persist(&self, path: &str) -> ExecutorResult<()> {
+        sync_directory(path).await.map_err(Into::into)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct NativeIo;
+impl StoreIo for NativeIo {}
+
+pub(crate) struct ShellNativeStore<I = NativeIo> {
+    io: I,
     agent_id: String,
     storage: Rc<dyn AgentScopedStorage>,
     clock: Rc<dyn Clock>,
@@ -40,7 +52,19 @@ impl ShellNativeStore {
         storage: Rc<dyn AgentScopedStorage>,
         clock: Rc<dyn Clock>,
     ) -> Self {
+        Self::with_io(agent_id, storage, clock, NativeIo)
+    }
+}
+
+impl<I: StoreIo> ShellNativeStore<I> {
+    pub(crate) fn with_io(
+        agent_id: String,
+        storage: Rc<dyn AgentScopedStorage>,
+        clock: Rc<dyn Clock>,
+        io: I,
+    ) -> Self {
         Self {
+            io,
             agent_id,
             storage,
             clock,
@@ -56,7 +80,7 @@ impl ShellNativeStore {
                 let directory = self.storage.directory("sessions-v1").await?;
                 let mut current = directory.clone();
                 loop {
-                    persist_directory(&current).await?;
+                    self.io.persist(&current).await?;
                     let parent = native::dirname(&current);
                     if parent == current {
                         break;
@@ -147,7 +171,7 @@ impl ShellNativeStore {
         })
         .await;
         let result = match opened {
-            Ok(db) => match persist_directory(directory).await {
+            Ok(db) => match self.io.persist(directory).await {
                 Ok(()) => Ok(self.log(db).await),
                 Err(error) => {
                     db.close().await?;
@@ -206,8 +230,7 @@ impl ShellNativeStore {
             db,
             clock: self.clock.clone(),
         };
-        #[cfg(test)]
-        testing::after_open(&log).await;
+        self.io.after_open(&log).await;
         log
     }
 
@@ -221,17 +244,9 @@ impl ShellNativeStore {
         for suffix in ["", "-journal", "-wal", "-shm"] {
             ignore_missing(fs::remove_file(format!("{path}{suffix}")).await)?;
         }
-        persist_directory(self.directory().await?).await?;
+        self.io.persist(self.directory().await?).await?;
         Ok(())
     }
-}
-
-async fn persist_directory(path: &str) -> ExecutorResult<()> {
-    #[cfg(test)]
-    if let Some(sync) = testing::directory_sync() {
-        return sync(path).map_err(Into::into);
-    }
-    sync_directory(path).await.map_err(Into::into)
 }
 
 #[cfg(test)]
@@ -240,7 +255,7 @@ pub(crate) mod testing {
 
     use futures::future::LocalBoxFuture;
 
-    use super::NativeLog;
+    use super::{ExecutorResult, NativeIo, NativeLog, StoreIo};
 
     pub(crate) type AfterOpen = Rc<dyn Fn(&NativeLog) -> LocalBoxFuture<'_, ()>>;
     pub(crate) type DirectorySync = Rc<dyn Fn(&str) -> Result<(), String>>;
@@ -258,34 +273,42 @@ pub(crate) mod testing {
         Rc::new(hook)
     }
 
-    thread_local! {
-        static HOOKS: RefCell<(Option<AfterOpen>, Option<DirectorySync>)> =
-            const { RefCell::new((None, None)) };
+    #[derive(Default, Clone)]
+    pub(crate) struct ObservedIo {
+        opened: Rc<RefCell<Option<AfterOpen>>>,
+        sync: Rc<RefCell<Option<DirectorySync>>>,
     }
 
-    pub(crate) fn set_hooks(
-        after_open: Option<AfterOpen>,
-        directory_sync: Option<DirectorySync>,
-    ) -> impl Drop {
-        HOOKS.with_borrow_mut(|hooks| *hooks = (after_open, directory_sync));
-        struct Reset;
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                HOOKS.with_borrow_mut(|hooks| *hooks = (None, None));
+    impl ObservedIo {
+        pub(crate) fn observe(
+            &self,
+            opened: Option<AfterOpen>,
+            sync: Option<DirectorySync>,
+        ) -> garcon_base::subscription::Subscription {
+            let previous_open = self.opened.replace(opened);
+            let previous_sync = self.sync.replace(sync);
+            let io = self.clone();
+            garcon_base::subscription::Subscription::new(move || {
+                io.opened.replace(previous_open);
+                io.sync.replace(previous_sync);
+            })
+        }
+    }
+
+    impl StoreIo for ObservedIo {
+        async fn after_open(&self, log: &NativeLog) {
+            let opened = self.opened.borrow().clone();
+            if let Some(opened) = opened {
+                opened(log).await;
             }
         }
-        Reset
-    }
 
-    pub(super) async fn after_open(log: &NativeLog) {
-        let hook = HOOKS.with_borrow(|(after_open, _)| after_open.clone());
-        if let Some(hook) = hook {
-            hook(log).await;
+        async fn persist(&self, path: &str) -> ExecutorResult<()> {
+            if let Some(sync) = self.sync.borrow().clone() {
+                return sync(path).map_err(Into::into);
+            }
+            NativeIo.persist(path).await
         }
-    }
-
-    pub(super) fn directory_sync() -> Option<DirectorySync> {
-        HOOKS.with_borrow(|(_, directory_sync)| directory_sync.clone())
     }
 }
 
