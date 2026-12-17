@@ -2,6 +2,11 @@ import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
 import { THINKING_MODES } from '$lib/chat/composer/chat-ui-constants.js';
 import { isCodexSolModel } from '@garcon/contract/models';
 
+export const COMPOSER_SETTING_BUTTON_CLASS =
+	'inline-flex size-9 shrink-0 items-center justify-center rounded-lg border outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
+export const COMPOSER_DEFAULT_TONE =
+	'bg-muted text-foreground border-border hover:bg-accent hover:text-accent-foreground';
+
 export type ComposerModeIconId =
 	| 'permission-default'
 	| 'permission-accept-edits'
@@ -37,8 +42,7 @@ const PERMISSION_OPTION_METADATA: Record<
 		label: 'Default',
 		description: 'Asks before high-impact operations.',
 		iconId: 'permission-default',
-		toneClass:
-			'bg-muted text-foreground border-border hover:bg-accent hover:text-accent-foreground',
+		toneClass: COMPOSER_DEFAULT_TONE,
 	},
 	acceptEdits: {
 		label: 'Accept Edits',
@@ -74,8 +78,7 @@ const THINKING_ICON_METADATA: Record<
 > = {
 	none: {
 		iconId: 'thinking-none',
-		toneClass:
-			'bg-muted text-foreground border-border hover:bg-accent hover:text-accent-foreground',
+		toneClass: COMPOSER_DEFAULT_TONE,
 	},
 	low: {
 		iconId: 'thinking-low',

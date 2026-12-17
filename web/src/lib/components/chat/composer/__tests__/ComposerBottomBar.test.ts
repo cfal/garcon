@@ -306,6 +306,7 @@ describe('ComposerBottomBar', () => {
 		const row = await resize(container, 800);
 		const inline = screen.getByRole('button', { name: 'Script permissions: Bypass' });
 		expect(inline.dataset.scriptBypass).toBe('true');
+		expect(inline.querySelector('svg[fill="currentColor"]')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Permission mode: Bypass Permissions' })).toBeTruthy();
 		await fireEvent.click(inline);
 		expect(onOpen).toHaveBeenLastCalledWith(inline);
@@ -316,9 +317,12 @@ describe('ComposerBottomBar', () => {
 			name: 'More model settings: Bypass Permissions: Script permissions: Bypass',
 		});
 		expect(more.querySelectorAll('svg')).toHaveLength(2);
+		expect(more.querySelector('svg[fill="currentColor"]')).toBeTruthy();
 		expect(document.activeElement).toBe(more);
 		await fireEvent.keyDown(more, { key: 'Enter' });
-		await fireEvent.click(screen.getByRole('menuitem', { name: 'Script permissions: Bypass' }));
+		const scriptItem = screen.getByRole('menuitem', { name: 'Script permissions: Bypass' });
+		expect(scriptItem.querySelector('svg[fill="currentColor"]')).toBeTruthy();
+		await fireEvent.click(scriptItem);
 		await waitFor(() => expect(onOpen).toHaveBeenLastCalledWith(more));
 		expect(props.permission.onSelect).not.toHaveBeenCalled();
 

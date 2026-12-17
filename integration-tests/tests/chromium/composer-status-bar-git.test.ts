@@ -79,17 +79,18 @@ test('Composer status bar shows the path during repository classification and ke
     const statsLabel = /Commit.*\+42.*-1/;
     await browserExpect(gitButton).toHaveAccessibleName(statsLabel);
 
-    for (const width of [1440, 375]) {
+    for (const [width, padding] of [[1440, 16], [375, 12]] as const) {
       markPhase(`checking idle and running button geometry at ${width}px`);
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       const idleBox = await composer.boundingBox();
       const buttonBox = await gitButton.boundingBox();
-      const toolbar = await composer.locator('[data-composer-toolbar]').boundingBox();
+      const tray = await page.locator('[data-composer-status-bar]:visible').boundingBox();
       const path = await page.locator('[data-composer-project-path]:visible').boundingBox();
-      if (!idleBox || !buttonBox || !toolbar || !path) throw new Error('Missing idle geometry');
-      expect(path.x).toBeCloseTo(toolbar.x, 1);
-      expect(buttonBox.x + buttonBox.width).toBeCloseTo(toolbar.x + toolbar.width, 1);
+      if (!idleBox || !buttonBox || !tray || !path) throw new Error('Missing idle geometry');
+      const inset = padding + 1;
+      expect(path.x - tray.x).toBeCloseTo(inset, 1);
+      expect(tray.x + tray.width - buttonBox.x - buttonBox.width).toBeCloseTo(inset, 1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       const idleScreenshot = join(integration.dirs.root, `composer-status-bar-idle-${width}.png`);
       await page.screenshot({ path: idleScreenshot });
@@ -112,8 +113,8 @@ test('Composer status bar shows the path during repository classification and ke
         if (!runningGit || !stopBox) throw new Error('Missing running geometry');
         expect(runningGit.x + runningGit.width).toBeLessThan(stopBox.x);
         const status = await page.locator('[data-slot="loading-status-spinner"]:visible').locator('..').boundingBox();
-        expect(status?.x).toBeCloseTo(toolbar.x, 1);
-        expect(stopBox.x + stopBox.width).toBeCloseTo(toolbar.x + toolbar.width, 1);
+        expect(status?.x).toBeCloseTo(path.x, 1);
+        expect(stopBox.x + stopBox.width).toBeCloseTo(buttonBox.x + buttonBox.width, 1);
         expect((await composer.boundingBox())?.y).toBe(idleBox.y);
         await browserExpect(input).toBeFocused();
         await browserExpect(input).toHaveValue('Retained draft');
