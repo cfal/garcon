@@ -12,13 +12,13 @@ download() {
 }
 
 install_garcon() {
-  usage='Usage: sh install.sh [stable|canary] [glibc|musl]'
+  usage='Usage: sh install.sh [--canary|stable|canary] [glibc|musl] (libc on Linux only)'
   channel=${1:-stable}
   releases=https://github.com/cfal/garcon/releases
   case "$channel" in
-    -h|--help) echo "$usage"; exit 0 ;;
+    -h|--help) [ "$#" -eq 1 ] || die "$usage"; echo "$usage"; exit 0 ;;
     stable) source=$releases/latest/download ;;
-    canary) source=$releases/download/canary ;;
+    canary|--canary) channel=canary; source=$releases/download/canary ;;
     *) die "$usage" ;;
   esac
   [ "$#" -le 2 ] || die "$usage"

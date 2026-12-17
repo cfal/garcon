@@ -1,0 +1,11 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+---
+
+<StarlightPage frontmatter={{ title: 'Page not found', template: 'splash', pagefind: false }}>
+  <p>
+    This address does not match a manual page.
+    <a href="/">Browse the manual</a>, use search above or visit the
+    <a href="https://garconcode.com/">Garcon website</a>.
+  </p>
+</StarlightPage>

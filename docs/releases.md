@@ -157,20 +157,30 @@ supports Linux x86-64 and macOS on Apple Silicon. It uses a POSIX shell,
 curl, tar with gzip support and either sha256sum (Linux) or shasum (macOS).
 No GitHub login is required.
 
+To install or update to the latest stable release, run
+
+```sh
+curl -q -fsSL https://garconcode.com/install.sh | sh
+```
+
+To install or update to the rolling [Canary prerelease](#rolling-canary), run
+
+```sh
+curl -q -fsSL https://garconcode.com/install.sh | sh -s -- --canary
+```
+
+The positional `canary` also works. Use `-h` or `--help` to print usage.
+
+On Linux, the installer defaults to glibc unless `ldd --version` identifies
+musl. To override detection, pass `glibc` or `musl` after the channel, for
+example `sh -s -- stable musl` or `sh -s -- --canary glibc`.
+
 On macOS, use a native arm64 terminal. The server binaries retain the
 linker’s ad hoc signatures and have no Developer ID signature or notarization.
 Gatekeeper may block archives downloaded in a browser. The server downloads
 are separate from the desktop preview DMGs.
 
-```sh
-curl -q -fsSL https://raw.githubusercontent.com/cfal/garcon/main/install.sh -o install.sh
-sh install.sh                 # Latest stable release
-sh install.sh canary          # Latest tested main build
-sh install.sh stable musl     # Linux only, also accepts glibc
-```
-
-Choose one command after downloading the script. On Linux, the default is glibc unless
-`ldd --version` identifies musl. The installer reads the channel's `SHA256SUMS`,
+The installer reads the channel's `SHA256SUMS`,
 selects exactly one full bundle for the platform and checks its SHA-256 before
 extraction. Stable downloads use the version tag from the selected filename.
 The pre-Rust releases lack these bundles. A missing build or a failed download
