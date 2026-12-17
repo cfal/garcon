@@ -88,9 +88,11 @@
 		const placement = layout;
 		void groups;
 		if (row)
-			void retainComposerToolbarFocus(row, placement, (group, afterClose) => {
-				(group === 'prompt' ? promptGroup : settingsGroup)?.closeOverflow(afterClose);
-			});
+			void retainComposerToolbarFocus(
+				row,
+				(group) => group === 'prompt' ? placement.foldedPrompt : placement.foldedSettings,
+				(group, afterClose) => (group === 'prompt' ? promptGroup : settingsGroup)?.closeOverflow(afterClose),
+			);
 	});
 </script>
 

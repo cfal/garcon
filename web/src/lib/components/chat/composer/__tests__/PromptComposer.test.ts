@@ -1420,10 +1420,10 @@ describe('PromptComposer focus', () => {
 		expect(composer?.className).not.toContain('rounded-t-none');
 		expect(processingBar.parentElement?.className).toContain('-mb-[12px]');
 		expect(processingBar.parentElement?.className).toContain('z-10');
-		expect(processingBar.className).toContain('min-h-[56px]');
+		expect(processingBar.className).toContain('min-h-[58px]');
 		expect(processingBar.classList).toContain('border');
 		expect(processingBar.classList).not.toContain('border-b-0');
-		expect(processingBar.className).toContain('pb-[19px]');
+		expect(processingBar.className).toContain('pb-[18px]');
 		expect(statusAnchor?.className).toContain('composer-thinking-active');
 
 		await rerender({
@@ -1441,10 +1441,10 @@ describe('PromptComposer focus', () => {
 		expect(composer?.className).not.toContain('rounded-t-none');
 		expect(idleBar.parentElement?.className).toContain('-mb-[12px]');
 		expect(idleBar.parentElement?.className).toContain('z-10');
-		expect(idleBar.className).toContain('min-h-[56px]');
+		expect(idleBar.className).toContain('min-h-[58px]');
 		expect(idleBar.classList).toContain('border');
 		expect(idleBar.classList).not.toContain('border-b-0');
-		expect(idleBar.className).toContain('pb-[19px]');
+		expect(idleBar.className).toContain('pb-[18px]');
 		expect(statusAnchor?.className).not.toContain('composer-thinking-active');
 	});
 

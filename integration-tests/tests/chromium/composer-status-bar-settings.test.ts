@@ -126,7 +126,7 @@ test('Composer status bar items follow Appearance settings', async () => {
     await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
     const section = settings.getByRole('region', { name: 'Composer status bar' });
     await settings.getByRole('tab', { name: 'Appearance', exact: true }).click();
-    await browserExpect(section.getByRole('switch')).toHaveCount(3);
+    await browserExpect(section.getByRole('switch')).toHaveCount(4);
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       await section.scrollIntoViewIfNeeded();

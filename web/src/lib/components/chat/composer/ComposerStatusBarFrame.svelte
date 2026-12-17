@@ -16,7 +16,9 @@
 		reduceMotion: boolean;
 		announcementsEnabled?: boolean;
 		busy?: boolean;
+		row?: HTMLDivElement;
 		children: Snippet;
+		onMeasure: (rect: DOMRectReadOnly) => void;
 	}
 
 	let {
@@ -26,7 +28,9 @@
 		reduceMotion,
 		announcementsEnabled = true,
 		busy = false,
+		row = $bindable(),
 		children,
+		onMeasure,
 	}: Props = $props();
 
 	const shellClass = $derived(
@@ -45,15 +49,18 @@
 			)}
 			data-conversation-panel-status-anchor
 		>
-			<div class={cn('relative z-10 @container/tray', ownsComposer && '-mb-[12px]')}>
+			<div class={cn('relative z-10', ownsComposer && '-mb-[12px]')}>
 				<div
 					class={cn(
-						'pointer-events-auto flex items-center gap-1.5 border border-border px-3 pt-[7px] @[28rem]/tray:gap-3 @[28rem]/tray:px-4',
+						'pointer-events-auto flex items-center gap-[8px] border border-border px-2 pt-[6px]',
 						ownsComposer
-							? 'min-h-[56px] rounded-t-2xl pb-[19px]'
-							: 'min-h-[44px] rounded-2xl pb-[7px]',
+							? 'min-h-[58px] rounded-t-2xl pb-[18px]'
+							: 'min-h-[46px] rounded-2xl pb-[6px]',
 						processing ? 'bg-chat-thinking' : 'bg-card',
 					)}
+					bind:contentRect={null, onMeasure}
+					bind:this={row}
+					data-composer-group="tray"
 					role={announcementsEnabled ? 'status' : undefined}
 					aria-live={announcementsEnabled ? 'polite' : 'off'}
 					aria-busy={busy}

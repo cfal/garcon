@@ -8,10 +8,11 @@
 		isVisible: boolean;
 		status: ChatLoadingStatus | null;
 		reduceMotion?: boolean;
+		visuallyHidden?: boolean;
 		spinnerSelectionKey?: string | null;
 	}
 
-	let { isVisible, status, reduceMotion = false, spinnerSelectionKey = null }: Props = $props();
+	let { isVisible, status, reduceMotion = false, visuallyHidden = false, spinnerSelectionKey = null }: Props = $props();
 
 	const FRAME_DURATION_MS = 120;
 
@@ -62,7 +63,7 @@
 </script>
 
 {#if isVisible}
-	<div class="flex min-w-0 flex-1 items-center gap-1.5">
+	<div class={visuallyHidden ? 'sr-only' : 'flex min-w-0 flex-1 items-center gap-1.5'}>
 		<span
 			class="loading-status-spinner flex-shrink-0 text-sm text-status-processing"
 			aria-hidden="true"

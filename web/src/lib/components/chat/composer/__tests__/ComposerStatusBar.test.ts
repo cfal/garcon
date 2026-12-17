@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { tick, type ComponentProps } from 'svelte';
+import { installResizeObserverHarness, ResizeObserverHarness } from '../../../shared/__tests__/resize-observer-harness';
 import ComposerStatusBar from '../ComposerStatusBar.svelte';
 import type { ComposerStatusBarBranchControls } from '../composer-status-bar-types.js';
 import type { GitQuickSummaryReady } from '$lib/api/git.js';
@@ -60,6 +61,11 @@ function branchControls(
 }
 
 describe('ComposerStatusBar', () => {
+	let restoreObserver: () => void;
+	beforeAll(() => {
+		restoreObserver = installResizeObserverHarness();
+	});
+	afterAll(() => restoreObserver());
 	afterEach(() => {
 		cleanup();
 	});
@@ -131,6 +137,60 @@ describe('ComposerStatusBar', () => {
 		await rerender({ ...props, loadingMessages: true, ownsComposer: false });
 		expect(indicator()?.getAttribute('data-tray-loading')).toBe('messages');
 		expect(screen.getByRole('status').parentElement?.className).not.toContain('-mb-');
+	});
+
+	it('keeps the loading announcement when only the processing spinner fits', async () => {
+		const { container } = renderBar({
+			loadingMessages: true,
+			processing: { isVisible: true, status: null, onAbort: vi.fn() },
+		});
+		const row = screen.getByRole('status');
+		const loader = container.querySelector('[data-tray-loading]')!;
+		ResizeObserverHarness.emit(row, 103.99);
+		await tick();
+		const spinner = row.querySelector('[data-slot="loading-status-spinner"]')!;
+		expect(spinner.parentElement?.classList).toContain('sr-only');
+		expect(row.textContent).toContain('Thinking...');
+		ResizeObserverHarness.emit(row, 104);
+		await tick();
+		expect(spinner.parentElement?.classList).not.toContain('sr-only');
+		expect(row.textContent).toContain('Thinking...');
+
+		ResizeObserverHarness.emit(row, 135.99);
+		await tick();
+		expect(loader.classList).toContain('sr-only');
+		expect(loader.textContent).toContain('Loading messages...');
+		ResizeObserverHarness.emit(row, 136);
+		await tick();
+		expect(loader.classList).not.toContain('sr-only');
+
+		const ruler = row.querySelector('[inert] > span')!;
+		ResizeObserverHarness.emit(ruler, 24);
+		await tick();
+		expect(loader.classList).toContain('sr-only');
+		ResizeObserverHarness.emit(ruler, 0);
+		await tick();
+		expect(loader.classList).toContain('sr-only');
+	});
+
+	it('returns focus to Commit when it leaves an open overflow menu', async () => {
+		renderBar();
+		const row = screen.getByRole('status');
+		const commit = () => screen.getByRole('button', { name: /^Commit/ });
+		commit().focus();
+		ResizeObserverHarness.emit(row, 71.99);
+		const more = await screen.findByRole('button', { name: 'More tray actions' });
+		await waitFor(() => expect(document.activeElement).toBe(more));
+		await fireEvent.click(more);
+		const items = await screen.findAllByRole('menuitem');
+		expect(items.map((item) => item.dataset.composerControl)).toEqual(['path', 'branch', 'commit']);
+		expect(items[0].getAttribute('aria-disabled')).toBe('true');
+		expect(items[1].getAttribute('aria-disabled')).toBe('true');
+		items[2].focus();
+		ResizeObserverHarness.emit(row, 72);
+		await waitFor(() => expect(document.activeElement).toBe(commit()));
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		expect(more.isConnected).toBe(true);
 	});
 
 	it('does not announce a path-only bar as waiting for Git', () => {
@@ -209,7 +269,7 @@ describe('ComposerStatusBar', () => {
 		const bar = screen.getByRole('status');
 		expect(bar.getAttribute('data-slot')).toBe('chat-git-status');
 		expect(bar.getAttribute('aria-busy')).toBe('true');
-		expect(bar.className).toContain('min-h-[56px]');
+		expect(bar.className).toContain('min-h-[58px]');
 		const commit = screen.getByRole('button', { name: /^Commit/ });
 		expect((commit as HTMLButtonElement).disabled).toBe(false);
 		expect(commit.parentElement?.className).toContain('ml-auto');

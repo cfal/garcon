@@ -6,10 +6,11 @@ import {
 	composerStatusBarPresentation,
 } from '../composer-status-bar.js';
 
-const combinations = Array.from({ length: 8 }, (_, mask) => ({
+const combinations = Array.from({ length: 16 }, (_, mask) => ({
 	composerStatusBarProjectPath: Boolean(mask & 1),
 	composerStatusBarGitBranch: Boolean(mask & 2),
 	composerStatusBarCommit: Boolean(mask & 4),
+	composerStatusBarAlwaysShowScheduledTasks: Boolean(mask & 8),
 }));
 
 describe('composer status bar policy', () => {

@@ -25,6 +25,7 @@
 	} from '$lib/layout/desktop-layout.js';
 
 	const lazySettings = () => import('../settings/Settings.svelte');
+	const lazyScheduledEditor = () => import('../settings/ScheduledPromptEditorHost.svelte');
 	const lazyScheduledPrompts = () => import('../settings/ScheduledPromptsDialog.svelte');
 	const lazyPreambles = () => import('../preambles/PreamblesDialog.svelte');
 	const lazyChatPreambleSelection = () => import('../preambles/ChatPreambleSelectionDialog.svelte');
@@ -787,6 +788,21 @@
 	{#await lazyScheduledPrompts() then { default: ScheduledPromptsDialog }}
 		<ScheduledPromptsDialog />
 	{/await}
+{/if}
+
+{#if appShell.scheduledPromptEditor}
+	{@const request = appShell.scheduledPromptEditor}
+	{#key request}
+		{#await lazyScheduledEditor() then { default: Editor }}
+			<Editor {request} onClose={() => appShell.closeScheduledPromptEditor(request)} />
+		{:catch}
+			<Dialog.Root open requestClose={() => appShell.closeScheduledPromptEditor(request)}>
+				<Dialog.Content>
+					<Dialog.Title>{m.chat_scheduled_tasks_editor_error()}</Dialog.Title>
+				</Dialog.Content>
+			</Dialog.Root>
+		{/await}
+	{/key}
 {/if}
 
 {#if appShell.showPreambles}

@@ -213,13 +213,17 @@ export class ScheduledPromptFormState {
 		this.startup.dispose();
 	}
 
-	async initialize(scheduledPrompt: ScheduledPrompt | null): Promise<void> {
+	async initialize(scheduledPrompt: ScheduledPrompt | null, initialExistingChatId: string | null = null): Promise<void> {
 		if (scheduledPrompt?.target.type === 'published-workflow') return;
 		this.error = null;
 		this.saving = false;
 		const defaultRunAt = nextLocalTimeUtcIso(this.time);
 		if (defaultRunAt) this.date = localDateValue(new Date(defaultRunAt));
 		if (!scheduledPrompt) {
+			if (initialExistingChatId !== null) {
+				this.targetType = 'existing-chat';
+				this.existingChatId = initialExistingChatId;
+			}
 			await this.startup.loadSettingsAndModels();
 			return;
 		}

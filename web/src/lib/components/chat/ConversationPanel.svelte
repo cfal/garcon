@@ -4,6 +4,8 @@
 	import { getAsyncQuestionController, setAsyncQuestionPanel } from '$lib/chat/conversation/async-question-context.js';
 	import { panelSubagents, revealPanelSubagentTool } from '$lib/chat/transcript/panel-subagents.js';
 	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management.js';
+	import { agentCounts } from './agent-picker';
+	import ScheduledTasksButton from './ScheduledTasksButton.svelte';
 	import AgentsButton from './AgentsButton.svelte';
 	import ConversationFeed from './transcript/ConversationFeed.svelte';
 	import ConversationPanelScrollControls from './ConversationPanelScrollControls.svelte';
@@ -27,6 +29,7 @@
 	import {
 		getAppShell,
 		getChatSessions,
+		getScheduledPrompts,
 		getConversationUi,
 		getGitBranchActions,
 		getGitQuickSummary,
@@ -71,6 +74,7 @@
 	}: Props = $props();
 
 	const sessions = getChatSessions();
+	const scheduledPrompts = getScheduledPrompts();
 	const conversationUi = getConversationUi();
 	const localSettings = getLocalSettings();
 	const remoteSettings = getRemoteSettings();
@@ -130,6 +134,8 @@
 	});
 
 	const chatId = $derived(chat.id);
+	const tasks = $derived(scheduledPrompts.promptsByChatId.get(chatId) ?? []);
+	const showTasks = $derived(localSettings.composerStatusBarAlwaysShowScheduledTasks || tasks.length > 0);
 	const availabilityNotice = $derived(
 		ownsComposer && composerNotice?.chatId === chatId ? composerNotice : null,
 	);
@@ -154,6 +160,8 @@
 			? nativeEntries.map(({ anchorId: _anchorId, ...entry }) => entry)
 			: nativeEntries,
 	);
+	const counts = $derived(agentCounts(sessions.childrenByParent.get(chatId) ?? [], subagents));
+	const enabledCount = $derived(tasks.filter((task) => task.enabled).length);
 	const onJumpToTool = $derived.by(() => {
 		const source = panel;
 		const viewId = source.transcript.transcriptViewId;
@@ -241,10 +249,18 @@
 	let scrollContainer = $state<HTMLDivElement | null>(null);
 	let conversationViewport = $state<ConversationViewportPort | null>(null);
 	let queueControlsContainer = $state<HTMLDivElement>();
-	let agentsButton = $state<{ close(): void }>();
+	let tasksButton = $state<ScheduledTasksButton>();
+	let agentsButton = $state<AgentsButton>();
+	let tray = $state<ComposerStatusBar>();
 	let queuePresentation = $state<{ prepareForHide(): void }>();
 	let feedPresentation = $state<ConversationFeedPresentationPort | null>(null);
 	let detachedRestoreTarget: ConversationPanelRestoreTarget | null = null;
+
+	function closeTrayPopovers() {
+		tray?.close();
+		agentsButton?.close();
+		tasksButton?.close();
+	}
 
 	function setFeedPresentation(port: ConversationFeedPresentationPort | null): void {
 		if (port) {
@@ -266,11 +282,11 @@
 				captureRestoreTarget: () =>
 					feedPresentation?.captureRestoreTarget() ?? detachedRestoreTarget,
 				closeTransients: () => {
-					agentsButton?.close();
+					closeTrayPopovers();
 					feedPresentation?.closeTransients();
 				},
 				prepareForHide: () => {
-					agentsButton?.close();
+					closeTrayPopovers();
 					feedPresentation?.prepareForHide();
 					queuePresentation?.prepareForHide();
 				},
@@ -362,6 +378,7 @@
 
 <div
 	class="flex h-full min-h-0 flex-col bg-background"
+	tabindex="-1"
 	data-conversation-panel={surfaceId}
 	data-conversation-panel-chat-id={chatId}
 	data-conversation-panel-command-owner={isCommandOwner ? 'true' : undefined}
@@ -455,6 +472,11 @@
 	{/if}
 
 	<ComposerStatusBar
+		bind:this={tray}
+		identity={surfaceId + ':' + chatId}
+		taskCount={showTasks ? enabledCount : null}
+		agentCounts={counts}
+		onAgents={() => agentsButton?.openPicker()}
 		chatMaxWidth={localSettings.chatMaxWidth}
 		processing={isProcessing
 			? {
@@ -481,8 +503,25 @@
 		{announcementsEnabled}
 		onCommit={() => actions?.openCommit(surfaceId, chatId)}
 	>
-		{#snippet agents()}
+		{#snippet scheduledTasks(compact)}
+			{#if showTasks}
+				<ScheduledTasksButton
+					bind:this={tasksButton}
+					{compact}
+					{enabledCount}
+					{chatId}
+					{tasks}
+					draft={chat.status === 'draft'}
+					isMobile={appShell.isMobile}
+				/>
+			{/if}
+		{/snippet}
+		{#snippet agents(compact, folded, overflowAnchor)}
 			<AgentsButton
+				{counts}
+				{compact}
+				{folded}
+				{overflowAnchor}
 				bind:this={agentsButton}
 				{subagents}
 				{onJumpToTool}

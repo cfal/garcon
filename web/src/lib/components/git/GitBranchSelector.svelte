@@ -32,6 +32,8 @@
 		side?: DropdownSide;
 		align?: DropdownAlign;
 		showCreateBranch?: boolean;
+		folded?: boolean;
+		overflowAnchor?: HTMLElement | null;
 		triggerClass?: string;
 		iconClass?: string;
 		labelClass?: string;
@@ -58,6 +60,8 @@
 		side = 'bottom',
 		align = 'start',
 		showCreateBranch = true,
+		folded = false,
+		overflowAnchor,
 		triggerClass,
 		iconClass,
 		labelClass,
@@ -80,6 +84,7 @@
 	let isSwitchingBranch = $state(false);
 	const isSwitchDialogOpen = $derived(pendingSwitchRef !== null);
 	let wasOpen = false;
+	let selectedCurrentRef = false;
 
 	const listboxId = $props.id();
 	const currentBranchLabel = $derived(currentBranch || remoteStatus?.branch || 'Branch');
@@ -131,6 +136,7 @@
 		const opening = isOpen && !wasOpen;
 		wasOpen = isOpen;
 		if (opening) {
+			selectedCurrentRef = false;
 			if (!isMobile) queueMicrotask(() => searchInput?.focus());
 			return;
 		}
@@ -184,9 +190,19 @@
 	}
 
 	function requestSwitchRef(ref: GitRefOption): void {
+		selectedCurrentRef = isCurrentRef(ref);
 		onClose();
-		if (isCurrentRef(ref)) return;
-		pendingSwitchRef = ref;
+		if (!selectedCurrentRef) pendingSwitchRef = ref;
+	}
+
+	function focusTarget() {
+		return overflowAnchor ?? triggerRef;
+	}
+
+	function handlePickerCloseAutoFocus(event: Event) {
+		if (!selectedCurrentRef) return;
+		event.preventDefault();
+		focusTarget()?.focus({ preventScroll: true });
 	}
 
 	async function confirmSwitchBranch(): Promise<void> {
@@ -213,7 +229,7 @@
 			onSwitchDialogClose();
 			return;
 		}
-		triggerRef?.focus();
+		focusTarget()?.focus();
 	}
 </script>
 
@@ -261,6 +277,8 @@
 <Popover.Root open={isOpen} onOpenChange={handleOpenChange}>
 	<Popover.Trigger
 		bind:ref={triggerRef}
+		hidden={folded}
+		data-composer-control="branch"
 		type="button"
 		aria-haspopup="listbox"
 		aria-expanded={isOpen}
@@ -288,6 +306,9 @@
 	</Popover.Trigger>
 
 	<Popover.Content
+		customAnchor={overflowAnchor ?? undefined}
+		getFocusReturnTarget={focusTarget}
+		onCloseAutoFocus={handlePickerCloseAutoFocus}
 		class={resolvedMenuClass}
 		{align}
 		{side}

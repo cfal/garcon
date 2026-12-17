@@ -288,6 +288,11 @@
 			{@render settingRow(m.settings_composer_status_bar_commit(), ls.composerStatusBarCommit, () =>
 				ls.toggle('composerStatusBarCommit'),
 			)}
+			{@render settingRow(
+				m.settings_always_show_scheduled_tasks(),
+				ls.composerStatusBarAlwaysShowScheduledTasks,
+				() => ls.toggle('composerStatusBarAlwaysShowScheduledTasks'),
+			)}
 		</section>
 		<section class="mt-4 border-t border-border pt-3" aria-label={m.settings_mobile_navigation()}>
 			<h3 class="text-sm font-semibold">{m.settings_mobile_navigation()}</h3>

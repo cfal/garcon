@@ -31,7 +31,7 @@
 	import SquarePen from '@lucide/svelte/icons/square-pen';
 	import ExecutorPill from '$lib/components/shared/ExecutorPill.svelte';
 	import Pause from '@lucide/svelte/icons/pause';
-	import Loader2 from '@lucide/svelte/icons/loader-2';
+	import ScheduledPromptSwitch from './ScheduledPromptSwitch.svelte';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Repeat from '@lucide/svelte/icons/repeat';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
@@ -180,40 +180,7 @@
 			</span>
 		</div>
 		<div class="-mr-1 -mt-0.5 flex shrink-0 items-center">
-			<button
-				type="button"
-				role="switch"
-				aria-checked={enabled}
-				aria-label={m.scheduled_prompts_enabled_label({ title })}
-				aria-busy={toggling}
-				title={exhausted ? m.workflow_schedule_exhausted() : enabled ? m.scheduled_prompts_pause_hint() : m.scheduled_prompts_resume_hint()}
-				disabled={disabled || toggling || exhausted}
-				onclick={onToggle}
-				class="group inline-flex min-h-11 min-w-11 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-60"
-			>
-				<span
-					class={cn(
-						'relative inline-flex h-5 w-9 items-center rounded-full border transition-colors motion-reduce:transition-none',
-						enabled
-							? 'border-primary bg-primary group-hover:bg-primary/90'
-							: 'border-border bg-input group-hover:bg-muted',
-					)}
-				>
-					<span
-						class={cn(
-							'flex size-4 items-center justify-center rounded-full shadow-sm transition-transform motion-reduce:transition-none',
-							enabled
-								? 'translate-x-4 bg-(color:--switch-thumb-checked)'
-								: 'translate-x-0.5 bg-(color:--switch-thumb-unchecked)',
-						)}
-					>
-						{#if toggling}<Loader2
-								class="size-2.5 animate-spin text-muted-foreground"
-								aria-hidden="true"
-							/>{/if}
-					</span>
-				</span>
-			</button>
+			<ScheduledPromptSwitch {title} {enabled} {toggling} {disabled} {exhausted} {onToggle} />
 			{#if !workflowTarget}<Button
 				variant="ghost"
 				size="icon-sm"

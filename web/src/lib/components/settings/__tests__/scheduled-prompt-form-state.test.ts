@@ -77,6 +77,24 @@ function createForm(
 	return form;
 }
 
+it('seeds create mode with the originating chat before startup completes', async () => {
+	const form = createForm();
+	const loading = Promise.withResolvers<void>();
+	vi.mocked(form.startup.loadSettingsAndModels).mockReturnValue(loading.promise);
+	const initialized = form.initialize(null, '123');
+	expect(form.targetType).toBe('existing-chat');
+	expect(form.existingChatId).toBe('123');
+	expect(form.mode).toBe('create');
+	expect(form.prompt).toBe('');
+	loading.resolve();
+	await initialized;
+	form.prompt = 'Synthetic task';
+	form.date = '2099-01-01';
+	expect(form.buildDefinition()?.target).toEqual({
+		type: 'existing-chat', chatId: '123', busyBehavior: 'queue',
+	});
+});
+
 function existingPrompt(schedule: ScheduledPrompt['schedule']): ScheduledPrompt {
 	return {
 		id: 'prompt-a', enabled: true,

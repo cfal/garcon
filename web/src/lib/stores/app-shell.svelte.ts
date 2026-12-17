@@ -1,3 +1,4 @@
+import type { ScheduledPromptEditorRequest } from '$lib/scheduling/scheduled-prompt-editor';
 import { untrack } from 'svelte';
 import { createActionSignal } from '$lib/utils/action-signal';
 import type { NewChatDialogSeed } from '$lib/chat/new-chat/new-chat-seed';
@@ -40,6 +41,7 @@ export interface DrawerComposerSelection {
 
 export class AppShellStore {
 	showSettings = $state(false);
+	scheduledPromptEditor = $state.raw<ScheduledPromptEditorRequest | null>(null);
 	showScheduledPrompts = $state(false);
 	scheduledPromptFocusId = $state<string | null>(null);
 	showPreambles = $state(false);
@@ -63,12 +65,13 @@ export class AppShellStore {
 	#deleteSelected = createActionSignal();
 	#newChatDialogSeed = createActionSignal();
 	#sidebarSearch = createActionSignal();
+	#scheduledPromptReturnFocus: (() => void) | null = null;
 	#snippetsReturnFocus: (() => void) | null = null;
 	#preamblesReturnFocus: (() => void) | null = null;
 
 	openSettings(section: string = 'appearance'): void {
 		this.dismissSnippets();
-		this.showScheduledPrompts = false;
+		this.closeScheduledPrompts();
 		this.showOnboardingWizard = false;
 		this.dismissPreambles();
 		this.showSettings = true;
@@ -82,7 +85,7 @@ export class AppShellStore {
 	openOnboardingWizard(): void {
 		this.dismissSnippets();
 		this.showSettings = false;
-		this.showScheduledPrompts = false;
+		this.closeScheduledPrompts();
 		this.dismissPreambles();
 		this.showOnboardingWizard = true;
 	}
@@ -91,24 +94,44 @@ export class AppShellStore {
 		this.showOnboardingWizard = false;
 	}
 
-	openScheduledPrompts(focusId: string | null = null): void {
+	#prepareScheduledPrompts(): void {
 		this.dismissSnippets();
+		this.dismissPreambles();
 		this.showSettings = false;
 		this.showOnboardingWizard = false;
-		this.dismissPreambles();
+		this.closeScheduledPrompts();
+	}
+
+	openScheduledPrompts(focusId: string | null = null): void {
+		this.#prepareScheduledPrompts();
 		this.showScheduledPrompts = true;
 		this.scheduledPromptFocusId = focusId;
+	}
+
+	openScheduledPromptEditor(request: ScheduledPromptEditorRequest, returnFocus: () => void): void {
+		this.#prepareScheduledPrompts();
+		this.scheduledPromptEditor = request;
+		this.#scheduledPromptReturnFocus = returnFocus;
+	}
+
+	closeScheduledPromptEditor(request: ScheduledPromptEditorRequest): void {
+		if (request !== this.scheduledPromptEditor) return;
+		const returnFocus = this.#scheduledPromptReturnFocus;
+		this.closeScheduledPrompts();
+		if (returnFocus) queueMicrotask(returnFocus);
 	}
 
 	closeScheduledPrompts(): void {
 		this.showScheduledPrompts = false;
 		this.scheduledPromptFocusId = null;
+		this.scheduledPromptEditor = null;
+		this.#scheduledPromptReturnFocus = null;
 	}
 
 	openPreambles(returnFocus?: () => void): void {
 		this.dismissSnippets();
 		this.showSettings = false;
-		this.showScheduledPrompts = false;
+		this.closeScheduledPrompts();
 		this.showOnboardingWizard = false;
 		this.#preamblesReturnFocus = returnFocus ?? null;
 		this.showPreambles = true;
@@ -144,7 +167,7 @@ export class AppShellStore {
 
 	openSnippets(returnFocus?: () => void): void {
 		this.showSettings = false;
-		this.showScheduledPrompts = false;
+		this.closeScheduledPrompts();
 		this.showOnboardingWizard = false;
 		this.dismissPreambles();
 		this.#snippetsReturnFocus = returnFocus ?? null;

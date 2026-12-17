@@ -52,6 +52,7 @@ export function settingsSearchEntries(): SettingsSearchEntry[] {
 			m.settings_composer_status_bar_project_path(),
 			m.settings_composer_status_bar_git_branch(),
 			m.settings_composer_status_bar_commit(),
+			m.settings_always_show_scheduled_tasks(),
 			m.settings_mobile_navigation(),
 			...MOBILE_NAVIGATION_EXTRA_VALUES.map((extra) => MOBILE_NAVIGATION_EXTRA_LABELS[extra]()),
 			...TYPOGRAPHY_SURFACES.flatMap(({ id }) => [fontControlLabel(id), fontSizeControlLabel(id)]),

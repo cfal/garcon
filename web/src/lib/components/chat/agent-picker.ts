@@ -12,6 +12,17 @@ export type AgentOption =
 const byActivity = compareChatOrderNewestFirst('activity');
 const byCreation = compareChatOrderNewestFirst('created');
 
+export function agentCounts(
+	children: readonly ChatSessionRecord[],
+	subagents: readonly SubagentManagementEntry[],
+) {
+	return {
+		total: children.length + subagents.length,
+		running: children.filter((chat) => chat.isProcessing).length +
+			subagents.filter((entry) => entry.status === 'running').length,
+	};
+}
+
 export function sortDelegatedChats(chats: readonly ChatSessionRecord[]): ChatSessionRecord[] {
 	return chats.toSorted(
 		(left, right) =>
