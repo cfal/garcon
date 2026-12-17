@@ -379,7 +379,6 @@ mod tests {
                         transcript_view_id,
                     },
                     errors::LedgerError,
-                    sqlite_operations::LedgerResult,
                     store::{InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal},
                     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
                 };
@@ -396,7 +395,7 @@ mod tests {
                         &'a self,
                         key: &'a garcon_ledger::store::LedgerKey,
                         signal: Option<TranscriptReadSignal<'a>>,
-                    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+                    ) -> LocalBoxFuture<'a, garcon_interface::resources::ExecutorResult<TranscriptView>> {
                         let chat_id = key.chat_id();
                         Box::pin(ready((|| {
                             if let Some(signal) = signal {

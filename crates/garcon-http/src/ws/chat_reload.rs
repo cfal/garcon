@@ -22,10 +22,10 @@ use garcon_contract::{
     ws_requests::ChatReloadRequest,
 };
 use garcon_interface::domain_error::as_domain_error;
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::Number;
 use garcon_ledger::{
     reload::{ReloadWorkPanic, TranscriptReloadOptions, TranscriptReloadService},
-    sqlite_operations::LedgerResult,
     view_reader::TranscriptViewReader,
 };
 use serde::Serialize;
@@ -178,7 +178,7 @@ impl ChatReloadHandler {
         progress: Rc<Progress>,
         reply: oneshot::Receiver<()>,
         capture: oneshot::Sender<futures::future::LocalBoxFuture<'static, ()>>,
-    ) -> LedgerResult<TranscriptPage> {
+    ) -> ExecutorResult<TranscriptPage> {
         let events = self
             .events
             .get()

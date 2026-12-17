@@ -24,15 +24,13 @@ use garcon_contract::{
     tickets::{TicketSource, TicketWriteResult},
     transcript_notice_details::TranscriptNoticeDetail,
 };
+use garcon_interface::resources::ExecutorResult;
 use garcon_interface::{
     abort_signal::AbortSignal,
     ticket_error::{TicketDomainError, validate_ticket_input},
 };
 use garcon_js::clock::to_iso_string;
-use garcon_ledger::{
-    service::{TranscriptLedgerService, TranscriptNoticeInput},
-    sqlite_operations::LedgerResult,
-};
+use garcon_ledger::service::{TranscriptLedgerService, TranscriptNoticeInput};
 use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::tickets::{
     contracts::{TicketAuthority, markup_ticket_context},
@@ -81,7 +79,7 @@ impl TicketCommandController {
         identity: &Value,
         store_id: String,
         signal: &ReplyAttempt,
-    ) -> LedgerResult<Value> {
+    ) -> ExecutorResult<Value> {
         let command = match command {
             GarconTicketCommand::Mutation(command) => command,
             GarconTicketCommand::Read(command) => {
@@ -212,7 +210,7 @@ impl TicketCommandController {
         directory: &str,
         executor: &str,
         signal: &CancellationToken,
-    ) -> LedgerResult<String> {
+    ) -> ExecutorResult<String> {
         let value = json!(directory);
         validate_ticket_input(|| ticket_string(&value, "directory"))?;
         let signal = AbortSignal::from_token(signal.clone());
@@ -229,8 +227,11 @@ impl TicketCommandController {
         address: &ReplySource,
         store_id: &str,
         signal: &ReplyAttempt,
-        operation: impl AsyncFnOnce(&TicketService, &dyn Fn() -> LedgerResult<()>) -> LedgerResult<T>,
-    ) -> LedgerResult<T> {
+        operation: impl AsyncFnOnce(
+            &TicketService,
+            &dyn Fn() -> ExecutorResult<()>,
+        ) -> ExecutorResult<T>,
+    ) -> ExecutorResult<T> {
         self.context
             .replies
             .chat_mutation_lock
@@ -275,7 +276,7 @@ impl TicketCommandController {
         address: &ReplySource,
         result: Value,
         signal: &ReplyAttempt,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         let result = serde_json::to_value(parse_ticket_command_result(&result)?)?;
         let content = garcon_ticket_result_content(&result);
         let deliver = self
@@ -339,7 +340,7 @@ impl AgentTicketCommands for TicketCommandController {
         &self,
         source: AgentCommandSource,
         command: GarconTicketCommand,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         let store_id = self
             .tickets
             .service()
@@ -391,7 +392,7 @@ enum PreparedCreate {
     Resolve { directory: String, executor: String },
 }
 
-fn identity(source: &AgentCommandSource, command: &Value) -> LedgerResult<Value> {
+fn identity(source: &AgentCommandSource, command: &Value) -> ExecutorResult<Value> {
     let payload = &command["payload"];
     let mut value = json!({"command": payload["action"]});
     if let Some(reference) = command.get("ref") {
@@ -415,7 +416,7 @@ pub fn project_script_ticket_outcome(
     source: &AgentCommandSource,
     command: &GarconTicketCommand,
     outcome: Result<garcon_contract::script::ScriptCallResult, (ErrorCode, &str)>,
-) -> LedgerResult<GarconTicketResult> {
+) -> ExecutorResult<GarconTicketResult> {
     use garcon_contract::script::ScriptCallResult;
 
     let mut result = identity(source, &serde_json::to_value(command)?)?;
@@ -450,7 +451,7 @@ fn success(identity: &Value, data: Value) -> Value {
     result
 }
 
-fn mutation_success(identity: &Value, write: &TicketWriteResult) -> LedgerResult<Value> {
+fn mutation_success(identity: &Value, write: &TicketWriteResult) -> ExecutorResult<Value> {
     let mut result = success(
         identity,
         serde_json::to_value(ticket_mutation_receipt(write))?,

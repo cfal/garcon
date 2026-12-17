@@ -10,6 +10,7 @@ use garcon_execution::{
     catalog_service::AgentCatalogService, generation_config_source::AgentGenerationSource,
 };
 use garcon_interface::integration::AgentIntegration;
+use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::contracts::LedgerRow;
 use garcon_remote_client::directory::ExecutionIntegrationDirectory;
 use garcon_stores::preambles::selection::{
@@ -705,7 +706,7 @@ impl TranscriptViewAdoption for RevokingAdoption {
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+    ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
         Box::pin(async move {
             let view = self.inner.ensure(key, signal).await?;
             tokio::task::yield_now().await;

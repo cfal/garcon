@@ -32,6 +32,7 @@ use garcon_contract::{
     settings::DEFAULT_REMOTE_FEATURE_SETTINGS,
     transcript_notice_details::TranscriptNoticeDetail,
 };
+use garcon_interface::resources::ExecutorResult;
 use garcon_interface::{
     domain_error::DomainError,
     producer::{AgentProducerEvent, AgentRunOutcome},
@@ -44,7 +45,6 @@ use garcon_ledger::{
     presentation::ledger_row_to_message,
     projection::frozen_conversation_drafts,
     service::TranscriptLedgerService,
-    sqlite_operations::LedgerResult,
     store::{
         InitializeViewInput, LedgerAdmissionError, LedgerKey, LedgerPin, StageViewInput,
         TranscriptLedgerStore, WritablePinError,
@@ -134,7 +134,7 @@ impl AgentCommandNotices for Fixture {
         Box::pin(std::future::ready(Ok(None)))
     }
 
-    fn existing_current_view(&self, _: &str) -> LedgerResult<Option<TranscriptViewId>> {
+    fn existing_current_view(&self, _: &str) -> ExecutorResult<Option<TranscriptViewId>> {
         Ok(self.view.borrow().clone())
     }
 
@@ -143,7 +143,7 @@ impl AgentCommandNotices for Fixture {
         chat_id: &str,
         view_id: &TranscriptViewId,
         notice: AgentCommandNotice,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         if notice.at.is_some() {
             assert_eq!(notice.at.as_deref(), Some("1970-01-01T00:00:00.000Z"));
         }
@@ -162,7 +162,7 @@ impl AgentCommandControl for Fixture {
         chat_id: &str,
         input: ServerControlInput,
         signal: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         self.capture(chat_id, input, signal);
         Ok(ServerControlDisposition::Delivered)
     }
@@ -172,7 +172,7 @@ impl AgentCommandControl for Fixture {
         chat_id: &str,
         input: ServerControlInput,
         signal: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         self.capture(chat_id, input, signal);
         if self.hold.get() {
             signal.cancelled().await;
@@ -284,7 +284,7 @@ impl ChildTurnTerminals for Terminals {
         chat_id: &str,
         turn_id: &str,
         _: CancellationToken,
-    ) -> futures::future::LocalBoxFuture<'static, LedgerResult<Option<ChildTurnReceipt>>> {
+    ) -> futures::future::LocalBoxFuture<'static, ExecutorResult<Option<ChildTurnReceipt>>> {
         assert_eq!((chat_id, turn_id), ("1000000000000002", "synthetic-turn"));
         self.waiting.set(true);
         Box::pin(async { Ok(Some(ChildTurnReceipt::Expired)) })
@@ -697,7 +697,7 @@ impl AgentCommandNotices for ProgressWriteFailure {
         Box::pin(std::future::ready(Ok(None)))
     }
 
-    fn existing_current_view(&self, _: &str) -> LedgerResult<Option<TranscriptViewId>> {
+    fn existing_current_view(&self, _: &str) -> ExecutorResult<Option<TranscriptViewId>> {
         Ok(Some(transcript_view_id(VIEW).unwrap()))
     }
 
@@ -706,7 +706,7 @@ impl AgentCommandNotices for ProgressWriteFailure {
         _: &str,
         _: &TranscriptViewId,
         _: AgentCommandNotice,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         self.writes.update(|count| count + 1);
         Err(std::io::Error::other("Synthetic persistence failure").into())
     }

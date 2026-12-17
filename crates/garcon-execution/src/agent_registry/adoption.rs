@@ -5,9 +5,9 @@ use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
     store::{ChatRegistry, ChatRegistryPatch},
 };
-use garcon_ledger::{
-    adoption::{RegisteredTranscriptChat, TranscriptAdoptionRegistry, TranscriptSessionCache},
-    sqlite_operations::LedgerResult,
+use garcon_interface::resources::ExecutorResult;
+use garcon_ledger::adoption::{
+    RegisteredTranscriptChat, TranscriptAdoptionRegistry, TranscriptSessionCache,
 };
 
 pub struct AdoptionChatRegistry(Rc<ChatRegistry>);
@@ -27,7 +27,7 @@ impl TranscriptAdoptionRegistry for AdoptionChatRegistry {
         &self,
         chat_id: &str,
         value: TranscriptSessionCache,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         let _ = self.0.update_chat(
             chat_id,
             ChatRegistryPatch {

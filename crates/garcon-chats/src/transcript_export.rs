@@ -21,11 +21,11 @@ use garcon_contract::{
     transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_interface::domain_error::DomainError;
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::clock::{Clock, to_iso_string};
 use garcon_ledger::{
     codec::{StoredLedgerRow, decode_stored_ledger_row},
     export_fold::{TranscriptExportEntry, filter_transcript_export_entries, fold_rows_for_export},
-    sqlite_operations::LedgerResult,
     store::TranscriptReadSignal,
     view_reader::TranscriptViewReader,
 };
@@ -218,7 +218,7 @@ impl TranscriptExportService {
         &self,
         request: TranscriptExportRequest,
         signal: &CancellationToken,
-    ) -> LedgerResult<Vec<u8>> {
+    ) -> ExecutorResult<Vec<u8>> {
         self.render(request, None, signal, |input, rows| {
             self.rendering
                 .render_transcript_export(input, rows, Some(signal))
@@ -231,7 +231,7 @@ impl TranscriptExportService {
         request: TranscriptExportRequest,
         page: &DocumentPageRequest,
         signal: &CancellationToken,
-    ) -> LedgerResult<ScriptExportChatResult> {
+    ) -> ExecutorResult<ScriptExportChatResult> {
         self.render(request, Some(page), signal, |input, rows| {
             self.rendering
                 .document_page(page.clone(), input, rows, signal)
@@ -239,13 +239,13 @@ impl TranscriptExportService {
         .await
     }
 
-    async fn render<T, F: Future<Output = LedgerResult<T>>>(
+    async fn render<T, F: Future<Output = ExecutorResult<T>>>(
         &self,
         request: TranscriptExportRequest,
         page: Option<&DocumentPageRequest>,
         signal: &CancellationToken,
         project: impl FnOnce(TranscriptExportDocumentRequest, Vec<StoredLedgerRow>) -> F,
-    ) -> LedgerResult<T> {
+    ) -> ExecutorResult<T> {
         let summary = self
             .summaries
             .build_summary(&request.chat_id)?
@@ -294,9 +294,9 @@ pub(crate) async fn with_document_snapshot<T, Work>(
     chat_id: &str,
     work: impl FnOnce(garcon_ledger::view_reader::StoredTranscriptSnapshot) -> Work,
     signal: &CancellationToken,
-) -> LedgerResult<T>
+) -> ExecutorResult<T>
 where
-    Work: Future<Output = LedgerResult<T>>,
+    Work: Future<Output = ExecutorResult<T>>,
 {
     let caller = Some(TranscriptReadSignal::new(signal));
     match page {

@@ -24,7 +24,6 @@ use garcon_contract::{
     },
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_ledger::sqlite_operations::LedgerResult;
 use garcon_stores::{
     fault_points::TICKETS_BEFORE_COMMIT,
     tickets::{
@@ -226,7 +225,7 @@ impl AgentCommandNotices for View {
         self.0.probe_existing_pinned(key)
     }
 
-    fn existing_current_view(&self, chat: &str) -> LedgerResult<Option<TranscriptViewId>> {
+    fn existing_current_view(&self, chat: &str) -> ExecutorResult<Option<TranscriptViewId>> {
         self.0.existing_current_view(chat)
     }
 
@@ -235,7 +234,7 @@ impl AgentCommandNotices for View {
         _: &str,
         _: &TranscriptViewId,
         _: AgentCommandNotice,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         panic!("the ticket controller appends ticket notices directly to the ledger")
     }
 }
@@ -255,7 +254,7 @@ impl AgentCommandControl for Delivery {
         _: &str,
         _: ServerControlInput,
         _: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         panic!("ticket commands queue results on the source chat")
     }
 
@@ -264,7 +263,7 @@ impl AgentCommandControl for Delivery {
         chat: &str,
         input: ServerControlInput,
         signal: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         self.lock
             .run_exclusive(&format!("chat:{chat}"), || async {}, None)
             .await?;

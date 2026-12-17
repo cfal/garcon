@@ -3,6 +3,7 @@ use garcon_contract::scheduled_prompts::{
     ExistingChatScheduledPromptTarget, OneOffScheduledPromptSchedule, ScheduledPromptBusyBehavior,
     ScheduledPromptSchedule, ScheduledPromptTarget,
 };
+use garcon_interface::resources::ExecutorResult;
 use garcon_stores::scheduled_prompts::store::ScheduledPromptDomainError;
 
 use super::*;
@@ -50,7 +51,7 @@ impl AgentCommandNotices for ActionProbe {
         Box::pin(std::future::ready(Ok(None)))
     }
 
-    fn existing_current_view(&self, chat: &str) -> LedgerResult<Option<TranscriptViewId>> {
+    fn existing_current_view(&self, chat: &str) -> ExecutorResult<Option<TranscriptViewId>> {
         assert_eq!(chat, SOURCE);
         let view = if self.next_view.get() {
             NEXT_VIEW
@@ -65,7 +66,7 @@ impl AgentCommandNotices for ActionProbe {
         chat: &str,
         view: &TranscriptViewId,
         notice: AgentCommandNotice,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         assert_eq!((chat, view.as_str()), (SOURCE, VIEW));
         self.actions
             .borrow_mut()
@@ -84,7 +85,7 @@ impl AgentCommandControl for ActionProbe {
         chat: &str,
         input: ServerControlInput,
         signal: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         assert_eq!((chat, input.transcript_view_id.as_str()), (SOURCE, VIEW));
         assert!(input.receipt.is_none());
         self.actions
@@ -107,7 +108,7 @@ impl AgentCommandControl for ActionProbe {
         _: &str,
         _: ServerControlInput,
         _: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         panic!("schedule results use the control delivery path")
     }
 }

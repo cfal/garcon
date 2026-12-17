@@ -1,3 +1,4 @@
+use garcon_interface::resources::ExecutorResult;
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
@@ -13,7 +14,6 @@ use garcon_chats::{
 };
 use garcon_contract::chat_id::ChatId;
 use garcon_interface::domain_error::DomainError;
-use garcon_ledger::sqlite_operations::LedgerResult;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -63,7 +63,7 @@ impl AgentCommandControl for AgentCommandQueue {
         chat_id: &str,
         input: ServerControlInput,
         signal: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         self.0
             .deliver_server_control_input(chat_id, control_input(input), control_signal(signal))
             .await
@@ -75,7 +75,7 @@ impl AgentCommandControl for AgentCommandQueue {
         chat_id: &str,
         input: ServerControlInput,
         signal: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         self.0
             .queue_server_control_input(chat_id, &control_input(input), control_signal(signal))
             .await
@@ -92,7 +92,7 @@ impl InterAgentMessageExecution for AgentCommandQueue {
         signal: &CancellationToken,
         deadline: f64,
         guards: CheckedMessageGuards,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         let workflow = guards.workflow.map(|guard| {
             let chat = chat.to_owned();
             let view = input.transcript_view_id.clone();
@@ -130,7 +130,7 @@ impl InterAgentMessageExecution for AgentCommandQueue {
         input: ServerControlInput,
         signal: &CancellationToken,
         deadline: f64,
-    ) -> LedgerResult<InterAgentControlOffer> {
+    ) -> ExecutorResult<InterAgentControlOffer> {
         let offer = self
             .0
             .offer_server_control_input(
@@ -149,7 +149,7 @@ impl InterAgentMessageExecution for AgentCommandQueue {
         chat_id: &str,
         input: ServerControlInput,
         signal: &CancellationToken,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         AgentCommandControl::queue_server_control_input(self, chat_id, input, signal)
             .await
             .map(|_| ())
@@ -193,7 +193,7 @@ impl ChatIdDiscoveryExecution for AgentCommandQueue {
         content: String,
         signal: CancellationToken,
         on_control_run: Rc<dyn Fn(String)>,
-    ) -> LedgerResult<LocalBoxFuture<'static, LedgerResult<()>>> {
+    ) -> ExecutorResult<LocalBoxFuture<'static, ExecutorResult<()>>> {
         let coordinator = self.0.clone();
         Ok(Box::pin(async move {
             coordinator
@@ -219,7 +219,7 @@ impl ChildTurnTerminals for CommandLedger {
         chat_id: &str,
         turn_id: &str,
         signal: CancellationToken,
-    ) -> LocalBoxFuture<'static, LedgerResult<Option<ChildTurnReceipt>>> {
+    ) -> LocalBoxFuture<'static, ExecutorResult<Option<ChildTurnReceipt>>> {
         let pending = self.wait_for_turn_terminal(chat_id, turn_id, &signal, abort_error);
         Box::pin(async move {
             Ok(pending
