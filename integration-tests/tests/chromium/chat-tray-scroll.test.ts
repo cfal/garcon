@@ -146,6 +146,17 @@ async function exerciseTray(fixture: ChromiumFixture, model: FakeClaudeModel, pi
     await expect(tray.locator('button[aria-label="Stop"]')).toBeVisible();
     await check('starting the turn');
 
+    await client.createScheduledPrompt({
+      expectedRevision: (await client.getScheduledPrompts()).revision,
+      scheduledPrompt: {
+        prompt: 'Synthetic reminder',
+        schedule: { type: 'once', runAtUtc: '2099-01-02T09:00:00.000Z' },
+        target: { type: 'existing-chat', chatId, busyBehavior: 'queue' },
+      },
+    });
+    await expect(tray.locator('[data-scheduled-tasks-trigger]')).toBeVisible();
+    await check('adding a scheduled task');
+
     await client.put('/api/v1/chats/parent', { chatId: childId, parentChatId: chatId });
     await expect(agents).toHaveAttribute('title', '0 active · 1 total');
     const prompt = 'Synthetic child work';

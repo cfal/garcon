@@ -1,0 +1,138 @@
+import { test } from 'bun:test';
+import { expect } from 'playwright/test';
+import { canonicalWorkspaceSnapshot } from '../../../web/src/lib/workspace/canonical-layout.js';
+import { serializeWorkspaceLayout } from '../../../web/src/lib/workspace/layout-schema.js';
+import { reduceWorkspaceLayout } from '../../../web/src/lib/workspace/workspace-layout.svelte.js';
+import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { initializeFixtureRepository } from '../../support/git-fixture.js';
+import { seedLocalSettings } from '../../support/local-settings-seed.js';
+
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+  test(`scheduled tasks belong to the originating tray (${executionBackend})`, async () => {
+    await withChromiumFixture(`scheduled-task-tray-${executionBackend}`, async ({ page, integration, assertNoBrowserErrors }, phase) => {
+      const { client } = integration;
+      const projectPath = integration.executionDirs.project;
+      await initializeFixtureRepository(projectPath);
+      const leftId = integration.newChatId();
+      const rightId = integration.newChatId();
+      for (const chatId of [leftId, rightId]) {
+        const turn = await client.startDirectChat({
+          chatId, projectPath, agent: integration.directAgents.openAi, content: 'Synthetic tray target',
+        });
+        await client.waitForTurnTerminal(chatId, turn.turnId);
+      }
+      await client.put('/api/v1/chats/parent', { chatId: leftId, parentChatId: rightId });
+      const layout = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+        { type: 'close-window', windowId: 'window-files' },
+        { type: 'set-window-chat', windowId: 'window-main', chatId: leftId },
+        { type: 'open-chat-in-new-window', chatId: rightId, targetWindowId: 'window-main',
+          edge: 'right', newWindowId: 'window-right', partitionId: 'partition-scheduled-tray' },
+      ]);
+      await page.addInitScript(snapshot => localStorage.setItem('workspace_layout_v2', JSON.stringify(snapshot)),
+        serializeWorkspaceLayout(layout));
+      await page.goto(integration.garcon.baseUrl + '/api/v1/auth/status');
+      await page.evaluate(seedLocalSettings, { composerStatusBarAlwaysShowScheduledTasks: true });
+      let reads = 0;
+      page.on('request', request => {
+        if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/v1/scheduled-prompts') reads++;
+      });
+      await page.goto(integration.garcon.baseUrl);
+      const left = page.locator('[data-conversation-panel="chat-view:window-main"]');
+      const right = page.locator('[data-conversation-panel="chat-view:window-right"]');
+      const tray = right.locator('[data-composer-status-bar]');
+      const tasks = tray.getByRole('button', { name: 'Scheduled tasks' });
+      const overview = page.getByRole('dialog', { name: 'Scheduled Prompts', exact: true });
+      const edit = page.getByRole('dialog', { name: 'Edit Scheduled Prompt' });
+      await left.locator('[data-chat-scroll-viewport]').click();
+      await expect(left).toHaveAttribute('data-conversation-panel-command-owner', 'true');
+      await expect(right).not.toHaveAttribute('data-conversation-panel-command-owner', 'true');
+      await expect(left.locator('[data-composer-status-bar]')).toHaveCSS('height', '56px');
+      await expect(tray).toHaveCSS('height', '44px');
+
+      phase('creating a task in an empty split without opening the overview');
+      await tasks.click();
+      await expect(page.getByText('No tasks scheduled for this chat')).toBeVisible();
+      expect(reads).toBe(1);
+      await page.getByRole('button', { name: 'Create new task' }).click();
+      const create = page.getByRole('dialog', { name: 'Add Scheduled Prompt' });
+      await create.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Synthetic reminder');
+      await create.getByRole('button', { name: 'Save Prompt' }).click();
+      await expect(create).toHaveCount(0);
+      await expect(overview).toHaveCount(0);
+      await expect(tasks).toBeFocused();
+      const saved = (await client.getScheduledPrompts()).prompts;
+      expect(saved).toHaveLength(1);
+      expect(saved[0]?.target).toMatchObject({ type: 'existing-chat', chatId: rightId });
+      await expect(left.locator('[data-scheduled-tasks-trigger]')).toHaveAccessibleDescription(/0 total/);
+      await expect(tasks).toHaveAccessibleDescription(/1 enabled/);
+
+      if (executionBackend === 'local') {
+        phase('compacting both pickers, branching from overflow and restoring focus on resize');
+        const resize = (width: number) => right.evaluate((panel, size) => {
+          panel.style.width = size ? size + 'px' : '';
+        }, width);
+        const branch = tray.getByRole('button', { name: /current ref/ });
+        await branch.focus();
+        await resize(200);
+        const more = tray.getByRole('button', { name: 'More tray actions' });
+        await expect(more).toBeFocused();
+        await more.press('Enter');
+        await page.getByRole('menuitem', { name: /current ref/ }).click();
+        const search = page.getByRole('combobox', { name: 'Find a ref' });
+        await expect(search).toBeFocused();
+        await search.press('Escape');
+        await expect(more).toBeFocused();
+        await more.press('Enter');
+        await page.getByRole('menuitem', { name: /current ref/ }).focus();
+        await resize(0);
+        await expect(branch).toBeFocused();
+        await expect(more).toHaveCount(0);
+
+        for (const width of [240, 320, 375, 390]) {
+          await resize(width);
+          await expect.poll(() => tray.evaluate(element => {
+            const bounds = element.getBoundingClientRect();
+            const buttons = [...element.querySelectorAll('button')].map(button => button.getBoundingClientRect())
+              .filter(box => box.width > 0);
+            return buttons.every((box, index) => box.height === 30 && box.right <= bounds.right &&
+              box.top === buttons[0]!.top && box.left >= (buttons[index - 1]?.right ?? bounds.left));
+          })).toBe(true);
+          await expect(tasks).toBeVisible();
+        }
+        await resize(0);
+      }
+
+      phase('pausing and resuming independently of the unsaved draft');
+      await tasks.click();
+      await page.getByRole('option', { name: /Synthetic reminder/ }).click();
+      const prompt = edit.getByRole('textbox', { name: 'Prompt', exact: true });
+      await prompt.fill('Changed draft');
+      const toggle = edit.getByRole('switch', { name: /Scheduled prompt enabled/ });
+      await toggle.click();
+      await expect(toggle).not.toBeChecked();
+      expect((await client.getScheduledPrompts()).prompts[0]).toMatchObject({ enabled: false, prompt: 'Synthetic reminder' });
+      await expect(prompt).toHaveValue('Changed draft');
+      await toggle.click();
+      await expect(toggle).toBeChecked();
+      await edit.getByRole('button', { name: 'Save Prompt' }).click();
+      await expect(edit).toHaveCount(0);
+      expect((await client.getScheduledPrompts()).prompts[0]).toMatchObject({ enabled: true, prompt: 'Changed draft' });
+
+      phase('discovering the saved task with default visibility and deleting it');
+      await page.evaluate(seedLocalSettings, { composerStatusBarAlwaysShowScheduledTasks: false });
+      await page.reload();
+      await tasks.click();
+      await expect(left.locator('[data-scheduled-tasks-trigger]')).toHaveCount(0);
+      await page.getByRole('option', { name: /Changed draft/ }).click();
+      await edit.getByRole('button', { name: 'Remove prompt' }).click();
+      const remove = page.getByRole('dialog', { name: 'Remove Scheduled Prompt' });
+      await remove.getByRole('button', { name: 'Remove prompt' }).click();
+      await expect(remove).toHaveCount(0);
+      await expect(edit).toHaveCount(0);
+      await expect(tasks).toHaveCount(0);
+      await expect(overview).toHaveCount(0);
+      expect((await client.getScheduledPrompts()).prompts).toHaveLength(0);
+      assertNoBrowserErrors();
+    }, undefined, { executionBackend, projectRoots: 'separate' });
+  }, 120_000);
+}
