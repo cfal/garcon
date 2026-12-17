@@ -23,31 +23,31 @@ function compactWidth(count: number) {
 }
 
 export function fitComposerStatusBar({ width, rem, loading, processing, visible, labelWidths }: TrayMeasurements) {
-	const count = Object.values(visible).filter(Boolean).length;
 	const folded = new Set<TrayAction>();
 	const full = new Set<LabelledAction>();
 	if (width <= 0) return { folded, full, actionGap: gap, hideLoader: false, hideStatus: false };
 	const status = processing ? 5 * rem + gap : 0;
 	const loader = loading ? rem + gap : 0;
-	let remaining = width - status - loader - compactWidth(count);
-
+	const actionBudget = width - status - loader;
+	let slots = Object.values(visible).filter(Boolean).length;
 	const candidates = foldOrder.filter((id) => visible[id]);
-	if (remaining < 0 && candidates.length >= 2) {
+	if (candidates.length >= 2) {
 		for (const id of candidates) {
+			if (compactWidth(slots) <= actionBudget) break;
+			if (folded.size > 0) slots--;
 			folded.add(id);
-			if (folded.size > 1) remaining += icon + gap;
-			if (remaining >= 0) break;
 		}
 	}
 
-	const slots = count - Math.max(0, folded.size - 1);
-	const spaceBesideActions = width - compactWidth(slots);
+	const actionsWidth = compactWidth(slots);
+	const spaceBesideActions = width - actionsWidth;
 	const actionGap = slots > 1 && spaceBesideActions < 0
 		? Math.max(0, Math.floor((width - slots * icon) / (slots - 1)))
 		: gap;
 	const hideLoader = loading && spaceBesideActions < loader + (processing ? 2 * rem + gap : 0);
 	const hideStatus = processing && spaceBesideActions < 1.5 * rem + gap;
 
+	let remaining = actionBudget - actionsWidth;
 	for (const id of expandOrder) {
 		if (!visible[id] || folded.has(id) || !labelWidths[id]) continue;
 		const fullWidth = labelWidths[id] + paddingAndIconsRem[id] * rem + borderAndRoundingPx;
