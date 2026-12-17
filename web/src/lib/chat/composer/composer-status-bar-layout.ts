@@ -43,7 +43,7 @@ export function fitComposerStatusBar({ width, rem, loading, processing, visible,
 	const slots = count - Math.max(0, folded.size - 1);
 	const spaceBesideActions = width - compactWidth(slots);
 	const actionGap = slots > 1 && spaceBesideActions < 0
-		? Math.max(0, (width - slots * icon) / (slots - 1))
+		? Math.max(0, Math.floor((width - slots * icon) / (slots - 1)))
 		: gap;
 	const hideLoader = loading && spaceBesideActions < loader + (processing ? 2 * rem + gap : 0);
 	const hideStatus = processing && spaceBesideActions < 1.5 * rem + gap;

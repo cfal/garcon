@@ -86,8 +86,10 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
 
       if (executionBackend === 'local') {
         phase('compacting both pickers, branching from overflow and restoring focus on resize');
-        const resize = (width: number) => right.evaluate((panel, size) => {
+        const resize = (width: number) => right.evaluate(async (panel, size) => {
           panel.style.width = size ? size + 'px' : '';
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
         }, width);
         const branch = tray.getByRole('button', { name: /current ref/ });
         await page.mouse.move(0, 0);
@@ -151,8 +153,14 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
           await held.received;
           const stop = tray.getByRole('button', { name: 'Stop', exact: true });
           await expect(stop).toBeVisible();
-          for (const width of [140, 175, 209, 240, 320]) {
+          const spinner = tray.locator('[data-slot="loading-status-spinner"]');
+          await expect(spinner).toHaveCount(1);
+          for (const [width, hideSpinner] of [
+            [140, true], [145.484375, true], [175, true], [209, false], [240, false], [320, false],
+          ] as const) {
             await resize(width);
+            const hidden = await spinner.evaluate(element => !!element.closest('.sr-only'));
+            expect(hidden).toBe(hideSpinner);
             await expectTrayFits(tray);
             await expect(stop).toBeVisible();
           }

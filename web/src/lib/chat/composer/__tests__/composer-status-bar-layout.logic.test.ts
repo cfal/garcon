@@ -57,13 +57,14 @@ describe('quick tray layout', () => {
 
 	it('keeps compact actions inside the available width even with a single foldable action', () => {
 		for (const visible of [processing, { ...processing, agents: false }, { ...processing, commit: false }]) {
-			for (const width of [96, 98, 104.5, 111.99, 112, 120, 136, 160, 175]) {
+			for (const width of [96, 98, 103.484375, 104.5, 111.99, 112, 120, 136, 160, 175]) {
 				const { folded, full, actionGap } = measure(width, visible, true);
 				expect(folded.has('tasks') || folded.has('stop')).toBe(false);
 				expect(folded.size).not.toBe(1);
 				expect(full.size).toBe(0);
 				expect(3 * 32 + 2 * actionGap).toBeLessThanOrEqual(width);
 				expect(actionGap).toBeGreaterThanOrEqual(0);
+				expect(Number.isInteger(actionGap)).toBe(true);
 			}
 		}
 	});

@@ -146,6 +146,16 @@ describe('ComposerStatusBar', () => {
 		});
 		const row = screen.getByRole('status');
 		const loader = container.querySelector('[data-tray-loading]')!;
+		ResizeObserverHarness.emit(row, 103.99);
+		await tick();
+		const spinner = row.querySelector('[data-slot="loading-status-spinner"]')!;
+		expect(spinner.parentElement?.classList).toContain('sr-only');
+		expect(row.textContent).toContain('Thinking...');
+		ResizeObserverHarness.emit(row, 104);
+		await tick();
+		expect(spinner.parentElement?.classList).not.toContain('sr-only');
+		expect(row.textContent).toContain('Thinking...');
+
 		ResizeObserverHarness.emit(row, 135.99);
 		await tick();
 		expect(loader.classList).toContain('sr-only');
