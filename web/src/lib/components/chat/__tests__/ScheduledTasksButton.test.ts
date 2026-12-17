@@ -1,0 +1,83 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
+import { chat } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
+import { AppShellStore } from '$lib/stores/app-shell.svelte';
+import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
+import type { ScheduledPrompt } from '$shared/scheduled-prompts';
+import ScheduledTasksButton from '../ScheduledTasksButton.svelte';
+
+let sessions: ChatSessionsStore;
+let prompts: ScheduledPromptsStore;
+let shell: AppShellStore;
+vi.mock('$lib/context', () => ({
+	getChatSessions: () => sessions,
+	getAppShell: () => shell,
+	getScheduledPrompts: () => prompts,
+	getMinuteClock: () => ({ currentTime: new Date('2030-01-01T00:00:00Z') }),
+	getOptionalTransientLayers: () => null,
+}));
+
+beforeEach(() => {
+	sessions = new ChatSessionsStore();
+	sessions.byId = { a: chat('a'), b: chat('b') };
+	prompts = new ScheduledPromptsStore();
+	shell = new AppShellStore();
+});
+afterEach(cleanup);
+
+function task(id: string, enabled = true): ScheduledPrompt {
+	return {
+		id, enabled, name: 'Task ' + id, prompt: 'Synthetic body',
+		schedule: { type: 'once', nextRunAt: '2030-01-02T09:00:00.000Z' },
+		target: { type: 'existing-chat', chatId: 'a', busyBehavior: 'queue' },
+		createdAt: '2029-01-01T00:00:00.000Z', updatedAt: '2029-01-01T00:00:00.000Z',
+	};
+}
+
+async function open(tasks: ScheduledPrompt[], isMobile = false, draft = false) {
+	prompts.applySnapshot({ revision: 1, prompts: tasks, runLog: [] });
+	const view = render(ScheduledTasksButton, { chatId: 'a', tasks, draft, isMobile });
+	const trigger = screen.getByRole('button', { name: 'Scheduled tasks' });
+	await fireEvent.click(trigger);
+	return { view, trigger };
+}
+
+it.each([true, false])('searches and edits a paused task directly (mobile %s)', async (mobile) => {
+	const paused = task('beta', false);
+	const { trigger } = await open([task('alpha'), paused], mobile);
+	expect(trigger.title).toBe('1 enabled · 1 paused · 2 total');
+	const input = await screen.findByRole('combobox');
+	await waitFor(() => expect(document.activeElement).toBe(input));
+	await fireEvent.input(input, { target: { value: 'missing' } });
+	expect(screen.getByText('No matching tasks')).toBeTruthy();
+	expect(screen.getByRole('button', { name: 'Create new task' })).toBeTruthy();
+	await fireEvent.input(input, { target: { value: ' BETA ' } });
+	expect(screen.getByRole('option').textContent).toContain('Paused');
+	await fireEvent.keyDown(input, { key: 'Enter' });
+	await waitFor(() => expect(shell.scheduledPromptEditor).toEqual({ kind: 'edit', initialPrompt: paused }));
+	expect(shell.showScheduledPrompts).toBe(false);
+});
+
+it('offers creation for an empty chat using that panel as the target', async () => {
+	await open([]);
+	expect(await screen.findByText('No tasks scheduled for this chat')).toBeTruthy();
+	await fireEvent.click(screen.getByRole('button', { name: 'Create new task' }));
+	expect(shell.scheduledPromptEditor).toEqual({ kind: 'create', initialExistingChatId: 'a' });
+});
+
+it('explains why a draft cannot be scheduled', async () => {
+	await open([], false, true);
+	expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Create new task' })).disabled).toBe(true);
+	expect(screen.getByText(/Start this chat/)).toBeTruthy();
+});
+
+it('rechecks target membership when closing the picker', async () => {
+	const first = task('first');
+	await open([first]);
+	const option = await screen.findByRole('option');
+	const selecting = fireEvent.click(option);
+	prompts.applySnapshot({ revision: 2, prompts: [], runLog: [] });
+	await selecting;
+	expect(shell.scheduledPromptEditor).toBeNull();
+});

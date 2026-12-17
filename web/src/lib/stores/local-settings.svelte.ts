@@ -586,6 +586,7 @@ export class LocalSettingsStore implements LocalSettingsSnapshot {
 	composerStatusBarProjectPath = $state(DEFAULTS.composerStatusBarProjectPath);
 	composerStatusBarGitBranch = $state(DEFAULTS.composerStatusBarGitBranch);
 	composerStatusBarCommit = $state(DEFAULTS.composerStatusBarCommit);
+	composerStatusBarAlwaysShowScheduledTasks = $state(DEFAULTS.composerStatusBarAlwaysShowScheduledTasks);
 	autoScrollToBottom = $state(DEFAULTS.autoScrollToBottom);
 	sendByShiftEnter = $state(DEFAULTS.sendByShiftEnter);
 	composerInputMode = $state<ComposerInputMode>(DEFAULTS.composerInputMode);

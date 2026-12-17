@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 	import { ChatSettingsMutations } from '$lib/chat/sessions/chat-settings-mutations.js';
 	import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
 	import { unusedSingletonFactories } from '$lib/workspace/__tests__/unused-singleton-factories';
@@ -10,6 +11,7 @@
 	import {
 		setAppShell,
 		setChatSessions,
+		setScheduledPrompts,
 		setSidebarOrder,
 		setLocalSettings,
 		setModelCatalog,
@@ -180,6 +182,7 @@
 		quietRefreshChats: () => Promise.resolve(),
 	};
 
+	setScheduledPrompts(new ScheduledPromptsStore());
 	setChatSessions(sessions as never);
 	setSidebarOrder({ moveChatToBoundary: async () => null });
 	setLocalSettings({

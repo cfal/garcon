@@ -4,6 +4,7 @@
 	import { getAsyncQuestionController, setAsyncQuestionPanel } from '$lib/chat/conversation/async-question-context.js';
 	import { panelSubagents, revealPanelSubagentTool } from '$lib/chat/transcript/panel-subagents.js';
 	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management.js';
+	import ScheduledTasksButton from './ScheduledTasksButton.svelte';
 	import AgentsButton from './AgentsButton.svelte';
 	import ConversationFeed from './transcript/ConversationFeed.svelte';
 	import ConversationPanelScrollControls from './ConversationPanelScrollControls.svelte';
@@ -27,6 +28,7 @@
 	import {
 		getAppShell,
 		getChatSessions,
+		getScheduledPrompts,
 		getConversationUi,
 		getGitBranchActions,
 		getGitQuickSummary,
@@ -71,6 +73,7 @@
 	}: Props = $props();
 
 	const sessions = getChatSessions();
+	const scheduledPrompts = getScheduledPrompts();
 	const conversationUi = getConversationUi();
 	const localSettings = getLocalSettings();
 	const remoteSettings = getRemoteSettings();
@@ -130,6 +133,8 @@
 	});
 
 	const chatId = $derived(chat.id);
+	const tasks = $derived(scheduledPrompts.promptsByChatId.get(chatId) ?? []);
+	const showTasks = $derived(localSettings.composerStatusBarAlwaysShowScheduledTasks || tasks.length > 0);
 	const availabilityNotice = $derived(
 		ownsComposer && composerNotice?.chatId === chatId ? composerNotice : null,
 	);
@@ -241,6 +246,7 @@
 	let scrollContainer = $state<HTMLDivElement | null>(null);
 	let conversationViewport = $state<ConversationViewportPort | null>(null);
 	let queueControlsContainer = $state<HTMLDivElement>();
+	let tasksButton = $state<{ close(): void }>();
 	let agentsButton = $state<{ close(): void }>();
 	let queuePresentation = $state<{ prepareForHide(): void }>();
 	let feedPresentation = $state<ConversationFeedPresentationPort | null>(null);
@@ -267,10 +273,12 @@
 					feedPresentation?.captureRestoreTarget() ?? detachedRestoreTarget,
 				closeTransients: () => {
 					agentsButton?.close();
+					tasksButton?.close();
 					feedPresentation?.closeTransients();
 				},
 				prepareForHide: () => {
 					agentsButton?.close();
+					tasksButton?.close();
 					feedPresentation?.prepareForHide();
 					queuePresentation?.prepareForHide();
 				},
@@ -362,6 +370,7 @@
 
 <div
 	class="flex h-full min-h-0 flex-col bg-background"
+	tabindex="-1"
 	data-conversation-panel={surfaceId}
 	data-conversation-panel-chat-id={chatId}
 	data-conversation-panel-command-owner={isCommandOwner ? 'true' : undefined}
@@ -482,6 +491,15 @@
 		onCommit={() => actions?.openCommit(surfaceId, chatId)}
 	>
 		{#snippet agents()}
+			{#if showTasks}
+				<ScheduledTasksButton
+					bind:this={tasksButton}
+					{chatId}
+					{tasks}
+					draft={chat.status === 'draft'}
+					isMobile={appShell.isMobile}
+				/>
+			{/if}
 			<AgentsButton
 				bind:this={agentsButton}
 				{subagents}

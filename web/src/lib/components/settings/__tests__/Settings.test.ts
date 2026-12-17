@@ -119,6 +119,7 @@ describe('Settings', () => {
 			['Project path', 'composerStatusBarProjectPath', true],
 			['Git branch', 'composerStatusBarGitBranch', true],
 			['Commit button with diff', 'composerStatusBarCommit', true],
+			['Always show scheduled tasks button in tray', 'composerStatusBarAlwaysShowScheduledTasks', false],
 		] as const;
 		let rendered = render(SettingsTestHost, props);
 		try {

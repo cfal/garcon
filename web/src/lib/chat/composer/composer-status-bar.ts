@@ -4,12 +4,14 @@ export interface ComposerStatusBarPreferences {
 	composerStatusBarProjectPath: boolean;
 	composerStatusBarGitBranch: boolean;
 	composerStatusBarCommit: boolean;
+	composerStatusBarAlwaysShowScheduledTasks: boolean;
 }
 
 export const COMPOSER_STATUS_BAR_DEFAULTS: ComposerStatusBarPreferences = {
 	composerStatusBarProjectPath: true,
 	composerStatusBarGitBranch: true,
 	composerStatusBarCommit: true,
+	composerStatusBarAlwaysShowScheduledTasks: false,
 };
 
 export interface ComposerStatusBarPresentation {

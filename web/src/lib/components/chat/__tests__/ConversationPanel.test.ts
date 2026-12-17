@@ -30,6 +30,7 @@ import {
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { localExecutor } from '$lib/executors/__tests__/fixtures.js';
 import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
+import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
 
 let permissions: ConversationUiState;
@@ -65,6 +66,7 @@ vi.mock('$lib/context', () => ({
 	}),
 	getExecutors: () => executors,
 	getAppShell: () => ({ isMobile: false }),
+	getScheduledPrompts: () => new ScheduledPromptsStore(),
 	getChatSessions: () => ({
 		byId: runtime.child ? { [runtime.child.id]: runtime.child } : {},
 		childrenByParent: runtime.child ? new Map([[runtime.child.parentChatId, [runtime.child]]]) : new Map(),

@@ -333,6 +333,7 @@ describe('LocalSettingsStore', () => {
 		expect(store.hadSavedSettingsOnLoad).toBe(true);
 		expect(store.composerStatusBarGitBranch).toBe(true);
 		expect(store.composerStatusBarCommit).toBe(true);
+		expect(store.composerStatusBarAlwaysShowScheduledTasks).toBe(false);
 		store.save();
 		const saved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings)!);
 		expect(saved.composerStatusBarGitProjects).toBeUndefined();

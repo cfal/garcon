@@ -206,6 +206,27 @@ describe('AppShellStore', () => {
 		});
 	});
 
+	it('keeps the standalone editor through nested dialogs and dismisses only the current request', async () => {
+		const store = new AppShellStore();
+		const request = { kind: 'create', initialExistingChatId: 'chat-a' } as const;
+		const restore = vi.fn();
+		store.openScheduledPromptEditor(request, restore);
+		expect(store.showScheduledPrompts).toBe(false);
+		store.openSnippetsOverScheduledPrompts();
+		store.closeSnippets();
+		store.openPreamblesOverScheduledPrompts();
+		store.closePreambles();
+		expect(store.scheduledPromptEditor).toBe(request);
+		const next = { ...request };
+		store.openScheduledPromptEditor(next, restore);
+		store.closeScheduledPromptEditor(request);
+		expect(store.scheduledPromptEditor).toBe(next);
+		store.closeScheduledPromptEditor(next);
+		await Promise.resolve();
+		expect(restore).toHaveBeenCalledOnce();
+		expect(store.scheduledPromptEditor).toBeNull();
+	});
+
 	describe('scheduled prompts dialog', () => {
 		it('opens independently and closes settings', () => {
 			const store = new AppShellStore();
