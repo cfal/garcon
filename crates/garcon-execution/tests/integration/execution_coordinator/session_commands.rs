@@ -387,7 +387,7 @@ async fn forwarded_cli_run_inherits_saved_bypass_modes_without_strict_fallback_p
                 .unwrap();
                 let strict_err = commands
                     .support
-                    .with_chat_mutation_locks(&[strict.chat_id.clone()], {
+                    .with_chat_mutation_locks(std::slice::from_ref(&strict.chat_id), {
                         let commands = commands.clone();
                         let allow = allow.clone();
                         let strict = strict.clone();
@@ -413,7 +413,7 @@ async fn forwarded_cli_run_inherits_saved_bypass_modes_without_strict_fallback_p
                 .unwrap();
                 let accepted = commands
                     .support
-                    .with_chat_mutation_locks(&[inherit.chat_id.clone()], {
+                    .with_chat_mutation_locks(std::slice::from_ref(&inherit.chat_id), {
                         let commands = commands.clone();
                         let allow = allow.clone();
                         let inherit = inherit.clone();
