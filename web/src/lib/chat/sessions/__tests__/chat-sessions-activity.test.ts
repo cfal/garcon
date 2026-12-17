@@ -31,6 +31,10 @@ function entry(id: string, activityStatus: ChatListEntry['activityStatus'] = nul
 	};
 }
 
+function runningEntry(id: string): ChatListEntry {
+	return { ...entry(id, 'working'), isActive: true, isProcessing: true, processingPhase: 'running' };
+}
+
 function response(...sessions: ChatListEntry[]): ChatListResponse {
 	return { sessions, total: sessions.length, lastSelectedChatId: null };
 }
@@ -49,9 +53,7 @@ describe('ChatSessionsStore activity snapshot reconciliation', () => {
 	it('preserves a newer active input across a stale list and start receipt, then releases it on idle', async () => {
 		const pending = deferredList();
 		const store = new ChatSessionsStore({ listChats: () => pending.promise });
-		const running = entry('a', 'working');
-		running.isProcessing = running.isActive = true;
-		running.processingPhase = 'running';
+		const running = runningEntry('a');
 		running.activity.activeOrderAt = '2026-02-01T09:00:00.000Z';
 		store.upsertFromServer([running]);
 		expect(store.byId.a.activeOrderAt).toBe(running.activity.activeOrderAt);
@@ -78,9 +80,7 @@ describe('ChatSessionsStore activity snapshot reconciliation', () => {
 
 	it('applies timestamp-only list changes and drops the active timestamp after a failed start', () => {
 		const store = new ChatSessionsStore();
-		const running = entry('a', 'working');
-		running.isProcessing = running.isActive = true;
-		running.processingPhase = 'running';
+		const running = runningEntry('a');
 		store.upsertFromServer([running]);
 		running.activity.activeOrderAt = '2026-02-01T10:00:00.000Z';
 		store.upsertFromServer([running]);
