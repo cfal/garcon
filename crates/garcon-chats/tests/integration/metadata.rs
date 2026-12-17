@@ -177,6 +177,15 @@ impl ChatListSettings for Settings {
     }
 }
 
+#[test]
+fn terminal_without_a_tracked_start_still_rejects_late_failure() {
+    let chat = id(LOCAL);
+    let outcomes = ChatActivityOutcomes::new(|_| Some("view".into()));
+    let terminal = outcomes.capture_terminal(&chat, "view", "run").unwrap();
+    assert!(outcomes.commit(Some(&terminal), ChatRunOutcome::Finished));
+    assert!(outcomes.capture_failure(&chat, Some("run")).is_none());
+}
+
 #[tokio::test]
 async fn active_order_tracks_turns_and_input_independently_of_streaming_activity() {
     LocalSet::new()

@@ -128,23 +128,26 @@ impl ChatActivityOutcomes {
             return None;
         }
         let mut runs = self.runs.borrow_mut();
-        if runs.get(chat_id).is_some_and(|run| {
-            run.run_id != run_id
+        if let Some(run) = runs.get_mut(chat_id) {
+            if run.run_id != run_id
                 || run.status == RunStatus::Retired
                 || run.view_id.as_deref().is_some_and(|bound| bound != view_id)
-        }) {
-            return None;
+            {
+                return None;
+            }
+            run.view_id.get_or_insert_with(|| view_id.into());
+            run.status = RunStatus::Terminal;
+        } else {
+            runs.insert(
+                chat_id.clone(),
+                ActivityRun {
+                    view_id: Some(view_id.into()),
+                    run_id: run_id.into(),
+                    status: RunStatus::Terminal,
+                    order_ms: None,
+                },
+            );
         }
-        let order_ms = runs.get(chat_id).and_then(|run| run.order_ms);
-        runs.insert(
-            chat_id.clone(),
-            ActivityRun {
-                view_id: Some(view_id.into()),
-                run_id: run_id.into(),
-                status: RunStatus::Terminal,
-                order_ms,
-            },
-        );
         attempt.state = self.set(chat_id, view_id.into(), attempt.state.outcome, true);
         Some(attempt)
     }
