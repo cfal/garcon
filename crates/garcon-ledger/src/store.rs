@@ -248,8 +248,8 @@ impl TranscriptLedgerStore {
         chat_id: &str,
         view_id: &TranscriptViewId,
         detail: &LedgerUserInputDetail,
-    ) -> LedgerResult<bool> {
-        self.read(chat_id, |entry| {
+    ) -> Result<bool, LedgerOperationError> {
+        self.read_classified(chat_id, |entry| {
             assert_current(entry, view_id)?;
             Ok(matching_input_submission(entry.database(), view_id, detail)?.is_some())
         })
@@ -309,6 +309,7 @@ impl TranscriptLedgerStore {
                             &input,
                             request.excluded_ordinals,
                         )
+                        .map_err(Box::<dyn std::error::Error>::from)
                     }
                 })
             })?;
@@ -451,8 +452,8 @@ impl TranscriptLedgerStore {
         .map_err(Into::into)
     }
 
-    pub fn resend_candidates(&self, chat_id: &str) -> LedgerResult<Vec<LedgerRow>> {
-        self.read(chat_id, |entry| {
+    pub fn resend_candidates(&self, chat_id: &str) -> Result<Vec<LedgerRow>, LedgerOperationError> {
+        self.read_classified(chat_id, |entry| {
             let current = require_current(entry)?;
             read_resend_candidates(entry, &current.view_id, None)
         })
@@ -462,8 +463,8 @@ impl TranscriptLedgerStore {
         &self,
         chat_id: &str,
         mark: &TranscriptWatermark,
-    ) -> LedgerResult<Vec<LedgerRow>> {
-        self.read(chat_id, |entry| {
+    ) -> Result<Vec<LedgerRow>, LedgerOperationError> {
+        self.read_classified(chat_id, |entry| {
             if require_current(entry)?.view_id != mark.view_id {
                 return Ok(Vec::new());
             }
@@ -506,8 +507,8 @@ impl TranscriptLedgerStore {
         chat_id: &str,
         view_id: &TranscriptViewId,
         client_message_id: &str,
-    ) -> LedgerResult<Option<LedgerRow>> {
-        self.read(chat_id, |entry| {
+    ) -> Result<Option<LedgerRow>, LedgerOperationError> {
+        self.read_classified(chat_id, |entry| {
             assert_current(entry, view_id)?;
             read_submission(entry.database(), view_id, client_message_id)
         })

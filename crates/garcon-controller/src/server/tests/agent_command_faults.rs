@@ -347,6 +347,7 @@ impl Fixture {
         self.with_writer(CHAT, || {
             self.store
                 .find_submission_row(CHAT, view, client_message_id)
+                .map_err(Into::into)
         })
     }
 

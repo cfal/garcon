@@ -12,7 +12,7 @@ use crate::{
         LedgerRow, LedgerRowData, RunOutcome, TranscriptViewId, is_presentation_only_provider_row,
     },
     directories::LedgerFormat,
-    sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row, run_query},
+    sqlite_operations::{StorageError, bind_ordinal, read_stored_row, run_query},
 };
 
 const RECENT_STOP_WINDOWS: usize = 8;
@@ -40,7 +40,7 @@ impl ResendCache {
         database: LedgerDatabase<'_>,
         view: &TranscriptViewId,
         tip: u64,
-    ) -> LedgerResult<Self> {
+    ) -> Result<Self, StorageError> {
         let mut window = scan(database, view, Some(tip))?;
         window.through = tip;
         Ok(Self::from_window(view, window))
@@ -151,7 +151,7 @@ pub(crate) fn read_resend_candidates(
     entry: &ConnectionEntry,
     view_id: &TranscriptViewId,
     through_ordinal: Option<u64>,
-) -> LedgerResult<Vec<LedgerRow>> {
+) -> Result<Vec<LedgerRow>, StorageError> {
     let (rows, scanned) = candidates(entry, view_id, through_ordinal, None)?;
     if let Some(cache) = scanned {
         *entry.memory.resend.borrow_mut() = cache;
@@ -164,8 +164,8 @@ pub(crate) fn compose_input_prompt(
     view_id: &TranscriptViewId,
     current: &LedgerRow,
     excluded_ordinals: Option<&HashSet<u64>>,
-) -> LedgerResult<(Vec<LedgerRow>, Option<ResendCache>)> {
-    run_query(&entry.db, |_| -> LedgerResult<_> {
+) -> Result<(Vec<LedgerRow>, Option<ResendCache>), StorageError> {
+    run_query(&entry.db, |_| -> Result<_, StorageError> {
         let through = (current.ordinal - 1).min(entry.next_ordinal - 1);
         let (mut prompt, scanned) = candidates(entry, view_id, Some(through), excluded_ordinals)?;
         prompt.push(current.clone());
@@ -179,7 +179,7 @@ fn candidates(
     view: &TranscriptViewId,
     through: Option<u64>,
     excluded_ordinals: Option<&HashSet<u64>>,
-) -> LedgerResult<(Vec<LedgerRow>, Option<ResendCache>)> {
+) -> Result<(Vec<LedgerRow>, Option<ResendCache>), StorageError> {
     let include = |row: &LedgerRow| {
         !excluded_ordinals.is_some_and(|ordinals| ordinals.contains(&row.ordinal))
     };
@@ -208,7 +208,7 @@ fn scan(
     database: LedgerDatabase<'_>,
     view: &TranscriptViewId,
     through: Option<u64>,
-) -> LedgerResult<ResendWindow> {
+) -> Result<ResendWindow, StorageError> {
     let mut window = ResendWindow::default();
     match database.format {
         LedgerFormat::Legacy => scan_legacy(database.db, view, through, &mut window)?,
@@ -230,7 +230,7 @@ fn scan_legacy(
     view: &TranscriptViewId,
     through: Option<u64>,
     window: &mut ResendWindow,
-) -> LedgerResult<()> {
+) -> Result<(), StorageError> {
     let mut statement = db
         .prepare(if through.is_some() {
             "SELECT view_id, ordinal, kind, at, client_message_id, payload_json
@@ -239,15 +239,15 @@ fn scan_legacy(
             "SELECT view_id, ordinal, kind, at, client_message_id, payload_json
          FROM transcript_rows WHERE view_id = ? ORDER BY ordinal DESC"
         })
-        .map_err(as_error)?;
+        .map_err(StorageError::sqlite)?;
     let mut rows = match through {
         Some(ordinal) => statement.query(params![view.as_str(), bind_ordinal(ordinal)]),
         None => statement.query([view.as_str()]),
     }
-    .map_err(as_error)?;
-    while let Some(row) = rows.next().map_err(as_error)? {
+    .map_err(StorageError::sqlite)?;
+    while let Some(row) = rows.next().map_err(StorageError::sqlite)? {
         if window
-            .visit(read_stored_row(row).map_err(as_error)?)?
+            .visit(read_stored_row(row).map_err(StorageError::sqlite)?)?
             .is_break()
         {
             break;
@@ -257,7 +257,7 @@ fn scan_legacy(
 }
 
 impl ResendWindow {
-    fn visit(&mut self, stored: StoredLedgerRow) -> LedgerResult<ControlFlow<()>> {
+    fn visit(&mut self, stored: StoredLedgerRow) -> Result<ControlFlow<()>, StorageError> {
         #[cfg(test)]
         ROWS_VISITED.with(|count| count.set(count.get() + 1));
         let row = decode_stored_ledger_row(&stored)?;

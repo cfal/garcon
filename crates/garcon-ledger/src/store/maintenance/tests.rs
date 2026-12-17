@@ -1032,7 +1032,7 @@ async fn damaged_interior_blocks_and_misdirected_lookups_fence_only_the_affected
                          UPDATE transcript_submissions SET client_message_id = 'first' WHERE ordinal = 2;
                          UPDATE transcript_submissions SET client_message_id = 'second' WHERE ordinal = 1;"
                     ).unwrap();
-                    store.has_matching_input_submission(chat, &view, detail).unwrap_err()
+                    store.has_matching_input_submission(chat, &view, detail).unwrap_err().into()
                 }
             };
             assert!(matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })), "{chat}: {error}");
