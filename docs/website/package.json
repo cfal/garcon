@@ -1,0 +1,15 @@
+{
+  "name": "garcon-manual",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun scripts/cli-reference.ts && astro dev --host 0.0.0.0",
+    "build": "bun scripts/cli-reference.ts && astro build",
+    "preview": "astro preview --host 0.0.0.0",
+    "check": "bun run build && bun scripts/check-site.ts"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.2",
+    "astro": "7.4.14"
+  }
+}

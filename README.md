@@ -10,6 +10,8 @@
 </p>
 
 <p align="center">
+  <a href="https://garconcode.com/">Website</a> &middot;
+  <a href="https://docs.garconcode.com/">Documentation</a> &middot;
   <a href="#install">Install</a> &middot;
   <a href="#keep-it-running">Keep It Running</a> &middot;
   <a href="#for-ai-agents">For AI Agents</a> &middot;

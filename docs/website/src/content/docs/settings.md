@@ -1,0 +1,42 @@
+---
+title: "Settings reference"
+description: "Locate browser-local interface preferences and server settings for providers, automation, notifications, GitHub and executors."
+---
+
+Settings has two groups: App preferences stored in the current browser, and Server settings shared by clients of the controller. Use the search field to locate a setting by its label.
+
+## App
+
+| Section | Controls |
+| --- | --- |
+| Interface | Theme, motion, workspace presentation, transcript display, tool grouping, Direct Chat visibility, editor placement, file recovery, snippet trigger and related browser preferences |
+| Shortcuts | Keyboard bindings, composer send/steer preferences and command reference |
+
+Changing an App preference on your laptop does not configure a phone or another browser profile. Clearing site data can remove these preferences and local recovery drafts.
+
+## Server
+
+| Section | Controls |
+| --- | --- |
+| Providers | Native Claude/Codex setup, custom provider profiles, models and executor assignments |
+| Authentication | Log out, change username or password |
+| Other Agents | Executor-specific status and configuration for other native integrations |
+| General | Transcript search, agent-command gates, pinned insertion behavior, hidden Bash display patterns and app title |
+| Automation | Automatic titles, agent-switch compaction, commit messages, prompt refinement and ticket-chat template |
+| Notifications | Browser notification preferences and Telegram setup |
+| GitHub | Executor GitHub CLI status and connected PR-review repositories |
+| Executors | Machine connections, availability and CLI access grants |
+
+Preambles, Snippets and Scheduled prompts are separate entries in the sidebar's More actions menu, not hidden Settings tabs.
+
+## Generation placement
+
+One-shot preferences can select an executor, agent, provider, model and effort. Auto generation uses Local. An explicitly selected remote generation model does not move the underlying repository operation: a commit message can be generated on B while Git stays on A.
+
+Unavailable executor/model selections require repair. Do not assume Garcon will silently send the task to another provider. Title generation and refinement can send prompt or project-related text to the configured model, including the first Shell command or note when automatic titles are enabled.
+
+## Account changes
+
+Changing username or password requires the current password. Successful changes retain the submitting tab while revoking prior browser tokens; other devices may need to sign in again. Logout affects the current browser session and its shared tabs, not every device or running process.
+
+Read [security](/security/) before exposing the controller remotely or enabling powerful worker CLI grants.

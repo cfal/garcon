@@ -1,0 +1,43 @@
+---
+import { repository, sourceRef } from '../../metadata.mjs';
+
+const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
+---
+
+<a class="brand" href={siteTitleHref}>
+  <img src="/favicon.svg" alt="" width="34" height="34" />
+  <span translate="no">{siteTitle}</span>
+</a>
+<a class="revision" href={`${repository}/commit/${sourceRef}`} data-pagefind-ignore>
+  dev · {sourceRef.slice(0, 8)}
+</a>
+
+<style>
+  .brand, .revision {
+    display: flex;
+    align-items: center;
+    white-space: nowrap;
+    text-decoration: none;
+  }
+  .brand {
+    color: var(--sl-color-white);
+    font-size: var(--sl-text-lg);
+    font-weight: 650;
+    gap: 0.6rem;
+  }
+  .revision {
+    color: var(--sl-color-gray-2);
+    margin-inline-start: 0.75rem;
+    font-size: var(--sl-text-xs);
+    font-family: var(--sl-font-mono);
+  }
+  a:hover { color: var(--sl-color-text-accent); }
+  @media (max-width: 32rem) {
+    .brand { font-size: var(--sl-text-base); }
+    .brand img { width: 1.6rem; height: 1.6rem; }
+    .revision { margin-inline-start: 0.5rem; }
+  }
+  @media (max-width: 23rem) {
+    .revision { display: none; }
+  }
+</style>

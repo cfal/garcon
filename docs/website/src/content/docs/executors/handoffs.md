@@ -1,0 +1,34 @@
+---
+title: "Forks and handoffs"
+description: "Continue or fork a conversation and explicitly change its executor without assuming project files or native sessions are copied."
+---
+
+A handoff changes where or how a conversation continues. It carries retained context, not your filesystem, credentials or a running process.
+
+## Move a chat to another executor
+
+1. Finish or stop the current turn. Resolve queued inputs and paused work before moving.
+2. Use the executor selector beside the composer's model selector.
+3. Choose the destination directory on the target machine. Browse its folders or select a pinned path or worktree.
+4. Keep the existing agent/model if supported there, or choose an explicit replacement.
+5. Confirm **Use This Executor** after the destination folder validates.
+
+Selection opens a configuration dialog; it does not move the chat immediately. Cancel keeps the original configuration. Confirmation performs a promptless handoff without sending or consuming the draft in your composer.
+
+The destination gets a fresh native execution context with carried transcript context. Garcon does not copy files, Git changes, environment variables or native login state. Push/clone or otherwise synchronize the checkout yourself before moving.
+
+## Continue in a new chat
+
+Use `/handoff` with a continuation prompt when you want a new chat with compacted context rather than a longer native session. It is distinct from changing an existing chat's executor. Handoffs require an idle chat and appropriate context preparation; inspect the resulting continuation before asking it to mutate files.
+
+## Fork instead
+
+Fork when both lines of investigation should remain available. Integration capabilities determine whether native forking, forking at a selected message or forking during a running turn is available. Forking is not a repository snapshot. Use separate Git worktrees for concurrent editing.
+
+Delegated task `fork="true"` copies committed transcript context into a child; it does not clone the provider's native process. Read [agent commands](/agent-commands/) for that separate mechanism.
+
+## Failure and recovery
+
+If the destination is offline or its folder/model is invalid, correct that target rather than substituting Local. After an interrupted handoff, inspect the chat's saved executor, project and transcript before sending again. A lost response does not prove ownership stayed on the source.
+
+Shell chats can hand off to AI agents with command history. Handoffs into Shell, including executor transfers, are rejected; start a new Shell chat instead.

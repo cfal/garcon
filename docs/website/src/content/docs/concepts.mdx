@@ -1,0 +1,46 @@
+---
+title: "Core concepts"
+description: "Understand controllers, executors, providers, projects and chats, and how Garcon separates execution from workspace organization."
+---
+
+import ExecutionDiagram from '../../components/ExecutionDiagram.astro';
+
+Garcon separates the place where you coordinate work from the machines that execute it. Understanding that boundary prevents most setup and targeting mistakes.
+
+## Controller and executors
+
+<ExecutionDiagram />
+
+The **controller** serves the browser interface and owns the workspace's chats, retained transcripts, tickets, schedules and shared configuration. **Local** is execution on the controller's own machine. A **remote executor** is a trusted worker process on another machine, with its own account, directories, tools and native agent sessions.
+
+The browser connects to the controller. Executors connect to it, or the controller connects to listening executors. Both directions use authenticated, encrypted WebSockets. This is one controller with several execution targets, not a fleet of independent browser sessions.
+
+| Concern | Where it belongs |
+| --- | --- |
+| Browser account, workspace tickets, schedules | Controller |
+| Custom provider profiles and assignments | Controller |
+| Native agent logins, processes and histories | Executing machine |
+| Files, Git checkout, shell and installed toolchains | Executing machine |
+| Theme, shortcuts and interface preferences | Current browser |
+
+Two machines can both have `/work/api` and contain completely different files. An execution target is the executor **and** path, never the path alone. An offline remote target does not silently become Local.
+
+## Chats and native sessions
+
+A Garcon chat has a stable chat ID, executor, directory, agent settings and a visible transcript. Its native session belongs to the selected integration. The retained transcript and the provider's native history are related but not interchangeable.
+
+**Fork** starts a branch of a conversation. **Handoff** carries context into a continuation or a new execution configuration. **Delegation** establishes a parent-child work relationship. Chat Map makes those relationships visible. None of these actions copies your repository automatically.
+
+## Three ways to organize work
+
+- **Chat Map:** follow conversation lineage, including forks, handoffs and delegation.
+- **Canvas:** arrange selected chats spatially, group them into boxes and connect related work.
+- **Chat Board:** place chats in tag-matching columns and apply tag transitions when work moves.
+
+**Tickets** are different: durable work records that can exist before any chat, with status, ownership, comments and dependencies. A ticket board changes ticket status; a Chat Board changes chat tags.
+
+## Four command surfaces
+
+Composer slash commands act on the current chat. Assistant-emitted Garcon commands request controller operations from a chat. The CLI controls visible chats through a running controller. Garcon Skills teach compatible agents when and how to use those interfaces. Installing a skill does not grant a worker access or bypass an approval.
+
+Start with [chat controls](/chats/), then read [skills](/skills/) when you want agents to coordinate work.
