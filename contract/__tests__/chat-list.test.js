@@ -47,6 +47,16 @@ describe('chat list contract', () => {
     });
   });
 
+  it('preserves the active ordering timestamp independently of last activity', () => {
+    const value = response();
+    const entry = value.sessions[0];
+    Object.assign(entry, { isActive: true, isProcessing: true, processingPhase: 'running', activityStatus: 'working' });
+    entry.activity.activeOrderAt = '2026-09-06T23:59:00.000Z';
+    expect(parseChatListResponse(value)).toEqual(value);
+    entry.activity.activeOrderAt = 123;
+    expect(() => parseChatListResponse(value)).toThrow('activeOrderAt');
+  });
+
   it('validates nullable activity status independently of unread state', () => {
     for (const activityStatus of [null, 'working', 'complete', 'error', 'pending-user-action']) {
       const value = response();

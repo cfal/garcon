@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type {
+  ChatActivityUpdatedMessage,
   ChatMessagesMessage,
   ChatTitleUpdatedMessage,
 } from '../../../contract/ws-events.js';
@@ -105,6 +106,15 @@ describe('chat lifecycle', () => {
         { role: 'user', content: 'hello-integration' },
       ]);
       await fixture.client.waitForProcessing(chatId, true, { afterIndex: eventCursor });
+      const activeOrderAt = accepted.chat?.activity.activeOrderAt;
+      expect(activeOrderAt).toBeString();
+      expect((await fixture.client.listChats()).sessions[0].activity.activeOrderAt).toBe(activeOrderAt);
+      await observer.waitForEvent(
+        (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated'
+          && event.chatId === chatId && event.activeOrderAt === activeOrderAt,
+        'active ordering timestamp on second connection',
+        { afterIndex: observerCursor },
+      );
 
       held.releaseEcho();
       const [terminal] = await Promise.all([
@@ -112,6 +122,14 @@ describe('chat lifecycle', () => {
         observer.waitForTurnTerminal(chatId, accepted.turnId, { afterIndex: observerCursor }),
       ]);
       expect(terminal.type).toBe('agent-run-finished');
+      const completed = await observer.waitForEvent(
+        (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated'
+          && event.chatId === chatId && event.activityStatus === 'complete',
+        'idle activity after completion',
+        { afterIndex: observerCursor },
+      );
+      expect(completed.activeOrderAt).toBeUndefined();
+      expect((await fixture.client.listChats()).sessions[0].activity.activeOrderAt).toBeUndefined();
       const turnContract = {
         chatId,
         content: 'hello-integration',

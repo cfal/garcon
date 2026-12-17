@@ -210,6 +210,7 @@ export class ChatActivityUpdatedMessage {
   constructor(
     public chatId: string,
     public activityStatus: ChatActivityStatus | null,
+    public activeOrderAt?: string,
   ) {}
 }
 
@@ -794,9 +795,10 @@ export function parseServerWsMessage(
     }
     case 'chat-activity-updated': {
       const chatId = requiredStr(data.chatId);
-      const activityStatus = data.activityStatus;
+      const { activityStatus, activeOrderAt } = data;
+      if (activeOrderAt !== undefined && typeof activeOrderAt !== 'string') return null;
       return chatId && (activityStatus === null || isChatActivityStatus(activityStatus))
-        ? new ChatActivityUpdatedMessage(chatId, activityStatus)
+        ? new ChatActivityUpdatedMessage(chatId, activityStatus, activeOrderAt)
         : null;
     }
     case 'chat-execution-control-updated': {

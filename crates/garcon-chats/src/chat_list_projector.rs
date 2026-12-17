@@ -159,9 +159,8 @@ impl ChatListProjector {
             return Ok(None);
         };
         let previews = self.0.metadata.validated_metadata();
-        let metadata = previews.get(chat_id);
-        let summary = self.summary(chat_id, session, metadata)?;
-        Ok(Some(list_entry(summary, session, metadata, group)))
+        self.list_entry(chat_id, session, previews.get(chat_id), group)
+            .map(Some)
     }
 
     pub(crate) fn metadata_only_title(&self, chat_id: &ChatId) -> String {
@@ -193,20 +192,12 @@ impl ChatListProjector {
         sessions
             .into_iter()
             .map(|(id, session)| {
-                let metadata = metadata.get(id.as_str());
-                let summary = self.summary(id, session, metadata)?;
-                Ok((
-                    id.as_str(),
-                    list_entry(
-                        summary,
-                        session,
-                        metadata,
-                        membership
-                            .get(id.as_str())
-                            .cloned()
-                            .unwrap_or(ChatOrderGroup::Orphan),
-                    ),
-                ))
+                let group = membership
+                    .get(id.as_str())
+                    .cloned()
+                    .unwrap_or(ChatOrderGroup::Orphan);
+                let entry = self.list_entry(id, session, metadata.get(id.as_str()), group)?;
+                Ok((id.as_str(), entry))
             })
             .collect()
     }
@@ -263,78 +254,81 @@ impl ChatListProjector {
             processing_phase,
         })
     }
-}
 
-fn list_entry(
-    summary: ChatSummaryProjection,
-    session: &ChatRegistryEntry,
-    metadata: Option<&ChatMetadata>,
-    order_group: ChatOrderGroup,
-) -> ProjectedChatListEntry {
-    let ChatSummaryProjection {
-        chat: ProjectedChatSnapshot(chat),
-        processing_phase,
-    } = summary;
-    let first_message = nonempty(metadata.map(|entry| entry.first_message.as_str()));
-    let first_preview = extract_first_line(first_message.unwrap_or(&chat.title)).to_owned();
-    let last_preview = extract_first_line(
-        nonempty(metadata.map(|entry| entry.last_message.as_str()))
-            .or(first_message)
-            .unwrap_or(&chat.title),
-    )
-    .to_owned();
-    let last_read_at = session.last_read_at.as_deref().map(str::to_owned);
-    let last_activity_at = chat.activity.last_activity_at;
-    let is_unread = nonempty(last_activity_at.as_deref()).is_some_and(|activity| {
-        nonempty(last_read_at.as_deref()).is_none_or(|read| utf16::cmp(activity, read).is_gt())
-    });
-    ProjectedChatListEntry(ChatListEntry {
-        id: chat.id,
-        executor_id: chat.executor_id,
-        parent_chat_id: session.parent_chat_id.clone(),
-        lineage: session.lineage.clone(),
-        agent_settings: session
-            .agent_settings_by_id
-            .get(&chat.agent_id)
-            .cloned()
-            .unwrap_or_else(|| AgentSettingsEnvelope {
-                owner_id: chat.agent_id.clone(),
-                schema_version: 1,
-                values: Opaque::from_value(Value::Object(Map::new())),
-            }),
-        agent_id: chat.agent_id,
-        agent_ownership_epoch: chat.agent_ownership_epoch,
-        model: chat.model,
-        api_provider_id: nullable(chat.api_provider_id),
-        model_endpoint_id: nullable(chat.model_endpoint_id),
-        model_protocol: nullable(chat.model_protocol),
-        permission_mode: chat.permission_mode,
-        script_permissions: (session.script_permissions.mode()
-            != garcon_contract::script_permissions::ScriptPermissionMode::Global)
-            .then(|| session.script_permissions.clone()),
-        thinking_mode: chat.thinking_mode,
-        title: chat.title,
-        project_path: chat.project_path,
-        is_pinned: order_group == ChatOrderGroup::Pinned,
-        is_archived: order_group == ChatOrderGroup::Archived,
-        order_group,
-        tags: chat.tags,
-        activity: ChatListActivity {
-            created_at: chat.activity.created_at,
-            last_activity_at,
-            last_read_at,
-        },
-        preview: ChatListPreview {
-            last_message: last_preview,
-            first_message: Some(first_preview),
-        },
-        is_active: processing_phase.is_some(),
-        is_processing: processing_phase.is_some(),
-        processing_phase,
-        activity_status: chat.activity_status,
-        can_reload_from_native_history: chat.can_reload_from_native_history,
-        is_unread,
-    })
+    fn list_entry(
+        &self,
+        chat_id: &ChatId,
+        session: &ChatRegistryEntry,
+        metadata: Option<&ChatMetadata>,
+        order_group: ChatOrderGroup,
+    ) -> Result<ProjectedChatListEntry, ChatListProjectionError> {
+        let ChatSummaryProjection {
+            chat: ProjectedChatSnapshot(chat),
+            processing_phase,
+        } = self.summary(chat_id, session, metadata)?;
+        let first_message = nonempty(metadata.map(|entry| entry.first_message.as_str()));
+        let first_preview = extract_first_line(first_message.unwrap_or(&chat.title)).to_owned();
+        let last_preview = extract_first_line(
+            nonempty(metadata.map(|entry| entry.last_message.as_str()))
+                .or(first_message)
+                .unwrap_or(&chat.title),
+        )
+        .to_owned();
+        let last_read_at = session.last_read_at.as_deref().map(str::to_owned);
+        let last_activity_at = chat.activity.last_activity_at;
+        let active_order_at = self.0.metadata.active_order_at(chat_id, processing_phase);
+        let is_unread = nonempty(last_activity_at.as_deref()).is_some_and(|activity| {
+            nonempty(last_read_at.as_deref()).is_none_or(|read| utf16::cmp(activity, read).is_gt())
+        });
+        Ok(ProjectedChatListEntry(ChatListEntry {
+            id: chat.id,
+            executor_id: chat.executor_id,
+            parent_chat_id: session.parent_chat_id.clone(),
+            lineage: session.lineage.clone(),
+            agent_settings: session
+                .agent_settings_by_id
+                .get(&chat.agent_id)
+                .cloned()
+                .unwrap_or_else(|| AgentSettingsEnvelope {
+                    owner_id: chat.agent_id.clone(),
+                    schema_version: 1,
+                    values: Opaque::from_value(Value::Object(Map::new())),
+                }),
+            agent_id: chat.agent_id,
+            agent_ownership_epoch: chat.agent_ownership_epoch,
+            model: chat.model,
+            api_provider_id: nullable(chat.api_provider_id),
+            model_endpoint_id: nullable(chat.model_endpoint_id),
+            model_protocol: nullable(chat.model_protocol),
+            permission_mode: chat.permission_mode,
+            script_permissions: (session.script_permissions.mode()
+                != garcon_contract::script_permissions::ScriptPermissionMode::Global)
+                .then(|| session.script_permissions.clone()),
+            thinking_mode: chat.thinking_mode,
+            title: chat.title,
+            project_path: chat.project_path,
+            is_pinned: order_group == ChatOrderGroup::Pinned,
+            is_archived: order_group == ChatOrderGroup::Archived,
+            order_group,
+            tags: chat.tags,
+            activity: ChatListActivity {
+                created_at: chat.activity.created_at,
+                last_activity_at,
+                active_order_at,
+                last_read_at,
+            },
+            preview: ChatListPreview {
+                last_message: last_preview,
+                first_message: Some(first_preview),
+            },
+            is_active: processing_phase.is_some(),
+            is_processing: processing_phase.is_some(),
+            processing_phase,
+            activity_status: chat.activity_status,
+            can_reload_from_native_history: chat.can_reload_from_native_history,
+            is_unread,
+        }))
+    }
 }
 
 pub fn classify_order_group(

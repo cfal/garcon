@@ -10,6 +10,7 @@
             "acceptedAt": "{{timestamp}}",
             "chat": {
               "activity": {
+                "activeOrderAt": "{{timestamp}}",
                 "createdAt": "{{timestamp}}",
                 "lastActivityAt": "{{timestamp}}",
                 "lastReadAt": null
@@ -268,6 +269,7 @@
             "acceptedAt": "{{timestamp}}",
             "chat": {
               "activity": {
+                "activeOrderAt": "{{timestamp}}",
                 "createdAt": "{{timestamp}}",
                 "lastActivityAt": "{{timestamp}}",
                 "lastReadAt": null
@@ -376,6 +378,7 @@
             "acceptedAt": "{{timestamp}}",
             "chat": {
               "activity": {
+                "activeOrderAt": "{{timestamp}}",
                 "createdAt": "{{timestamp}}",
                 "lastActivityAt": "{{timestamp}}",
                 "lastReadAt": null

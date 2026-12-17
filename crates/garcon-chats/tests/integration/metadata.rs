@@ -177,6 +177,87 @@ impl ChatListSettings for Settings {
     }
 }
 
+#[test]
+fn terminal_without_a_tracked_start_still_rejects_late_failure() {
+    let chat = id(LOCAL);
+    let outcomes = ChatActivityOutcomes::new(|_| Some("view".into()));
+    let terminal = outcomes.capture_terminal(&chat, "view", "run").unwrap();
+    assert!(outcomes.commit(Some(&terminal), ChatRunOutcome::Finished));
+    assert!(outcomes.capture_failure(&chat, Some("run")).is_none());
+}
+
+#[tokio::test]
+async fn active_order_tracks_turns_and_input_independently_of_streaming_activity() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = workspace();
+            let registry = registry(directory.path()).await;
+            let clock = Rc::new(ManualClock::new(date_parse(EARLY).unwrap()));
+            let index = MetadataIndex::open(
+                registry.clone(),
+                Rc::new(Transcript::default()),
+                MetadataIndexOptions {
+                    clock: clock.clone(),
+                    ..Default::default()
+                },
+            )
+            .await;
+            let chat = id(LOCAL);
+            let running = Some(ChatProcessingPhase::Running);
+            index.begin_run_attempt(&chat, "first");
+            index
+                .update_from_appended_messages(&chat, &view(LOCAL), &[assistant(LAST, LATE)], None)
+                .unwrap();
+            let projector = ChatListProjector::new(ChatListProjectorDeps {
+                registry: registry.clone(),
+                metadata: index.clone(),
+                settings: Rc::new(Settings),
+                processing_phase: Rc::new(move |_| running),
+                has_pending_user_action: Rc::new(|_| false),
+                can_reload_from_native_history: Rc::new(|_, _| false),
+            });
+            let entry = projector.build_one(&chat).unwrap().unwrap();
+            assert_eq!(entry.activity.active_order_at.as_deref(), Some(EARLY));
+            assert_eq!(entry.activity.last_activity_at.as_deref(), Some(LATE));
+            let wire = serde_json::to_value(&entry).unwrap();
+            assert_eq!(
+                garcon_contract::chat_list::ChatListEntry::decode(&wire).unwrap(),
+                entry.0
+            );
+            assert_eq!(
+                projector.build_many(registry.snapshot().iter()).unwrap()[LOCAL],
+                entry
+            );
+
+            clock.advance(1000);
+            index.record_active_input(&chat);
+            let advanced = "2026-07-10T08:00:01.000Z";
+            for phase in [
+                ChatProcessingPhase::Reconnecting,
+                ChatProcessingPhase::Stopping,
+            ] {
+                assert_eq!(
+                    index.active_order_at(&chat, Some(phase)).as_deref(),
+                    Some(advanced)
+                );
+            }
+            let terminal = index
+                .capture_committed_outcome(&chat, &view(LOCAL), "first")
+                .unwrap();
+            assert_eq!(
+                index.active_order_at(&chat, running).as_deref(),
+                Some(advanced)
+            );
+            assert_eq!(index.active_order_at(&chat, None), None);
+            index.begin_run_attempt(&chat, "second");
+            index.record_committed_outcome(Some(&terminal), ChatRunOutcome::Finished);
+            assert_eq!(index.active_order_at(&chat, running).as_deref(), Some(LATE));
+            index.delete_chat_activity(&chat);
+            assert_eq!(index.active_order_at(&chat, running), None);
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn metadata_and_list_projection_match_bun_bytes_in_both_directions() {
     LocalSet::new()

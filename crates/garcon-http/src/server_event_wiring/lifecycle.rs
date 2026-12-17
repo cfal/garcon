@@ -264,7 +264,11 @@ impl ServerEventWiring {
             if let Some(wiring) = wiring.upgrade() {
                 let id = chat_id(chat)?;
                 wiring.deps.metadata.clear_run_outcome(&id, run);
-                let phase = run.and_then(|_| wiring.deps.processing.phase(&id));
+                let processing = wiring.deps.processing.phase(&id);
+                if processing.is_some() {
+                    wiring.deps.metadata.record_active_input(&id);
+                }
+                let phase = run.and(processing);
                 drop(wiring.queue.clone().schedule(
                     chat,
                     "accepted input activity publication",

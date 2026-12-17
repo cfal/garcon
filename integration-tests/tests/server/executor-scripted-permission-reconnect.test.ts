@@ -29,6 +29,9 @@ for (const executionBackend of remoteBackendsForTrace()) {
           chatId, projectPath: fixture.dirs.project, command: 'Synthetic permission prompt',
         }));
         const permission = await fixture.client.waitForTransientPermission(chatId, () => true);
+        const orderAt = async () => (await fixture.client.listChats()).sessions[0].activity.activeOrderAt;
+        const beforeDisconnect = await orderAt();
+        expect(beforeDisconnect).toBeString();
         const snapshot = await fixture.client.getChatSnapshot(chatId, 0);
         const control = {
           serverInstanceId: snapshot.transientFeed.serverInstanceId, chatId, runId: permission.runId,
@@ -50,6 +53,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
         proxy!.refuseConnections();
         proxy!.disconnect();
         const reconnecting = await processingPhase('reconnecting');
+        expect(await orderAt()).toBe(beforeDisconnect);
 
         const answering = fixture.client.sendPermissionDecision(decision);
         await Bun.sleep(300);
@@ -61,6 +65,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
         await waitForExecutorReconnect(fixture, cursor);
         expect(await answering).toMatchObject({ commandType: 'permission-decision', chatId, status: 'accepted' });
         const resumed = await processingPhase('running');
+        expect(await orderAt()).toBe(beforeDisconnect);
 
         expect(fixture.client.events().indexOf(reconnecting)).toBeLessThan(fixture.client.events().indexOf(resumed));
         expect(fixture.client.eventsSince(cursor).some(event => event.type === 'executors-changed'

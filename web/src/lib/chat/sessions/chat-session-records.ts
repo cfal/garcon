@@ -52,6 +52,7 @@ export function toRecord(session: ChatListEntry): ChatSessionRecord {
 		isProcessing: session.processingPhase !== null,
 		processingPhase: session.processingPhase,
 		activityStatus: session.activityStatus,
+		activeOrderAt: session.activity.activeOrderAt,
 		canReloadFromNativeHistory: session.canReloadFromNativeHistory === true,
 		isUnread: session.isUnread ?? false,
 		status: 'running',
@@ -133,6 +134,7 @@ export function sameRecord(a: ChatSessionRecord, b: ChatSessionRecord): boolean 
 		a.isProcessing === b.isProcessing &&
 		a.processingPhase === b.processingPhase &&
 		a.activityStatus === b.activityStatus &&
+		a.activeOrderAt === b.activeOrderAt &&
 		a.canReloadFromNativeHistory === b.canReloadFromNativeHistory &&
 		a.isUnread === b.isUnread &&
 		a.status === b.status &&

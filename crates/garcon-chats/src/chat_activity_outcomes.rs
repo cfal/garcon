@@ -19,6 +19,7 @@ struct ActivityRun {
     view_id: Option<String>,
     run_id: String,
     status: RunStatus,
+    order_ms: Option<i64>,
 }
 
 pub struct ActivityOutcomeAttempt {
@@ -79,6 +80,7 @@ impl ChatActivityOutcomes {
                         view_id: view_id.clone(),
                         run_id: run_id.into(),
                         status: RunStatus::Started,
+                        order_ms: None,
                     },
                 );
             }
@@ -94,6 +96,16 @@ impl ChatActivityOutcomes {
             .filter(|state| state.view_id == view_id)
             .and_then(|state| state.outcome);
         self.set(chat_id, view_id, outcome, true);
+    }
+
+    pub(crate) fn advance_order(&self, chat_id: &ChatId, at_ms: i64) {
+        if let Some(run) = self.runs.borrow_mut().get_mut(chat_id) {
+            run.order_ms = run.order_ms.max(Some(at_ms));
+        }
+    }
+
+    pub(crate) fn order_ms(&self, chat_id: &ChatId) -> Option<i64> {
+        self.runs.borrow().get(chat_id)?.order_ms
     }
 
     pub fn capture_failure(
@@ -116,21 +128,26 @@ impl ChatActivityOutcomes {
             return None;
         }
         let mut runs = self.runs.borrow_mut();
-        if runs.get(chat_id).is_some_and(|run| {
-            run.run_id != run_id
+        if let Some(run) = runs.get_mut(chat_id) {
+            if run.run_id != run_id
                 || run.status == RunStatus::Retired
                 || run.view_id.as_deref().is_some_and(|bound| bound != view_id)
-        }) {
-            return None;
+            {
+                return None;
+            }
+            run.view_id.get_or_insert_with(|| view_id.into());
+            run.status = RunStatus::Terminal;
+        } else {
+            runs.insert(
+                chat_id.clone(),
+                ActivityRun {
+                    view_id: Some(view_id.into()),
+                    run_id: run_id.into(),
+                    status: RunStatus::Terminal,
+                    order_ms: None,
+                },
+            );
         }
-        runs.insert(
-            chat_id.clone(),
-            ActivityRun {
-                view_id: Some(view_id.into()),
-                run_id: run_id.into(),
-                status: RunStatus::Terminal,
-            },
-        );
         attempt.state = self.set(chat_id, view_id.into(), attempt.state.outcome, true);
         Some(attempt)
     }

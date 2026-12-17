@@ -383,7 +383,10 @@ function buildDispatch(
 		},
 		'chat-activity-updated': (msg) => {
 			if (msg instanceof ChatActivityUpdatedMessage) {
-				stores.sessions.patchChat(msg.chatId, { activityStatus: msg.activityStatus });
+				stores.sessions.patchChat(msg.chatId, {
+					activityStatus: msg.activityStatus,
+					activeOrderAt: msg.activeOrderAt,
+				});
 			}
 		},
 		'chat-project-path-updated': (msg) => {

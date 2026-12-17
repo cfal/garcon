@@ -18,6 +18,9 @@ it('round-trips every chat activity status and rejects absent or unknown values'
     const message = new ChatActivityUpdatedMessage('chat-1', status);
     expect(parseServerWsMessage(JSON.parse(JSON.stringify(message)))).toEqual(message);
   }
+  const active = new ChatActivityUpdatedMessage('chat-1', 'working', '2026-09-07T00:00:00.000Z');
+  expect(parseServerWsMessage(JSON.parse(JSON.stringify(active)))).toEqual(active);
+  expect(parseServerWsMessage({ ...active, activeOrderAt: 123 })).toBeNull();
   for (const activityStatus of [undefined, 'idle', true, 1]) {
     expect(parseServerWsMessage({ type: 'chat-activity-updated', chatId: 'chat-1', activityStatus })).toBeNull();
   }

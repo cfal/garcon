@@ -500,6 +500,8 @@ chat_event_messages! {
     ChatActivityUpdatedMessage(ChatActivityUpdated, "chat-activity-updated") {
         chat_id: String,
         activity_status: Option<ChatActivityStatus>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        active_order_at: Option<String>,
     }
     ChatExecutionControlUpdatedMessage<Control = ChatExecutionControlState>(ChatExecutionControlUpdated, "chat-execution-control-updated") {
         chat_id: String,
@@ -855,7 +857,15 @@ pub fn parse_server_ws_message(
                 Some(Value::Null) => None,
                 value => Some(take!(value.and_then(is_chat_activity_status))),
             };
-            Message::ChatActivityUpdated(ChatActivityUpdatedMessage::new(chat_id, status))
+            let active_order_at = match data.get("activeOrderAt") {
+                Some(value) => Some(take!(value.as_str()).to_owned()),
+                None => None,
+            };
+            Message::ChatActivityUpdated(ChatActivityUpdatedMessage::new(
+                chat_id,
+                status,
+                active_order_at,
+            ))
         }
         ChatExecutionControlUpdatedMessage::TYPE => {
             Message::ChatExecutionControlUpdated(ChatExecutionControlUpdatedMessage::new(

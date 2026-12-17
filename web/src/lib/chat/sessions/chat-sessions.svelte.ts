@@ -49,6 +49,8 @@ import {
 	toRecord,
 } from './chat-session-records.js';
 
+type ActivityUpdate = Pick<ChatSessionRecord, 'activityStatus' | 'activeOrderAt'>;
+
 export class ChatSessionsStore implements ChatSessionsPort {
 	readonly settingsMutations = new ChatSettingsMutations();
 	#baseById = $state.raw<Record<string, ChatSessionRecord>>({});
@@ -62,7 +64,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	chatListError = $state<string | null>(null);
 	#deps: ChatSessionsStoreDeps;
 	#inFlightFetch: Promise<void> | null = null;
-	#fetchActivityUpdates: Map<string, ChatSessionRecord['activityStatus']> | null = null;
+	#fetchActivityUpdates: Map<string, ActivityUpdate> | null = null;
 	#fetchRemovedChatIds: Set<string> | null = null;
 	#needsFollowUpFetch = false;
 	#nextFetchGeneration = 0;
@@ -176,7 +178,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	}
 	async #runFetch(showLoading: boolean): Promise<void> {
 		const fetchGeneration = ++this.#nextFetchGeneration;
-		const activityUpdates = new Map<string, ChatSessionRecord['activityStatus']>();
+		const activityUpdates = new Map<string, ActivityUpdate>();
 		this.#fetchActivityUpdates = activityUpdates;
 		const removedChatIds = new Set<string>();
 		this.#fetchRemovedChatIds = removedChatIds;
@@ -468,7 +470,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		sessions: ChatListEntry[],
 		requestProjectPathRevisions?: ReadonlyMap<string, number>,
 		fetchGeneration?: number,
-		activityUpdates?: ReadonlyMap<string, ChatSessionRecord['activityStatus']>,
+		activityUpdates?: ReadonlyMap<string, ActivityUpdate>,
 	): void {
 		const nextById: Record<string, ChatSessionRecord> = {};
 		const nextOrder: string[] = [];
@@ -488,11 +490,11 @@ export class ChatSessionsStore implements ChatSessionsPort {
 
 		for (const session of sessions) {
 			let next = toRecord(session);
-			if (activityUpdates?.has(next.id)) {
-				next.activityStatus = activityUpdates.get(next.id) ?? null;
-			}
+			const activity = activityUpdates?.get(next.id);
+			if (activity) Object.assign(next, activity);
 			next.processingPhase = this.#resolveProcessing(next.id, next.processingPhase);
 			next.isProcessing = next.processingPhase !== null;
+			if (!next.isProcessing) next.activeOrderAt = undefined;
 			const prev = this.#baseById[next.id];
 			next = this.#projectBindings.reconcileFetchedRecord(next, prev, requestProjectPathRevisions);
 			next = this.#tags.reconciliation.preserveSettledTags(next, prev, fetchGeneration);
@@ -600,6 +602,11 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		reconcileActivityProjection(previous, next);
 		next.processingPhase = this.#resolveProcessing(entry.id, next.processingPhase);
 		next.isProcessing = next.processingPhase !== null;
+		if (!next.isProcessing) {
+			next.activeOrderAt = undefined;
+		} else if (previous?.activeOrderAt && previous.activeOrderAt > (next.activeOrderAt ?? '')) {
+			next.activeOrderAt = previous.activeOrderAt;
+		}
 		const nextById = { ...this.#baseById, [entry.id]: next };
 		const nextOrder = insertServerEntry(
 			this.#baseOrder,
@@ -698,8 +705,18 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	patchChat(chatId: string, patch: Partial<ChatSessionRecord>): void {
 		const chat = this.#baseById[chatId];
 		if ('activityStatus' in patch) {
-			this.#fetchActivityUpdates?.set(chatId, patch.activityStatus ?? null);
-			if (chat?.activityStatus === patch.activityStatus && Object.keys(patch).length === 1) return;
+			if (chat && !chat.isProcessing && patch.activeOrderAt) {
+				patch = { ...patch, activeOrderAt: undefined };
+			}
+			this.#fetchActivityUpdates?.set(chatId, {
+				activityStatus: patch.activityStatus ?? null,
+				activeOrderAt: patch.activeOrderAt,
+			});
+			if (
+				chat?.activityStatus === patch.activityStatus &&
+				chat?.activeOrderAt === patch.activeOrderAt &&
+				Object.keys(patch).every((key) => key === 'activityStatus' || key === 'activeOrderAt')
+			) return;
 		}
 		if (!chat) return;
 		this.#projectBindings.publishIfChanged(
@@ -761,7 +778,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		if (chat.processingPhase !== phase || chat.isProcessing !== (phase !== null)) {
 			this.#baseById = {
 				...this.#baseById,
-				[chatId]: { ...chat, isProcessing: phase !== null, processingPhase: phase },
+				[chatId]: withProcessingPhase(chat, phase),
 			};
 		}
 		return { chatId, previousPhase, phase };
@@ -789,7 +806,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			const phase = snapshot.get(id) ?? null;
 			if (record.processingPhase !== phase || record.isProcessing !== (phase !== null)) {
 				if (nextById === this.#baseById) nextById = { ...this.#baseById };
-				nextById[id] = { ...record, isProcessing: phase !== null, processingPhase: phase };
+				nextById[id] = withProcessingPhase(record, phase);
 			}
 		}
 
@@ -808,6 +825,15 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		if (this.#processingSnapshot) return this.#processingSnapshot.get(chatId) ?? null;
 		return restValue;
 	}
+}
+
+function withProcessingPhase(chat: ChatSessionRecord, phase: ChatProcessingPhase | null): ChatSessionRecord {
+	return {
+		...chat,
+		isProcessing: phase !== null,
+		processingPhase: phase,
+		activeOrderAt: phase !== null && chat.isProcessing ? chat.activeOrderAt : undefined,
+	};
 }
 
 export function createChatSessionsStore(deps: ChatSessionsStoreDeps = {}): ChatSessionsStore {
