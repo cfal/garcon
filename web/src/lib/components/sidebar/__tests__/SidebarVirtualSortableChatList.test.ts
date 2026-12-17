@@ -2612,12 +2612,13 @@ describe('SidebarVirtualSortableChatList', () => {
 		expect(firstRow()?.getAttribute('data-sidebar-virtual-row')).toBe('chat-1');
 		expect(viewport.scrollTop).toBe(0);
 		expect(onQuickMove).toHaveBeenCalledTimes(1);
-		expect(onQuickMove.mock.calls[0]?.slice(0, 3)).toEqual([
+		const [list, chatId, placement, , reject] = onQuickMove.mock.calls[0];
+		expect([list, chatId, placement]).toEqual([
 			'normal',
 			'chat-0',
 			{ kind: 'relative', referenceChatId: 'chat-2', position: 'after' },
 		]);
-		onQuickMove.mock.calls[0][4]({ errorCode: 'VALIDATION_FAILED' });
+		reject({ errorCode: 'VALIDATION_FAILED' });
 		await waitFor(() => expect(firstRow()).toBe(row0));
 		expect(viewport.scrollTop).toBe(0);
 	});

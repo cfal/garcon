@@ -401,9 +401,13 @@ describe('Chromium sidebar chat reorder', () => {
       });
       await page.locator(CHAT_ROW_SELECTOR).first().waitFor();
       expect(await viewport.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
-      for (const edge of ['bottom', 'top'] as const) {
-        const sourceId = original[0]!;
-        const targetId = edge === 'bottom' ? original[2]! : original[1]!;
+      const [sourceId, secondId, thirdId] = original;
+      const moved = moveRelative(original, { sourceId, targetId: thirdId, position: 'after' });
+      const moves = [
+        { edge: 'bottom', targetId: thirdId, expected: moved },
+        { edge: 'top', targetId: secondId, expected: original },
+      ] as const;
+      for (const { edge, targetId, expected } of moves) {
         const [refresh] = await Promise.all([
           page.waitForResponse((response) =>
             response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/v1/chats',
@@ -411,9 +415,6 @@ describe('Chromium sidebar chat reorder', () => {
           dragRelative(page, { sourceId, targetId, edge }),
         ]);
         await refresh.finished();
-        const expected = edge === 'bottom'
-          ? moveRelative(original, { sourceId, targetId, position: 'after' })
-          : original;
         expect(await normalOrder(integration)).toEqual(expected);
         await page.waitForFunction(({ selector, prefix }) => {
           const rows = document.querySelectorAll<HTMLElement>(selector);

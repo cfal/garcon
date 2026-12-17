@@ -74,13 +74,8 @@ export class SidebarOrderController {
 	#deps: SidebarOrderDeps;
 	#pending = $state<SidebarChatReorderRequest | null>(null);
 	#phase = $state<'idle' | 'writing' | 'refreshing' | 'recovery' | 'recovering'>('idle');
-	#drag = $state<{
-		chatId: string;
-		list: PersistedChatOrderGroup;
-		scopeKey: string;
-		presentationKey: string;
-		placement: RelativeChatOrderPlacement | null;
-	} | null>(null);
+	#drag = $state.raw<Omit<SidebarChatReorderRequest, 'placement'> | null>(null);
+	#preview: SidebarChatReorderRequest | null = null;
 	#dragPeers = $derived(this.#drag && this.#visibleScopeIds(this.#drag.scopeKey));
 	#disposed = false;
 	projection = $derived.by(() =>
@@ -114,12 +109,8 @@ export class SidebarOrderController {
 	get orders(): SidebarChatOrderMap {
 		const orders = buildSidebarChatOrderMap(this.#deps.input.allChats);
 		if (this.#pending) {
-			const request = this.#pending;
-			orders[request.list] = applySidebarRelativeMove(
-				orders[request.list],
-				request.chatId,
-				request.placement,
-			);
+			const { list, chatId, placement } = this.#pending;
+			orders[list] = applySidebarRelativeMove(orders[list], chatId, placement);
 		}
 		return orders;
 	}
@@ -135,7 +126,6 @@ export class SidebarOrderController {
 			chatId,
 			scopeKey: row.reorderScopeKey,
 			presentationKey: presentationKey(input),
-			placement: null,
 		};
 	}
 
@@ -147,39 +137,32 @@ export class SidebarOrderController {
 	}): boolean {
 		const drag = this.#drag;
 		if (!drag || drag.chatId !== input.sourceChatId || drag.list !== input.list) return false;
-		const placement: RelativeChatOrderPlacement = {
-			kind: 'relative',
-			referenceChatId: input.targetChatId,
-			position: input.closestEdge === 'top' ? 'before' : 'after',
+		const request: SidebarChatReorderRequest = {
+			...drag,
+			placement: {
+				kind: 'relative',
+				referenceChatId: input.targetChatId,
+				position: input.closestEdge === 'top' ? 'before' : 'after',
+			},
 		};
-		if (!this.#valid({ ...drag, placement })) {
-			drag.placement = null;
-			return false;
-		}
-		drag.placement = placement;
-		return true;
+		this.#preview = this.#valid(request) ? request : null;
+		return this.#preview !== null;
 	}
 
 	clearPreview(): void {
-		if (this.#drag) this.#drag.placement = null;
+		this.#preview = null;
 	}
 
 	finish(list: PersistedChatOrderGroup): SidebarChatReorderRequest | null {
-		const drag = this.#drag;
-		this.#drag = null;
-		if (!drag?.placement || drag.list !== list) return null;
-		const request = {
-			list: drag.list,
-			chatId: drag.chatId,
-			placement: drag.placement,
-			scopeKey: drag.scopeKey,
-			presentationKey: drag.presentationKey,
-		};
+		const request = this.#preview;
+		this.cancel();
+		if (!request || request.list !== list) return null;
 		return this.#valid(request) ? request : null;
 	}
 
 	cancel(): void {
 		this.#drag = null;
+		this.#preview = null;
 	}
 
 	moveToBoundary(input: {
@@ -342,6 +325,6 @@ export class SidebarOrderController {
 		this.#disposed = true;
 		this.#pending = null;
 		this.#phase = 'idle';
-		this.#drag = null;
+		this.cancel();
 	}
 }

@@ -21,7 +21,7 @@
 	} from '../../sidebar/display/sidebar-virtual-chat-list';
 	import {
 		mountedElementForScrollTarget as domMountedElementForScrollTarget,
-		pointIsInsideViewport as domPointIsInsideViewport,
+		pointIsInsideViewport,
 		sidebarScrollTargetForChat,
 	} from './sidebar-chat-list-dom';
 	import {
@@ -40,11 +40,7 @@
 		type SidebarChatDragData,
 		type SidebarDropInstruction,
 	} from './sidebar-pragmatic-dnd';
-	import {
-		sidebarPointDropContext,
-		sidebarFallbackDropInstruction,
-		type SidebarPointDropContext,
-	} from './sidebar-drop-targets';
+	import { sidebarPointDropContext, sidebarFallbackDropInstruction } from './sidebar-drop-targets';
 	import type { PersistedChatOrderGroup } from '$shared/chat-order-contracts';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import { SidebarVirtualChatListController } from './SidebarVirtualChatListController.js';
@@ -140,11 +136,12 @@
 		return index;
 	});
 	$effect(() => {
-		if (!draggingChatId) return;
-		const source = rows.find((row) => row.type === 'chat' && row.chat.id === draggingChatId);
-		if (source?.type !== 'chat') {
+		const chatId = draggingChatId;
+		if (!chatId) return;
+		const source = chatRowForId(chatId);
+		if (!source) {
 			untrack(() => {
-				workspaceChatDrag.endIfOwned(draggingChatId!);
+				workspaceChatDrag.endIfOwned(chatId);
 				reorder.cancel();
 				touchPress.cancel();
 				clearDragPresentation();
@@ -163,11 +160,11 @@
 				touchPress.cancel();
 				activeDrop = null;
 			});
-		} else {
-			untrack(() => {
-				if (activeDrop) applySidebarDropInstruction(activeDrop);
-			});
+			return;
 		}
+		untrack(() => {
+			if (activeDrop) applySidebarDropInstruction(activeDrop);
+		});
 	});
 	let separatorLineHeight = $derived(1 / Math.max(separatorPixelRatio, 1));
 
@@ -226,25 +223,18 @@
 
 	let hadPendingMove = false;
 	$effect.pre(() => {
-		const preserveScrollOffset = hadPendingMove !== reorder.hasPendingMove;
-		hadPendingMove = reorder.hasPendingMove;
-		const nextRows = rows;
-		const chatItemLayout = displayOptions.chatItemLayout;
-		const showProjectPath = displayOptions.showProjectPath;
-		const chatFontScale = displayOptions.chatFontScale;
-		const explicitRowHeight = rowHeight;
-		const rowOverscan = overscan;
-		untrack(() =>
-			virtual.update({
-				rows: nextRows,
-				chatItemLayout,
-				showProjectPath,
-				chatFontScale,
-				rowHeight: explicitRowHeight,
-				overscan: rowOverscan,
-				preserveScrollOffset,
-			}),
-		);
+		const hasPendingMove = reorder.hasPendingMove;
+		const geometry = {
+			rows,
+			chatItemLayout: displayOptions.chatItemLayout,
+			showProjectPath: displayOptions.showProjectPath,
+			chatFontScale: displayOptions.chatFontScale,
+			rowHeight,
+			overscan,
+			preserveScrollOffset: hadPendingMove !== hasPendingMove,
+		};
+		hadPendingMove = hasPendingMove;
+		untrack(() => virtual.update(geometry));
 	});
 	$effect(() => {
 		const element = viewportRef;
@@ -304,38 +294,41 @@
 		workspaceChatDrag.endIfOwned(chatId);
 	}
 
-	function inputIsInsideViewport(input: Input): boolean {
-		return Boolean(
-			viewportRef && domPointIsInsideViewport(viewportRef, input.clientX, input.clientY),
+	function pointDropInstruction(
+		source: SidebarChatDragData,
+		clientX: number,
+		clientY: number,
+	): SidebarDropInstruction | null {
+		const context = sidebarPointDropContext(viewportRef, instanceId, source, clientX, clientY, rows);
+		return sidebarFallbackDropInstruction(source, context, activeDrop);
+	}
+
+	function desktopDropInstruction(
+		source: SidebarChatDragData,
+		dropTargets: DropTargetRecord[],
+		input: Input,
+	): SidebarDropInstruction | null {
+		if (!viewportRef || !pointIsInsideViewport(viewportRef, input.clientX, input.clientY)) return null;
+		return (
+			resolveSidebarDropInstruction(source, dropTargets) ??
+			pointDropInstruction(source, input.clientX, input.clientY)
 		);
 	}
 
-	function pointDropContext(
-		sourceData: SidebarChatDragData,
-		clientX: number,
-		clientY: number,
-	): SidebarPointDropContext {
-		return sidebarPointDropContext(viewportRef, instanceId, sourceData, clientX, clientY, rows);
-	}
-
-	function fallbackInstructionForPointContext(
-		sourceData: SidebarChatDragData,
-		context: SidebarPointDropContext,
-	): SidebarDropInstruction | null {
-		return sidebarFallbackDropInstruction(sourceData, context, activeDrop);
-	}
-
-	function applySidebarDropInstruction(instruction: SidebarDropInstruction): void {
+	function isCurrentDrop(instruction: SidebarDropInstruction): boolean {
 		const source = chatRowForId(instruction.sourceChatId);
 		const target = chatRowForId(instruction.targetChatId);
-		if (
-			!source ||
-			!target ||
-			source.reorderScopeKey !== instruction.sourceScopeKey ||
-			target.reorderScopeKey !== instruction.sourceScopeKey ||
-			!source.reorderScopeIds.includes(target.chat.id)
-		) {
-			clearDropPreview();
+		return (
+			source?.reorderScopeKey === instruction.sourceScopeKey &&
+			target?.reorderScopeKey === instruction.sourceScopeKey &&
+			source.reorderScopeIds.includes(target.chat.id)
+		);
+	}
+
+	function applySidebarDropInstruction(instruction: SidebarDropInstruction | null): void {
+		if (!instruction || !isCurrentDrop(instruction)) {
+			reorder.clearPreview();
+			activeDrop = null;
 			return;
 		}
 		const valid = reorder.preview({
@@ -347,28 +340,21 @@
 		activeDrop = valid ? instruction : null;
 	}
 
-	function clearDropPreview(): void {
-		reorder.clearPreview();
-		activeDrop = null;
-	}
-
 	function persistReorderRequest(request: SidebarChatReorderRequest | null): void {
 		if (!request) return;
 		onPersistReorder(request);
 	}
 
-	function previewPointDrop(
-		sourceData: SidebarChatDragData,
-		clientX: number,
-		clientY: number,
+	function finishReorder(
+		list: PersistedChatOrderGroup,
+		instruction: SidebarDropInstruction | null,
 	): void {
-		const context = pointDropContext(sourceData, clientX, clientY);
-		const instruction = fallbackInstructionForPointContext(sourceData, context);
 		if (!instruction) {
-			clearDropPreview();
+			reorder.cancel();
 			return;
 		}
 		applySidebarDropInstruction(instruction);
+		persistReorderRequest(reorder.finish(list));
 	}
 
 	function previewSidebarDrop(
@@ -379,33 +365,7 @@
 		if (!isSidebarChatDragData(sourceData) || sourceData.instanceId !== instanceId) return;
 		if (draggingChatId !== sourceData.chatId) return;
 		if (!reorderEnabled || reorder.activeChatId !== sourceData.chatId) return;
-		if (!inputIsInsideViewport(input)) {
-			clearDropPreview();
-			return;
-		}
-		const instruction = resolveSidebarDropInstruction(sourceData, dropTargets);
-		if (!instruction) {
-			previewPointDrop(sourceData, input.clientX, input.clientY);
-			return;
-		}
-
-		applySidebarDropInstruction(instruction);
-	}
-
-	function acceptedDropInstruction(
-		source: SidebarChatDragData,
-		dropTargets: DropTargetRecord[],
-		input: Input,
-	): SidebarDropInstruction | null {
-		const accepted = dropTargets.some(
-			({ element, isActiveDueToStickiness }) => element === viewportRef && !isActiveDueToStickiness,
-		);
-		if (!accepted || !inputIsInsideViewport(input)) return null;
-
-		const instruction = resolveSidebarDropInstruction(source, dropTargets);
-		if (instruction) return instruction;
-		const context = pointDropContext(source, input.clientX, input.clientY);
-		return fallbackInstructionForPointContext(source, context);
+		applySidebarDropInstruction(desktopDropInstruction(sourceData, dropTargets, input));
 	}
 
 	function finishSidebarDrop(
@@ -416,13 +376,11 @@
 		if (!isSidebarChatDragData(sourceData) || sourceData.instanceId !== instanceId) return;
 		if (draggingChatId !== sourceData.chatId) return;
 		if (reorderEnabled && reorder.activeChatId === sourceData.chatId) {
-			const instruction = acceptedDropInstruction(sourceData, dropTargets, input);
-			if (instruction) {
-				applySidebarDropInstruction(instruction);
-				persistReorderRequest(reorder.finish(sourceData.list));
-			} else {
-				reorder.cancel();
-			}
+			const accepted = dropTargets.some(
+				({ element, isActiveDueToStickiness }) => element === viewportRef && !isActiveDueToStickiness,
+			);
+			const instruction = accepted ? desktopDropInstruction(sourceData, dropTargets, input) : null;
+			finishReorder(sourceData.list, instruction);
 		}
 
 		clearDragPresentation();
@@ -493,16 +451,11 @@
 				ids: chatRowForId(source.chatId)?.reorderScopeIds ?? [source.chatId],
 			});
 		},
-		onMove: previewPointDrop,
+		onMove(source, x, y) {
+			applySidebarDropInstruction(pointDropInstruction(source, x, y));
+		},
 		onFinish(source, x, y) {
-			const context = pointDropContext(source, x, y);
-			const instruction = fallbackInstructionForPointContext(source, context);
-			if (instruction) {
-				applySidebarDropInstruction(instruction);
-				persistReorderRequest(reorder.finish(source.list));
-			} else {
-				reorder.cancel();
-			}
+			finishReorder(source.list, pointDropInstruction(source, x, y));
 			clearDragPresentation();
 		},
 		onCancel() {
