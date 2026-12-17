@@ -41,6 +41,7 @@ import type { WorkspaceContextStore } from '$lib/workspace/workspace-context.sve
 const {
 	closeSurface,
 	closeWindow,
+	closeOtherTabs,
 	closeOtherWindows,
 	createTerminal,
 	activateWindow,
@@ -60,6 +61,7 @@ const {
 	activateWindow: vi.fn(),
 	closeSurface: vi.fn(async () => true),
 	closeWindow: vi.fn(async () => true),
+	closeOtherTabs: vi.fn(async () => true),
 	closeOtherWindows: vi.fn(async () => true),
 	createTerminal: vi.fn(async () => 'terminal-created'),
 	toggleWindowFullscreen: vi.fn(async () => undefined),
@@ -126,6 +128,7 @@ vi.mock('$lib/context', () => ({
 			return runtime.currentWindowId;
 		},
 		isWindowCloseBlocked: () => runtime.closeBlocked,
+		isOtherTabsCloseBlocked: () => runtime.closeBlocked,
 		isOtherWindowsCloseBlocked: () => runtime.windowCount < 2 || runtime.closeBlocked,
 		isSurfaceCloseBlocked: () => runtime.surfaceCloseBlocked,
 		noteWindowChromeFocus,
@@ -145,6 +148,7 @@ vi.mock('$lib/context', () => ({
 		closeSurface,
 		toggleWindowFullscreen,
 		closeWindow,
+		closeOtherTabs,
 		closeOtherWindows,
 	}),
 	getChatSessions: () => ({
@@ -237,6 +241,7 @@ const localTabActionOrder = [
 	'move-new-right',
 	'move-new-top',
 	'move-new-bottom',
+	'close-other-tabs',
 	'close-other-windows',
 	'close-tab',
 ] as const;
@@ -2304,7 +2309,11 @@ describe('WorkspaceWindowTitleBar', () => {
 		const closeOthersAction = menu.querySelector(
 			'[data-workspace-window-tab-action="close-other-windows"]',
 		);
-		expect(lastMovementAction?.nextElementSibling).toBe(closeOthersAction);
+		const closeOtherTabsAction = within(menu).getByRole('menuitem', {
+			name: m.workspace_close_other_tabs(),
+		});
+		expect(lastMovementAction?.nextElementSibling).toBe(closeOtherTabsAction);
+		expect(closeOtherTabsAction.nextElementSibling).toBe(closeOthersAction);
 		expect(closeOthersAction?.nextElementSibling).toBe(closeAction);
 		expect(closeAction?.nextElementSibling).toBe(tabActionsSeparator);
 		expect(tabActionsSeparator?.nextElementSibling).toBe(projectPathItem);
@@ -2420,6 +2429,33 @@ describe('WorkspaceWindowTitleBar', () => {
 		await fireEvent.click(screen.getByRole('menuitem', { name: m.workspace_close_tab() }));
 
 		expect(closeSurface).toHaveBeenCalledWith(gitSurface.id);
+	});
+
+	it('keeps the active tab from the window menu', async () => {
+		runtime.closeBlocked = false;
+		renderTitleBar(workspaceWindow([gitSurface.id, chatSurface.id], chatSurface.id));
+		await fireEvent.click(screen.getByRole('button', { name: m.workspace_window_actions() }));
+		await fireEvent.click(screen.getByRole('menuitem', { name: m.workspace_close_other_tabs() }));
+		expect(closeOtherTabs).toHaveBeenCalledWith('window-main', chatSurface.id);
+	});
+
+	it('keeps the right-clicked tab even when another tab is active', async () => {
+		runtime.closeBlocked = false;
+		renderTitleBar(workspaceWindow([chatSurface.id, gitSurface.id], gitSurface.id));
+		await fireEvent.contextMenu(screen.getByRole('tab', { name: 'Chat A' }));
+		await fireEvent.click(
+			await screen.findByRole('menuitem', { name: m.workspace_close_other_tabs() }),
+		);
+		expect(closeOtherTabs).toHaveBeenCalledWith('window-main', chatSurface.id);
+	});
+
+	it('disables closing other tabs when the close policy blocks it', async () => {
+		renderTitleBar(workspaceWindow([chatSurface.id]));
+		await fireEvent.click(screen.getByRole('button', { name: m.workspace_window_actions() }));
+		const action = screen.getByRole('menuitem', { name: m.workspace_close_other_tabs() });
+		expect(action.getAttribute('aria-disabled')).toBe('true');
+		await fireEvent.click(action);
+		expect(closeOtherTabs).not.toHaveBeenCalled();
 	});
 
 	it('closes other windows relative to the menu window', async () => {
@@ -2659,7 +2695,9 @@ describe('WorkspaceWindowTitleBar', () => {
 		const close = screen.getByRole('menuitem', { name: m.workspace_close_tab() });
 
 		const closeOthers = screen.getByRole('menuitem', { name: m.workspace_close_other_windows() });
-		expect(below.nextElementSibling).toBe(closeOthers);
+		const otherTabs = screen.getByRole('menuitem', { name: m.workspace_close_other_tabs() });
+		expect(below.nextElementSibling).toBe(otherTabs);
+		expect(otherTabs.nextElementSibling).toBe(closeOthers);
 		expect(closeOthers.nextElementSibling).toBe(close);
 		expect(close.getAttribute('data-variant')).toBe('default');
 	});
