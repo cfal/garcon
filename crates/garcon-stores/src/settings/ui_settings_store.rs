@@ -36,10 +36,6 @@ impl SettingsStore {
         .await
     }
 
-    pub fn path_settings(&self) -> Opaque {
-        self.snapshot().paths.clone()
-    }
-
     pub async fn set_path_settings(&self, patch: &Map<String, Value>) -> StoreResult<Opaque> {
         let executor_patches = patch
             .get("byExecutor")
