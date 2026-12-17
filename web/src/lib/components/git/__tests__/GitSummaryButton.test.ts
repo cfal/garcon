@@ -38,6 +38,18 @@ describe('GitSummaryButton', () => {
 		},
 	);
 
+	it.each([
+		[{ additions: 42, deletions: 0 }, 'Commit · +42'],
+		[{ additions: 0, deletions: 7 }, 'Commit · -7'],
+		[{ additions: 0, deletions: 0 }, 'Commit · Changes'],
+	] as const)('describes changed files without zero counts (%j)', async (diffStats, description) => {
+		render(GitSummaryButton, {
+			summary: { ...ready, diffStats }, isRefreshing: false, onCommit: vi.fn(),
+		});
+		screen.getByRole('button', { name: /^Commit/ }).focus();
+		expect((await screen.findByRole('tooltip')).textContent).toBe(description);
+	});
+
 	it('keeps large totals in the compact button name and tooltip', async () => {
 		render(GitSummaryButton, {
 			summary: { ...ready, diffStats: { additions: 123456, deletions: 987654 } },

@@ -2,6 +2,7 @@
 	import GitCommitHorizontal from '@lucide/svelte/icons/git-commit-horizontal';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import { gitSummaryPresentation } from './git-summary-presentation';
 	import { Tooltip } from 'bits-ui';
 	import { getOptionalTransientLayers } from '$lib/context';
 	import type { GitQuickSummaryReady } from '$lib/api/git.js';
@@ -38,24 +39,7 @@
 			restoreFocus: () => {},
 		});
 	});
-	const lineStats = $derived.by(() => {
-		const stats = summary?.diffStats;
-		if (stats && (stats.additions > 0 || stats.deletions > 0)) return stats;
-		return null;
-	});
-	const description = $derived.by(() => {
-		const parts: string[] = [m.git_changes_commit()];
-		if (lineStats) {
-			parts.push(m.git_quick_status_additions({ count: lineStats.additions }));
-			parts.push(m.git_quick_status_deletions({ count: lineStats.deletions }));
-		}
-		if (summary?.hasUntracked) parts.push(m.git_quick_status_new_files());
-		if (summary && !summary.hasChanges) parts.push(m.git_quick_status_no_changes());
-		if (summary?.diffStats === null) parts.push(m.git_quick_status_stats_unavailable());
-		if (lastError) parts.push(lastError);
-		else if (!summary) parts.push(m.status_loading());
-		return parts.join('; ');
-	});
+	const { lineStats, description } = $derived(gitSummaryPresentation(summary, lastError));
 </script>
 
 <div class="relative ml-auto flex shrink-0" data-git-summary-button>

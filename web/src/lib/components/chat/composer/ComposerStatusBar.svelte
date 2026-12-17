@@ -16,6 +16,7 @@
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import { gitSummaryPresentation } from '$lib/components/git/git-summary-presentation';
 	import GitSummaryButton from '$lib/components/git/GitSummaryButton.svelte';
 	import GitBranchSelector from '$lib/components/git/GitBranchSelector.svelte';
 	import type { GitQuickSummaryReady } from '$lib/api/git.js';
@@ -321,12 +322,8 @@
 					{/if}
 					{#if folded.has('commit')}
 						<DropdownMenuItem data-composer-control="commit" onSelect={() => select('commit')}>
-							<GitCommitHorizontal />{m.git_changes_commit()}
-							{#if summary?.diffStats}
-								{m.git_quick_status_additions({ count: summary.diffStats.additions })}
-								{m.git_quick_status_deletions({ count: summary.diffStats.deletions })}
-							{/if}
-							{#if lastError}<span class="truncate" title={lastError}>{lastError}</span>{/if}
+							<GitCommitHorizontal />
+							<span class="truncate">{gitSummaryPresentation(summary, lastError).description}</span>
 						</DropdownMenuItem>
 					{/if}
 				</DropdownMenuContent>
