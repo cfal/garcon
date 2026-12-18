@@ -160,6 +160,12 @@ describe('Docker contract', () => {
     expect(dockerfile).toContain('arm64) fx_arch=aarch64; sha=');
   });
 
+  test('passes fx gateway credentials through to the controller container', () => {
+    const env = Bun.YAML.parse(composeFile).services.garcon.environment;
+    expect(env.AI_GATEWAY_API_KEY).toBeNull();
+    expect(env.VERCEL_OIDC_TOKEN).toBeNull();
+  });
+
   test('passes Antigravity credentials and auth selection to the controller container', () => {
     const env = Bun.YAML.parse(composeFile).services.garcon.environment;
     expect(env.GEMINI_API_KEY).toBeNull();

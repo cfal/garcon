@@ -207,6 +207,8 @@ Claude, Codex, and Antigravity login can be started from Settings. A container m
 docker compose exec garcon bash -l
 ```
 
+For Vercel fx, run `fx login` in the executor container or supply `AI_GATEWAY_API_KEY` or `VERCEL_OIDC_TOKEN`. The controller Compose service passes these variables to its Local executor. Set them separately in the private worker environment file for a standalone executor.
+
 For commit, push, and pull request workflows, configure the container-owned Git and GitHub state once:
 
 ```bash
