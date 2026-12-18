@@ -167,6 +167,62 @@ describe('scripted Codex CLI steering', () => {
     });
   }, 120_000);
 
+  test.skipIf(executionBackend() === 'local')('a denied receipt identifies the one accepted turn without stopping it', async () => {
+    if (!environment) throw new Error('Scripted Codex environment was not initialized.');
+    const { model, serverEnvironment, prepareWorkspace } = environment;
+    const initial = marker('INITIAL');
+    const prompt = marker('ACCEPTED');
+    model.scriptTurn([codexAssistantMessage(marker('INITIAL_REPLY'))]);
+    const held = model.scriptHeldTurn([codexAssistantMessage(marker('ACCEPTED_REPLY'))]);
+    try {
+      await withCliFixture('garcon-cli-denied-receipt', async fixture => {
+        const { client } = fixture;
+        const chatId = fixture.newChatId();
+        const firstCursor = client.markEvents();
+        const first = await client.startChat(liveCodexStartRequest({
+          chatId, projectPath: fixture.executionDirs.project, command: initial, permissionMode: 'manualBypass',
+        }));
+        const firstWait = { afterIndex: firstCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS };
+        expectFinished((await client.waitForTurnTerminal(chatId, first.turnId, firstWait)).type);
+        await client.waitForProcessing(chatId, false, firstWait);
+        await setExecutorCliPolicy(client, client.executorId, {
+          mode: 'custom', scope: 'this-executor',
+          rules: { chat_metadata: 'allow', transcripts: 'allow', execution: 'allow', control: 'deny' },
+        });
+
+        const cursor = client.markEvents();
+        const requests = model.markRequests();
+        const args = cliConnectionArguments(fixture);
+        const denied = await runCli([...args, 'resume', chatId, '--permissions', 'manualBypass', '--json', prompt]);
+        expect(denied, denied.stderr).toMatchObject({ exitCode: 3, stdout: '' });
+        expect(denied.stderr).toContain('HTTP 403, CLI_ACCESS_DENIED');
+        expect(denied.stderr).toContain('Execution may continue. Inspect this exact turn before resubmitting.');
+        await withTimeout(held.requested, LIVE_TURN_TIMEOUT_MS, () => 'Accepted prompt did not reach Codex');
+        const busy = await runCli([...args, 'resume-async', chatId, '--allow-steer', marker('DENIED_STEER')]);
+        expect(busy, busy.stderr).toMatchObject({ exitCode: 3, stdout: '' });
+        expect(busy.stderr).toContain('HTTP 403, CLI_ACCESS_DENIED');
+        expect(busy.stderr).not.toContain('Garcon accepted');
+        held.release();
+        const wait = { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS };
+        const terminal = await client.waitForTurnTerminal(chatId, undefined, wait);
+        expectFinished(terminal.type);
+        expect(terminal.turnId).not.toBe(first.turnId);
+        expect(denied.stderr).toContain(`Garcon accepted chatId=${chatId} turnId=${terminal.turnId}.`);
+        await client.waitForProcessing(chatId, false, wait);
+        expect(model.requestsSince(requests)).toHaveLength(1);
+        expect(model.requestsSince(requests)[0]?.lastUserText).toContain(prompt);
+        const snapshot = await client.getChatSnapshot(chatId);
+        expect(snapshot.chat.permissionMode).toBe('manualBypass');
+        expect(snapshot.control.queue.entries).toEqual([]);
+        expect(userContents((await client.getMessages(chatId)).messages)).toEqual([initial, prompt]);
+        model.assertSettled();
+      }, { serverEnvironment, prepareWorkspace });
+    } finally {
+      held.release();
+      model.reset();
+    }
+  }, 120_000);
+
   test.skipIf(executionBackend() === 'local')('forwarded Steer cannot queue into a settling or idle bypass chat', async () => {
     if (!environment) throw new Error('Scripted Codex environment was not initialized.');
     const backend = executionBackend();

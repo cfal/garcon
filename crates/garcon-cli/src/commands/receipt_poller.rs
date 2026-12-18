@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use garcon_contract::agent_turn_receipt::AgentTurnReceipt;
+use garcon_contract::{
+    agent_turn_receipt::AgentTurnReceipt, chat_command_contracts::AgentTurnAcknowledgement,
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -69,6 +71,35 @@ fn is_retryable(error: &GarconClientError) -> bool {
             error.retryable || matches!(error.status, 408 | 425 | 429 | 502 | 503 | 504)
         }
     }
+}
+
+pub(crate) async fn poll_accepted_turn(
+    client: &dyn ReceiptClient,
+    accepted: &AgentTurnAcknowledgement,
+    signal: Option<&CancellationToken>,
+    dependencies: &dyn ReceiptPollerDependencies,
+) -> Result<AgentTurnReceipt, GarconClientError> {
+    poll_turn_receipt(
+        client,
+        accepted.chat_id.as_str(),
+        &accepted.turn_id,
+        &accepted.client_request_id,
+        signal,
+        dependencies,
+    )
+    .await
+    .map_err(|mut error| {
+        let diagnostic = match &mut error {
+            GarconClientError::Cli(error) | GarconClientError::BeforeDispatch(error) => error,
+            GarconClientError::Http(error) => &mut error.diagnostic,
+            GarconClientError::Transport(error) => &mut error.0,
+        };
+        diagnostic.message = format!(
+            "{}. Garcon accepted chatId={} turnId={}. Execution may continue. Inspect this exact turn before resubmitting.",
+            diagnostic.message, accepted.chat_id, accepted.turn_id
+        );
+        error
+    })
 }
 
 pub async fn poll_turn_receipt(

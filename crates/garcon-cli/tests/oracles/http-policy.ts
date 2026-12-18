@@ -654,6 +654,9 @@ async function handlePolicyRequest(request: Request, ipc?: { role: 'controller' 
         messages: visible.slice(Math.max(0, anchor - before), anchor + after + 1), truncated: false });
     }
     case '/api/v1/chats/turn-receipt': {
+      if (mode.startsWith('consult-denied-') || (mode === 'receipt-errors' && url.searchParams.get('turnId') === turnId)) {
+        return Response.json({ error: 'Synthetic receipt denial', errorCode: 'CLI_ACCESS_DENIED' }, { status: 403 });
+      }
       if (mode === 'receipt-errors') {
         const turn = url.searchParams.get('turnId');
         return Response.json({ error: 'Synthetic busy' }, { status: 503,
@@ -1277,6 +1280,28 @@ try {
     const probe = await run([rustHarness, 'probe-mutations', root]);
     if (probe.status !== 0 || brokenMutations.join(',') !== 'GET /api/v1/chats/tags,POST /api/v1/chats/search/rebuild') {
       throw new Error(`Rust preflight or mutation dispatch mismatch: ${JSON.stringify({ probe, brokenMutations })}`);
+    }
+  }
+  for (const [route, args] of [
+    ['start', ['start', '--cwd', root, '--agent', 'codex', '--model', 'synthetic-model']],
+    ['run', ['resume', chatId]],
+    ['fork-run', ['fork', chatId]],
+  ] as const) {
+    mode = 'consult-denied-' + route;
+    for (const json of [true, false]) {
+      const result = await run([...rust, ...args, ...(json ? ['--json'] : []), 'Synthetic prompt']);
+      const writes = result.targetRequests.filter(entry => entry.method !== 'GET');
+      const polls = result.targetRequests.filter(entry => entry.path === '/api/v1/chats/turn-receipt');
+      const target = JSON.parse(writes[0]?.body ?? '{}').chatId;
+      const query = new URLSearchParams(polls[0]?.query);
+      if (result.status !== 3 || !target || writes.length !== 1 || writes[0]?.path !== '/api/v1/chats/' + route
+        || polls.length !== 1 || query.get('chatId') !== target || query.get('turnId') !== turnId
+        || result.stdout !== (json ? '' : 'chat id: ' + target + '\nturn id: ' + turnId + '\n')
+        || !result.stderr.includes('authentication: Synthetic receipt denial (HTTP 403, CLI_ACCESS_DENIED)')
+        || !result.stderr.includes('Garcon accepted chatId=' + target + ' turnId=' + turnId + '.')
+        || !result.stderr.includes('Execution may continue. Inspect this exact turn before resubmitting.')) {
+        throw new Error('Receipt denial lost the accepted turn or repeated a mutation: ' + JSON.stringify(result));
+      }
     }
   }
   const consultCases = [
