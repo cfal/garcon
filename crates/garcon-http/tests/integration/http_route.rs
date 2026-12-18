@@ -1221,7 +1221,7 @@ fn json_response_preserves_status_content_type_and_json_bytes() {
 
 async fn edge_routes(web_build_dir: PathBuf, config: &Path) -> compose_routes::RouteMap<Route> {
     use garcon_js::{Clock, SystemClock};
-    use garcon_stores::auth::passwords::BunPasswords;
+    use garcon_stores::auth::passwords::DefaultPasswords;
     use garcon_stores::auth::service::AuthService;
     use garcon_stores::auth::store::AuthAccountStore;
     use garcon_stores::auth::token::AuthTokens;
@@ -1233,7 +1233,7 @@ async fn edge_routes(web_build_dir: PathBuf, config: &Path) -> compose_routes::R
     let service = Rc::new(AuthService::new(
         store,
         AuthTokens::new("30d".into(), clock.clone()),
-        Rc::new(BunPasswords),
+        Rc::new(DefaultPasswords),
         clock,
     ));
     let auth = routes::auth::AuthRoutes::new(service, false, false).unwrap();

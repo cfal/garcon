@@ -30,12 +30,11 @@ use garcon_contract::{
 use garcon_interface::host::AgentHost;
 use garcon_interface::{
     errors::AgentIntegrationErrorCode,
-    execution::AgentPrepareProjectPathUpdateRequest,
-    execution_v5::{
-        AgentExecutionContextV5, AgentExecutionSubmission, AgentResumeRequestV5,
-        AgentStartRequestV5, WorkflowInputJson,
+    execution::{
+        AgentExecutionContext, AgentExecutionResumeRequest, AgentExecutionStartRequest,
+        AgentExecutionSubmission, AgentPrepareProjectPathUpdateRequest, WorkflowInputJson,
     },
-    integration::{AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_history::{AgentHistoryImportRequest, AgentImportedTranscriptRow},
     producer::{
         AgentFinalResponse, AgentProducerBindRequest, AgentProducerEvent,
@@ -65,7 +64,7 @@ struct Fixture {
     io: store_testing::ObservedIo,
     integration: AgentIntegration,
     events: Rc<RefCell<Vec<AgentProducerNotificationEvent>>>,
-    request: AgentStartRequestV5,
+    request: AgentExecutionStartRequest,
     producer_binding: AgentProducerBinding,
     _unsubscribe: Subscription,
 }
@@ -111,8 +110,8 @@ impl Fixture {
             )
             .await
             .unwrap();
-        let request = AgentStartRequestV5 {
-            context: AgentExecutionContextV5 {
+        let request = AgentExecutionStartRequest {
+            context: AgentExecutionContext {
                 chat_id: CHAT_ID.to_owned(),
                 project_path: root.to_str().unwrap().to_owned(),
                 model: "sh".to_owned(),
@@ -241,10 +240,10 @@ impl Fixture {
         }
     }
 
-    fn resume(&self, run_id: &str, prompt: &str) -> AgentResumeRequestV5 {
+    fn resume(&self, run_id: &str, prompt: &str) -> AgentExecutionResumeRequest {
         let chat = self.chat();
-        AgentResumeRequestV5 {
-            context: AgentExecutionContextV5 {
+        AgentExecutionResumeRequest {
+            context: AgentExecutionContext {
                 run_id: run_id.to_owned(),
                 ..self.request.context.clone()
             },
@@ -438,7 +437,6 @@ shell_test!(
     |f| {
         validate_agent_integration(AgentIntegrationConformanceOptions {
             integration_id: ShellIntegration.integration_id(),
-            api_version: ShellIntegration.api_version(),
             integration: &f.integration,
         })
         .unwrap();
@@ -470,7 +468,7 @@ shell_test!(
         f.integration
             .execution
             .start(
-                AgentStartRequestV5 {
+                AgentExecutionStartRequest {
                     prompt: prompt.to_owned(),
                     ..f.request.clone()
                 },
@@ -547,8 +545,8 @@ shell_test!(
             f.integration
                 .execution
                 .start(
-                    AgentStartRequestV5 {
-                        context: AgentExecutionContextV5 {
+                    AgentExecutionStartRequest {
+                        context: AgentExecutionContext {
                             model: model.to_owned(),
                             run_id: run_id.clone(),
                             submission: Some(AgentExecutionSubmission {
@@ -621,8 +619,8 @@ shell_test!(records_input_without_submission_metadata, |f| {
         f.integration
             .execution
             .start(
-                AgentStartRequestV5 {
-                    context: AgentExecutionContextV5 {
+                AgentExecutionStartRequest {
+                    context: AgentExecutionContext {
                         model: model.to_owned(),
                         run_id: run_id.clone(),
                         submission: None,
@@ -669,8 +667,8 @@ shell_test!(
         f.integration
             .execution
             .start(
-                AgentStartRequestV5 {
-                    context: AgentExecutionContextV5 {
+                AgentExecutionStartRequest {
+                    context: AgentExecutionContext {
                         model: "notes".to_owned(),
                         ..f.request.context.clone()
                     },
@@ -696,8 +694,8 @@ shell_test!(
         f.integration
             .execution
             .start(
-                AgentStartRequestV5 {
-                    context: AgentExecutionContextV5 {
+                AgentExecutionStartRequest {
+                    context: AgentExecutionContext {
                         model: "notes-markdown".to_owned(),
                         ..f.request.context.clone()
                     },
@@ -721,8 +719,8 @@ shell_test!(
             f.integration
                 .execution
                 .resume(
-                    AgentResumeRequestV5 {
-                        context: AgentExecutionContextV5 {
+                    AgentExecutionResumeRequest {
+                        context: AgentExecutionContext {
                             model: model.to_owned(),
                             submission: Some(AgentExecutionSubmission {
                                 client_message_id: Some(format!("input-{}", index + 2)),
@@ -802,7 +800,7 @@ shell_test!(
         f.integration
             .execution
             .start(
-                AgentStartRequestV5 {
+                AgentExecutionStartRequest {
                     prompt: "export PRIVATE_VALUE=old; cd next; false".to_owned(),
                     ..f.request.clone()
                 },
@@ -835,8 +833,8 @@ shell_test!(
         f.integration
             .execution
             .start(
-                AgentStartRequestV5 {
-                    context: AgentExecutionContextV5 {
+                AgentExecutionStartRequest {
+                    context: AgentExecutionContext {
                         submission: Some(AgentExecutionSubmission {
                             presentation: Some(initial.clone()),
                             ..f.request.context.submission.as_ref().unwrap().clone()
@@ -872,8 +870,8 @@ shell_test!(
         f.integration
             .execution
             .start(
-                AgentStartRequestV5 {
-                    context: AgentExecutionContextV5 {
+                AgentExecutionStartRequest {
+                    context: AgentExecutionContext {
                         model: "bash".to_owned(),
                         ..f.request.context.clone()
                     },
@@ -987,8 +985,8 @@ shell_test!(
         f.integration
             .execution
             .start(
-                AgentStartRequestV5 {
-                    context: AgentExecutionContextV5 {
+                AgentExecutionStartRequest {
+                    context: AgentExecutionContext {
                         run_id: "run-2".to_owned(),
                         ..f.request.context.clone()
                     },
@@ -1009,7 +1007,7 @@ shell_test!(
             .integration
             .execution
             .start(
-                AgentStartRequestV5 {
+                AgentExecutionStartRequest {
                     prompt: "cat".to_owned(),
                     ..f.request.clone()
                 },
@@ -1021,8 +1019,8 @@ shell_test!(
             .integration
             .execution
             .start(
-                AgentStartRequestV5 {
-                    context: AgentExecutionContextV5 {
+                AgentExecutionStartRequest {
+                    context: AgentExecutionContext {
                         run_id: "run-2".to_owned(),
                         ..f.request.context.clone()
                     },
@@ -1105,7 +1103,7 @@ shell_test!(continues_native_logging_when_publication_is_detached, |f| {
     f.integration
         .execution
         .start(
-            AgentStartRequestV5 {
+            AgentExecutionStartRequest {
                 prompt: "touch ready; while [ ! -e release ]; do sleep 0.01; done; printf retained"
                     .to_owned(),
                 ..f.request.clone()
@@ -1152,7 +1150,7 @@ shell_test!(
         f.integration
             .execution
             .start(
-                AgentStartRequestV5 {
+                AgentExecutionStartRequest {
                     prompt: "touch completed-detached".to_owned(),
                     ..f.request.clone()
                 },
@@ -1193,7 +1191,7 @@ shell_test!(
             .integration
             .execution
             .start(
-                AgentStartRequestV5 {
+                AgentExecutionStartRequest {
                     prompt: "trap '' TERM; touch ready; sleep 60".to_owned(),
                     ..f.request.clone()
                 },
@@ -1221,7 +1219,7 @@ shell_test!(
         f.integration
             .execution
             .start(
-                AgentStartRequestV5 {
+                AgentExecutionStartRequest {
                     prompt: command.to_owned(),
                     ..f.request.clone()
                 },
@@ -1251,7 +1249,7 @@ shell_test!(
         f.integration
             .execution
             .start(
-                AgentStartRequestV5 {
+                AgentExecutionStartRequest {
                     prompt: "printf first; printf diagnostic >&2; touch ready; while [ ! -e release ]; do sleep 0.01; done; printf second"
                         .to_owned(),
                     ..f.request.clone()
@@ -1284,7 +1282,7 @@ shell_test!(
         f.integration
             .execution
             .start(
-                AgentStartRequestV5 {
+                AgentExecutionStartRequest {
                     prompt: "touch ready; while [ ! -e release ]; do sleep 0.01; done; exit 7"
                         .to_owned(),
                     ..f.request.clone()
@@ -1324,7 +1322,7 @@ shell_test!(
             .integration
             .execution
             .start(
-                AgentStartRequestV5 {
+                AgentExecutionStartRequest {
                     prompt: "true".to_owned(),
                     attachments: vec![AgentAttachment {
                         kind: AgentAttachmentKind::Image,
@@ -1352,7 +1350,7 @@ shell_test!(
         f.integration
             .execution
             .start(
-                AgentStartRequestV5 {
+                AgentExecutionStartRequest {
                     prompt: "/md head -c 17825792 /dev/zero | tr \"\\0\" x; printf tail; printf diagnostic >&2; touch completed"
                         .to_owned(),
                     ..f.request.clone()
@@ -1398,7 +1396,10 @@ shell_test!(
     }
 );
 
-fn with_workflow_input(request: &AgentStartRequestV5, record: &str) -> AgentStartRequestV5 {
+fn with_workflow_input(
+    request: &AgentExecutionStartRequest,
+    record: &str,
+) -> AgentExecutionStartRequest {
     let mut request = request.clone();
     request
         .context
@@ -1433,7 +1434,7 @@ shell_test!(an_ordinary_command_has_no_workflow_input_variable, |f| {
     f.integration
         .execution
         .start(
-            AgentStartRequestV5 {
+            AgentExecutionStartRequest {
                 prompt: "printenv GARCON_WORKFLOW_INPUT_JSON || printf unset".to_owned(),
                 ..f.request.clone()
             },
@@ -1583,7 +1584,7 @@ async fn fails_settlement_without_retrying_output_when_native_storage_rejects_st
                         f.integration
                             .execution
                             .start(
-                                AgentStartRequestV5 {
+                                AgentExecutionStartRequest {
                                     prompt: "touch ready; while [ ! -e release ]; do sleep 0.01; done; printf output; printf diagnostic >&2"
                                         .to_owned(),
                                     ..f.request.clone()
@@ -1656,7 +1657,7 @@ async fn a_panicking_run_fails_the_run_and_settles_the_chat() {
             f.integration
                 .execution
                 .start(
-                    AgentStartRequestV5 {
+                    AgentExecutionStartRequest {
                         prompt: "printf first".to_owned(),
                         ..f.request.clone()
                     },
@@ -1697,7 +1698,7 @@ async fn a_panic_before_terminal_delivery_still_settles_the_invocation() {
             f.integration
                 .execution
                 .start(
-                    AgentStartRequestV5 {
+                    AgentExecutionStartRequest {
                         prompt: "printf first".to_owned(),
                         ..f.request.clone()
                     },

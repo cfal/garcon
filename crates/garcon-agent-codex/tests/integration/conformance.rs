@@ -6,7 +6,7 @@ use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::AgentSessionConfiguration,
     host::AgentEnvironmentReader,
-    integration::AgentIntegrationClass,
+    integration::AgentIntegrationDefinition,
     resources::ExecutorResult,
     services::{AgentCatalogRequest, AgentSingleQueryRequest},
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
@@ -21,11 +21,10 @@ async fn codex_conforms_to_the_agent_integration_contract() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let class = CodexAgentIntegration;
-            let integration = class.create(conformance_host("codex", root.path()).unwrap());
+            let definition = CodexAgentIntegration;
+            let integration = definition.create(conformance_host("codex", root.path()).unwrap());
             run_agent_integration_conformance(AgentIntegrationConformanceOptions {
-                integration_id: class.integration_id(),
-                api_version: class.api_version(),
+                integration_id: definition.integration_id(),
                 integration: &integration,
             })
             .await

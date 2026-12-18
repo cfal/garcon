@@ -15,7 +15,7 @@ use garcon_execution::{
 };
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome},
-    execution_v5::{AgentExecutionContextV5, AgentStartRequestV5},
+    execution::{AgentExecutionContext, AgentExecutionStartRequest},
     host::AgentResolvedCredential,
     producer::AgentProducerBindRequest,
     resources::{AgentProducerBindingKind, ExecutorCallOptions, create_agent_resource_ref},
@@ -136,8 +136,8 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
         )
         .await
         .unwrap();
-    let request = AgentStartRequestV5 {
-        context: AgentExecutionContextV5 {
+    let request = AgentExecutionStartRequest {
+        context: AgentExecutionContext {
             chat_id: CHAT.into(),
             project_path: path.into(),
             model: "sonnet".into(),

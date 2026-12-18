@@ -523,7 +523,7 @@ mod tests {
         noise_ws::{MAX_FRAME_BYTES, MAX_MESSAGE_BYTES},
         websocket_link::{WebSocketLink, WebSocketLinkOptions},
     };
-    use garcon_stores::auth::passwords::BunPasswords;
+    use garcon_stores::auth::passwords::DefaultPasswords;
     use garcon_stores::auth::store::{AuthAccountStore, AuthWriteFailure, AuthWriter};
     use garcon_stores::auth::token::{AuthTokens, VerifiedAuthClaims};
     use serde_json::Value;
@@ -655,7 +655,7 @@ mod tests {
             let auth = Rc::new(AuthService::new(
                 store,
                 AuthTokens::new("30d".into(), clock.clone()),
-                Rc::new(BunPasswords),
+                Rc::new(DefaultPasswords),
                 clock,
             ));
             let closing = Rc::new(Cell::new(false));

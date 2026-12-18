@@ -35,7 +35,7 @@ use garcon_contract::{
 use garcon_interface::domain_error::{AssertAuthority, DomainError};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
-    execution_v5::WorkflowInputJson,
+    execution::WorkflowInputJson,
 };
 use garcon_js::{OptionalNullable, json::Opaque, trim};
 use garcon_ledger::{

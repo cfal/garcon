@@ -1,15 +1,25 @@
+use std::rc::Rc;
+
 use async_trait::async_trait;
+pub use garcon_contract::workflows::WORKFLOW_INPUT_JSON_MAX_BYTES;
 use garcon_contract::{
-    agent_execution::AgentEndpointSelection,
+    agent_execution::{AgentAttachment, AgentEndpointSelection},
     agent_integration::AgentSettingsEnvelope,
+    async_user_questions::AsyncQuestionReply,
     chat_modes::{PermissionMode, ThinkingMode},
+    chat_types::{UserMessagePresentation, parse_user_message_presentation},
+    transcript_seed::CarriedContext,
 };
 use garcon_js::OptionalNullable;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    resources::{AgentProjectPathPreparation, ExecutorCallOptions, ExecutorResult},
+    resources::{
+        AgentProducerBinding, AgentProjectPathPreparation, AgentResourceRef, ExecutorCallOptions,
+        ExecutorResult,
+    },
     transcript::{AgentChatReference, AgentNativeSessionRef},
 };
 
@@ -121,4 +131,180 @@ pub struct AgentPreparedProjectPathUpdate {
 
 fn absent_native_session() -> OptionalNullable<AgentNativeSessionRef> {
     OptionalNullable::ABSENT
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AgentExecutionKind {
+    Execution,
+}
+
+pub type AgentExecutionHandle = AgentResourceRef<AgentExecutionKind>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentExecutionSubmission {
+    pub client_message_id: Option<String>,
+    pub timestamp: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_presentation"
+    )]
+    pub presentation: Option<UserMessagePresentation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question_reply: Option<AsyncQuestionReply>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_input_json: Option<WorkflowInputJson>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct WorkflowInputJson(String);
+
+impl WorkflowInputJson {
+    pub fn parse(text: &str) -> Result<Self, WorkflowInputJsonError> {
+        validate_workflow_input_json(text)?;
+        Ok(Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for WorkflowInputJson {
+    type Error = WorkflowInputJsonError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        validate_workflow_input_json(&text)?;
+        Ok(Self(text))
+    }
+}
+
+impl From<WorkflowInputJson> for String {
+    fn from(input: WorkflowInputJson) -> Self {
+        input.0
+    }
+}
+
+fn validate_workflow_input_json(text: &str) -> Result<(), WorkflowInputJsonError> {
+    if text.len() > WORKFLOW_INPUT_JSON_MAX_BYTES {
+        return Err(WorkflowInputJsonError::TooLarge { bytes: text.len() });
+    }
+    match garcon_js::json::parse_well_formed(text) {
+        Ok(Value::Object(_)) => Ok(()),
+        Ok(_) => Err(WorkflowInputJsonError::NotObject),
+        Err(error) => Err(WorkflowInputJsonError::Malformed(error.to_string())),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkflowInputJsonError {
+    TooLarge { bytes: usize },
+    NotObject,
+    Malformed(String),
+}
+
+impl std::fmt::Display for WorkflowInputJsonError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLarge { bytes } => write!(
+                formatter,
+                "Workflow input JSON is {bytes} bytes; the limit is {WORKFLOW_INPUT_JSON_MAX_BYTES} bytes of UTF-8."
+            ),
+            Self::NotObject => formatter.write_str("Workflow input JSON must be a JSON object."),
+            Self::Malformed(detail) => {
+                write!(
+                    formatter,
+                    "Workflow input JSON is not well-formed: {detail}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for WorkflowInputJsonError {}
+
+fn deserialize_presentation<'de, D: Deserializer<'de>>(
+    wire: D,
+) -> Result<Option<UserMessagePresentation>, D::Error> {
+    let raw = Value::deserialize(wire)?;
+    parse_user_message_presentation(Some(&raw)).map_err(D::Error::custom)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentExecutionContext {
+    pub chat_id: String,
+    pub project_path: String,
+    pub model: String,
+    pub permission_mode: PermissionMode,
+    pub thinking_mode: ThinkingMode,
+    pub settings: AgentSettingsEnvelope,
+    pub endpoint: Option<AgentEndpointSelection>,
+    pub run_id: String,
+    pub producer_binding: AgentProducerBinding,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submission: Option<AgentExecutionSubmission>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentExecutionStartRequest {
+    #[serde(flatten)]
+    pub context: AgentExecutionContext,
+    pub prompt: String,
+    pub attachments: Vec<AgentAttachment>,
+    pub carried_context: Option<CarriedContext>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentExecutionResumeRequest {
+    #[serde(flatten)]
+    pub context: AgentExecutionContext,
+    pub agent_session_id: String,
+    pub native_session: Option<AgentNativeSessionRef>,
+    pub prompt: String,
+    pub attachments: Vec<AgentAttachment>,
+}
+
+#[async_trait(?Send)]
+pub trait AgentExecution {
+    async fn start(
+        &self,
+        request: AgentExecutionStartRequest,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentExecutionHandle>;
+    async fn resume(
+        &self,
+        request: AgentExecutionResumeRequest,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentExecutionHandle>;
+    async fn start_with_admission(
+        &self,
+        request: AgentExecutionStartRequest,
+        options: Option<ExecutorCallOptions>,
+        _admission: Option<Rc<dyn AgentExecutionAdmission>>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        self.start(request, options).await
+    }
+    async fn resume_with_admission(
+        &self,
+        request: AgentExecutionResumeRequest,
+        options: Option<ExecutorCallOptions>,
+        _admission: Option<Rc<dyn AgentExecutionAdmission>>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        self.resume(request, options).await
+    }
+    async fn abort(
+        &self,
+        handle: AgentExecutionHandle,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<bool>;
+    async fn running_sessions(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Vec<AgentRunningSession>>;
 }

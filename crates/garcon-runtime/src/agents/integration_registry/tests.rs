@@ -10,9 +10,9 @@ use garcon_contract::agent_integration::{
     AgentConfigurationDescriptor, AgentConfigurationSource, AgentDescriptor,
     AgentSettingDescriptor, AgentSettingsEnvelope,
 };
-use garcon_interface::execution::AgentRunningSession;
-use garcon_interface::execution_v5::{
-    AgentExecutionHandle, AgentExecutionV5, AgentResumeRequestV5, AgentStartRequestV5,
+use garcon_interface::execution::{
+    AgentExecution, AgentExecutionHandle, AgentExecutionResumeRequest, AgentExecutionStartRequest,
+    AgentRunningSession,
 };
 use garcon_interface::host::AgentHost;
 use garcon_interface::producer::{
@@ -157,17 +157,17 @@ impl AgentCatalog for Fixture {
 }
 
 #[async_trait(?Send)]
-impl AgentExecutionV5 for Fixture {
+impl AgentExecution for Fixture {
     async fn start(
         &self,
-        _: AgentStartRequestV5,
+        _: AgentExecutionStartRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         Err("unexpected start".into())
     }
     async fn resume(
         &self,
-        _: AgentResumeRequestV5,
+        _: AgentExecutionResumeRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         Err("unexpected resume".into())
@@ -187,20 +187,18 @@ impl AgentExecutionV5 for Fixture {
     }
 }
 
-struct FixtureClass<'a> {
+struct FixtureDefinition<'a> {
     id: &'a str,
-    version: u64,
     observation: Rc<Observation>,
     fail_start: Option<AgentIntegrationError>,
     fail_stop: bool,
     startup: RefCell<Option<oneshot::Receiver<()>>>,
 }
 
-impl<'a> FixtureClass<'a> {
+impl<'a> FixtureDefinition<'a> {
     fn new(id: &'a str, observation: Rc<Observation>) -> Self {
         Self {
             id,
-            version: AGENT_INTEGRATION_API_VERSION,
             observation,
             fail_start: None,
             fail_stop: false,
@@ -209,12 +207,9 @@ impl<'a> FixtureClass<'a> {
     }
 }
 
-impl AgentIntegrationClass for FixtureClass<'_> {
+impl AgentIntegrationDefinition for FixtureDefinition<'_> {
     fn integration_id(&self) -> &str {
         self.id
-    }
-    fn api_version(&self) -> u64 {
-        self.version
     }
     fn create(&self, host: AgentHost) -> AgentIntegration {
         self.observation
@@ -292,9 +287,9 @@ fn validates_before_constructing_and_binds_a_single_instance() {
     let workspace = tempfile::tempdir().unwrap();
     let hosts = factory(workspace.path());
     let observation = Rc::new(Observation::default());
-    let alpha = FixtureClass::new("alpha", observation.clone());
-    let duplicate = FixtureClass::new("alpha", observation.clone());
-    let error = IntegrationRegistry::from_classes(&[&alpha, &duplicate], &hosts)
+    let alpha = FixtureDefinition::new("alpha", observation.clone());
+    let duplicate = FixtureDefinition::new("alpha", observation.clone());
+    let error = IntegrationRegistry::from_definitions(&[&alpha, &duplicate], &hosts)
         .err()
         .unwrap();
     assert_eq!(error.to_string(), "Duplicate agent integration ID: alpha");
@@ -309,21 +304,9 @@ fn validates_before_constructing_and_binds_a_single_instance() {
             .as_deref(),
         Some("alpha-bin")
     );
-    let bad = FixtureClass {
-        version: 1,
-        ..FixtureClass::new("bad", observation.clone())
-    };
-    let error = IntegrationRegistry::from_classes(&[&bad], &hosts)
-        .err()
-        .unwrap();
-    assert_eq!(
-        error.to_string(),
-        "Unsupported agent integration API version for bad: 1"
-    );
-    assert_eq!(observation.constructed.get(), 1);
     let workspace = tempfile::tempdir().unwrap();
     let registry =
-        IntegrationRegistry::from_classes(&[&alpha], &factory(workspace.path())).unwrap();
+        IntegrationRegistry::from_definitions(&[&alpha], &factory(workspace.path())).unwrap();
     let first = registry.require("alpha").unwrap();
     assert!(Rc::ptr_eq(&first, &registry.require("alpha").unwrap()));
     assert!(
@@ -341,21 +324,21 @@ async fn rolls_back_only_started_integrations_in_reverse_order_and_keeps_both_fa
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let observation = Rc::new(Observation::default());
-            let alpha = FixtureClass {
+            let alpha = FixtureDefinition {
                 fail_stop: true,
-                ..FixtureClass::new("alpha", observation.clone())
+                ..FixtureDefinition::new("alpha", observation.clone())
             };
-            let beta = FixtureClass::new("beta", observation.clone());
-            let gamma = FixtureClass {
+            let beta = FixtureDefinition::new("beta", observation.clone());
+            let gamma = FixtureDefinition {
                 fail_start: Some(AgentIntegrationError::new(
                     AgentIntegrationErrorCode::PROVIDER_FAILURE,
                     "boom",
                     false,
                     None,
                 )),
-                ..FixtureClass::new("gamma", observation.clone())
+                ..FixtureDefinition::new("gamma", observation.clone())
             };
-            let registry = IntegrationRegistry::from_classes(
+            let registry = IntegrationRegistry::from_definitions(
                 &[&alpha, &beta, &gamma],
                 &factory(workspace.path()),
             )
@@ -411,17 +394,18 @@ async fn concurrent_waiters_keep_the_original_structured_lifecycle_failure() {
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let observation = Rc::new(Observation::default());
-            let alpha = FixtureClass {
+            let alpha = FixtureDefinition {
                 fail_start: Some(AgentIntegrationError::new(
                     AgentIntegrationErrorCode::INVALID_SETTINGS,
                     "synthetic lifecycle failure",
                     false,
                     None,
                 )),
-                ..FixtureClass::new("alpha", observation.clone())
+                ..FixtureDefinition::new("alpha", observation.clone())
             };
             let registry =
-                IntegrationRegistry::from_classes(&[&alpha], &factory(workspace.path())).unwrap();
+                IntegrationRegistry::from_definitions(&[&alpha], &factory(workspace.path()))
+                    .unwrap();
             let (one, two) = tokio::join!(registry.start(), registry.start());
             let one = one.unwrap_err();
             let two = two.unwrap_err();
@@ -449,16 +433,16 @@ async fn shutdown_aggregation_keeps_the_reverse_order_and_name_after_erasure() {
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let observation = Rc::new(Observation::default());
-            let alpha = FixtureClass {
+            let alpha = FixtureDefinition {
                 fail_stop: true,
-                ..FixtureClass::new("alpha", observation.clone())
+                ..FixtureDefinition::new("alpha", observation.clone())
             };
-            let beta = FixtureClass {
+            let beta = FixtureDefinition {
                 fail_stop: true,
-                ..FixtureClass::new("beta", observation.clone())
+                ..FixtureDefinition::new("beta", observation.clone())
             };
             let registry =
-                IntegrationRegistry::from_classes(&[&alpha, &beta], &factory(workspace.path()))
+                IntegrationRegistry::from_definitions(&[&alpha, &beta], &factory(workspace.path()))
                     .unwrap();
             registry.start().await.unwrap();
             let failure = registry.stop().await.unwrap_err();
@@ -492,13 +476,14 @@ async fn enters_provider_hooks_before_the_registry_call_yields() {
             let workspace = tempfile::tempdir().unwrap();
             let observation = Rc::new(Observation::default());
             let (release, startup) = oneshot::channel();
-            let alpha = FixtureClass {
+            let alpha = FixtureDefinition {
                 startup: Some(startup).into(),
                 fail_stop: true,
-                ..FixtureClass::new("alpha", observation.clone())
+                ..FixtureDefinition::new("alpha", observation.clone())
             };
             let registry =
-                IntegrationRegistry::from_classes(&[&alpha], &factory(workspace.path())).unwrap();
+                IntegrationRegistry::from_definitions(&[&alpha], &factory(workspace.path()))
+                    .unwrap();
 
             let mut start = std::pin::pin!(registry.start());
             assert!(futures::poll!(start.as_mut()).is_pending());
@@ -534,12 +519,13 @@ async fn concurrent_start_and_stop_share_the_process_owned_lifecycle() {
             let workspace = tempfile::tempdir().unwrap();
             let observation = Rc::new(Observation::default());
             let (release, startup) = oneshot::channel();
-            let alpha = FixtureClass {
+            let alpha = FixtureDefinition {
                 startup: Some(startup).into(),
-                ..FixtureClass::new("alpha", observation.clone())
+                ..FixtureDefinition::new("alpha", observation.clone())
             };
             let registry =
-                IntegrationRegistry::from_classes(&[&alpha], &factory(workspace.path())).unwrap();
+                IntegrationRegistry::from_definitions(&[&alpha], &factory(workspace.path()))
+                    .unwrap();
             let mut original = Box::pin(registry.start());
             assert!(futures::poll!(&mut original).is_pending());
             drop(original);
@@ -572,14 +558,14 @@ async fn panicking_provider_lifecycle_settles_waiters_rolls_back_and_can_retry()
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let observation = Rc::new(Observation::default());
-            let alpha = FixtureClass::new("alpha", observation.clone());
+            let alpha = FixtureDefinition::new("alpha", observation.clone());
             let (release, startup) = oneshot::channel();
-            let beta = FixtureClass {
+            let beta = FixtureDefinition {
                 startup: Some(startup).into(),
-                ..FixtureClass::new("beta", observation.clone())
+                ..FixtureDefinition::new("beta", observation.clone())
             };
             let registry =
-                IntegrationRegistry::from_classes(&[&alpha, &beta], &factory(workspace.path()))
+                IntegrationRegistry::from_definitions(&[&alpha, &beta], &factory(workspace.path()))
                     .unwrap();
 
             {
@@ -635,9 +621,10 @@ async fn a_panic_after_the_lifecycle_settles_still_frees_its_slot() {
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let observation = Rc::new(Observation::default());
-            let alpha = FixtureClass::new("alpha", observation.clone());
+            let alpha = FixtureDefinition::new("alpha", observation.clone());
             let registry =
-                IntegrationRegistry::from_classes(&[&alpha], &factory(workspace.path())).unwrap();
+                IntegrationRegistry::from_definitions(&[&alpha], &factory(workspace.path()))
+                    .unwrap();
             {
                 let _fault = test_fault::arm_once("integration_registry.settle");
                 let (first, second) = tokio::join!(registry.start(), registry.start());

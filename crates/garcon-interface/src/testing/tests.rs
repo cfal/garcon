@@ -5,12 +5,11 @@ use std::{
 
 use crate::{
     errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
-    execution::{AgentExecutionAdmission, AgentRunningSession},
-    execution_v5::{
-        AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5, AgentResumeRequestV5,
-        AgentStartRequestV5,
+    execution::{
+        AgentExecution, AgentExecutionAdmission, AgentExecutionHandle, AgentExecutionKind,
+        AgentExecutionResumeRequest, AgentExecutionStartRequest, AgentRunningSession,
     },
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration},
+    integration::AgentIntegration,
     producer::{
         AgentPermissionRespondRequest, AgentPermissions, AgentProducerBindRequest,
         AgentProducerControlEvent, AgentProducerNotification, AgentProducerNotificationEvent,
@@ -85,7 +84,7 @@ impl TestAgent {
 impl AgentCompaction for TestAgent {
     async fn compact(
         &self,
-        _request: AgentResumeRequestV5,
+        _request: AgentExecutionResumeRequest,
         _options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         Ok(self.handle())
@@ -112,17 +111,17 @@ impl AgentSteering for TestAgent {
 }
 
 #[async_trait(?Send)]
-impl AgentExecutionV5 for TestAgent {
+impl AgentExecution for TestAgent {
     async fn start(
         &self,
-        _request: AgentStartRequestV5,
+        _request: AgentExecutionStartRequest,
         _options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         Ok(self.handle())
     }
     async fn start_with_admission(
         &self,
-        request: AgentStartRequestV5,
+        request: AgentExecutionStartRequest,
         options: Option<ExecutorCallOptions>,
         admission: Option<Rc<dyn AgentExecutionAdmission>>,
     ) -> ExecutorResult<AgentExecutionHandle> {
@@ -182,11 +181,11 @@ impl AgentExecutionV5 for TestAgent {
                 .into());
             }
         }
-        AgentExecutionV5::start(self, request, options).await
+        AgentExecution::start(self, request, options).await
     }
     async fn resume(
         &self,
-        _request: AgentResumeRequestV5,
+        _request: AgentExecutionResumeRequest,
         _options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         Ok(self.handle())
@@ -395,7 +394,6 @@ fn fixture(
 fn options(integration: &AgentIntegration) -> AgentIntegrationConformanceOptions<'_> {
     AgentIntegrationConformanceOptions {
         integration_id: "other",
-        api_version: AGENT_INTEGRATION_API_VERSION,
         integration,
     }
 }
@@ -409,7 +407,7 @@ fn running(id: &str) -> AgentRunningSession {
 }
 
 #[test]
-fn rejects_a_descriptor_and_class_id_mismatch() {
+fn rejects_a_descriptor_and_definition_id_mismatch() {
     let (integration, _) = fixture(Snapshot::Ready(Vec::new()), |_| {});
     let error = validate_agent_integration(AgentIntegrationConformanceOptions {
         integration_id: "fake",
@@ -419,15 +417,6 @@ fn rejects_a_descriptor_and_class_id_mismatch() {
     assert_eq!(
         error.to_string(),
         "Agent integration ID mismatch: fake != other"
-    );
-    let error = validate_agent_integration(AgentIntegrationConformanceOptions {
-        api_version: 4,
-        ..options(&integration)
-    })
-    .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Unsupported agent integration API version: 4"
     );
 }
 

@@ -456,7 +456,7 @@ fn keeps_ledger_conversation_projection_out_of_the_universal_execution_contract(
         .min()
         .unwrap();
     assert!(carried < admission);
-    let resume =
-        Source::at("garcon-interface/src/execution_v5.rs").struct_fields("AgentResumeRequestV5");
+    let resume = Source::at("garcon-interface/src/execution.rs")
+        .struct_fields("AgentExecutionResumeRequest");
     assert!(!resume.iter().any(|field| field.contains("carried_context")));
 }

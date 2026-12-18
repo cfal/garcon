@@ -67,7 +67,7 @@ use garcon_http::ws::{
 };
 use garcon_ledger::store::TranscriptLedgerStoreOptions;
 use garcon_remote_client::remote_client::cli_dispatcher::ControllerCliDispatcher;
-use garcon_stores::auth::passwords::BunPasswords;
+use garcon_stores::auth::passwords::DefaultPasswords;
 use garcon_stores::auth::service::AuthService;
 use garcon_stores::auth::store::AuthAccountStore;
 use garcon_stores::auth::token::AuthTokens;

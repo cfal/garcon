@@ -34,10 +34,10 @@ use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
     },
-    execution::{AgentExecutionAdmission, AgentRunningSession},
-    execution_v5::{
-        AgentExecutionContextV5, AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5,
-        AgentResumeRequestV5, AgentStartRequestV5, WorkflowInputJson,
+    execution::{
+        AgentExecution, AgentExecutionAdmission, AgentExecutionContext, AgentExecutionHandle,
+        AgentExecutionKind, AgentExecutionResumeRequest, AgentExecutionStartRequest,
+        AgentRunningSession, WorkflowInputJson,
     },
     host::AgentEnvironmentReader,
     native_history::AgentHistoryStream,
@@ -126,7 +126,7 @@ struct State<I> {
 pub(crate) struct ShellExecution<I>(Rc<State<I>>);
 
 struct Request {
-    context: AgentExecutionContextV5,
+    context: AgentExecutionContext,
     prompt: String,
     resume: bool,
 }
@@ -766,10 +766,10 @@ impl<I: StoreIo> State<I> {
 }
 
 #[async_trait(?Send)]
-impl<I: StoreIo> AgentExecutionV5 for ShellExecution<I> {
+impl<I: StoreIo> AgentExecution for ShellExecution<I> {
     async fn start(
         &self,
-        request: AgentStartRequestV5,
+        request: AgentExecutionStartRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.start_with_admission(request, options, None).await
@@ -777,7 +777,7 @@ impl<I: StoreIo> AgentExecutionV5 for ShellExecution<I> {
 
     async fn start_with_admission(
         &self,
-        request: AgentStartRequestV5,
+        request: AgentExecutionStartRequest,
         options: Option<ExecutorCallOptions>,
         admission: Option<Rc<dyn AgentExecutionAdmission>>,
     ) -> ExecutorResult<AgentExecutionHandle> {
@@ -798,7 +798,7 @@ impl<I: StoreIo> AgentExecutionV5 for ShellExecution<I> {
 
     async fn resume(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.resume_with_admission(request, options, None).await
@@ -806,7 +806,7 @@ impl<I: StoreIo> AgentExecutionV5 for ShellExecution<I> {
 
     async fn resume_with_admission(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
         admission: Option<Rc<dyn AgentExecutionAdmission>>,
     ) -> ExecutorResult<AgentExecutionHandle> {

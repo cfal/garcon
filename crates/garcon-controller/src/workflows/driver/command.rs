@@ -10,7 +10,7 @@ use garcon_execution::{
     },
     start_commands::ChatStartInput,
 };
-use garcon_interface::execution_v5::{WorkflowInputJson, WorkflowInputJsonError};
+use garcon_interface::execution::{WorkflowInputJson, WorkflowInputJsonError};
 use garcon_stores::workflows::records::CheckpointCapture;
 
 use super::ports::ApprovedLaunch;

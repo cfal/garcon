@@ -265,7 +265,7 @@ async fn shares_first_listing_reuses_it_and_prefers_native_default() {
 #[tokio::test]
 async fn account_stop_waits_for_the_login_child_to_finish_its_last_write() {
     use garcon_agent_antigravity::AntigravityAgentIntegration;
-    use garcon_interface::integration::AgentIntegrationClass;
+    use garcon_interface::integration::AgentIntegrationDefinition;
     use std::pin::pin;
 
     bounded(async {
@@ -307,7 +307,7 @@ while :; do sleep 0.01; done
 #[tokio::test]
 async fn runtime_stop_signals_and_joins_the_model_listing_child() {
     use garcon_agent_antigravity::AntigravityAgentIntegration;
-    use garcon_interface::integration::AgentIntegrationClass;
+    use garcon_interface::integration::AgentIntegrationDefinition;
     use std::pin::pin;
 
     bounded(async {

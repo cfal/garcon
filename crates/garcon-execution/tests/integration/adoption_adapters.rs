@@ -24,9 +24,9 @@ use garcon_execution::{
     },
 };
 use garcon_interface::{
-    execution::AgentRunningSession,
-    execution_v5::{
-        AgentExecutionHandle, AgentExecutionV5, AgentResumeRequestV5, AgentStartRequestV5,
+    execution::{
+        AgentExecution, AgentExecutionHandle, AgentExecutionResumeRequest,
+        AgentExecutionStartRequest, AgentRunningSession,
     },
     integration::AgentIntegration,
     native_history::{
@@ -143,17 +143,17 @@ fn unused<T>() -> ExecutorResult<T> {
 }
 
 #[async_trait(?Send)]
-impl AgentExecutionV5 for IdleFacets {
+impl AgentExecution for IdleFacets {
     async fn start(
         &self,
-        _: AgentStartRequestV5,
+        _: AgentExecutionStartRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         unused()
     }
     async fn resume(
         &self,
-        _: AgentResumeRequestV5,
+        _: AgentExecutionResumeRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         unused()

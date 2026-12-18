@@ -5,7 +5,7 @@ use std::rc::Rc;
 use futures::TryStreamExt;
 use garcon_agent_amp::AmpAgentIntegration;
 use garcon_interface::{
-    integration::{AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_history::{AgentHistoryImport, AgentHistoryImportRequest, AgentImportedTranscriptRow},
     resources::ExecutorResult,
     transcript::{AgentChatReference, AgentNativeSessionRef},

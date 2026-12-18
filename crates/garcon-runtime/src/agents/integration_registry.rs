@@ -12,7 +12,7 @@ use garcon_base::panic_containment::{contain_future, defer, test_fault};
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::{
     diagnostics::error_metadata,
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
 };
 use indexmap::IndexMap;
 use tokio::{sync::oneshot, task::JoinHandle};
@@ -56,26 +56,19 @@ pub struct IntegrationRegistry {
 }
 
 impl IntegrationRegistry {
-    pub fn from_classes(
-        classes: &[&dyn AgentIntegrationClass],
+    pub fn from_definitions(
+        definitions: &[&dyn AgentIntegrationDefinition],
         host: &IntegrationHostFactory,
     ) -> ExecutorResult<Self> {
         let mut integrations = IndexMap::new();
-        for class in classes {
-            let id = class.integration_id();
-            let version = class.api_version();
-            if version != AGENT_INTEGRATION_API_VERSION {
-                return Err(format!(
-                    "Unsupported agent integration API version for {id}: {version}"
-                )
-                .into());
-            }
+        for definition in definitions {
+            let id = definition.integration_id();
             if !valid_agent_id(id) {
                 return Err(format!("Invalid agent integration ID: {id}").into());
             }
             check_duplicate(&integrations, id)?;
-            let integration = class.create(host.for_agent(id)?);
-            validate(id, version, &integration)?;
+            let integration = definition.create(host.for_agent(id)?);
+            validate(id, &integration)?;
             host.bind_configuration(
                 id,
                 integration
@@ -99,7 +92,7 @@ impl IntegrationRegistry {
         for integration in instances {
             let id = &integration.descriptor.id;
             check_duplicate(&integrations, id)?;
-            validate(id, AGENT_INTEGRATION_API_VERSION, &integration)?;
+            validate(id, &integration)?;
             integrations.insert(id.clone(), integration);
         }
         Ok(Self {
@@ -311,8 +304,8 @@ fn check_duplicate(
     Ok(())
 }
 
-fn validate(id: &str, version: u64, integration: &AgentIntegration) -> ExecutorResult<()> {
-    integration.validate_contract(id, version)?;
+fn validate(id: &str, integration: &AgentIntegration) -> ExecutorResult<()> {
+    integration.validate_contract(id)?;
     let descriptor = &integration.descriptor;
     if garcon_js::trim(&descriptor.label).is_empty() {
         return Err(format!("Agent integration {id} has an empty label").into());

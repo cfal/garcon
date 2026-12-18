@@ -28,7 +28,7 @@ use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::{AgentConfigurationValidation, AgentSessionConfiguration},
     host::{AgentEnvironmentReader, AgentHost},
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_history::{
         AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream,
         AgentNativeSessionAccess, AgentNativeSessionReleaseRequest,
@@ -52,13 +52,9 @@ const ID: &str = "shell";
 
 pub struct ShellIntegration;
 
-impl AgentIntegrationClass for ShellIntegration {
+impl AgentIntegrationDefinition for ShellIntegration {
     fn integration_id(&self) -> &str {
         ID
-    }
-
-    fn api_version(&self) -> u64 {
-        AGENT_INTEGRATION_API_VERSION
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {

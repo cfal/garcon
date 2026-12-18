@@ -47,7 +47,7 @@ use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::{AgentConfigurationValidation, AgentSessionConfiguration},
     host::{AgentApiProviderReader, AgentHost},
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_history::{
         AgentNativeSessionAccess, AgentNativeSessionReleaseRequest, NativeSessionAvailability,
         NativeSessionProbe,
@@ -95,13 +95,9 @@ use crate::{
 
 pub struct ClaudeAgentIntegration;
 
-impl AgentIntegrationClass for ClaudeAgentIntegration {
+impl AgentIntegrationDefinition for ClaudeAgentIntegration {
     fn integration_id(&self) -> &str {
         "claude"
-    }
-
-    fn api_version(&self) -> u64 {
-        AGENT_INTEGRATION_API_VERSION
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {

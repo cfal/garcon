@@ -30,7 +30,7 @@ use super::{
         transcript_publication::Browser,
         *,
     },
-    AgentExecutionContextV5, AgentProducerNotificationEvent, publish,
+    AgentExecutionContext, AgentProducerNotificationEvent, publish,
 };
 use crate::{
     attention_tracker::startup_probe::StartupAttentionProbe,
@@ -1122,7 +1122,7 @@ async fn removes_a_validated_permission_without_a_terminal_after_one_attention_c
     }).await;
 }
 
-fn capture_resume(fixture: &Fixture) -> oneshot::Receiver<AgentExecutionContextV5> {
+fn capture_resume(fixture: &Fixture) -> oneshot::Receiver<AgentExecutionContext> {
     let (sent, received) = oneshot::channel();
     fixture
         .provider
@@ -1133,7 +1133,7 @@ fn capture_resume(fixture: &Fixture) -> oneshot::Receiver<AgentExecutionContextV
     received
 }
 
-fn finish_with_response(fixture: &Fixture, context: &AgentExecutionContextV5, text: &str) {
+fn finish_with_response(fixture: &Fixture, context: &AgentExecutionContext, text: &str) {
     publish(
         &fixture.provider.listeners,
         context,
@@ -1148,7 +1148,7 @@ fn finish_with_response(fixture: &Fixture, context: &AgentExecutionContextV5, te
     .unwrap();
 }
 
-fn fail_provider(provider: &Provider, context: &AgentExecutionContextV5, message: &str) {
+fn fail_provider(provider: &Provider, context: &AgentExecutionContext, message: &str) {
     publish(
         &provider.listeners,
         context,

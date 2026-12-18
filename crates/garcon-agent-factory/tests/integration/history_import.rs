@@ -3,7 +3,7 @@ use std::path::Path;
 use futures::TryStreamExt;
 use garcon_agent_factory::FactoryAgentIntegration;
 use garcon_interface::{
-    integration::{AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_history::{AgentHistoryImport, AgentHistoryImportRequest, AgentImportedTranscriptRow},
     resources::ExecutorResult,
     transcript::{AgentChatReference, AgentNativeSessionRef},

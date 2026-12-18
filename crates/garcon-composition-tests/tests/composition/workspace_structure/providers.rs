@@ -80,7 +80,7 @@ fn uses_direct_integrations_without_a_legacy_compatibility_layer() {
         assert!(
             rust_sources(&root)
                 .iter()
-                .any(|path| Source::read(path).implements("AgentIntegrationClass")),
+                .any(|path| Source::read(path).implements("AgentIntegrationDefinition")),
             "{root:?}"
         );
     }
