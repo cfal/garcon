@@ -56,6 +56,7 @@ async fn fixture(
         endpoint: None,
         signal: CancellationToken::new(),
         source,
+        at_user_input: false,
         provider_meta: None,
     };
     (integration, request, payload)

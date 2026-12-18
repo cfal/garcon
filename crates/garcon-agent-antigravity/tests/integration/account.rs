@@ -126,7 +126,7 @@ async fn does_not_offer_default_for_an_unlaunchable_cli_or_invalid_auth_method()
             "Cannot launch Antigravity CLI on this executor: ENOENT: no such file or directory, posix_spawn '{}'",
             binary.display()
         );
-        let invalid = "GARCON_ANTIGRAVITY_AUTH_METHOD must be one of oauth-personal, oauth-business, gemini-api-key, agent-platform; received invalid-method.";
+        let invalid = "GARCON_ANTIGRAVITY_AUTH_METHOD must be one of oauth-personal, gemini-api-key, agent-platform; received invalid-method.";
         let mut reports = Vec::new();
         for (method, expected) in [
             ("oauth-personal", Code::BINARY_NOT_FOUND),
@@ -370,7 +370,7 @@ async fn api_key_status_runs_version_only_and_does_not_offer_login() {
 
         let config = AntigravityConfig::new(environment(
             &binary,
-            Some("oauth-business"),
+            Some("agent-platform"),
             Some("test-key"),
         ));
         let env = child_environment(&config, &Default::default()).unwrap();
@@ -379,6 +379,20 @@ async fn api_key_status_runs_version_only_and_does_not_offer_login() {
         let login_env = antigravity_login_environment(&config).unwrap();
         assert!(!login_env.contains_key(std::ffi::OsStr::new("DISPLAY")));
         assert!(!login_env.contains_key(std::ffi::OsStr::new("WAYLAND_DISPLAY")));
+
+        let obsolete = AntigravityConfig::new(environment(
+            &binary,
+            Some("oauth-business"),
+            Some("test-key"),
+        ));
+        let error = child_environment(&obsolete, &Default::default()).unwrap_err();
+        assert_eq!(error_code(error), Code::INVALID_SETTINGS);
+        let error = antigravity_login_environment(&obsolete).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("oauth-business is no longer supported; use oauth-personal")
+        );
     })
     .await;
 }

@@ -125,6 +125,32 @@ async fn a_reader_for_another_worker_instance_is_never_opened() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn history_page_can_take_longer_than_the_default_rpc_timeout() {
+    LocalSet::new()
+        .run_until(async {
+            let worker = Worker::new(Rc::new(|method, input, _| {
+                let first = method == "history.next" && input["page"].as_f64() == Some(0.0);
+                let reply = match method {
+                    "history.open" => Some(reader()),
+                    "history.next" => Some(json!({"done": !first, "rows": []})),
+                    _ => None,
+                };
+                Box::pin(async move {
+                    if first {
+                        time::sleep(Duration::from_secs(180)).await;
+                    }
+                    Ok(reply.map(Opaque::from_value))
+                })
+            }));
+            let history = history(&worker);
+            let mut stream = history.load(request(), None);
+            assert!(stream.next().await.unwrap().unwrap().is_empty());
+            assert!(stream.next().await.is_none());
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_page_without_a_done_flag_fails_the_stream_and_closes_the_reader() {
     LocalSet::new()
         .run_until(async {

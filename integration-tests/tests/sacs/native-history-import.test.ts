@@ -56,7 +56,7 @@ test('[TLV5-ADOPT.08-SACS-CAPABILITY-01] registers native import independently f
     ['direct-anthropic-compatible', true],
     ...(process.platform === 'linux' ? [['opencode', true]] : []),
     ['pi', true],
-    ...(ANTIGRAVITY_BINARY ? [['antigravity', false]] : []),
+    ...(ANTIGRAVITY_BINARY ? [['antigravity', true]] : []),
   ]);
 });
 

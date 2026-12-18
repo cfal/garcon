@@ -7,6 +7,7 @@ mod fake_antigravity_agent;
 mod support;
 
 mod account;
+mod native;
 mod runtime;
 mod runtime_lifecycle;
 mod runtime_one_shot;

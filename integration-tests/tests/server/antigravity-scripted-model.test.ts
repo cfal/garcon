@@ -24,6 +24,7 @@ import {
   ANTIGRAVITY_TEST_MODEL,
   antigravityAgentSessionId,
   antigravityUpdaterSpawns,
+  hideAntigravityConversation,
   scriptedAntigravityRunRequest,
   scriptedAntigravityStartRequest,
   startScriptedAntigravityTestEnvironment,
@@ -278,11 +279,19 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       }));
       sourceOutput.release();
       expect((await client.waitForTurnTerminal(sourceChatId, first.turnId)).type).toBe('agent-run-finished');
+      const sourceSessionId = await antigravityAgentSessionId(fixture, sourceChatId);
+      await hideAntigravityConversation(fixture.executionDirs.home, sourceSessionId);
       const transcript = await client.getMessages(sourceChatId);
       const anchor = transcript.messages.find((row) => row.message.type === 'assistant-message');
       if (!anchor) throw new Error('Missing handoff anchor');
       const chatId = fixture.newChatId();
-      await client.forkChat({ sourceChatId, chatId, transcriptViewId: transcript.transcriptViewId, upToOrdinal: anchor.ordinal });
+      await client.forkChat({
+        sourceChatId,
+        chatId,
+        transcriptViewId: transcript.transcriptViewId,
+        upToOrdinal: anchor.ordinal,
+        allowHandoffFork: true,
+      });
       const gate = join(fixture.executionDirs.home, 'hold-acp');
       await writeFile(gate, '');
       const changeMode = () => client.patch('/api/v1/chats/execution-settings', { chatId, permissionMode: 'default' });
@@ -486,7 +495,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       DurationSeconds: 600, Prompt: 'Check the result.', TimerCondition: '', IsDaemon: true, ExactTiming: false, CronExpression: '', MaxIterations: 0,
     })]);
     model.scriptTurn([geminiFunctionCall('cron-call', 'schedule', {
-      CronExpression: '0 9 1 1 *', Prompt: 'Check again.', MaxIterations: 0, DurationSeconds: 0, TimerCondition: '',
+      CronExpression: '0 9 1 1 *', Prompt: 'Check again.', MaxIterations: 0, DurationSeconds: 0, TimerCondition: '', IsDaemon: true,
     })]);
     model.scriptTurn([geminiText('Finished checking tasks.')]);
     await withIntegrationFixture('antigravity-background-tasks', async (fixture) => {
@@ -511,8 +520,9 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
         { toolId: 'send-call', type: 'tool-result', isError: true },
         { toolId: 'timer-call', type: 'schedule-tool-use', request: { action: 'wakeup', delaySeconds: 600,
           prompt: 'Check the result.', timerCondition: '', daemon: true, exactTiming: false, expression: '', maxIterations: 0 } },
+        { toolId: 'timer-call', type: 'tool-result', content: { status: 'failed' }, isError: true },
         { toolId: 'cron-call', type: 'schedule-tool-use', request: { action: 'cron', expression: '0 9 1 1 *',
-          prompt: 'Check again.', maxIterations: 0, delaySeconds: 0, timerCondition: '' } },
+          prompt: 'Check again.', daemon: true, maxIterations: 0, delaySeconds: 0, timerCondition: '' } },
       ]);
       const events = fixture.client.eventsSince(cursor);
       const end = events.indexOf(terminal);

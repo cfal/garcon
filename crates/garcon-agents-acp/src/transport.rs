@@ -29,7 +29,7 @@ use garcon_js::{number_to_string, trim};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::{Notify, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_local};
 use tokio::time::sleep;
 
@@ -76,6 +76,8 @@ pub enum AcpOutputDuringWrite {
 
 #[derive(Default)]
 pub struct AcpRequestOptions {
+    pub strict_json_rpc: bool,
+    pub pause_stdout: Option<watch::Receiver<bool>>,
     pub on_sent: Option<SentCallback>,
     pub on_reply: Option<ReplyCallback>,
     pub output_during_write: Option<AcpOutputDuringWrite>,
@@ -106,6 +108,8 @@ struct HeldOutput {
 type Settled = Result<Value, Rc<dyn Error>>;
 
 struct PendingRequest {
+    strict_json_rpc: bool,
+    pause_stdout: Option<watch::Receiver<bool>>,
     on_reply: Option<ReplyCallback>,
     settle: oneshot::Sender<Settled>,
     timer: Option<JoinHandle<()>>,
@@ -338,6 +342,8 @@ impl AcpTransport {
         self.0.state.borrow_mut().pending.push((
             id.clone(),
             PendingRequest {
+                strict_json_rpc: options.strict_json_rpc,
+                pause_stdout: options.pause_stdout,
                 on_reply: options.on_reply,
                 settle,
                 timer,

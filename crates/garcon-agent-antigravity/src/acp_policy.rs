@@ -45,16 +45,14 @@ pub fn antigravity_mode_for_permission_mode(mode: PermissionMode) -> &'static st
 }
 
 pub fn antigravity_prompt(command: &str, images: &[AgentAttachment]) -> ExecutorResult<AcpPrompt> {
-    let text = trim(command);
-    if text.is_empty() && images.is_empty() {
+    let mut prompt = Vec::new();
+    if !trim(command).is_empty() {
+        prompt.push(json!({"type": "text", "text": command}));
+    } else if images.is_empty() {
         return Err(integration_error(
             Code::PROVIDER_FAILURE,
             "Antigravity needs a message or an image to send.",
         ));
-    }
-    let mut prompt = Vec::new();
-    if !text.is_empty() {
-        prompt.push(json!({"type": "text", "text": text}));
     }
     for attachment in images {
         let Some(parts) = parse_attachment_data_url(Some(&attachment.data))
