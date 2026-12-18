@@ -71,8 +71,11 @@ async fn auth_probe_matches_bun_without_a_real_account_or_cli() {
             }
             _ => unreachable!(),
         };
-        let actual =
-            get_auth_status_with_environment(&config, Duration::from_millis(timeout), || {
+        let actual = get_auth_status_with_environment(
+            &config,
+            Duration::from_millis(timeout),
+            &TaskTracker::new(),
+            || {
                 IndexMap::from([
                     (
                         "GARCON_CODEX_CLI".into(),
@@ -81,8 +84,9 @@ async fn auth_probe_matches_bun_without_a_real_account_or_cli() {
                     ("SYNTHETIC_MODE".into(), mode.into()),
                     ("PATH".into(), std::env::var("PATH").unwrap()),
                 ])
-            })
-            .await;
+            },
+        )
+        .await;
         let actual = match actual {
             Ok(status) => json!({"status":status}),
             Err(error) => {
@@ -104,7 +108,7 @@ async fn login_status_creates_a_private_home_even_if_launch_fails() {
         home.to_str().unwrap(),
     )])));
     let missing = root.path().join("missing-cli");
-    let result = run_codex_login_status(&config, || {
+    let result = run_codex_login_status(&config, &TaskTracker::new(), || {
         IndexMap::from([("GARCON_CODEX_CLI".into(), missing.to_str().unwrap().into())])
     })
     .await;
@@ -183,7 +187,7 @@ esac
     }
 }
 
-fn timeout_code(result: ExecutorResult<CodexAuthStatus>) -> Code {
+fn error_code(result: ExecutorResult<CodexAuthStatus>) -> Code {
     result
         .unwrap_err()
         .downcast_ref::<AgentIntegrationError>()
@@ -214,21 +218,21 @@ async fn a_timed_out_probe_answers_later_refreshes_while_one_probe_retries() {
         .run_until(async {
             let fixture = ProbeFixture::new(Duration::from_secs(1));
             fixture.set_mode("hang");
-            assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
+            assert_eq!(error_code(fixture.refresh().await), Code::TIMEOUT);
 
             for _ in 0..2 {
                 let immediate = fixture.refresh().now_or_never().unwrap();
-                assert_eq!(timeout_code(immediate), Code::TIMEOUT);
+                assert_eq!(error_code(immediate), Code::TIMEOUT);
             }
 
             let signal = CancellationToken::new();
             assert_eq!(
-                timeout_code(fixture.resolver.current(&signal).await),
+                error_code(fixture.resolver.current(&signal).await),
                 Code::TIMEOUT
             );
             assert_eq!(fixture.probes(), 2);
             fixture.set_mode("ready");
-            assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
+            assert_eq!(error_code(fixture.refresh().await), Code::TIMEOUT);
             assert_eq!(
                 fixture.resolver.current(&signal).await.unwrap().kind,
                 CodexAuthKind::ApiKey
@@ -245,9 +249,9 @@ async fn execution_waits_for_the_shared_retry_after_a_settings_timeout() {
         .run_until(async {
             let fixture = ProbeFixture::new(Duration::from_secs(1));
             fixture.set_mode("hang");
-            assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
+            assert_eq!(error_code(fixture.refresh().await), Code::TIMEOUT);
             fixture.set_mode("ready");
-            assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
+            assert_eq!(error_code(fixture.refresh().await), Code::TIMEOUT);
 
             let signal = CancellationToken::new();
             let (turn, query) = tokio::join!(
@@ -305,12 +309,60 @@ async fn invalidation_isolates_an_unfinished_probe_from_the_new_cache() {
 async fn invalidate_forgets_a_timed_out_probe() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let fixture = ProbeFixture::new(Duration::from_millis(400));
+            let fixture = ProbeFixture::new(Duration::from_secs(1));
             fixture.set_mode("hang");
-            assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
+            assert_eq!(error_code(fixture.refresh().await), Code::TIMEOUT);
             fixture.set_mode("ready");
             fixture.resolver.invalidate();
             assert_eq!(fixture.refresh().await.unwrap().kind, CodexAuthKind::ApiKey);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_failed_retry_clears_the_timeout_and_remains_retryable() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = ProbeFixture::new(Duration::from_secs(1));
+            fixture.set_mode("hang");
+            assert_eq!(error_code(fixture.refresh().await), Code::TIMEOUT);
+            fixture.set_mode("failure");
+            assert_eq!(error_code(fixture.refresh().await), Code::TIMEOUT);
+            let retry = fixture.resolver.current(&CancellationToken::new()).await;
+            assert_eq!(error_code(retry), Code::PROVIDER_FAILURE);
+
+            fixture.set_mode("ready");
+            assert_eq!(fixture.refresh().await.unwrap().kind, CodexAuthKind::ApiKey);
+            assert_eq!(fixture.probes(), 3);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn cancellation_only_aborts_the_waiter_and_preserves_the_cache() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = ProbeFixture::new(Duration::from_secs(5));
+            let signal = CancellationToken::new();
+            let mut cancelled = pin!(fixture.resolver.refresh(&signal));
+            let mut other = pin!(fixture.refresh());
+            assert!(futures::poll!(&mut cancelled).is_pending());
+            assert!(futures::poll!(&mut other).is_pending());
+            signal.cancel();
+            let error = cancelled.await.unwrap_err();
+            assert_eq!(
+                error
+                    .downcast_ref::<garcon_base::errors::NamedError>()
+                    .unwrap()
+                    .name,
+                "AbortError"
+            );
+            assert_eq!(other.await.unwrap().kind, CodexAuthKind::ApiKey);
+
+            assert!(fixture.resolver.refresh(&signal).await.is_err());
+            let current = fixture.resolver.current(&CancellationToken::new()).await;
+            assert_eq!(current.unwrap().kind, CodexAuthKind::ApiKey);
+            assert_eq!(fixture.probes(), 1);
         })
         .await;
 }

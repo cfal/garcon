@@ -12,7 +12,9 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Child,
 };
-use tokio_util::sync::CancellationToken;
+#[cfg(unix)]
+use tokio_util::task::task_tracker::TaskTrackerToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 pub(crate) async fn spawn_codex_command(
     binary: &str,
@@ -58,11 +60,42 @@ pub(crate) fn process_environment() -> IndexMap<String, String> {
         .collect()
 }
 
+pub(crate) async fn collect_tracked_codex_command(
+    child: Child,
+    pending: &TaskTracker,
+) -> io::Result<(String, String, i32)> {
+    #[cfg(unix)]
+    {
+        collect_unix_command(child, Some(pending.token())).await
+    }
+    #[cfg(windows)]
+    {
+        let guard = child.unwind_guard();
+        let output = pending
+            .spawn_local(collect_codex_command(child))
+            .await
+            .map_err(io::Error::other)?;
+        guard.disarm();
+        output
+    }
+}
+
 #[cfg(unix)]
-pub(crate) async fn collect_codex_command(mut child: Child) -> io::Result<(String, String, i32)> {
+pub(crate) async fn collect_codex_command(child: Child) -> io::Result<(String, String, i32)> {
+    collect_unix_command(child, None).await
+}
+
+#[cfg(unix)]
+async fn collect_unix_command(
+    mut child: Child,
+    tracking: Option<TaskTrackerToken>,
+) -> io::Result<(String, String, i32)> {
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let mut child = TerminateOnDrop(Some(child));
+    let mut child = TerminateOnDrop {
+        child: Some(child),
+        tracking,
+    };
     let (stdout, stderr) = tokio::try_join!(response_text(stdout), response_text(stderr))?;
     Ok((stdout, stderr, exit_code(child.wait().await?)))
 }
@@ -95,18 +128,21 @@ fn exit_code(status: ExitStatus) -> i32 {
 }
 
 #[cfg(unix)]
-struct TerminateOnDrop(Option<Child>);
+struct TerminateOnDrop {
+    child: Option<Child>,
+    tracking: Option<TaskTrackerToken>,
+}
 
 #[cfg(unix)]
 impl TerminateOnDrop {
     async fn wait(&mut self) -> io::Result<ExitStatus> {
         let status = self
-            .0
+            .child
             .as_mut()
             .ok_or_else(|| io::Error::other("Codex child already reaped"))?
             .wait()
             .await?;
-        self.0.take();
+        self.child.take();
         Ok(status)
     }
 }
@@ -114,7 +150,7 @@ impl TerminateOnDrop {
 #[cfg(unix)]
 impl Drop for TerminateOnDrop {
     fn drop(&mut self) {
-        let Some(mut child) = self.0.take() else {
+        let Some(mut child) = self.child.take() else {
             return;
         };
         let Some(pid) = child.id().and_then(|id| i32::try_from(id).ok()) else {
@@ -123,7 +159,9 @@ impl Drop for TerminateOnDrop {
         let kill = KillGroupOnDrop(pid);
         let _ = signal_group(pid, TerminationSignal::Sigterm);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let tracking = self.tracking.take();
             runtime.spawn(async move {
+                let _tracking = tracking;
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 drop(kill);
                 let _ = child.wait().await;
