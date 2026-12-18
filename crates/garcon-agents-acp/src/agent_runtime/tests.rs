@@ -455,21 +455,21 @@ async fn bounded(test: impl Future<Output = ()>) {
         .await;
 }
 
-#[tokio::test]
-async fn runtime_signal_forwards_cancelled_admission_before_returning() {
-    struct Admission(CancellationToken);
+struct Admission(CancellationToken);
 
-    #[async_trait::async_trait(?Send)]
-    impl AgentExecutionAdmission for Admission {
-        fn signal(&self) -> &CancellationToken {
-            &self.0
-        }
-
-        async fn mark_started(&self) -> ExecutorResult<()> {
-            Ok(())
-        }
+#[async_trait::async_trait(?Send)]
+impl AgentExecutionAdmission for Admission {
+    fn signal(&self) -> &CancellationToken {
+        &self.0
     }
 
+    async fn mark_started(&self) -> ExecutorResult<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn runtime_signal_forwards_cancelled_admission_before_returning() {
     LocalSet::new()
         .run_until(async {
             let admission = Admission(CancellationToken::new());
@@ -646,6 +646,61 @@ async fn publishes_source_metadata_for_a_confirmed_prompt_boundary() {
             Some(&json!({"entryId": "native-entry-1"}))
         );
         runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_cancelled_turn_cannot_publish_a_source_even_if_the_peer_replies_end_turn() {
+    bounded(async {
+        for abort in [true, false] {
+            let converter = Rc::new(Converter::default());
+            converter
+                .finish_source
+                .replace(Some("native-entry-1".into()));
+            let (runtime, sender, mut events) = setup_with_converter(
+                AcpAbortStrategy::Cancel,
+                None,
+                converter,
+                Rc::new(TestProxy::direct()),
+            );
+            let admission = Rc::new(Admission(CancellationToken::new()));
+            let mut execution = request("first", "permission", &sender);
+            execution.execution_admission = Some(admission.clone());
+            let session = runtime
+                .start_session(AcpStartRequest {
+                    execution,
+                    on_session_activated: None,
+                })
+                .await
+                .unwrap();
+            let Some(AgentRuntimeEvent::Permission {
+                decision: Some(decision),
+                ..
+            }) = events.recv().await
+            else {
+                panic!("expected permission before the prompt reply");
+            };
+            decision
+                .respond(PermissionDecisionPayload {
+                    allow: true,
+                    always_allow: None,
+                    response: None,
+                })
+                .await
+                .unwrap();
+            if abort {
+                assert!(runtime.abort(&session.agent_session_id));
+            } else {
+                admission.0.cancel();
+            }
+            let Some(AgentRuntimeEvent::Rows { rows }) = events.recv().await else {
+                panic!("expected the buffered reply");
+            };
+            assert_eq!(rows.len(), 1);
+            assert!(rows[0].provider_meta.is_none());
+            runtime.shutdown().await.unwrap();
+        }
     })
     .await;
 }

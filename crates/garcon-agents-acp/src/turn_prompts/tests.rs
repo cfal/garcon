@@ -32,6 +32,7 @@ struct Sender {
 #[derive(Default)]
 struct Script {
     failure: RefCell<Option<String>>,
+    succeeded: RefCell<Vec<bool>>,
     events: RefCell<Vec<Value>>,
     senders: RefCell<Vec<Sender>>,
 }
@@ -47,6 +48,7 @@ impl Script {
             on_boundary: Rc::new({
                 let script = Rc::clone(self);
                 move |boundary| {
+                    script.succeeded.borrow_mut().push(boundary.succeeded);
                     script
                         .events
                         .borrow_mut()
@@ -114,6 +116,34 @@ async fn drain_tasks() {
     for _ in 0..8 {
         yield_now().await;
     }
+}
+
+#[tokio::test]
+async fn only_a_clean_end_turn_confirms_a_prompt_boundary() {
+    LocalSet::new()
+        .run_until(async {
+            for reason in ["cancelled", "max_tokens", "refusal", "end_turn"] {
+                let script = Rc::new(Script::default());
+                let turn = script.turn();
+                let drained = turn.run(|reply| script.capture(reply, None));
+                script.reply(0, Ok(json!({"stopReason":reason})));
+                drained.await.unwrap();
+                assert_eq!(script.succeeded.take(), [reason == "end_turn"]);
+            }
+
+            let script = Rc::new(Script::default());
+            let turn = script.turn();
+            let drained = turn.run(|reply| script.capture(reply, None));
+            let decision = turn.steer(|sent, reply| script.capture(reply, Some(sent)), 1000.0);
+            script.mark_sent(1);
+            script.failure.replace(Some("in-band failure".into()));
+            script.reply(0, Ok(json!({"stopReason":"end_turn"})));
+            script.reply(1, Ok(json!({"stopReason":"end_turn"})));
+            let _ = decision.await;
+            assert!(drained.await.is_err());
+            assert_eq!(script.succeeded.take(), [false, false]);
+        })
+        .await;
 }
 
 #[tokio::test]

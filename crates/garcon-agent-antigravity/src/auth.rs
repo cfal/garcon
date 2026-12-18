@@ -28,7 +28,10 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    config::{AntigravityConfig, child_environment, classify_launch_error, integration_error},
+    config::{
+        AntigravityConfig, child_environment, classify_launch_error, integration_error,
+        noninteractive_environment,
+    },
     models::{
         AntigravityCliResult, AntigravityModelsTimeout, MODELS_TIMEOUT, antigravity_cli_failure,
         run_antigravity_models,
@@ -210,10 +213,7 @@ async fn authenticate_once(config: &AntigravityConfig) -> ExecutorResult<bool> {
         command: binary.clone(),
         args: vec!["acp".into()],
         cwd: std::env::temp_dir().to_string_lossy().into_owned(),
-        env: login_environment(config)?
-            .into_iter()
-            .map(|(key, value)| (key, Some(value)))
-            .collect(),
+        env: noninteractive_environment(config)?,
     };
     let result = client.connect(&spec).await;
     client.close();
@@ -357,21 +357,12 @@ pub async fn antigravity_login_command(
     })
 }
 
-fn login_environment(config: &AntigravityConfig) -> ExecutorResult<IndexMap<String, String>> {
-    Ok(child_environment(config, &Default::default())?
-        .into_iter()
-        .filter_map(|(name, value)| {
-            (!matches!(name.as_str(), "DISPLAY" | "WAYLAND_DISPLAY")).then_some((name, value?))
-        })
-        .collect())
-}
-
 pub fn antigravity_login_environment(
     config: &AntigravityConfig,
 ) -> ExecutorResult<IndexMap<OsString, OsString>> {
-    Ok(login_environment(config)?
+    Ok(noninteractive_environment(config)?
         .into_iter()
-        .map(|(name, value)| (name.into(), value.into()))
+        .filter_map(|(name, value)| Some((name.into(), value?.into())))
         .collect())
 }
 

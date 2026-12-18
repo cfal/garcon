@@ -161,12 +161,15 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
         let content = || acp_content_text(update.get("content").unwrap_or(&Value::Null));
         match update.get("sessionUpdate").and_then(Value::as_str) {
             Some("agent_message" | "agent_message_chunk") => {
-                session.assistant_message_id = update
-                    .get("messageId")
-                    .and_then(Value::as_str)
-                    .filter(|id| !id.is_empty())
-                    .map(str::to_owned);
-                let text = session.failure.offer(&content());
+                let raw = content();
+                if !raw.is_empty() {
+                    session.assistant_message_id = update
+                        .get("messageId")
+                        .and_then(Value::as_str)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned);
+                }
+                let text = session.failure.offer(&raw);
                 messages.extend(append_answer(session, &text, timestamp));
             }
             Some("agent_thought_chunk") => session.thinking_text.push_str(&content()),
@@ -196,23 +199,19 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
     }
 
     fn finish_prompt(&self, context: &AcpSessionUpdateContext) -> Vec<NativeSourced<ChatMessage>> {
-        let entry_id = {
-            let mut sessions = self.sessions.borrow_mut();
-            sessions
-                .get_mut(&context.session_id)
-                .and_then(|session| session.assistant_message_id.take())
-        };
+        let entry_id = self
+            .sessions
+            .borrow_mut()
+            .get_mut(&context.session_id)
+            .and_then(|session| session.assistant_message_id.take());
         let mut messages: Vec<NativeSourced<ChatMessage>> = self
             .end_turn(&context.session_id, context)
             .into_iter()
             .map(NativeSourced::new)
             .collect();
         if let Some(entry_id) = entry_id
-            && matches!(
-                messages.last().map(|row| &row.value),
-                Some(ChatMessage::Assistant(_))
-            )
             && let Some(last) = messages.last_mut()
+            && matches!(last.value, ChatMessage::Assistant(_))
         {
             attach_native_message_source(
                 last,

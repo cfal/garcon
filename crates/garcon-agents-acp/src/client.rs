@@ -167,11 +167,11 @@ impl AcpClient {
         params: &AcpLoadSessionParams<'_>,
         meta: Option<&Value>,
     ) -> impl Future<Output = ExecutorResult<Value>> + use<> {
-        let mut normalized = load_params_map(params);
+        let mut normalized = load_params(params);
         if let Some(meta) = meta {
-            normalized.insert("_meta".to_owned(), meta.clone());
+            normalized["_meta"] = meta.clone();
         }
-        self.request("session/fork", Value::Object(normalized))
+        self.request("session/fork", normalized)
     }
 
     pub fn prompt_session(
@@ -244,23 +244,18 @@ impl AcpClient {
     }
 
     pub fn supports_fork(&self) -> bool {
-        let result = self.initialize_result.borrow();
-        result
+        self.initialize_result
+            .borrow()
             .as_ref()
-            .and_then(|result| result.get("agentCapabilities"))
-            .and_then(|caps| caps.get("sessionCapabilities"))
-            .and_then(Value::as_object)
-            .and_then(|caps| caps.get("fork"))
+            .and_then(|result| result.pointer("/agentCapabilities/sessionCapabilities/fork"))
             .is_some_and(Value::is_object)
     }
 
     pub fn agent_version(&self) -> Option<String> {
-        let result = self.initialize_result.borrow();
-        result
+        self.initialize_result
+            .borrow()
             .as_ref()
-            .and_then(|result| result.get("agentInfo"))
-            .and_then(Value::as_object)
-            .and_then(|info| info.get("version"))
+            .and_then(|result| result.pointer("/agentInfo/version"))
             .and_then(Value::as_str)
             .map(str::to_owned)
     }
@@ -309,18 +304,11 @@ impl AcpClient {
 }
 
 fn load_params(params: &AcpLoadSessionParams<'_>) -> Value {
-    Value::Object(load_params_map(params))
-}
-
-fn load_params_map(params: &AcpLoadSessionParams<'_>) -> Map<String, Value> {
-    Map::from_iter([
-        ("cwd".to_owned(), json!(params.cwd)),
-        (
-            "mcpServers".to_owned(),
-            json!(params.mcp_servers.unwrap_or_default()),
-        ),
-        ("sessionId".to_owned(), json!(params.session_id)),
-    ])
+    json!({
+        "cwd": params.cwd,
+        "mcpServers": params.mcp_servers.unwrap_or_default(),
+        "sessionId": params.session_id,
+    })
 }
 
 #[cfg(test)]

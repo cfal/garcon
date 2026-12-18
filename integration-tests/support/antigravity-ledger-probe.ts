@@ -83,6 +83,7 @@ export async function antigravityObservation(
   fixture: Parameters<typeof antigravityObservations>[0],
   method: Observation['method'],
   timeoutMs: number,
+  promptText?: string,
 ): Promise<Observation> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -90,7 +91,8 @@ export async function antigravityObservation(
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw error;
     });
-    const observation = observations.find(entry => entry.method === method);
+    const observation = observations.find(entry => entry.method === method
+      && (promptText === undefined || entry.texts.some(text => text.includes(promptText))));
     if (observation) return observation;
     if (Date.now() > deadline) throw new Error(`agy probe never recorded ${method}`);
     await Bun.sleep(20);
@@ -121,8 +123,8 @@ async function relayInput(source: string): Promise<void> {
   const hold = join(home, 'agy-hold-prompt');
   const suppressCancel = join(home, 'agy-suppress-cancel');
   const chunk = Buffer.allocUnsafe(65_536);
-  function record(method: Observation['method'], texts: string[] = []): void {
-    const observation: Observation = { method, source, texts, rows: committedRows(address) };
+  function record(method: Observation['method'], texts: string[] = [], rows = committedRows(address)): void {
+    const observation: Observation = { method, source, texts, rows };
     appendFileSync(observations, `${JSON.stringify(observation)}\n`);
   }
   let line = Buffer.alloc(0);
@@ -145,13 +147,14 @@ async function relayInput(source: string): Promise<void> {
       if (method === 'initialize' || method === 'session/new' || method === 'session/resume'
         || method === 'session/load' || method === 'session/fork' || method === 'session/prompt') {
         const texts = params?.prompt?.flatMap(part => part.type === 'text' && part.text ? [part.text] : []) ?? [];
-        record(method, texts);
-      }
-      if (method === 'session/cancel' && existsSync(suppressCancel)) {
+        const rows = committedRows(address);
+        await forward(frame);
+        record(method, texts, rows);
+      } else if (method === 'session/cancel' && existsSync(suppressCancel)) {
         record('cancel-suppressed');
-        continue;
+      } else {
+        await forward(frame);
       }
-      await forward(frame);
     }
   }
 }

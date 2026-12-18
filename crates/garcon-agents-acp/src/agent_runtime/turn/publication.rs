@@ -16,33 +16,13 @@ impl AcpAgentRuntime {
         }
     }
 
-    pub(super) fn emit_flushed_messages(
-        &self,
-        session: &SessionRef,
-        turn: &TurnRef,
-    ) -> Vec<ChatMessage> {
+    pub(super) fn emit_flushed_messages(&self, session: &SessionRef, turn: &TurnRef) {
         if turn.borrow().source_retired {
-            return Vec::new();
+            return;
         }
         let context = self.session_update_context(session);
         let rows = self.0.converter.end_turn(&context.session_id, &context);
-        self.publish_messages(turn, rows.iter().cloned());
-        rows
-    }
-
-    pub(super) fn finish_prompt_boundary(
-        &self,
-        session: &SessionRef,
-        turn: &TurnRef,
-    ) -> Vec<ChatMessage> {
-        if turn.borrow().source_retired {
-            return Vec::new();
-        }
-        let context = self.session_update_context(session);
-        let rows = self.0.converter.finish_prompt(&context);
-        let messages: Vec<ChatMessage> = rows.iter().map(|row| row.value.clone()).collect();
-        self.publish_sourced_messages(turn, rows);
-        messages
+        self.publish_messages(turn, rows);
     }
 
     pub(super) fn publish_messages(

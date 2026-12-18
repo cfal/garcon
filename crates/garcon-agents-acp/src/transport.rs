@@ -29,7 +29,7 @@ use garcon_js::{number_to_string, trim};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::{Notify, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_local};
 use tokio::time::sleep;
 
@@ -77,6 +77,7 @@ pub enum AcpOutputDuringWrite {
 #[derive(Default)]
 pub struct AcpRequestOptions {
     pub reject_invalid_json: bool,
+    pub pause_stdout: Option<watch::Receiver<bool>>,
     pub on_sent: Option<SentCallback>,
     pub on_reply: Option<ReplyCallback>,
     pub output_during_write: Option<AcpOutputDuringWrite>,
@@ -108,6 +109,7 @@ type Settled = Result<Value, Rc<dyn Error>>;
 
 struct PendingRequest {
     reject_invalid_json: bool,
+    pause_stdout: Option<watch::Receiver<bool>>,
     on_reply: Option<ReplyCallback>,
     settle: oneshot::Sender<Settled>,
     timer: Option<JoinHandle<()>>,
@@ -341,6 +343,7 @@ impl AcpTransport {
             id.clone(),
             PendingRequest {
                 reject_invalid_json: options.reject_invalid_json,
+                pause_stdout: options.pause_stdout,
                 on_reply: options.on_reply,
                 settle,
                 timer,

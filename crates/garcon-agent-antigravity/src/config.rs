@@ -122,6 +122,15 @@ pub fn child_environment(
     Ok(env)
 }
 
+pub(crate) fn noninteractive_environment(
+    config: &AntigravityConfig,
+) -> ExecutorResult<AcpChildEnv> {
+    let mut env = child_environment(config, &Default::default())?;
+    env.remove("DISPLAY");
+    env.remove("WAYLAND_DISPLAY");
+    Ok(env)
+}
+
 pub(crate) fn integration_error(code: Code, message: impl Into<String>) -> Box<dyn Error> {
     AgentIntegrationError::new(code, message, false, None).into()
 }

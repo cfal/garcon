@@ -25,8 +25,10 @@ import {
 import { geminiText } from '../../support/fake-gemini-model.js';
 import {
   ANTIGRAVITY_BINARY,
+  antigravityAgentSessionId,
   antigravityConversationPath,
   hideAntigravityConversation,
+  moveAntigravityConversation,
   scriptedAntigravityRunRequest,
   scriptedAntigravityStartRequest,
   startScriptedAntigravityTestEnvironment,
@@ -339,15 +341,7 @@ const antigravityForkingFacet: SacsNativeForkingFacet = {
   kind: 'native-forking',
   pointForks: true,
   async unsettle(fixture, chatId) {
-    const binding = await waitForPersistedNativeSession({
-      directories: fixture.dirs,
-      chatId,
-      agentId: 'antigravity',
-    });
-    const sessionId = binding.agentSessionId;
-    if (!sessionId) {
-      throw new Error(`SACS Antigravity chat ${chatId} has no persisted session.`);
-    }
+    const sessionId = await antigravityAgentSessionId(fixture, chatId);
     await hideAntigravityConversation(fixture.executionDirs.home, sessionId);
   },
 };
@@ -356,15 +350,7 @@ async function prepareAntigravityHistorySource(
   fixture: IntegrationFixture,
   chatId: string,
 ): Promise<SacsPreparedHistorySource> {
-  const binding = await waitForPersistedNativeSession({
-    directories: fixture.dirs,
-    chatId,
-    agentId: 'antigravity',
-  });
-  const sessionId = binding.agentSessionId;
-  if (!sessionId) {
-    throw new Error(`SACS Antigravity chat ${chatId} has no persisted session.`);
-  }
+  const sessionId = await antigravityAgentSessionId(fixture, chatId);
   const path = antigravityConversationPath(fixture.executionDirs.home, sessionId);
   const deadline = Date.now() + 5_000;
   while (!await fileExists(path)) {
@@ -377,11 +363,6 @@ async function prepareAntigravityHistorySource(
   const setAside = async () => {
     aside ??= await hideAntigravityConversation(fixture.executionDirs.home, sessionId);
     return aside;
-  };
-  const removeSidecars = async () => {
-    for (const suffix of ['-wal', '-shm']) {
-      await rm(`${path}${suffix}`, { force: true });
-    }
   };
   return {
     async corrupt() {
@@ -407,12 +388,10 @@ async function prepareAntigravityHistorySource(
     },
     async restore() {
       if (!aside) throw new Error(`SACS Antigravity history ${path} was not set aside before restore.`);
-      await rm(path, { force: true });
-      await removeSidecars();
-      await rename(aside, path);
-      for (const suffix of ['-wal', '-shm']) {
-        await rename(`${aside}${suffix}`, `${path}${suffix}`).catch(() => undefined);
+      for (const suffix of ['', '-wal', '-shm']) {
+        await rm(`${path}${suffix}`, { force: true });
       }
+      await moveAntigravityConversation(aside, path);
     },
     async remove() {
       await setAside();

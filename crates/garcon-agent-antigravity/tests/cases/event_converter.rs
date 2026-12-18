@@ -185,6 +185,15 @@ fn marks_only_the_final_assistant_row_with_the_last_assistant_message_id() {
             if answer.content == "Checking."
     ));
     assert!(send_update(reply("Final answer.", Some("step-2"))).is_empty());
+    assert!(send_update(reply("", Some("step-3"))).is_empty());
+    assert!(send_update(reply("", None)).is_empty());
+    assert!(
+        send_update(json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type":"image","mimeType":"image/png","data":"AA=="}
+        }))
+        .is_empty()
+    );
     let rows = c.finish_prompt(&ctx);
     assert_eq!(
         assistant_entry(&rows, "Final answer.").as_deref(),

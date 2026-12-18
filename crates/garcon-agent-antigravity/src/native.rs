@@ -13,10 +13,13 @@ use garcon_agents_acp::{
         as_rpc_error, is_invalid_params_error, is_method_not_found_error,
         is_session_not_found_error,
     },
-    event_converter::{AcpEventConverter, AcpSessionUpdateContext, acp_content_text, as_object},
+    event_converter::{AcpEventConverter, AcpSessionUpdateContext, as_object},
     protocol::garcon_initialize_params,
     shutdown::AcpShutdown,
-    transport::{AcpCommand, AcpRequestOptions, AcpSpawnSpec, AcpTransport, AcpTransportOptions},
+    transport::{
+        AcpCommand, AcpOutputDuringWrite, AcpRequestOptions, AcpSpawnSpec, AcpTransport,
+        AcpTransportOptions,
+    },
 };
 use garcon_agents_common::{
     execution::{admission::check_signal, provider_proxy::launch_proxy},
@@ -47,7 +50,7 @@ use garcon_interface::{
 use garcon_js::{json::Opaque, trim};
 use serde_json::{Map, Value, json};
 use tokio::process::Command;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -55,7 +58,9 @@ use crate::{
     NativeSessions,
     acp_event_converter::AntigravityAcpEventConverter,
     acp_policy::create_antigravity_native_path,
-    config::{AntigravityConfig, child_environment, classify_launch_error},
+    config::{
+        AntigravityConfig, child_environment, classify_launch_error, noninteractive_environment,
+    },
 };
 
 const IMPORT_BATCH_ROWS: usize = 256;
@@ -101,14 +106,14 @@ impl FreshAcpClient {
         let guard = Self { client };
         let spec = AcpSpawnSpec {
             proxy,
-            command: binary.clone(),
+            command: binary,
             args: vec!["acp".into()],
             cwd: cwd.to_owned(),
-            env: child_environment(config, &Default::default())?,
+            env: noninteractive_environment(config)?,
         };
         let connected = wait_for_launch(config, signal, guard.client.connect(&spec)).await;
         check_stopped(config, signal)?;
-        connected.map_err(|error| classify_launch_error(error, Some(&binary)))?;
+        connected.map_err(|error| classify_launch_error(error, Some(&spec.command)))?;
         Ok(guard)
     }
 }
@@ -124,16 +129,20 @@ async fn wait_for_launch<T>(
     signal: &CancellationToken,
     operation: impl Future<Output = ExecutorResult<T>>,
 ) -> ExecutorResult<T> {
-    let lifetime = config
-        .shutdown
-        .as_ref()
-        .map(AcpShutdown::signal)
-        .unwrap_or_default();
+    let lifetime = shutdown_signal(config);
     tokio::select! {
         biased;
         () = lifetime.cancelled() => Err("ACP integration is shutting down.".into()),
         result = wait_unless_aborted(operation, Some(signal)) => result,
     }
+}
+
+fn shutdown_signal(config: &AntigravityConfig) -> CancellationToken {
+    config
+        .shutdown
+        .as_ref()
+        .map(AcpShutdown::signal)
+        .unwrap_or_default()
 }
 
 fn check_stopped(config: &AntigravityConfig, signal: &CancellationToken) -> ExecutorResult<()> {
@@ -187,28 +196,20 @@ impl Replay {
                 let content = update
                     .get("content")
                     .ok_or("Missing Antigravity replay content")?;
+                let text = match (content["type"].as_str(), content["text"].as_str()) {
+                    (Some("text"), Some(text)) => Some(text),
+                    (Some("image" | "audio" | "resource" | "resource_link"), _) => None,
+                    _ => return Err("Invalid Antigravity replay content".into()),
+                };
                 if kind == "user_message_chunk" {
                     self.rows
                         .extend(self.converter.finish_prompt(&self.context));
-                }
-                match content.get("type").and_then(Value::as_str) {
-                    Some("text") if content["text"].is_string() => {}
-                    Some("image" | "audio" | "resource" | "resource_link") => return Ok(()),
-                    _ => return Err("Invalid Antigravity replay content".into()),
-                }
-                if kind == "user_message_chunk" {
-                    let text = acp_content_text(content);
-                    let content = strip_resolved_file_mention_context(&text);
-                    if !trim(content).is_empty() {
-                        self.rows
-                            .push_back(NativeSourced::new(ChatMessage::User(UserMessage {
-                                timestamp: self.context.timestamp.clone(),
-                                content: content.to_owned(),
-                                images: None,
-                                metadata: None,
-                                presentation: None,
-                            })));
+                    if let Some(text) = text {
+                        self.push_user_message(text);
                     }
+                    return Ok(());
+                }
+                if text.is_none() {
                     return Ok(());
                 }
             }
@@ -231,6 +232,22 @@ impl Replay {
         Ok(())
     }
 
+    fn push_user_message(&mut self, text: &str) {
+        let content = strip_resolved_file_mention_context(text);
+        if trim(content).is_empty() {
+            return;
+        }
+        let message = UserMessage {
+            timestamp: self.context.timestamp.clone(),
+            content: content.to_owned(),
+            images: None,
+            metadata: None,
+            presentation: None,
+        };
+        self.rows
+            .push_back(NativeSourced::new(ChatMessage::User(message)));
+    }
+
     fn finish(&mut self) -> ExecutorResult<()> {
         self.context.timestamp = timestamp_at(self.sequence + 1)?;
         self.rows
@@ -242,31 +259,35 @@ impl Replay {
 struct HistoryReader {
     replay: Rc<RefCell<Replay>>,
     updated: Rc<Notify>,
+    pause: watch::Sender<bool>,
     load: Option<LocalBoxFuture<'static, ExecutorResult<()>>>,
     signal: CancellationToken,
+    shutdown: CancellationToken,
     steps: EventLoopSteps,
 }
 
 impl HistoryReader {
     async fn next(mut self) -> ExecutorResult<Option<(Vec<AgentImportedTranscriptRow>, Self)>> {
         check_signal(Some(&self.signal))?;
-        while self.replay.borrow().rows.is_empty() {
-            let Some(load) = self.load.as_mut() else {
-                return Ok(None);
-            };
+        while let Some(load) = self.load.as_mut() {
             tokio::select! {
                 biased;
+                () = self.shutdown.cancelled() => return Err("ACP integration is shutting down.".into()),
                 () = self.signal.cancelled() => check_signal(Some(&self.signal))?,
                 result = load => {
                     result?;
                     self.load = None;
                     self.replay.borrow_mut().finish()?;
                 }
+                () = std::future::ready(()), if !self.replay.borrow().rows.is_empty() => break,
                 () = self.updated.notified() => {}
                 () = tokio::time::sleep(Duration::from_secs(120)) => {
                     return Err("Antigravity history replay stalled".into());
                 }
             }
+        }
+        if self.replay.borrow().rows.is_empty() {
+            return Ok(None);
         }
         let mut batch = Vec::new();
         while batch.len() < IMPORT_BATCH_ROWS {
@@ -275,10 +296,16 @@ impl HistoryReader {
             };
             self.steps.next().await;
             check_signal(Some(&self.signal))?;
+            if self.shutdown.is_cancelled() {
+                return Err("ACP integration is shutting down.".into());
+            }
             batch.push(AgentImportedTranscriptRow {
                 provider_meta: provider_metadata(&message),
                 message: message.value,
             });
+        }
+        if self.replay.borrow().rows.len() < IMPORT_BATCH_ROWS {
+            self.pause.send_replace(false);
         }
         Ok(Some((batch, self)))
     }
@@ -307,11 +334,13 @@ impl NativeSessions {
             sequence: 0,
         }));
         let updated = Rc::new(Notify::new());
+        let (pause, paused) = watch::channel(false);
         let connection =
             FreshAcpClient::open(&self.config, &request.chat.project_path, &signal).await?;
         let subscription = connection.client.on_rpc_message({
             let replay = replay.clone();
             let updated = updated.clone();
+            let pause = pause.clone();
             let session_id = session_id.clone();
             move |message| {
                 if message.method() != Some("session/update") {
@@ -323,7 +352,11 @@ impl NativeSessions {
                     .and_then(Value::as_str)
                     .ok_or("Missing Antigravity replay session ID")?;
                 if id == session_id {
-                    replay.borrow_mut().accept(params)?;
+                    let mut replay = replay.borrow_mut();
+                    replay.accept(params)?;
+                    if replay.rows.len() >= IMPORT_BATCH_ROWS && !*pause.borrow() {
+                        pause.send_replace(true);
+                    }
                     updated.notify_one();
                 }
                 Ok(())
@@ -337,6 +370,8 @@ impl NativeSessions {
             },
             AcpRequestOptions {
                 reject_invalid_json: true,
+                pause_stdout: Some(paused),
+                output_during_write: Some(AcpOutputDuringWrite::Stream),
                 timeout_ms: Some(0.0),
                 ..Default::default()
             },
@@ -366,7 +401,9 @@ impl NativeSessions {
         Ok(HistoryReader {
             replay,
             updated,
+            pause,
             signal,
+            shutdown: shutdown_signal(&self.config),
             load: Some(Box::pin(load)),
             steps: EventLoopSteps::new("antigravity-history-import-batch"),
         })
@@ -410,34 +447,10 @@ impl AgentNativeFork for NativeSessions {
             .transpose()?;
         let connection =
             FreshAcpClient::open(&self.config, &request.project_path, &request.signal).await?;
-        let at_point = point_entry.is_some();
-        if at_point {
-            let supported = connection.client.supports_fork()
-                && connection
-                    .client
-                    .agent_version()
-                    .as_deref()
-                    .is_some_and(version_supports_point_fork);
-            if !supported {
-                return Err(not_settled().into());
-            }
-        } else if !connection.client.supports_fork() {
-            return Err(operation_unsupported().into());
-        }
-        let meta = point_entry.map(|entry| {
-            json!({
-                "jetbrains": {
-                    "air": {
-                        "fork": {
-                            "messageId": entry,
-                        },
-                    },
-                },
-            })
-        });
+        let meta = fork_metadata(&connection.client, point_entry)?;
         let params = AcpLoadSessionParams {
             cwd: &request.project_path,
-            mcp_servers: Some(&[]),
+            mcp_servers: None,
             session_id: &source_id,
         };
         check_stopped(&self.config, &request.signal)?;
@@ -447,39 +460,11 @@ impl AgentNativeFork for NativeSessions {
             Ok(value) => value,
             Err(error) => {
                 check_stopped(&self.config, &request.signal)?;
-                return Err(classify_fork_error(error, at_point));
+                return Err(classify_fork_error(error, point_entry.is_some()));
             }
         };
         let child_id = parse_child_session_id(&forked, &source_id)?;
-        let materialized = async {
-            check_stopped(&self.config, &request.signal)?;
-            let native_session = self
-                .codec
-                .encode(PathNativeSessionValue {
-                    path: create_antigravity_native_path(&child_id),
-                    agent_session_id: Some(child_id.clone()),
-                    model_endpoint_id: None,
-                })
-                .ok_or_else(|| {
-                    AgentIntegrationError::new(
-                        Code::PROVIDER_FAILURE,
-                        "Antigravity could not encode the forked session",
-                        false,
-                        None,
-                    )
-                })?;
-            let native_seed_receipt = retarget_native_seed_receipt(
-                request.source.native_seed_receipt.as_ref(),
-                &child_id,
-            )?;
-            Ok::<_, Box<dyn Error>>(AgentEstablishedSession {
-                agent_session_id: child_id.clone(),
-                native_session: Some(native_session),
-                native_seed_receipt,
-            })
-        }
-        .await;
-        match materialized {
+        match self.establish_fork(&request, &child_id) {
             Ok(session) => Ok(AgentNativeForkOutcome::Materialized { session }),
             Err(error) => {
                 if let Err(cleanup) =
@@ -515,23 +500,65 @@ impl AgentNativeFork for NativeSessions {
     }
 }
 
-fn parse_point_entry(meta: &Opaque) -> ExecutorResult<String> {
-    let entry = meta
-        .get("entryId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let valid = entry.strip_prefix("step-").is_some_and(|number| {
-        !number.is_empty()
-            && number.bytes().all(|byte| byte.is_ascii_digit())
-            && number
-                .parse::<u64>()
-                .ok()
-                .is_some_and(|value| value > 0 && value.to_string() == number)
-    });
-    if !valid {
+impl NativeSessions {
+    fn establish_fork(
+        &self,
+        request: &AgentNativeForkRequest,
+        child_id: &str,
+    ) -> ExecutorResult<AgentEstablishedSession> {
+        check_stopped(&self.config, &request.signal)?;
+        let native_session = self
+            .codec
+            .encode(PathNativeSessionValue {
+                path: create_antigravity_native_path(child_id),
+                agent_session_id: Some(child_id.to_owned()),
+                model_endpoint_id: None,
+            })
+            .ok_or_else(|| {
+                AgentIntegrationError::new(
+                    Code::PROVIDER_FAILURE,
+                    "Antigravity could not encode the forked session",
+                    false,
+                    None,
+                )
+            })?;
+        Ok(AgentEstablishedSession {
+            agent_session_id: child_id.to_owned(),
+            native_session: Some(native_session),
+            native_seed_receipt: retarget_native_seed_receipt(
+                request.source.native_seed_receipt.as_ref(),
+                child_id,
+            )?,
+        })
+    }
+}
+
+fn parse_point_entry(meta: &Opaque) -> ExecutorResult<&str> {
+    let entry = meta["entryId"].as_str().ok_or_else(not_settled)?;
+    let number = entry.strip_prefix("step-").ok_or_else(not_settled)?;
+    if !matches!(number.as_bytes().first(), Some(b'1'..=b'9')) || number.parse::<u64>().is_err() {
         return Err(not_settled().into());
     }
-    Ok(entry.to_owned())
+    Ok(entry)
+}
+
+fn fork_metadata(client: &AcpClient, entry: Option<&str>) -> ExecutorResult<Option<Value>> {
+    match entry {
+        None if client.supports_fork() => Ok(None),
+        None => Err(operation_unsupported().into()),
+        Some(entry)
+            if client.supports_fork()
+                && client
+                    .agent_version()
+                    .as_deref()
+                    .is_some_and(version_supports_point_fork) =>
+        {
+            Ok(Some(json!({
+                "jetbrains": { "air": { "fork": { "messageId": entry } } }
+            })))
+        }
+        Some(_) => Err(not_settled().into()),
+    }
 }
 
 fn canonical_uuid(value: &str) -> Option<Uuid> {
@@ -553,7 +580,7 @@ fn parse_child_session_id(result: &Value, source_id: &str) -> ExecutorResult<Str
         )
         .into());
     };
-    if id == source_id || Uuid::parse_str(source_id).ok() == Some(parsed) {
+    if Uuid::parse_str(source_id).ok() == Some(parsed) {
         return Err(AgentIntegrationError::new(
             Code::PROVIDER_FAILURE,
             "Antigravity returned the source session for a fork",
@@ -655,17 +682,16 @@ async fn discard_child(
         classify_launch_error(error.into(), Some(&binary))
     })
     .await?;
-    let wait = async {
-        let status = process.wait().await?;
-        Ok::<_, Box<dyn Error>>(status)
-    };
     let status = match tokio::time::timeout(
         Duration::from_secs(5),
-        wait_unless_aborted(wait, Some(signal)),
+        wait_unless_aborted(process.wait(), Some(signal)),
     )
     .await
     {
-        Ok(result) => result?,
+        Ok(result) => {
+            check_stopped(config, signal)?;
+            result?
+        }
         Err(_) => {
             process.terminate();
             let _ = tokio::time::timeout(Duration::from_secs(2), process.wait()).await;

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatExecutionControlUpdatedMessage } from '../../../contract/ws-events.js';
+import { antigravityLedgerProbeOptions, antigravityObservation, watchAntigravityLedger } from '../../support/antigravity-ledger-probe.js';
 import { antigravitySteerProbeEnvironment, waitForSteerProbeMarker, writeAntigravitySteerProbe } from '../../support/antigravity-steer-probe.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
@@ -164,7 +165,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
     const prompt = marker('APPROVAL_PROMPT');
     const steer = marker('APPROVAL_STEER');
     const steeredReply = marker('APPROVAL_STEERED_REPLY');
-    const command = 'sleep 1; echo ran';
+    const command = 'while [ ! -f steer-delivered ]; do sleep 0.05; done; echo ran';
     const requestCursor = model.markRequests();
     const held = model.scriptHeldTurn([geminiFunctionCall('approval-command', 'run_command', {
       CommandLine: command,
@@ -175,6 +176,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
 
     await withIntegrationFixture('antigravity-scripted-steer-approval', async (fixture) => {
       const chatId = fixture.newChatId();
+      await watchAntigravityLedger(fixture, chatId);
       const cursor = fixture.client.markEvents();
       await waitForScriptedFixtureSettings(fixture.client);
       const started = await startAndObserveStartupPreferences(fixture.client, scriptedAntigravityStartRequest({
@@ -201,13 +203,18 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
         .map((entry) => [entry.content, entry.kind]);
       const usersWhilePending = userContents((await fixture.client.getMessages(chatId)).messages);
       const beforeApproval = fixture.client.markEvents();
-      await fixture.client.sendPermissionDecision({
-        clientRequestId: crypto.randomUUID(),
-        chatId,
-        permissionOccurrenceId: permission.message.permissionOccurrenceId,
-        allow: true,
-        alwaysAllow: false,
-      });
+      try {
+        await fixture.client.sendPermissionDecision({
+          clientRequestId: crypto.randomUUID(),
+          chatId,
+          permissionOccurrenceId: permission.message.permissionOccurrenceId,
+          allow: true,
+          alwaysAllow: false,
+        });
+        await antigravityObservation(fixture, 'session/prompt', LIVE_TURN_TIMEOUT_MS, steer);
+      } finally {
+        await writeFile(join(fixture.executionDirs.project, 'steer-delivered'), '');
+      }
       await fixture.client.waitForEvent(
         (event): event is ChatExecutionControlUpdatedMessage => event.type === 'chat-execution-control-updated'
           && event.chatId === chatId && event.control.queue.entries.length === 0,
@@ -229,10 +236,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       expect(requests[1]?.functionResponses.map((response) => response.id)).toEqual(['approval-command']);
       expect(requests[1]?.userTexts.join('\n')).toContain(steer);
       model.assertSettled();
-    }, {
-      serverEnvironment: environment.serverEnvironment,
-      prepareWorkspace: environment.prepareWorkspace,
-    }).finally(() => { held.release(); model.reset(); });
+    }, antigravityLedgerProbeOptions(environment)).finally(() => { held.release(); model.reset(); });
   }, 120_000);
 });
 

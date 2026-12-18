@@ -1,5 +1,6 @@
 use super::exit::close_generation;
 use super::*;
+use garcon_base::event_loop::EventLoopSteps;
 
 impl TransportInner {
     pub(super) fn consume(
@@ -191,6 +192,7 @@ async fn read_lines(
 ) -> ExecutorResult<()> {
     let mut chunk = vec![0u8; READ_CHUNK];
     let mut line_bytes = 0;
+    let mut steps = None;
     loop {
         {
             let Some(inner) = transport.upgrade() else {
@@ -226,6 +228,22 @@ async fn read_lines(
         }
         if count == 0 {
             return Ok(());
+        }
+        if stream == Stream::Stdout {
+            let pause = inner
+                .state
+                .borrow()
+                .pending
+                .iter()
+                .find_map(|(_, request)| request.pause_stdout.clone());
+            if let Some(mut paused) = pause {
+                drop(inner);
+                steps
+                    .get_or_insert_with(|| EventLoopSteps::new("acp-replay"))
+                    .next()
+                    .await;
+                let _ = paused.wait_for(|paused| !*paused).await;
+            }
         }
     }
 }

@@ -392,42 +392,40 @@ impl AcpAgentRuntime {
         &self,
         session: &SessionRef,
         turn: &TurnRef,
-        boundary: AcpPromptBoundary,
+        boundary: AcpPromptBoundary<'_>,
         admission: Option<&CancellationToken>,
     ) {
         if !can_route_source(session, turn) {
             return;
         }
-        let aborted = turn.borrow().aborted;
         let cancelled = admission.is_some_and(CancellationToken::is_cancelled);
-        let flushed = if boundary.succeeded && !aborted && !cancelled {
-            self.finish_prompt_boundary(session, turn)
+        let context = self.session_update_context(session);
+        let rows = if boundary.succeeded && !turn.borrow().aborted && !cancelled {
+            self.0.converter.finish_prompt(&context)
         } else {
-            self.emit_flushed_messages(session, turn)
+            self.0
+                .converter
+                .end_turn(&context.session_id, &context)
+                .into_iter()
+                .map(NativeSourced::new)
+                .collect()
         };
-        let last_tool = flushed.iter().rposition(|message| {
-            matches!(
-                message,
-                ChatMessage::ToolUse(_) | ChatMessage::ToolResult(_)
-            )
-        });
-        let answers: Vec<_> = flushed
-            .iter()
-            .skip(last_tool.map_or(0, |index| index + 1))
-            .filter_map(|message| match message {
-                ChatMessage::Assistant(answer) => Some(answer.content.as_str()),
-                _ => None,
-            })
-            .collect();
+        let mut answers = Vec::new();
+        for row in &rows {
+            match &row.value {
+                ChatMessage::ToolUse(_) | ChatMessage::ToolResult(_) => answers.clear(),
+                ChatMessage::Assistant(answer) => answers.push(answer.content.as_str()),
+                _ => {}
+            }
+        }
+        let final_response_text = (!answers.is_empty()).then(|| answers.join("\n\n"));
+        self.publish_sourced_messages(turn, rows);
         let aborted = {
             let mut turn = turn.borrow_mut();
-            turn.final_response_text = (!answers.is_empty()).then(|| answers.join("\n\n"));
+            turn.final_response_text = final_response_text;
             turn.aborted
         };
-        if let Some(failure) = boundary
-            .failure
-            .as_deref()
-            .filter(|failure| !failure.is_empty())
+        if let Some(failure) = boundary.failure.filter(|failure| !failure.is_empty())
             && !aborted
             && !cancelled
         {

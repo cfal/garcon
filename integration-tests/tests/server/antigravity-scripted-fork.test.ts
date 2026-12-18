@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
 import {
   assistantContents,
   messagesOfType,
@@ -183,15 +184,19 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
         afterIndex: cursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       })).type).toBe('agent-run-finished');
+      function expectCommandTurn(messages: readonly TranscriptMessage[]) {
+        expect(userContents(messages)).toEqual([prompt]);
+        expect(assistantContents(messages)).toEqual([reply]);
+        expect(messagesOfType(messages, 'bash-tool-use')).toEqual([
+          expect.objectContaining({ toolId: 'reload-command', command }),
+        ]);
+        expect(messagesOfType(messages, 'tool-result')).toEqual([
+          expect.objectContaining({ toolId: 'reload-command', isError: false }),
+        ]);
+      }
+
       const before = await fixture.client.getMessages(chatId);
-      expect(userContents(before.messages)).toEqual([prompt]);
-      expect(assistantContents(before.messages)).toEqual([reply]);
-      expect(messagesOfType(before.messages, 'bash-tool-use')).toEqual([
-        expect.objectContaining({ toolId: 'reload-command', command }),
-      ]);
-      expect(messagesOfType(before.messages, 'tool-result')).toEqual([
-        expect.objectContaining({ toolId: 'reload-command', isError: false }),
-      ]);
+      expectCommandTurn(before.messages);
       const sessionId = await antigravityAgentSessionId(fixture, chatId);
 
       await fixture.restartGarcon();
@@ -199,13 +204,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
       await fixture.client.reloadChat(chatId);
       const reloaded = await fixture.client.getMessages(chatId);
       expect(reloaded.transcriptViewId).not.toBe(before.transcriptViewId);
-      expect(userContents(reloaded.messages)).toEqual([prompt]);
-      expect(assistantContents(reloaded.messages)).toEqual([reply]);
-      const toolUses = messagesOfType(reloaded.messages, 'bash-tool-use');
-      const toolResults = messagesOfType(reloaded.messages, 'tool-result');
-      expect(toolUses).toEqual([expect.objectContaining({ toolId: 'reload-command', command })]);
-      expect(toolResults).toEqual([expect.objectContaining({ toolId: 'reload-command', isError: false })]);
-      expect(toolUses[0]!.toolId).toBe(toolResults[0]!.toolId);
+      expectCommandTurn(reloaded.messages);
       expect(await antigravityAgentSessionId(fixture, chatId)).toBe(sessionId);
       const reloadObservations = (await antigravityObservations(fixture)).slice(observationsBefore);
       expect(reloadObservations.map((entry) => entry.method)).toContain('session/load');
@@ -242,23 +241,18 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
         const anchor = transcript.messages.find((entry) => entry.message.type === 'bash-tool-use');
         if (!anchor) throw new Error('Running transcript is missing its tool-use row.');
         const forkChatId = fixture.newChatId();
-        const refusal = await rejectionOf(fixture.client.forkChat({
+        const point = {
           sourceChatId,
           chatId: forkChatId,
           transcriptViewId: transcript.transcriptViewId,
           upToOrdinal: anchor.ordinal,
-        }));
+        };
+        const refusal = await rejectionOf(fixture.client.forkChat(point));
         expect(refusal).toMatchObject({
           status: 409,
           body: { errorCode: 'TRANSCRIPT_NOT_YET_PERSISTED', retryable: true },
         });
-        await fixture.client.forkChat({
-          sourceChatId,
-          chatId: forkChatId,
-          transcriptViewId: transcript.transcriptViewId,
-          upToOrdinal: anchor.ordinal,
-          allowHandoffFork: true,
-        });
+        await fixture.client.forkChat({ ...point, allowHandoffFork: true });
         const fork = await fixture.client.getMessages(forkChatId);
         expect(userContents(fork.messages)).toEqual([prompt]);
         expect(messagesOfType(fork.messages, 'bash-tool-use')).toEqual([

@@ -132,9 +132,13 @@ export function antigravityConversationPath(home: string, agentSessionId: string
 export async function hideAntigravityConversation(home: string, agentSessionId: string): Promise<string> {
   const path = antigravityConversationPath(home, agentSessionId);
   const aside = `${path}.hidden-${crypto.randomUUID()}`;
-  await rename(path, aside);
-  for (const suffix of ['-wal', '-shm']) {
-    await rename(`${path}${suffix}`, `${aside}${suffix}`).catch(() => undefined);
-  }
+  await moveAntigravityConversation(path, aside);
   return aside;
+}
+
+export async function moveAntigravityConversation(source: string, target: string): Promise<void> {
+  await rename(source, target);
+  for (const suffix of ['-wal', '-shm']) {
+    await rename(`${source}${suffix}`, `${target}${suffix}`).catch(() => undefined);
+  }
 }

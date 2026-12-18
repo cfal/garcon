@@ -107,6 +107,17 @@ fn chat(
     }
 }
 
+fn history_request(
+    peer: &Peer,
+    session_id: Option<&str>,
+    receipt: Option<NativeSeedReceipt>,
+) -> AgentHistoryImportRequest {
+    AgentHistoryImportRequest {
+        chat: chat(peer, session_id, receipt),
+        signal: CancellationToken::new(),
+    }
+}
+
 fn fork_request(
     peer: &Peer,
     meta: Option<Value>,
@@ -136,13 +147,13 @@ async fn history_rows(
     integration: &AgentIntegration,
     request: AgentHistoryImportRequest,
 ) -> Result<Vec<AgentImportedTranscriptRow>, Box<dyn std::error::Error>> {
-    let importer = integration.native_history_import.as_ref().unwrap();
-    let mut stream = importer.load(request, None);
-    let mut rows = Vec::new();
-    while let Some(batch) = stream.try_next().await? {
-        rows.extend(batch);
-    }
-    Ok(rows)
+    integration
+        .native_history_import
+        .as_ref()
+        .unwrap()
+        .load(request, None)
+        .try_concat()
+        .await
 }
 
 fn receipt(prefix: &str) -> NativeSeedReceipt {
@@ -193,8 +204,10 @@ fn assert_unsettled(error: &AgentIntegrationError, reason: &str) {
     );
 }
 
-async fn discard_session(peer: &Peer, id: String) -> Result<(), Box<dyn std::error::Error>> {
-    let integration = peer.integration();
+async fn discard_session(
+    integration: &AgentIntegration,
+    id: String,
+) -> Result<(), Box<dyn std::error::Error>> {
     integration
         .forking
         .as_ref()
@@ -233,10 +246,7 @@ async fn history_import_replays_updates_and_strips_only_resolved_file_context() 
         let integration = peer.integration();
         let rows = history_rows(
             &integration,
-            AgentHistoryImportRequest {
-                chat: chat(&peer, Some("session-1"), None),
-                signal: CancellationToken::new(),
-            },
+            history_request(&peer, Some("session-1"), None),
         )
         .await
         .unwrap();
@@ -245,24 +255,10 @@ async fn history_import_replays_updates_and_strips_only_resolved_file_context() 
         assert!(matches!(&rows[0].message, ChatMessage::User(user) if user.content == format!("{prefix}Ask")));
         assert!(rows[0].provider_meta.is_none());
         assert!(matches!(&rows[1].message, ChatMessage::Assistant(answer) if answer.content == "Answer."));
-        assert_eq!(
-            rows[1]
-                .provider_meta
-                .as_ref()
-                .and_then(|meta| meta.get("entryId"))
-                .and_then(Value::as_str),
-            Some("step-1")
-        );
+        assert_eq!(rows[1].provider_meta.as_ref().unwrap()["entryId"], "step-1");
         assert!(matches!(&rows[2].message, ChatMessage::User(user) if user.content == "Second"));
         assert!(matches!(&rows[3].message, ChatMessage::Assistant(answer) if answer.content == "Reply."));
-        assert_eq!(
-            rows[3]
-                .provider_meta
-                .as_ref()
-                .and_then(|meta| meta.get("entryId"))
-                .and_then(Value::as_str),
-            Some("step-3")
-        );
+        assert_eq!(rows[3].provider_meta.as_ref().unwrap()["entryId"], "step-3");
         assert!(matches!(&rows[4].message, ChatMessage::Assistant(answer) if answer.content == "Image reply."));
         assert_eq!(rows[4].provider_meta.as_ref().unwrap()["entryId"], "step-5");
         assert!(peer.methods().iter().any(|method| method == "session/load"));
@@ -276,16 +272,10 @@ async fn history_import_requires_a_selected_session() {
     bounded(async {
         let peer = Peer::new(json!({}));
         let integration = peer.integration();
-        let error = history_rows(
-            &integration,
-            AgentHistoryImportRequest {
-                chat: chat(&peer, None, None),
-                signal: CancellationToken::new(),
-            },
-        )
-        .await
-        .err()
-        .unwrap();
+        let error = history_rows(&integration, history_request(&peer, None, None))
+            .await
+            .err()
+            .unwrap();
         assert_eq!(
             integration_error(error).code,
             AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
@@ -322,22 +312,16 @@ async fn whole_fork_distinguishes_no_session_from_no_fork_capability() {
 #[tokio::test]
 async fn point_fork_refuses_unsupported_version_and_missing_meta_without_tipping() {
     bounded(async {
-        for (scenario, meta) in [
-            (
-                json!({"agentVersion": "1.5.27", "forkSessionId": CHILD}),
-                Some(json!({"entryId": "step-1"})),
-            ),
-            (
-                json!({"agentVersion": "1.5.28", "forkSessionId": CHILD}),
-                Some(json!({})),
-            ),
-            (
-                json!({"agentVersion": "1.5.28", "forkSessionId": CHILD}),
-                Some(json!({"entryId": "step-0"})),
-            ),
+        for (version, meta) in [
+            ("1.5.27", json!({"entryId": "step-1"})),
+            ("1.6.0-beta", json!({"entryId": "step-1"})),
+            ("1.5.28", json!({})),
+            ("1.5.28", json!({"entryId": "step-0"})),
+            ("1.5.28", json!({"entryId": "step-01"})),
+            ("1.5.28", json!({"entryId": "step-+1"})),
         ] {
-            let peer = Peer::new(scenario);
-            assert_unsettled(&fork_error(&peer, meta, None).await, "not-settled");
+            let peer = Peer::new(json!({"agentVersion": version, "forkSessionId": CHILD}));
+            assert_unsettled(&fork_error(&peer, Some(meta), None).await, "not-settled");
             assert!(peer.fork_params().is_empty());
             assert!(peer.lines("clean.jsonl").is_empty());
         }
@@ -376,11 +360,7 @@ async fn whole_and_point_fork_materialize_and_retarget_the_seed_receipt() {
         assert_eq!(whole.len(), 1);
         assert_eq!(whole[0]["sessionId"], PARENT);
         assert_eq!(whole[0]["cwd"], json!(peer.work()));
-        assert!(
-            !serde_json::to_string(&whole[0])
-                .unwrap()
-                .contains("jetbrains")
-        );
+        assert!(whole[0].get("_meta").is_none());
 
         let peer = fork_peer(CHILD);
         let integration = peer.integration();
@@ -400,10 +380,9 @@ async fn whole_and_point_fork_materialize_and_retarget_the_seed_receipt() {
         ));
         let point = peer.fork_params();
         assert_eq!(point.len(), 1);
-        assert!(
-            serde_json::to_string(&point[0])
-                .unwrap()
-                .contains(r#""jetbrains":{"air":{"fork":{"messageId":"step-1"}}}"#)
+        assert_eq!(
+            point[0]["_meta"],
+            json!({"jetbrains":{"air":{"fork":{"messageId":"step-1"}}}})
         );
         assert!(point[0].get("messageId").is_none());
     })
@@ -449,7 +428,9 @@ async fn fork_classifies_unsettled_rpc_errors_and_rejects_invalid_children() {
 async fn discard_cleans_only_the_exact_canonical_child() {
     bounded(async {
         let peer = Peer::new(json!({}));
-        discard_session(&peer, CHILD.into()).await.unwrap();
+        discard_session(&peer.integration(), CHILD.into())
+            .await
+            .unwrap();
         assert_eq!(
             peer.lines("clean.jsonl"),
             [json!(["conversations", "clean", "--yes", CHILD])]
@@ -458,13 +439,35 @@ async fn discard_cleans_only_the_exact_canonical_child() {
 
         for invalid in ["not-a-uuid".to_owned(), NON_CANONICAL_CHILD.to_owned()] {
             let peer = Peer::new(json!({}));
-            let error = discard_session(&peer, invalid).await.err().unwrap();
+            let error = discard_session(&peer.integration(), invalid)
+                .await
+                .err()
+                .unwrap();
             assert_eq!(
                 integration_error(error).code,
                 AgentIntegrationErrorCode::PROVIDER_FAILURE
             );
             assert!(peer.lines("clean.jsonl").is_empty());
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn shutdown_interrupts_child_cleanup() {
+    bounded(async {
+        let peer = Peer::new(json!({"lateFork":true}));
+        let integration = peer.integration();
+        integration.lifecycle.start().await.unwrap();
+        let stop = async {
+            while !peer.root.path().join("clean.jsonl").exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            integration.lifecycle.stop().await.unwrap();
+        };
+        let (result, ()) = tokio::join!(discard_session(&integration, CHILD.into()), stop);
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("shutting down"), "{error}");
     })
     .await;
 }
@@ -480,13 +483,11 @@ async fn replay_streams_before_load_returns_and_rejects_a_late_malformed_chunk()
             "paceReplay":true,
         }));
         let integration = peer.integration();
-        let mut rows = integration.native_history_import.as_ref().unwrap().load(
-            AgentHistoryImportRequest {
-                chat: chat(&peer, Some(PARENT), None),
-                signal: CancellationToken::new(),
-            },
-            None,
-        );
+        let mut rows = integration
+            .native_history_import
+            .as_ref()
+            .unwrap()
+            .load(history_request(&peer, Some(PARENT), None), None);
         let page = rows.try_next().await.unwrap().unwrap();
         assert!(matches!(&page[0].message, ChatMessage::User(user) if user.content == "First"));
         std::fs::write(peer.root.path().join("continue"), "").unwrap();
@@ -506,14 +507,48 @@ async fn shutdown_releases_a_paused_replay_without_waiting_for_the_next_page() {
         }));
         let integration = peer.integration();
         integration.lifecycle.start().await.unwrap();
-        let mut rows = integration.native_history_import.as_ref().unwrap().load(
-            AgentHistoryImportRequest {
-                chat: chat(&peer, Some(PARENT), None),
-                signal: CancellationToken::new(),
-            },
-            None,
-        );
+        let mut rows = integration
+            .native_history_import
+            .as_ref()
+            .unwrap()
+            .load(history_request(&peer, Some(PARENT), None), None);
         assert!(rows.try_next().await.unwrap().is_some());
+        integration.lifecycle.stop().await.unwrap();
+        assert!(rows.try_next().await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn replay_resumes_after_each_batch_and_keeps_row_order() {
+    bounded(async {
+        let updates: Vec<_> = (0..1024).map(|index|
+            json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":index.to_string()}})
+        ).collect();
+        let peer = Peer::new(json!({"loadUpdates":updates}));
+        let rows = history_rows(&peer.integration(), history_request(&peer, Some(PARENT), None)).await.unwrap();
+        assert_eq!(rows.len(), 1024);
+        for (index, row) in rows.iter().enumerate() {
+            assert!(matches!(&row.message, ChatMessage::User(user) if user.content == index.to_string()));
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn shutdown_stops_delivery_of_buffered_replay_rows() {
+    bounded(async {
+        let update =
+            json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"queued"}});
+        let peer = Peer::new(json!({"loadUpdates":vec![update; 1024]}));
+        let integration = peer.integration();
+        integration.lifecycle.start().await.unwrap();
+        let mut rows = integration
+            .native_history_import
+            .as_ref()
+            .unwrap()
+            .load(history_request(&peer, Some(PARENT), None), None);
+        let page = rows.try_next().await.unwrap().unwrap();
+        assert!(!page.is_empty() && page.len() <= 256);
         integration.lifecycle.stop().await.unwrap();
         assert!(rows.try_next().await.is_err());
     })
@@ -543,13 +578,7 @@ async fn shutdown_interrupts_history_waiting_for_proxy_resolution() {
         host.proxy = proxy.clone();
         let integration = AntigravityAgentIntegration.create(host);
         integration.lifecycle.start().await.unwrap();
-        let load = history_rows(
-            &integration,
-            AgentHistoryImportRequest {
-                chat: chat(&peer, Some(PARENT), None),
-                signal: CancellationToken::new(),
-            },
-        );
+        let load = history_rows(&integration, history_request(&peer, Some(PARENT), None));
         let stop = async {
             proxy.0.notified().await;
             integration.lifecycle.stop().await.unwrap();
@@ -572,10 +601,7 @@ async fn replay_rejects_truncated_json_before_a_successful_load_response() {
         }));
         let result = history_rows(
             &peer.integration(),
-            AgentHistoryImportRequest {
-                chat: chat(&peer, Some(PARENT), None),
-                signal: CancellationToken::new(),
-            },
+            history_request(&peer, Some(PARENT), None),
         )
         .await;
         assert!(result.err().unwrap().to_string().contains("invalid JSON"));
@@ -599,10 +625,7 @@ async fn image_only_handoff_preserves_the_entire_receipted_prefix_on_reload() {
         ]}));
         let rows = history_rows(
             &peer.integration(),
-            AgentHistoryImportRequest {
-                chat: chat(&peer, Some(PARENT), Some(receipt(prefix))),
-                signal: CancellationToken::new(),
-            },
+            history_request(&peer, Some(PARENT), Some(receipt(prefix))),
         )
         .await
         .unwrap();
