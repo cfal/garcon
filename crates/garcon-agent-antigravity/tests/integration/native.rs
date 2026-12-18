@@ -556,23 +556,32 @@ async fn replay_preserves_partial_tool_updates_until_the_result() {
 #[tokio::test]
 async fn replay_uses_the_latest_command_output_with_combined_or_split_completion() {
     bounded(async {
-        for split in [false, true] {
-            let mut updates = vec![
-                json!({"sessionUpdate":"tool_call","toolCallId":"command","name":"run_command","status":"pending"}),
-                json!({"sessionUpdate":"tool_call_update","toolCallId":"command","rawOutput":{"output":"In progress"}}),
-                json!({"sessionUpdate":"tool_call_update","toolCallId":"command","content":[
-                    {"type":"content","content":{"type":"text","text":"Operation refused"}}
-                ]}),
-            ];
-            if split {
-                updates.push(json!({"sessionUpdate":"tool_call_update","toolCallId":"command"}));
+        let text = json!({"type":"text","text":"Operation refused"});
+        let mut updates = Vec::new();
+        for block in [text.clone(), json!({"type":"content","content":text})] {
+            for (split, null_output) in [(false, false), (true, false), (true, true)] {
+                let id = format!("command-{}", updates.len());
+                updates.push(json!({"sessionUpdate":"tool_call","toolCallId":id,"name":"run_command","status":"pending"}));
+                updates.push(json!({"sessionUpdate":"tool_call_update","toolCallId":id,"rawOutput":{"output":"In progress"}}));
+                let mut terminal = json!({"sessionUpdate":"tool_call_update","toolCallId":id,"status":"failed"});
+                if split {
+                    updates.push(json!({"sessionUpdate":"tool_call_update","toolCallId":id,"content":[block]}));
+                } else {
+                    terminal["content"] = json!([block]);
+                }
+                if null_output {
+                    terminal["rawOutput"] = Value::Null;
+                }
+                updates.push(terminal);
             }
-            updates.last_mut().unwrap()["status"] = json!("failed");
-            let peer = Peer::new(json!({"loadUpdates": updates}));
-            let rows = history_rows(&peer.integration(), history_request(&peer, Some(PARENT), None)).await.unwrap();
-            let ChatMessage::ToolResult(result) = &rows[1].message else { panic!() };
-            assert_eq!(result.content["raw"], "Operation refused");
         }
+        let peer = Peer::new(json!({"loadUpdates": updates}));
+        let rows = history_rows(&peer.integration(), history_request(&peer, Some(PARENT), None)).await.unwrap();
+        let outputs = rows.iter().filter_map(|row| match &row.message {
+            ChatMessage::ToolResult(result) => Some(&result.content["raw"]),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(outputs, vec![&json!("Operation refused"); 6]);
     })
     .await;
 }

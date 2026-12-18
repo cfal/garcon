@@ -9,7 +9,7 @@ use garcon_js::trim;
 use serde_json::{Map, Value};
 
 use crate::plan_schedule_result::plan_or_schedule_result;
-use crate::report_text::{prefers_report_content, raw_output_text};
+use crate::report_text::{block_text, prefers_report_content, raw_output_text};
 use crate::tool_use_converter::{
     AntigravityToolCall, PlanTitle, antigravity_mcp_arguments, antigravity_tool_name,
     antigravity_tool_result_text, reports_plan_or_schedule,
@@ -65,7 +65,7 @@ fn is_structured_output(raw: Option<&Value>) -> bool {
 fn join_block_text<'a>(blocks: impl IntoIterator<Item = &'a Value>) -> String {
     blocks
         .into_iter()
-        .filter_map(|block| block.get("content")?.get("text")?.as_str())
+        .map(block_text)
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
@@ -177,9 +177,7 @@ fn agent_work_result(call: &TrackedCall, status: &str) -> Opaque {
     let keep_text = primary == Primary::Metadata || (primary == Primary::Output && distinct);
     let items: Vec<_> = blocks
         .into_iter()
-        .filter(|block| {
-            keep_text || block["type"] != "content" || block["content"]["type"] != "text"
-        })
+        .filter(|block| keep_text || tool_result_text_part(block).is_none())
         .cloned()
         .collect();
     if !items.is_empty() {
@@ -217,8 +215,9 @@ pub(crate) fn tool_call_result(
         );
     }
     let terminal_content = terminal.get("content").is_some_and(Value::is_array);
+    let terminal_output = terminal.get("rawOutput").filter(|output| !output.is_null());
     let raw_output = if terminal_content || call.content_is_newer {
-        terminal.get("rawOutput")
+        terminal_output
     } else {
         call.output()
     };
@@ -228,7 +227,7 @@ pub(crate) fn tool_call_result(
         .unwrap_or_default();
     let fallback;
     let text = if trim(output).is_empty() {
-        let blocks = if terminal_content || !terminal.contains_key("rawOutput") {
+        let blocks = if terminal_content || terminal_output.is_none() {
             call.blocks()
         } else {
             &[][..]
