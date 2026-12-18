@@ -53,11 +53,9 @@ import {
 import {
   assertScriptedOpenCodePlatform,
   OPENCODE_BINARY,
-  OPENCODE_PLUGIN_SEED_FILES,
   OPENCODE_RIPGREP_VERSION,
   OPENCODE_VERSION,
   startScriptedOpenCodeTestEnvironment,
-  writeOpenCodePluginSeed,
   writeOpenCodeRipgrepSeed,
 } from '../../support/scripted-opencode.js';
 import { startScriptedPiTestEnvironment } from '../../support/scripted-pi.js';
@@ -1024,28 +1022,6 @@ describe('integration support contracts', () => {
     }
   });
 
-  test('seeds consistent plugin bootstrap metadata', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'garcon-plugin-seed-'));
-    try {
-      const globalConfig = join(root, 'xdg-config', 'opencode');
-      await mkdir(globalConfig, { recursive: true });
-      await writeOpenCodePluginSeed(globalConfig);
-      await access(join(globalConfig, 'node_modules'));
-      const pkg = JSON.parse(await readFile(join(globalConfig, 'package.json'), 'utf8'));
-      const lock = JSON.parse(await readFile(join(globalConfig, 'package-lock.json'), 'utf8'));
-      const declared = Object.keys(pkg.dependencies ?? {});
-      const locked = Object.keys(lock.packages?.['']?.dependencies ?? {});
-      expect(declared).toContain('@opencode-ai/plugin');
-      expect(locked).toEqual(expect.arrayContaining(declared));
-      expect(pkg.dependencies['@opencode-ai/plugin']).toBe(OPENCODE_VERSION);
-      for (const [name, contents] of Object.entries(OPENCODE_PLUGIN_SEED_FILES)) {
-        expect(await readFile(join(globalConfig, name), 'utf8')).toBe(contents);
-      }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
   test('seeds the pinned real ripgrep helper for hermetic OpenCode tools', async () => {
     const root = await mkdtemp(join(tmpdir(), 'garcon-ripgrep-seed-'));
     try {
@@ -1085,7 +1061,7 @@ describe('integration support contracts', () => {
       const child = Bun.spawn([
         OPENCODE_BINARY,
         'models',
-        'deepseek',
+        '--standalone',
       ], {
         cwd: root,
         env: {
@@ -1129,7 +1105,7 @@ describe('integration support contracts', () => {
     const root = await mkdtemp(join(tmpdir(), 'garcon-version-check-'));
     try {
       const good = join(root, 'good-opencode');
-      await writeFile(good, `#!/bin/sh\necho ${OPENCODE_VERSION}\n`, { mode: 0o755 });
+      await writeFile(good, `#!/bin/sh\necho opencode v${OPENCODE_VERSION}\n`, { mode: 0o755 });
       expect(await verifyPinnedBinaryVersion({ binary: good, env: {} })).toBe(OPENCODE_VERSION);
 
       const bad = join(root, 'bad-opencode');
@@ -1144,7 +1120,7 @@ describe('integration support contracts', () => {
     const encoder = new TextEncoder();
     const stdout = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode('opencode server listen'));
+        controller.enqueue(encoder.encode('server listen'));
         controller.enqueue(encoder.encode('ing on http://127.0.0.1:43123\n'));
         controller.close();
       },
@@ -1179,9 +1155,6 @@ describe('integration support contracts', () => {
     const supervisor = Bun.spawn([
       process.execPath,
       supervisorModule,
-      'serve',
-      '--hostname=127.0.0.1',
-      '--port=43124',
     ], {
       env: {
         PATH: process.env.PATH ?? '/usr/bin:/bin',

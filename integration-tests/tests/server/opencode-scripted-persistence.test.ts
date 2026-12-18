@@ -358,7 +358,7 @@ describeOnLinux('scripted OpenCode persistence', () => {
     const forkReply = marker('FORKPERM_FORK_REPLY');
     const toolMarker = 'fork-permission.marker';
     testEnvironment.model.scriptTurn([chatCompletionsText(sourceReply)]);
-    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_fork_perm_tool', 'bash', {
+    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_fork_perm_tool', 'shell', {
       command: `touch ${toolMarker}`,
     })]);
     testEnvironment.model.scriptTurn([chatCompletionsText(forkReply)]);
@@ -403,8 +403,8 @@ describeOnLinux('scripted OpenCode persistence', () => {
       expect(existsSync(join(fixture.dirs.project, toolMarker))).toBe(true);
       const forkNative = await openCodeNativeSession(fixture, forkChatId);
       const permission = readOpenCodeSessionPermission(forkNative);
-      expect(permission).toContainEqual({ permission: 'bash', pattern: '*', action: 'allow' });
-      expect(permission).toContainEqual({ permission: 'edit', pattern: '*', action: 'allow' });
+      expect(permission).toContainEqual({ action: 'shell', resource: '*', effect: 'allow' });
+      expect(permission).toContainEqual({ action: 'edit', resource: '*', effect: 'allow' });
       testEnvironment.model.assertSettled();
     }, withScriptedOpenCode());
   }, 120_000);

@@ -18,10 +18,8 @@ import {
 import {
   killScriptedOpenCodeProvider,
   openCodeNativeSession,
-  OPENCODE_RETRY_EXHAUSTION_REQUEST_COUNT,
   readOpenCodeSessionRows,
   readExecutionSupervisorStates,
-  scriptOpenCodeRetryExhaustion,
   scriptedOpenCodeRunRequest,
   scriptedOpenCodeStartRequest,
   startScriptedOpenCodeTestEnvironment,
@@ -41,11 +39,11 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failur
     environment = undefined;
   });
 
-  test('exhausts HTTP 401 retries, reports one visible failure, and recovers', async () => {
+  test('rejects HTTP 401 without retrying, reports one visible failure, and recovers', async () => {
     const testEnvironment = requireEnvironment();
     const recoveryReply = marker('HTTP401_RECOVERY_REPLY');
     const requestCursor = testEnvironment.model.markRequests();
-    scriptOpenCodeRetryExhaustion(testEnvironment.model, {
+    testEnvironment.model.scriptFault({
       kind: 'http-error',
       status: 401,
       message: marker('HTTP401_FAULT'),
@@ -72,7 +70,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failur
       expect(messagesOfType(transcript.messages, 'error')).toHaveLength(1);
       expect(assistantContents(transcript.messages)).toEqual([]);
       expect(testEnvironment.model.requestsSince(requestCursor))
-        .toHaveLength(OPENCODE_RETRY_EXHAUSTION_REQUEST_COUNT);
+        .toHaveLength(1);
       expectSingleFailedTerminal(
         fixture.client.eventsSince(cursor),
         chatId,
@@ -111,7 +109,11 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failur
 
   test('restarts a killed server process and starts a new chat immediately', async () => {
     const testEnvironment = requireEnvironment();
+    const killedPrompt = marker('KILL_PROMPT');
+    const freshPrompt = marker('KILL_RECOVERY_PROMPT');
+    const nativeReply = marker('NATIVE_RESUMED_REPLY');
     const recoveryReply = marker('KILL_RECOVERY_REPLY');
+    const requests = testEnvironment.model.markRequests();
     const held = testEnvironment.model.scriptHeldTurn([
       chatCompletionsText(marker('KILL_HELD_REPLY')),
     ]);
@@ -122,7 +124,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failur
       const turn = await fixture.client.startChat(scriptedOpenCodeStartRequest({
         chatId,
         projectPath: fixture.dirs.project,
-        command: marker('KILL_PROMPT'),
+        command: killedPrompt,
       }));
       await held.requested;
 
@@ -145,31 +147,23 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failur
 
       await waitForSupervisorExit(supervisors);
 
-      testEnvironment.model.scriptTurn([chatCompletionsText(recoveryReply)]);
-      const recoveryDeadline = killedAt + 30_000;
-      let recoveryChatId = '';
-      let recoveryTurnId = '';
-      let recoveryCursor = 0;
-      let staleWindowFailures = 0;
-      for (;;) {
-        recoveryChatId = fixture.newChatId();
-        recoveryCursor = fixture.client.markEvents();
-        try {
-          const recovery = await fixture.client.startChat(scriptedOpenCodeStartRequest({
-            chatId: recoveryChatId,
-            projectPath: fixture.dirs.project,
-            command: marker('KILL_RECOVERY_PROMPT'),
-          }));
-          recoveryTurnId = recovery.turnId;
-          break;
-        } catch {
-          staleWindowFailures += 1;
-          if (Date.now() > recoveryDeadline || staleWindowFailures > 1) {
-            throw new Error(`Recovery needed ${staleWindowFailures} stale-window failures`);
+      const resumed = Promise.withResolvers<void>();
+      for (let i = 0; i < 2; i++) {
+        testEnvironment.model.scriptTurn((request) => {
+          if (request.userTexts[0] === killedPrompt) {
+            resumed.resolve();
+            return [chatCompletionsText(nativeReply)];
           }
-          await Bun.sleep(250);
-        }
+          return [chatCompletionsText(recoveryReply)];
+        });
       }
+      const recoveryChatId = fixture.newChatId();
+      const recoveryCursor = fixture.client.markEvents();
+      const { turnId: recoveryTurnId } = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId: recoveryChatId,
+        projectPath: fixture.dirs.project,
+        command: freshPrompt,
+      }));
       await waitForVisibleResponse({
         fixture,
         chatId: recoveryChatId,
@@ -177,6 +171,12 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failur
         marker: recoveryReply,
         afterIndex: recoveryCursor,
       });
+      await resumed.promise;
+      const observed = testEnvironment.model.requestsSince(requests);
+      expect(observed.filter((r) => r.userTexts[0] === killedPrompt).map((r) => r.userTexts))
+        .toEqual([[killedPrompt], [killedPrompt, expect.stringMatching(/server restarted/)]]);
+      expect(observed.filter((r) => r.userTexts[0] === freshPrompt)).toHaveLength(1);
+      expect(JSON.stringify((await fixture.client.getMessages(chatId)).messages)).not.toContain(nativeReply);
       expect(Date.now() - killedAt).toBeLessThan(30_000);
 
       const supervisorsAfter = await readExecutionSupervisorStates(fixture);
@@ -317,8 +317,8 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failur
         .toContain('Model provider retrying');
       const native = await openCodeNativeSession(fixture, chatId);
       const rows = readOpenCodeSessionRows(native);
-      expect(rows.messages.filter((row) => row.data.role === 'user')).toHaveLength(1);
-      expect(rows.messages.filter((row) => row.data.role === 'assistant')).toHaveLength(1);
+      expect(rows.messages.filter((row) => row.data.type === 'user')).toHaveLength(1);
+      expect(rows.messages.filter((row) => row.data.type === 'assistant')).toHaveLength(1);
       testEnvironment.model.assertSettled();
     }, withScriptedOpenCode());
   }, 120_000);
@@ -327,7 +327,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode provider failur
     const testEnvironment = requireEnvironment();
     const healthyReply = marker('HEALTHY_REPLY');
     const held = testEnvironment.model.scriptHeldTurn([chatCompletionsText(healthyReply)]);
-    scriptOpenCodeRetryExhaustion(testEnvironment.model, {
+    testEnvironment.model.scriptFault({
       kind: 'http-error',
       status: 401,
       message: marker('CONCURRENT_FAULT'),

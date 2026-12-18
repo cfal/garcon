@@ -24,6 +24,7 @@ import {
   startScriptedOpenCodeTestEnvironment,
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
+import { withApprovalTools } from '../../support/opencode-approval-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
@@ -45,7 +46,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', (
     const toolMarker = marker('ALLOWED_OUTPUT');
     const reply = marker('ALLOWED_REPLY');
     const command = `printf %s ${toolMarker} > allowed-marker.txt`;
-    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_allowed', 'bash', {
+    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_allowed', 'shell', {
       command,
     })]);
     testEnvironment.model.scriptTurn([chatCompletionsText(reply)]);
@@ -111,7 +112,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', (
       for (const phase of ['start', 'resume'] as const) {
         const output = marker(phase);
         const reply = `Reply for ${output}`;
-        model.scriptTurn([chatCompletionsToolUse(`call_${phase}`, 'bash', {
+        model.scriptTurn([chatCompletionsToolUse(`call_${phase}`, 'shell', {
           command: `printf %s ${output} > ${phase}.marker`,
         })]);
         model.scriptTurn([chatCompletionsText(reply)]);
@@ -146,7 +147,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', (
     const testEnvironment = requireEnvironment();
     const reply = marker('REJECTED_REPLY');
     const command = `printf %s nope > rejected-marker.txt`;
-    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_rejected', 'bash', {
+    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_rejected', 'shell', {
       command,
     })]);
     testEnvironment.model.scriptTurn([chatCompletionsText(reply)]);
@@ -685,7 +686,8 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', (
         afterIndex: cursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       });
-      expect(terminal.type).toBe('agent-run-finished');
+      expect(terminal.type).toBe('agent-run-failed');
+      expect(terminal).toMatchObject({ error: 'OpenCode interrupted the turn' });
 
       const recoveryCursor = fixture.client.markEvents();
       const recovery = await fixture.client.runChat(scriptedOpenCodeRunRequest({
@@ -721,6 +723,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', (
       'question',
       { questions: [] },
     )]);
+    testEnvironment.model.scriptTurn([chatCompletionsText('Empty question rejected')]);
     const requestCursor = testEnvironment.model.markRequests();
 
     await withIntegrationFixture('opencode-question-empty', async (fixture) => {
@@ -740,7 +743,9 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', (
       expect(terminal.type).toBe('agent-run-finished');
       const transcript = await fixture.client.getMessages(chatId);
       expect(messagesOfType(transcript.messages, 'permission-request')).toEqual([]);
-      expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(1);
+      const requests = testEnvironment.model.requestsSince(requestCursor);
+      expect(requests).toHaveLength(2);
+      expect(requests[1]?.toolResults[0]?.toolCallId).toBe('call_question_empty');
       testEnvironment.model.assertSettled();
     }, withScriptedOpenCode());
   }, 120_000);
@@ -784,7 +789,8 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', (
         afterIndex: cursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       });
-      expect(terminal.type).toBe('agent-run-finished');
+      expect(terminal.type).toBe('agent-run-failed');
+      expect(terminal).toMatchObject({ error: 'OpenCode interrupted the turn' });
       const transcript = await fixture.client.getMessages(chatId);
       expect(messagesOfType(transcript.messages, 'permission-request')).toEqual([]);
       expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(1);
@@ -792,181 +798,83 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', (
     }, withScriptedOpenCode());
   }, 120_000);
 
-  test('surfaces a task child blocker without exposing its transcript', async () => {
-    const testEnvironment = requireEnvironment();
-    const childReply = marker('TASK_CHILD_REPLY');
-    const finalReply = marker('TASK_PARENT_REPLY');
-    const repeatedCommand = 'printf %s SCRIPTED_OPENCODE_TASK_CHILD_COMMAND';
-    testEnvironment.model.scriptTurn([chatCompletionsToolUse(
-      'call_parent_task',
-      'task',
-      {
-        subagent_type: 'general',
-        description: 'Exercise a child blocker',
-        prompt: 'Run the repeated command, then return the child marker.',
-      },
-    )]);
-    testEnvironment.model.scriptTurn([
-      chatCompletionsToolUse('call_child_bash_1', 'bash', { command: repeatedCommand }),
-      chatCompletionsToolUse('call_child_bash_2', 'bash', { command: repeatedCommand }),
-      chatCompletionsToolUse('call_child_bash_3', 'bash', { command: repeatedCommand }),
-    ]);
-    testEnvironment.model.scriptTurn([chatCompletionsText(childReply)]);
-    testEnvironment.model.scriptTurn([chatCompletionsText(finalReply)]);
-    const requestCursor = testEnvironment.model.markRequests();
-
-    await withIntegrationFixture('opencode-task-child-permission', async (fixture) => {
-      const chatId = fixture.newChatId();
-      const cursor = fixture.client.markEvents();
-      const turn = await fixture.client.startChat(scriptedOpenCodeStartRequest({
-        chatId,
-        projectPath: fixture.dirs.project,
-        command: marker('TASK_CHILD_PROMPT'),
-        permissionMode: 'bypassPermissions',
-      }));
-      const permission = await fixture.client.waitForTransientPermission(
-        chatId,
-        (row) => row.message.type === 'permission-request'
-          && row.message.requestedTool.type === 'request-permissions-tool-use'
-          && row.message.requestedTool.reason === 'DoomLoop',
-        { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
-      );
-      if (permission.message.type !== 'permission-request') {
-        throw new Error('OpenCode task child permission request was not found.');
+  for (const depth of [1, 2]) {
+    test(`routes a child doom_loop request at depth ${depth} through the captured ancestor`, async () => {
+      environment?.dispose();
+      environment = startScriptedOpenCodeTestEnvironment({ nestedTaskAgent: true, subagentDepth: depth });
+      const { model } = environment;
+      const finalReply = marker('PARENT_REPLY');
+      const childReply = marker('CHILD_REPLY');
+      const grandchildReply = marker('GRANDCHILD_REPLY');
+      const delegate = (id: string) => chatCompletionsToolUse(id, 'subagent', {
+        agent: 'scripted-nested',
+        description: 'Exercise child permissions',
+        prompt: 'Exercise the fixture blocker and return the requested marker.',
+      });
+      model.scriptTurn([delegate('call_parent_task')]);
+      let child: string | null = null;
+      for (let i = 0; i < 4 * depth; i++) {
+        model.scriptTurn((request) => {
+          const report = request.lastUserText?.includes('<background-result');
+          if (!request.parentSessionIdHeader) {
+            return [chatCompletionsText(request.lastUserText?.includes(childReply) ? finalReply : 'Waiting for child')];
+          }
+          child ??= request.sessionIdHeader;
+          if (depth === 2 && child === request.sessionIdHeader) {
+            if (!request.toolResults.length) return [delegate('call_child_task')];
+            return [chatCompletionsText(report ? childReply : 'Waiting for grandchild')];
+          }
+          if (!request.toolResults.length) return [chatCompletionsToolUse('call_blocker', 'ask_ancestor', {})];
+          return [chatCompletionsText(depth === 1 ? childReply : grandchildReply)];
+        });
       }
-      const decision = await fixture.client.sendPermissionDecision({
-        clientRequestId: crypto.randomUUID(),
-        chatId,
-        permissionOccurrenceId: permission.message.permissionOccurrenceId,
-        allow: true,
-        alwaysAllow: false,
-      });
-      expect(decision.status).toBe('accepted');
 
-      await waitForVisibleResponse({
-        fixture,
-        chatId,
-        turnId: turn.turnId,
-        marker: finalReply,
-        afterIndex: cursor,
-      });
-      const transcript = await fixture.client.getMessages(chatId);
-      expect(messagesOfType(transcript.messages, 'task-tool-use')).toHaveLength(1);
-      expect(messagesOfType(transcript.messages, 'bash-tool-use')).toEqual([]);
-      expect(JSON.stringify(transcript.messages)).toContain(childReply);
-      expect(messagesOfType(transcript.messages, 'permission-resolved')).toEqual([
-        expect.objectContaining({
-          permissionOccurrenceId: permission.message.permissionOccurrenceId,
-          allowed: true,
-        }),
-      ]);
-      expect(fixture.executionLogs.filter((line) => (
-        line.includes('Ignoring an OpenCode event without an operation identity')
-      ))).toHaveLength(1);
-      expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(4);
-      testEnvironment.model.assertSettled();
-    }, withScriptedOpenCode());
-  }, 120_000);
+      await withIntegrationFixture(`opencode-task-permission-${depth}`, async (fixture) => {
+        const chatId = fixture.newChatId();
+        const cursor = fixture.client.markEvents();
+        const turn = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+          chatId,
+          projectPath: fixture.dirs.project,
+          command: marker('TASK_PROMPT'),
+          permissionMode: 'default',
+        }));
+        const permission = await fixture.client.waitForTransientPermission(
+          chatId,
+          (row) => row.message.type === 'permission-request'
+            && row.message.requestedTool.type === 'request-permissions-tool-use'
+            && row.message.requestedTool.reason === 'DoomLoop',
+          { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+        );
+        if (permission.message.type !== 'permission-request') throw new Error('Missing child approval');
+        const { permissionOccurrenceId } = permission.message;
+        expect(await fixture.client.sendPermissionDecision({
+          clientRequestId: crypto.randomUUID(), chatId, permissionOccurrenceId, allow: true, alwaysAllow: false,
+        })).toMatchObject({ status: 'accepted' });
+        await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: finalReply, afterIndex: cursor });
 
-  test('surfaces a nested task blocker through its exact ancestor operation', async () => {
-    environment?.dispose();
-    environment = startScriptedOpenCodeTestEnvironment({
-      nestedTaskAgent: true,
-      subagentDepth: 2,
-    });
-    const testEnvironment = requireEnvironment();
-    const grandchildReply = 'SCRIPTED_OPENCODE_PERMISSION_TASK_GRANDCHILD_REPLY';
-    const childReply = 'SCRIPTED_OPENCODE_PERMISSION_TASK_NESTED_CHILD_REPLY';
-    const finalReply = 'SCRIPTED_OPENCODE_PERMISSION_TASK_NESTED_PARENT_REPLY';
-    const repeatedCommand = 'printf %s SCRIPTED_OPENCODE_PERMISSION_TASK_NESTED_COMMAND';
-    testEnvironment.model.scriptTurn([chatCompletionsToolUse(
-      'call_nested_parent_task',
-      'task',
-      {
-        subagent_type: 'scripted-nested',
-        description: 'Start nested child',
-        prompt: 'Start another scripted nested task and return only the child marker.',
-      },
-    )]);
-    testEnvironment.model.scriptTurn([chatCompletionsToolUse(
-      'call_nested_child_task',
-      'task',
-      {
-        subagent_type: 'scripted-nested',
-        description: 'Exercise nested blocker',
-        prompt: 'Run the repeated command, then return only the grandchild marker.',
-      },
-    )]);
-    testEnvironment.model.scriptTurn([
-      chatCompletionsToolUse('call_nested_bash_1', 'bash', { command: repeatedCommand }),
-      chatCompletionsToolUse('call_nested_bash_2', 'bash', { command: repeatedCommand }),
-      chatCompletionsToolUse('call_nested_bash_3', 'bash', { command: repeatedCommand }),
-    ]);
-    testEnvironment.model.scriptTurn([chatCompletionsText(grandchildReply)]);
-    testEnvironment.model.scriptTurn([chatCompletionsText(childReply)]);
-    testEnvironment.model.scriptTurn([chatCompletionsText(finalReply)]);
-    const requestCursor = testEnvironment.model.markRequests();
-
-    await withIntegrationFixture('opencode-task-nested-permission', async (fixture) => {
-      const chatId = fixture.newChatId();
-      const cursor = fixture.client.markEvents();
-      const turn = await fixture.client.startChat(scriptedOpenCodeStartRequest({
-        chatId,
-        projectPath: fixture.dirs.project,
-        command: 'SCRIPTED_OPENCODE_PERMISSION_TASK_NESTED_PROMPT',
-        permissionMode: 'bypassPermissions',
-      }));
-      const permission = await fixture.client.waitForTransientPermission(
-        chatId,
-        (row) => row.message.type === 'permission-request'
-          && row.message.requestedTool.type === 'request-permissions-tool-use'
-          && row.message.requestedTool.reason === 'DoomLoop',
-        { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
-      );
-      if (permission.message.type !== 'permission-request') {
-        throw new Error('OpenCode nested task permission request was not found.');
-      }
-      const decision = await fixture.client.sendPermissionDecision({
-        clientRequestId: '00000000-0000-4000-8000-000000000731',
-        chatId,
-        permissionOccurrenceId: permission.message.permissionOccurrenceId,
-        allow: true,
-        alwaysAllow: false,
-      });
-      expect(decision.status).toBe('accepted');
-
-      await waitForVisibleResponse({
-        fixture,
-        chatId,
-        turnId: turn.turnId,
-        marker: finalReply,
-        afterIndex: cursor,
-      });
-      const transcript = await fixture.client.getMessages(chatId);
-      expect(messagesOfType(transcript.messages, 'task-tool-use')).toHaveLength(1);
-      expect(messagesOfType(transcript.messages, 'bash-tool-use')).toEqual([]);
-      expect(JSON.stringify(transcript.messages)).toContain(childReply);
-      expect(JSON.stringify(transcript.messages)).not.toContain(grandchildReply);
-      expect(messagesOfType(transcript.messages, 'permission-resolved')).toEqual([
-        expect.objectContaining({
-          permissionOccurrenceId: permission.message.permissionOccurrenceId,
-          allowed: true,
-        }),
-      ]);
-      expect(fixture.executionLogs.filter((line) => (
-        line.includes('Ignoring an OpenCode event without an operation identity')
-      ))).toHaveLength(1);
-      expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(6);
-      testEnvironment.model.assertSettled();
-    }, withScriptedOpenCode());
-  }, 120_000);
+        const { messages } = await fixture.client.getMessages(chatId);
+        expect(messagesOfType(messages, 'task-tool-use')).toHaveLength(1);
+        expect(messagesOfType(messages, 'permission-resolved')).toEqual([
+          expect.objectContaining({ permissionOccurrenceId, allowed: true }),
+        ]);
+        expect(JSON.stringify(messages)).not.toContain(childReply);
+        expect(JSON.stringify(messages)).not.toContain(grandchildReply);
+        const requests = model.requests();
+        expect(requests).toHaveLength(4 * depth + 1);
+        expect(requests.at(-1)?.lastUserText).toContain(childReply);
+        expect(requests.flatMap((r) => r.toolResults).find((r) => r.toolCallId === 'call_blocker'))
+          .toMatchObject({ content: '{"blocker":"allowed"}' });
+        model.assertSettled();
+      }, withApprovalTools(environment, { ask_ancestor: ['blocker'] }, [], 'doom_loop'));
+    }, 120_000);
+  }
 
   test('auto-replies once in manualBypass without emitting a user permission row', async () => {
     const testEnvironment = requireEnvironment();
     const toolMarker = marker('MANUAL_BYPASS_OUTPUT');
     const reply = marker('MANUAL_BYPASS_REPLY');
     const command = `printf %s ${toolMarker} > manual-bypass-marker.txt`;
-    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_manual_bypass', 'bash', {
+    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_manual_bypass', 'shell', {
       command,
     })]);
     testEnvironment.model.scriptTurn([chatCompletionsText(reply)]);
@@ -1005,7 +913,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', (
     const toolMarker = marker('BYPASS_OUTPUT');
     const reply = marker('BYPASS_REPLY');
     const command = `printf %s ${toolMarker} > bypass-marker.txt`;
-    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_bypass', 'bash', {
+    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_bypass', 'shell', {
       command,
     })]);
     testEnvironment.model.scriptTurn([chatCompletionsText(reply)]);

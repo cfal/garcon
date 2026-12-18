@@ -166,7 +166,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode long-running fo
       } finally {
         const db = new Database(source.databasePath);
         try {
-          db.query('UPDATE message SET data = ? WHERE id = ?').run(saved.data, saved.id);
+          db.query('UPDATE session_message SET data = ? WHERE id = ?').run(saved.data, saved.id);
         } finally {
           db.close();
         }
@@ -185,7 +185,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode long-running fo
       try {
         const db = new Database(source.databasePath, { readonly: true });
         try {
-          const children = db.query<{ id: string }, [string]>('SELECT id FROM session WHERE id != ?').all(source.agentSessionId);
+          const children = db.query<{ id: string }, [string]>('SELECT id FROM session_v2 WHERE id != ?').all(source.agentSessionId);
           expect(children).toHaveLength(1);
           childId = children[0]!.id;
         } finally {
@@ -227,10 +227,10 @@ function corruptFirstMessage(path: string, sessionId: string): { id: string; dat
   const db = new Database(path);
   try {
     const stored = db.query<{ id: string; data: string }, [string]>(`
-      SELECT id, data FROM message WHERE session_id = ? ORDER BY id LIMIT 1
+      SELECT id, data FROM session_message WHERE session_id = ? ORDER BY seq LIMIT 1
     `).get(sessionId);
     if (!stored) throw new Error(`Native session ${sessionId} had no message to corrupt.`);
-    db.query('UPDATE message SET data = ? WHERE id = ?').run('{}', stored.id);
+    db.query('UPDATE session_message SET data = ? WHERE id = ?').run('{}', stored.id);
     return stored;
   } finally {
     db.close();

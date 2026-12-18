@@ -257,6 +257,8 @@ export class FakeCodexModel {
     return `http://${this.#server.hostname}:${this.#server.port}`;
   }
 
+  #webSocketProbes = 0;
+
   get responsesUrl(): string {
     return `${this.baseUrl}/v1/responses`;
   }
@@ -358,8 +360,10 @@ export class FakeCodexModel {
     for (const release of [...this.#pendingReleases]) release();
   }
 
-  assertSettled(): void {
+  assertSettled(expectedWebSocketProbes = 0): void {
     const problems = [
+      ...(this.#webSocketProbes === expectedWebSocketProbes ? []
+        : [`Expected ${expectedWebSocketProbes} WebSocket probes, got ${this.#webSocketProbes}`]),
       ...this.#issues,
       ...(this.#turns.length > 0
         ? [`${this.#turns.length} scripted turn(s) were never requested: ${this.#turns
@@ -381,6 +385,10 @@ export class FakeCodexModel {
 
   async #handleRequest(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (request.method === 'GET' && url.pathname === '/v1/responses' && request.headers.get('upgrade') === 'websocket') {
+      this.#webSocketProbes++;
+      return new Response(null, { status: 404 });
+    }
     if (request.method !== 'POST' || url.pathname !== '/v1/responses') {
       this.#issues.push(`Unexpected request: ${request.method} ${url.pathname}`);
       return Response.json({ error: { message: 'unsupported path' } }, { status: 404 });

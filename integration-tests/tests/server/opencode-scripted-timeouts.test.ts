@@ -52,7 +52,7 @@ describeOnLinux('scripted OpenCode provider timeouts', () => {
         const notices = messagesOfType(transcript.messages, 'transcript-notice')
           .filter((message) => message.title === 'Provider retry');
         expect(notices).toHaveLength(1);
-        expect(notices[0]?.content).toContain('Provider response headers timed out after 2000ms');
+        expect(notices[0]?.content).toContain('Timed out waiting for response headers');
         expect(environment.model.requests()).toHaveLength(2);
         expect(fixture.client.eventsSince(cursor).filter((event) =>
           (event.type === 'agent-run-failed' || event.type === 'agent-run-finished')
@@ -89,7 +89,7 @@ describeOnLinux('scripted OpenCode provider timeouts', () => {
       const notices = messagesOfType(transcript.messages, 'transcript-notice')
         .filter((message) => message.title === 'Provider retry');
       expect(notices).toHaveLength(1);
-      expect(notices[0]?.content).toContain('SSE read timed out');
+      expect(notices[0]?.content).toContain('Timed out waiting for response data');
       const requests = environment.model.requests();
       expect(requests).toHaveLength(2);
       await waitForModelRequestAbort(requests[0]!);
