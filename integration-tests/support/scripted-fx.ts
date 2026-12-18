@@ -14,8 +14,7 @@ import type {
 import { waitForPersistedNativeSession } from './persisted-chat.js';
 
 export const FX_TEST_PROVIDER = 'garcon';
-export const FX_TEST_MODEL_ID = 'fake-model';
-export const FX_TEST_MODEL = FX_TEST_MODEL_ID;
+export const FX_TEST_MODEL = 'fake-model';
 export const FX_TEST_THINKING_MODE = 'none';
 
 export type FxPermissionPreference = 'ask' | 'auto';
@@ -43,10 +42,20 @@ export function fxSettingsPath(directories: IntegrationDirectories): string {
   return join(directories.home, '.fx', 'settings.json');
 }
 
+interface FxSettingsOptions {
+  permissionMode?: FxPermissionPreference;
+  additionalModel?: string;
+}
+
 export function fxSettings(
   modelBaseUrl: string,
-  options: { permissionMode?: FxPermissionPreference } = {},
-): Record<string, unknown> {
+  options: FxSettingsOptions = {},
+) {
+  const metadata = {
+    context_window: 262_144,
+    max_output_tokens: 8192,
+    supports_tool_use: true,
+  };
   return {
     provider: FX_TEST_PROVIDER,
     auto_upgrade: false,
@@ -57,20 +66,17 @@ export function fxSettings(
         base_url: `${modelBaseUrl}/v1`,
         auth: { type: 'none' },
         model_metadata: {
-          [FX_TEST_MODEL_ID]: {
-            context_window: 262_144,
-            max_output_tokens: 8192,
-            supports_tool_use: true,
-          },
+          [FX_TEST_MODEL]: metadata,
+          ...(options.additionalModel ? { [options.additionalModel]: metadata } : {}),
         },
       },
     },
-    models: { [FX_TEST_PROVIDER]: FX_TEST_MODEL_ID },
+    models: { [FX_TEST_PROVIDER]: FX_TEST_MODEL },
   };
 }
 
 export function startScriptedFxTestEnvironment(
-  options: { permissionMode?: FxPermissionPreference } = {},
+  options: FxSettingsOptions = {},
 ): ScriptedFxTestEnvironment {
   if (!FX_BINARY) throw new Error('FX_BIN must point to the pinned fx CLI.');
   const model = FakeChatCompletionsModel.start();
@@ -134,6 +140,22 @@ export function startScriptedFxTestEnvironment(
         );
       }
     },
+  };
+}
+
+export function setupScriptedFx(afterEach: (cleanup: () => void) => void) {
+  let active: ScriptedFxTestEnvironment | undefined;
+
+  afterEach(() => {
+    const environment = active;
+    active = undefined;
+    environment?.dispose();
+  });
+
+  return (options?: FxSettingsOptions) => {
+    if (active) throw new Error('A scripted fx environment is already running for this test.');
+    active = startScriptedFxTestEnvironment(options);
+    return active;
   };
 }
 

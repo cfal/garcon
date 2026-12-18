@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
@@ -12,27 +12,16 @@ import {
   fxNativeSession,
   scriptedFxRunRequest,
   scriptedFxStartRequest,
-  startScriptedFxTestEnvironment,
-  type ScriptedFxTestEnvironment,
+  setupScriptedFx,
 } from '../../support/scripted-fx.js';
 
 const TURN_TIMEOUT_MS = 120_000;
 
-let environment: ScriptedFxTestEnvironment | undefined;
-
 describe.skipIf(!FX_BINARY)('scripted fx handoff forks', () => {
-  beforeEach(() => {
-    environment = startScriptedFxTestEnvironment();
-  });
-
-  afterEach(() => {
-    environment?.dispose();
-    environment = undefined;
-  });
+  const startFx = setupScriptedFx(afterEach);
 
   test.each(['whole', 'point'] as const)('%s fork stays ledger-only and never invokes the native fork command', async (kind) => {
-    if (!environment) throw new Error('Scripted fx environment was not started.');
-    const testEnvironment = environment;
+    const testEnvironment = startFx();
     const firstPrompt = `SCRIPTED_FX_${kind}_FIRST_PROMPT_${crypto.randomUUID()}`;
     const firstReply = `SCRIPTED_FX_${kind}_FIRST_REPLY_${crypto.randomUUID()}`;
     const secondPrompt = `SCRIPTED_FX_${kind}_SECOND_PROMPT_${crypto.randomUUID()}`;

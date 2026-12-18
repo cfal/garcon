@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assistantContents, countUserContent, userContents } from '../../support/chat-assertions.js';
@@ -16,18 +16,11 @@ import {
   fxNativeSession,
   scriptedFxRunRequest,
   scriptedFxStartRequest,
-  startScriptedFxTestEnvironment,
+  setupScriptedFx,
   type ScriptedFxTestEnvironment,
 } from '../../support/scripted-fx.js';
 
 const TURN_TIMEOUT_MS = 120_000;
-
-let environment: ScriptedFxTestEnvironment | undefined;
-
-function requireEnvironment(): ScriptedFxTestEnvironment {
-  if (!environment) throw new Error('Scripted fx environment was not started.');
-  return environment;
-}
 
 function marker(name: string): string {
   return `SCRIPTED_FX_STEER_${name}_${crypto.randomUUID().replaceAll('-', '')}`;
@@ -45,23 +38,16 @@ async function waitForRequestCount(
 }
 
 describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
-  beforeEach(() => {
-    environment = startScriptedFxTestEnvironment();
-  });
-
-  afterEach(() => {
-    environment?.dispose();
-    environment = undefined;
-  });
+  const startFx = setupScriptedFx(afterEach);
 
   test('confirms absorption once, suppresses the native echo, and deduplicates retries', async () => {
-    const testEnvironment = requireEnvironment();
+    const testEnvironment = startFx();
     const prompt = marker('PROMPT');
     const steer = marker('GUIDANCE');
     const firstReply = marker('FIRST_REPLY');
     const steeredReply = marker('STEERED_REPLY');
     const held = testEnvironment.model.scriptHeldTurn([chatCompletionsText(firstReply)]);
-    testEnvironment.model.scriptTurn((request) => {
+    const followup = testEnvironment.model.scriptHeldTurn((request) => {
       expect(request.userTexts.at(-1)).toContain('<user_steering>');
       expect(request.userTexts.at(-1)).toContain(steer);
       return [chatCompletionsText(steeredReply)];
@@ -86,11 +72,13 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
         held.release();
         await Promise.all([
           waitForFxProbeMarker(fixture.executionDirs.home, 'steer-echo', LIVE_TURN_TIMEOUT_MS),
-          waitForFxProbeMarker(fixture.executionDirs.home, 'steer-absorbed', LIVE_TURN_TIMEOUT_MS),
+          followup.requested,
         ]);
 
         expect(await pending).toMatchObject({ status: 'accepted', turnId: turn.turnId });
         expect(await fixture.client.steer(request)).toMatchObject({ status: 'duplicate', turnId: turn.turnId });
+        followup.release();
+        await waitForFxProbeMarker(fixture.executionDirs.home, 'steer-absorbed', LIVE_TURN_TIMEOUT_MS);
         expect((await fixture.client.waitForTurnTerminal(chatId, turn.turnId, {
           afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
         })).type).toBe('agent-run-finished');
@@ -107,11 +95,12 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
       }, fxProbeFixtureOptions(testEnvironment.fixtureOptions, FX_BINARY, { queueProbe: true }));
     } finally {
       held.release();
+      followup.release();
     }
   }, TURN_TIMEOUT_MS);
 
   test('distinguishes a late ordinary native turn from mid-turn absorption', async () => {
-    const testEnvironment = requireEnvironment();
+    const testEnvironment = startFx();
     const prompt = marker('LATE_PROMPT');
     const steer = marker('LATE_GUIDANCE');
     const firstReply = marker('LATE_FIRST_REPLY');
@@ -166,7 +155,7 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
   }, TURN_TIMEOUT_MS);
 
   test('reports unknown before Stop drops the steer and folds the interrupted inputs into an explicit successor', async () => {
-    const testEnvironment = requireEnvironment();
+    const testEnvironment = startFx();
     const prompt = marker('STOP_PROMPT');
     const steer = marker('DROPPED_GUIDANCE');
     const recovery = marker('RECOVERY_PROMPT');
@@ -242,7 +231,7 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
   }, TURN_TIMEOUT_MS);
 
   test('returns unknown after child death follows a steer write and never retries it implicitly', async () => {
-    const testEnvironment = requireEnvironment();
+    const testEnvironment = startFx();
     const prompt = marker('DEATH_PROMPT');
     const steer = marker('LOST_GUIDANCE');
     const recovery = marker('AFTER_DEATH_PROMPT');
@@ -289,7 +278,8 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
         expect(countUserContent(transcript, steer)).toBe(1);
         expect(countUserContent(transcript, recovery)).toBe(1);
         expect(testEnvironment.model.requests()).toHaveLength(2);
-        expect(testEnvironment.model.requests().every(request => !request.userTexts.includes(steer))).toBe(true);
+        expect(testEnvironment.model.requests().flatMap(request => request.userTexts).join('\n')).not.toContain(steer);
+        expect(testEnvironment.model.requests()[1]?.userTexts.at(-1)).toBe(recovery);
         testEnvironment.model.assertSettled();
       }, fxProbeFixtureOptions(testEnvironment.fixtureOptions, FX_BINARY, { dieAfterSteer: true }));
     } finally {

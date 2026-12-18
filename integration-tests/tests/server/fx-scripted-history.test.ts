@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import { FxAcpOwner } from '../../support/fx-acp-probe.js';
@@ -10,27 +10,16 @@ import {
   FX_BINARY,
   fxNativeSession,
   scriptedFxStartRequest,
-  startScriptedFxTestEnvironment,
-  type ScriptedFxTestEnvironment,
+  setupScriptedFx,
 } from '../../support/scripted-fx.js';
 
 const TURN_TIMEOUT_MS = 120_000;
 
-let environment: ScriptedFxTestEnvironment | undefined;
-
 describe.skipIf(!FX_BINARY)('scripted fx native history', () => {
-  beforeEach(() => {
-    environment = startScriptedFxTestEnvironment();
-  });
-
-  afterEach(() => {
-    environment?.dispose();
-    environment = undefined;
-  });
+  const startFx = setupScriptedFx(afterEach);
 
   test('busy Reload preserves the ledger and external owner, then succeeds after release', async () => {
-    if (!environment) throw new Error('Scripted fx environment was not started.');
-    const testEnvironment = environment;
+    const testEnvironment = startFx();
     const prompt = `SCRIPTED_FX_BUSY_PROMPT_${crypto.randomUUID()}`;
     const reply = `SCRIPTED_FX_BUSY_REPLY_${crypto.randomUUID()}`;
     testEnvironment.model.scriptTurn([chatCompletionsText(reply)]);

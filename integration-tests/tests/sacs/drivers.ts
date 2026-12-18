@@ -643,18 +643,16 @@ const fxDriver: SacsDriverFactory = {
   forking: null,
   async start() {
     const environment = startScriptedFxTestEnvironment();
+    const holdAssistant = (_fixture: IntegrationFixture, content: string) =>
+      heldTurn(environment.model.scriptHeldTurn([chatCompletionsText(content)]));
     return {
       id: 'fx',
       label: 'Vercel fx',
       fixtureOptions: environment.fixtureOptions,
       startRequest: (_fixture, input) => scriptedFxStartRequest(input),
       runRequest: (_fixture, input) => scriptedFxRunRequest(input),
-      holdAssistant: (_fixture, content) => heldTurn(environment.model.scriptHeldTurn([
-        chatCompletionsText(content),
-      ])),
-      holdInterruptibleAssistant: (_fixture, content) => heldTurn(
-        environment.model.scriptHeldTurn([chatCompletionsText(content)]),
-      ),
+      holdAssistant,
+      holdInterruptibleAssistant: holdAssistant,
       scriptAssistant: (_fixture, content) => environment.model.scriptTurn([
         chatCompletionsText(content),
       ]),

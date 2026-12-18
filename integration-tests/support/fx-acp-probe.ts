@@ -169,12 +169,13 @@ export interface FxPromptTerminal {
   readonly error: unknown;
 }
 
+function parseFxPromptTerminals(contents: string): FxPromptTerminal[] {
+  return contents.split('\n').filter(line => line.trim()).map(line => JSON.parse(line) as FxPromptTerminal);
+}
+
 function readFxPromptTerminalsSync(home: string): FxPromptTerminal[] {
   try {
-    return readFileSync(join(home, 'fx-prompt-terminals.jsonl'), 'utf8')
-      .split('\n')
-      .filter(line => line.trim())
-      .map(line => JSON.parse(line) as FxPromptTerminal);
+    return parseFxPromptTerminals(readFileSync(join(home, 'fx-prompt-terminals.jsonl'), 'utf8'));
   } catch {
     return [];
   }
@@ -182,8 +183,7 @@ function readFxPromptTerminalsSync(home: string): FxPromptTerminal[] {
 
 export async function readFxPromptTerminals(home: string): Promise<FxPromptTerminal[]> {
   try {
-    const contents = await readFile(join(home, 'fx-prompt-terminals.jsonl'), 'utf8');
-    return contents.split('\n').filter(line => line.trim()).map(line => JSON.parse(line) as FxPromptTerminal);
+    return parseFxPromptTerminals(await readFile(join(home, 'fx-prompt-terminals.jsonl'), 'utf8'));
   } catch {
     return [];
   }
