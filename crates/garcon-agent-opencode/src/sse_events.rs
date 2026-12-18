@@ -251,7 +251,8 @@ fn sdk_frame_data(chunk: &[u8]) -> Option<Value> {
         .filter_map(|line| line.strip_prefix("data:").map(garcon_js::trim_start))
         .collect();
     if lines.is_empty() {
-        return None;
+        return (text == ": heartbeat")
+            .then(|| serde_json::json!({"type":"server.heartbeat","data":{}}));
     }
     let data = lines.join("\n");
     Some(garcon_js::json::parse(&data).unwrap_or_else(|_| Value::String(data)))

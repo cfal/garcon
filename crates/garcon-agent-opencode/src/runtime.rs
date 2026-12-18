@@ -58,7 +58,6 @@ use super::{
     },
     sdk_client::{OpenCodeClient, OpenCodeRequest},
     sdk_result::{OpenCodeRequestScope, OpenCodeSdkResult, with_open_code_request_scope},
-    session_identity_plugin::SessionIdentityPlugin,
     steering::{OpenCodeSteeringController, OpenCodeSteeringOptions},
     turn_events::{OpenCodeSession, SessionStatus},
 };
@@ -102,7 +101,6 @@ pub struct OpenCodeRuntime {
     idle: Rc<OpenCodeIdleLifecycle>,
     creations: Rc<OpenCodeInstanceCreationTracker>,
     processes: TaskTracker,
-    plugin: SessionIdentityPlugin,
     available: OnceCell<bool>,
 }
 
@@ -134,18 +132,7 @@ fn require_service_proxy(policy: &ProviderProxyPolicy) -> ExecutorResult<()> {
 
 impl OpenCodeRuntime {
     pub fn new(options: OpenCodeRuntimeOptions) -> Rc<Self> {
-        Self::new_with_process_tracker(
-            options,
-            TaskTracker::new(),
-            SessionIdentityPlugin::default(),
-        )
-    }
-
-    pub(super) fn new_with_process_tracker(
-        options: OpenCodeRuntimeOptions,
-        processes: TaskTracker,
-        plugin: SessionIdentityPlugin,
-    ) -> Rc<Self> {
+        let processes = TaskTracker::new();
         let logger: Rc<dyn AgentLogger> = options
             .logger
             .clone()
@@ -154,7 +141,7 @@ impl OpenCodeRuntime {
             .new_id
             .clone()
             .unwrap_or_else(|| Rc::new(|| uuid::Uuid::new_v4().to_string()));
-        let normalized = normalize_open_code_runtime_options(&options, &processes, &plugin);
+        let normalized = normalize_open_code_runtime_options(&options, &processes);
         Rc::new_cyclic(|weak: &Weak<Self>| {
             let endpoint = OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
                 assert_available: Rc::new({
@@ -294,7 +281,6 @@ impl OpenCodeRuntime {
                     Self::is_shutting_down,
                 ))),
                 processes,
-                plugin,
                 available: OnceCell::new(),
             }
         })
@@ -351,7 +337,6 @@ impl OpenCodeRuntime {
                 .await;
             runtime.close_instance();
             runtime.processes.wait().await;
-            runtime.plugin.close().await;
             let _ = send.send(());
         });
         shutdown.boxed_local()
@@ -520,12 +505,20 @@ impl OpenCodeRuntime {
         }
     }
 
-    fn assert_instance_current(&self, instance: &Rc<OpenCodeInstance>) -> ExecutorResult<()> {
-        if !self
-            .state
+    fn owns_instance(&self, instance: &Rc<OpenCodeInstance>) -> bool {
+        self.state
             .borrow()
             .instance()
             .is_some_and(|current| Rc::ptr_eq(current, instance))
+    }
+
+    fn assert_instance_current(&self, instance: &Rc<OpenCodeInstance>) -> ExecutorResult<()> {
+        if !self.owns_instance(instance)
+            || instance
+                .server
+                .as_ref()
+                .and_then(|server| server.exit_observed.as_ref())
+                .is_some_and(|observed| observed())
         {
             return Err(error(
                 "Error",
@@ -581,7 +574,7 @@ impl OpenCodeRuntime {
         if expected_exit {
             return;
         }
-        if self.assert_instance_current(instance).is_err() {
+        if !self.owns_instance(instance) {
             if self.instance().is_none() {
                 self.mark_available(None);
             }
@@ -729,7 +722,7 @@ impl OpenCodeRuntime {
         if let Some(signal) = &signal {
             signal.throw_if_aborted()?;
         }
-        if generation != self.generation() || self.assert_instance_current(&instance).is_err() {
+        if generation != self.generation() || !self.owns_instance(&instance) {
             return Ok(());
         }
         if let Some(outcome) = instance
@@ -750,7 +743,10 @@ impl OpenCodeRuntime {
     ) -> ExecutorResult<Rc<OpenCodeInstance>> {
         self.check_cached_proxy(acquisition).await?;
         let pending = match &self.state.borrow().server {
-            ServerState::Running(instance) => return Ok(instance.clone()),
+            ServerState::Running(instance) => {
+                self.assert_instance_current(instance)?;
+                return Ok(instance.clone());
+            }
             ServerState::Starting { startup, .. } => Some(startup.clone()),
             ServerState::Stopped => None,
         };

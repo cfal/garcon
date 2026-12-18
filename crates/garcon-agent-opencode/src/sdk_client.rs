@@ -1,7 +1,7 @@
-use std::error::Error;
+use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
-use futures::{TryStreamExt, stream::LocalBoxStream};
+use futures::{StreamExt, TryStreamExt, stream::LocalBoxStream};
 use garcon_base::errors::{ErrorInput, NamedError, error_message};
 use garcon_contract::provider_proxy::ProviderProxyPolicy;
 use garcon_interface::abort_signal::AbortSignal;
@@ -11,8 +11,8 @@ use garcon_js::{encode_uri_component, json::is_truthy};
 use garcon_outbound::provider_http::{self, Method, Response, StatusCode, header};
 use serde_json::{Map, Value, json};
 
-use super::sdk_result::OpenCodeSdkResult;
 use super::sse_events::read_sdk_events;
+use super::{managed_service::ManagedService, sdk_result::OpenCodeSdkResult};
 use crate::errors::{error, error_of};
 
 pub const PORTED_OPENCODE_SDK_VERSION: &str = "2.6.4";
@@ -30,6 +30,10 @@ pub trait OpenCodeClient {
 
     async fn global_events(&self, signal: &AbortSignal) -> ExecutorResult<OpenCodeEnvelopes>;
 
+    async fn verify(&self, signal: &AbortSignal) -> ExecutorResult<()> {
+        signal.throw_if_aborted()
+    }
+
     fn supports_config_providers(&self) -> bool;
     fn supports_move_session(&self) -> bool;
 
@@ -38,15 +42,42 @@ pub trait OpenCodeClient {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct OpenCodeSdkClient {
     base_url: String,
+    service: Option<Rc<ManagedService>>,
 }
 
 impl OpenCodeSdkClient {
+    pub(crate) fn managed(service: ManagedService) -> Self {
+        Self {
+            base_url: format!("{}/api", service.base_url),
+            service: Some(Rc::new(service)),
+        }
+    }
+
+    async fn headers(&self, json: bool) -> ExecutorResult<header::HeaderMap> {
+        let mut headers = if json {
+            provider_http::json_headers()
+        } else {
+            header::HeaderMap::new()
+        };
+        headers.insert(
+            header::ACCEPT_ENCODING,
+            header::HeaderValue::from_static("identity"),
+        );
+        if let Some(service) = &self.service {
+            service.check_registration().await?;
+            headers.insert(header::AUTHORIZATION, service.authorization.clone());
+        }
+        Ok(headers)
+    }
+
+    #[cfg(test)]
     pub fn new(base_url: &str) -> Self {
         Self {
             base_url: base_url.trim_end_matches('/').to_owned(),
+            service: None,
         }
     }
 }
@@ -233,11 +264,7 @@ impl OpenCodeClient for OpenCodeSdkClient {
         signal: &AbortSignal,
     ) -> ExecutorResult<OpenCodeSdkResult> {
         let BuiltRequest { method, url, body } = self.build_request(operation, parameters);
-        let headers = if body.is_some() {
-            provider_http::json_headers()
-        } else {
-            header::HeaderMap::new()
-        };
+        let headers = self.headers(body.is_some()).await?;
         let response = tokio::select! {
             biased;
             () = signal.token().cancelled() => Err(signal.abort_reason().into()),
@@ -255,11 +282,12 @@ impl OpenCodeClient for OpenCodeSdkClient {
     }
 
     async fn global_events(&self, signal: &AbortSignal) -> ExecutorResult<OpenCodeEnvelopes> {
-        let url = format!("{}/global/event", self.base_url);
+        let url = format!("{}/event", self.base_url);
+        let headers = self.headers(false).await?;
         let response = tokio::select! {
             biased;
             () = signal.token().cancelled() => return Err(signal.abort_reason().into()),
-            response = provider_http::send_with_proxy(&ProviderProxyPolicy::Direct, Method::GET, &url, header::HeaderMap::new(), None) => response?,
+            response = provider_http::send_with_proxy(&ProviderProxyPolicy::Direct, Method::GET, &url, headers, None) => response?,
         };
         let status = response.status();
         if !status.is_success() {
@@ -275,12 +303,51 @@ impl OpenCodeClient for OpenCodeSdkClient {
         if matches!(status, StatusCode::NO_CONTENT | StatusCode::RESET_CONTENT) {
             return Err(error("Error", "No body in SSE response"));
         }
-        Ok(read_sdk_events(
+        let mut connected = false;
+        let events = read_sdk_events(
             response
                 .bytes_stream()
                 .map_err(provider_http::interrupted_body_error),
             signal.clone(),
-        ))
+        )
+        .map(move |wire| {
+            let wire = wire?;
+            let invalid = || error("Error", "Invalid OpenCode event frame");
+            let kind = wire["type"].as_str().ok_or_else(invalid)?;
+            if kind == "server.connected" {
+                if connected || wire["data"]["stream"].as_str().is_none_or(str::is_empty) {
+                    return Err(invalid());
+                }
+                connected = true;
+            }
+            if !wire["data"].is_object()
+                || (kind != "server.heartbeat" && wire["id"].as_str().is_none_or(str::is_empty))
+            {
+                return Err(invalid());
+            }
+            Ok(json!({"payload":{"id":wire["id"], "type":kind,"properties":wire["data"]}}))
+        })
+        .boxed_local();
+        let mut events = events;
+        let Some(service) = self.service.clone() else {
+            return Ok(events);
+        };
+        let signal = signal.clone();
+        Ok(futures::stream::poll_fn(move |cx| {
+            let event = events.poll_next_unpin(cx);
+            if matches!(event, std::task::Poll::Ready(None | Some(Err(_)))) && !signal.aborted() {
+                service.disconnected.cancel();
+            }
+            event
+        })
+        .boxed_local())
+    }
+
+    async fn verify(&self, signal: &AbortSignal) -> ExecutorResult<()> {
+        if let Some(service) = &self.service {
+            service.verify(signal).await?;
+        }
+        signal.throw_if_aborted()
     }
 
     fn supports_config_providers(&self) -> bool {

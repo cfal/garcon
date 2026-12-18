@@ -14,7 +14,6 @@ use super::{
         instance_lifecycle::{OpenCodeServer, OpenCodeServerTermination},
         runtime_types::{OpenCodeExecutionRequest, OpenCodeResumeRequest, OpenCodeStartRequest},
         sdk_client::{OpenCodeEnvelopes, OpenCodeSdkClient},
-        sse_events::{SseEvent, stream_global_events},
     },
     *,
 };
@@ -399,70 +398,34 @@ fn runtime_with_options(
 }
 
 #[tokio::test]
-async fn registers_confirmation_before_reading_the_buffered_delivery_event() {
-    let endpoint = InstanceFixture::new(true);
-    let runtime = runtime_with_options(
-        &[&endpoint],
-        OpenCodeRuntimeOptions {
-            new_id: Some(Rc::new(|| "buffered".to_owned())),
-            ..Default::default()
-        },
-    );
-    let (send, receive) = mpsc::unbounded_channel();
-    send.send(json!({"payload": {"type": "server.connected"}}))
-        .unwrap();
-    send.send(json!({"payload": {"type": "tui.toast.show", "properties": {
-        "message": "garcon-event-stream-readiness-buffered"
-    }}}))
-    .unwrap();
-    endpoint.client.events.set(Some(receive));
-
-    let (deliver, receive) = oneshot::channel::<SseEvent>();
-    let receive = Rc::new(Cell::new(Some(receive)));
-    let confirmation = Rc::new(Cell::new(None));
-    let signal = AbortSignal::new();
-    let mut events = stream_global_events(endpoint.client.as_ref(), &signal, {
-        let confirmation = confirmation.clone();
-        let client = endpoint.client.clone();
-        let receive = receive.clone();
-        let signal = signal.clone();
-        move || {
-            confirmation.set(Some(runtime.clone().confirm_event_delivery(
-                ConfirmEventDeliveryInput {
-                    client: client.clone(),
-                    directory: None,
-                    signal: signal.clone(),
-                    wait_for_event: Rc::new({
-                        let receive = receive.clone();
-                        move |matches, _| {
-                            let receive = receive.take().expect("registered once");
-                            async move {
-                                let event = receive.await?;
-                                assert!(matches(&event), "unexpected readiness echo");
-                                Ok(event)
-                            }
-                            .boxed_local()
-                        }
-                    }),
-                },
-            )));
-        }
-    })
-    .await
-    .unwrap();
-    let event = events
-        .next()
-        .now_or_never()
-        .expect("no scheduling hop")
-        .unwrap()
-        .unwrap();
-    assert!(
-        receive.take().is_none(),
-        "waiter was not registered synchronously"
-    );
-    deliver.send(event).unwrap();
-    confirmation.take().expect("confirmation").await.unwrap();
-    assert!(endpoint.client.calls.borrow().is_empty());
+async fn confirms_stream_identity_without_modifying_the_shared_service() {
+    let fixture = InstanceFixture::new(true);
+    let runtime = runtime(&[&fixture]);
+    let input = || ConfirmEventDeliveryInput {
+        client: fixture.client.clone(),
+        directory: None,
+        signal: AbortSignal::new(),
+        wait_for_event: Rc::new(|_, _| panic!("unexpected event round trip")),
+    };
+    LocalSet::new()
+        .run_until(async {
+            runtime.get_client().await.unwrap();
+            runtime
+                .clone()
+                .confirm_event_delivery(input())
+                .await
+                .unwrap();
+            runtime.close_instance();
+            assert!(
+                runtime
+                    .clone()
+                    .confirm_event_delivery(input())
+                    .await
+                    .is_err()
+            );
+            assert!(fixture.client.calls.borrow().is_empty());
+        })
+        .await;
 }
 
 fn request(publish: impl Fn(AgentRuntimeEvent) + 'static) -> OpenCodeStartRequest {

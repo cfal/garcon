@@ -221,9 +221,9 @@ cat "$log"
 grep -Fxq 'test app_server::client::tests::app_server_exit_sweeps_descendants ... ok' "$log"
 grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
 log="$RUNNER_TEMP/opencode-custody.log"
-cargo test --locked -p garcon-agent-opencode --lib server_instance::server_exit_sweeps_descendants -- --exact >"$log" 2>&1 || { cat "$log"; exit 1; }
+cargo test --locked -p garcon-agent-opencode --lib server_instance::disconnect_preserves_the_shared_service -- --exact >"$log" 2>&1 || { cat "$log"; exit 1; }
 cat "$log"
-grep -Fxq 'test server_instance::server_exit_sweeps_descendants ... ok' "$log"
+grep -Fxq 'test server_instance::disconnect_preserves_the_shared_service ... ok' "$log"
 grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"`;
   expect(jobs['windows-smoke'].steps.filter(step => step.if === undefined
     && step.shell === 'bash' && step.run?.trimEnd() === commands)).toHaveLength(1);

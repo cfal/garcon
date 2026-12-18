@@ -1277,6 +1277,7 @@ name = "garcon-agent-opencode"
 version = "0.5.1"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "futures",
  "garcon-agents-common",
  "garcon-base",
@@ -1287,13 +1288,13 @@ dependencies = [
  "garcon-outbound",
  "garcon-test-doubles",
  "indexmap",
- "proptest",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "url",
  "uuid",
 ]
 

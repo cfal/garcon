@@ -338,13 +338,13 @@ async fn transport_rejects_exact_html_content_type_before_decoding() {
 }
 
 #[tokio::test]
-async fn global_stream_filters_sync_and_publishes_only_after_connected() {
+async fn global_stream_requires_a_subscription_and_preserves_heartbeats() {
     let body = concat!(
         ": comment\n\n",
-        "data: {\"payload\":{\"type\":\"sync\"}}\n\n",
-        "data: {\"payload\":{\"type\":\"server.connected\"}}\n\n",
-        "id: wire-id\ndata: {\"payload\":\ndata: {\"type\":\"session.status\",\"id\":\"payload-id\"}}\n\n",
-        "data: {\"payload\":{\"type\":\"incomplete\"}}",
+        "data: {\"id\":\"evt_first\",\"type\":\"server.connected\",\"data\":{\"stream\":\"sub\"}}\n\n",
+        ": heartbeat\n\n",
+        "id: wire-id\ndata: {\"type\":\"session.status\",\ndata: \"id\":\"payload-id\",\"data\":{}}\n\n",
+        "data: {\"type\":\"incomplete\"}",
     );
     let (client, received) = serve_once("200 OK", Some("text/event-stream"), body).await;
     let connected = Rc::new(Cell::new(0));
@@ -355,6 +355,10 @@ async fn global_stream_filters_sync_and_publishes_only_after_connected() {
     .await
     .expect("open global stream");
     assert_eq!(connected.get(), 0);
+    assert_eq!(
+        events.next().await.unwrap().unwrap().kind,
+        "server.heartbeat"
+    );
     let event = events
         .next()
         .await
@@ -377,7 +381,7 @@ async fn global_stream_filters_sync_and_publishes_only_after_connected() {
         received
             .await
             .expect("observed request")
-            .starts_with("GET /global/event HTTP/1.1\r\n")
+            .starts_with("GET /event HTTP/1.1\r\n")
     );
 }
 
@@ -386,7 +390,7 @@ async fn valid_global_event_before_connected_fails_the_stream() {
     let (client, received) = serve_once(
         "200 OK",
         Some("text/event-stream"),
-        "data: {\"payload\":{\"type\":\"session.status\"}}\n\n",
+        "data: {\"id\":\"evt_first\",\"type\":\"session.status\",\"data\":{}}\n\n",
     )
     .await;
     let mut events = stream_global_events(&client, &AbortSignal::new(), || {

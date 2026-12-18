@@ -7,7 +7,6 @@ use garcon_agent_opencode::compaction_routing::{
     OpenCodeCompactionPartRouteInput, adopt_open_code_compaction_part_route,
     compaction_boundary_row, compaction_event_trigger,
 };
-use garcon_agent_opencode::jsonc;
 use garcon_agent_opencode::model_catalog::{
     configured_providers_from_result, connected_providers_from_list_result, models_from_providers,
 };
@@ -26,10 +25,6 @@ use garcon_agent_opencode::sdk_result::{
     has_open_code_result_error, is_open_code_not_found_result, open_code_result_error_message,
     throw_open_code_result_error, with_open_code_request_scope,
 };
-use garcon_agent_opencode::server_instance::{
-    ServerEnvironment, build_open_code_server_env, merge_open_code_config_content,
-};
-use garcon_agent_opencode::session_identity_plugin::path_to_file_url;
 use garcon_agent_opencode::sse_events::{
     OpenCodeSessionRetryStatus, SseEvent, extract_session_id, extract_text_parts,
     is_open_code_compaction_assistant, is_open_code_compaction_continuation_part,
@@ -61,8 +56,8 @@ use garcon_contract::chat_command_contracts::{
 use garcon_contract::chat_message_coercion::as_ask_user_questions;
 use garcon_contract::chat_types::CompactionTrigger;
 use garcon_interface::native_message_source::get_native_message_source;
+use garcon_js::ManualClock;
 use garcon_js::json::is_truthy;
-use garcon_js::{ManualClock, OptionalNullable};
 use serde_json::{Map, Value, json};
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases");
@@ -311,103 +306,6 @@ fn opencode_auth_cases_match() {
                 let runtime = RecordedRuntime(&state);
                 Ok(message_value(&get_open_code_auth_status(Some(&runtime))))
             }
-            _ => Err(CaseError::unhandled(function)),
-        },
-    );
-}
-
-fn environment(state: &Map<String, Value>) -> ServerEnvironment {
-    state
-        .iter()
-        .map(|(key, value)| {
-            let value = match value {
-                Value::String(value) => OptionalNullable::some(value.clone()),
-                Value::Null => OptionalNullable::NULL,
-                _ => OptionalNullable::ABSENT,
-            };
-            (key.clone(), value)
-        })
-        .collect()
-}
-
-fn environment_value(environment: &ServerEnvironment) -> Value {
-    let mut state = Map::new();
-    for (key, value) in environment {
-        let value = match value.as_option() {
-            Some(value) => Value::String(value.clone()),
-            None if value.is_null() => Value::Null,
-            None => markers::undefined(),
-        };
-        state.insert(key.clone(), value);
-    }
-    javascript_object(state)
-}
-
-#[test]
-fn server_instance_cases_match() {
-    replay(
-        format!("{CASES}/server-instance"),
-        |function, args| match function {
-            "mergeOpenCodeConfigContent" => merge_open_code_config_content(
-                string_argument(function, args.first())?,
-                &text_arg(function, args, 1)?,
-            )
-            .map(Value::String)
-            .map_err(|failure| plain_error(function, failure)),
-            "buildOpenCodeServerEnv" => {
-                let base_env = environment(&object(function, args, 0)?);
-                build_open_code_server_env(
-                    Some(&base_env),
-                    &text_arg(function, args, 1)?,
-                    string_argument(function, args.get(2))?,
-                )
-                .map(|built| environment_value(&built))
-                .map_err(|failure| plain_error(function, failure))
-            }
-            _ => Err(CaseError::unhandled(function)),
-        },
-    );
-}
-
-#[test]
-fn jsonc_cases_match() {
-    replay(format!("{CASES}/jsonc"), |function, args| match function {
-        "parseJsonc" => {
-            let (parsed, errors) = jsonc::parse(
-                &text_arg(function, args, 0)?,
-                jsonc::ParseOptions {
-                    disallow_comments: false,
-                    allow_trailing_comma: true,
-                    allow_empty_content: false,
-                },
-            );
-            Ok(json!({
-                "count": errors.len(),
-                "first": errors.first().map_or(Value::Null, |first| json!({
-                    "offset": first.offset,
-                    "length": first.length,
-                    "code": first.code.name(),
-                })),
-                "hasValue": parsed.is_some(),
-                "value": parsed.map_or_else(markers::undefined, |parsed| {
-                    let mut value = parsed;
-                    garcon_js::json::normalize(&mut value);
-                    value
-                }),
-            }))
-        }
-        _ => Err(CaseError::unhandled(function)),
-    });
-}
-
-#[test]
-fn node_url_cases_match() {
-    replay(
-        format!("{CASES}/node-url"),
-        |function, args| match function {
-            "fileUrl" => Ok(Value::String(path_to_file_url(&text_arg(
-                function, args, 0,
-            )?))),
             _ => Err(CaseError::unhandled(function)),
         },
     );
