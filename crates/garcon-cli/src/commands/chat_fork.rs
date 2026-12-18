@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::{
     client::{GarconClient, GarconClientError},
     commands::receipt_poller::{
-        ReceiptPollerDependencies, SystemReceiptPollerDependencies, poll_turn_receipt,
+        ReceiptPollerDependencies, SystemReceiptPollerDependencies, poll_accepted_turn,
     },
     errors::{CliError, CliErrorPhase, CliExitCode, argument_error},
 };
@@ -158,16 +158,7 @@ pub(crate) async fn settle_fork_run(
     signal: Option<&CancellationToken>,
     poller: &dyn ReceiptPollerDependencies,
 ) -> Result<ForkRunResult, GarconClientError> {
-    let turn = &accepted.accepted;
-    let turn_receipt = poll_turn_receipt(
-        client,
-        turn.chat_id.as_str(),
-        &turn.turn_id,
-        &turn.client_request_id,
-        signal,
-        poller,
-    )
-    .await?;
+    let turn_receipt = poll_accepted_turn(client, &accepted.accepted, signal, poller).await?;
     Ok(ForkRunResult {
         source_chat_id,
         accepted,

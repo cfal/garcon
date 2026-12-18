@@ -32,8 +32,14 @@ start and resume wait for the accepted turn. start-async and resume-async return
 fork creates a whole-chat fork. With a message it atomically creates the fork and
 starts its first turn; fork-async returns after that turn is accepted.
 The selected permission mode may allow the agent to edit files and run tools.
-resume-async inherits the chat's saved execution settings, so it may edit files
-or run tools. Use - as the message to read UTF-8 text from stdin. stop uses the same command as the SPA
+resume-async inherits saved permissions, including manualBypass and bypassPermissions.
+Same-agent resume requires explicit --permissions to start with either saved bypass mode.
+Through an executor gateway both commands need an in-scope chat, Chat metadata,
+Transcripts and Execution (Start and resume). Steering and polling receipts also
+need Control (Control running chats). If polling fails on the same controller,
+execution may continue. Inspect the accepted chat and turn IDs on stderr
+before resubmitting.
+Use - as the message to read UTF-8 text from stdin. stop uses the same command as the SPA
 Stop button and interrupts the active turn. If queued messages exist, stop
 pauses the queue; resume it in Garcon before sending a new direct turn.
 add-row appends one durable presentation-only CLI row to chat history.
@@ -178,7 +184,7 @@ Options:
   --message-style <style>      Style this CLI user message: info, notice, error, or custom
   --color <light[,dark]>       Custom six-digit hex accent; one value applies to both themes
   --tag <name>                 Add a tag; repeatable. New chats always receive cli
-  --allow-steer                With resume-async, steer the active turn when busy; never queues
+  --allow-steer                With resume-async, try Steer only after Run returns SESSION_BUSY. Never queues.
   --allow-handoff-fork         Allow a frozen-ledger fork when native forking is unavailable
   --run <run-id>               Exact permission request run fence
   --server-instance <id>       Exact permission request server-instance fence

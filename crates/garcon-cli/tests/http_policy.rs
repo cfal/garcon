@@ -1,11 +1,17 @@
 use std::{path::Path, process::ExitCode, time::Duration};
 
-use garcon_cli::client::{
-    GarconClient, GarconClientError,
-    discovery::{RuntimeDiscoveryOptions, discover_runtime},
+use garcon_cli::{
+    client::{
+        GarconClient, GarconClientError,
+        discovery::{RuntimeDiscoveryOptions, discover_runtime},
+    },
+    commands::consultation::{
+        ConsultationDependencies, ConsultationInvocation, ResumeInvocation, settle_consultation,
+    },
+    errors::{CliErrorPhase, CliExitCode},
 };
 use garcon_contract::{
-    chat_tags_contracts::SetChatTagsRequest, cli_runtime_paths::RuntimeSelection,
+    chat_id::ChatId, chat_tags_contracts::SetChatTagsRequest, cli_runtime_paths::RuntimeSelection,
     executors::UpdateExecutorRequest,
 };
 use garcon_ipc::{Endpoint, RuntimeKind};
@@ -189,6 +195,34 @@ async fn probe_mutations(config_dir: &str) {
 
 async fn probe_receipt_errors(config_dir: &str) {
     let client = discover(config_dir).await.unwrap();
+    let invocation = ResumeInvocation {
+        chat_id: ChatId::parse_str("1785337200123456").unwrap(),
+        agent_id: None,
+        model_selection: None,
+        modes: Default::default(),
+        options: Default::default(),
+    };
+    let mut accepted = None;
+    let result = settle_consultation(
+        ConsultationInvocation::Resume(&invocation),
+        "Synthetic prompt",
+        &client,
+        None,
+        &ConsultationDependencies::default(),
+        |turn| {
+            accepted = Some((turn.chat_id.clone(), turn.turn_id.clone()));
+            Ok(())
+        },
+    )
+    .await;
+    assert_eq!(accepted, Some((invocation.chat_id, "turn-1".into())));
+    let Err(GarconClientError::Http(denied)) = result else {
+        panic!("expected receipt denial after acceptance");
+    };
+    assert_eq!(denied.status, 403);
+    assert_eq!(denied.error_code.as_deref(), Some("CLI_ACCESS_DENIED"));
+    assert_eq!(denied.diagnostic.phase, CliErrorPhase::Authentication);
+    assert_eq!(denied.diagnostic.exit_code, CliExitCode::ConnectionFailure);
     for (turn, expected_delay) in [("retry-seconds", 3_000), ("retry-cap", 5_000)] {
         let error = client
             .get_turn_receipt("1785337200123456", turn, None)

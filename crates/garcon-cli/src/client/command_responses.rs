@@ -36,7 +36,10 @@ fn parse_accepted_response(value: &Value) -> Result<AgentTurnAcknowledgement, Cl
         command_type: accepted.command_type,
         client_request_id: accepted.client_request_id,
         chat_id: accepted.chat_id.ok_or_else(acceptance_error)?,
-        turn_id: accepted.turn_id.ok_or_else(acceptance_error)?,
+        turn_id: accepted
+            .turn_id
+            .filter(|id| !garcon_js::trim(id).is_empty())
+            .ok_or_else(acceptance_error)?,
         status: accepted.status,
         accepted_at: accepted.accepted_at,
         tag_mutation: accepted.tag_mutation,

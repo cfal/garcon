@@ -204,6 +204,15 @@ async fn retries_unpublished_admission_failure_without_dispatching_a_duplicate()
 
 #[tokio::test]
 async fn forwarded_direct_run_reports_owned_execution_before_inherited_bypass_denial() {
+    for mode in [
+        PermissionMode::BypassPermissions,
+        PermissionMode::ManualBypass,
+    ] {
+        assert_forwarded_bypass_precedence(mode).await;
+    }
+}
+
+async fn assert_forwarded_bypass_precedence(mode: PermissionMode) {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -215,7 +224,7 @@ async fn forwarded_direct_run_reports_owned_execution_before_inherited_bypass_de
                 .update_chat_flushed(
                     CHAT,
                     ChatRegistryPatch {
-                        permission_mode: Some(PermissionMode::BypassPermissions),
+                        permission_mode: Some(mode),
                         ..Default::default()
                     },
                 )
@@ -311,22 +320,25 @@ async fn forwarded_direct_run_reports_owned_execution_before_inherited_bypass_de
             let duplicate = submit(prior.clone(), allow.clone()).await.unwrap();
             assert_eq!(duplicate.accepted.status, CommandStatus::Duplicate);
             assert_eq!(duplicate.accepted.turn_id, "original-turn");
-            let conflict = submit(
+            for changed in [
+                AgentRunCommandRequest {
+                    permission_fallback_policy: None,
+                    ..prior.clone()
+                },
                 AgentRunCommandRequest {
                     command: "different prompt".into(),
                     ..prior
                 },
-                allow.clone(),
-            )
-            .await
-            .unwrap_err();
-            assert_eq!(
-                conflict
-                    .downcast_ref::<CommandValidationError>()
-                    .unwrap()
-                    .code,
-                ErrorCode::IDEMPOTENCY_CONFLICT
-            );
+            ] {
+                let conflict = submit(changed, allow.clone()).await.unwrap_err();
+                assert_eq!(
+                    conflict
+                        .downcast_ref::<CommandValidationError>()
+                        .unwrap()
+                        .code,
+                    ErrorCode::IDEMPOTENCY_CONFLICT
+                );
+            }
 
             queue
                 .release_transcript_snapshot(&reservation)
