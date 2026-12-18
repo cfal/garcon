@@ -20,7 +20,6 @@ garcon-interface.workspace = true
 garcon-js.workspace = true
 indexmap.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 uuid.workspace = true
@@ -28,3 +27,4 @@ uuid.workspace = true
 [dev-dependencies]
 garcon-agents-acp = { workspace = true, features = ["test-support"] }
 garcon-test-doubles.workspace = true
+tempfile.workspace = true

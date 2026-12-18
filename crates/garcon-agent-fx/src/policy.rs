@@ -3,11 +3,10 @@ use std::{error::Error, rc::Rc};
 use async_trait::async_trait;
 
 use garcon_agents_acp::{
-    client::AcpClient,
     config_options::{config_option_choices, config_option_value, find_config_option},
     policy::{
-        AcpAgentPolicy, AcpPrompt, AcpSessionConfigurationContext, AcpSessionStatePatch,
-        AcpTerminalStatus, explicit_acp_model,
+        AcpAgentPolicy, AcpPrompt, AcpResumeStrategy, AcpSessionConfigurationContext,
+        AcpSessionStatePatch, AcpTerminalStatus, explicit_acp_model,
     },
     runtime_types::AcpExecutionRequest,
 };
@@ -27,17 +26,8 @@ use garcon_interface::{
 use garcon_js::trim;
 use serde_json::{Value, json};
 
-use crate::config::{FX_AGENT_ID, child_environment, integration_error};
+use crate::config::{FX_AGENT_ID, acp_args, child_environment, integration_error};
 use crate::status::{FxProbes, parse_fx_version};
-
-pub(crate) const FX_THINKING_MODES: &[ThinkingMode] = &[
-    ThinkingMode::None,
-    ThinkingMode::Low,
-    ThinkingMode::Medium,
-    ThinkingMode::High,
-    ThinkingMode::Xhigh,
-    ThinkingMode::Max,
-];
 
 const ASK_PERMISSION_MODE: &str = "ask";
 const FX_AGENT_NAME: &str = "fx";
@@ -46,7 +36,7 @@ const MODEL_OPTION: &str = "model";
 const EFFORT_OPTION: &str = "effort";
 const UNNAMED_MODEL: &str = "the current model";
 
-pub(crate) struct FxTerminalStatus;
+struct FxTerminalStatus;
 
 impl AcpTerminalStatus for FxTerminalStatus {
     fn failure_reason(&self, result: &Value) -> Option<String> {
@@ -66,7 +56,7 @@ impl AcpTerminalStatus for FxTerminalStatus {
     }
 }
 
-pub(crate) fn fx_session_permission_mode(options: &Value) -> Option<&str> {
+fn fx_session_permission_mode(options: &Value) -> Option<&str> {
     let mode = find_config_option(options, MODE_OPTION)?;
     let current = config_option_value(mode)?;
     let choice = mode
@@ -177,28 +167,17 @@ fn unsupported_effort(level: &str, model: &str) -> Box<dyn Error> {
 }
 
 async fn set_option(
-    client: &AcpClient,
-    session_id: &str,
+    context: &AcpSessionConfigurationContext<'_>,
     id: &str,
     value: &str,
 ) -> ExecutorResult<Value> {
-    let result = client
-        .set_session_config_option(session_id, id, value)
-        .await;
-    let result = match result {
-        Ok(result) => result,
-        Err(error) => {
-            client.close();
-            return Err(error);
-        }
-    };
-    match session_options(result.get("configOptions")) {
-        Ok(options) => Ok(options.clone()),
-        Err(error) => {
-            client.close();
-            Err(error)
-        }
-    }
+    let result = context
+        .client
+        .set_session_config_option(&context.session_id, id, value)
+        .await?;
+    let options = session_options(result.get("configOptions"))?;
+    verify_ask_mode(options)?;
+    Ok(options.clone())
 }
 
 fn verify_fx_initialize(initialized: Option<&Value>) -> ExecutorResult<()> {
@@ -215,9 +194,7 @@ fn verify_fx_initialize(initialized: Option<&Value>) -> ExecutorResult<()> {
     let version = info
         .and_then(|info| info.get("version"))
         .and_then(Value::as_str);
-    if name != Some(FX_AGENT_NAME)
-        || !version.is_some_and(|version| parse_fx_version(version).is_some())
-    {
+    if name != Some(FX_AGENT_NAME) || version.and_then(parse_fx_version).is_none() {
         return Err(integration_error(
             Code::BINARY_NOT_FOUND,
             "The initialized ACP agent is not a supported Vercel fx binary.",
@@ -274,51 +251,58 @@ impl AgentSessionConfigurationUpdates for FxSessionConfiguration {
     }
 }
 
-async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> ExecutorResult<()> {
+async fn configure_model(context: &AcpSessionConfigurationContext<'_>) -> ExecutorResult<Value> {
     verify_fx_initialize(context.client.initialize_result().as_ref())?;
-    require_default_permission_mode(context.request.permission_mode)?;
-    let mut options = session_options(context.config_options.as_ref())?.clone();
-    verify_ask_mode(&options)?;
+    let options = session_options(context.config_options.as_ref())?;
+    verify_ask_mode(options)?;
     let requested_model = explicit_acp_model(Some(&context.request.model))
         .or(context.agent_default_model_id.as_deref());
-    let model = model_selection(&options, requested_model)?;
-    if let Some(model) = model {
-        let updated = set_option(&context.client, &context.session_id, MODEL_OPTION, model).await?;
-        (context.apply_state)(AcpSessionStatePatch {
-            config_options: Some(updated.clone()),
-            ..Default::default()
-        });
-        confirm_model(&updated, model)?;
-        options = updated;
+    let Some(model) = model_selection(options, requested_model)? else {
+        return Ok(options.clone());
+    };
+    let updated = set_option(context, MODEL_OPTION, model).await?;
+    confirm_model(&updated, model)?;
+    Ok(updated)
+}
+
+async fn configure_effort(
+    context: &AcpSessionConfigurationContext<'_>,
+    effort: &str,
+    expected_model: &str,
+) -> ExecutorResult<Value> {
+    let updated = set_option(context, EFFORT_OPTION, effort).await?;
+    confirm_effort(&updated, effort)?;
+    if session_model(&updated) != expected_model {
+        return Err(integration_error(
+            Code::PROVIDER_FAILURE,
+            format!("fx changed the effective model while applying {effort} reasoning effort."),
+        ));
     }
-    verify_ask_mode(&options)?;
-    let expected_model = session_model(&options).to_owned();
-    let effort = effort_selection(&options, context.request.thinking_mode)?;
-    if let Some(effort) = effort {
-        let updated =
-            set_option(&context.client, &context.session_id, EFFORT_OPTION, effort).await?;
-        (context.apply_state)(AcpSessionStatePatch {
-            config_options: Some(updated.clone()),
-            ..Default::default()
-        });
-        confirm_effort(&updated, effort)?;
-        verify_ask_mode(&updated)?;
-        if session_model(&updated) != expected_model.as_str() {
-            return Err(integration_error(
-                Code::PROVIDER_FAILURE,
-                format!("fx changed the effective model while applying {effort} reasoning effort."),
-            ));
-        }
-        options = updated;
-    }
+    Ok(updated)
+}
+
+async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> ExecutorResult<()> {
+    require_default_permission_mode(context.request.permission_mode)?;
+    let options = configure_model(&context)
+        .await
+        .inspect_err(|_| context.client.close())?;
     (context.apply_state)(AcpSessionStatePatch {
-        config_options: Some(options),
+        config_options: Some(options.clone()),
         ..Default::default()
     });
+    if let Some(effort) = effort_selection(&options, context.request.thinking_mode)? {
+        let updated = configure_effort(&context, effort, session_model(&options))
+            .await
+            .inspect_err(|_| context.client.close())?;
+        (context.apply_state)(AcpSessionStatePatch {
+            config_options: Some(updated),
+            ..Default::default()
+        });
+    }
     Ok(())
 }
 
-pub(crate) fn fx_prompt(command: &str, images: &[AgentAttachment]) -> ExecutorResult<AcpPrompt> {
+fn fx_prompt(command: &str, images: &[AgentAttachment]) -> ExecutorResult<AcpPrompt> {
     if !images.is_empty() {
         return Err(integration_error(
             Code::OPERATION_UNSUPPORTED,
@@ -344,9 +328,10 @@ pub(crate) fn create_fx_acp_policy(probes: Rc<FxProbes>) -> AcpAgentPolicy {
     policy.proxy = Rc::clone(&probes.config.proxy);
     policy.command = Rc::new(move || {
         let probes = Rc::clone(&probes);
-        Box::pin(async move { probes.binary(None).await })
+        Box::pin(async move { probes.status(None).await.map(|(binary, _)| binary) })
     });
-    policy.args = Some(vec!["acp".into(), "--ask".into()]);
+    policy.args = Some(acp_args());
+    policy.resume_strategy = AcpResumeStrategy::AfterChildExit;
     policy.steering_delivery = Some(crate::steering::fx_steering());
     policy.terminal_status = Some(Rc::new(FxTerminalStatus));
     policy.client_capabilities = Some(json!({}));
@@ -357,8 +342,9 @@ pub(crate) fn create_fx_acp_policy(probes: Rc<FxProbes>) -> AcpAgentPolicy {
             request.images.as_deref().unwrap_or_default(),
         )
     }));
-    policy.build_env = Some(Rc::new(|request| child_environment(&request.env_overrides)));
-    policy.resolve_native_path = Some(Rc::new(create_fx_native_path));
+    policy.build_env = Some(Rc::new(|request| {
+        Ok(child_environment(&request.env_overrides))
+    }));
     policy
 }
 
@@ -367,33 +353,28 @@ mod tests {
     use std::{cell::RefCell, collections::BTreeMap};
 
     use garcon_agents_acp::{
-        client::AcpClientOptions,
+        agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
+        client::{AcpClient, AcpClientOptions},
         policy::{
             AcpAbortStrategy, ApplySessionState, child_environment_for, native_path_for, prompt_for,
         },
         protocol::garcon_initialize_params,
+        runtime_types::AcpResumeRequest,
         testing::{FakeAcpControl, FakeAcpProcess},
         transport::{AcpSpawnSpec, AcpTransport, AcpTransportOptions},
     };
     use garcon_agents_common::execution::runtime_events::runtime_operation;
     use garcon_contract::agent_execution::AgentAttachmentKind;
-    use garcon_interface::{
-        errors::AgentIntegrationError, host::AgentEnvironmentReader, resources::ExecutorResult,
-    };
+    use garcon_interface::errors::AgentIntegrationError;
 
     use super::*;
     use crate::config::FxConfig;
 
-    struct Environment;
-
-    impl AgentEnvironmentReader for Environment {
-        fn get(&self, _: &str) -> ExecutorResult<Option<String>> {
-            Ok(None)
-        }
-    }
+    use garcon_test_doubles::TestEnvironment;
 
     fn policy() -> AcpAgentPolicy {
-        create_fx_acp_policy(Rc::new(FxProbes::new(FxConfig::new(Rc::new(Environment)))))
+        let config = FxConfig::new(Rc::new(TestEnvironment::default()));
+        create_fx_acp_policy(Rc::new(FxProbes::new(config)))
     }
 
     fn request(command: &str, images: Vec<AgentAttachment>) -> AcpExecutionRequest {
@@ -521,6 +502,150 @@ mod tests {
         request.model = model.to_owned();
         request.thinking_mode = thinking_mode;
         request
+    }
+
+    fn runtime_options() -> AcpAgentRuntimeOptions {
+        AcpAgentRuntimeOptions {
+            converter: Rc::new(crate::converter::FxAcpEventConverter::default()),
+            create_transport: None,
+            logger: None,
+            cancel_settle_timeout_ms: None,
+            steer_decision_timeout_ms: None,
+            clock: None,
+            new_permission_id: None,
+        }
+    }
+
+    fn resume(execution: AcpExecutionRequest) -> AcpResumeRequest {
+        AcpResumeRequest {
+            agent_session_id: "native-1".into(),
+            native_path: None,
+            execution,
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn start_and_resume_reject_a_foreign_versioned_program_before_acp() {
+        use garcon_agents_acp::runtime_types::AcpStartRequest;
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let binary = directory.path().join("fx");
+                fs::write(
+                    &binary,
+                    r#"#!/bin/sh
+echo "$1" >> "$0.calls"
+echo 20.0.2
+"#,
+                )
+                .unwrap();
+                fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+                let environment = TestEnvironment::new([(
+                    crate::config::FX_BINARY_VARIABLE,
+                    binary.to_string_lossy().into_owned(),
+                )]);
+                let probes = Rc::new(FxProbes::new(FxConfig::new(Rc::new(environment))));
+                let runtime =
+                    AcpAgentRuntime::new(create_fx_acp_policy(probes.clone()), runtime_options());
+                probes.attach(runtime.shutdown_scope());
+                let execution = || {
+                    let mut request = configuration_request("default", ThinkingMode::None);
+                    request.project_path = directory.path().to_string_lossy().into_owned();
+                    request
+                };
+                assert!(
+                    runtime
+                        .start_session(AcpStartRequest {
+                            execution: execution(),
+                            on_session_activated: None,
+                        })
+                        .await
+                        .is_err()
+                );
+                assert!(runtime.run_turn(resume(execution())).await.is_err());
+                runtime.shutdown().await.unwrap();
+                let calls = fs::read_to_string(directory.path().join("fx.calls")).unwrap();
+                assert_eq!(
+                    calls.lines().filter(|line| *line == "acp").count(),
+                    0,
+                    "{calls}"
+                );
+                assert_eq!(calls.lines().filter(|line| *line == "status").count(), 2);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn rejected_resume_retires_the_child_and_retries_with_a_fresh_owner() {
+        tokio::task::LocalSet::new()
+            .run_until(tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                async {
+                    let (first, rejected) = FakeAcpProcess::create();
+                    let (second, accepted) = FakeAcpProcess::create();
+                    let processes = Rc::new(RefCell::new([first, second].into_iter()));
+                    let mut policy = policy();
+                    policy.command = Rc::new(|| Box::pin(async { Ok("synthetic-fx".into()) }));
+                    let runtime = AcpAgentRuntime::new(
+                        policy,
+                        AcpAgentRuntimeOptions {
+                            create_transport: Some(Rc::new(move || {
+                                let processes = processes.clone();
+                                AcpTransport::new(AcpTransportOptions {
+                                    spawn: Some(Rc::new(move |_| {
+                                        processes
+                                            .borrow_mut()
+                                            .next()
+                                            .ok_or_else(|| "unexpected spawn".into())
+                                    })),
+                                    ..Default::default()
+                                })
+                            })),
+                            ..runtime_options()
+                        },
+                    );
+                    for (peer, mode) in [(&rejected, "auto"), (&accepted, "ask")] {
+                        let request = resume(configuration_request("default", ThinkingMode::None));
+                        let (result, ()) = tokio::join!(runtime.run_turn(request), async {
+                            let init = next_request(peer, 0).await;
+                            respond(
+                                peer,
+                                &init,
+                                json!({
+                                    "protocolVersion": 1,
+                                    "agentInfo": {"name": "fx", "version": "0.0.20"},
+                                    "agentCapabilities": {
+                                        "_meta": {"fx": {"steering": true}},
+                                        "sessionCapabilities": {"resume": {}}
+                                    }
+                                }),
+                            );
+                            let resumed = next_request(peer, 2).await;
+                            assert_eq!(resumed["method"], "session/resume");
+                            assert_eq!(resumed["params"]["sessionId"], "native-1");
+                            respond(peer, &resumed, json!({"configOptions": options(mode)}));
+                            if mode == "ask" {
+                                let prompt = next_request(peer, 3).await;
+                                assert_eq!(prompt["method"], "session/prompt");
+                                respond(peer, &prompt, json!({"stopReason": "end_turn"}));
+                            }
+                        });
+                        if mode == "ask" {
+                            result.unwrap();
+                        } else {
+                            assert!(result.unwrap_err().to_string().contains("ask mode"));
+                            assert_eq!(peer.written().len(), 3);
+                            assert_eq!(peer.kills().len(), 1);
+                        }
+                    }
+                    runtime.shutdown().await.unwrap();
+                },
+            ))
+            .await
+            .unwrap();
     }
 
     fn code(error: &(dyn Error + 'static)) -> Option<Code> {
@@ -911,6 +1036,7 @@ mod tests {
         );
         assert_eq!(policy.client_capabilities, Some(json!({})));
         assert_eq!(policy.abort_strategy, AcpAbortStrategy::Cancel);
+        assert_eq!(policy.resume_strategy, AcpResumeStrategy::AfterChildExit);
         assert!(policy.steering.is_none());
         assert!(policy.steering_delivery.is_some());
         assert!(policy.authenticate_method_id.is_none());

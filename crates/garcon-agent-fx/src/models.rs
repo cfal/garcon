@@ -1,7 +1,6 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
-    error::Error,
     rc::Rc,
     time::Duration,
 };
@@ -10,7 +9,7 @@ use garcon_agents_common::{
     catalog::model_catalog::ModelCatalog,
     shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted},
 };
-use garcon_base::{event_loop::microtask_hop, log::AgentLogger};
+use garcon_base::log::AgentLogger;
 use garcon_contract::{agents::AgentModelOption, chat_modes::ThinkingMode};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
@@ -21,18 +20,15 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    cli::{
-        FxCliResult, FxCliTimeout, MODELS_COMMAND, MODELS_TIMEOUT, cli_failure, parse_object,
-        run_fx, unreadable,
-    },
-    status::FxProbes,
+    cli::{FxCliTimeout, FxCommand, parse_object, run_fx, unreadable},
+    status::{FxProbes, FxStatus},
 };
 
-const MAX_MODELS_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_MODEL: &str = "default";
 const MODEL_LISTING_REUSE: Duration = Duration::from_secs(5 * 60);
 const MODEL_LISTING_FAILURE_COOLDOWN: Duration = Duration::from_secs(15);
-const LADDER: [ThinkingMode; 5] = [
+pub(crate) const FX_THINKING_MODES: &[ThinkingMode] = &[
+    ThinkingMode::None,
     ThinkingMode::Low,
     ThinkingMode::Medium,
     ThinkingMode::High,
@@ -40,15 +36,22 @@ const LADDER: [ThinkingMode; 5] = [
     ThinkingMode::Max,
 ];
 
-pub(crate) fn thinking_mode(effort: &str) -> Option<ThinkingMode> {
-    LADDER.into_iter().find(|mode| mode.as_str() == effort)
+fn thinking_mode(effort: &str) -> Option<ThinkingMode> {
+    FX_THINKING_MODES
+        .iter()
+        .copied()
+        .find(|mode| *mode != ThinkingMode::None && mode.as_str() == effort)
 }
 
-fn thinking_modes(efforts: &[&str]) -> Vec<ThinkingMode> {
+fn thinking_modes(detail: Option<&Value>) -> Vec<ThinkingMode> {
     let mut modes = vec![ThinkingMode::None];
-    for mode in efforts.iter().filter_map(|effort| thinking_mode(effort)) {
-        if !modes.contains(&mode) {
-            modes.push(mode);
+    if let Some(Value::Array(efforts)) = detail.and_then(|detail| detail.get("efforts")) {
+        for effort in efforts {
+            if let Some(mode) = effort.as_str().and_then(thinking_mode)
+                && !modes.contains(&mode)
+            {
+                modes.push(mode);
+            }
         }
     }
     modes
@@ -68,38 +71,33 @@ fn model(value: &str, label: &str, thinking_modes: Option<Vec<ThinkingMode>>) ->
     }
 }
 
-pub(crate) fn parse_fx_models(stdout: &str) -> ExecutorResult<Vec<AgentModelOption>> {
-    let value = parse_object(stdout).ok_or_else(|| unreadable(MODELS_COMMAND))?;
+fn parse_fx_models(stdout: &str) -> Result<Vec<AgentModelOption>, AgentIntegrationError> {
+    let value = parse_object(stdout).ok_or_else(|| unreadable(FxCommand::Models))?;
     let complete = value.get("more_count").is_none_or(|more| {
         garcon_js::json::as_number(more)
             .is_some_and(|number| garcon_js::is_safe_integer(number) && number == 0.0)
     });
-    let ids = value.get("ids").and_then(Value::as_array);
-    let (Some(ids), true) = (ids, complete) else {
-        return Err(unreadable(MODELS_COMMAND));
-    };
-    if value.get("kind").and_then(Value::as_str) != Some("models") {
-        return Err(unreadable(MODELS_COMMAND));
+    if !complete || value.get("kind").and_then(Value::as_str) != Some("models") {
+        return Err(unreadable(FxCommand::Models));
     }
-    let details = value.get("models").and_then(Value::as_array);
-    let details_by_id: HashMap<&str, &Value> = details
-        .into_iter()
-        .flatten()
-        .filter_map(|detail| {
-            let id = detail.get("id").and_then(Value::as_str)?;
-            (!garcon_js::trim(id).is_empty()).then_some((id, detail))
-        })
-        .fold(HashMap::new(), |mut indexed, (id, detail)| {
-            indexed.entry(id).or_insert(detail);
-            indexed
-        });
+    let Some(Value::Array(ids)) = value.get("ids") else {
+        return Err(unreadable(FxCommand::Models));
+    };
+    let mut details_by_id = HashMap::new();
+    if let Some(Value::Array(details)) = value.get("models") {
+        for detail in details {
+            if let Some(id) = detail.get("id").and_then(Value::as_str) {
+                details_by_id.entry(id).or_insert(detail);
+            }
+        }
+    }
     let mut seen = HashSet::new();
     let mut options: Vec<AgentModelOption> = Vec::new();
     for id in ids {
         let id = id
             .as_str()
             .filter(|id| !garcon_js::trim(id).is_empty())
-            .ok_or_else(|| unreadable(MODELS_COMMAND))?;
+            .ok_or_else(|| unreadable(FxCommand::Models))?;
         if !seen.insert(id) {
             continue;
         }
@@ -108,35 +106,43 @@ pub(crate) fn parse_fx_models(stdout: &str) -> ExecutorResult<Vec<AgentModelOpti
             .and_then(|detail| detail.get("name"))
             .and_then(Value::as_str)
             .filter(|name| !name.is_empty());
-        let efforts: Vec<&str> = detail
-            .and_then(|detail| detail.get("efforts"))
-            .and_then(Value::as_array)
-            .map(|efforts| efforts.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
-        options.push(model(
-            id,
-            name.unwrap_or(id),
-            Some(thinking_modes(&efforts)),
-        ));
+        options.push(model(id, name.unwrap_or(id), Some(thinking_modes(detail))));
     }
     Ok(options)
 }
 
 #[derive(Clone)]
 struct Listing {
-    result: Result<FxCliResult, FxCliTimeout>,
+    result: Result<Vec<AgentModelOption>, AgentIntegrationError>,
     listed_at: Instant,
 }
 
 impl Listing {
-    fn successful(&self) -> bool {
-        self.result
-            .as_ref()
-            .is_ok_and(|result| result.exit_code == Some(0))
+    fn from_refresh(result: &ExecutorResult<Vec<AgentModelOption>>) -> Option<Self> {
+        let result = match result {
+            Ok(models) => Ok(models.clone()),
+            Err(error) => {
+                if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
+                    Err(error.clone())
+                } else {
+                    let timeout = error.downcast_ref::<FxCliTimeout>()?;
+                    Err(AgentIntegrationError::new(
+                        Code::UNAVAILABLE,
+                        timeout.to_string(),
+                        true,
+                        None,
+                    ))
+                }
+            }
+        };
+        Some(Self {
+            result,
+            listed_at: Instant::now(),
+        })
     }
 
     fn recent(&self) -> bool {
-        let limit = if self.successful() {
+        let limit = if self.result.is_ok() {
             MODEL_LISTING_REUSE
         } else {
             MODEL_LISTING_FAILURE_COOLDOWN
@@ -145,10 +151,43 @@ impl Listing {
     }
 }
 
+fn listing_key(binary: &str, status: &FxStatus) -> ExecutorResult<String> {
+    Ok(serde_json::to_string(&(
+        binary,
+        &status.auth,
+        &status.build_revision,
+        &status.model_source,
+        &status.provider_endpoint,
+        &status.team,
+    ))?)
+}
+
+#[derive(Default)]
+struct ListingCache {
+    key: String,
+    listing: Option<Listing>,
+}
+
+impl ListingCache {
+    fn select(&mut self, key: &str) -> Option<Listing> {
+        if self.key != key {
+            key.clone_into(&mut self.key);
+            self.listing = None;
+        }
+        self.listing.clone()
+    }
+
+    fn publish(&mut self, key: &str, listing: Option<Listing>) {
+        if self.key == key {
+            self.listing = listing;
+        }
+    }
+}
+
 struct ModelListings {
     probes: Rc<FxProbes>,
-    in_flight: InFlightProbes<FxCliResult>,
-    cached: Rc<RefCell<HashMap<String, Listing>>>,
+    in_flight: InFlightProbes<Vec<AgentModelOption>>,
+    cached: Rc<RefCell<ListingCache>>,
 }
 
 impl ModelListings {
@@ -160,80 +199,40 @@ impl ModelListings {
         }
     }
 
-    async fn list(&self, signal: Option<&CancellationToken>) -> ExecutorResult<FxCliResult> {
-        let status = self.probes.status(signal).await?;
-        let key = format!(
-            "{}\u{1f}{}",
-            status.auth,
-            status.build_revision.as_deref().unwrap_or_default()
-        );
-        let cached = self
-            .cached
-            .borrow()
-            .get(&key)
-            .cloned()
-            .filter(|listing| listing.recent());
+    async fn list(&self, signal: &CancellationToken) -> ExecutorResult<Vec<AgentModelOption>> {
+        let (binary, status) = self.probes.status(Some(signal)).await?;
+        let key = listing_key(&binary, &status)?;
+        let cached = self.cached.borrow_mut().select(&key);
         if let Some(cached) = cached {
-            if !cached.successful() {
+            if cached.recent() {
                 return cached.result.map_err(Into::into);
             }
-            drop(self.refresh(&key));
-            return cached.result.map_err(Into::into);
+            if let Ok(models) = cached.result {
+                drop(self.refresh(binary, &key));
+                return Ok(models);
+            }
         }
-        self.refresh(&key).await
+        wait_unless_aborted(self.refresh(binary, &key), Some(signal)).await
     }
 
-    fn refresh(&self, key: &str) -> SharedProbe<FxCliResult> {
-        let config = self.probes.config.clone();
-        let cached = Rc::clone(&self.cached);
-        let key = key.to_owned();
-        let probe_key = key.clone();
-        shared_probe(&self.in_flight, &probe_key, move || {
+    fn refresh(&self, binary: String, key: &str) -> SharedProbe<Vec<AgentModelOption>> {
+        shared_probe(&self.in_flight, key, || {
+            let config = self.probes.config.clone();
+            let cached = Rc::clone(&self.cached);
+            let key = key.to_owned();
             Box::pin(async move {
-                let result = run_fx(
-                    &config,
-                    MODELS_COMMAND,
-                    &["models", "--json"],
-                    MODELS_TIMEOUT,
-                    MAX_MODELS_BYTES,
-                    None,
-                )
-                .await;
-                microtask_hop().await;
-                let reusable = match &result {
-                    Ok(listing) => Some(Ok(listing.clone())),
-                    Err(error) => error.downcast_ref::<FxCliTimeout>().copied().map(Err),
-                };
-                let mut cached = cached.borrow_mut();
-                if let Some(result) = reusable {
-                    cached.insert(
-                        key,
-                        Listing {
-                            result,
-                            listed_at: Instant::now(),
-                        },
-                    );
-                } else {
-                    cached.remove(&key);
-                }
+                let result = get_models(&config, &binary).await;
+                cached
+                    .borrow_mut()
+                    .publish(&key, Listing::from_refresh(&result));
                 result
             })
         })
     }
 }
 
-fn listing_failure(result: &FxCliResult) -> Box<dyn Error> {
-    AgentIntegrationError::new(
-        Code::UNAVAILABLE,
-        cli_failure(MODELS_COMMAND, result),
-        true,
-        None,
-    )
-    .into()
-}
-
 async fn parse_models_off_loop(stdout: String) -> ExecutorResult<Vec<AgentModelOption>> {
-    tokio::task::spawn_blocking(move || parse_fx_models(&stdout).map_err(|_| ()))
+    tokio::task::spawn_blocking(move || parse_fx_models(&stdout))
         .await
         .map_err(|error| {
             AgentIntegrationError::new(
@@ -243,19 +242,16 @@ async fn parse_models_off_loop(stdout: String) -> ExecutorResult<Vec<AgentModelO
                 None,
             )
         })?
-        .map_err(|_| unreadable(MODELS_COMMAND))
+        .map_err(Into::into)
 }
 
 async fn get_models(
-    listings: &ModelListings,
-    signal: &CancellationToken,
+    config: &crate::config::FxConfig,
+    binary: &str,
 ) -> ExecutorResult<Vec<AgentModelOption>> {
-    let result = listings.list(Some(signal)).await?;
-    if result.exit_code != Some(0) {
-        return Err(listing_failure(&result));
-    }
+    let stdout = run_fx(config, binary, FxCommand::Models).await?;
     let mut models = vec![model(DEFAULT_MODEL, "Default", None)];
-    models.extend(parse_models_off_loop(result.stdout).await?);
+    models.extend(parse_models_off_loop(stdout).await?);
     Ok(models)
 }
 
@@ -269,13 +265,7 @@ pub(crate) fn create_fx_catalog(probes: Rc<FxProbes>, logger: Rc<dyn AgentLogger
         generation: None,
         discover: Some(Box::new(move |request| {
             let listings = Rc::clone(&listings);
-            Box::pin(async move {
-                wait_unless_aborted(
-                    get_models(&listings, &request.signal),
-                    Some(&request.signal),
-                )
-                .await
-            })
+            Box::pin(async move { listings.list(&request.signal).await })
         })),
     }
 }
@@ -283,6 +273,103 @@ pub(crate) fn create_fx_catalog(probes: Rc<FxProbes>, logger: Rc<dyn AgentLogger
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_refresh_cannot_replace_or_clear_another_connections_listing() {
+        let mut cache = ListingCache::default();
+        let listing = |value| Listing {
+            result: Ok(vec![model(value, value, None)]),
+            listed_at: Instant::now(),
+        };
+        assert!(cache.select("a").is_none());
+        cache.publish("a", Some(listing("old")));
+        assert!(cache.select("b").is_none());
+        cache.publish("b", Some(listing("current")));
+        cache.publish("a", Some(listing("late")));
+        cache.publish("a", None);
+        assert_eq!(
+            cache.select("b").unwrap().result.unwrap()[0].value,
+            "current"
+        );
+    }
+
+    #[test]
+    fn listing_identity_tracks_the_executable_and_connection() {
+        let mut status = crate::status::parse_fx_status(
+            r#"{"kind":"status","permission_mode":"ask","auth":"fx login","model_source":"first"}"#,
+        )
+        .unwrap();
+        let key = listing_key("/first/fx", &status).unwrap();
+        assert_ne!(key, listing_key("/second/fx", &status).unwrap());
+        status.model_source = Some("second".to_owned());
+        assert_ne!(key, listing_key("/first/fx", &status).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fresh_listings_are_reused_stale_successes_refresh_and_failures_cool_down() {
+        use crate::config::{FX_BINARY_VARIABLE, FxConfig};
+        use garcon_test_doubles::TestEnvironment;
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let binary = directory.path().join("fx");
+                let calls = directory.path().join("fx.calls");
+                let fail = directory.path().join("fx.fail");
+                fs::write(
+                    &binary,
+                    r#"#!/bin/sh
+case "$1" in
+  --version) echo 0.0.20 ;;
+  status) echo '{"kind":"status","permission_mode":"ask","auth":"fx login"}' ;;
+  models)
+    printf x >> "$0.calls"
+    test ! -e "$0.fail" || exit 1
+    echo '{"kind":"models","ids":["synthetic"]}' ;;
+esac
+"#,
+                )
+                .unwrap();
+                fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+                let environment = TestEnvironment::new([(
+                    FX_BINARY_VARIABLE,
+                    binary.to_string_lossy().into_owned(),
+                )]);
+                let config = FxConfig::new(Rc::new(environment));
+                let listings = ModelListings::new(Rc::new(FxProbes::new(config)));
+                let signal = CancellationToken::new();
+                let first = listings.list(&signal).await.unwrap();
+                assert_eq!(listings.list(&signal).await.unwrap(), first);
+                assert!(listings.in_flight.borrow().is_empty());
+                assert_eq!(fs::read_to_string(&calls).unwrap(), "x");
+                listings
+                    .cached
+                    .borrow_mut()
+                    .listing
+                    .as_mut()
+                    .unwrap()
+                    .listed_at -= MODEL_LISTING_REUSE;
+                fs::write(&fail, "").unwrap();
+                assert_eq!(listings.list(&signal).await.unwrap(), first);
+                let refreshing = listings.in_flight.borrow().values().next().unwrap().clone();
+                assert!(refreshing.await.is_err());
+                fs::remove_file(&fail).unwrap();
+                assert!(listings.list(&signal).await.is_err());
+                assert_eq!(fs::read_to_string(&calls).unwrap(), "xx");
+                listings
+                    .cached
+                    .borrow_mut()
+                    .listing
+                    .as_mut()
+                    .unwrap()
+                    .listed_at -= MODEL_LISTING_FAILURE_COOLDOWN;
+                assert_eq!(listings.list(&signal).await.unwrap(), first);
+                assert_eq!(fs::read_to_string(&calls).unwrap(), "xxx");
+            })
+            .await;
+    }
 
     const CATALOG: &str = concat!(
         "{\"kind\":\"models\",\"count\":3,\"shown_count\":3,\"more_count\":0,\"private_models_hidden\":true,",
@@ -360,8 +447,8 @@ mod tests {
         ] {
             let error = parse_fx_models(&output).unwrap_err();
             assert_eq!(
-                error.downcast_ref::<AgentIntegrationError>().map(|e| e.code),
-                Some(Code::UNAVAILABLE),
+                error.code,
+                Code::UNAVAILABLE,
                 "{name}"
             );
         }

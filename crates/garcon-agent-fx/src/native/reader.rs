@@ -51,7 +51,7 @@ impl FxHistoryReader {
             command,
             args: vec!["acp".to_owned(), "--ask".to_owned()],
             cwd: project_path.to_owned(),
-            env: child_environment(&Default::default())?,
+            env: child_environment(&Default::default()),
         };
         if let Err(error) = wait_unless_aborted(client.connect(&spec), Some(signal)).await {
             let _ = client.close_confirmed().await;

@@ -16,15 +16,10 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    cli::{
-        PROBE_TIMEOUT, STATUS_COMMAND, VERSION_COMMAND, cli_failure, clip, not_fx, parse_object,
-        run_fx, unreadable,
-    },
+    cli::{FxCommand, clip, not_fx, parse_object, run_fx, unreadable},
     config::FxConfig,
 };
 
-const MAX_STATUS_BYTES: usize = 1024 * 1024;
-const MAX_VERSION_BYTES: usize = 4 * 1024;
 const FX_PERMISSION_MODES: [&str; 3] = ["ask", "auto", "full-access"];
 const SIGNED_OUT_AUTH: &str = "missing";
 const SIGNED_OUT_DETAIL: &str = "Run fx login on this executor.";
@@ -35,12 +30,14 @@ const OAUTH_SOURCE: &str = "fx login";
 pub(crate) struct FxStatus {
     pub auth: String,
     pub auth_help: Option<String>,
-    pub settings_error: Option<String>,
     pub build_revision: Option<String>,
+    pub model_source: Option<String>,
+    pub provider_endpoint: Option<String>,
+    pub team: Option<String>,
 }
 
 pub(crate) fn parse_fx_status(stdout: &str) -> ExecutorResult<FxStatus> {
-    let value = parse_object(stdout).ok_or_else(|| unreadable(STATUS_COMMAND))?;
+    let value = parse_object(stdout).ok_or_else(|| unreadable(FxCommand::Status))?;
     let text = |key: &str| {
         value
             .get(key)
@@ -50,15 +47,17 @@ pub(crate) fn parse_fx_status(stdout: &str) -> ExecutorResult<FxStatus> {
     let is_fx = value.get("kind").and_then(Value::as_str) == Some("status")
         && text("permission_mode").is_some_and(|mode| FX_PERMISSION_MODES.contains(&mode));
     if !is_fx {
-        return Err(unreadable(STATUS_COMMAND));
+        return Err(unreadable(FxCommand::Status).into());
     }
     Ok(FxStatus {
         auth: text("auth")
-            .ok_or_else(|| unreadable(STATUS_COMMAND))?
+            .ok_or_else(|| unreadable(FxCommand::Status))?
             .to_owned(),
         auth_help: text("auth_help").map(str::to_owned),
-        settings_error: text("settings_error").map(str::to_owned),
         build_revision: text("build_revision").map(str::to_owned),
+        model_source: text("model_source").map(str::to_owned),
+        provider_endpoint: text("provider_endpoint").map(str::to_owned),
+        team: text("team").map(str::to_owned),
     })
 }
 
@@ -105,13 +104,11 @@ fn signed_out(detail: String) -> AgentAuthStatus {
     }
 }
 
-pub(crate) fn auth_status(status: &FxStatus) -> AgentAuthStatus {
-    if status.auth == SIGNED_OUT_AUTH || status.settings_error.is_some() {
+fn auth_status(status: &FxStatus) -> AgentAuthStatus {
+    if status.auth == SIGNED_OUT_AUTH {
         let detail = status
-            .settings_error
-            .as_deref()
-            .map(|error| format!("The fx settings could not be read: {error}."))
-            .or_else(|| status.auth_help.clone())
+            .auth_help
+            .clone()
             .unwrap_or_else(|| SIGNED_OUT_DETAIL.to_owned());
         return signed_out(detail);
     }
@@ -131,18 +128,18 @@ pub(crate) fn auth_status(status: &FxStatus) -> AgentAuthStatus {
 
 pub(crate) struct FxProbes {
     pub config: FxConfig,
-    identity: InFlightProbes<String>,
+    version: InFlightProbes<()>,
     status: InFlightProbes<FxStatus>,
-    verified: RefCell<Option<String>>,
+    version_checked_path: RefCell<Option<String>>,
 }
 
 impl FxProbes {
     pub(crate) fn new(config: FxConfig) -> Self {
         Self {
             config,
-            identity: Rc::default(),
+            version: Rc::default(),
             status: Rc::default(),
-            verified: RefCell::new(None),
+            version_checked_path: RefCell::new(None),
         }
     }
 
@@ -150,21 +147,19 @@ impl FxProbes {
         self.config.attach(shutdown);
     }
 
-    pub(crate) async fn binary(
+    async fn version_checked_binary(
         &self,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<String> {
         let binary = wait_unless_aborted(self.config.binary_async(), signal).await?;
-        let verified = self.verified.borrow().as_deref() == Some(binary.as_str());
-        if !verified {
-            let config = self.config.clone();
-            let checked = binary.clone();
-            let probe_key = checked.clone();
-            let probe = shared_probe(&self.identity, &probe_key, move || {
-                Box::pin(async move { check_identity(&config, &checked).await })
+        if self.version_checked_path.borrow().as_deref() != Some(binary.as_str()) {
+            let probe = shared_probe(&self.version, &binary, || {
+                let config = self.config.clone();
+                let binary = binary.clone();
+                Box::pin(async move { check_version(&config, &binary).await })
             });
             wait_unless_aborted(probe, signal).await?;
-            *self.verified.borrow_mut() = Some(binary.clone());
+            *self.version_checked_path.borrow_mut() = Some(binary.clone());
         }
         Ok(binary)
     }
@@ -172,54 +167,26 @@ impl FxProbes {
     pub(crate) async fn status(
         &self,
         signal: Option<&CancellationToken>,
-    ) -> ExecutorResult<FxStatus> {
-        let binary = self.binary(signal).await?;
-        let config = self.config.clone();
-        let probe = shared_probe(&self.status, &binary, move || {
-            Box::pin(async move { read_status(&config).await })
+    ) -> ExecutorResult<(String, FxStatus)> {
+        let binary = self.version_checked_binary(signal).await?;
+        let probe = shared_probe(&self.status, &binary, || {
+            let config = self.config.clone();
+            let binary = binary.clone();
+            Box::pin(async move {
+                let stdout = run_fx(&config, &binary, FxCommand::Status).await?;
+                parse_fx_status(&stdout)
+            })
         });
-        wait_unless_aborted(probe, signal).await
+        Ok((binary, wait_unless_aborted(probe, signal).await?))
     }
 }
 
-async fn check_identity(config: &FxConfig, binary: &str) -> ExecutorResult<String> {
-    let result = run_fx(
-        config,
-        VERSION_COMMAND,
-        &["--version"],
-        PROBE_TIMEOUT,
-        MAX_VERSION_BYTES,
-        None,
-    )
-    .await?;
-    if result.exit_code != Some(0) {
+async fn check_version(config: &FxConfig, binary: &str) -> ExecutorResult<()> {
+    let stdout = run_fx(config, binary, FxCommand::Version).await?;
+    if parse_fx_version(&stdout).is_none() {
         return Err(not_fx(binary));
     }
-    parse_fx_version(&result.stdout)
-        .map(str::to_owned)
-        .ok_or_else(|| not_fx(binary))
-}
-
-async fn read_status(config: &FxConfig) -> ExecutorResult<FxStatus> {
-    let result = run_fx(
-        config,
-        STATUS_COMMAND,
-        &["status", "--json"],
-        PROBE_TIMEOUT,
-        MAX_STATUS_BYTES,
-        None,
-    )
-    .await?;
-    if result.exit_code != Some(0) {
-        return Err(AgentIntegrationError::new(
-            Code::UNAVAILABLE,
-            cli_failure(STATUS_COMMAND, &result),
-            true,
-            None,
-        )
-        .into());
-    }
-    parse_fx_status(&result.stdout)
+    Ok(())
 }
 
 pub(crate) struct FxAuth(pub Rc<FxProbes>);
@@ -228,7 +195,7 @@ pub(crate) struct FxAuth(pub Rc<FxProbes>);
 impl AgentAuth for FxAuth {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentAuthStatus> {
         Ok(match self.0.status(Some(&signal)).await {
-            Ok(status) => auth_status(&status),
+            Ok((_, status)) => auth_status(&status),
             Err(error) => {
                 check_signal(Some(&signal))?;
                 signed_out(auth_detail(error.as_ref()))
@@ -318,22 +285,6 @@ mod tests {
         assert_eq!(
             auth_status(&status).detail.as_deref(),
             Some(SIGNED_OUT_DETAIL)
-        );
-    }
-
-    #[test]
-    fn unreadable_profile_settings_never_report_a_sign_in() {
-        let unreadable = SIGNED_OUT.replacen(
-            "\"permission_mode\"",
-            "\"settings_error\":\"UnknownSetting\",\"permission_mode\"",
-            1,
-        );
-        let status = parse_fx_status(&signed_in(&unreadable, "fx login")).unwrap();
-        let status = auth_status(&status);
-        assert!(!status.authenticated);
-        assert_eq!(
-            status.detail.as_deref(),
-            Some("The fx settings could not be read: UnknownSetting.")
         );
     }
 

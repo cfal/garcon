@@ -44,8 +44,8 @@ use serde_json::json;
 use crate::{
     config::{FX_AGENT_ID, FX_BINARY_VARIABLE, FxConfig},
     converter::FxAcpEventConverter,
-    models::create_fx_catalog,
-    policy::{FX_THINKING_MODES, FxSessionConfiguration, create_fx_acp_policy},
+    models::{FX_THINKING_MODES, create_fx_catalog},
+    policy::{FxSessionConfiguration, create_fx_acp_policy},
     status::{FxAuth, FxProbes},
 };
 

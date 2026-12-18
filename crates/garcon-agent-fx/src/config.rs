@@ -14,14 +14,14 @@ const DEFAULT_BINARY: &str = "fx";
 const AUTO_UPGRADE_VARIABLE: &str = "FX_AUTO_UPGRADE";
 
 #[derive(Clone)]
-pub struct FxConfig {
-    pub proxy: Rc<dyn AgentProxyReader>,
+pub(crate) struct FxConfig {
+    pub(crate) proxy: Rc<dyn AgentProxyReader>,
     environment: Rc<dyn AgentEnvironmentReader>,
     shutdown: OnceCell<AcpShutdown>,
 }
 
 impl FxConfig {
-    pub fn new(environment: Rc<dyn AgentEnvironmentReader>) -> Self {
+    pub(crate) fn new(environment: Rc<dyn AgentEnvironmentReader>) -> Self {
         Self {
             proxy: Rc::new(InheritProxy),
             environment,
@@ -29,19 +29,15 @@ impl FxConfig {
         }
     }
 
-    pub fn environment(&self) -> &Rc<dyn AgentEnvironmentReader> {
-        &self.environment
-    }
-
     pub(crate) fn attach(&self, shutdown: AcpShutdown) {
         let _ = self.shutdown.set(shutdown);
     }
 
-    pub fn shutdown(&self) -> Option<&AcpShutdown> {
+    pub(crate) fn shutdown(&self) -> Option<&AcpShutdown> {
         self.shutdown.get()
     }
 
-    pub async fn binary_async(&self) -> ExecutorResult<String> {
+    pub(crate) async fn binary_async(&self) -> ExecutorResult<String> {
         Self::resolved_binary(which_async(self.binary_name()?).await)
     }
 
@@ -63,9 +59,11 @@ impl FxConfig {
     }
 }
 
-pub(crate) fn child_environment(
-    overrides: &BTreeMap<String, String>,
-) -> ExecutorResult<AcpChildEnv> {
+pub(crate) fn acp_args() -> Vec<String> {
+    vec!["acp".into(), "--ask".into()]
+}
+
+pub(crate) fn child_environment(overrides: &BTreeMap<String, String>) -> AcpChildEnv {
     let mut env: AcpChildEnv = std::env::vars_os()
         .filter_map(|(name, value)| {
             Some((name.into_string().ok()?, Some(value.into_string().ok()?)))
@@ -77,7 +75,7 @@ pub(crate) fn child_environment(
             .map(|(name, value)| (name.clone(), Some(value.clone()))),
     );
     env.insert(AUTO_UPGRADE_VARIABLE.into(), Some("0".into()));
-    Ok(env)
+    env
 }
 
 pub(crate) fn integration_error(code: Code, message: impl Into<String>) -> Box<dyn Error> {
@@ -97,16 +95,7 @@ mod tests {
 
     use super::*;
 
-    struct Environment(Option<&'static str>);
-
-    impl AgentEnvironmentReader for Environment {
-        fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-            Ok((name == FX_BINARY_VARIABLE)
-                .then_some(self.0)
-                .flatten()
-                .map(str::to_owned))
-        }
-    }
+    use garcon_test_doubles::TestEnvironment;
 
     struct Unavailable(RefCell<Vec<String>>);
 
@@ -127,9 +116,12 @@ mod tests {
 
     #[test]
     fn resolves_an_explicit_binary_override_and_otherwise_names_fx() {
-        let config = FxConfig::new(Rc::new(Environment(None)));
+        let config = FxConfig::new(Rc::new(TestEnvironment::default()));
         assert_eq!(config.binary_name().unwrap(), "fx");
-        let override_config = FxConfig::new(Rc::new(Environment(Some(" \t/opt/fx/bin/fx\n"))));
+        let override_config = FxConfig::new(Rc::new(TestEnvironment::new([(
+            FX_BINARY_VARIABLE,
+            " \t/opt/fx/bin/fx\n",
+        )])));
         assert_eq!(override_config.binary_name().unwrap(), "/opt/fx/bin/fx");
     }
 
@@ -146,7 +138,10 @@ mod tests {
 
     #[tokio::test]
     async fn reports_a_missing_binary_as_a_permanent_unavailable_provider() {
-        let config = FxConfig::new(Rc::new(Environment(Some("garcon-fx-missing-synthetic"))));
+        let config = FxConfig::new(Rc::new(TestEnvironment::new([(
+            FX_BINARY_VARIABLE,
+            "garcon-fx-missing-synthetic",
+        )])));
         let error = config.binary_async().await.unwrap_err();
         assert_eq!(
             missing(error.as_ref()).message,
@@ -160,13 +155,11 @@ mod tests {
             ("GARCON_SYNTHETIC".to_owned(), "kept".to_owned()),
             ("FX_AUTO_UPGRADE".to_owned(), "1".to_owned()),
         ]);
-        let env = child_environment(&overrides).unwrap();
+        let env = child_environment(&overrides);
         assert_eq!(env.get("GARCON_SYNTHETIC"), Some(&Some("kept".into())));
         assert_eq!(env.get("FX_AUTO_UPGRADE"), Some(&Some("0".into())));
         assert_eq!(
-            child_environment(&BTreeMap::new())
-                .unwrap()
-                .get("FX_AUTO_UPGRADE"),
+            child_environment(&BTreeMap::new()).get("FX_AUTO_UPGRADE"),
             Some(&Some("0".into()))
         );
     }
