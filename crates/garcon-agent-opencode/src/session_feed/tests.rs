@@ -260,3 +260,52 @@ fn only_confirmed_child_cancellation_ends_the_wait_for_a_report() {
         assert_eq!(matches!(turn.terminal.try_recv(), Ok(Ok(_))), cancelled);
     }
 }
+
+#[test]
+fn an_assistant_step_consumes_only_delivered_steers_regardless_of_uuid_order() {
+    use crate::turn_events::{create_open_code_turn_context, open_code_event_belongs_to_turn};
+    use garcon_agents_common::execution::runtime_events::AgentRuntimeOperation;
+    let feed = Rc::new(SessionFeed::default());
+    let _submission = begin(&feed);
+    let turn = create_open_code_turn_context(
+        AgentRuntimeOperation {
+            run_id: "run".into(),
+            publish: Rc::new(|_| {}),
+        },
+        false,
+        &|| "part".into(),
+    );
+    turn.borrow_mut().provider_message_id = Some("msg_in".into());
+    for (index, id) in ["msg_z", "msg_b", "msg_a"].into_iter().enumerate() {
+        feed.steer("ses_test", id, &format!("prt_{index}")).unwrap();
+        send(
+            &feed,
+            6 + index as u64,
+            "inbox.enqueued",
+            json!({"inboxID":id,"item":{"type":"user"}}),
+        );
+        turn.borrow_mut()
+            .provider_continuation_message_ids
+            .insert(id.into());
+        turn.borrow_mut()
+            .pending_steering_message_ids
+            .insert(id.into());
+    }
+    send(&feed, 9, "inbox.delivered", json!({"inboxID":"msg_z"}));
+    send(&feed, 10, "inbox.delivered", json!({"inboxID":"msg_b"}));
+    let step = send(
+        &feed,
+        11,
+        "step.started",
+        json!({"assistantMessageID":"msg_next"}),
+    )
+    .unwrap();
+    let event = unwrap_global_event(&step).unwrap();
+    assert!(open_code_event_belongs_to_turn(&turn, &event, &|_, _| {}));
+    assert!(
+        turn.borrow()
+            .pending_steering_message_ids
+            .iter()
+            .eq(["msg_a"])
+    );
+}

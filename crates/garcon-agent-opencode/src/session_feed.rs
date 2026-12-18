@@ -54,6 +54,7 @@ struct Execution {
     started: bool,
     delivered: bool,
     pending: HashMap<String, String>,
+    delivered_steers: Vec<String>,
     parent: String,
     assistant: Option<String>,
     tools: HashMap<String, Value>,
@@ -113,6 +114,7 @@ impl SessionFeed {
                 started: false,
                 delivered: false,
                 pending: HashMap::from([(input.into(), part.into())]),
+                delivered_steers: Vec::new(),
                 parent: input.into(),
                 assistant: None,
                 tools: HashMap::new(),
@@ -339,6 +341,7 @@ impl Execution {
                     }
                 } else if !self.reports.contains(&owner) {
                     self.parent = id.into();
+                    self.delivered_steers.push(id.into());
                 } else if !self.has_descendants(&owner) {
                     self.reports.remove(&owner);
                 }
@@ -385,7 +388,7 @@ impl Execution {
                 self.texts.clear();
                 self.tools.clear();
                 return Ok(message(
-                    json!({"id":id,"parentID":self.parent,"role":"assistant"}),
+                    json!({"id":id,"parentID":self.parent,"role":"assistant","deliveredSteers":std::mem::take(&mut self.delivered_steers)}),
                 ));
             }
             "session.compaction.started" => {

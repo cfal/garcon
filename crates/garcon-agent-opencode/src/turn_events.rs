@@ -1,5 +1,4 @@
 use std::cell::{Ref, RefCell, RefMut};
-use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -7,7 +6,6 @@ use std::rc::Rc;
 use garcon_agents_common::execution::runtime_events::{AgentRuntimeEvent, AgentRuntimeOperation};
 use garcon_base::log::AgentLogger;
 use garcon_contract::chat_modes::PermissionMode;
-use garcon_js::utf16;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 
@@ -334,8 +332,12 @@ pub fn open_code_event_belongs_to_turn(
                 return true;
             }
             turn.assistant_message_ids.insert(message_id.to_owned());
-            turn.pending_steering_message_ids
-                .retain(|pending| utf16::cmp(pending, parent_id) == Ordering::Greater);
+            turn.pending_steering_message_ids.shift_remove(parent_id);
+            if let Some(delivered) = info.get("deliveredSteers").and_then(Value::as_array) {
+                for id in delivered.iter().filter_map(Value::as_str) {
+                    turn.pending_steering_message_ids.shift_remove(id);
+                }
+            }
             true
         }
         "message.part.updated" => {
