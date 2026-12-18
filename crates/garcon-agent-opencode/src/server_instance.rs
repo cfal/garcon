@@ -74,7 +74,6 @@ mod tests {
         listener: &tokio::net::TcpListener,
         registration: &std::path::Path,
     ) -> (ManagedService, serde_json::Value) {
-        use crate::instance_lifecycle::close_open_code_instance;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         let fixture = serde_json::json!({
@@ -150,7 +149,7 @@ mod tests {
         let (service, fixture) = attach(&listener, &registration).await;
         assert!(!service.disconnected.is_cancelled());
         let instance = client_instance(service, ProviderProxyPolicy::Inherit, TaskTracker::new());
-        close_open_code_instance(&instance);
+        crate::instance_lifecycle::close_open_code_instance(&instance);
         assert_eq!(
             tokio::fs::read_to_string(&registration).await.unwrap(),
             fixture.to_string()

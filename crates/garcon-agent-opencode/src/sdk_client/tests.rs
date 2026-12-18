@@ -11,11 +11,13 @@ use tokio::{
 use super::*;
 use crate::sse_events::stream_global_events;
 
-fn client(base_url: &str) -> OpenCodeSdkClient {
-    OpenCodeSdkClient {
-        feed: Rc::default(),
-        base_url: base_url.trim_end_matches('/').to_owned(),
-        service: None,
+impl OpenCodeSdkClient {
+    pub(crate) fn new(base_url: &str) -> Self {
+        Self {
+            feed: Rc::default(),
+            base_url: base_url.trim_end_matches('/').to_owned(),
+            service: None,
+        }
     }
 }
 
@@ -192,7 +194,10 @@ pub(crate) async fn serve_once(
         socket.shutdown().await.expect("finish response");
         String::from_utf8(request).expect("request UTF-8")
     });
-    (client(&format!("http://{address}")), received)
+    (
+        OpenCodeSdkClient::new(&format!("http://{address}")),
+        received,
+    )
 }
 
 fn parameters(value: Value) -> Map<String, Value> {
@@ -244,7 +249,7 @@ fn matches_the_v2_api_request_bytes() {
             let parameters = round_tripped(function, args.get(1))?
                 .and_then(|value| value.as_object().cloned())
                 .ok_or_else(|| CaseError::unhandled(function))?;
-            let req = client(BASE_URL).build_request(operation, parameters);
+            let req = OpenCodeSdkClient::new(BASE_URL).build_request(operation, parameters);
             Ok(json!({
                 "method": req.method.as_str(),
                 "target": req.url.strip_prefix(BASE_URL).expect("target under the fixture base"),
