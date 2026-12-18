@@ -67,17 +67,33 @@ use crate::{
 
 pub(crate) fn antigravity_descriptor() -> AgentDescriptor {
     AgentDescriptor {
-        id: ANTIGRAVITY_AGENT_ID.into(), label: "Antigravity".into(), icon: None,
-        supported_permission_modes: PERMISSION_MODE_VALUES.to_vec(), supported_thinking_modes: ANTIGRAVITY_THINKING_MODES.to_vec(),
-        supports_images: true, supports_project_path_update: false,
-        requires_native_path_for_project_path_update: false, supported_endpoint_protocols: vec![],
+        id: ANTIGRAVITY_AGENT_ID.into(),
+        label: "Antigravity".into(),
+        icon: None,
+        supported_permission_modes: PERMISSION_MODE_VALUES.to_vec(),
+        supported_thinking_modes: ANTIGRAVITY_THINKING_MODES.to_vec(),
+        supports_images: true,
+        supports_project_path_update: false,
+        requires_native_path_for_project_path_update: false,
+        supported_endpoint_protocols: vec![],
         configuration: [
             ("GARCON_ANTIGRAVITY_BINARY", "Antigravity CLI (agy) binary."),
-            ("GARCON_ANTIGRAVITY_AUTH_METHOD", "Antigravity ACP auth method: oauth-personal, gemini-api-key, or agent-platform."),
-            ("GEMINI_API_KEY", "Gemini API key; selects the gemini-api-key auth method unless one is configured."),
-        ].into_iter().map(|(key, description)| AgentConfigurationDescriptor {
-            key: key.into(), source: AgentConfigurationSource::Environment, description: description.into(),
-        }).collect(),
+            (
+                "GARCON_ANTIGRAVITY_AUTH_METHOD",
+                "Antigravity ACP auth method: oauth-personal, gemini-api-key, or agent-platform.",
+            ),
+            (
+                "GEMINI_API_KEY",
+                "Gemini API key; selects the gemini-api-key auth method unless one is configured.",
+            ),
+        ]
+        .into_iter()
+        .map(|(key, description)| AgentConfigurationDescriptor {
+            key: key.into(),
+            source: AgentConfigurationSource::Environment,
+            description: description.into(),
+        })
+        .collect(),
     }
 }
 
