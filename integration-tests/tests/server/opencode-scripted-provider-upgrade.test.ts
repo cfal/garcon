@@ -96,7 +96,7 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
           modelOptions: { serviceTier: 'ultrafast', store: false },
         }),
       );
-      responses.assertSettled(1);
+      responses.assertSettled();
     } finally {
       held.release();
       responses.stop();
@@ -249,7 +249,7 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
           }),
         },
       );
-      responses.assertSettled();
+      responses.assertSettled(1);
     } finally {
       held.release();
       responses.stop();
