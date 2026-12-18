@@ -1125,7 +1125,7 @@ describe('ExecutorPermissionsTable', () => {
 		expect(write).toHaveBeenCalledOnce();
 	});
 
-	it('keeps a draft across executor replacement for review and clears dirty state on deletion', async () => {
+	async function stageGlobalForReplacement() {
 		const base = executorPolicy(remoteId, {
 			policyRevision: 'rev-1',
 			cliPermissions: { mode: 'off' },
@@ -1136,10 +1136,9 @@ describe('ExecutorPermissionsTable', () => {
 		}));
 		const { executors, onDirty } = setup({ read });
 		const row = rowFor(remoteId);
-		const mode = await waitFor(() =>
-			within(row).getByRole<HTMLSelectElement>('combobox', { name: 'CLI access for Worker' }),
-		);
-		await fireEvent.change(mode, { target: { value: 'global' } });
+		const mode = () =>
+			within(row).getByRole<HTMLSelectElement>('combobox', { name: 'CLI access for Worker' });
+		await fireEvent.change(await waitFor(mode), { target: { value: 'global' } });
 		await waitFor(() => expect(onDirty).toHaveBeenLastCalledWith(true));
 		read.mockResolvedValueOnce(
 			executorPolicy(remoteId, {
@@ -1147,16 +1146,40 @@ describe('ExecutorPermissionsTable', () => {
 				cliPermissions: { mode: 'full' },
 			}),
 		);
-		executors.applySnapshot([
-			localExecutor,
-			{ ...remoteExecutor, instanceId: 'synthetic-remote-instance-two' },
-		]);
+		const replace = () =>
+			executors.applySnapshot([
+				localExecutor,
+				{ ...remoteExecutor, instanceId: 'synthetic-remote-instance-two' },
+			]);
+		return { mode, row, executors, onDirty, replace };
+	}
+
+	it('drops reverted edits on executor replacement but keeps Custom scope through Off', async () => {
+		const { mode, row, onDirty, replace } = await stageGlobalForReplacement();
+		const scope = () =>
+			within(row).getByRole<HTMLSelectElement>('combobox', { name: 'Execution scope' });
+		await fireEvent.change(mode(), { target: { value: 'custom' } });
+		await fireEvent.change(scope(), { target: { value: 'all-executors' } });
+		await fireEvent.change(mode(), { target: { value: 'off' } });
+		await fireEvent.change(mode(), { target: { value: 'custom' } });
+		expect(scope().value).toBe('all-executors');
+		await fireEvent.change(mode(), { target: { value: 'global' } });
+		await fireEvent.change(mode(), { target: { value: 'off' } });
+		await waitFor(() => expect(onDirty).toHaveBeenLastCalledWith(false));
+		replace();
+		await waitFor(() => expect(mode().value).toBe('full'));
+		expect(onDirty).toHaveBeenLastCalledWith(false);
+	});
+
+	it('keeps a draft across executor replacement for review and clears dirty state on deletion', async () => {
+		const { mode, row, executors, onDirty, replace } = await stageGlobalForReplacement();
+		replace();
 		await waitFor(() =>
 			expect(
 				within(row).getByText(/The saved policy for Worker changed while you were editing/),
 			).toBeTruthy(),
 		);
-		expect(mode.value).toBe('global');
+		expect(mode().value).toBe('global');
 		await fireEvent.change(within(row).getByRole('combobox', { name: 'CLI access' }), {
 			target: { value: 'draft' },
 		});
@@ -1168,7 +1191,7 @@ describe('ExecutorPermissionsTable', () => {
 				within(row).queryByText(/The saved policy for Worker changed while you were editing/),
 			).toBeNull(),
 		);
-		expect(mode.value).toBe('global');
+		expect(mode().value).toBe('global');
 		executors.applySnapshot([localExecutor]);
 		await waitFor(() =>
 			expect(document.querySelector(`[data-permission-executor="${remoteId}"]`)).toBeNull(),
