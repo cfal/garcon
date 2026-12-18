@@ -84,6 +84,7 @@ struct TurnState {
     closed: bool,
     failure: Option<String>,
     slot: Option<Rc<SteerSlot>>,
+    unrepresented_steers: usize,
     overlap: Option<Rc<Overlap>>,
 }
 
@@ -175,7 +176,11 @@ impl AcpTurnPrompts {
             let _ = released.await;
         });
         let slot = Rc::new(slot.shared());
-        let previous = self.0.state.borrow_mut().slot.replace(Rc::clone(&slot));
+        let previous = {
+            let mut state = self.0.state.borrow_mut();
+            state.unrepresented_steers += 1;
+            state.slot.replace(Rc::clone(&slot))
+        };
         let guard = SteerSlotGuard {
             turn: self.clone(),
             slot,
@@ -231,6 +236,9 @@ impl AcpTurnPrompts {
         });
         let overlap = {
             let mut state = self.0.state.borrow_mut();
+            if state.slot.is_some() {
+                state.unrepresented_steers -= 1;
+            }
             let overlap = state.open.first().map(|&predecessor| {
                 Rc::new(Overlap {
                     predecessor,
@@ -344,6 +352,9 @@ impl AcpTurnPrompts {
         }
         {
             let mut state = self.0.state.borrow_mut();
+            if rejected {
+                state.unrepresented_steers += 1;
+            }
             if let Some(overlap) = overlap
                 .as_ref()
                 .filter(|overlap| !rejected && state.open.contains(&overlap.predecessor))
@@ -403,8 +414,8 @@ impl AcpTurnPrompts {
             } else {
                 None
             };
-            let succeeded = successor.is_none()
-                && state.slot.is_none()
+            let succeeded = state.open.is_empty()
+                && state.unrepresented_steers == 0
                 && !has_error
                 && state.failure.is_none()
                 && matches!(

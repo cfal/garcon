@@ -135,17 +135,81 @@ async fn only_a_clean_end_turn_confirms_a_prompt_boundary() {
                 let script = Rc::new(Script::default());
                 let turn = script.turn();
                 let drained = turn.run(|reply| script.capture(reply, None));
-                let decision = turn.steer(|sent, reply| script.capture(reply, Some(sent)), 1000.0);
+                let decision = steer_in_slot(&turn, &script);
                 script.mark_sent(1);
                 if failed {
                     script.failure.replace(Some("in-band failure".into()));
                 }
                 script.reply(0, Ok(json!({"stopReason":"end_turn"})));
                 script.reply(1, Ok(json!({"stopReason":"end_turn"})));
-                let _ = decision.await;
+                decision.await.unwrap();
                 assert_eq!(drained.await.is_err(), failed);
                 assert_eq!(script.succeeded.take(), [false, !failed]);
             }
+        })
+        .await;
+}
+
+fn steer_in_slot(
+    turn: &AcpTurnPrompts,
+    script: &Rc<Script>,
+) -> impl Future<Output = ExecutorResult<AgentSteerResult>> + use<> {
+    let prompts = turn.clone();
+    let script = script.clone();
+    turn.with_steer_slot(move || async move {
+        Ok(prompts
+            .steer(|sent, reply| script.capture(reply, Some(sent)), 1000.0)
+            .await)
+    })
+}
+
+#[tokio::test]
+async fn fork_positions_require_all_steers_to_have_reached_the_provider() {
+    LocalSet::new()
+        .run_until(async {
+            let script = Rc::new(Script::default());
+            let turn = script.turn();
+            let drained = turn.run(|reply| script.capture(reply, None));
+            let decision = steer_in_slot(&turn, &script);
+            script.mark_sent(1);
+            script.reply(
+                1,
+                Err(Box::new(AcpRpcError::new(None, Some(json!(-32001)), None))),
+            );
+            assert!(matches!(
+                decision.await.unwrap(),
+                AgentSteerResult::Rejected { .. }
+            ));
+            script.reply(0, Ok(json!({"stopReason":"end_turn"})));
+            drained.await.unwrap();
+            assert_eq!(script.succeeded.take(), [false]);
+
+            let script = Rc::new(Script::default());
+            let turn = script.turn();
+            let drained = turn.run(|reply| script.capture(reply, None));
+            let first = steer_in_slot(&turn, &script);
+            let second = steer_in_slot(&turn, &script);
+            script.mark_sent(1);
+            script.reply(0, Ok(json!({"stopReason":"cancelled"})));
+            script.reply(1, Ok(json!({"stopReason":"end_turn"})));
+            first.await.unwrap();
+            drain_tasks().await;
+            script.mark_sent(2);
+            script.reply(2, Ok(json!({"stopReason":"end_turn"})));
+            second.await.unwrap();
+            drained.await.unwrap();
+            assert_eq!(script.succeeded.take(), [false, true]);
+
+            let script = Rc::new(Script::default());
+            let turn = script.turn();
+            let drained = turn.run(|reply| script.capture(reply, None));
+            let decision = steer_in_slot(&turn, &script);
+            script.mark_sent(1);
+            script.reply(1, Ok(json!({"stopReason":"end_turn"})));
+            decision.await.unwrap();
+            script.reply(0, Ok(json!({"stopReason":"end_turn"})));
+            drained.await.unwrap();
+            assert_eq!(script.succeeded.take(), [false]);
         })
         .await;
 }
