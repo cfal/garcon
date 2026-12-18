@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { TRAY_ACTION_BUTTON_CLASS } from '$lib/chat/composer/composer-status-bar';
 	import GitCommitHorizontal from '@lucide/svelte/icons/git-commit-horizontal';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
@@ -11,6 +12,7 @@
 	import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id';
 
 	interface Props {
+		refreshIcon?: Snippet<[string]>;
 		summary: GitQuickSummaryReady | null;
 		isRefreshing: boolean;
 		lastError?: string | null;
@@ -19,7 +21,7 @@
 		labelWidth?: number;
 	}
 
-	let { summary, isRefreshing, lastError = null, onCommit, compact = false, labelWidth = $bindable(0) }: Props = $props();
+	let { summary, isRefreshing, refreshIcon, lastError = null, onCommit, compact = false, labelWidth = $bindable(0) }: Props = $props();
 	const transientLayers = getOptionalTransientLayers();
 	const tooltipLayerId = allocateTransientLayerId('git-summary-tooltip');
 	let tooltipOpen = $state(false);
@@ -43,6 +45,14 @@
 	const { lineStats, description } = $derived(gitSummaryPresentation(summary, lastError));
 </script>
 
+{#snippet commitIcon()}
+	{#if refreshIcon}
+		{@render refreshIcon('size-3.5')}
+	{:else}
+		<GitCommitHorizontal class="size-3.5" aria-hidden="true" />
+	{/if}
+{/snippet}
+
 <div class="relative ml-auto flex shrink-0" data-git-summary-button>
 	<Tooltip.Provider delayDuration={300}>
 		<Tooltip.Root bind:open={tooltipOpen}>
@@ -63,7 +73,7 @@
 					{:else if !summary}
 						<LoaderCircle class="size-3.5 animate-spin" aria-hidden="true" />
 					{:else}
-						<GitCommitHorizontal class="size-3.5" aria-hidden="true" />
+						{@render commitIcon()}
 					{/if}
 				{/if}
 				<span class={compact ? 'sr-only' : 'flex'}>
@@ -87,7 +97,7 @@
 								{/if}
 							</span>
 						{:else if !summary?.hasUntracked}
-							<GitCommitHorizontal class="size-3.5" aria-hidden="true" />
+							{@render commitIcon()}
 							{#if summary?.hasChanges}
 								<span>{m.git_quick_status_changes()}</span>
 							{/if}

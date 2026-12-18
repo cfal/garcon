@@ -5,6 +5,8 @@
 	import { OverflowMenuState } from '$lib/components/shared/overflow-menu-state.svelte';
 	import { fitComposerStatusBar, type FoldableTrayAction } from '$lib/chat/composer/composer-status-bar-layout';
 	import { retainComposerToolbarFocus } from './composer-toolbar-focus';
+	import { delayedLoading } from '../delayed-loading.svelte.js';
+	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import Square from '@lucide/svelte/icons/square';
 	import LoadingStatus from '../LoadingStatus.svelte';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
@@ -85,6 +87,10 @@
 
 	const discoveringGit = $derived(items.discoverGit && isRefreshing && !lastError);
 	const gitBusy = $derived((items.gitBranch || items.commit) && isRefreshing);
+	const showGitRefresh = delayedLoading(() =>
+		gitBusy && summary && !processing && !lastError ? identity ?? projectPath : null,
+	);
+	const refreshIcon = $derived(showGitRefresh() ? gitSpinner : undefined);
 	const stop = $derived(
 		processing?.isVisible && processing.status?.can_interrupt !== false
 			? processing.onAbort
@@ -154,6 +160,10 @@
 		});
 	}
 </script>
+
+{#snippet gitSpinner(iconClass: string)}
+	<LoaderCircle class={cn(iconClass, !reduceMotion && 'motion-safe:animate-spin')} aria-hidden="true" data-git-refresh />
+{/snippet}
 
 <ComposerStatusBarFrame
 	bind:row
@@ -234,6 +244,7 @@
 				{#if branchSelector}
 					<GitBranchSelector
 						{...branchSelector}
+						{refreshIcon}
 						folded={!inlineBranch}
 						overflowAnchor={inlineBranch ? null : anchor}
 						currentBranch={summary.branch || 'HEAD'}
@@ -251,7 +262,11 @@
 						class="inline-flex h-[32px] w-[32px] min-w-0 items-center justify-center gap-1.5 rounded-md border border-border bg-background/65 px-0 py-1 text-muted-foreground @[12rem]/composer-targets:w-auto @[12rem]/composer-targets:px-2"
 						title={summary.branch}
 					>
-						<GitBranch class="h-3.5 w-3.5 shrink-0" />
+						{#if refreshIcon}
+							{@render refreshIcon('size-3.5 shrink-0')}
+						{:else}
+							<GitBranch class="size-3.5 shrink-0" />
+						{/if}
 						<span class="absolute max-w-0 truncate font-medium text-foreground @[12rem]/composer-targets:static @[12rem]/composer-targets:max-w-32"
 							>{summary.branch || 'HEAD'}</span
 						>
@@ -264,13 +279,13 @@
 		{@render scheduledTasks?.(!full.has('tasks'))}
 		{@render agents?.(!full.has('agents'), agentsFolded, agentsFolded ? anchor : null)}
 		{#if visible.commit && !folded.has('commit')}
-			<GitSummaryButton {summary} {isRefreshing} {lastError} {onCommit}
+			<GitSummaryButton {summary} {isRefreshing} {refreshIcon} {lastError} {onCommit}
 				compact={!full.has('commit')} bind:labelWidth={labels.commit} />
 		{/if}
 		<ComposerStatusBarOverflow
 			bind:anchor
 			{menu} {folded}
-			{agentCounts} {summary} {lastError}
+			{agentCounts} {summary} {lastError} {refreshIcon}
 			{projectPathLabel}
 			canChangePath={!!onProjectPath}
 			canChangeBranch={!!branchSelector}

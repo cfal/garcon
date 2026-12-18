@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Network from '@lucide/svelte/icons/network';
 	import GitCommitHorizontal from '@lucide/svelte/icons/git-commit-horizontal';
@@ -14,6 +15,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 
 	interface Props {
+		refreshIcon?: Snippet<[string]>;
 		anchor: HTMLButtonElement | null;
 		menu: OverflowMenuState;
 		folded: ReadonlySet<TrayAction>;
@@ -29,7 +31,7 @@
 	let {
 		anchor = $bindable(),
 		menu, folded, onSelect,
-		agentCounts, summary, lastError,
+		agentCounts, summary, lastError, refreshIcon,
 		projectPathLabel, canChangePath, canChangeBranch,
 	}: Props = $props();
 
@@ -68,7 +70,12 @@
 			{/if}
 			{#if folded.has('branch') && summary}
 				<DropdownMenuItem data-composer-control="branch" disabled={!canChangeBranch} onSelect={() => onSelect('branch')}>
-					<GitBranch /><span class="truncate">{m.git_branch_selector_trigger_label({ branch: summary.branch || 'HEAD' })}</span>
+					{#if refreshIcon}
+						{@render refreshIcon('size-4')}
+					{:else}
+						<GitBranch />
+					{/if}
+					<span class="truncate">{m.git_branch_selector_trigger_label({ branch: summary.branch || 'HEAD' })}</span>
 				</DropdownMenuItem>
 			{/if}
 			{#if folded.has('agents') && agentCounts}
@@ -78,7 +85,11 @@
 			{/if}
 			{#if folded.has('commit')}
 				<DropdownMenuItem data-composer-control="commit" onSelect={() => onSelect('commit')}>
-					<GitCommitHorizontal />
+					{#if refreshIcon}
+						{@render refreshIcon('size-4')}
+					{:else}
+						<GitCommitHorizontal />
+					{/if}
 					<span class="truncate">{gitSummaryPresentation(summary, lastError).description}</span>
 				</DropdownMenuItem>
 			{/if}

@@ -75,7 +75,26 @@ test('Composer status bar shows the path during repository classification and ke
     }
 
     await writeFile(join(project, 'example.txt'), 'changed\n'.repeat(42));
-    await page.clock.runFor(15_000);
+    markPhase('refreshing the cached repository without moving the tray controls');
+    const branch = page.locator('[data-composer-control="branch"]:visible');
+    const controls = [page.locator('[data-composer-project-path]:visible'), branch, gitButton];
+    const geometry = () => Promise.all(controls.map(control => control.boundingBox()));
+    const beforeRefresh = await geometry();
+    const refresh = new Deferred<void>();
+    await page.route('**/api/v1/git/quick-summary', async route => {
+      await refresh.promise;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await page.clock.runFor(15_000);
+      await browserExpect(branch.locator('[data-git-refresh]')).toBeVisible();
+      await browserExpect(gitButton).toHaveAttribute('aria-busy', 'true');
+      await browserExpect(gitButton).toHaveAccessibleName('Commit New files');
+      expect(await geometry()).toEqual(beforeRefresh);
+    } finally {
+      refresh.resolve();
+    }
+    await browserExpect(branch.locator('[data-git-refresh]')).toHaveCount(0);
     const statsLabel = /Commit.*\+42.*-1/;
     await browserExpect(gitButton).toHaveAccessibleName(statsLabel);
 
