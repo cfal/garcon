@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 use garcon_js::{
     Number, OptionalNullable,
@@ -36,6 +36,7 @@ pub const SCHEDULED_PROMPT_VALIDATION_FAILED: &str = "SCHEDULED_PROMPT_VALIDATIO
 pub const SCHEDULED_PROMPT_RUN_LOG_LIMIT: usize = 200;
 pub const SCHEDULED_PROMPT_LABEL_MAX_LENGTH: usize = 200;
 pub const SCHEDULED_PROMPT_MAX_COUNT: usize = 500;
+pub const SCHEDULED_PROMPT_CHAT_ID_MAX_BYTES: usize = crate::chat_id::CHAT_ID_LENGTH;
 pub(crate) const SCHEDULED_PROMPT_NAME_MAX_CODE_POINTS: usize = 120;
 pub const SCHEDULED_PROMPT_CHAT_ID_TOKEN: &str = CHAT_ID_TEMPLATE_TOKEN;
 pub const MAX_WORKFLOW_SCHEDULE_FIRINGS: u32 = 1000;
@@ -220,6 +221,26 @@ pub struct ScheduledPromptsSnapshot {
     pub revision: u64,
     pub prompts: Vec<ScheduledPrompt>,
     pub run_log: Vec<ScheduledPromptRunLogEntry>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledPromptCounts {
+    pub enabled: usize,
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledPromptsSummary {
+    pub revision: u64,
+    pub by_chat_id: BTreeMap<String, ScheduledPromptCounts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledPromptsDetails {
+    pub snapshot: ScheduledPromptsSnapshot,
+    pub workflow_prompt_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

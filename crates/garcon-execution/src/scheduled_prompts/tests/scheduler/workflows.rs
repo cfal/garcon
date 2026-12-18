@@ -450,10 +450,40 @@ async fn recovery_settles_only_authoritative_receipts_without_resending_the_clai
 }
 
 #[tokio::test]
-async fn a_workflow_prompt_stays_one_off_skip_and_never_falls_back_to_an_ordinary_dispatch_after_restart()
- {
+async fn browser_details_restrict_only_the_prompt_with_a_workflow_grant() {
     let f = Fixture::new().await;
-    let grant = garcon_stores::scheduled_prompts::store::WorkflowPromptGrant {
+    let grant = workflow_prompt_grant();
+    let mut request = same_chat_request();
+    request.first_run = ScheduleForChatFirstRun::At {
+        at_utc: FIRST.into(),
+    };
+    request.interval_minutes = None;
+    request.end_at_utc = None;
+    request.busy_behavior = ScheduledPromptBusyBehavior::Skip;
+    let ordinary = f.scheduler.schedule_for_chat(&request, None).await.unwrap();
+    let workflow = f
+        .scheduler
+        .schedule_workflow_prompt(&request, grant, || Ok(()))
+        .await
+        .unwrap();
+    assert_eq!(
+        ordinary.scheduled_prompt.target,
+        workflow.scheduled_prompt.target
+    );
+    let details = f
+        .scheduler
+        .details_after_reconciliation_checked(|| Ok(()))
+        .await
+        .unwrap();
+    assert_eq!(details.snapshot, workflow.snapshot);
+    assert_eq!(details.workflow_prompt_ids, [workflow.scheduled_prompt.id]);
+    let bytes = garcon_js::json::to_vec(&details).unwrap();
+    let decoded: ScheduledPromptsDetails = garcon_js::json::from_slice(&bytes).unwrap();
+    assert_eq!(decoded, details);
+}
+
+fn workflow_prompt_grant() -> garcon_stores::scheduled_prompts::store::WorkflowPromptGrant {
+    garcon_stores::scheduled_prompts::store::WorkflowPromptGrant {
         run_id: "run".into(),
         operation_id: "operation".into(),
         attempt: 1,
@@ -466,7 +496,14 @@ async fn a_workflow_prompt_stays_one_off_skip_and_never_falls_back_to_an_ordinar
         script_permissions: garcon_contract::script_permissions::ScriptPermissions::OFF,
         policy_revision: "synthetic-policy".into(),
         api_provider_id: Some(PROVIDER.into()),
-    };
+    }
+}
+
+#[tokio::test]
+async fn a_workflow_prompt_stays_one_off_skip_and_never_falls_back_to_an_ordinary_dispatch_after_restart()
+ {
+    let f = Fixture::new().await;
+    let grant = workflow_prompt_grant();
     let mut request = same_chat_request();
     request.first_run = ScheduleForChatFirstRun::At {
         at_utc: FIRST.into(),

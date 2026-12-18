@@ -3,16 +3,18 @@
 	import { cn } from '$lib/utils/cn.js';
 	import * as m from '$lib/paraglide/messages.js';
 
-	let { title, enabled, toggling, disabled, exhausted = false, onToggle }: {
+	let { title, enabled, toggling, disabled, exhausted = false, workflowPrompt = false, onToggle }: {
 		title: string;
 		enabled: boolean;
 		toggling: boolean;
 		disabled: boolean;
 		exhausted?: boolean;
+		workflowPrompt?: boolean;
 		onToggle: () => void;
 	} = $props();
 
 	const hint = $derived.by(() => {
+		if (workflowPrompt) return m.scheduled_prompts_workflow_restriction();
 		if (exhausted) return m.workflow_schedule_exhausted();
 		return enabled ? m.scheduled_prompts_pause_hint() : m.scheduled_prompts_resume_hint();
 	});
@@ -25,7 +27,7 @@
 	aria-label={m.scheduled_prompts_enabled_label({ title })}
 	aria-busy={toggling}
 	title={hint}
-	disabled={disabled || toggling || exhausted}
+	disabled={disabled || toggling || exhausted || (workflowPrompt && !enabled)}
 	onclick={onToggle}
 	class="group inline-flex min-h-11 min-w-11 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-60"
 >

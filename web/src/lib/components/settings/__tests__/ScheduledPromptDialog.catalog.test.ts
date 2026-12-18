@@ -8,7 +8,7 @@ import { LocalSettingsStore } from '$lib/stores/local-settings.svelte';
 import { createSnippetsStore } from '$lib/snippets/snippets-store.svelte';
 import { createPreamblesStore } from '$lib/preambles/preambles-store.svelte';
 import type { ChatListEntry } from '$shared/chat-list';
-import type { ScheduledPrompt, ScheduledPromptsMutationResponse } from '$shared/scheduled-prompts';
+import type { ScheduledPrompt, ScheduledPromptsDetails, ScheduledPromptsMutationResponse } from '$shared/scheduled-prompts';
 import ScheduledPromptEditorHost from '../ScheduledPromptEditorHost.svelte';
 import { ScheduledPromptsStore, type ScheduledPromptsStoreDeps } from '$lib/scheduling/scheduled-prompts-store.svelte';
 import ScheduledPromptDialog from '../ScheduledPromptDialog.svelte';
@@ -218,4 +218,74 @@ it('preserves draft fields on a refused resume and guards removal confirmation a
 	prompts.applySnapshot({ revision: 2, prompts: [{ ...prompt, name: 'Renamed task' }], runLog: [] });
 	await waitFor(() => expect(confirm.disabled).toBe(true));
 	expect(remove).not.toHaveBeenCalled();
+});
+
+it('warns before permanent pause, never offers edit or resume, and permits removal', async () => {
+	const prompt = existingSchedule();
+	const paused = { ...prompt, enabled: false };
+	const setEnabled = vi.fn().mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({
+		success: true, snapshot: { revision: 2, prompts: [paused], runLog: [] },
+	});
+	const remove = vi.fn().mockResolvedValue({ success: true, snapshot: { revision: 3, prompts: [], runLog: [] } });
+	prompts = new ScheduledPromptsStore({ setEnabled, remove });
+	prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] }, [prompt.id]);
+	const onClose = vi.fn();
+	render(ScheduledPromptEditorHost, { request: { kind: 'workflow-prompt', initialPrompt: prompt }, onClose });
+	expect(await screen.findByText(/cannot edit it or resume it after pausing/)).toBeTruthy();
+	expect(screen.queryByRole('button', { name: 'Save Prompt' })).toBeNull();
+	expect(setEnabled).not.toHaveBeenCalled();
+	const pause = screen.getByRole('button', { name: 'Pause permanently' });
+	await fireEvent.click(pause);
+	expect(await screen.findByText('Offline')).toBeTruthy();
+	await fireEvent.click(pause);
+	expect(await screen.findByText('Paused')).toBeTruthy();
+	expect(setEnabled).toHaveBeenLastCalledWith({ expectedRevision: 1, id: prompt.id, enabled: false });
+	expect(screen.queryByRole('switch')).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Pause permanently' })).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: 'Remove prompt' }));
+	const confirm = await screen.findByRole('dialog', { name: 'Remove Scheduled Prompt' });
+	await fireEvent.click(within(confirm).getByRole('button', { name: 'Remove prompt' }));
+	await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+	expect(remove).toHaveBeenCalledWith({ expectedRevision: 2, id: prompt.id });
+});
+
+it.each(['edit', 'workflow-prompt'] as const)('waits for verified details after invalidation between picker and %s editor', async kind => {
+	const prompt = existingSchedule();
+	const workflowPromptIds = kind === 'workflow-prompt' ? [prompt.id] : [];
+	const pending = Promise.withResolvers<ScheduledPromptsDetails>();
+	const get = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce({
+		snapshot: { revision: 2, prompts: [prompt], runLog: [] }, workflowPromptIds,
+	});
+	const byChatId = { '1791420000000010': { enabled: 1, total: 1 } };
+	const getSummary = vi.fn().mockResolvedValueOnce({ revision: 1, byChatId }).mockResolvedValueOnce({ revision: 2, byChatId });
+	prompts = new ScheduledPromptsStore({ get, getSummary });
+	await prompts.loadSummaryInBackground();
+	prompts.applySnapshot({ revision: 1, prompts: [prompt], runLog: [] }, workflowPromptIds);
+	const closePicker = prompts.watchDetails();
+	closePicker();
+	await prompts.refreshIfLoaded();
+	expect(getSummary).toHaveBeenCalledTimes(2);
+	expect(prompts.snapshot).toBeNull();
+	render(ScheduledPromptEditorHost, { request: { kind, initialPrompt: prompt }, onClose: vi.fn() });
+	const assertUnverified = () => {
+		expect(screen.queryByText(/has been removed or has already run/)).toBeNull();
+		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Remove prompt' }).disabled).toBe(true);
+		if (kind === 'edit') {
+			expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save Prompt' }).disabled).toBe(true);
+			expect(screen.getByRole<HTMLButtonElement>('switch').disabled).toBe(true);
+		} else {
+			expect(screen.queryByRole('button', { name: 'Pause permanently' })).toBeNull();
+		}
+	};
+	expect(await screen.findByText('Loading scheduled prompts...')).toBeTruthy();
+	assertUnverified();
+	pending.reject(new Error('Offline'));
+	expect(await screen.findByText('Offline')).toBeTruthy();
+	assertUnverified();
+	await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+	const name = kind === 'edit' ? 'Save Prompt' : 'Pause permanently';
+	await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(false));
+	expect(screen.queryByText(/has been removed or has already run/)).toBeNull();
+	prompts.applySnapshot({ revision: 3, prompts: [], runLog: [] }, []);
+	expect(await screen.findByText(/has been removed or has already run/)).toBeTruthy();
 });

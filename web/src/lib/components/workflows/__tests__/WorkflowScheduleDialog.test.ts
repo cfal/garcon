@@ -76,20 +76,20 @@ describe('published workflow schedule consent', () => {
 			schedule: { type: 'recurring', nextRunAt: localDateTimeToUtcIso('2099-02-02', '09:15')!, intervalMinutes: 1440, endAt: null },
 			target: { type: 'published-workflow', definitionId: config.definitionId, revision: config.revision, target: config.target, inputs: config.inputs, budget: config.budget, remainingFirings: 3 },
 		};
-		fetcher.mockResolvedValueOnce(Response.json({ revision: 7, prompts: [], runLog: [] }))
+		fetcher.mockResolvedValueOnce(Response.json({ snapshot: { revision: 7, prompts: [], runLog: [] }, workflowPromptIds: [] }))
 			.mockResolvedValueOnce(Response.json({ success: true, scheduledPrompt, snapshot: { revision: 8, prompts: [scheduledPrompt], runLog: [] } }, { status: 201 }));
 		await fireEvent.click(save);
 		await waitFor(() => expect(onviewschedules).toHaveBeenCalledWith('schedule-test'));
 		expect(fetcher.mock.calls.map(([url, init]) => [url, init.method ?? 'GET'])).toEqual([
 			[`${endpoint}/workflows/preview`, 'POST'], [`${endpoint}/workflows/preview`, 'POST'],
-			[endpoint, 'GET'], [`${endpoint}/workflows`, 'POST'],
+			[endpoint + '/details', 'GET'], [`${endpoint}/workflows`, 'POST'],
 		]);
 		expect(JSON.parse(String(fetcher.mock.calls[3][1].body))).toEqual({ config, configDigest: response.configDigest, expectedRevision: 7 });
 	});
 
 	it('does not resubmit a schedule with an unknown outcome', async () => {
 		fetcher.mockResolvedValueOnce(Response.json(response))
-			.mockResolvedValueOnce(Response.json({ revision: 7, prompts: [], runLog: [] }))
+			.mockResolvedValueOnce(Response.json({ snapshot: { revision: 7, prompts: [], runLog: [] }, workflowPromptIds: [] }))
 			.mockRejectedValueOnce(new TypeError('Lost reply'));
 		const { onviewschedules, preview, save } = await configure();
 		await fireEvent.click(preview);

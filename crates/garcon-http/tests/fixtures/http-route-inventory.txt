@@ -91,6 +91,8 @@ GET /api/v1/pull-requests/list
 GET /api/v1/pull-requests/triggers
 GET /api/v1/pull-requests/triggers/post-status
 GET /api/v1/scheduled-prompts
+GET /api/v1/scheduled-prompts/details
+GET /api/v1/scheduled-prompts/summary
 GET /api/v1/script-permissions/executors/:executorId
 GET /api/v1/script-permissions/workspace
 GET /api/v1/shared

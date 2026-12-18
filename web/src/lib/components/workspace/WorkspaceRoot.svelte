@@ -216,7 +216,7 @@
 		auth.isAuthenticated && chatPresentations.some((item) => item.snapshotAdmission === 'admitted'),
 	);
 	$effect(() => {
-		if (needsSchedules) untrack(() => void scheduledPrompts.loadInBackground());
+		if (needsSchedules) untrack(() => void scheduledPrompts.loadSummaryInBackground());
 	});
 
 	const fullscreenHiddenChats = $derived(
