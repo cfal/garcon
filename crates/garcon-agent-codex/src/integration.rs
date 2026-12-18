@@ -261,9 +261,9 @@ fn create_integration(
     let lifecycle = IntegrationLifecycle::new(IntegrationLifecycleOptions {
         start: Some(Box::new({
             let runtime = runtime.clone();
+            let auth = auth_status.clone();
             move || {
-                runtime.start_purge_timer();
-                async { Ok(()) }.boxed_local()
+                std::future::ready(auth.start().map(|()| runtime.start_purge_timer())).boxed_local()
             }
         })),
         stop: Some(Box::new({
@@ -275,7 +275,7 @@ fn create_integration(
                 let login = login.clone();
                 let execution = execution.clone();
                 async move {
-                    let app_servers = runtime.shutdown().await;
+                    let ((), app_servers) = tokio::join!(execution.auth.stop(), runtime.shutdown());
                     let login = login.stop().await;
                     let catalog = execution.close_model_catalog().await;
                     combine_unconfirmed_exits(app_servers, login)?;

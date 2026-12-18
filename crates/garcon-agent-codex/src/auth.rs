@@ -1,17 +1,13 @@
-use std::{
-    cell::{Cell, RefCell},
-    ffi::OsStr,
-    io,
-    process::Stdio,
-    time::Duration,
-};
+use std::{cell::RefCell, ffi::OsStr, io, process::Stdio, rc::Rc, time::Duration};
 
 use crate::app_server::cli_process::spawn_codex_command;
 use base64::{
     Engine, alphabet,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
+use garcon_agents_common::shared::shared_probe::{
+    InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted,
+};
 use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
@@ -24,7 +20,7 @@ use garcon_js::{
 };
 use indexmap::IndexMap;
 use serde::Serialize;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
     app_server::cli::{CODEX_CLI_NOT_FOUND, resolve_codex_cli},
@@ -77,107 +73,156 @@ impl CodexAuthStatus {
     }
 }
 
+type ProcessEnvironment = Rc<dyn Fn() -> IndexMap<String, String>>;
+
 pub(crate) struct CodexAuthStatusResolver {
     config: CodexConfig,
-    cached: RefCell<Option<CodexAuthStatus>>,
-    generation: Cell<u64>,
     probe_timeout: Duration,
+    environment: ProcessEnvironment,
+    generation: RefCell<Rc<AuthProbeGeneration>>,
+    lifetime: RefCell<CancellationToken>,
+    pending: TaskTracker,
+}
+
+#[derive(Default)]
+struct AuthProbeGeneration {
+    in_flight: InFlightProbes<CodexAuthStatus>,
+    cached: RefCell<Option<CodexAuthStatus>>,
+    timed_out: RefCell<Option<AgentIntegrationError>>,
 }
 
 impl CodexAuthStatusResolver {
     pub(crate) fn new(config: CodexConfig, probe_timeout: Option<Duration>) -> Self {
+        Self::with_environment(
+            config,
+            probe_timeout,
+            Rc::new(super::app_server::cli_process::process_environment),
+        )
+    }
+
+    fn with_environment(
+        config: CodexConfig,
+        probe_timeout: Option<Duration>,
+        environment: ProcessEnvironment,
+    ) -> Self {
         Self {
             config,
-            cached: RefCell::default(),
-            generation: Cell::new(0),
             probe_timeout: probe_timeout.unwrap_or(AUTH_STATUS_TIMEOUT),
+            environment,
+            generation: RefCell::default(),
+            lifetime: RefCell::default(),
+            pending: TaskTracker::new(),
         }
+    }
+
+    pub(crate) fn start(&self) -> ExecutorResult<()> {
+        if self.pending.is_closed() {
+            if !self.pending.is_empty() {
+                return Err("Codex authentication probes are still shutting down.".into());
+            }
+            self.lifetime.take();
+            self.pending.reopen();
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn stop(&self) {
+        self.lifetime.borrow().cancel();
+        self.invalidate();
+        self.pending.close();
+        self.pending.wait().await;
+    }
+
+    fn check_open(&self, signal: &CancellationToken) -> ExecutorResult<()> {
+        check_aborted(signal)?;
+        check_aborted(&self.lifetime.borrow())
     }
 
     pub(crate) async fn current(
         &self,
         signal: &CancellationToken,
     ) -> ExecutorResult<CodexAuthStatus> {
-        check_aborted(signal)?;
-        self.current_or_load(signal).await
-    }
-
-    async fn current_or_load(&self, signal: &CancellationToken) -> ExecutorResult<CodexAuthStatus> {
-        let cached = self.cached.borrow().clone();
-        match cached {
-            Some(status) => Ok(status),
-            None => self.load(signal).await,
+        self.check_open(signal)?;
+        let generation = self.generation.borrow().clone();
+        if let Some(status) = generation.cached.borrow().clone() {
+            return Ok(status);
         }
+        wait_unless_aborted(self.probe(&generation), Some(signal)).await
     }
 
     pub(crate) async fn refresh(
         &self,
         signal: &CancellationToken,
     ) -> ExecutorResult<CodexAuthStatus> {
-        self.invalidate();
-        self.load(signal).await
+        self.check_open(signal)?;
+        let generation = self.generation.borrow().clone();
+        let probe = self.probe(&generation);
+        if let Some(error) = generation.timed_out.borrow().clone() {
+            return Err(error.into());
+        }
+        wait_unless_aborted(probe, Some(signal)).await
     }
 
     pub(crate) fn invalidate(&self) {
-        self.cached.take();
-        self.generation.set(self.generation.get() + 1);
+        self.generation.take();
     }
 
     pub(crate) async fn for_exec(
         &self,
         signal: &CancellationToken,
     ) -> ExecutorResult<CodexAuthStatus> {
-        check_aborted(signal)?;
+        self.check_open(signal)?;
         if self.config.codex_api_key()?.is_some() {
             return Ok(CodexAuthStatus::new(CodexAuthKind::ApiKey, String::new()));
         }
-        self.current_or_load(signal).await
+        self.current(signal).await
     }
 
-    async fn load(&self, signal: &CancellationToken) -> ExecutorResult<CodexAuthStatus> {
-        let generation = self.generation.get();
-        let status = get_codex_auth_status(&self.config, Some(signal), self.probe_timeout).await?;
-        if self.generation.get() == generation {
-            self.cached.replace(Some(status.clone()));
-        }
-        Ok(status)
+    fn probe(&self, generation: &Rc<AuthProbeGeneration>) -> SharedProbe<CodexAuthStatus> {
+        shared_probe(&generation.in_flight, "login status", || {
+            generation.cached.take();
+            let config = self.config.clone();
+            let timeout = self.probe_timeout;
+            let environment = self.environment.clone();
+            let generation = generation.clone();
+            let lifetime = self.lifetime.borrow().clone();
+            let pending = self.pending.clone();
+            Box::pin(self.pending.track_future(async move {
+                let operation =
+                    get_auth_status_with_environment(&config, timeout, &pending, || environment());
+                let result = wait_unless_aborted(operation, Some(&lifetime)).await;
+                let timed_out = result
+                    .as_ref()
+                    .err()
+                    .and_then(|error| error.downcast_ref::<AgentIntegrationError>())
+                    .filter(|error| error.code == Code::TIMEOUT)
+                    .cloned();
+                generation.timed_out.replace(timed_out);
+                generation.cached.replace(result.as_ref().ok().cloned());
+                result
+            }))
+        })
     }
-}
-
-pub(crate) async fn get_codex_auth_status(
-    config: &CodexConfig,
-    signal: Option<&CancellationToken>,
-    timeout: Duration,
-) -> ExecutorResult<CodexAuthStatus> {
-    get_auth_status_with_environment(
-        config,
-        signal,
-        timeout,
-        super::app_server::cli_process::process_environment,
-    )
-    .await
 }
 
 async fn get_auth_status_with_environment(
     config: &CodexConfig,
-    signal: Option<&CancellationToken>,
     timeout: Duration,
+    pending: &TaskTracker,
     environment: impl FnOnce() -> IndexMap<String, String>,
 ) -> ExecutorResult<CodexAuthStatus> {
-    let read = async {
-        tokio::select! {
-            biased;
-            () = tokio::time::sleep(timeout) => Err(AgentIntegrationError::new(
-                Code::TIMEOUT, format!("Codex authentication check timed out after {}ms.", timeout.as_millis()), true, None,
-            ).into()),
-            status = resolve_codex_auth_status(config, environment) => status,
-        }
-    };
-    wait_unless_aborted(read, signal).await
+    tokio::select! {
+        biased;
+        () = tokio::time::sleep(timeout) => Err(AgentIntegrationError::new(
+            Code::TIMEOUT, format!("Codex authentication check timed out after {}ms.", timeout.as_millis()), true, None,
+        ).into()),
+        status = resolve_codex_auth_status(config, pending, environment) => status,
+    }
 }
 
 async fn resolve_codex_auth_status(
     config: &CodexConfig,
+    pending: &TaskTracker,
     environment: impl FnOnce() -> IndexMap<String, String>,
 ) -> ExecutorResult<CodexAuthStatus> {
     use CodexAuthKind as Kind;
@@ -186,7 +231,7 @@ async fn resolve_codex_auth_status(
         return Ok(empty(Kind::External));
     }
     let configured_key = config.openai_api_key()?.is_some();
-    let (code, output) = run_codex_login_status(config, environment)
+    let (code, output) = run_codex_login_status(config, pending, environment)
         .await
         .map_err(|error| {
             if error.is::<AgentIntegrationError>() {
@@ -234,7 +279,7 @@ async fn resolve_codex_auth_status(
     if normalized.contains("logged in using chatgpt") {
         return Ok(CodexAuthStatus::new(
             Kind::Chatgpt,
-            read_auth_label(config).await,
+            read_auth_label(config, pending).await,
         ));
     }
     if configured_key {
@@ -242,27 +287,33 @@ async fn resolve_codex_auth_status(
     }
     Ok(CodexAuthStatus::new(
         Kind::Unknown,
-        read_auth_label(config).await,
+        read_auth_label(config, pending).await,
     ))
 }
 
 async fn run_codex_login_status(
     config: &CodexConfig,
+    pending: &TaskTracker,
     environment: impl FnOnce() -> IndexMap<String, String>,
 ) -> ExecutorResult<(i32, String)> {
-    garcon_base::private_file::async_directory_builder()
-        .recursive(true)
-        .create(config.home()?)
-        .await?;
+    let home = config.home()?;
+    pending
+        .spawn_blocking(move || {
+            garcon_base::private_file::directory_builder()
+                .recursive(true)
+                .create(home)
+        })
+        .await??;
     let env = effective_codex_environment(config, environment())?;
     let resolved = resolve_codex_cli(env.get("GARCON_CODEX_CLI").map(String::as_str))?;
-    login_status_output(&resolved.command, &env, ["login", "status"]).await
+    login_status_output(&resolved.command, &env, ["login", "status"], pending).await
 }
 
 async fn login_status_output(
     binary: &str,
     env: &IndexMap<String, String>,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    pending: &TaskTracker,
 ) -> ExecutorResult<(i32, String)> {
     let path = env.get("PATH").map(OsStr::new);
     let child = match spawn_codex_command(binary, path, None, |command| {
@@ -297,7 +348,7 @@ async fn login_status_output(
         }
     };
     let (stdout, stderr, code) =
-        super::app_server::cli_process::collect_codex_command(child).await?;
+        super::app_server::cli_process::collect_tracked_codex_command(child, pending).await?;
     let output = [trim(&stdout), trim(&stderr)]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -326,10 +377,14 @@ fn effective_codex_environment(
     Ok(env)
 }
 
-async fn read_auth_label(config: &CodexConfig) -> String {
+async fn read_auth_label(config: &CodexConfig, pending: &TaskTracker) -> String {
     let read = async {
         let path = path::join(&[&config.home().ok()?, "auth.json"]);
-        let content = tokio::fs::read(&path).await.ok()?;
+        let content = pending
+            .spawn_blocking(move || std::fs::read(path))
+            .await
+            .ok()?
+            .ok()?;
         let auth: Opaque = from_str(&String::from_utf8_lossy(&content)).ok()?;
         let token = auth["tokens"]["id_token"].as_str()?;
         let payload = token.split('.').nth(1)?.split('=').next()?;
@@ -378,9 +433,12 @@ async fn login_status_exit_sweeps_descendants() {
             .unwrap();
 
         let env = IndexMap::from(probe.cli_environment());
-        let launch = login_status_output(&binary, &env, probe.args());
+        let pending = TaskTracker::new();
+        let launch = login_status_output(&binary, &env, probe.args(), &pending);
 
-        let result = probe.observe_cli(launch).await;
+        let result = tokio::task::LocalSet::new()
+            .run_until(probe.observe_cli(launch))
+            .await;
         assert_eq!(result.unwrap().0, 0);
     })
     .await

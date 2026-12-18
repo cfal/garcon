@@ -364,6 +364,107 @@ async fn reports_a_stalled_authentication_probe_as_a_retryable_single_query_time
         .await;
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn shutdown_reaps_an_invalidated_probe_after_its_waiter_aborts() {
+    use std::{path::Path, time::Duration};
+
+    use futures::FutureExt;
+    use garcon_cases::{child_test::run_passing_child_test, fixtures::write_executable};
+    use garcon_test_doubles::TestEnvironment;
+    use tokio::{process::Command, time::timeout};
+
+    const CHILD_ROOT: &str = "GARCON_TEST_CODEX_PROBE_ROOT";
+    let Some(root) = std::env::var_os(CHILD_ROOT) else {
+        let root = tempfile::tempdir().unwrap();
+        let cli = root.path().join("codex");
+        write_executable(
+            &cli,
+            r#"#!/bin/sh
+if test -f "$CODEX_HOME/pid"; then echo 'Logged in using an API key'; exit 0; fi
+trap '' TERM
+echo $$ > "$CODEX_HOME/pid"
+exec /bin/sleep 20
+"#,
+            0o755,
+        )
+        .unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "conformance::shutdown_reaps_an_invalidated_probe_after_its_waiter_aborts",
+            ])
+            .env(CHILD_ROOT, root.path())
+            .env("GARCON_CODEX_CLI", cli);
+        run_passing_child_test(child).await;
+        return;
+    };
+    LocalSet::new()
+        .run_until(async {
+            let root = Path::new(&root);
+            let mut host = conformance_host("codex", root).unwrap();
+            host.environment = Rc::new(TestEnvironment::new([(
+                "CODEX_HOME",
+                root.to_str().unwrap(),
+            )]));
+            let integration = CodexAgentIntegration.create(host);
+            integration.lifecycle.start().await.unwrap();
+            let auth = integration.auth.as_ref().unwrap();
+            let signal = CancellationToken::new();
+            let mut status = std::pin::pin!(auth.status(signal.clone()));
+            let started = async {
+                loop {
+                    if let Ok(text) = tokio::fs::read_to_string(root.join("pid")).await
+                        && let Ok(pid) = text.trim().parse::<u32>()
+                    {
+                        return pid;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            let pid = tokio::select! {
+                pid = timeout(Duration::from_secs(5), started) => pid.unwrap(),
+                result = &mut status => panic!("probe ended before cancellation: {result:?}"),
+            };
+            signal.cancel();
+            assert!(status.await.is_err());
+            auth.login_capabilities()
+                .login_status
+                .unwrap()
+                .login_status(None)
+                .await
+                .unwrap();
+            let mut stopping = std::pin::pin!(integration.lifecycle.stop());
+            assert!(futures::poll!(&mut stopping).is_pending());
+            for _ in 0..2 {
+                assert!(
+                    integration
+                        .lifecycle
+                        .start()
+                        .now_or_never()
+                        .unwrap()
+                        .is_err()
+                );
+            }
+            timeout(Duration::from_secs(3), stopping)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!Path::new(&format!("/proc/{pid}")).exists());
+            assert!(auth.status(CancellationToken::new()).await.is_err());
+            integration.lifecycle.start().await.unwrap();
+            assert!(
+                auth.status(CancellationToken::new())
+                    .await
+                    .unwrap()
+                    .authenticated
+            );
+            integration.lifecycle.stop().await.unwrap();
+        })
+        .await;
+}
+
 #[test]
 fn live_codex_execution_does_not_read_complete_native_history() {
     for source in [
