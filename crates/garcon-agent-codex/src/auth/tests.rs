@@ -93,6 +93,65 @@ async fn auth_probe_matches_bun_without_a_real_account_or_cli() {
     }
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn a_timed_out_auth_probe_is_shared_and_then_remembered() {
+    use std::time::Instant;
+    use tokio::task::LocalSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("codex-home");
+    tokio::fs::create_dir_all(&home).await.unwrap();
+    let log = dir.path().join("starts.txt");
+    let binary = dir.path().join("slow-codex");
+    write_executable(
+        &binary,
+        format!("#!/bin/sh\necho x >> '{}'\nsleep 2\n", log.display()),
+        0o755,
+    )
+    .unwrap();
+    let config = CodexConfig::new(Rc::new(TestEnvironment::new([(
+        "CODEX_HOME",
+        home.to_str().unwrap(),
+    )])));
+    let executable = binary.to_str().unwrap().to_owned();
+    let resolver = CodexAuthStatusResolver::with_environment(
+        config,
+        Some(Duration::from_millis(80)),
+        Rc::new(move || {
+            IndexMap::from([
+                ("GARCON_CODEX_CLI".into(), executable.clone()),
+                ("PATH".into(), std::env::var("PATH").unwrap_or_default()),
+            ])
+        }),
+    );
+    let signal = CancellationToken::new();
+    LocalSet::new()
+        .run_until(async {
+            let started = Instant::now();
+            let (first, second) = tokio::join!(
+                resolver.current(&signal),
+                resolver.current(&signal),
+            );
+            let waited = started.elapsed();
+            assert!(first.is_err() && second.is_err());
+            assert!(waited < Duration::from_millis(700), "{waited:?}");
+            let remembered = Instant::now();
+            assert!(resolver.current(&signal).await.is_err());
+            assert!(remembered.elapsed() < Duration::from_millis(40));
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            let starts = tokio::fs::read_to_string(&log).await.unwrap_or_default();
+            assert!(
+                starts.lines().count() <= 2,
+                "concurrent reads must share one probe, got {starts:?}"
+            );
+            resolver.invalidate();
+            let fresh = Instant::now();
+            assert!(resolver.current(&signal).await.is_err());
+            assert!(fresh.elapsed() >= Duration::from_millis(50));
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn login_status_creates_a_private_home_even_if_launch_fails() {
     use std::os::unix::fs::PermissionsExt;
