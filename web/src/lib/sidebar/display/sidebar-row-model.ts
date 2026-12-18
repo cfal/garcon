@@ -317,8 +317,9 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 			model.rows.push(row);
 			model.visibleChatIds.push(row.chat.id);
 			if (!row.contextOnly) model.actionableChatIds.push(row.chat.id);
-			const children = forest.branches.get(row.chat.id)!.children;
-			if (children.length && !row.branch?.isCollapsed) {
+			if (!row.branch || row.branch.isCollapsed) continue;
+			const children = matchingBranches(forest.branches.get(row.chat.id)!.children);
+			if (children.length) {
 				const inheritedFields = fields.filter((field) => {
 					const value = valueFor(field, row.chat);
 					return children.every((id) => valueFor(field, byId.get(id)!) === value);
@@ -326,7 +327,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 				tasks.push({
 					kind: 'scope',
 					parentId: row.chat.id,
-					ids: matchingBranches(children),
+					ids: children,
 					depth: row.depth + 1,
 					tree: childTreeScope(row.depth, (row.tree?.delegationDepth ?? 0) + 1, row.tree),
 					path: [],
