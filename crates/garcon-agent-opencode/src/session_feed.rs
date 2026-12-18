@@ -212,7 +212,7 @@ impl SessionFeed {
                 json!({"sessionID":session,"info":{"id":session,"parentID":parent}}),
             )));
         }
-        if !turns.contains_key(session) {
+        let Some(turn) = turns.get_mut(session) else {
             if let Some(turn) = turns.values_mut().find(|turn| turn.owns_child(session)) {
                 let item = &data["item"];
                 let meta = &item["payload"]["metadata"];
@@ -231,8 +231,7 @@ impl SessionFeed {
                 return Ok(decision(event, kind, data, session));
             }
             return Ok(None);
-        }
-        let turn = turns.get_mut(session).expect("registered session");
+        };
         if turn.terminal.is_none() {
             return Ok(None);
         }
