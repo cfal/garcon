@@ -7,6 +7,7 @@ function deps(dirtyDraftIds: readonly string[], confirmed: boolean) {
 	const workflows: WorkspaceWorkflows = {
 		needsCloseConfirmation: (surface) =>
 			surface.type === 'workflow-editor' && dirtyDraftIds.includes(surface.draftId),
+		captureDraftClose: (displayName) => ({ displayName, isCurrent: () => true }),
 		disposeSurface: vi.fn(),
 		draft: () => null,
 		run: () => null,
@@ -35,17 +36,18 @@ describe('workflow surface close lifecycle', () => {
 		expect(preparation).toBeNull();
 		const accepted = deps(['draft-dirty'], true);
 		expect(
-			typeof (await prepareSurfaceClose(accepted, [workflowEditorSurface('draft-dirty')])),
-		).toBe('function');
+			await prepareSurfaceClose(accepted, [workflowEditorSurface('draft-dirty')]),
+		).not.toBeNull();
 	});
 
 	it('closes clean drafts and live run viewers without a prompt', async () => {
 		const clean = deps([], false);
-		const preparation = await prepareSurfaceClose(clean, [
+		const preparation = prepareSurfaceClose(clean, [
 			workflowEditorSurface('draft-clean'),
 			workflowRunSurface('run-synthetic'),
 		]);
-		expect(typeof preparation).toBe('function');
+		expect(preparation).not.toBeNull();
+		expect(preparation).not.toBeInstanceOf(Promise);
 		expect(clean.confirmClose).not.toHaveBeenCalled();
 	});
 
