@@ -76,7 +76,7 @@ async fn prepare(
     let read = async {
         context
             .runtime
-            .release_idle_session(&request.chat.chat_id, &binding.session_id)
+            .release_idle_session(&request.chat.chat_id, &binding.session_id, &request.signal)
             .await
             .map_err(release_failure)?;
         check_signal(Some(&request.signal))?;

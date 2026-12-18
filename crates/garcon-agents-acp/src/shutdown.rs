@@ -1,8 +1,9 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::BTreeMap,
     future::Future,
     rc::Rc,
+    time::Duration,
 };
 
 use garcon_interface::resources::ExecutorResult;
@@ -13,8 +14,23 @@ use tokio_util::{
 
 use garcon_agents_common::lifecycle::{
     process_control::TerminationSignal,
-    process_exit_fence::{ProcessExitFence, TerminatingProcess, UnconfirmedProcessExit},
+    process_exit_fence::{
+        DEFAULT_TIMINGS, ProcessExitFence, TerminatingProcess, UnconfirmedProcessExit,
+    },
 };
+
+const EXIT_CONFIRM_LIMIT: Duration =
+    Duration::from_millis(DEFAULT_TIMINGS.term_ms + DEFAULT_TIMINGS.kill_ms + 1_000);
+
+pub(crate) async fn confirm_exit<T, E>(
+    key: String,
+    exited: impl Future<Output = Result<T, E>>,
+) -> Result<(), UnconfirmedProcessExit> {
+    match tokio::time::timeout(EXIT_CONFIRM_LIMIT, exited).await {
+        Ok(Ok(_)) => Ok(()),
+        _ => Err(UnconfirmedProcessExit::new(vec![key])),
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct AcpShutdown(Rc<Shutdown>);
@@ -30,12 +46,17 @@ struct Shutdown {
 
 pub(crate) struct AcpChild {
     key: String,
+    session_id: OnceCell<String>,
     process: Rc<dyn TerminatingProcess>,
     exits: Rc<ProcessExitFence>,
     retiring: Cell<bool>,
 }
 
 impl AcpChild {
+    pub(crate) fn bind_session(&self, id: &str) {
+        self.session_id.get_or_init(|| id.to_owned());
+    }
+
     pub(crate) fn key(&self) -> &str {
         &self.key
     }
@@ -93,6 +114,7 @@ impl AcpShutdown {
         self.0.next_child.set(id + 1);
         let child = Rc::new(AcpChild {
             key: format!("ACP child {id}"),
+            session_id: OnceCell::new(),
             process: process.clone(),
             exits: self.0.exits.clone(),
             retiring: Cell::new(false),
@@ -108,6 +130,24 @@ impl AcpShutdown {
             }
         });
         child
+    }
+
+    pub(crate) async fn wait_for_retiring_session(
+        &self,
+        id: &str,
+    ) -> Result<(), UnconfirmedProcessExit> {
+        let retiring: Vec<_> = self
+            .0
+            .live
+            .borrow()
+            .values()
+            .filter(|child| {
+                child.retiring.get() && child.session_id.get().is_some_and(|session| session == id)
+            })
+            .map(|child| confirm_exit(child.key.clone(), child.process.exited()))
+            .collect();
+        futures::future::try_join_all(retiring).await?;
+        Ok(())
     }
 
     pub(crate) fn seal(&self) {

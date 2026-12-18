@@ -22,6 +22,13 @@ pub enum AcpAbortStrategy {
     ProcessRestart,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AcpResumeStrategy {
+    #[default]
+    Immediate,
+    AfterChildExit,
+}
+
 pub type AcpPrompt = Vec<Value>;
 pub type AcpChildEnv = BTreeMap<String, Option<String>>;
 
@@ -85,6 +92,7 @@ pub struct AcpAgentPolicy {
     pub command: ResolveCommand,
     pub args: Option<Vec<String>>,
     pub abort_strategy: AcpAbortStrategy,
+    pub resume_strategy: AcpResumeStrategy,
     pub steering: Option<Rc<dyn AcpSteeringProtocol>>,
     pub steering_delivery: Option<Rc<dyn AcpTurnSteering>>,
     pub terminal_status: Option<Rc<dyn AcpTerminalStatus>>,
@@ -107,6 +115,7 @@ impl AcpAgentPolicy {
             command: Rc::new(move || Box::pin(std::future::ready(Ok(command.clone())))),
             args: None,
             abort_strategy: AcpAbortStrategy::default(),
+            resume_strategy: AcpResumeStrategy::default(),
             steering: None,
             steering_delivery: None,
             terminal_status: None,

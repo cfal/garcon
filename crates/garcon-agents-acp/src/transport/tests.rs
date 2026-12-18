@@ -1232,6 +1232,25 @@ setInterval(() => {}, 10000);
         assert!(!transport.is_connected());
     }
 
+    pub(super) async fn confirmed_close_waits_for_exit_even_after_stdout_eof() {
+        let (process, control) = FakeAcpProcess::create();
+        let gate = Deferred::new();
+        control.exit_after_kill(&gate);
+        let transport = transport_for(process, 1000.0);
+        transport
+            .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
+            .unwrap();
+        control.close_stdout();
+        settle().await;
+        assert_eq!(control.kills(), [AcpSignal::Sigkill]);
+        let release = transport.close_confirmed();
+        tokio::pin!(release);
+        assert!(futures::poll!(release.as_mut()).is_pending());
+        gate.resolve(());
+        release.await.unwrap();
+    }
+
     pub(super) async fn kills_without_waiting_for_an_exit_the_process_defers() {
         let (process, control) = FakeAcpProcess::create();
         let gate = Rc::new(Deferred::<()>::new());
@@ -1521,6 +1540,77 @@ setInterval(() => {}, 10000);
         assert!(transport.is_connected());
         transport.close();
     }
+
+    pub(super) async fn strict_frames_accept_valid_notifications_results_and_errors() {
+        let (process, control) = FakeAcpProcess::create();
+        let transport = transport_for(process, 1_000.0).with_strict_frames();
+        let notifications = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = transport.on_rpc_message({
+            let notifications = Rc::clone(&notifications);
+            move |message| {
+                notifications.borrow_mut().push(text(message));
+                Ok(())
+            }
+        });
+        transport
+            .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
+            .unwrap();
+        control.write_stdout_line(
+            &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"synthetic"}}),
+        );
+        let first = transport.request("test", None, AcpRequestOptions::default());
+        control.write_stdout_line(&json!({"jsonrpc":"2.0","id":1,"result":{"ok":true}}));
+        assert_eq!(within(first).await.unwrap(), json!({"ok":true}));
+        let second = transport.request("test", None, AcpRequestOptions::default());
+        control.write_stdout_line(
+            &json!({"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Synthetic failure"}}),
+        );
+        assert_eq!(
+            within(second).await.unwrap_err().to_string(),
+            "Synthetic failure"
+        );
+        assert_eq!(
+            notifications.take(),
+            [text(
+                &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"synthetic"}})
+            )]
+        );
+        transport.close();
+    }
+
+    pub(super) async fn strict_frames_fail_closed_on_invalid_json() {
+        let error = strict_frame_error(b"not json\n", MAX_OUTPUT_LINE_BYTES).await;
+        assert!(
+            error.starts_with("ACP transport received invalid JSON: "),
+            "{error}"
+        );
+    }
+
+    pub(super) async fn strict_frames_fail_closed_on_non_rpc_envelopes() {
+        for frame in [
+            &b"[]\n"[..],
+            &b"{\"id\":1,\"result\":null}\n"[..],
+            &b"{\"jsonrpc\":\"2.0\"}\n"[..],
+            &b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":\"bad\",\"message\":\"failure\"}}\n"[..],
+        ] {
+            assert_eq!(
+                strict_frame_error(frame, MAX_OUTPUT_LINE_BYTES).await,
+                "ACP transport received a non-JSON-RPC frame",
+                "{}",
+                String::from_utf8_lossy(frame)
+            );
+        }
+    }
+
+    pub(super) async fn strict_frames_keep_the_oversize_line_failure_closed() {
+        let frame = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"{}\"}}\n",
+            "x".repeat(64)
+        );
+        let error = strict_frame_error(frame.as_bytes(), 16).await;
+        assert_eq!(error, "ACP stdout line exceeds 16 bytes");
+    }
 }
 
 #[test]
@@ -1682,97 +1772,12 @@ async fn strict_frame_error(frame: &[u8], max_line_bytes: usize) -> String {
     error.to_string()
 }
 
-#[tokio::test(start_paused = true)]
-async fn strict_frames_accept_valid_notifications_results_and_errors() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let (process, control) = FakeAcpProcess::create();
-            let transport = transport_for(process, 1_000.0).with_strict_frames();
-            let notifications = Rc::new(RefCell::new(Vec::new()));
-            let _subscription = transport.on_rpc_message({
-                let notifications = Rc::clone(&notifications);
-                move |message| {
-                    notifications.borrow_mut().push(text(message));
-                    Ok(())
-                }
-            });
-            transport
-                .connect(&spec("agent", &[], BTreeMap::new()))
-                .await
-                .unwrap();
-            control.write_stdout_line(
-                &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"synthetic"}}),
-            );
-            let first = transport.request("test", None, AcpRequestOptions::default());
-            control.write_stdout_line(&json!({"jsonrpc":"2.0","id":1,"result":{"ok":true}}));
-            assert_eq!(within(first).await.unwrap(), json!({"ok":true}));
-            let second = transport.request("test", None, AcpRequestOptions::default());
-            control.write_stdout_line(
-                &json!({"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Synthetic failure"}}),
-            );
-            assert_eq!(
-                within(second).await.unwrap_err().to_string(),
-                "Synthetic failure"
-            );
-            assert_eq!(
-                notifications.take(),
-                [text(&json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"synthetic"}}))]
-            );
-            transport.close();
-        })
-        .await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn strict_frames_fail_closed_on_invalid_json() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let error = strict_frame_error(b"not json\n", MAX_OUTPUT_LINE_BYTES).await;
-            assert!(
-                error.starts_with("ACP transport received invalid JSON: "),
-                "{error}"
-            );
-        })
-        .await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn strict_frames_fail_closed_on_non_rpc_envelopes() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            for frame in [
-                &b"[]\n"[..],
-                &b"{\"id\":1,\"result\":null}\n"[..],
-                &b"{\"jsonrpc\":\"2.0\"}\n"[..],
-                &b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":\"bad\",\"message\":\"failure\"}}\n"[..],
-            ] {
-                assert_eq!(
-                    strict_frame_error(frame, MAX_OUTPUT_LINE_BYTES).await,
-                    "ACP transport received a non-JSON-RPC frame",
-                    "{}",
-                    String::from_utf8_lossy(frame)
-                );
-            }
-        })
-        .await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn strict_frames_keep_the_oversize_line_failure_closed() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let frame = format!(
-                "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"{}\"}}\n",
-                "x".repeat(64)
-            );
-            let error = strict_frame_error(frame.as_bytes(), 16).await;
-            assert_eq!(error, "ACP stdout line exceeds 16 bytes");
-        })
-        .await;
-}
-
 local_tests! {
     paused:
+        strict_frames_accept_valid_notifications_results_and_errors,
+        strict_frames_fail_closed_on_invalid_json,
+        strict_frames_fail_closed_on_non_rpc_envelopes,
+        strict_frames_keep_the_oversize_line_failure_closed,
         resolves_requests_and_clears_their_timeout,
         reports_a_request_as_sent_only_after_the_transport_writes_it,
         activates_a_flushed_prompt_before_delivering_its_first_update_or_reply,
@@ -1794,6 +1799,7 @@ local_tests! {
         treats_a_write_after_the_process_exited_as_incomplete_only_when_confirmed,
         emits_each_stderr_line_and_its_own_diagnostics_about_invalid_json,
         closes_with_the_failure_of_a_read,
+        confirmed_close_waits_for_exit_even_after_stdout_eof,
         kills_without_waiting_for_an_exit_the_process_defers,
         confirms_a_send_at_once_when_the_sink_takes_the_whole_frame,
         closes_its_generation_when_a_reader_unwinds_after_its_read,

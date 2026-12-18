@@ -1,4 +1,23 @@
 use super::*;
+use crate::config_options::{config_option_value, find_config_option};
+
+#[derive(PartialEq, Eq, Hash)]
+pub(super) struct ModelScope {
+    project_path: String,
+    provider: Option<String>,
+}
+
+impl ModelScope {
+    pub(super) fn new(project_path: &str, options: Option<&Value>) -> Self {
+        Self {
+            project_path: project_path.to_owned(),
+            provider: options
+                .and_then(|options| find_config_option(options, "provider"))
+                .and_then(config_option_value)
+                .map(str::to_owned),
+        }
+    }
+}
 
 impl AcpAgentRuntime {
     pub(super) async fn open_session(
@@ -59,6 +78,7 @@ impl AcpAgentRuntime {
             signal.check()?;
             let mcp_servers = policy.mcp_servers.as_deref();
             if let Some(id) = native_id {
+                client.bind_session(id);
                 reconnect_acp_session(
                     &client,
                     &AcpLoadSessionParams {
@@ -127,18 +147,23 @@ impl AcpAgentRuntime {
             }));
         }
         let models = opened.get("models").cloned();
+        client.bind_session(&id);
         if native_id.is_none()
             && let Some(model) = models
                 .as_ref()
                 .and_then(|models| models.get("currentModelId"))
                 .and_then(Value::as_str)
                 .filter(|model| !model.is_empty())
+                .or_else(|| {
+                    find_config_option(opened.get("configOptions")?, "model")
+                        .and_then(config_option_value)
+                        .filter(|model| !model.is_empty())
+                })
         {
-            self.0
-                .state
-                .borrow_mut()
-                .agent_default_models
-                .insert(request.project_path.clone(), model.to_owned());
+            self.0.state.borrow_mut().agent_default_models.insert(
+                ModelScope::new(&request.project_path, opened.get("configOptions")),
+                model.to_owned(),
+            );
         }
         let session = Rc::new(RefCell::new(new_runtime_session(
             AcpRuntimeSessionIdentity {
@@ -209,6 +234,16 @@ impl AcpAgentRuntime {
             id: id.clone(),
             resolve: Some(resolve),
         };
+        signal.check()?;
+        if self.0.policy.resume_strategy == AcpResumeStrategy::AfterChildExit {
+            let released = wait_unless_aborted(
+                self.0.shutdown.wait_for_retiring_session(id),
+                Some(&signal.token),
+            )
+            .await;
+            signal.check()?;
+            released?;
+        }
         self.open_session(&request.execution, Some(id), signal)
             .await
     }

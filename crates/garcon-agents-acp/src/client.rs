@@ -162,6 +162,7 @@ impl AcpClient {
         params: &AcpLoadSessionParams<'_>,
         meta: &Map<String, Value>,
     ) -> impl Future<Output = ExecutorResult<AcpSessionLoadResult>> + use<> {
+        self.bind_session(params.session_id);
         self.request("session/load", load_params(params, Some(meta)))
     }
 
@@ -324,6 +325,10 @@ impl AcpClient {
         data: Option<Value>,
     ) -> ExecutorResult<()> {
         self.transport.respond_error(id, code, message, data)
+    }
+
+    pub(crate) fn bind_session(&self, id: &str) {
+        self.transport.bind_session(id);
     }
 
     pub fn close(&self) {

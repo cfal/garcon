@@ -35,11 +35,11 @@ use tokio::time::sleep;
 
 use super::errors::{AcpRpcError, boxed, plain_error, shared, shared_error};
 use super::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
-use super::shutdown::{AcpChild, AcpShutdown};
+use super::shutdown::{AcpChild, AcpShutdown, confirm_exit};
 use super::timers::delay;
 use exit::deliver_exit;
 use garcon_agents_common::lifecycle::process_exit_fence::{
-    DEFAULT_TIMINGS, TerminatingProcess, UnconfirmedProcessExit,
+    TerminatingProcess, UnconfirmedProcessExit,
 };
 use garcon_agents_common::lifecycle::process_group::{
     PreparedProcessGroupChild, ProcessGroupChild,
@@ -53,8 +53,6 @@ const MAX_OUTPUT_DURING_SEND: usize = 4 * 1024 * 1024;
 const READ_CHUNK: usize = 64 * 1024;
 const MAX_OUTPUT_LINE_BYTES: usize = 16 * 1024 * 1024;
 const STDOUT_EXIT_DRAIN_LIMIT: Duration = Duration::from_millis(100);
-const EXIT_CONFIRM_LIMIT: Duration =
-    Duration::from_millis(DEFAULT_TIMINGS.term_ms + DEFAULT_TIMINGS.kill_ms + 1_000);
 const TRANSPORT_CHILD: &str = "ACP transport child";
 
 pub use garcon_agents_common::lifecycle::process_control::TerminationSignal as AcpSignal;
@@ -125,6 +123,7 @@ struct PendingRequest {
 
 struct TransportState {
     process: Option<Rc<TransportProcess>>,
+    exit: Option<(process::ProcessExit, String)>,
     child: Option<Rc<AcpChild>>,
     generation: u64,
     next_id: u64,
@@ -199,6 +198,7 @@ impl AcpTransport {
             shutdown: OnceCell::new(),
             state: RefCell::new(TransportState {
                 process: None,
+                exit: None,
                 child: None,
                 generation: 0,
                 next_id: 1,
@@ -299,6 +299,8 @@ impl AcpTransport {
         let generation = {
             let mut state = self.0.state.borrow_mut();
             state.generation += 1;
+            let key = child.as_ref().map_or(TRANSPORT_CHILD, |child| child.key());
+            state.exit = Some((process.exit.clone(), key.to_owned()));
             state.process = Some(process);
             state.child = child;
             state.generation
@@ -443,6 +445,12 @@ impl AcpTransport {
         )
     }
 
+    pub(crate) fn bind_session(&self, id: &str) {
+        if let Some(child) = &self.0.state.borrow().child {
+            child.bind_session(id);
+        }
+    }
+
     pub fn close(&self) {
         self.0
             .close_with_error(shared_error("ACP transport closed"), AcpSignal::Sigterm);
@@ -451,15 +459,13 @@ impl AcpTransport {
     pub fn close_confirmed(
         &self,
     ) -> impl Future<Output = Result<(), UnconfirmedProcessExit>> + use<> {
-        let closed = self.0.close_for_release();
+        let closed = self.0.state.borrow().exit.clone();
+        self.close();
         async move {
             let Some((exited, child)) = closed else {
                 return Ok(());
             };
-            match tokio::time::timeout(EXIT_CONFIRM_LIMIT, exited).await {
-                Ok(Ok(_)) => Ok(()),
-                _ => Err(UnconfirmedProcessExit::new(vec![child])),
-            }
+            confirm_exit(child, exited).await
         }
     }
 

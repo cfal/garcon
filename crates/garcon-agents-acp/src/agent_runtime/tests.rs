@@ -323,7 +323,16 @@ async fn start_held_session(
             Some(json!({"protocolVersion": 1, "agentCapabilities": {}})),
         ),
         ("notifications/initialized", None),
-        ("session/new", Some(json!({"sessionId": "native-1"}))),
+        (
+            "session/new",
+            Some(json!({
+                "sessionId": "native-1",
+                "configOptions": [
+                    {"id": "provider", "currentValue": "first"},
+                    {"id": "model", "currentValue": "native-default"}
+                ]
+            })),
+        ),
         ("session/prompt", None),
     ]
     .into_iter()
@@ -359,6 +368,39 @@ fn respond_to_prompt(peer: &FakeAcpControl, index: usize, result: Value) {
     let request = peer.written().get(index).cloned().unwrap();
     let request: Value = garcon_js::json::from_str(&request).unwrap();
     peer.write_stdout_line(&json!({"jsonrpc": "2.0", "id": request["id"], "result": result}));
+}
+
+#[tokio::test]
+async fn a_new_session_supplies_its_configured_model_as_the_native_default() {
+    bounded(async {
+        let mut policy = AcpAgentPolicy::new("synthetic", "synthetic-agent");
+        let observed = Rc::new(RefCell::new(None));
+        policy.configure_session = Some(Rc::new({
+            let observed = Rc::clone(&observed);
+            move |context| {
+                observed.replace(context.agent_default_model_id);
+                Box::pin(async { Ok(()) })
+            }
+        }));
+        let (runtime, peer, _) = held_runtime(policy);
+        let (events, mut received) = unbounded_channel();
+        let _session = start_held_session(&runtime, &peer, &events).await;
+        assert_eq!(observed.borrow().as_deref(), Some("native-default"));
+        let other = json!([{"id": "provider", "currentValue": "second"}]);
+        let scope = sessions::ModelScope::new(env!("CARGO_MANIFEST_DIR"), Some(&other));
+        assert!(
+            !runtime
+                .0
+                .state
+                .borrow()
+                .agent_default_models
+                .contains_key(&scope)
+        );
+        respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
+        through_terminal(&mut received).await;
+        runtime.release_session("chat-1", Some("native-1"));
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -462,8 +504,9 @@ async fn a_written_steer_failure_is_unknown_and_idle_release_awaits_exit() {
             panic!("expected an uncertain steer")
         };
         assert_eq!(outcome, AgentSteerFailureOutcome::Unknown);
+        let signal = CancellationToken::new();
         let busy = runtime
-            .release_idle_session("chat-1", "native-1")
+            .release_idle_session("chat-1", "native-1", &signal)
             .await
             .unwrap_err();
         assert_eq!(
@@ -478,14 +521,14 @@ async fn a_written_steer_failure_is_unknown_and_idle_release_awaits_exit() {
         assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
         assert_eq!(
             runtime
-                .release_idle_session("other-chat", "native-1")
+                .release_idle_session("other-chat", "native-1", &signal)
                 .await
                 .unwrap(),
             AcpSessionRelease::NotHeld
         );
         let exited = Deferred::new();
         peer.exit_after_kill(&exited);
-        let release = runtime.release_idle_session("chat-1", "native-1");
+        let release = runtime.release_idle_session("chat-1", "native-1", &signal);
         tokio::pin!(release);
         assert!(futures::poll!(release.as_mut()).is_pending());
         assert_eq!(peer.kills(), [AcpSignal::Sigterm]);
@@ -494,9 +537,75 @@ async fn a_written_steer_failure_is_unknown_and_idle_release_awaits_exit() {
         exited.resolve(());
         assert_eq!(release.await.unwrap(), AcpSessionRelease::Released);
         assert_eq!(
-            runtime.release_idle_session("chat-1", "").await.unwrap(),
+            runtime
+                .release_idle_session("chat-1", "", &signal)
+                .await
+                .unwrap(),
             AcpSessionRelease::NotHeld
         );
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_exclusive_session_waits_for_the_retiring_child_before_resume() {
+    bounded(async {
+        let mut policy = AcpAgentPolicy::new("synthetic", "synthetic-agent");
+        policy.resume_strategy = AcpResumeStrategy::AfterChildExit;
+        let (runtime, peer, spawns) = held_runtime(policy);
+        let (events, mut received) = unbounded_channel();
+        let session = start_held_session(&runtime, &peer, &events).await;
+        respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
+        through_terminal(&mut received).await;
+        let exited = Deferred::new();
+        peer.exit_after_kill(&exited);
+        runtime.release_session("chat-1", Some("native-1"));
+        let next = runtime.run_turn(resume(&session, "next", "Resume", &events));
+        tokio::pin!(next);
+        assert!(futures::poll!(next.as_mut()).is_pending());
+        assert_eq!(spawns.get(), 1);
+        exited.resolve(());
+        assert!(
+            next.await
+                .unwrap_err()
+                .to_string()
+                .contains("unexpected second spawn")
+        );
+        assert_eq!(spawns.get(), 2);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_release_leaves_the_exit_fence_for_a_second_reader() {
+    bounded(async {
+        let (runtime, peer, _) = held_runtime(AcpAgentPolicy::new("synthetic", "synthetic-agent"));
+        let (events, mut received) = unbounded_channel();
+        let _session = start_held_session(&runtime, &peer, &events).await;
+        respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
+        through_terminal(&mut received).await;
+        let exited = Deferred::new();
+        peer.exit_after_kill(&exited);
+        let cancelled = CancellationToken::new();
+        let first = runtime.release_idle_session("chat-1", "native-1", &cancelled);
+        tokio::pin!(first);
+        assert!(futures::poll!(first.as_mut()).is_pending());
+        cancelled.cancel();
+        assert!(first.await.is_err());
+        let signal = CancellationToken::new();
+        assert_eq!(
+            runtime
+                .release_idle_session("chat-1", "other", &signal)
+                .await
+                .unwrap(),
+            AcpSessionRelease::NotHeld
+        );
+        let second = runtime.release_idle_session("chat-1", "native-1", &signal);
+        tokio::pin!(second);
+        assert!(futures::poll!(second.as_mut()).is_pending());
+        assert_eq!(peer.kills(), [AcpSignal::Sigterm]);
+        exited.resolve(());
+        assert_eq!(second.await.unwrap(), AcpSessionRelease::NotHeld);
     })
     .await;
 }

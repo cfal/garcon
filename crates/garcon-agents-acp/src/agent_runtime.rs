@@ -32,7 +32,8 @@ use super::errors::plain_error;
 use super::event_converter::{AcpEventConverter, AcpRetireReason};
 use super::json_values::member;
 use super::policy::{
-    AcpAbortStrategy, AcpAgentPolicy, child_environment_for, native_path_for, prompt_for,
+    AcpAbortStrategy, AcpAgentPolicy, AcpResumeStrategy, child_environment_for, native_path_for,
+    prompt_for,
 };
 use super::protocol::garcon_initialize_params;
 use super::reconnect_policy::reconnect_acp_session;
@@ -88,7 +89,7 @@ struct RuntimeState {
     sessions: IndexMap<String, SessionRef>,
     restores: IndexMap<String, InFlightRestore>,
     pending_resumes: Vec<Rc<PendingResume>>,
-    agent_default_models: IndexMap<String, String>,
+    agent_default_models: IndexMap<sessions::ModelScope, String>,
     pending_permissions: Vec<Rc<PendingPermissionRequest>>,
 }
 
@@ -327,7 +328,9 @@ impl AcpAgentRuntime {
         &self,
         chat_id: &str,
         agent_session_id: &str,
+        signal: &CancellationToken,
     ) -> ExecutorResult<AcpSessionRelease> {
+        garcon_agents_common::execution::admission::check_signal(Some(signal))?;
         if agent_session_id.is_empty() {
             return Ok(AcpSessionRelease::NotHeld);
         }
@@ -356,25 +359,29 @@ impl AcpAgentRuntime {
             let session = session.borrow();
             session.chat_id == chat_id && !session.retired
         };
-        let Some(session) = session.filter(owned) else {
-            return Ok(AcpSessionRelease::NotHeld);
+        let release = if let Some(session) = session.filter(owned) {
+            let idle = {
+                let session = session.borrow();
+                !is_busy(&session)
+                    && session
+                        .source_turn
+                        .as_ref()
+                        .is_none_or(|turn| turn.borrow().pending_permissions.is_empty())
+            };
+            if !idle {
+                return Err(busy(format!("Session {agent_session_id} is already running")).into());
+            }
+            self.retire_session(&session, AcpRetireReason::SessionComplete, false);
+            AcpSessionRelease::Released
+        } else {
+            AcpSessionRelease::NotHeld
         };
-        let idle = {
-            let session = session.borrow();
-            !is_busy(&session)
-                && session
-                    .source_turn
-                    .as_ref()
-                    .is_none_or(|turn| turn.borrow().pending_permissions.is_empty())
-        };
-        if !idle {
-            return Err(busy(format!("Session {agent_session_id} is already running")).into());
-        }
-        let client = Rc::clone(&session.borrow().client);
-        let exited = client.close_confirmed();
-        self.retire_session(&session, AcpRetireReason::SessionComplete, false);
-        exited.await?;
-        Ok(AcpSessionRelease::Released)
+        wait_unless_aborted(
+            self.0.shutdown.wait_for_retiring_session(agent_session_id),
+            Some(signal),
+        )
+        .await?;
+        Ok(release)
     }
 
     pub fn abort(&self, id: &str) -> bool {

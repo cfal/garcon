@@ -258,12 +258,16 @@ impl AcpAgentRuntime {
         execution_started: Rc<Cell<bool>>,
     ) -> ExecutorResult<()> {
         self.0.shutdown.assert_open()?;
+        let scope = {
+            let current = session.borrow();
+            sessions::ModelScope::new(&current.project_path, current.config_options.as_ref())
+        };
         let default_model = self
             .0
             .state
             .borrow()
             .agent_default_models
-            .get(&session.borrow().project_path)
+            .get(&scope)
             .cloned();
         configure_session_for(&self.0.policy, session, request, default_model).await?;
         if turn.borrow().aborted {
