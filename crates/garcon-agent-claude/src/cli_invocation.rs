@@ -18,14 +18,6 @@ use garcon_interface::errors::AgentIntegrationError;
 
 use crate::model_context::resolve_claude_model;
 
-pub(crate) const CLAUDE_REMOVAL_TARGET_GUIDANCE: &str = concat!(
-    "Claude Code asks a person to approve an rm or rmdir",
-    " whose target could expand to the filesystem root or another top-level directory, even when",
-    " permissions are bypassed, and the turn waits for that answer. Write removal targets as",
-    " literal paths, or guard every variable in them with ${VAR:?}, for example",
-    " rm -rf \"${build_dir:?}\"/*.",
-);
-
 #[derive(Default)]
 pub(crate) struct ClaudeCliArgOptions<'a> {
     pub model: Option<&'a str>,
@@ -71,15 +63,7 @@ pub(crate) fn build_claude_cli_args(
         args.extend(["--permission-mode", mode.as_str()].map(str::to_owned));
     }
     if options.stream_json {
-        args.extend(
-            [
-                "--permission-prompt-tool",
-                "stdio",
-                "--append-system-prompt",
-                CLAUDE_REMOVAL_TARGET_GUIDANCE,
-            ]
-            .map(str::to_owned),
-        );
+        args.extend(["--permission-prompt-tool", "stdio"].map(str::to_owned));
     }
     if let Some(effort) = options
         .thinking_mode
@@ -257,8 +241,6 @@ mod tests {
                 "acceptEdits",
                 "--permission-prompt-tool",
                 "stdio",
-                "--append-system-prompt",
-                CLAUDE_REMOVAL_TARGET_GUIDANCE,
                 "--effort",
                 "medium",
                 "--session-id=session-1",
@@ -266,24 +248,6 @@ mod tests {
                 "",
             ]
         );
-    }
-
-    #[test]
-    fn steers_sessions_toward_removal_targets_that_claude_code_can_resolve() {
-        let session = build_claude_cli_args(ClaudeCliArgOptions {
-            stream_json: true,
-            ..Default::default()
-        })
-        .unwrap();
-        let guidance = flag_value(&session, "--append-system-prompt").unwrap();
-        assert_eq!(guidance, CLAUDE_REMOVAL_TARGET_GUIDANCE);
-        assert!(guidance.contains("${VAR:?}"));
-        let one_shot = build_claude_cli_args(ClaudeCliArgOptions {
-            prompt: Some("title"),
-            ..Default::default()
-        })
-        .unwrap();
-        assert!(!one_shot.iter().any(|arg| arg == "--append-system-prompt"));
     }
 
     #[test]
