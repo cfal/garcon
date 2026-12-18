@@ -155,9 +155,10 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         serializeWorkspaceLayout(layout));
       await page.goto(integration.garcon.baseUrl + '/api/v1/auth/status');
       await page.evaluate(seedLocalSettings, { composerStatusBarAlwaysShowScheduledTasks: true });
-      let reads = 0;
+      const reads: string[] = [];
       page.on('request', request => {
-        if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/v1/scheduled-prompts') reads++;
+        const path = new URL(request.url()).pathname;
+        if (request.method() === 'GET' && path.startsWith('/api/v1/scheduled-prompts')) reads.push(path);
       });
       await page.goto(integration.garcon.baseUrl);
       const left = page.locator('[data-conversation-panel="chat-view:window-main"]');
@@ -172,10 +173,11 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await expect(left.locator('[data-composer-status-bar]')).toHaveCSS('height', '58px');
       await expect(tray).toHaveCSS('height', '46px');
 
+      await expect.poll(() => reads).toEqual(['/api/v1/scheduled-prompts/summary']);
       phase('creating a task in an empty split without opening the overview');
       await tasks.click();
       await expect(page.getByText('No tasks scheduled for this chat')).toBeVisible();
-      expect(reads).toBe(1);
+      expect(reads).toEqual(['/api/v1/scheduled-prompts/summary', '/api/v1/scheduled-prompts/details']);
       await page.getByRole('button', { name: 'Create new task' }).click();
       const create = page.getByRole('dialog', { name: 'Add Scheduled Prompt' });
       await create.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Synthetic reminder');
@@ -211,8 +213,25 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
 
       phase('discovering the saved task with default visibility and deleting it');
       await page.evaluate(seedLocalSettings, { composerStatusBarAlwaysShowScheduledTasks: false });
+      reads.length = 0;
       await page.reload();
+      await expect(tasks).toHaveAccessibleDescription(/1 enabled/);
+      const toggleExternally = async (enabled: boolean) => {
+        const { prompts, revision } = await client.getScheduledPrompts();
+        await client.put('/api/v1/scheduled-prompts/enabled', {
+          id: prompts[0]!.id, expectedRevision: revision, enabled,
+        });
+      };
+      await toggleExternally(false);
+      await expect(tasks).toHaveAccessibleDescription(/1 paused/);
+      expect(reads).toEqual(['/api/v1/scheduled-prompts/summary', '/api/v1/scheduled-prompts/summary']);
       await tasks.click();
+      await expect(page.getByRole('combobox', { name: 'Search scheduled tasks' })).toBeFocused();
+      await expect(page.getByRole('option', { name: /Changed draft/ })).toContainText('Paused');
+      await toggleExternally(true);
+      await expect(tasks).toHaveAccessibleDescription(/1 enabled/);
+      await expect(page.getByRole('option', { name: /Changed draft/ })).not.toContainText('Paused');
+      expect(reads.slice(2)).toEqual(['/api/v1/scheduled-prompts/details', '/api/v1/scheduled-prompts/details']);
       await expect(left.locator('[data-scheduled-tasks-trigger]')).toHaveCount(0);
       await page.getByRole('option', { name: /Changed draft/ }).click();
       await edit.getByRole('button', { name: 'Remove prompt' }).click();

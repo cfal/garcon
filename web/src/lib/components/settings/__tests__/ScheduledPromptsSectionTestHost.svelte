@@ -24,6 +24,7 @@
 		prompts,
 		chats,
 		runLog = [],
+		workflowPromptIds = [],
 		onOpenChat = () => {},
 		onOpenInNewChat = () => {},
 		modelCatalog,
@@ -34,6 +35,7 @@
 		prompts: ScheduledPrompt[];
 		chats: ChatListEntry[];
 		runLog?: ScheduledPromptRunLogEntry[];
+		workflowPromptIds?: string[];
 		onOpenChat?: (chatId: string) => void;
 		onOpenInNewChat?: (seed: NewChatDialogSeed) => void;
 		modelCatalog?: ModelCatalogStore;
@@ -48,7 +50,7 @@
 		revision: 1,
 		prompts: untrack(() => prompts),
 		runLog: untrack(() => runLog),
-	});
+	}, untrack(() => workflowPromptIds));
 	setScheduledPrompts(scheduledPrompts);
 	const sessions = new ChatSessionsStore();
 	for (const chat of untrack(() => chats)) sessions.upsertServerChat(chat);

@@ -1,3 +1,4 @@
+import { CHAT_ID_LENGTH } from './chat-id.js';
 import type { ApiProtocol } from './api-providers.js';
 import type { WorkflowBudget, WorkflowPreviewResponse, WorkflowTarget } from './workflow-types.js';
 import { stableJsonStringify, type JsonObject } from './json.js';
@@ -126,6 +127,21 @@ export interface ScheduledPromptRunLogEntry {
   chatId: string | null;
   workflowRunId?: string;
   message: string;
+}
+
+export interface ScheduledPromptCounts {
+  enabled: number;
+  total: number;
+}
+
+export interface ScheduledPromptsSummary {
+  revision: number;
+  byChatId: Record<string, ScheduledPromptCounts>;
+}
+
+export interface ScheduledPromptsDetails {
+  snapshot: ScheduledPromptsSnapshot;
+  workflowPromptIds: string[];
 }
 
 export interface ScheduledPromptsSnapshot {
@@ -561,6 +577,37 @@ export function normalizeScheduledPromptDefinitionInput(value: unknown): Schedul
   return normalizedSchedule
     ? { schedule: normalizedSchedule, target, prompt, ...(name === undefined ? {} : { name }) }
     : null;
+}
+
+export function normalizeScheduledPromptsSummary(value: unknown): ScheduledPromptsSummary | null {
+  const raw = asRecord(value);
+  const groups = asRecord(raw?.byChatId);
+  if (!groups || typeof raw?.revision !== 'number' || !Number.isSafeInteger(raw.revision) || raw.revision < 0) return null;
+  const entries: [string, ScheduledPromptCounts][] = [];
+  let count = 0;
+  for (const [id, group] of Object.entries(groups)) {
+    const { enabled, total } = asRecord(group) ?? {};
+    if (!id || id.length > CHAT_ID_LENGTH ||
+        typeof total !== 'number' || !Number.isSafeInteger(total) || total < 1 ||
+        typeof enabled !== 'number' || !Number.isSafeInteger(enabled) || enabled < 0 || enabled > total) return null;
+    count += total;
+    if (count > SCHEDULED_PROMPT_MAX_COUNT) return null;
+    entries.push([id, { enabled, total }]);
+  }
+  return { revision: raw.revision, byChatId: Object.fromEntries(entries) };
+}
+
+export function normalizeScheduledPromptsDetails(value: unknown): ScheduledPromptsDetails | null {
+  const raw = asRecord(value);
+  const snapshot = normalizeScheduledPromptsSnapshot(raw?.snapshot);
+  if (!snapshot || !Array.isArray(raw?.workflowPromptIds)) return null;
+  const eligible = new Set(snapshot.prompts.filter(p => p.target.type === 'existing-chat').map(p => p.id));
+  const workflowPromptIds: string[] = [];
+  for (const id of raw.workflowPromptIds) {
+    if (typeof id !== 'string' || !eligible.delete(id)) return null;
+    workflowPromptIds.push(id);
+  }
+  return { snapshot, workflowPromptIds };
 }
 
 export function normalizeScheduledPromptsSnapshot(value: unknown): ScheduledPromptsSnapshot | null {

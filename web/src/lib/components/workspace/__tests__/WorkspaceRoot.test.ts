@@ -52,7 +52,7 @@ const chatApiMocks = vi.hoisted(() => ({
 
 vi.mock('$lib/context', () => ({
 	getAuth: () => ({ token: null, isAuthenticated: true }),
-	getScheduledPrompts: () => ({ loadInBackground: loadSchedules }),
+	getScheduledPrompts: () => ({ loadSummaryInBackground: loadSchedules }),
 	getSidebarSearch: () => ({ transcript: { discardStaleTranscriptResult: vi.fn() } }),
 	setTicketSourceNavigation: () => {},
 	getAppShell: () => testContext.current?.appShell,

@@ -70,10 +70,11 @@
 		try {
 			const { revision } = await schedules.refresh();
 			if (disposed || preview.approval(buildConfig()) !== accepted) return;
+			const apply = schedules.captureMutation();
 			dispatched = true;
 			const result = await createWorkflowSchedule({ config: captured, configDigest: accepted.configDigest, expectedRevision: revision });
 			if (!disposed) {
-				schedules.applySnapshot(result.snapshot);
+				apply(result.snapshot);
 				onviewschedules(result.scheduledPrompt.id);
 			}
 		} catch (error) {

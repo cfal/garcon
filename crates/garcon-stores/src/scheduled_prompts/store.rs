@@ -28,8 +28,9 @@ use garcon_contract::{
     garcon_schedule::scheduled_prompt_label,
     public_refusal::PublicRefusal,
     scheduled_prompts::{
-        SCHEDULED_PROMPT_MAX_COUNT, ScheduledPrompt, ScheduledPromptSchedule,
-        ScheduledPromptTarget, normalize_scheduled_prompt,
+        SCHEDULED_PROMPT_CHAT_ID_MAX_BYTES, SCHEDULED_PROMPT_MAX_COUNT, ScheduledPrompt,
+        ScheduledPromptCounts, ScheduledPromptSchedule, ScheduledPromptTarget,
+        ScheduledPromptsSummary, normalize_scheduled_prompt,
     },
 };
 use garcon_js::{
@@ -679,6 +680,31 @@ impl ScheduledPromptStore {
 
     pub fn list(&self) -> Vec<ScheduledPrompt> {
         self.file.borrow().prompts.clone()
+    }
+
+    pub fn summary(&self) -> Result<ScheduledPromptsSummary> {
+        let file = self.file.borrow();
+        if file.prompts.len() > SCHEDULED_PROMPT_MAX_COUNT {
+            return Err("Scheduled prompt collection exceeds the summary limit".into());
+        }
+        let mut counts = BTreeMap::<&str, ScheduledPromptCounts>::new();
+        for prompt in &file.prompts {
+            if let ScheduledPromptTarget::ExistingChat(chat) = &prompt.target {
+                if chat.chat_id.len() > SCHEDULED_PROMPT_CHAT_ID_MAX_BYTES {
+                    return Err("Scheduled prompt chat ID exceeds the summary limit".into());
+                }
+                let group = counts.entry(&chat.chat_id).or_default();
+                group.total += 1;
+                group.enabled += usize::from(prompt.enabled);
+            }
+        }
+        Ok(ScheduledPromptsSummary {
+            revision: file.revision,
+            by_chat_id: counts
+                .into_iter()
+                .map(|(id, group)| (id.to_owned(), group))
+                .collect(),
+        })
     }
 
     pub fn positions_for_chat(&self, chat_id: &str, id: Option<&str>) -> Vec<usize> {

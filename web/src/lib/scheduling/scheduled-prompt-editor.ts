@@ -3,7 +3,7 @@ import type { ScheduledPrompt } from '$shared/scheduled-prompts';
 
 export type ScheduledPromptEditorRequest =
 	| { kind: 'create'; initialExistingChatId: string | null }
-	| { kind: 'edit'; initialPrompt: ScheduledPrompt };
+	| { kind: 'edit' | 'workflow-prompt'; initialPrompt: ScheduledPrompt };
 
 export function sameSavedTask(saved: ScheduledPrompt, current: ScheduledPrompt | undefined): boolean {
 	if (!current) return false;

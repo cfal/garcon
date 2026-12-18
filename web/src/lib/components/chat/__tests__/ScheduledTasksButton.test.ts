@@ -4,8 +4,9 @@ import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 import { chat } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import { AppShellStore } from '$lib/stores/app-shell.svelte';
 import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
-import type { ScheduledPrompt } from '$shared/scheduled-prompts';
+import type { ScheduledPrompt, ScheduledPromptsDetails, ScheduledPromptsSummary } from '$shared/scheduled-prompts';
 import ScheduledTasksButton from '../ScheduledTasksButton.svelte';
+import ScheduledTasksButtonTestHost from './ScheduledTasksButtonTestHost.svelte';
 
 let sessions: ChatSessionsStore;
 let prompts: ScheduledPromptsStore;
@@ -37,7 +38,7 @@ function task(id: string, enabled = true): ScheduledPrompt {
 
 async function open(tasks: ScheduledPrompt[], isMobile = false, draft = false) {
 	prompts.applySnapshot({ revision: 1, prompts: tasks, runLog: [] });
-	const view = render(ScheduledTasksButton, { chatId: 'a', tasks, draft, isMobile });
+	const view = render(ScheduledTasksButton, { chatId: 'a', totalCount: tasks.length, enabledCount: tasks.filter(task => task.enabled).length, draft, isMobile });
 	const trigger = screen.getByRole('button', { name: 'Scheduled tasks' });
 	await fireEvent.click(trigger);
 	return { view, trigger };
@@ -65,7 +66,7 @@ it('keeps the active task when a refresh inserts a task above it', async () => {
 	const input = await screen.findByRole('combobox');
 	const tasks = [task('new'), original];
 	prompts.applySnapshot({ revision: 2, prompts: tasks, runLog: [] });
-	await view.rerender({ tasks });
+	await view.rerender({ totalCount: 2, enabledCount: 2 });
 	expect(screen.getByRole('option', { selected: true }).textContent).toContain('Task original');
 	await fireEvent.keyDown(input, { key: 'Enter' });
 	await waitFor(() => expect(shell.scheduledPromptEditor).toEqual({ kind: 'edit', initialPrompt: original }));
@@ -97,14 +98,13 @@ it('rechecks target membership when closing the picker', async () => {
 
 it('blocks creation until the first load succeeds and supports retry', async () => {
 	const get = vi.fn().mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({
-		revision: 1, prompts: [], runLog: [],
+		snapshot: { revision: 1, prompts: [], runLog: [] }, workflowPromptIds: [],
 	});
 	prompts = new ScheduledPromptsStore({ get });
-	render(ScheduledTasksButton, { chatId: 'a', tasks: [], draft: false, isMobile: false });
+	render(ScheduledTasksButton, { chatId: 'a', totalCount: 0, enabledCount: 0, draft: false, isMobile: false });
 	await fireEvent.click(screen.getByRole('button', { name: 'Scheduled tasks' }));
 	const create = await screen.findByRole<HTMLButtonElement>('button', { name: 'Create new task' });
 	expect(create.disabled).toBe(true);
-	await prompts.loadInBackground();
 	expect(await screen.findByText('Offline')).toBeTruthy();
 	await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 	await waitFor(() => expect(create.disabled).toBe(false));
@@ -115,7 +115,62 @@ it('keeps paused tasks visible and closes the picker on a change of chat', async
 	const { view, trigger } = await open([task('only', false)]);
 	expect(trigger.title).toBe('0 enabled · 1 paused · 1 total');
 	expect(await screen.findByRole('option', { name: /Paused/ })).toBeTruthy();
-	await view.rerender({ chatId: 'b', tasks: [] });
+	await view.rerender({ chatId: 'b', totalCount: 0, enabledCount: 0 });
 	await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull());
 	expect(shell.scheduledPromptEditor).toBeNull();
+});
+
+it('loads the picker lazily and routes workflow-created prompts to restricted management', async () => {
+	const original = task('ordinary');
+	original.target = { type: 'existing-chat', chatId: 'a', busyBehavior: 'skip' };
+	const workflow = { ...original, id: 'workflow' };
+	const get = vi.fn().mockResolvedValue({
+		snapshot: { revision: 1, prompts: [original, workflow], runLog: [] }, workflowPromptIds: [workflow.id],
+	});
+	prompts = new ScheduledPromptsStore({ get });
+	render(ScheduledTasksButton, { chatId: 'a', totalCount: 2, enabledCount: 2, draft: false, isMobile: false });
+	expect(get).not.toHaveBeenCalled();
+	await fireEvent.click(screen.getByRole('button', { name: 'Scheduled tasks' }));
+	const options = await screen.findAllByRole('option');
+	expect(options[0].textContent).not.toContain('cannot edit');
+	expect(options[1].textContent).toContain('cannot edit');
+	await fireEvent.click(options[1]);
+	await waitFor(() => expect(shell.scheduledPromptEditor).toEqual({ kind: 'workflow-prompt', initialPrompt: workflow }));
+	expect(get).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])('keeps a newly counted chat open until its tasks load (retry %s)', async retry => {
+	const summary = Promise.withResolvers<ScheduledPromptsSummary>();
+	const pending = Promise.withResolvers<ScheduledPromptsDetails>();
+	const updated = { snapshot: { revision: 2, prompts: [task('first')], runLog: [] }, workflowPromptIds: [] };
+	const get = vi.fn()
+		.mockResolvedValueOnce({ snapshot: { revision: 1, prompts: [], runLog: [] }, workflowPromptIds: [] })
+		.mockReturnValueOnce(pending.promise)
+		.mockResolvedValueOnce(updated);
+	prompts = new ScheduledPromptsStore({ get, getSummary: () => summary.promise });
+	const initial = prompts.loadSummaryInBackground();
+	const close = prompts.watchDetails();
+	await prompts.ensureLoaded();
+	summary.resolve({ revision: 2, byChatId: { a: { enabled: 1, total: 1 } } });
+	await initial;
+	expect(get).toHaveBeenCalledTimes(2);
+	close();
+	render(ScheduledTasksButtonTestHost);
+	const trigger = screen.getByRole('button', { name: 'Scheduled tasks' });
+	await fireEvent.click(trigger);
+	expect(trigger.isConnected).toBe(true);
+	expect(trigger.getAttribute('aria-expanded')).toBe('true');
+	expect(await screen.findByText('Loading scheduled prompts...')).toBeTruthy();
+	expect(screen.queryByText('No tasks scheduled for this chat')).toBeNull();
+	if (retry) {
+		pending.reject(new Error('Offline'));
+		const button = await screen.findByRole('button', { name: 'Retry' });
+		expect(trigger.getAttribute('aria-expanded')).toBe('true');
+		await fireEvent.click(button);
+	} else {
+		pending.resolve(updated);
+	}
+	expect(await screen.findByRole('option', { name: /Task first/ })).toBeTruthy();
+	expect(screen.getByRole('button', { name: 'Scheduled tasks' })).toBe(trigger);
+	expect(trigger.getAttribute('aria-expanded')).toBe('true');
 });

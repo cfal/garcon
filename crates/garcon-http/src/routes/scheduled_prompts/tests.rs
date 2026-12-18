@@ -28,8 +28,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     http_request::request_url,
+    http_route::{HttpRouteOptions, HttpRouter},
     http_route_types::{
-        FileRouteResult, HttpRouteContext, RouteBody, RouteFuture, RouteResponse, ServerPrincipal,
+        AuthenticateHttpRequest, FileRouteResult, HttpRouteContext, RouteBody, RouteFuture,
+        RouteResponse, ServerPrincipal,
     },
     listener::RequestBody,
 };
@@ -583,6 +585,107 @@ where
                 .unwrap();
         })
         .await;
+}
+
+struct ScheduleAuth(ServerPrincipal);
+
+impl AuthenticateHttpRequest for ScheduleAuth {
+    fn authenticate<'a>(
+        &'a self,
+        _: &'a HttpRequest,
+    ) -> RouteFuture<'a, Result<ServerPrincipal, Box<RouteResponse>>> {
+        Box::pin(async { Ok(self.0.clone()) })
+    }
+}
+
+#[tokio::test]
+async fn mounted_schedule_views_never_cache_success_denial_or_scheduler_failure() {
+    run(|| async {
+        let f = Fixture::new().await;
+        let executor = ServerPrincipal::Executor {
+            key: "synthetic".into(),
+            executor_id: "synthetic".into(),
+        };
+        for (principal, expected) in [
+            (ServerPrincipal::Local, StatusCode::OK),
+            (executor, StatusCode::FORBIDDEN),
+            (ServerPrincipal::Local, StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            if expected == StatusCode::SERVICE_UNAVAILABLE {
+                f.store.persistence().seal();
+            }
+            let router = HttpRouter::new(
+                f.routes.clone(),
+                HttpRouteOptions {
+                    base_path: String::new(),
+                    auth_disabled: false,
+                    compression_enabled: false,
+                    server_instance_id: None,
+                    shutting_down: Rc::default(),
+                },
+                Rc::new(ScheduleAuth(principal)),
+            );
+            for view in ["summary", "details"] {
+                let request = Request::get(format!("{BASE}/{view}"))
+                    .header(http::header::HOST, "localhost")
+                    .body(RequestBody::new(
+                        http_body_util::Full::new(Bytes::new()),
+                        CancellationToken::new(),
+                    ))
+                    .unwrap();
+                let response = router.handle(request, ([127, 0, 0, 1], 0).into()).await;
+                assert_eq!(response.status(), expected);
+                assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn browser_reads_keep_summaries_small_and_cli_snapshots_unchanged() {
+    run(|| async {
+        let f = Fixture::new().await;
+        let summary = "/api/v1/scheduled-prompts/summary";
+        let details = "/api/v1/scheduled-prompts/details";
+        for path in [summary, details] {
+            let route = &f.routes[path][&Method::GET];
+            assert!(route.metadata.workspace_mutation);
+            assert!(route.metadata.no_store);
+            assert!(route.shared_handler().is_none());
+            let (status, _) = call_as(
+                &f.routes,
+                Method::GET,
+                path,
+                None,
+                HttpRouteContext::private_cli(None),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+        let first = create(&f, 0).await;
+        create(&f, 1).await;
+        let (status, _) = call(
+            &f.routes,
+            Method::PUT,
+            "/api/v1/scheduled-prompts/enabled",
+            Some(&json!({"id":first["id"],"enabled":false,"expectedRevision":2})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, counts) = call(&f.routes, Method::GET, summary, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            counts,
+            json!({"revision":3,"byChatId":{"123":{"enabled":1,"total":2}}})
+        );
+        let (_, snapshot) = call(&f.routes, Method::GET, BASE, None).await;
+        let (status, view) = call(&f.routes, Method::GET, details, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(view, json!({"snapshot":snapshot,"workflowPromptIds":[]}));
+        assert!(snapshot.get("workflowPromptIds").is_none());
+    })
+    .await;
 }
 
 #[tokio::test]

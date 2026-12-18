@@ -53,6 +53,7 @@
 		disabled?: boolean;
 		toggling?: boolean;
 		focal?: boolean;
+		workflowPrompt?: boolean;
 		onToggle: () => void;
 		onEdit: () => void;
 		onRemove: () => void;
@@ -73,6 +74,7 @@
 		disabled = false,
 		toggling = false,
 		focal = false,
+		workflowPrompt = false,
 		onToggle,
 		onEdit,
 		onRemove,
@@ -180,12 +182,12 @@
 			</span>
 		</div>
 		<div class="-mr-1 -mt-0.5 flex shrink-0 items-center">
-			<ScheduledPromptSwitch {title} {enabled} {toggling} {disabled} {exhausted} {onToggle} />
+			<ScheduledPromptSwitch {title} {enabled} {toggling} {disabled} {exhausted} {workflowPrompt} {onToggle} />
 			{#if !workflowTarget}<Button
 				variant="ghost"
 				size="icon-sm"
 				onclick={onEdit}
-				{disabled}
+				disabled={disabled || workflowPrompt}
 				title={m.scheduled_prompts_edit()}
 				aria-label={m.scheduled_prompts_edit()}
 			>
@@ -239,6 +241,9 @@
 	>
 		{title}
 	</h3>
+	{#if workflowPrompt}
+		<p class="text-xs text-muted-foreground">{m.scheduled_prompts_workflow_restriction()}</p>
+	{/if}
 	{#if scheduledPrompt.name}
 		<p class="mt-1 line-clamp-2 break-words text-xs text-muted-foreground">{promptPreview}</p>
 	{/if}

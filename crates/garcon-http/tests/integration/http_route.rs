@@ -1498,6 +1498,8 @@ async fn native_routes_cover_the_original_inventory() {
                 "POST /api/v1/browser/tabs/navigate",
                 "PUT /api/v1/browser/policy",
                 "GET /api/v1/scheduled-prompts",
+                "GET /api/v1/scheduled-prompts/details",
+                "GET /api/v1/scheduled-prompts/summary",
                 "POST /api/v1/scheduled-prompts",
                 "PUT /api/v1/scheduled-prompts",
                 "DELETE /api/v1/scheduled-prompts",

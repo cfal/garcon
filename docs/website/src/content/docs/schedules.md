@@ -38,6 +38,10 @@ Insert snippets in the schedule editor so date and chat-ID tokens resolve at dis
 
 ## Pause and resume
 
+In a chat, open **Scheduled tasks** in the composer tray to find, manage or add a task for that chat. The count shows enabled tasks. Paused tasks also appear in the picker.
+
+A one-off chat prompt created by a workflow can be removed or paused permanently. You cannot edit it or resume it after pausing.
+
 Use the switch beside a scheduled prompt. The configuration, position and paused state survive controller restarts. History covers only the latest 200 dispatch outcomes across the workspace since the controller started. It prevents future dispatch, not already claimed, started or queued work. The switch stays available while an executor is offline.
 
 On resume, a recurring task uses the first future slot on its original cadence. Paused occurrences are skipped without catch-up runs. An overdue paused one-off needs a future time; an expired recurring task needs an updated end date. Editing a paused task keeps it paused.

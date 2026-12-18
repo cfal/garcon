@@ -25,6 +25,44 @@ const REMOTE: &str = "a2b34567-0123-4567-8abc-0123456789ab";
 mod definitions;
 mod workflows;
 
+async fn measure_read<T: serde::Serialize>(
+    read: impl std::future::Future<Output = ExecutorResult<T>>,
+) -> (Vec<u8>, Duration) {
+    let done = Cell::new(false);
+    let ping = async {
+        let mut longest = Duration::ZERO;
+        loop {
+            let start = std::time::Instant::now();
+            tokio::task::yield_now().await;
+            longest = longest.max(start.elapsed());
+            if done.get() {
+                return longest;
+            }
+        }
+    };
+    let ((bytes, projection, encoding), latency) = tokio::join!(
+        biased;
+        async {
+            tokio::task::yield_now().await;
+            let start = std::time::Instant::now();
+            let view = read.await.unwrap();
+            let projection = start.elapsed();
+            let encode = std::time::Instant::now();
+            let bytes = garcon_js::json::to_vec(&view).unwrap();
+            let encoding = encode.elapsed();
+            done.set(true);
+            (bytes, projection, encoding)
+        },
+        ping
+    );
+    eprintln!(
+        "{} bytes={} checked_read={projection:?} json={encoding:?} max_loop_ping={latency:?}",
+        std::any::type_name::<T>(),
+        bytes.len()
+    );
+    (bytes, latency)
+}
+
 #[tokio::test]
 async fn checked_reads_select_one_chat_in_a_full_collection_of_future_prompts() {
     let f = Fixture::unstarted(date_parse("2030-01-01T08:00:00.000Z").unwrap());
@@ -50,6 +88,24 @@ async fn checked_reads_select_one_chat_in_a_full_collection_of_future_prompts() 
         .await
         .unwrap();
     f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    let read_summary = || f.scheduler.summary_after_reconciliation_checked(|| Ok(()));
+    let (summary, mut summary_ping) = measure_read(read_summary()).await;
+    for _ in 1..3 {
+        let (refresh, ping) = measure_read(read_summary()).await;
+        assert_eq!(refresh, summary);
+        summary_ping = summary_ping.min(ping);
+    }
+    let counts: ScheduledPromptsSummary = garcon_js::json::from_slice(&summary).unwrap();
+    assert_eq!(counts.revision, 7);
+    assert_eq!(counts.by_chat_id.len(), 2);
+    for id in ["123", "456"] {
+        assert_eq!(counts.by_chat_id[id].total, 250);
+        assert_eq!(counts.by_chat_id[id].enabled, 250);
+    }
+    let (full, full_ping) = measure_read(f.scheduler.snapshot_after_reconciliation()).await;
+    assert!(full.len() >= SCHEDULED_PROMPT_MAX_COUNT * 60 * 1024);
+    assert!(summary.len() < 256);
+    assert!(summary_ping < full_ping);
     let index = f
         .scheduler
         .chat_index_after_reconciliation_checked("123", ChatScheduleRead::List, || Ok(()))
@@ -80,6 +136,33 @@ async fn checked_reads_select_one_chat_in_a_full_collection_of_future_prompts() 
         Some(60 * 1024)
     );
     assert_eq!(f.store.revision(), 7);
+}
+
+#[tokio::test]
+async fn summary_checks_authority_before_reconciling_and_drops_missed_tasks() {
+    let f = Fixture::new().await;
+    let mut once = definition(FIRST);
+    once["schedule"] = json!({"type":"once","runAtUtc":FIRST});
+    f.scheduler.create(0, &once).await.unwrap();
+    f.time(SECOND);
+    assert!(
+        f.scheduler
+            .summary_after_reconciliation_checked(|| Err("Revoked".into()))
+            .await
+            .is_err()
+    );
+    assert_eq!(f.store.revision(), 1);
+    let summary = f
+        .scheduler
+        .summary_after_reconciliation_checked(|| Ok(()))
+        .await
+        .unwrap();
+    assert_eq!(summary.revision, 2);
+    assert!(summary.by_chat_id.is_empty());
+    assert_eq!(
+        f.scheduler.snapshot().run_log[0].outcome,
+        ScheduledPromptRunOutcome::Missed
+    );
 }
 
 #[tokio::test]

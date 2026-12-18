@@ -5,6 +5,8 @@ import {
   SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN,
   SCHEDULED_PROMPT_MAX_LENGTH,
   normalizeScheduledPrompt,
+  normalizeScheduledPromptsDetails,
+  normalizeScheduledPromptsSummary,
   normalizeCreateScheduledPromptResponse,
   normalizeScheduledPromptDefinitionInput,
   normalizeScheduledPromptTarget,
@@ -330,4 +332,30 @@ it('defaults existing records to enabled, retains pauses, and rejects invalid en
   expect(normalizeScheduledPrompt(record).enabled).toBe(true);
   expect(normalizeScheduledPrompt({ ...record, enabled: false }).enabled).toBe(false);
   for (const enabled of [null, 'false', 0]) expect(normalizeScheduledPrompt({ ...record, enabled })).toBeNull();
+});
+
+it('round trips bounded chat counts without prompt bodies', () => {
+  const summary = { revision: 0, byChatId: { [CHAT_ID]: { enabled: 0, total: 3 } } };
+  expect(normalizeScheduledPromptsSummary(JSON.parse(JSON.stringify(summary)))).toEqual(summary);
+  for (const group of [null, { enabled: -1, total: 2 }, { enabled: 3, total: 2 }, { enabled: 0, total: 0 },
+    { enabled: 1.5, total: 3 }, { enabled: 0, total: 501 }]) {
+    expect(normalizeScheduledPromptsSummary({ revision: 1, byChatId: { [CHAT_ID]: group } })).toBeNull();
+  }
+  expect(normalizeScheduledPromptsSummary({ ...summary, revision: -1 })).toBeNull();
+  expect(normalizeScheduledPromptsSummary({ revision: 1, prompts: [] })).toBeNull();
+});
+
+it('keeps workflow restrictions distinct from otherwise identical ordinary tasks', () => {
+  const prompt = {
+    id: 'ordinary', enabled: true, prompt: 'Synthetic',
+    schedule: { type: 'once', nextRunAt: '2030-01-01T09:00:00.000Z' },
+    target: { type: 'existing-chat', chatId: CHAT_ID, busyBehavior: 'skip' },
+    createdAt: '2029-01-01T00:00:00.000Z', updatedAt: '2029-01-01T00:00:00.000Z',
+  };
+  const snapshot = { revision: 2, prompts: [prompt, { ...prompt, id: 'restricted' }], runLog: [] };
+  const details = { snapshot, workflowPromptIds: ['restricted'] };
+  expect(normalizeScheduledPromptsDetails(JSON.parse(JSON.stringify(details)))).toEqual(details);
+  for (const workflowPromptIds of [undefined, false, ['missing'], ['restricted', 'restricted']]) {
+    expect(normalizeScheduledPromptsDetails({ snapshot, workflowPromptIds })).toBeNull();
+  }
 });

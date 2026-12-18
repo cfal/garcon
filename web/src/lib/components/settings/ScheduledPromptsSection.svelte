@@ -94,7 +94,7 @@
 
 	$effect(() => {
 		if (!active) return;
-		untrack(() => void prompts.loadInBackground());
+		return untrack(() => prompts.watchDetails());
 	});
 
 
@@ -104,7 +104,7 @@
 	}
 
 	function openEdit(scheduledPrompt: ScheduledPrompt): void {
-		if (scheduledPrompt.target.type === 'published-workflow') return;
+		if (scheduledPrompt.target.type === 'published-workflow' || prompts.isWorkflowPrompt(scheduledPrompt.id)) return;
 		operationError = null;
 		editor = { kind: 'edit', initialPrompt: scheduledPrompt };
 	}
@@ -125,6 +125,10 @@
 	async function toggle(scheduledPrompt: ScheduledPrompt): Promise<void> {
 		if (togglingPromptId || movingPromptId) return;
 		if (scheduledPrompt.target.type === 'published-workflow' && scheduledPrompt.target.remainingFirings === 0) return;
+		if (prompts.isWorkflowPrompt(scheduledPrompt.id)) {
+			if (scheduledPrompt.enabled) editor = { kind: 'workflow-prompt', initialPrompt: scheduledPrompt };
+			return;
+		}
 		togglingPromptId = scheduledPrompt.id;
 		operationError = null;
 		try {
@@ -153,7 +157,7 @@
 <div class="space-y-4">
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<div class="flex items-center gap-2">
-			<Button onclick={openCreate} disabled={!prompts.hasLoaded || newChat.isOpening}>
+			<Button onclick={openCreate} disabled={!prompts.hasLoaded || prompts.detailsStale || newChat.isOpening}>
 				<Plus class="mr-2 h-4 w-4" />
 				{m.scheduled_prompts_add_prompt()}
 			</Button>
@@ -227,6 +231,7 @@
 					{@const lastRun = lastRunByPromptId.get(scheduledPrompt.id)}
 					<ScheduledPromptRow
 						{scheduledPrompt}
+						workflowPrompt={prompts.isWorkflowPrompt(scheduledPrompt.id)}
 						focal={focusPromptId === scheduledPrompt.id}
 						{index}
 						{currentTime}
@@ -237,7 +242,7 @@
 						lastRunChatId={lastRun?.outcome === 'created-chat'
 							? openableChatId(lastRun.chatId)
 							: null}
-						disabled={movingPromptId !== null || togglingPromptId !== null || newChat.isOpening}
+						disabled={prompts.detailsStale || movingPromptId !== null || togglingPromptId !== null || newChat.isOpening}
 						toggling={togglingPromptId === scheduledPrompt.id}
 						onToggle={() => void toggle(scheduledPrompt)}
 						onEdit={() => openEdit(scheduledPrompt)}

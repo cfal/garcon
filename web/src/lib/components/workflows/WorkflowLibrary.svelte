@@ -89,7 +89,10 @@
 			removingDraft = null;
 			return;
 		}
-		if (workflows.ownerReady) untrack(refresh);
+		if (workflows.ownerReady) {
+			untrack(refresh);
+			return untrack(() => schedules.watchDetails());
+		}
 	});
 	$effect(() => {
 		if (!visible || !workflows.ownerReady) return;
