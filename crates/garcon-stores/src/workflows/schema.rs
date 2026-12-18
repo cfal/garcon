@@ -1,3 +1,7 @@
+use super::limits::{WORKFLOW_SCHEMA_VERSION, WORKFLOW_SCHEMA_VERSION_V3};
+
+pub(super) const WORKFLOW_RUNS_SIDEBAR_TERMINAL_INDEX: &str = "CREATE INDEX workflow_runs_sidebar_terminal ON workflow_runs(updated_at DESC, id ASC)\nWHERE archived = 0 AND status IN ('completed','failed','stopped','abandoned')";
+
 pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
     "CREATE TABLE workflow_meta (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -37,6 +41,7 @@ pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
     WORKFLOW_RUNS,
     "CREATE INDEX workflow_runs_listing ON workflow_runs(archived, sequence DESC)",
     "CREATE INDEX workflow_runs_live ON workflow_runs(status) WHERE status IN ('active','blocked')",
+    WORKFLOW_RUNS_SIDEBAR_TERMINAL_INDEX,
     "CREATE TABLE workflow_run_targets (
   run_id TEXT NOT NULL REFERENCES workflow_runs(id),
   kind TEXT NOT NULL CHECK (kind IN ('executor','api-provider')),
@@ -235,3 +240,17 @@ const WORKFLOW_ATTEMPTS_RUN: &str =
 const WORKFLOW_ATTEMPTS_CLAIMED: &str =
     "CREATE INDEX workflow_attempts_claimed ON workflow_attempts(run_id) WHERE status = 'claimed'";
 const WORKFLOW_ATTEMPTS_UNKNOWN: &str = "CREATE INDEX workflow_attempts_unknown ON workflow_attempts(sequence) WHERE status = 'unknown' AND late_outcome_json IS NULL";
+
+pub(super) fn schema_for_version(version: i64) -> Option<Vec<&'static str>> {
+    match version {
+        WORKFLOW_SCHEMA_VERSION_V3 => Some(
+            WORKFLOW_SCHEMA
+                .iter()
+                .copied()
+                .filter(|sql| *sql != WORKFLOW_RUNS_SIDEBAR_TERMINAL_INDEX)
+                .collect(),
+        ),
+        WORKFLOW_SCHEMA_VERSION => Some(WORKFLOW_SCHEMA.to_vec()),
+        _ => None,
+    }
+}

@@ -920,6 +920,7 @@ export function parseServerWsMessage(
     }
     case 'tickets-invalidated':
     case 'pull-request-reviews-invalidated':
+    case 'workflows-invalidated':
       return parseRevisionInvalidation(data);
     case 'settings-changed': {
       const settings = normalizeRemoteSettingsSnapshot(data.settings);

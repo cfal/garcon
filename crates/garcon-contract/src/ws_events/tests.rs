@@ -94,6 +94,29 @@ fn round_trips_each_phase_and_rejects_malformed_progress() {
 }
 
 #[test]
+fn round_trips_workflows_invalidated_with_only_a_safe_revision() {
+    let event = json!({"type": "workflows-invalidated", "revision": 7});
+    round_trip(event.clone(), EventKey::WorkflowsInvalidated);
+    for revision in [
+        json!(-1),
+        json!(1.5),
+        json!("7"),
+        json!(9_007_199_254_740_992_u64),
+        Value::Null,
+    ] {
+        let mut candidate = event.clone();
+        candidate["revision"] = revision;
+        rejects(candidate);
+    }
+    let mut missing = event.clone();
+    missing.as_object_mut().unwrap().remove("revision");
+    rejects(missing);
+    let mut extra = event;
+    extra["body"] = json!("private");
+    rejects(extra);
+}
+
+#[test]
 fn round_trips_only_canonical_revisions_and_closed_reasons() {
     let event = json!({"type": "chat-boards-invalidated", "revision": 3, "reason": "updated"});
     round_trip(event.clone(), EventKey::ChatBoardsInvalidated);

@@ -8,6 +8,7 @@ use crate::ws_value_parsing::non_negative_int;
 pub enum RevisionInvalidationType {
     TicketsInvalidated,
     PullRequestReviewsInvalidated,
+    WorkflowsInvalidated,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -43,10 +44,27 @@ impl PullRequestReviewsInvalidatedMessage {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct WorkflowsInvalidatedMessage {
+    pub revision: u64,
+    #[serde(rename = "type")]
+    message_type: RevisionInvalidationType,
+}
+
+impl WorkflowsInvalidatedMessage {
+    pub fn new(revision: u64) -> Self {
+        Self {
+            revision,
+            message_type: RevisionInvalidationType::WorkflowsInvalidated,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum RevisionInvalidationMessage {
     TicketsInvalidated(TicketsInvalidatedMessage),
     PullRequestReviewsInvalidated(PullRequestReviewsInvalidatedMessage),
+    WorkflowsInvalidated(WorkflowsInvalidatedMessage),
 }
 
 pub fn is_revision_invalidation_type(value: &Value) -> Option<RevisionInvalidationType> {
@@ -55,6 +73,7 @@ pub fn is_revision_invalidation_type(value: &Value) -> Option<RevisionInvalidati
         "pull-request-reviews-invalidated" => {
             Some(RevisionInvalidationType::PullRequestReviewsInvalidated)
         }
+        "workflows-invalidated" => Some(RevisionInvalidationType::WorkflowsInvalidated),
         _ => None,
     }
 }
@@ -76,6 +95,11 @@ pub fn parse_revision_invalidation(value: &Value) -> Option<RevisionInvalidation
             RevisionInvalidationMessage::PullRequestReviewsInvalidated(
                 PullRequestReviewsInvalidatedMessage::new(revision),
             )
+        }
+        RevisionInvalidationType::WorkflowsInvalidated => {
+            RevisionInvalidationMessage::WorkflowsInvalidated(WorkflowsInvalidatedMessage::new(
+                revision,
+            ))
         }
     })
 }
@@ -121,8 +145,12 @@ mod tests {
     }
 
     #[test]
-    fn parses_both_invalidations_with_only_the_revision() {
-        for kind in ["tickets-invalidated", "pull-request-reviews-invalidated"] {
+    fn parses_every_invalidation_with_only_the_revision() {
+        for kind in [
+            "tickets-invalidated",
+            "pull-request-reviews-invalidated",
+            "workflows-invalidated",
+        ] {
             let valid = json!({"type":kind,"revision":3});
             assert_eq!(json!(parse_revision_invalidation(&valid)), valid);
             for invalid in [

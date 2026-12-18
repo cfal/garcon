@@ -30,6 +30,7 @@
 	import type { ReorderChatRequest } from '$shared/chat-order-contracts';
 	import type { ChatSearchSort } from '$shared/chat-search';
 	import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte';
+	import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
 	import { setWorkspaceWindowDndTestContext } from './workspace-window-dnd-test-context.js';
 	import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 
@@ -41,6 +42,7 @@
 		autoLoadSavedSearches?: boolean;
 		collapsedProjectKeys?: Set<string>;
 		writeOrder?: (request: ReorderChatRequest) => Promise<unknown>;
+		workflowControls?: SidebarWorkflowControls;
 	}
 
 	let {
@@ -60,6 +62,7 @@
 		sidebarShowProjectPath = false,
 		collapsedProjectKeys = new Set<string>(),
 		writeOrder = async () => {},
+		workflowControls,
 	}: MobileSidebarLifecycleHostProps = $props();
 
 	const notifications = {
@@ -270,6 +273,7 @@
 			displayOpen = true;
 		}}
 		projection={reorder.projection}
+		{workflowControls}
 		{chats}
 		{selectedChatId}
 		isLoading={false}

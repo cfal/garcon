@@ -1473,6 +1473,126 @@ describe('workflow pull request consent', () => {
 		expect(enable()).toHaveProperty('disabled', true);
 	});
 
+	it('retains an approved review across an unrelated stale hint and revalidates before enabling', async () => {
+		const head = headFor(2, 'sha256:bundle');
+		let detailCalls = 0;
+		harness.saveHeads = createSaveHeads({
+			detail: async (id) => {
+				detailCalls += 1;
+				return {
+					definition: head.definitionId === id ? head : { ...head, definitionId: id },
+					revisions: [head],
+				};
+			},
+		});
+		const calls = reviewFetch(() => head);
+		await openReview();
+		await fireEvent.input(screen.getByRole('spinbutton', { name: 'Daily limit' }), {
+			target: { value: '5' },
+		});
+		await fireEvent.input(screen.getByRole('textbox', { name: 'topic (text)' }), {
+			target: { value: 'edited' },
+		});
+		await previewAndApprove();
+		const callsBeforeStale = detailCalls;
+		await act(async () => {
+			harness.saveHeads.markStale();
+		});
+		expect(detailCalls).toBe(callsBeforeStale);
+		expect(reviewHeadStatus()).toBeNull();
+		expect(screen.queryByText('Save unavailable')).toBeNull();
+		expect(screen.getByRole('spinbutton', { name: 'Daily limit' })).toHaveProperty('value', '5');
+		expect(screen.getByRole('textbox', { name: 'topic (text)' })).toHaveProperty('value', 'edited');
+		expect(screen.getByRole('checkbox', { name: /^Approve future eligible heads/ })).toHaveProperty(
+			'checked',
+			true,
+		);
+		expect(
+			screen.getByRole('checkbox', { name: /^Allow this account to post completed results/ }),
+		).toHaveProperty('checked', true);
+		expect(enable()).toHaveProperty('disabled', false);
+		expect(document.querySelector('[data-workflow-preview-summary]')).not.toBeNull();
+		await fireEvent.click(enable());
+		await screen.findByText(/Enabled, waiting for changes/);
+		expect(detailCalls).toBe(callsBeforeStale + 1);
+		const enableCall = calls.filter((call) => call.url.pathname === `${endpoint}/enable`)[0];
+		expect(enableCall.body).toEqual(
+			expect.objectContaining({
+				config: expect.objectContaining({
+					definitionId: 'definition-test',
+					revision: 2,
+					dailyLimit: 5,
+					fixedInputs: { topic: 'edited', extra: '' },
+				}),
+				expectedGeneration: 4,
+			}),
+		);
+	});
+
+	it('revalidates a stale head before previewing and rejects a changed head', async () => {
+		let head = headFor(2, 'sha256:bundle');
+		let detailCalls = 0;
+		harness.saveHeads = createSaveHeads({
+			detail: async (id) => {
+				detailCalls += 1;
+				return {
+					definition: head.definitionId === id ? head : { ...head, definitionId: id },
+					revisions: [head],
+				};
+			},
+		});
+		const calls = reviewFetch(() => head);
+		await openReview();
+		await previewAndApprove();
+		const callsBeforeStale = detailCalls;
+		await act(async () => {
+			harness.saveHeads.markStale();
+		});
+		expect(detailCalls).toBe(callsBeforeStale);
+		head = headFor(3, 'sha256:bundle-v3');
+		await fireEvent.click(await previewButton());
+		await screen.findByText(/The latest save changed during review/);
+		await waitFor(() =>
+			expect(screen.getByLabelText('Current').textContent).toContain('print("v3")'),
+		);
+		expect(detailCalls).toBeGreaterThan(callsBeforeStale);
+		expect(calls.filter((call) => call.url.pathname === `${endpoint}/preview`)).toHaveLength(1);
+		expect(screen.queryByRole('checkbox', { name: /^Approve future eligible heads/ })).toBeNull();
+		expect(enable()).toHaveProperty('disabled', true);
+	});
+
+	it('revalidates a stale head before enabling and rejects a changed head', async () => {
+		let head = headFor(2, 'sha256:bundle');
+		let detailCalls = 0;
+		harness.saveHeads = createSaveHeads({
+			detail: async (id) => {
+				detailCalls += 1;
+				return {
+					definition: head.definitionId === id ? head : { ...head, definitionId: id },
+					revisions: [head],
+				};
+			},
+		});
+		const calls = reviewFetch(() => head);
+		await openReview();
+		await previewAndApprove();
+		const callsBeforeStale = detailCalls;
+		await act(async () => {
+			harness.saveHeads.markStale();
+		});
+		expect(detailCalls).toBe(callsBeforeStale);
+		head = headFor(3, 'sha256:bundle-v3');
+		await fireEvent.click(enable());
+		await screen.findByText(/The latest save changed during review/);
+		await waitFor(() =>
+			expect(screen.getByLabelText('Current').textContent).toContain('print("v3")'),
+		);
+		expect(detailCalls).toBeGreaterThan(callsBeforeStale);
+		expect(calls.filter((call) => call.url.pathname === `${endpoint}/enable`)).toHaveLength(0);
+		expect(screen.queryByRole('checkbox', { name: /^Approve future eligible heads/ })).toBeNull();
+		expect(enable()).toHaveProperty('disabled', true);
+	});
+
 	it('requires a successful read after pause and never treats a failed read as loaded', async () => {
 		const enabledEarlier = earlierTrigger({ enabled: true, generation: 3 });
 		const pausedEarlier = earlierTrigger({ enabled: false, generation: 4 });

@@ -432,6 +432,7 @@ fn server_ws_record(message: garcon_contract::ws_events::ServerWsMessage) -> Val
         ChatBoardsInvalidated => "ChatBoardsInvalidatedMessage",
         TicketsInvalidated => "TicketsInvalidatedMessage",
         PullRequestReviewsInvalidated => "PullRequestReviewsInvalidatedMessage",
+        WorkflowsInvalidated => "WorkflowsInvalidatedMessage",
         SettingsChanged => "SettingsChangedMessage",
         ApiProvidersInvalidated => "ApiProvidersInvalidatedMessage",
         ExecutorsChanged => "ExecutorsChangedMessage",
@@ -652,14 +653,16 @@ fn transcript_inter_agent_results_serialize_chat_identity_before_status() {
 fn ws_revision_invalidations_match_bun_field_order() {
     use garcon_contract::ws_revision_invalidations::*;
     let bun = bun_stdout(
-        r#"import { TicketsInvalidatedMessage, PullRequestReviewsInvalidatedMessage } from "./contract/ws-revision-invalidations.ts";
+        r#"import { TicketsInvalidatedMessage, PullRequestReviewsInvalidatedMessage, WorkflowsInvalidatedMessage } from "./contract/ws-revision-invalidations.ts";
            console.log(JSON.stringify(new TicketsInvalidatedMessage(3)));
-           console.log(JSON.stringify(new PullRequestReviewsInvalidatedMessage(4)));"#,
+           console.log(JSON.stringify(new PullRequestReviewsInvalidatedMessage(4)));
+           console.log(JSON.stringify(new WorkflowsInvalidatedMessage(5)));"#,
         &[],
     );
     let actual = [
         serde_json::to_string(&TicketsInvalidatedMessage::new(3)).unwrap(),
         serde_json::to_string(&PullRequestReviewsInvalidatedMessage::new(4)).unwrap(),
+        serde_json::to_string(&WorkflowsInvalidatedMessage::new(5)).unwrap(),
     ];
     assert_eq!(actual.join("\n"), bun.trim_end());
 }
@@ -836,6 +839,9 @@ fn ws_revision_invalidation_recordings() {
                     RevisionInvalidationMessage::PullRequestReviewsInvalidated(value) => {
                         instance_record("PullRequestReviewsInvalidatedMessage", value)
                     }
+                    RevisionInvalidationMessage::WorkflowsInvalidated(value) => {
+                        instance_record("WorkflowsInvalidatedMessage", value)
+                    }
                 },
             ),
             "new TicketsInvalidatedMessage" => instance_record(
@@ -845,6 +851,10 @@ fn ws_revision_invalidation_recordings() {
             "new PullRequestReviewsInvalidatedMessage" => instance_record(
                 "PullRequestReviewsInvalidatedMessage",
                 PullRequestReviewsInvalidatedMessage::new(revision()?),
+            ),
+            "new WorkflowsInvalidatedMessage" => instance_record(
+                "WorkflowsInvalidatedMessage",
+                WorkflowsInvalidatedMessage::new(revision()?),
             ),
             _ => return Err(CaseError::unhandled(function)),
         })

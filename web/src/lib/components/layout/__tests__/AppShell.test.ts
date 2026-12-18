@@ -8,6 +8,7 @@ import {
 	AppShellSelectionState,
 } from './AppShellBreakpointWorkspace.svelte.js';
 import { reduceWorkspaceLayout } from '$lib/workspace/workspace-layout.svelte.js';
+import { CANONICAL_WINDOW_ID } from '$lib/workspace/canonical-layout';
 import { portableSingletonDescriptor } from '$lib/workspace/surface-types.js';
 import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout.js';
 import { AppShellStore } from '$lib/stores/app-shell.svelte.js';
@@ -25,12 +26,16 @@ import { NavigationStore } from '$lib/stores/navigation';
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type { SidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte';
+import type { TranscriptSearchController } from '$lib/sidebar/search/transcript-search-controller.svelte.js';
 import { chat, delegated } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import * as sidebarRows from '$lib/sidebar/display/sidebar-row-model';
 import { MinuteClockStore } from '$lib/stores/minute-clock.svelte';
 import { formatRelativeTimestamp } from '$lib/utils/relative-timestamp';
 import ChatSummary from '../../chat/ChatSummary.svelte';
 import { createAppShellSidebarOrder } from '../app-shell-sidebar-order';
+import { AppShellWorkflowWorkspaceStub } from './AppShellWorkflowWorkspaceStub.svelte.js';
+import type { WorkflowSidebarResponse, WorkflowSidebarRun } from '$shared/workflow-types';
+import { workflowRunSurface } from '$lib/workspace/surface-types.js';
 
 const testContext = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
 const shortcuts = vi.hoisted(() => ({ userInteractionGeneration: 0 }) satisfies Pick<WorkspaceShortcutDispatcher, 'userInteractionGeneration'>);
@@ -60,7 +65,7 @@ vi.mock('$lib/context', () => ({
 	getSidebarSearch: () => testContext.current?.sidebarSearch,
 	getTerminalRegistry: () => testContext.current?.terminals,
 	getWorkspaceCoordinator: () => testContext.current?.workspace,
-	getWorkflowWorkspace: () => ({ ownerReady: false }),
+	getWorkflowWorkspace: () => testContext.current?.workflows,
 	getWorkspaceShortcuts: () => shortcuts,
 	getWorkbenchCommands: () => testContext.current?.commands,
 	getSingletonSurfaces: () => testContext.current?.singletons,
@@ -127,6 +132,29 @@ function deferred<T>() {
 		reject = rejectPromise;
 	});
 	return { promise, resolve, reject };
+}
+
+function sidebarRun(overrides: Partial<WorkflowSidebarRun> = {}): WorkflowSidebarRun {
+	return {
+		runId: 'run-a',
+		name: 'Release note',
+		status: 'completed',
+		origin: { kind: 'manual' },
+		updatedAt: '2026-01-02T00:00:00.000Z',
+		journalVersion: 1,
+		attention: { running: 0, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+		hasUnresolvedAttempts: false,
+		links: [],
+		linksTruncated: false,
+		...overrides,
+	};
+}
+
+function sidebarSnapshot(
+	runs: WorkflowSidebarRun[],
+	hasMoreTerminal = false,
+): WorkflowSidebarResponse {
+	return { revision: 1, runs, hasMoreTerminal };
 }
 
 class TestMediaQueryList {
@@ -282,11 +310,13 @@ function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWork
 			activeQuery: '',
 			filteredChats: [],
 			allKnownTags: [],
+			transcript: { transcriptSearchQuery: '' },
 			resetDialogs: vi.fn(),
 		} satisfies Pick<
 			SidebarSearchStore,
 			'activeQuery' | 'filteredChats' | 'allKnownTags' | 'resetDialogs'
-		>,
+		> & { transcript: Pick<TranscriptSearchController, 'transcriptSearchQuery'> },
+		workflows: new AppShellWorkflowWorkspaceStub(),
 		projectCollapse: { collapsedProjectKeys: new Set<string>() },
 		ghCapability: { available: true },
 	};
@@ -1295,4 +1325,249 @@ describe('AppShell responsive workspace binding', () => {
 			expect(workspace.focusedMobileSingletons).toContain(kind);
 		},
 	);
+
+	it('provides workflow sidebar controls and reflects sidebar state', async () => {
+		installContext();
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+		workflows.sidebar.snapshot = sidebarSnapshot([sidebarRun()], true);
+		workflows.sidebar.loading = true;
+		workflows.sidebar.failed = true;
+		workflows.sidebar.stale = true;
+		render(AppShell);
+		const controls = await screen.findByTestId('sidebar-workflow-controls');
+		await waitFor(() => {
+			expect(controls.dataset.filter).toBe('all');
+			expect(controls.dataset.loading).toBe('true');
+			expect(controls.dataset.failed).toBe('true');
+			expect(controls.dataset.stale).toBe('true');
+			expect(controls.dataset.hasMoreTerminal).toBe('true');
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Filter workflows' }));
+		await waitFor(() => expect(controls.dataset.filter).toBe('workflows'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Filter chats' }));
+		await waitFor(() => expect(controls.dataset.filter).toBe('chats'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry workflow sidebar' }));
+		expect(workflows.sidebar.retryCalls).toBe(1);
+	});
+
+	it('opens a workflow run surface from sidebar controls', async () => {
+		const workspace = installContext();
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Open run run-a' }));
+
+		await waitFor(() => expect(workflows.openRunCalls).toEqual(['run-a']));
+		await waitFor(() =>
+			expect(workspace.openedWorkflowSurfaces).toEqual([
+				{ surface: workflowRunSurface('run-a'), windowId: undefined },
+			]),
+		);
+	});
+
+	it('toggles the runs band through the shared sidebar projection', async () => {
+		installContext();
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+		workflows.sidebar.snapshot = sidebarSnapshot([sidebarRun()], false);
+		render(AppShell);
+		const projection = screen.getByTestId('sidebar-projection');
+		expect(projection.dataset.rowKeys).toContain('run:run-a');
+		expect(projection.dataset.collapsedWorkflowKeys).toBe('');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Toggle workflow band' }));
+		await waitFor(() => expect(projection.dataset.collapsedWorkflowKeys).toBe('workflow-band'));
+		expect(projection.dataset.rowKeys).not.toContain('run:run-a');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Toggle workflow band' }));
+		await waitFor(() => expect(projection.dataset.rowKeys).toContain('run:run-a'));
+		expect(projection.dataset.collapsedWorkflowKeys).toBe('');
+	});
+
+	it('passes the active workflow run selection into the sidebar projection', async () => {
+		const workspace = installContext();
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+		workflows.sidebar.snapshot = sidebarSnapshot([sidebarRun()], false);
+		workspace.layout.publish(
+			workspace.layout.revision,
+			reduceWorkspaceLayout(workspace.layout.snapshot, [
+				{
+					type: 'register-surface',
+					surface: workflowRunSurface('run-a'),
+					windowId: CANONICAL_WINDOW_ID,
+				},
+				{
+					type: 'activate-window-tab',
+					windowId: CANONICAL_WINDOW_ID,
+					surfaceId: 'workflow-run:run-a',
+				},
+			]),
+		);
+		render(AppShell);
+
+		await waitFor(() =>
+			expect(screen.getByTestId('sidebar-projection').dataset.selectedWorkflowKeys).toContain(
+				'run:run-a',
+			),
+		);
+	});
+
+	it('reports a failed workflow run open', async () => {
+		const workspace = installContext();
+		vi.spyOn(workspace, 'openWorkflowSurface').mockRejectedValue(new Error('Run unavailable'));
+		const notifications = testContext.current!.notifications as { error: ReturnType<typeof vi.fn> };
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Open run run-a' }));
+
+		await waitFor(() =>
+			expect(notifications.error).toHaveBeenCalledExactlyOnceWith('Run unavailable'),
+		);
+	});
+
+	it('closes the mobile drawer before opening a workflow run', async () => {
+		const workspace = installContext();
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+		const appShell = testContext.current!.appShell as AppShellStore;
+		appShell.sidebarOpen = true;
+		setViewportWidth(390, false);
+		render(AppShell);
+		await waitFor(() => expect(workspace.enterCalls).toBe(1));
+		await screen.findByRole('dialog', { name: 'Chats' });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Open run run-a' }));
+
+		await waitFor(() => expect(workflows.openRunCalls).toEqual(['run-a']));
+		expect(appShell.setSidebarOpen).toHaveBeenCalledWith(false);
+		await waitFor(() => expect(workspace.openedWorkflowSurfaces).toHaveLength(1));
+	});
+
+	it('ignores a workflow run open when the sidebar generation changes during the mobile close', async () => {
+		const workspace = installContext();
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+		const appShell = testContext.current!.appShell as AppShellStore;
+		appShell.sidebarOpen = true;
+		setViewportWidth(390, false);
+		render(AppShell);
+		await waitFor(() => expect(workspace.enterCalls).toBe(1));
+		await screen.findByRole('dialog', { name: 'Chats' });
+
+		screen.getByRole('button', { name: 'Open run run-a' }).click();
+		workflows.sidebar.generation += 1;
+		await tick();
+		await Promise.resolve();
+
+		expect(workflows.openRunCalls).toEqual([]);
+		expect(workspace.openedWorkflowSurfaces).toHaveLength(0);
+	});
+
+	it('selects a linked workflow chat in the current window', async () => {
+		const workspace = installContext();
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Open workflow chat' }));
+
+		await waitFor(() => expect(workspace.showChatCalls).toBe(1));
+		expect(chatNavigation.gotoChat).toHaveBeenCalledWith('chat-test');
+	});
+
+	it('closes the mobile drawer when selecting a linked workflow chat', async () => {
+		const workspace = installContext();
+		const appShell = testContext.current!.appShell as AppShellStore;
+		appShell.sidebarOpen = true;
+		setViewportWidth(390, false);
+		render(AppShell);
+		await waitFor(() => expect(workspace.enterCalls).toBe(1));
+		await screen.findByRole('dialog', { name: 'Chats' });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Open workflow chat' }));
+
+		await waitFor(() => expect(appShell.setSidebarOpen).toHaveBeenCalledWith(false));
+		await waitFor(() => expect(chatNavigation.gotoChat).toHaveBeenCalledWith('chat-test'));
+	});
+
+	it('opens the Workflows library from workflow sidebar controls', async () => {
+		const workspace = installContext();
+		const openSingletonAsTab = vi.fn<WorkspaceCoordinator['openSingletonAsTab']>(
+			async () => undefined,
+		);
+		Object.assign(workspace, { openSingletonAsTab });
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Open workflow library' }));
+
+		await waitFor(() =>
+			expect(openSingletonAsTab).toHaveBeenCalledExactlyOnceWith(
+				'workflows',
+				workspace.currentWindowId,
+			),
+		);
+	});
+
+	it('resets workflow sidebar mode when the workflow owner changes', async () => {
+		installContext();
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+		render(AppShell);
+		await fireEvent.click(screen.getByRole('button', { name: 'Filter workflows' }));
+		await waitFor(() =>
+			expect(screen.getByTestId('sidebar-workflow-controls').dataset.filter).toBe('workflows'),
+		);
+
+		workflows.sidebar.ownerGeneration += 1;
+		workflows.sidebar.generation += 1;
+
+		await waitFor(() =>
+			expect(screen.getByTestId('sidebar-workflow-controls').dataset.filter).toBe('all'),
+		);
+	});
+
+	it('keeps workflow sidebar mode but clears expansion when the sidebar generation changes', async () => {
+		installContext([chat('chat-test')]);
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+		workflows.sidebar.snapshot = sidebarSnapshot(
+			[
+				sidebarRun({
+					links: [{ operationId: 'op', attempt: 1, chatId: 'chat-test', attemptCount: 1 }],
+				}),
+			],
+			false,
+		);
+		render(AppShell);
+		await fireEvent.click(screen.getByRole('button', { name: 'Filter workflows' }));
+		await waitFor(() =>
+			expect(screen.getByTestId('sidebar-workflow-controls').dataset.filter).toBe('workflows'),
+		);
+		expect(screen.getByTestId('sidebar-projection').dataset.collapsedWorkflowKeys).toBe(
+			'run:run-a',
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Toggle run run-a' }));
+		await waitFor(() =>
+			expect(screen.getByTestId('sidebar-projection').dataset.collapsedWorkflowKeys).toBe(''),
+		);
+
+		workflows.sidebar.generation += 1;
+
+		await waitFor(() =>
+			expect(screen.getByTestId('sidebar-projection').dataset.collapsedWorkflowKeys).toBe(
+				'run:run-a',
+			),
+		);
+		expect(screen.getByTestId('sidebar-workflow-controls').dataset.filter).toBe('workflows');
+	});
+
+	it('shares workflow sidebar mode between desktop and mobile lists', async () => {
+		const workspace = installContext();
+		const appShell = testContext.current!.appShell as AppShellStore;
+		render(AppShell);
+		await fireEvent.click(screen.getByRole('button', { name: 'Filter workflows' }));
+		await waitFor(() =>
+			expect(screen.getByTestId('sidebar-workflow-controls').dataset.filter).toBe('workflows'),
+		);
+
+		setViewportWidth(390);
+		await waitFor(() => expect(workspace.enterCalls).toBe(1));
+		appShell.setSidebarOpen(true);
+		await screen.findByRole('dialog', { name: 'Chats' });
+
+		expect(screen.getByTestId('sidebar-workflow-controls').dataset.filter).toBe('workflows');
+	});
 });

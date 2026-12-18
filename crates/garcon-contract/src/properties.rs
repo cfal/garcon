@@ -149,6 +149,7 @@ event_keys! {
     ClientRequestError,
     TicketsInvalidated,
     PullRequestReviewsInvalidated,
+    WorkflowsInvalidated,
     TranscriptSearchStatus,
 }
 

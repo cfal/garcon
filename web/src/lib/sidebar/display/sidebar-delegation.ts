@@ -23,12 +23,17 @@ export interface SidebarDelegationForest {
 
 export function buildSidebarDelegationForest(
 	chats: readonly ChatSessionRecord[],
-	options: { nestDelegatedChats: boolean; separateArchivedBranches?: boolean },
+	options: {
+		nestDelegatedChats: boolean;
+		separateArchivedBranches?: boolean;
+		detectFlatCycles?: boolean;
+	},
 ): SidebarDelegationForest {
 	const byId = new Map(chats.map((chat) => [chat.id, chat]));
 	const branches = new Map<string, SidebarBranch>();
+	const trackParents = options.nestDelegatedChats || Boolean(options.detectFlatCycles);
 	for (const chat of byId.values()) {
-		const parent = options.nestDelegatedChats ? chat.parentChatId : null;
+		const parent = trackParents ? chat.parentChatId : null;
 		const activity = chatActivityTimeMs(chat);
 		const sortActivity = chat.isProcessing && chat.activeOrderAt
 			? chatActivityTimeMs({ id: chat.id, createdAt: chat.createdAt, lastActivityAt: chat.activeOrderAt })
@@ -71,6 +76,7 @@ export function buildSidebarDelegationForest(
 	}
 	const roots: string[] = [];
 	for (const [id, branch] of branches) {
+		if (!options.nestDelegatedChats) branch.parentId = null;
 		if (branch.parentId === null) roots.push(id);
 		else branches.get(branch.parentId)!.children.push(id);
 	}

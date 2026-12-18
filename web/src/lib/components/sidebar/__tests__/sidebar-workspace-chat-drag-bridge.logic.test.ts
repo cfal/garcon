@@ -40,4 +40,27 @@ describe('SidebarWorkspaceChatDragBridge', () => {
 
 		expect(endDrag).not.toHaveBeenCalled();
 	});
+
+	it('leaves a non-chat workspace drag untouched', () => {
+		let payload: WorkspaceDragPayload | null = {
+			kind: 'surface-tab',
+			surfaceId: 'surface-1',
+			sourceWindowId: 'window-1',
+			sourceIndex: 0,
+		};
+		const endDrag = vi.fn(() => {
+			payload = null;
+		});
+		const bridge = new SidebarWorkspaceChatDragBridge({
+			get payload() {
+				return payload;
+			},
+			beginChatDrag: vi.fn(),
+			endDrag,
+		});
+
+		bridge.endIfOwned('surface-1');
+
+		expect(endDrag).not.toHaveBeenCalled();
+	});
 });

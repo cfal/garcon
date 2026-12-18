@@ -111,6 +111,7 @@ GET /api/v1/workflows/definitions
 GET /api/v1/workflows/definitions/detail
 GET /api/v1/workflows/runs
 GET /api/v1/workflows/runs/detail
+GET /api/v1/workflows/runs/sidebar
 GET /chat
 GET /chat/
 GET /chat/:id

@@ -3,7 +3,8 @@ pub use garcon_contract::workflows::{
     WORKFLOW_PENDING_ENTRY_BYTES as PENDING_ENTRY_BYTES,
 };
 
-pub const WORKFLOW_SCHEMA_VERSION: i64 = 3;
+pub const WORKFLOW_SCHEMA_VERSION: i64 = 4;
+pub(super) const WORKFLOW_SCHEMA_VERSION_V3: i64 = 3;
 pub const MAX_ID_BYTES: usize = 256;
 pub const MAX_NAME_BYTES: usize = 512;
 pub const MAX_REASON_BYTES: usize = 4 * 1024;

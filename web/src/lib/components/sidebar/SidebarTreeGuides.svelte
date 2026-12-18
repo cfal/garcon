@@ -26,8 +26,21 @@
 	const junction = $derived(Math.round((contentHeight - 1) / 2));
 	const parentRail = $derived(sidebarTreeInset(row, guide.parentDepth));
 	const rowRail = $derived(sidebarTreeInset(row));
-	const hasOutgoingRail = $derived(row.type !== 'chat' && !row.isCollapsed && rowRail < width);
-	const armEnd = $derived(row.type === 'chat' ? rowRail - 4 : sidebarHeaderInset(row.depth) - 2);
+	const showsOutgoingRail = $derived.by(() => {
+		if (row.type === 'chat') return false;
+		if (row.type === 'workflow-run') return row.collapsible && !row.isCollapsed;
+		if (row.type === 'workflow-group' || row.type === 'workflow-band') {
+			return !row.isCollapsed && row.count > 0;
+		}
+		return !row.isCollapsed && row.count > 0;
+	});
+	const hasOutgoingRail = $derived(showsOutgoingRail && rowRail < width);
+	const disclosureInset = $derived(
+		row.type === 'workflow-run' || row.type === 'workflow-group' || row.type === 'workflow-band'
+			? rowRail
+			: sidebarHeaderInset(row.depth),
+	);
+	const armEnd = $derived(row.type === 'chat' ? rowRail - 4 : disclosureInset - 2);
 </script>
 
 <div

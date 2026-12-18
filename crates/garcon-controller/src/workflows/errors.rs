@@ -23,6 +23,7 @@ pub(crate) fn store_error(error: WorkflowStoreError) -> DomainError {
         }
         WorkflowStoreErrorKind::LimitReached => (ErrorCode::WORKFLOW_LIMIT_REACHED, 409, false),
         WorkflowStoreErrorKind::Invalid => (ErrorCode::WORKFLOW_VALIDATION_FAILED, 400, false),
+        WorkflowStoreErrorKind::Cancelled => (ErrorCode::REQUEST_CANCELLED, 499, false),
     };
     DomainError::new(code, error.message, status, retryable)
 }

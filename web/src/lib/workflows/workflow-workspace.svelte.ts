@@ -32,7 +32,13 @@ import {
 	type WorkflowRunViewStorage,
 } from './runs/workflow-run-session.svelte.js';
 import { WorkflowRunReceipts, type WorkflowRunReceiptStorage } from './runs/workflow-run-receipts.js';
+import {
+	WorkflowSidebar,
+	type WorkflowSidebarRead,
+} from './runs/workflow-sidebar.svelte.js';
 import { WorkflowSaveHeads } from './triggers/workflow-save-heads.svelte.js';
+
+const RUN_LIST_INVALIDATION_COALESCE_MS = 100;
 
 export interface WorkflowWorkspaceDeps
 	extends Omit<WorkflowDraftSessionDeps, 'editorSettings' | 'storage' | 'isCurrent' | 'onDefinitionSaved'> {
@@ -41,6 +47,7 @@ export interface WorkflowWorkspaceDeps
 	runReceiptStorage: WorkflowRunReceiptStorage;
 	runApi: WorkflowRunApi;
 	listRuns(cursor: string | undefined, signal: AbortSignal, origin?: WorkflowRunOriginKind): Promise<WorkflowRunsResponse>;
+	readSidebar?: WorkflowSidebarRead;
 	editorSettings(): Omit<EditorPresentationSettings, 'editorThemeId'>;
 }
 
@@ -53,6 +60,7 @@ export class WorkflowWorkspace {
 	runOrigin = $state<WorkflowRunOriginKind | undefined>(undefined);
 	ownerReady = $state(false);
 	storedDrafts = $state.raw<readonly { id: string; title: string; edited: boolean }[]>([]);
+	readonly sidebar: WorkflowSidebar;
 	#owner: string | null = null;
 	#ownerEpoch = $state(0);
 	#saveEpoch = $state(0);
@@ -64,12 +72,19 @@ export class WorkflowWorkspace {
 	#runPageStarts = $state.raw<readonly (string | undefined)[]>([undefined]);
 	#shownRunPageStarts = $state.raw<readonly (string | undefined)[] | null>(null);
 	#olderRunsCursor = $state<string | null>(null);
+	#libraryVisible = false;
+	#runListInvalidated = false;
+	#runListInvalidationTimer: ReturnType<typeof setTimeout> | null = null;
+	#runListInFlight: Promise<void> | null = null;
+	#invalidationGeneration: number | null = null;
+	#invalidationRevision: number | null = null;
 	readonly #receipts: WorkflowRunReceipts;
 
 	readonly #publishedStartReceipts = new Map<string, WorkflowStartReceipt>();
 
 	constructor(private readonly deps: WorkflowWorkspaceDeps) {
 		this.#receipts = new WorkflowRunReceipts(deps.runReceiptStorage, () => this.#owner);
+		this.sidebar = new WorkflowSidebar(deps.readSidebar);
 	}
 
 	get ownerEpoch(): number {
@@ -284,6 +299,7 @@ export class WorkflowWorkspace {
 				this.#saveHeads.invalidate();
 				this.#saveEpoch += 1;
 				this.#restorePending();
+				this.#schedulePendingRunListInvalidation();
 				return;
 			}
 			if (this.#owner !== null) this.#purge();
@@ -292,6 +308,7 @@ export class WorkflowWorkspace {
 			this.#ownerEpoch += 1;
 			this.#resetSaveHeads();
 			this.#saveEpoch += 1;
+			this.sidebar.setOwner(ownerKey);
 			this.#restorePending();
 			return;
 		}
@@ -299,6 +316,7 @@ export class WorkflowWorkspace {
 			this.#owner = null;
 			this.ownerReady = false;
 			this.#ownerEpoch += 1;
+			this.sidebar.setOwner(null);
 			this.#purge();
 			this.#resetSaveHeads();
 			this.#saveEpoch += 1;
@@ -308,6 +326,86 @@ export class WorkflowWorkspace {
 		this.ownerReady = false;
 		this.#ownerEpoch += 1;
 		this.#fenceTransientLoss();
+		this.sidebar.setConnected(false);
+	}
+
+	invalidate(revision: number): void {
+		if (this.#destroyed) return;
+		if (!Number.isSafeInteger(revision) || revision < 0) return;
+		const generation = this.sidebar.generation;
+		if (this.#invalidationGeneration !== generation) {
+			this.#invalidationGeneration = generation;
+			this.#invalidationRevision = null;
+		}
+		if (this.#invalidationRevision !== null && revision <= this.#invalidationRevision) return;
+		this.#invalidationRevision = revision;
+		this.sidebar.invalidate(revision);
+		this.#saveHeads.markStale();
+		this.invalidateRunList();
+	}
+
+	invalidateRunList(): void {
+		if (this.#destroyed) return;
+		this.#runListInvalidated = true;
+		this.#schedulePendingRunListInvalidation();
+	}
+
+	setLibraryVisible(visible: boolean): void {
+		if (this.#destroyed || this.#libraryVisible === visible) return;
+		this.#libraryVisible = visible;
+		if (!visible) {
+			this.#cancelRunListInvalidation();
+			return;
+		}
+		this.#schedulePendingRunListInvalidation();
+	}
+
+	#schedulePendingRunListInvalidation(): void {
+		if (!this.#runListInvalidated || !this.ownerReady || !this.#libraryVisible) return;
+		this.#scheduleRunListInvalidation();
+	}
+
+	#scheduleRunListInvalidation(): void {
+		if (this.#destroyed || this.#runListInvalidationTimer !== null) return;
+		this.#runListInvalidationTimer = setTimeout(() => {
+			this.#runListInvalidationTimer = null;
+			void this.#flushRunListInvalidation();
+		}, RUN_LIST_INVALIDATION_COALESCE_MS);
+	}
+
+	#cancelRunListInvalidation(): void {
+		if (this.#runListInvalidationTimer !== null) {
+			clearTimeout(this.#runListInvalidationTimer);
+			this.#runListInvalidationTimer = null;
+		}
+	}
+
+	async #flushRunListInvalidation(): Promise<void> {
+		if (
+			this.#destroyed ||
+			!this.ownerReady ||
+			!this.#libraryVisible ||
+			!this.#runListInvalidated
+		)
+			return;
+		const inFlight = this.#runListInFlight;
+		if (inFlight) await inFlight;
+		if (
+			this.#destroyed ||
+			!this.ownerReady ||
+			!this.#libraryVisible ||
+			!this.#runListInvalidated
+		)
+			return;
+		await this.refreshRunList();
+		if (
+			this.#destroyed ||
+			!this.ownerReady ||
+			!this.#libraryVisible ||
+			!this.#runListInvalidated
+		)
+			return;
+		this.#scheduleRunListInvalidation();
 	}
 
 	#restorePending(): void {
@@ -317,9 +415,13 @@ export class WorkflowWorkspace {
 	}
 
 	#fenceTransientLoss(): void {
+		const hadPendingRefresh =
+			this.#runListInvalidationTimer !== null || this.#runListInFlight !== null;
+		this.#cancelRunListInvalidation();
 		this.#runListController?.abort();
 		this.#runListController = null;
 		this.runListLoading = false;
+		if (hadPendingRefresh) this.#runListInvalidated = true;
 	}
 
 	#resetSaveHeads(): void {
@@ -447,8 +549,19 @@ export class WorkflowWorkspace {
 		return this.refreshRunList();
 	}
 
-	async refreshRunList(): Promise<void> {
-		if (this.#destroyed || !this.ownerReady) return;
+	refreshRunList(): Promise<void> {
+		if (this.#destroyed || !this.ownerReady) return Promise.resolve();
+		this.#cancelRunListInvalidation();
+		this.#runListInvalidated = false;
+		const inFlight = this.#refreshRunListNow();
+		this.#runListInFlight = inFlight;
+		void inFlight.finally(() => {
+			if (this.#runListInFlight === inFlight) this.#runListInFlight = null;
+		});
+		return inFlight;
+	}
+
+	async #refreshRunListNow(): Promise<void> {
 		this.#runListController?.abort();
 		const controller = new AbortController();
 		this.#runListController = controller;
@@ -489,6 +602,11 @@ export class WorkflowWorkspace {
 	}
 
 	#purge(): void {
+		this.#cancelRunListInvalidation();
+		this.#runListInvalidated = false;
+		this.#runListInFlight = null;
+		this.#invalidationGeneration = null;
+		this.#invalidationRevision = null;
 		this.#runListController?.abort();
 		this.#runListController = null;
 		for (const session of Object.values(this.drafts)) session.dispose();
@@ -519,6 +637,7 @@ export class WorkflowWorkspace {
 
 	suspendRequests(): void {
 		if (this.#destroyed) return;
+		this.#cancelRunListInvalidation();
 		this.#runListController?.abort();
 		this.#runListController = null;
 		this.runListLoading = false;
@@ -532,6 +651,7 @@ export class WorkflowWorkspace {
 		if (this.#destroyed) return;
 		for (const session of Object.values(this.drafts)) session.validation.resume();
 		this.invalidateDefinitionCatalog();
+		this.#schedulePendingRunListInvalidation();
 	}
 
 	persistAll(): void {
@@ -543,6 +663,11 @@ export class WorkflowWorkspace {
 		if (this.#destroyed) return;
 		this.#destroyed = true;
 		this.ownerReady = false;
+		this.#cancelRunListInvalidation();
+		this.#runListInvalidated = false;
+		this.#runListInFlight = null;
+		this.#invalidationGeneration = null;
+		this.#invalidationRevision = null;
 		this.#runListController?.abort();
 		this.#runListController = null;
 		this.runListLoading = false;
@@ -552,6 +677,7 @@ export class WorkflowWorkspace {
 		this.runs = {};
 		this.#pendingRestore = [];
 		this.#saveHeads.dispose();
+		this.sidebar.dispose();
 	}
 
 	#createDraftSession(record: PersistedWorkflowDraft, lastSaved: PersistedWorkflowDraft | null = null): WorkflowDraftSession {

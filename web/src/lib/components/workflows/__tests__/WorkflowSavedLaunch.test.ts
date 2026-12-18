@@ -26,6 +26,7 @@ const server = vi.hoisted(() => ({
 }));
 
 vi.mock('$lib/api/workflows.js', () => ({
+	getWorkflowSidebar: async () => ({ revision: 0, runs: [], hasMoreTerminal: false }),
 	previewWorkflow: async (request: WorkflowPreviewRequest): Promise<WorkflowPreviewResponse> => {
 		server.previews.push(request);
 		const published = 'published' in request.source ? request.source.published : null;

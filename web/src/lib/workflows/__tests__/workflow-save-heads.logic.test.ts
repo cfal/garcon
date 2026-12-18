@@ -203,6 +203,7 @@ describe('workflow save heads', () => {
 		expect(heads.status('a', 2)).toBe('current');
 		await expect(heads.refresh('a')).resolves.toBeNull();
 		expect(heads.status('a', 2)).toBe('unavailable');
+		expect(heads.reviewStatus('a', 2)).toBe('unavailable');
 		expect(heads.get('a')).toBeNull();
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>(async () => {
 			throw new Error('forbidden');
@@ -306,6 +307,110 @@ describe('workflow save heads', () => {
 		expect(heads.status('a', 1)).toBe('checking');
 		expect(heads.get('a')).toBeNull();
 		expect(detailSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it('marks cached current heads unverified without fetching and keeps earlier heads reviewable', async () => {
+		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>(async (id) => detail(id, 2));
+		const heads = new WorkflowSaveHeads(api({ detail: detailSpy }));
+		heads.prime([head('a', 2), head('b', 1)]);
+		expect(heads.status('a', 2)).toBe('current');
+		expect(heads.status('a', 1)).toBe('earlier');
+		expect(heads.status('b', 1)).toBe('current');
+		expect(heads.reviewStatus('a', 2)).toBe('current');
+
+		heads.markStale();
+		heads.markStale();
+		expect(detailSpy).not.toHaveBeenCalled();
+		expect(heads.get('a')).toEqual(head('a', 2));
+		expect(heads.reviewStatus('a', 2)).toBe('stale');
+		expect(heads.reviewStatus('b', 1)).toBe('stale');
+		expect(heads.reviewStatus('a', 1)).toBe('earlier');
+		expect(heads.status('a', 2)).toBe('unavailable');
+		expect(heads.status('a', 1)).toBe('earlier');
+		expect(heads.status('b', 1)).toBe('unavailable');
+
+		heads.prime([head('a', 2)]);
+		expect(heads.status('a', 2)).toBe('current');
+		expect(heads.reviewStatus('a', 2)).toBe('current');
+		expect(detailSpy).not.toHaveBeenCalled();
+
+		heads.markStale();
+		await expect(heads.refresh('a')).resolves.toEqual(head('a', 2));
+		expect(detailSpy).toHaveBeenCalledTimes(1);
+		expect(heads.status('a', 2)).toBe('current');
+		expect(heads.reviewStatus('a', 2)).toBe('current');
+		expect(heads.status('b', 1)).toBe('unavailable');
+		expect(heads.reviewStatus('b', 1)).toBe('stale');
+	});
+
+	it('refetches a stale cached head once when it becomes newly observed', async () => {
+		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>(async (id) => detail(id, 3));
+		const heads = new WorkflowSaveHeads(api({ detail: detailSpy }));
+		heads.prime([head('a', 2)]);
+		heads.markStale();
+		expect(heads.status('a', 2)).toBe('unavailable');
+		expect(detailSpy).not.toHaveBeenCalled();
+
+		const stopFirst = heads.observe('a');
+		const stopSecond = heads.observe('a');
+		expect(detailSpy).toHaveBeenCalledTimes(1);
+		expect(heads.status('a', 2)).toBe('checking');
+		await settle();
+		await settle();
+		expect(heads.status('a', 3)).toBe('current');
+		expect(heads.status('a', 2)).toBe('earlier');
+		stopFirst();
+		stopSecond();
+	});
+
+	it('does not abort in-flight lookups or restart them when marked stale', async () => {
+		const replies: PromiseWithResolvers<WorkflowDefinitionResponse>[] = [];
+		const signals: AbortSignal[] = [];
+		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>((id, _cursor, signal) => {
+			signals.push(signal);
+			const reply = deferred<WorkflowDefinitionResponse>();
+			replies.push(reply);
+			return reply.promise;
+		});
+		const heads = new WorkflowSaveHeads(api({ detail: detailSpy }));
+		const stop = heads.observe('a');
+		expect(detailSpy).toHaveBeenCalledTimes(1);
+		heads.markStale();
+		heads.markStale();
+		expect(signals[0].aborted).toBe(false);
+		expect(detailSpy).toHaveBeenCalledTimes(1);
+		replies[0].resolve(detail('a', 2));
+		await settle();
+		expect(heads.status('a', 2)).toBe('current');
+		expect(detailSpy).toHaveBeenCalledTimes(1);
+
+		heads.prime([head('b', 1)]);
+		const pending = heads.refresh('b');
+		expect(detailSpy).toHaveBeenCalledTimes(2);
+		heads.markStale();
+		expect(signals[1].aborted).toBe(false);
+		replies[1].resolve(detail('b', 2));
+		await expect(pending).resolves.toEqual(head('b', 2));
+		expect(heads.status('b', 2)).toBe('current');
+		expect(detailSpy).toHaveBeenCalledTimes(2);
+		stop();
+	});
+
+	it('refetches stale observed heads on subsequent invalidation', async () => {
+		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>(async (id) => detail(id, 2));
+		const heads = new WorkflowSaveHeads(api({ detail: detailSpy }));
+		heads.prime([head('a', 1)]);
+		const stop = heads.observe('a');
+		expect(detailSpy).not.toHaveBeenCalled();
+		heads.markStale();
+		expect(heads.status('a', 1)).toBe('unavailable');
+		expect(detailSpy).not.toHaveBeenCalled();
+		heads.invalidate();
+		expect(detailSpy).toHaveBeenCalledTimes(1);
+		expect(heads.status('a', 1)).toBe('checking');
+		await settle();
+		expect(heads.status('a', 2)).toBe('current');
+		stop();
 	});
 
 	it('aborts lookups on dispose and ignores later calls', async () => {

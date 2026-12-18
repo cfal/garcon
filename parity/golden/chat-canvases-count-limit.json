@@ -5109,6 +5109,12 @@
                 "type": "index"
               },
               {
+                "name": "workflow_runs_sidebar_terminal",
+                "sql": "CREATE INDEX workflow_runs_sidebar_terminal ON workflow_runs(updated_at DESC, id ASC)\nWHERE archived = 0 AND status IN ('completed','failed','stopped','abandoned')",
+                "table": "workflow_runs",
+                "type": "index"
+              },
+              {
                 "name": "workflow_run_targets",
                 "sql": "CREATE TABLE workflow_run_targets (\n  run_id TEXT NOT NULL REFERENCES workflow_runs(id),\n  kind TEXT NOT NULL CHECK (kind IN ('executor','api-provider')),\n  target_id TEXT NOT NULL,\n  PRIMARY KEY (run_id, kind, target_id)\n) WITHOUT ROWID, STRICT",
                 "table": "workflow_run_targets",
@@ -5281,7 +5287,7 @@
               "workflow_subscriptions": [],
               "workflow_triggered_starts": []
             },
-            "userVersion": 3
+            "userVersion": 4
           },
           "workspace/workspace-version.json": {
             "kind": "json",

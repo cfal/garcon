@@ -4,7 +4,6 @@ import {
 	type PermissionMode,
 	type ThinkingMode,
 } from '$shared/chat-modes';
-import type { JsonObject, JsonValue } from '$shared/json';
 import { CHAT_SEARCH_RESULT_MODES, parseChatSearchResponse } from '$shared/chat-search';
 import { parseChatMessage } from '$shared/chat-types';
 import { parseTicketMutationReceipt } from '$shared/garcon-ticket-result';
@@ -15,7 +14,6 @@ import type { GhActorIdentity } from '$shared/gh';
 import { SCRIPT_PERMISSION_KEYS, type ScriptPermissions } from '$shared/script-permissions';
 import { isWorkflowSemanticsVersion } from '$shared/workflow-types';
 import { isSimulatedWorkflowChatId } from '$lib/workflows/simulation/workflow-simulated-chat-address.js';
-import { liveWorkflowChatId } from '$lib/workflows/trace/workflow-live-chat-id.js';
 import {
 	isWorkflowEntryPath,
 	type WorkflowCaptureResponse,
@@ -35,8 +33,6 @@ import type {
 	WorkflowFieldType,
 	WorkflowObservationKind,
 	WorkflowOperationKind,
-	WorkflowRunOrigin,
-	WorkflowRunOriginKind,
 	WorkflowOperationStatus,
 	WorkflowPendingFixture,
 	WorkflowPreviewAction,
@@ -47,7 +43,6 @@ import type {
 	WorkflowRunOutstanding,
 	WorkflowRunDetail,
 	WorkflowRunResponse,
-	WorkflowRunStatus,
 	WorkflowRunsResponse,
 	WorkflowSchema,
 	WorkflowSettings,
@@ -58,76 +53,25 @@ import type {
 	WorkflowWorkspaceResult,
 } from '$shared/workflow-types';
 import { WorkflowDecodeError } from './workflow-decode-error.js';
+import {
+	flag,
+	integer,
+	jsonObject,
+	jsonValue,
+	list,
+	liveChatId,
+	oneOf,
+	optional,
+	record,
+	runOrigin,
+	runStatus,
+	stringRecord,
+	text,
+	type Decoder,
+} from './workflow-decode-fields.js';
 
 export { WorkflowDecodeError } from './workflow-decode-error.js';
-
-type Decoder<T> = (value: unknown, path: string) => T;
-
-function record(value: unknown, path: string): Record<string, unknown> {
-	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-		throw new WorkflowDecodeError(path);
-	}
-	return value as Record<string, unknown>;
-}
-
-function text(value: unknown, path: string): string {
-	if (typeof value !== 'string') throw new WorkflowDecodeError(path);
-	return value;
-}
-
-function integer(value: unknown, path: string): number {
-	if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new WorkflowDecodeError(path);
-	return value;
-}
-
-function flag(value: unknown, path: string): boolean {
-	if (typeof value !== 'boolean') throw new WorkflowDecodeError(path);
-	return value;
-}
-
-function list<T>(value: unknown, path: string, item: Decoder<T>): T[] {
-	if (!Array.isArray(value)) throw new WorkflowDecodeError(path);
-	return value.map((entry, index) => item(entry, `${path}[${index}]`));
-}
-
-function optional<T>(value: unknown, path: string, decode: Decoder<T>): T | undefined {
-	return value === undefined || value === null ? undefined : decode(value, path);
-}
-
-function oneOf<T extends string>(values: readonly T[]): Decoder<T> {
-	return (value, path) => {
-		if (typeof value !== 'string' || !values.includes(value as T)) {
-			throw new WorkflowDecodeError(path);
-		}
-		return value as T;
-	};
-}
-
-function jsonValue(value: unknown, path: string): JsonValue {
-	if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
-	if (typeof value === 'number') {
-		if (!Number.isFinite(value)) throw new WorkflowDecodeError(path);
-		return value;
-	}
-	if (Array.isArray(value)) return value.map((entry, index) => jsonValue(entry, `${path}[${index}]`));
-	return jsonObject(value, path);
-}
-
-function jsonObject(value: unknown, path: string): JsonObject {
-	const source = record(value, path);
-	const result: Record<string, JsonValue> = {};
-	for (const [key, entry] of Object.entries(source)) {
-		result[key] = jsonValue(entry, `${path}.${key}`);
-	}
-	return result;
-}
-
-function stringRecord(value: unknown, path: string): Record<string, string> {
-	const source = record(value, path);
-	const result: Record<string, string> = {};
-	for (const [key, entry] of Object.entries(source)) result[key] = text(entry, `${path}.${key}`);
-	return result;
-}
+export { decodeSidebarResponse } from './workflow-sidebar-decoder.js';
 
 const fieldType = oneOf<WorkflowFieldType>(['text', 'number', 'boolean', 'json']);
 const permissionMode = oneOf<PermissionMode>(PERMISSION_MODE_VALUES);
@@ -142,15 +86,6 @@ const operationStatus = oneOf<WorkflowOperationStatus>([
 	'unknown',
 	'stopped',
 	'budget-limited',
-]);
-const runStatus = oneOf<WorkflowRunStatus>([
-	'running',
-	'awaiting-decision',
-	'needs-attention',
-	'completed',
-	'failed',
-	'stopped',
-	'abandoned',
 ]);
 const simulationStatus = oneOf<WorkflowSimulateResponse['status']>([
 	'awaiting-fixture',
@@ -358,12 +293,6 @@ function traceOperation(value: unknown, path: string, chatIdDecoder: Decoder<str
 	};
 }
 
-function liveChatId(value: unknown, path: string): string {
-	const id = liveWorkflowChatId(value);
-	if (!id) throw new WorkflowDecodeError(path);
-	return id;
-}
-
 function simulationChatId(value: unknown, path: string): string {
 	return isSimulatedWorkflowChatId(value) ? value : liveChatId(value, path);
 }
@@ -541,32 +470,6 @@ function definition(value: unknown, path: string): WorkflowDefinition {
 		revision: integer(source.revision, `${path}.revision`),
 		bundleDigest: text(source.bundleDigest, `${path}.bundleDigest`),
 	};
-}
-
-const runOriginKind = oneOf<WorkflowRunOriginKind>(['manual', 'schedule', 'pullRequest']);
-
-function runOrigin(value: unknown, path: string): WorkflowRunOrigin {
-	const source = record(value, path);
-	const kind = runOriginKind(source.kind, `${path}.kind`);
-	switch (kind) {
-		case 'manual':
-			return { kind };
-		case 'schedule':
-			return {
-				kind,
-				scheduleId: text(source.scheduleId, `${path}.scheduleId`),
-				slotUtc: text(source.slotUtc, `${path}.slotUtc`),
-			};
-		case 'pullRequest':
-			return {
-				kind,
-				triggerId: text(source.triggerId, `${path}.triggerId`),
-				claimId: text(source.claimId, `${path}.claimId`),
-				repoId: text(source.repoId, `${path}.repoId`),
-				prNumber: integer(source.prNumber, `${path}.prNumber`),
-				observedHead: text(source.observedHead, `${path}.observedHead`),
-			};
-	}
 }
 
 function run(value: unknown, path: string): WorkflowRun {

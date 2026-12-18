@@ -6,8 +6,8 @@ use garcon_contract::{
     workflows::{
         WorkflowAction, WorkflowActionKind, WorkflowBundle, WorkflowCause, WorkflowChoice,
         WorkflowDiagnostic, WorkflowFieldType, WorkflowObservationKind, WorkflowOperationKind,
-        WorkflowOperationStatus, WorkflowProgram, WorkflowRunStatus, WorkflowSettings,
-        WorkflowSeverity, WorkflowSourceRef, WorkflowTarget,
+        WorkflowOperationStatus, WorkflowProgram, WorkflowRunOrigin, WorkflowRunStatus,
+        WorkflowSettings, WorkflowSeverity, WorkflowSourceRef, WorkflowTarget,
     },
 };
 use garcon_js::clock::ManualClock;
@@ -21,7 +21,8 @@ use garcon_stores::workflows::{
         LinkedOperation, NewOperation, OperationRecord, PendingDecision, PinnedBundle,
         PublishedRevision, Receipt, RetryRequest, RunAttention, RunBudget, RunConsent, RunDetail,
         RunFilter, RunOutstanding, RunPageRecord, RunSnapshot, RunSource, RunStatus, RunSummary,
-        RunTargets, RunTerminal, SettleOutcome, SettleRequest, Settlement, StartRunRequest,
+        RunTargets, RunTerminal, SettleOutcome, SettleRequest, Settlement, SidebarLink, SidebarRun,
+        SidebarSnapshot, StartRunRequest,
     },
     store::WorkflowStoreOptions,
 };
@@ -30,7 +31,7 @@ use tokio::{runtime::Runtime, task::LocalSet};
 
 use super::{
     budget_view, decode_cursor, definition_summary_view, definition_view, encode_cursor,
-    run_page_view, run_view,
+    run_page_view, run_view, sidebar_view,
 };
 
 const RUN: &str = "run-1";
@@ -318,6 +319,276 @@ fn run_status_folds_store_state_and_attention() {
     let mut huge = summary(RunStatus::Active, RunAttention::default());
     huge.journal_version = u64::MAX;
     assert_eq!(run_view(&huge).journal_version, JsSafeU64::MAX);
+}
+
+const SIDEBAR_RUN_A: &str = "run-0123456789abcdef0123456789abcdef";
+const SIDEBAR_RUN_B: &str = "run-fedcba9876543210fedcba9876543210";
+const SIDEBAR_CHAT_A: &str = "1787000000000001";
+const SIDEBAR_CHAT_B: &str = "1787000000000002";
+
+fn sidebar_link(run_id: &str, sequence: u32, chat_id: &str) -> SidebarLink {
+    SidebarLink {
+        operation_id: operation_id(run_id, &[], sequence),
+        attempt: 1,
+        chat_id: chat_id.into(),
+        attempt_count: 2,
+    }
+}
+
+fn sidebar_run(run_id: &str, links: Vec<SidebarLink>) -> SidebarRun {
+    SidebarRun {
+        run_id: run_id.into(),
+        name: "Synthetic run".into(),
+        status: RunStatus::Active,
+        origin: WorkflowRunOrigin::Manual,
+        definition_id: None,
+        updated_at: "2025-01-02T00:00:00.000Z".into(),
+        journal_version: 3,
+        attention: RunAttention::default(),
+        has_unresolved_attempts: false,
+        links,
+        links_truncated: false,
+    }
+}
+
+fn sidebar_snapshot(run: SidebarRun) -> SidebarSnapshot {
+    SidebarSnapshot {
+        revision: 5,
+        runs: vec![run],
+        has_more_terminal: false,
+    }
+}
+
+#[test]
+fn sidebar_projection_maps_mixed_activity_links_and_omissions() {
+    let mut active = sidebar_run(
+        SIDEBAR_RUN_A,
+        vec![
+            SidebarLink {
+                operation_id: operation_id(SIDEBAR_RUN_A, &[], 1),
+                attempt: 2,
+                chat_id: SIDEBAR_CHAT_A.into(),
+                attempt_count: 3,
+            },
+            SidebarLink {
+                operation_id: operation_id(SIDEBAR_RUN_A, &[], 2),
+                attempt: 1,
+                chat_id: SIDEBAR_CHAT_B.into(),
+                attempt_count: 1,
+            },
+        ],
+    );
+    active.name = "Release".into();
+    active.origin = WorkflowRunOrigin::Schedule {
+        schedule_id: "schedule-a".into(),
+        slot_utc: "2026-12-12T17:00:00.000Z".into(),
+    };
+    active.definition_id = Some("review".into());
+    active.updated_at = "2025-01-02T00:00:05.000Z".into();
+    active.journal_version = 12;
+    active.attention = RunAttention {
+        running: 2,
+        awaiting_decision: 1,
+        failed: 1,
+        unknown: 1,
+        budget_limited: 1,
+    };
+    active.has_unresolved_attempts = true;
+    active.links_truncated = true;
+    let mut running = sidebar_run(SIDEBAR_RUN_B, Vec::new());
+    running.name = "Draft".into();
+    running.updated_at = "2025-01-02T00:00:04.000Z".into();
+    running.journal_version = u64::MAX;
+    running.attention = RunAttention {
+        running: 1,
+        awaiting_decision: 1,
+        ..RunAttention::default()
+    };
+    let response = sidebar_view(SidebarSnapshot {
+        revision: u64::MAX,
+        runs: vec![active, running],
+        has_more_terminal: true,
+    })
+    .unwrap();
+    assert_eq!(response.revision, JsSafeU64::MAX);
+    assert!(response.has_more_terminal);
+    let first = &response.runs[0];
+    assert_eq!(first.run_id, SIDEBAR_RUN_A);
+    assert_eq!(first.status, WorkflowRunStatus::NeedsAttention);
+    assert_eq!(
+        first.origin,
+        WorkflowRunOrigin::Schedule {
+            schedule_id: "schedule-a".into(),
+            slot_utc: "2026-12-12T17:00:00.000Z".into(),
+        }
+    );
+    assert_eq!(first.definition_id.as_deref(), Some("review"));
+    assert_eq!(first.journal_version.get(), 12);
+    assert_eq!(first.attention.running, 2);
+    assert_eq!(first.attention.awaiting_decision, 1);
+    assert_eq!(first.attention.failed, 1);
+    assert_eq!(first.attention.unknown, 1);
+    assert_eq!(first.attention.budget_limited, 1);
+    assert!(first.has_unresolved_attempts);
+    assert!(first.links_truncated);
+    assert_eq!(first.links.len(), 2);
+    assert_eq!(
+        first.links[0].operation_id,
+        operation_id(SIDEBAR_RUN_A, &[], 1)
+    );
+    assert_eq!(first.links[0].attempt, 2);
+    assert_eq!(first.links[0].chat_id, SIDEBAR_CHAT_A);
+    assert_eq!(first.links[0].attempt_count, 3);
+    let second = &response.runs[1];
+    assert_eq!(second.status, WorkflowRunStatus::Running);
+    assert_eq!(second.attention.running, 1);
+    assert_eq!(second.attention.awaiting_decision, 1);
+    assert_eq!(second.journal_version, JsSafeU64::MAX);
+    assert_eq!(second.definition_id, None);
+    assert!(!second.has_unresolved_attempts);
+    assert!(!second.links_truncated);
+    assert!(second.links.is_empty());
+    let encoded = serde_json::to_value(&response).unwrap();
+    assert_eq!(
+        encoded,
+        json!({
+            "revision": JsSafeU64::MAX.get(),
+            "runs": [
+                {
+                    "runId": SIDEBAR_RUN_A,
+                    "name": "Release",
+                    "status": "needs-attention",
+                    "origin": {
+                        "kind": "schedule",
+                        "scheduleId": "schedule-a",
+                        "slotUtc": "2026-12-12T17:00:00.000Z"
+                    },
+                    "definitionId": "review",
+                    "updatedAt": "2025-01-02T00:00:05.000Z",
+                    "journalVersion": 12,
+                    "attention": {
+                        "running": 2,
+                        "awaitingDecision": 1,
+                        "failed": 1,
+                        "unknown": 1,
+                        "budgetLimited": 1
+                    },
+                    "hasUnresolvedAttempts": true,
+                    "links": [
+                        {
+                            "operationId": operation_id(SIDEBAR_RUN_A, &[], 1),
+                            "attempt": 2,
+                            "chatId": SIDEBAR_CHAT_A,
+                            "attemptCount": 3
+                        },
+                        {
+                            "operationId": operation_id(SIDEBAR_RUN_A, &[], 2),
+                            "attempt": 1,
+                            "chatId": SIDEBAR_CHAT_B,
+                            "attemptCount": 1
+                        }
+                    ],
+                    "linksTruncated": true
+                },
+                {
+                    "runId": SIDEBAR_RUN_B,
+                    "name": "Draft",
+                    "status": "running",
+                    "origin": {"kind": "manual"},
+                    "updatedAt": "2025-01-02T00:00:04.000Z",
+                    "journalVersion": JsSafeU64::MAX.get(),
+                    "attention": {
+                        "running": 1,
+                        "awaitingDecision": 1,
+                        "failed": 0,
+                        "unknown": 0,
+                        "budgetLimited": 0
+                    },
+                    "hasUnresolvedAttempts": false,
+                    "links": [],
+                    "linksTruncated": false
+                }
+            ],
+            "hasMoreTerminal": true
+        })
+    );
+    assert!(encoded["runs"][1].get("definitionId").is_none());
+}
+
+#[test]
+fn sidebar_projection_accepts_the_same_chat_in_different_runs() {
+    let first = sidebar_run(
+        SIDEBAR_RUN_A,
+        vec![sidebar_link(SIDEBAR_RUN_A, 1, SIDEBAR_CHAT_A)],
+    );
+    let second = sidebar_run(
+        SIDEBAR_RUN_B,
+        vec![sidebar_link(SIDEBAR_RUN_B, 1, SIDEBAR_CHAT_A)],
+    );
+    let response = sidebar_view(SidebarSnapshot {
+        revision: 0,
+        runs: vec![first, second],
+        has_more_terminal: false,
+    })
+    .unwrap();
+    assert_eq!(response.revision, JsSafeU64::ZERO);
+    assert_eq!(response.runs.len(), 2);
+    assert_eq!(response.runs[0].links[0].chat_id, SIDEBAR_CHAT_A);
+    assert_eq!(response.runs[1].links[0].chat_id, SIDEBAR_CHAT_A);
+}
+
+#[test]
+fn sidebar_projection_rejects_invalid_snapshots() {
+    let valid = || {
+        sidebar_run(
+            SIDEBAR_RUN_A,
+            vec![sidebar_link(SIDEBAR_RUN_A, 1, SIDEBAR_CHAT_A)],
+        )
+    };
+    let assert_invalid = |snapshot: SidebarSnapshot, label: &str| {
+        let error = sidebar_view(snapshot).unwrap_err();
+        assert_eq!(error.code, ErrorCode::INTERNAL_ERROR, "{label}");
+        assert_eq!(error.status, 500, "{label}");
+        assert!(!error.retryable, "{label}");
+        assert!(!error.message.is_empty(), "{label}");
+    };
+    let mut duplicate_run = sidebar_snapshot(valid());
+    duplicate_run.runs.push(valid());
+    assert_invalid(duplicate_run, "duplicate run id");
+
+    let mut duplicate_chat = valid();
+    duplicate_chat
+        .links
+        .push(sidebar_link(SIDEBAR_RUN_A, 2, SIDEBAR_CHAT_A));
+    assert_invalid(sidebar_snapshot(duplicate_chat), "duplicate chat id");
+
+    let mut duplicate_tuple = valid();
+    duplicate_tuple.links.push(SidebarLink {
+        operation_id: operation_id(SIDEBAR_RUN_A, &[], 1),
+        attempt: 1,
+        chat_id: SIDEBAR_CHAT_B.into(),
+        attempt_count: 2,
+    });
+    assert_invalid(
+        sidebar_snapshot(duplicate_tuple),
+        "duplicate operation attempt",
+    );
+
+    let mut zero_attempt = valid();
+    zero_attempt.links[0].attempt = 0;
+    assert_invalid(sidebar_snapshot(zero_attempt), "zero attempt");
+
+    let mut zero_attempt_count = valid();
+    zero_attempt_count.links[0].attempt_count = 0;
+    assert_invalid(sidebar_snapshot(zero_attempt_count), "zero attempt count");
+
+    let mut invalid_chat = valid();
+    invalid_chat.links[0].chat_id = "chat-synthetic".into();
+    assert_invalid(sidebar_snapshot(invalid_chat), "invalid chat id");
+
+    let mut invalid_timestamp = valid();
+    invalid_timestamp.updated_at = "2025-01-02 00:00:00".into();
+    assert_invalid(sidebar_snapshot(invalid_timestamp), "invalid timestamp");
 }
 
 #[test]

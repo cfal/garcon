@@ -24,6 +24,12 @@ export function mountedVirtualItemAtPoint(clientX: number, clientY: number): HTM
 	return target.closest<HTMLElement>('[data-sidebar-virtual-item]');
 }
 
+export function mountedWorkflowRowAtPoint(clientX: number, clientY: number): HTMLElement | null {
+	const target = document.elementFromPoint(clientX, clientY);
+	if (!(target instanceof Element)) return null;
+	return target.closest<HTMLElement>('[data-sidebar-workflow-key]');
+}
+
 export function closestEdgeForRow(rowEl: HTMLElement, clientY: number): Edge {
 	const rect = rowEl.getBoundingClientRect();
 	return clientY < rect.top + rect.height / 2 ? 'top' : 'bottom';
@@ -32,6 +38,7 @@ export function closestEdgeForRow(rowEl: HTMLElement, clientY: number): Edge {
 export interface SidebarScrollTarget {
 	index: number;
 	chatId?: string;
+	workflowKey?: string;
 	projectCollapseKey?: string;
 	executorCollapseKey?: string;
 	sectionKey?: string;
@@ -53,6 +60,17 @@ export function sidebarScrollTargetForChat(
 	);
 	const branchRow = rows[branchIndex];
 	if (branchRow?.type === 'chat') return { index: branchIndex, chatId: branchRow.chat.id };
+
+	const workflowIndex = rows.findLastIndex(
+		(row) =>
+			(row.type === 'workflow-run' || row.type === 'workflow-group') &&
+			row.isCollapsed &&
+			row.containsChat(chatId),
+	);
+	const workflowRow = rows[workflowIndex];
+	if (workflowRow?.type === 'workflow-run' || workflowRow?.type === 'workflow-group') {
+		return { index: workflowIndex, workflowKey: workflowRow.key };
+	}
 
 	const projectHeaderIndex = rows.findIndex(
 		(row) => row.type === 'project-header' && row.isCollapsed && row.containsChat(chatId),
@@ -91,9 +109,17 @@ export function mountedElementForScrollTarget(
 	if (target.chatId) {
 		return findMountedElement(
 			viewport,
-			'[data-sidebar-virtual-row]',
+			'[data-sidebar-virtual-row]:not([data-sidebar-workflow-key])',
 			'sidebarVirtualRow',
 			target.chatId,
+		);
+	}
+	if (target.workflowKey) {
+		return findMountedElement(
+			viewport,
+			'[data-sidebar-workflow-key]',
+			'sidebarWorkflowKey',
+			target.workflowKey,
 		);
 	}
 	if (target.projectCollapseKey) {
@@ -128,6 +154,7 @@ function findMountedElement(
 	selector: string,
 	datasetKey:
 		| 'sidebarVirtualRow'
+		| 'sidebarWorkflowKey'
 		| 'sidebarProjectCollapseKey'
 		| 'sidebarExecutorCollapseKey'
 		| 'sidebarSectionKey',

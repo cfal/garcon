@@ -5,6 +5,8 @@
 	import { localExecutor } from '$lib/executors/__tests__/fixtures';
 	import SidebarChatList from '../SidebarChatList.svelte';
 	import { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
+	import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
+	import type { SidebarChatListProjection } from '$lib/sidebar/display/sidebar-row-model';
 	import { chatOrderGroupFor } from '$shared/chat-filter-query';
 	import { setAppShell, setModelCatalog } from '$lib/context';
 	import { setWorkspaceWindowDndTestContext } from './workspace-window-dnd-test-context.js';
@@ -27,9 +29,12 @@
 		onNewChat?: () => void;
 		selectedChatId?: string | null;
 		isMobile?: boolean;
+		isLoading?: boolean;
 		displayOptions?: Partial<SidebarDisplayOptions>;
 		collapsedProjectKeys?: ReadonlySet<string>;
 		onToggleProjectCollapsed?: (projectKey: string) => void;
+		workflowControls?: SidebarWorkflowControls;
+		projection?: SidebarChatListProjection;
 		onQuickMove?: (
 			list: PersistedChatOrderGroup,
 			chatId: string,
@@ -47,9 +52,12 @@
 		onNewChat,
 		selectedChatId = null,
 		isMobile = false,
+		isLoading = false,
 		displayOptions: displayOptionsInput = {},
 		collapsedProjectKeys = new Set<string>(),
 		onToggleProjectCollapsed,
+		workflowControls,
+		projection: projectionOverride,
 		onQuickMove = () => {},
 	}: SidebarChatListHostProps = $props();
 	const executorStore = untrack(() => setExecutorsTestContext(executors ?? [localExecutor]));
@@ -148,9 +156,10 @@
 	<SidebarChatList
 		{viewportRef}
 		viewportHeight={640}
-		projection={reorder.projection}
+		projection={projectionOverride ?? reorder.projection}
+		{workflowControls}
 		{selectedChatId}
-		isLoading={false}
+		{isLoading}
 		{isMobile}
 		currentTime={new Date('2025-01-01T03:00:00.000Z')}
 		{searchFilter}

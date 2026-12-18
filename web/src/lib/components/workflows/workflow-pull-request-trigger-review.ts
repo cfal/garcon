@@ -12,7 +12,7 @@ import type {
 } from '$shared/workflow-types';
 import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 import { convertFields } from '$lib/workflows/fields/workflow-field-values.js';
-import type { WorkflowSaveHeadStatus } from '$lib/workflows/triggers/workflow-save-heads.svelte.js';
+import type { WorkflowSaveHeadReviewStatus } from '$lib/workflows/triggers/workflow-save-heads.svelte.js';
 
 export interface ReplacementBase {
 	connectionId: string;
@@ -85,17 +85,18 @@ export function workflowHeadRelation(
 	return 'missing';
 }
 
-export type ReviewHeadState = 'checking' | WorkflowHeadRelation;
+export type ReviewHeadState = 'checking' | 'stale' | WorkflowHeadRelation;
 
 export function reviewHeadState(
-	status: WorkflowSaveHeadStatus,
+	status: WorkflowSaveHeadReviewStatus,
 	head: WorkflowDefinition | null,
 	target: WorkflowDefinition,
 ): ReviewHeadState {
 	if (status === 'checking') return 'checking';
 	const relation = workflowHeadRelation(target, head);
-	if (relation === 'current') return status === 'current' ? 'current' : 'missing';
-	return relation;
+	if (relation !== 'current') return relation;
+	if (status === 'current') return 'current';
+	return status === 'stale' ? 'stale' : 'missing';
 }
 
 export function triggerInputRawValue(

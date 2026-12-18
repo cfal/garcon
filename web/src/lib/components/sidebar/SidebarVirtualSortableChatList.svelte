@@ -9,6 +9,7 @@
 	import SidebarExecutorHeaderRow from './SidebarExecutorHeaderRow.svelte';
 	import SidebarSectionHeaderRow from './SidebarSectionHeaderRow.svelte';
 	import SidebarVirtualSortableChatRow from './SidebarVirtualSortableChatRow.svelte';
+	import SidebarWorkflowRunItem from './SidebarWorkflowRunItem.svelte';
 	import SidebarTreeGuides from './SidebarTreeGuides.svelte';
 	import {
 		CHAT_ROW_SEPARATOR_SLOT_HEIGHT,
@@ -28,6 +29,7 @@
 		DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
 		type SidebarDisplayOptions,
 	} from '../../sidebar/display/sidebar-display-options';
+	import type { SidebarWorkflowControls } from '../../sidebar/display/sidebar-workflow-controls';
 	import { hidesIdleDelegatedChats } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import {
 		SidebarOrderController,
@@ -41,6 +43,11 @@
 		type SidebarDropInstruction,
 	} from './sidebar-pragmatic-dnd';
 	import { sidebarPointDropContext, sidebarFallbackDropInstruction } from './sidebar-drop-targets';
+	import {
+		captureDragPresentation,
+		dragPresentationMatches,
+		type DragPresentationSnapshot,
+	} from './sidebar-drag-presentation.js';
 	import type { PersistedChatOrderGroup } from '$shared/chat-order-contracts';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import { SidebarVirtualChatListController } from './SidebarVirtualChatListController.js';
@@ -70,6 +77,7 @@
 		newWindowEdges: WorkspaceSplitAdmissions;
 		onToggleProjectCollapsed?: (projectKey: string) => void;
 		onNewProjectChat?: (project: NewChatProjectTarget) => void;
+		workflowControls?: SidebarWorkflowControls;
 	}
 
 	let {
@@ -91,6 +99,7 @@
 		newWindowEdges,
 		onToggleProjectCollapsed,
 		onNewProjectChat,
+		workflowControls,
 	}: SidebarVirtualSortableChatListProps = $props();
 
 	const appShell = getAppShell();
@@ -102,13 +111,18 @@
 	let activeDrop = $state.raw<SidebarDropInstruction | null>(null);
 	let draggingChatId = $state<string | null>(null);
 	let dragScopeKey: string | null = null;
+	let dragPresentation: DragPresentationSnapshot | null = null;
 	let listWidth = $state(0);
 	let separatorPixelRatio = $state(1);
 	let pendingRecenter = $state<string | null>(null);
 	let bottomPadding = $derived(isMobile ? mobileBottomPadding : desktopBottomPadding);
 	let dragEnabled = $derived(!isMultiSelectMode);
+	let workflowOnlyProjection = $derived(workflowControls?.filter === 'workflows');
 	let reorderEnabled = $derived(
-		dragEnabled && displayOptions.sortMode === 'manual' && !reorder.busy,
+		dragEnabled &&
+			!workflowOnlyProjection &&
+			displayOptions.sortMode === 'manual' &&
+			!reorder.busy,
 	);
 	function filteredMoveBoundaryLabels() {
 		return { first: m.sidebar_move_first_filtered(), last: m.sidebar_move_last_filtered() };
@@ -152,6 +166,8 @@
 		if (
 			!reorderEnabled ||
 			reorder.dragPresentationChanged ||
+			!dragPresentation ||
+			!dragPresentationMatches(dragPresentation, rows) ||
 			source.reorderScopeKey !== dragScopeKey ||
 			!source.reorderScopeIds.includes(source.chat.id)
 		) {
@@ -271,6 +287,7 @@
 		activeDrop = null;
 		draggingChatId = null;
 		dragScopeKey = null;
+		dragPresentation = null;
 	}
 
 	function startSidebarDrag(row: SidebarVirtualChatRow): void {
@@ -279,6 +296,7 @@
 		clearDragPresentation();
 		draggingChatId = row.chat.id;
 		dragScopeKey = row.reorderScopeKey;
+		dragPresentation = captureDragPresentation(rows);
 		if (reorderEnabled) {
 			reorder.begin(row.list, row.chat.id, { ids: row.reorderScopeIds });
 		}
@@ -447,6 +465,7 @@
 			clearDragPresentation();
 			draggingChatId = source.chatId;
 			dragScopeKey = source.reorderScopeKey;
+			dragPresentation = captureDragPresentation(rows);
 			reorder.begin(source.list, source.chatId, {
 				ids: chatRowForId(source.chatId)?.reorderScopeIds ?? [source.chatId],
 			});
@@ -566,7 +585,7 @@
 						containsSelectedChat={highlighted}
 						onToggle={isFiltered ? undefined : onToggleProjectCollapsed}
 					/>
-				{:else}
+				{:else if row.type === 'chat'}
 					<SidebarVirtualSortableChatRow
 						{row}
 						index={virtualItem.index}
@@ -590,6 +609,15 @@
 						onMoveAdjacent={moveAdjacent}
 						moveBoundaryLabels={row.tree ? delegatedMoveBoundaryLabels : moveBoundaryLabels}
 					/>
+				{:else if row.type === 'workflow-run' || row.type === 'workflow-group' || row.type === 'workflow-band'}
+					{#if workflowControls}
+						<SidebarWorkflowRunItem
+							{row}
+							controls={workflowControls}
+							layout={displayOptions.chatItemLayout}
+							{isMobile}
+						/>
+					{/if}
 				{/if}
 				{#if showsSidebarTreeGuides(row, displayOptions.chatItemLayout)}
 					<SidebarTreeGuides {row} contentHeight={virtualItem.size} width={listWidth} />

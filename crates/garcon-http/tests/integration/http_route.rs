@@ -1593,6 +1593,7 @@ async fn native_routes_cover_the_original_inventory() {
                 "POST /api/v1/workflows/runs",
                 "GET /api/v1/workflows/runs",
                 "GET /api/v1/workflows/runs/detail",
+                "GET /api/v1/workflows/runs/sidebar",
                 "POST /api/v1/workflows/runs/decide",
                 "POST /api/v1/workflows/runs/items",
                 "POST /api/v1/workflows/runs/operations",

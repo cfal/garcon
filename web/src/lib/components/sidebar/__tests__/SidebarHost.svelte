@@ -13,6 +13,8 @@
 	import SidebarDisplayDialog from '../SidebarDisplayDialog.svelte';
 	import { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
 	import type { SidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
+	import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
+	import type { SidebarChatListProjection } from '$lib/sidebar/display/sidebar-row-model';
 	import * as api from '$lib/api/chats';
 	import { TYPOGRAPHY_DEFAULTS } from '$lib/theme/typography.js';
 	import SidebarSearchDialogs from '../search/SidebarSearchDialogs.svelte';
@@ -61,6 +63,9 @@
 		onNewChat?: () => void;
 		onNewProjectChat?: (project: NewChatProjectTarget) => void;
 		onShowWorkflows?: () => void;
+		workflowControls?: SidebarWorkflowControls;
+		projection?: SidebarChatListProjection;
+		onMarkChatsRead?: (chatIds: readonly string[]) => Promise<void> | void;
 	}
 
 	let {
@@ -93,6 +98,9 @@
 		onNewChat = () => {},
 		onNewProjectChat = () => {},
 		onShowWorkflows = () => {},
+		workflowControls,
+		projection: projectionOverride,
+		onMarkChatsRead = () => Promise.resolve(),
 	}: SidebarHostProps = $props();
 	let displayOpen = $state(false);
 	let displayReturnFocus = $state<(() => void) | undefined>();
@@ -120,8 +128,8 @@
 	} as never);
 
 	setReadReceiptOutbox({
-		markChatsReadNow() {
-			return Promise.resolve();
+		markChatsReadNow(chatIds: readonly string[]) {
+			return Promise.resolve(onMarkChatsRead(chatIds));
 		},
 	} as never);
 
@@ -316,7 +324,8 @@
 		displayReturnFocus = returnFocus;
 		displayOpen = true;
 	}}
-	projection={reorder.projection}
+	projection={projectionOverride ?? reorder.projection}
+	{workflowControls}
 	chats={displayedChats}
 	{selectedChatId}
 	isLoading={chatSessions?.isLoadingChats ?? false}

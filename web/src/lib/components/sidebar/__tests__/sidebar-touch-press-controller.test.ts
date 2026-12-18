@@ -216,4 +216,38 @@ describe('sidebar touch press', () => {
 			dispose();
 		}
 	});
+
+	it('ignores presses inside workflow rows', () => {
+		vi.useFakeTimers();
+		const { row, onSelect, onActivate, dispose } = setup({ selectable: true });
+		try {
+			row.dataset.sidebarWorkflowKey = 'run:one';
+			row.dispatchEvent(touch('touchstart', 0));
+			vi.advanceTimersByTime(360);
+			expect(onActivate).not.toHaveBeenCalled();
+			expect(onSelect).not.toHaveBeenCalled();
+			expect(window.dispatchEvent(touch('touchend', 0))).toBe(true);
+			expect(clickRow(row)).toBe(true);
+		} finally {
+			dispose();
+		}
+	});
+
+	it('keeps presses on chat rows nested inside workflow rows', () => {
+		vi.useFakeTimers();
+		const { row, onSelect, dispose } = setup({ reorderable: false, selectable: true });
+		const workflowRow = document.createElement('div');
+		workflowRow.dataset.sidebarWorkflowKey = 'run:one';
+		try {
+			document.body.append(workflowRow);
+			workflowRow.append(row);
+			row.dataset.sidebarVirtualRow = 'one';
+			row.dispatchEvent(touch('touchstart', 0));
+			vi.advanceTimersByTime(360);
+			expect(onSelect).toHaveBeenCalledExactlyOnceWith('one');
+		} finally {
+			dispose();
+			workflowRow.remove();
+		}
+	});
 });

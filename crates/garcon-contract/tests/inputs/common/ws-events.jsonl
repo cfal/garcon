@@ -128,3 +128,13 @@
 {"fn":"isChatListInvalidationReason","args":["__proto__"]}
 {"fn":"isChatListInvalidationReason","args":[" chats-reordered "]}
 {"fn":"isChatListInvalidationReason","args":[null]}
+{"fn":"parseServerWsMessage","args":[{"type":"workflows-invalidated","revision":0}]}
+{"fn":"parseServerWsMessage","args":[{"type":"workflows-invalidated","revision":1}]}
+{"fn":"parseServerWsMessage","args":[{"type":"workflows-invalidated","revision":9007199254740991}]}
+{"fn":"parseServerWsMessage","args":[{"type":"workflows-invalidated","revision":-1}]}
+{"fn":"parseServerWsMessage","args":[{"type":"workflows-invalidated","revision":1.5}]}
+{"fn":"parseServerWsMessage","args":[{"type":"workflows-invalidated","revision":"1"}]}
+{"fn":"parseServerWsMessage","args":[{"type":"workflows-invalidated","revision":9007199254740992}]}
+{"fn":"parseServerWsMessage","args":[{"type":"workflows-invalidated","revision":null}]}
+{"fn":"parseServerWsMessage","args":[{"type":"workflows-invalidated"}]}
+{"fn":"parseServerWsMessage","args":[{"type":"workflows-invalidated","revision":1,"body":"private"}]}

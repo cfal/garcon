@@ -500,6 +500,7 @@ workflow(name="Synthetic bypass consent", run=run)
 
     await draft.locator('[data-workflow-test-draft]').click();
     const launch = page.getByRole('dialog', { name: 'Test draft as a live run' });
+    await launch.getByLabel('Executor', { exact: true }).selectOption(integration.client.executorId);
     await launch.getByLabel('Folder', { exact: true }).fill(integration.executionDirs.project);
     const agent = launch.getByLabel('Agent', { exact: true });
     await expect(agent.locator(`option[value="${reviewer.agentId}"]`)).toHaveCount(1);
