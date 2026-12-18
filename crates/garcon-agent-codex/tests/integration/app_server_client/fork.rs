@@ -98,8 +98,21 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
                     project_path: "/synthetic".into(), model: "synthetic-model".into(), native_session,
                     carry_over_revision: "synthetic".into(), native_seed_receipt: None, settings,
                 },
+                at_user_input: false,
                 provider_meta: at_point.then(|| Opaque::from_value(json!({"entryId":"turn:chosen-turn:item:answer"}))),
             };
+            if mode == "fork" && at_point {
+                tokio::fs::write(&source_path, b"invalid metadata\n").await.unwrap();
+                let uncorrelated = AgentNativeForkRequest {
+                    at_user_input: true,
+                    provider_meta: Some(json!({}).into()),
+                    ..request.clone()
+                };
+                let error = forking.fork(uncorrelated, None).await.unwrap_err();
+                let refusal = error.downcast_ref::<AgentIntegrationError>().unwrap();
+                assert_eq!(refusal.details.as_ref().unwrap()["nativeForkReason"], "not-settled");
+                tokio::fs::write(&source_path, source_jsonl).await.unwrap();
+            }
             let outcome = forking.fork(request, None).await;
             if mode == "fork" {
                 let AgentNativeForkOutcome::Materialized { session } = outcome.unwrap() else { panic!("expected materialized child") };

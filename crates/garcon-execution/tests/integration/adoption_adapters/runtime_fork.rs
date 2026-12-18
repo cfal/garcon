@@ -294,6 +294,7 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
             target_chat_id: &target,
             point: (!matches!(mode, "whole" | "local-seed")).then_some(ForkSessionPoint {
                 ordinal: u64::from(mode != "bad-ordinal"),
+                at_user_input: false,
                 provider_meta: (mode == "point").then_some(&provider_meta),
             }),
             signal: TranscriptReadSignal::new(&signal),

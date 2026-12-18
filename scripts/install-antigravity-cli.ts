@@ -5,12 +5,12 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 export const ANTIGRAVITY_CLI_RELEASE = {
-  version: '1.5.13',
+  version: '1.6.0',
   platform: 'linux-x64',
-  url: 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.13-5999302598852608/linux-x64/cli_linux_x64.tar.gz',
-  sha512: '014b37387703acab1f47cd532c8bb60167a6a3537b0f9891de03f1b1ffa9614307bc83c4b2f7551273b0877d722716b0cd9e26782f6b2a50705db4f05e18c68f',
+  url: 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.0-6289397793030144/linux-x64/cli_linux_x64.tar.gz',
+  sha512: '213ec4765c6d34a570a65755ab67ffb3f64888be7481e2359873aaaa828a99bda23e8b982375a560d05026b52fa12a4750e791b129b78659a35a4fc0669ca843',
   member: 'antigravity',
-  binarySha512: 'fe899320c794f68ae843466b8644b210b225a47b55a12995a0e0d1cef66d205fe3888efd011abe57914e8c9391623a1ec729b6abaaf09ebc82ce149747fb5029',
+  binarySha512: '69ea205aa3b196302d756750f13d616d65e4c8d3bad3a41cd50908bd33f8f862e2b2c448f24317c1b89cbf6cbcf158e8e61a4147d38293c308ef10436ce2f267',
 } as const;
 
 async function fileSha512(path: string): Promise<string> {

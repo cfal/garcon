@@ -16,18 +16,13 @@ impl AcpAgentRuntime {
         }
     }
 
-    pub(super) fn emit_flushed_messages(
-        &self,
-        session: &SessionRef,
-        turn: &TurnRef,
-    ) -> Vec<ChatMessage> {
+    pub(super) fn emit_flushed_messages(&self, session: &SessionRef, turn: &TurnRef) {
         if turn.borrow().source_retired {
-            return Vec::new();
+            return;
         }
         let context = self.session_update_context(session);
         let rows = self.0.converter.end_turn(&context.session_id, &context);
-        self.publish_messages(turn, rows.iter().cloned());
-        rows
+        self.publish_messages(turn, rows);
     }
 
     pub(super) fn publish_messages(
@@ -35,11 +30,19 @@ impl AcpAgentRuntime {
         turn: &TurnRef,
         messages: impl IntoIterator<Item = ChatMessage>,
     ) {
+        self.publish_sourced_messages(turn, messages.into_iter().map(NativeSourced::new));
+    }
+
+    pub(super) fn publish_sourced_messages(
+        &self,
+        turn: &TurnRef,
+        messages: impl IntoIterator<Item = NativeSourced<ChatMessage>>,
+    ) {
         for message in messages {
             self.publish_turn_event(
                 turn,
                 AgentRuntimeEvent::Rows {
-                    rows: runtime_rows([NativeSourced::new(message)]),
+                    rows: runtime_rows([message]),
                 },
             );
         }

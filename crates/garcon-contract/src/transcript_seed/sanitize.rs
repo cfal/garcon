@@ -93,7 +93,7 @@ pub fn sanitize_recorded_carried_context(
     Absent { messages }
 }
 
-fn matching_prefix_units(receipt: &NativeSeedReceipt, content: &str) -> Option<isize> {
+pub fn matching_prefix_units(receipt: &NativeSeedReceipt, content: &str) -> Option<isize> {
     let units = isize::try_from(receipt.code_unit_length).ok()?;
     if utf16::len(content) < units as usize {
         return None;

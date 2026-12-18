@@ -2,7 +2,6 @@ import { once } from 'node:events';
 import { appendFileSync, existsSync, readFileSync, readSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import type { IntegrationDirectories, IntegrationFixture, IntegrationFixtureOptions } from './integration-fixture.js';
 import { completeJsonLines } from './json-lines.js';
@@ -15,16 +14,9 @@ export { readScriptedLedgerRows };
 export { storedProbeValue as storedValue } from './transcript-ledger-probe.js';
 
 interface Observation {
-  method: 'source-start' | 'initialize' | 'session/new' | 'session/resume' | 'session/prompt' | 'prompt-writing' | 'cancel-suppressed';
+  method: 'source-start' | 'initialize' | 'session/new' | 'session/resume' | 'session/load' | 'session/fork' | 'session/prompt' | 'prompt-writing' | 'cancel-suppressed';
   source: string;
   texts: string[];
-  rows: StoredProbeRow[];
-}
-
-export interface AcpFrame {
-  kind: 'update' | 'reply';
-  update?: string;
-  stopReason?: string;
   rows: StoredProbeRow[];
 }
 
@@ -83,6 +75,7 @@ export async function antigravityObservation(
   fixture: Parameters<typeof antigravityObservations>[0],
   method: Observation['method'],
   timeoutMs: number,
+  promptText?: string,
 ): Promise<Observation> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -90,18 +83,12 @@ export async function antigravityObservation(
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw error;
     });
-    const observation = observations.find(entry => entry.method === method);
+    const observation = observations.find(entry => entry.method === method
+      && (promptText === undefined || entry.texts.some(text => text.includes(promptText))));
     if (observation) return observation;
     if (Date.now() > deadline) throw new Error(`agy probe never recorded ${method}`);
     await Bun.sleep(20);
   }
-}
-
-export async function antigravityAcpFrames(
-  fixture: Pick<IntegrationFixture, 'executionDirs'>,
-): Promise<(AcpFrame & { source: string })[]> {
-  const log = await readFile(join(fixture.executionDirs.home, 'agy-ledger-frames.jsonl'), 'utf8');
-  return completeJsonLines<AcpFrame & { source: string }>(log);
 }
 
 export const HELD_PROMPT_BYTES = 32_000;
@@ -121,8 +108,8 @@ async function relayInput(source: string): Promise<void> {
   const hold = join(home, 'agy-hold-prompt');
   const suppressCancel = join(home, 'agy-suppress-cancel');
   const chunk = Buffer.allocUnsafe(65_536);
-  function record(method: Observation['method'], texts: string[] = []): void {
-    const observation: Observation = { method, source, texts, rows: committedRows(address) };
+  function record(method: Observation['method'], texts: string[] = [], rows = committedRows(address)): void {
+    const observation: Observation = { method, source, texts, rows };
     appendFileSync(observations, `${JSON.stringify(observation)}\n`);
   }
   let line = Buffer.alloc(0);
@@ -142,62 +129,29 @@ async function relayInput(source: string): Promise<void> {
         method?: string;
         params?: { prompt?: { type: string; text?: string }[] };
       };
-      if (method === 'initialize' || method === 'session/new' || method === 'session/resume' || method === 'session/prompt') {
+      if (method === 'initialize' || method === 'session/new' || method === 'session/resume'
+        || method === 'session/load' || method === 'session/fork' || method === 'session/prompt') {
         const texts = params?.prompt?.flatMap(part => part.type === 'text' && part.text ? [part.text] : []) ?? [];
-        record(method, texts);
-      }
-      if (method === 'session/cancel' && existsSync(suppressCancel)) {
+        const rows = committedRows(address);
+        await forward(frame);
+        record(method, texts, rows);
+      } else if (method === 'session/cancel' && existsSync(suppressCancel)) {
         record('cancel-suppressed');
-        continue;
+      } else {
+        await forward(frame);
       }
-      await forward(frame);
     }
   }
 }
 
-async function observeOutput(source: string): Promise<void> {
-  const home = process.env.HOME!;
-  const address = readFileSync(join(home, 'agy-ledger-address'), 'utf8');
-  const frames = join(home, 'agy-ledger-frames.jsonl');
-  const heldTool = join(home, 'agy-held-tool-update');
-  for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-    if (!line) continue;
-    const { method, params, result } = JSON.parse(line) as {
-      method?: string;
-      params?: { update?: { sessionUpdate?: string; toolCallId?: string; status?: string } };
-      result?: { stopReason?: string };
-    };
-    const update = params?.update;
-    const held = existsSync(heldTool) ? readFileSync(heldTool, 'utf8').trim() : '';
-    const isHeld = update?.sessionUpdate === 'tool_call_update' && update.status === 'completed' && update.toolCallId === held;
-    while (isHeld && existsSync(heldTool)) await Bun.sleep(20);
-    const frame: AcpFrame | null = method === 'session/update'
-      ? { kind: 'update', update: update?.sessionUpdate, rows: committedRows(address) }
-      : result?.stopReason
-        ? { kind: 'reply', stopReason: result.stopReason, rows: committedRows(address) }
-        : null;
-    if (frame) appendFileSync(frames, `${JSON.stringify({ source, ...frame })}\n`);
-    await forward(line);
-  }
-}
-
-async function probe(source: string, mode: string | undefined): Promise<void> {
-  if (mode === 'source-start') {
-    const home = process.env.HOME!;
-    const address = readFileSync(join(home, 'agy-ledger-address'), 'utf8');
-    const observation: Observation = { method: mode, source, texts: [], rows: committedRows(address) };
-    appendFileSync(join(home, 'agy-ledger-observations.jsonl'), `${JSON.stringify(observation)}\n`);
-    return;
-  }
-  if (mode === 'output') await observeOutput(source);
-  else await relayInput(source);
-}
-
 async function supervise(args: string[]): Promise<number> {
   const source = String(process.pid);
+  const home = process.env.HOME!;
+  const address = readFileSync(join(home, 'agy-ledger-address'), 'utf8');
+  const observation: Observation = { method: 'source-start', source, texts: [], rows: committedRows(address) };
+  appendFileSync(join(home, 'agy-ledger-observations.jsonl'), `${JSON.stringify(observation)}\n`);
   const relay = [process.execPath, fileURLToPath(import.meta.url), source];
-  await probe(source, 'source-start');
-  return superviseProbePipeline(relay, [process.env.SCRIPTED_AGY!, ...args], [...relay, 'output']);
+  return superviseProbePipeline(relay, [process.env.SCRIPTED_AGY!, ...args], ['cat']);
 }
 
 async function rejectStart(): Promise<never> {
@@ -222,5 +176,5 @@ async function rejectStart(): Promise<never> {
 if (import.meta.main) {
   if (process.argv[2] === 'supervise') process.exitCode = await supervise(process.argv.slice(3));
   else if (process.argv[2] === 'reject-start') await rejectStart();
-  else await probe(process.argv[2]!, process.argv[3]);
+  else await relayInput(process.argv[2]!);
 }

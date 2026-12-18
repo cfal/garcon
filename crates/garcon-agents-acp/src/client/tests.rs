@@ -213,6 +213,160 @@ async fn propagates_authentication_failure_for_the_advertised_method() {
 }
 
 #[tokio::test]
+async fn exposes_fork_support_and_agent_version_from_initialization() {
+    LocalSet::new()
+        .run_until(async {
+            for (initialized, supports_fork, version) in [
+                (
+                    json!({
+                        "protocolVersion": 1,
+                        "agentCapabilities": {"sessionCapabilities": {"fork": {}}},
+                        "agentInfo": {"name": "agy", "version": "1.5.13"}
+                    }),
+                    true,
+                    Some("1.5.13"),
+                ),
+                (
+                    json!({
+                        "protocolVersion": 1,
+                        "agentCapabilities": {"sessionCapabilities": {"fork": null}}
+                    }),
+                    false,
+                    None,
+                ),
+                (
+                    json!({
+                        "protocolVersion": 1,
+                        "agentCapabilities": {"sessionCapabilities": {"fork": true}}
+                    }),
+                    false,
+                    None,
+                ),
+                (
+                    json!({
+                        "protocolVersion": 1,
+                        "agentCapabilities": {}
+                    }),
+                    false,
+                    None,
+                ),
+            ] {
+                let (client, control, mut received) = client(None);
+                let spec = spec();
+                let (connected, ()) = tokio::join!(client.connect(&spec), async {
+                    initialize(&control, &mut received, initialized).await;
+                });
+                connected.unwrap();
+                assert_eq!(
+                    frame(&mut received).await["method"],
+                    "notifications/initialized"
+                );
+                assert_eq!(client.supports_fork(), supports_fork);
+                assert_eq!(client.agent_version().as_deref(), version);
+                client.close();
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_replay_can_pause_and_resume_stdout_between_updates() {
+    LocalSet::new()
+        .run_until(async {
+            let (client, control, mut received) = client(None);
+            let spec = spec();
+            let (connected, ()) = tokio::join!(client.connect(&spec), async {
+                initialize(&control, &mut received, json!({"protocolVersion": 1})).await;
+            });
+            connected.unwrap();
+            assert_eq!(
+                frame(&mut received).await["method"],
+                "notifications/initialized"
+            );
+            let (pause, paused) = tokio::sync::watch::channel(false);
+            let (sent, mut updates) = unbounded_channel();
+            let _subscription = client.on_rpc_message({
+                let pause = pause.clone();
+                move |_| {
+                    pause.send_replace(true);
+                    sent.send(())?;
+                    Ok(())
+                }
+            });
+            let load = client.load_session_with_options(
+                &AcpLoadSessionParams {
+                    cwd: "/work",
+                    mcp_servers: None,
+                    session_id: "original",
+                },
+                AcpRequestOptions {
+                    pause_stdout: Some(paused),
+                    ..Default::default()
+                },
+            );
+            let request = frame(&mut received).await;
+            for _ in 0..2 {
+                control.write_stdout_line(&json!({"method":"session/update"}));
+            }
+            control.write_stdout_line(&json!({"id": request["id"], "result": {}}));
+            updates.recv().await.unwrap();
+            assert!(updates.is_empty());
+            pause.send_replace(false);
+            updates.recv().await.unwrap();
+            pause.send_replace(false);
+            load.await.unwrap();
+            client.close();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn forks_a_session_with_optional_metadata() {
+    LocalSet::new()
+        .run_until(async {
+            let (client, control, mut received) = client(None);
+            let spec = spec();
+            let (connected, ()) = tokio::join!(client.connect(&spec), async {
+                initialize(&control, &mut received, json!({"protocolVersion": 1})).await;
+            });
+            connected.unwrap();
+            assert_eq!(
+                frame(&mut received).await["method"],
+                "notifications/initialized"
+            );
+            let target = AcpLoadSessionParams {
+                cwd: "/work",
+                mcp_servers: None,
+                session_id: "original",
+            };
+            for (meta, child_id) in [
+                (Some(json!({"cursor": "step-3"})), "forked"),
+                (None, "forked-2"),
+            ] {
+                let (forked, ()) = tokio::join!(
+                    client.fork_session(&target, meta.as_ref(), Rc::new(|| Ok(()))),
+                    async {
+                        let request = frame(&mut received).await;
+                        assert_eq!(request["method"], "session/fork");
+                        let mut expected =
+                            json!({"cwd": "/work", "mcpServers": [], "sessionId": "original"});
+                        if let Some(meta) = meta {
+                            expected["_meta"] = meta;
+                        }
+                        assert_eq!(request["params"], expected);
+                        control.write_stdout_line(
+                            &json!({"jsonrpc":"2.0","id": request["id"], "result": {"sessionId": child_id}}),
+                        );
+                    }
+                );
+                assert_eq!(forked.unwrap(), json!({"sessionId": child_id}));
+            }
+            client.close();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn falls_back_only_on_a_recoverable_resume_error_and_keeps_the_native_session_id() {
     LocalSet::new().run_until(async {
         for (code, text) in [

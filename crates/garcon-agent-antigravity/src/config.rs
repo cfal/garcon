@@ -12,12 +12,8 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 
-pub(crate) const ANTIGRAVITY_AUTH_METHODS: [&str; 4] = [
-    "oauth-personal",
-    "oauth-business",
-    "gemini-api-key",
-    "agent-platform",
-];
+pub(crate) const ANTIGRAVITY_AUTH_METHODS: [&str; 3] =
+    ["oauth-personal", "gemini-api-key", "agent-platform"];
 
 #[derive(Clone)]
 pub struct AntigravityConfig {
@@ -81,6 +77,10 @@ pub fn resolve_auth_method(
     has_api_key: bool,
 ) -> ExecutorResult<&'static str> {
     match configured {
+        Some("oauth-business") => Err(integration_error(
+            Code::INVALID_SETTINGS,
+            "GARCON_ANTIGRAVITY_AUTH_METHOD=oauth-business is no longer supported; use oauth-personal for Google accounts, including enterprise accounts.",
+        )),
         Some(method) => ANTIGRAVITY_AUTH_METHODS
             .into_iter()
             .find(|value| *value == method)
@@ -109,7 +109,7 @@ pub fn child_environment(
         .collect();
     env.remove("GEMINI_API_KEY");
     env.insert("AGY_CLI_DISABLE_AUTO_UPDATE".into(), Some("true".into()));
-    if config.auth_method().ok() == Some("gemini-api-key")
+    if config.auth_method()? == "gemini-api-key"
         && let Some(key) = config.api_key()?
     {
         env.insert("GEMINI_API_KEY".into(), Some(key));
@@ -119,6 +119,15 @@ pub fn child_environment(
             .iter()
             .map(|(name, value)| (name.clone(), Some(value.clone()))),
     );
+    Ok(env)
+}
+
+pub(crate) fn noninteractive_environment(
+    config: &AntigravityConfig,
+) -> ExecutorResult<AcpChildEnv> {
+    let mut env = child_environment(config, &Default::default())?;
+    env.remove("DISPLAY");
+    env.remove("WAYLAND_DISPLAY");
     Ok(env)
 }
 
