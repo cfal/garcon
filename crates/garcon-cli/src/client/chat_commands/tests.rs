@@ -107,6 +107,27 @@ async fn resends_an_unconfirmed_submission_with_the_same_identity() {
 }
 
 #[tokio::test]
+async fn recovers_a_blank_turn_id_with_the_original_run_identity() {
+    let request = run_request();
+    let mut runtime = FakeRuntime::start().await;
+    let client = runtime.client().await;
+    let mut blank = acceptance("agent-run", "request-1");
+    blank["turnId"] = json!(" \t");
+    let mut duplicate = acceptance("agent-run", "request-1");
+    duplicate["status"] = json!("duplicate");
+    let (result, requests) = runtime
+        .serve(
+            [Reply::ok(blank), Reply::ok(duplicate)],
+            client.run_chat(&request, None),
+        )
+        .await;
+    assert_eq!(result.unwrap().accepted.turn_id, "turn-1");
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].body, serde_json::to_value(&request).unwrap());
+    assert_eq!(requests[1].body, requests[0].body);
+}
+
+#[tokio::test]
 async fn reports_an_exhausted_recovery_as_possibly_running() {
     let mut runtime = FakeRuntime::start().await;
     let client = runtime.client().await;

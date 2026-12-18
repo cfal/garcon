@@ -142,6 +142,28 @@ fn stop_checks_the_acceptance_header_before_chat_correlation() {
 }
 
 #[test]
+fn rejects_blank_turns_only_on_turn_bearing_acknowledgements() {
+    for id in ["", " \t\n", "\u{2003}"] {
+        let response = with(acceptance("agent-run", "request-1"), "turnId", json!(id));
+        assert_eq!(message(parse_run_response(&response)), INVALID_ACCEPTANCE);
+        assert_eq!(message(parse_start_response(&response)), INVALID_ACCEPTANCE);
+        assert_eq!(
+            message(parse_fork_run_response(&response)),
+            INVALID_ACCEPTANCE
+        );
+        let decision = with(
+            acceptance("permission-decision", "request-1"),
+            "turnId",
+            json!(id),
+        );
+        assert_eq!(
+            parse_command_accepted(&decision).unwrap().turn_id.as_deref(),
+            Some(id)
+        );
+    }
+}
+
+#[test]
 fn requires_a_turn_for_a_run_or_start() {
     let response = acceptance("agent-run", "request-1");
     assert_eq!(
