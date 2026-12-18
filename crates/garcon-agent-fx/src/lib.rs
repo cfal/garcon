@@ -1,8 +1,8 @@
 mod cli;
 mod config;
-pub mod converter;
+mod converter;
 mod models;
-pub mod native;
+mod native;
 mod policy;
 mod status;
 mod steering;
@@ -50,11 +50,10 @@ use crate::{
 };
 
 #[derive(Clone)]
-pub struct FxNativeContext {
-    pub config: FxConfig,
-    pub codec: Rc<PathNativeSessionCodec>,
-    pub runtime: AcpAgentRuntime,
-    pub storage: Rc<dyn AgentScopedStorage>,
+struct FxNativeContext {
+    probes: Rc<FxProbes>,
+    runtime: AcpAgentRuntime,
+    storage: Rc<dyn AgentScopedStorage>,
 }
 
 fn fx_descriptor() -> AgentDescriptor {
@@ -68,17 +67,11 @@ fn fx_descriptor() -> AgentDescriptor {
         supports_project_path_update: false,
         requires_native_path_for_project_path_update: false,
         supported_endpoint_protocols: vec![],
-        configuration: [(
-            FX_BINARY_VARIABLE,
-            "Vercel fx coding-agent CLI (fx) binary.",
-        )]
-        .into_iter()
-        .map(|(key, description)| AgentConfigurationDescriptor {
-            key: key.into(),
+        configuration: vec![AgentConfigurationDescriptor {
+            key: FX_BINARY_VARIABLE.into(),
             source: AgentConfigurationSource::Environment,
-            description: description.into(),
-        })
-        .collect(),
+            description: "Vercel fx coding-agent CLI (fx) binary.".into(),
+        }],
     }
 }
 
@@ -94,7 +87,6 @@ impl AgentIntegrationDefinition for FxAgentIntegration {
         let mut config = FxConfig::new(host.environment);
         config.proxy = host.proxy;
         let probes = Rc::new(FxProbes::new(config));
-        let codec = Rc::new(PathNativeSessionCodec::new(FX_AGENT_ID));
         let runtime = AcpAgentRuntime::new(
             create_fx_acp_policy(Rc::clone(&probes)),
             AcpAgentRuntimeOptions {
@@ -119,15 +111,11 @@ impl AgentIntegrationDefinition for FxAgentIntegration {
         ));
         let execution = Rc::new(AcpExecution {
             runtime: runtime.clone(),
-            native_sessions: Rc::clone(&codec),
+            native_sessions: Rc::new(PathNativeSessionCodec::new(FX_AGENT_ID)),
         });
         let new_id: Rc<dyn Fn() -> String> = Rc::new(|| uuid::Uuid::new_v4().to_string());
-        let producer = create_agent_producer_adapter(
-            execution.clone(),
-            host.logger,
-            host.scope,
-            new_id.clone(),
-        );
+        let producer =
+            create_agent_producer_adapter(execution, host.logger, host.scope, new_id.clone());
         let lifecycle = IntegrationLifecycle::new(IntegrationLifecycleOptions {
             start: Some(Box::new({
                 let runtime = runtime.clone();
@@ -148,8 +136,7 @@ impl AgentIntegrationDefinition for FxAgentIntegration {
             })),
         });
         let context = FxNativeContext {
-            config: probes.config.clone(),
-            codec: Rc::clone(&codec),
+            probes: Rc::clone(&probes),
             runtime: runtime.clone(),
             storage: host.storage,
         };
@@ -165,7 +152,7 @@ impl AgentIntegrationDefinition for FxAgentIntegration {
             settings,
             lifecycle: Rc::new(lifecycle),
             readiness: None,
-            auth: Some(Rc::new(FxAuth(Rc::clone(&probes)))),
+            auth: Some(Rc::new(FxAuth(probes))),
             commands: None,
             compaction: None,
             forking: None,
@@ -176,10 +163,10 @@ impl AgentIntegrationDefinition for FxAgentIntegration {
             )),
             endpoints: None,
             single_query: None,
-            native_history_import: Some(native::create_history_import(context.clone())),
+            native_history_import: Some(native::create_history_import(context)),
             native_availability: None,
             native_activity: None,
-            native_sessions: Some(native::create_native_sessions(context)),
+            native_sessions: Some(native::create_native_sessions(runtime)),
             configuration_validation: Some(session_configuration.clone()),
             session_configuration: Some(session_configuration),
             project_path_updates: None,

@@ -13,7 +13,10 @@ use garcon_js::{is_safe_integer, json::as_number};
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::{FxNativeContext, config::child_environment};
+use crate::{
+    FxNativeContext,
+    config::{acp_args, child_environment},
+};
 
 use super::{
     history::{
@@ -29,35 +32,47 @@ pub(crate) struct FxHistoryReader {
     client: Rc<AcpClient>,
 }
 
+fn reader_options() -> ExecutorResult<AcpClientOptions> {
+    Ok(AcpClientOptions {
+        initialize: garcon_initialize_params(Some(&json!({
+            "clientCapabilities": {"session": {"notices": {}}}
+        })))?,
+        authenticate_method_id: None,
+    })
+}
+
 impl FxHistoryReader {
     pub(crate) async fn connect(
         context: &FxNativeContext,
         project_path: &str,
         signal: &CancellationToken,
     ) -> ExecutorResult<Self> {
-        let command = wait_unless_aborted(context.config.binary_async(), Some(signal)).await?;
+        let (command, _) = context.probes.status(Some(signal)).await?;
         let transport = AcpTransport::new(AcpTransportOptions::default())
             .with_strict_frames()
             .with_shutdown(context.runtime.shutdown_scope());
-        let client = Rc::new(AcpClient::new(
-            transport,
-            AcpClientOptions {
-                initialize: garcon_initialize_params(Some(&json!({"clientCapabilities": {}})))?,
-                authenticate_method_id: None,
-            },
-        ));
         let spec = AcpSpawnSpec {
-            proxy: launch_proxy(None, context.config.proxy.as_ref(), signal).await?,
+            proxy: launch_proxy(None, context.probes.config.proxy.as_ref(), signal).await?,
             command,
-            args: vec!["acp".to_owned(), "--ask".to_owned()],
+            args: acp_args(),
             cwd: project_path.to_owned(),
             env: child_environment(&Default::default()),
         };
-        if let Err(error) = wait_unless_aborted(client.connect(&spec), Some(signal)).await {
-            let _ = client.close_confirmed().await;
+        Self::from_client(Rc::new(AcpClient::new(transport, reader_options()?)))
+            .initialize(&spec, signal)
+            .await
+    }
+
+    async fn initialize(
+        self,
+        spec: &AcpSpawnSpec,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Self> {
+        if let Err(error) = wait_unless_aborted(self.client.connect(spec), Some(signal)).await {
+            let _ = wait_unless_aborted(self.client.close_confirmed(), Some(signal)).await;
             return Err(error);
         }
-        Ok(Self::from_client(client))
+        Ok(self)
     }
 
     pub(crate) fn from_client(client: Rc<AcpClient>) -> Self {
@@ -72,7 +87,7 @@ impl FxHistoryReader {
         signal: &CancellationToken,
     ) -> ExecutorResult<()> {
         let result = self.read(session_id, project_path, spool, signal).await;
-        let closed = self.client.close_confirmed().await;
+        let closed = wait_unless_aborted(self.client.close_confirmed(), Some(signal)).await;
         match (result, closed) {
             (Err(error), _) => Err(error),
             (Ok(()), Err(error)) => Err(FxHistoryProblem::Interrupted(error.to_string()).into()),
@@ -137,7 +152,9 @@ impl FxHistoryReader {
             let page = decode_older_page(result, session_id, above)
                 .map_err(Into::<Box<dyn std::error::Error>>::into)?;
             cursor = page.cursor;
-            spool.append(page).await?;
+            if !page.updates.is_empty() {
+                spool.append(page).await?;
+            }
         }
         Ok(())
     }
@@ -224,14 +241,8 @@ impl NewestCapture {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use async_trait::async_trait;
     use garcon_agents_acp::testing::{FakeAcpControl, FakeAcpProcess};
-    use garcon_interface::{
-        errors::AgentIntegrationError,
-        host::{AgentLegacyDirectoryClaim, AgentScopedStorage},
-    };
+    use garcon_interface::errors::AgentIntegrationError;
     use serde_json::Value;
     use tokio::{
         fs,
@@ -240,32 +251,11 @@ mod tests {
     };
 
     use super::*;
+    use crate::native::fixtures::{self, Storage};
     use crate::native::history::{FxHistoryCursor, tests::history_reason_of};
 
     const SESSION: &str = "synthetic-session";
     const PROJECT: &str = "/synthetic/project";
-
-    struct Storage(String);
-
-    #[async_trait(?Send)]
-    impl AgentScopedStorage for Storage {
-        fn root_directory(&self) -> &str {
-            &self.0
-        }
-
-        async fn directory(&self, namespace: &str) -> ExecutorResult<String> {
-            let path = PathBuf::from(&self.0).join(namespace);
-            fs::create_dir_all(&path).await?;
-            Ok(path.to_string_lossy().into_owned())
-        }
-
-        async fn claim_legacy_workspace_directory(
-            &self,
-            _name: &str,
-        ) -> ExecutorResult<AgentLegacyDirectoryClaim> {
-            Err("not used".into())
-        }
-    }
 
     fn client() -> (Rc<AcpClient>, FakeAcpControl, UnboundedReceiver<String>) {
         let (process, control) = FakeAcpProcess::create();
@@ -285,13 +275,7 @@ mod tests {
             request_timeout_ms: Some(1_000.0),
         })
         .with_strict_frames();
-        let client = Rc::new(AcpClient::new(
-            transport,
-            AcpClientOptions {
-                initialize: garcon_initialize_params(None).unwrap(),
-                authenticate_method_id: None,
-            },
-        ));
+        let client = Rc::new(AcpClient::new(transport, reader_options().unwrap()));
         (client, control, received)
     }
 
@@ -301,6 +285,29 @@ mod tests {
             .unwrap()
             .unwrap();
         garcon_js::json::from_str(&line).unwrap()
+    }
+
+    #[tokio::test]
+    async fn dropping_initialization_retires_the_reader_process() {
+        LocalSet::new()
+            .run_until(async {
+                let (client, control, mut received) = client();
+                let reader = FxHistoryReader::from_client(client);
+                let spec = AcpSpawnSpec::default();
+                let signal = CancellationToken::new();
+                let mut pending = Box::pin(reader.initialize(&spec, &signal));
+                tokio::select! {
+                    _ = &mut pending => panic!("unexpected handshake completion"),
+                    request = frame(&mut received) => assert_eq!(request["method"], "initialize"),
+                }
+                assert!(control.kills().is_empty());
+                drop(pending);
+                assert_eq!(
+                    control.kills(),
+                    [garcon_agents_acp::transport::AcpSignal::Sigterm]
+                );
+            })
+            .await;
     }
 
     fn initialization() -> Value {
@@ -325,6 +332,10 @@ mod tests {
         let (connected, ()) = tokio::join!(client.connect(&spec), async {
             let request = frame(received).await;
             assert_eq!(request["method"], "initialize");
+            assert_eq!(
+                request["params"]["clientCapabilities"]["session"]["notices"],
+                json!({})
+            );
             control.write_stdout_line(
                 &json!({"jsonrpc": "2.0", "id": request["id"], "result": initialized}),
             );
@@ -335,17 +346,7 @@ mod tests {
     }
 
     fn update(id: &str, text: &str) -> Map<String, Value> {
-        json!({
-            "sessionId": SESSION,
-            "update": {
-                "sessionUpdate": "user_message_chunk",
-                "messageId": id,
-                "content": {"type": "text", "text": text},
-            }
-        })
-        .as_object()
-        .cloned()
-        .unwrap()
+        fixtures::update(SESSION, "user_message_chunk", id, text)
     }
 
     fn marker() -> Map<String, Value> {
@@ -377,293 +378,275 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn real_acp_client_reads_and_spools_every_page_oldest_first() {
-        LocalSet::new()
-            .run_until(real_acp_client_reads_and_spools_every_page_oldest_first_on_local_set())
-            .await;
-    }
-
-    async fn real_acp_client_reads_and_spools_every_page_oldest_first_on_local_set() {
+    async fn initialized_reader() -> (FxHistoryReader, FakeAcpControl, UnboundedReceiver<String>) {
         let (client, control, mut received) = client();
         initialize(&client, &control, &mut received, initialization()).await;
+        (FxHistoryReader::from_client(client), control, received)
+    }
+
+    async fn spool_with_sentinel() -> (tempfile::TempDir, std::path::PathBuf, FxHistorySpool) {
         let root = tempfile::tempdir().unwrap();
         let sentinel = root.path().join("existing-history");
         fs::write(&sentinel, b"preserved").await.unwrap();
         let storage = Storage(root.path().to_string_lossy().into_owned());
-        let mut spool = FxHistorySpool::create(&storage).await.unwrap();
-        let signal = CancellationToken::new();
-        let reader = FxHistoryReader::from_client(client);
-        let (result, ()) = tokio::join!(
-            reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
-            async {
-                let request = frame(&mut received).await;
-                assert_eq!(request["method"], "session/load");
-                assert_eq!(request["params"]["sessionId"], SESSION);
-                assert_eq!(
-                    request["params"]["_meta"],
-                    json!({"fx": {"historyPages": true}})
+        let spool = FxHistorySpool::create(&storage, &Default::default())
+            .await
+            .unwrap();
+        (root, sentinel, spool)
+    }
+
+    #[tokio::test]
+    async fn real_acp_client_reads_and_spools_every_page_oldest_first() {
+        LocalSet::new()
+            .run_until(async {
+                let (reader, control, mut received) = initialized_reader().await;
+                let (_root, sentinel, mut spool) = spool_with_sentinel().await;
+                let signal = CancellationToken::new();
+                let (result, ()) = tokio::join!(
+                    reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
+                    async {
+                        let request = frame(&mut received).await;
+                        assert_eq!(request["method"], "session/load");
+                        assert_eq!(request["params"]["sessionId"], SESSION);
+                        assert_eq!(
+                            request["params"]["_meta"],
+                            json!({"fx": {"historyPages": true}})
+                        );
+                        let mut notice = update("notice", "converting");
+                        notice["update"]["sessionUpdate"] = "notice".into();
+                        notify(&control, notice);
+                        notify(&control, update("new", "newest"));
+                        notify(&control, marker());
+                        control.write_stdout_line(&json!({
+                            "jsonrpc": "2.0",
+                            "id": request["id"],
+                            "result": {"_meta": {"fx": {"historyCursor": cursor().to_value()}}},
+                        }));
+                        let request = frame(&mut received).await;
+                        assert_eq!(request["method"], HISTORY_PAGE_METHOD);
+                        assert_eq!(
+                            request["params"],
+                            json!({"sessionId": SESSION, "cursor": cursor().to_value()})
+                        );
+                        control.write_stdout_line(&json!({
+                        "jsonrpc": "2.0",
+                        "id": request["id"],
+                        "result": {
+                            "updates": [update("old", "oldest")],
+                            "cursor": FxHistoryCursor { offset: 50, seq: 1, ..cursor() }.to_value(),
+                            "damaged": false,
+                            "continues": false,
+                        },
+                    }));
+                        let request = frame(&mut received).await;
+                        assert_eq!(request["method"], HISTORY_PAGE_METHOD);
+                        control.write_stdout_line(&json!({
+                            "jsonrpc": "2.0",
+                            "id": request["id"],
+                            "result": {
+                                "updates": [],
+                                "cursor": Value::Null,
+                                "damaged": false,
+                                "continues": false,
+                            },
+                        }));
+                    }
                 );
-                notify(&control, update("new", "newest"));
-                notify(&control, marker());
-                control.write_stdout_line(&json!({
-                    "jsonrpc": "2.0",
-                    "id": request["id"],
-                    "result": {"_meta": {"fx": {"historyCursor": cursor().to_value()}}},
-                }));
-                let request = frame(&mut received).await;
-                assert_eq!(request["method"], HISTORY_PAGE_METHOD);
-                assert_eq!(
-                    request["params"],
-                    json!({"sessionId": SESSION, "cursor": cursor().to_value()})
-                );
-                control.write_stdout_line(&json!({
-                    "jsonrpc": "2.0",
-                    "id": request["id"],
-                    "result": {
-                        "updates": [update("old", "oldest")],
-                        "cursor": Value::Null,
-                        "damaged": false,
-                        "continues": false,
-                    },
-                }));
-            }
-        );
-        result.unwrap();
-        assert_eq!(spool.page_count(), 2);
-        let oldest = spool.page_from_oldest(0).unwrap();
-        let oldest = spool.read(&oldest, SESSION).await.unwrap();
-        assert_eq!(oldest.updates[0]["update"]["messageId"], "old");
-        let newest = spool.page_from_oldest(1).unwrap();
-        let newest = spool.read(&newest, SESSION).await.unwrap();
-        assert_eq!(newest.updates[0]["update"]["messageId"], "new");
-        spool.close().await.unwrap();
-        assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
-        assert!(received.try_recv().is_err());
+                result.unwrap();
+                assert_eq!(spool.page_count(), 2);
+                let oldest = spool.read_oldest(SESSION).await.unwrap().unwrap();
+                assert_eq!(oldest.updates[0]["update"]["messageId"], "old");
+                let newest = spool.read_oldest(SESSION).await.unwrap().unwrap();
+                assert_eq!(newest.updates[0]["update"]["messageId"], "new");
+                spool.close().await.unwrap();
+                assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
+                assert!(received.try_recv().is_err());
+            })
+            .await;
     }
 
     #[tokio::test]
     async fn external_busy_preserves_the_owner_and_existing_history_and_yields_no_pages() {
         LocalSet::new()
-            .run_until(external_busy_preserves_the_owner_and_existing_history_and_yields_no_pages_on_local_set())
+            .run_until(async {
+                let (reader, control, mut received) = initialized_reader().await;
+                let (_external_process, external) = FakeAcpProcess::create();
+                let (_root, sentinel, mut spool) = spool_with_sentinel().await;
+                let signal = CancellationToken::new();
+                let (result, ()) = tokio::join!(
+                    reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
+                    async {
+                        let request = frame(&mut received).await;
+                        assert_eq!(request["method"], "session/load");
+                        control.write_stdout_line(&json!({
+                            "jsonrpc": "2.0",
+                            "id": request["id"],
+                            "error": {
+                                "code": -32603,
+                                "message": "Session is busy",
+                                "data": {"_meta": {"fx": {"holderPid": 4242}}},
+                            },
+                        }));
+                    }
+                );
+                let error = result.unwrap_err();
+                let typed = error.downcast_ref::<AgentIntegrationError>().unwrap();
+                assert_eq!(
+                    typed.code,
+                    garcon_interface::errors::AgentIntegrationErrorCode::SESSION_BUSY
+                );
+                assert!(typed.retryable);
+                assert_eq!(history_reason_of(error.as_ref()), Some("busy"));
+                assert_eq!(spool.page_count(), 0);
+                assert!(external.kills().is_empty());
+                assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
+                assert!(received.try_recv().is_err());
+                spool.close().await.unwrap();
+                assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
+            })
             .await;
-    }
-
-    async fn external_busy_preserves_the_owner_and_existing_history_and_yields_no_pages_on_local_set()
-     {
-        let (client, control, mut received) = client();
-        initialize(&client, &control, &mut received, initialization()).await;
-        let (_external_process, external) = FakeAcpProcess::create();
-        let root = tempfile::tempdir().unwrap();
-        let sentinel = root.path().join("existing-history");
-        fs::write(&sentinel, b"preserved").await.unwrap();
-        let storage = Storage(root.path().to_string_lossy().into_owned());
-        let mut spool = FxHistorySpool::create(&storage).await.unwrap();
-        let signal = CancellationToken::new();
-        let reader = FxHistoryReader::from_client(client);
-        let (result, ()) = tokio::join!(
-            reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
-            async {
-                let request = frame(&mut received).await;
-                assert_eq!(request["method"], "session/load");
-                control.write_stdout_line(&json!({
-                    "jsonrpc": "2.0",
-                    "id": request["id"],
-                    "error": {
-                        "code": -32603,
-                        "message": "Session is busy",
-                        "data": {"_meta": {"fx": {"holderPid": 4242}}},
-                    },
-                }));
-            }
-        );
-        let error = result.unwrap_err();
-        let typed = error.downcast_ref::<AgentIntegrationError>().unwrap();
-        assert_eq!(
-            typed.code,
-            garcon_interface::errors::AgentIntegrationErrorCode::SESSION_BUSY
-        );
-        assert!(typed.retryable);
-        assert_eq!(history_reason_of(error.as_ref()), Some("busy"));
-        assert_eq!(spool.page_count(), 0);
-        assert!(external.kills().is_empty());
-        assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
-        assert!(received.try_recv().is_err());
-        spool.close().await.unwrap();
-        assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
     }
 
     #[tokio::test]
     async fn malformed_newest_metadata_yields_no_import_and_preserves_existing_history() {
         LocalSet::new()
-            .run_until(malformed_newest_metadata_yields_no_import_and_preserves_existing_history_on_local_set())
+            .run_until(async {
+                let (reader, control, mut received) = initialized_reader().await;
+                let (_root, sentinel, mut spool) = spool_with_sentinel().await;
+                let signal = CancellationToken::new();
+                let (result, ()) = tokio::join!(
+                    reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
+                    async {
+                        let request = frame(&mut received).await;
+                        assert_eq!(request["method"], "session/load");
+                        notify(&control, update("new", "newest"));
+                        notify(&control, marker());
+                        control.write_stdout_line(&json!({
+                            "jsonrpc": "2.0",
+                            "id": request["id"],
+                            "result": {"_meta": []},
+                        }));
+                    }
+                );
+                let error = result.unwrap_err();
+                assert_eq!(history_reason_of(error.as_ref()), Some("invalid-page"));
+                assert_eq!(spool.page_count(), 0);
+                spool.close().await.unwrap();
+                assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
+            })
             .await;
-    }
-
-    async fn malformed_newest_metadata_yields_no_import_and_preserves_existing_history_on_local_set()
-     {
-        let (client, control, mut received) = client();
-        initialize(&client, &control, &mut received, initialization()).await;
-        let root = tempfile::tempdir().unwrap();
-        let sentinel = root.path().join("existing-history");
-        fs::write(&sentinel, b"preserved").await.unwrap();
-        let storage = Storage(root.path().to_string_lossy().into_owned());
-        let mut spool = FxHistorySpool::create(&storage).await.unwrap();
-        let signal = CancellationToken::new();
-        let reader = FxHistoryReader::from_client(client);
-        let (result, ()) = tokio::join!(
-            reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
-            async {
-                let request = frame(&mut received).await;
-                assert_eq!(request["method"], "session/load");
-                notify(&control, update("new", "newest"));
-                notify(&control, marker());
-                control.write_stdout_line(&json!({
-                    "jsonrpc": "2.0",
-                    "id": request["id"],
-                    "result": {"_meta": []},
-                }));
-            }
-        );
-        let error = result.unwrap_err();
-        assert_eq!(history_reason_of(error.as_ref()), Some("invalid-page"));
-        assert_eq!(spool.page_count(), 0);
-        spool.close().await.unwrap();
-        assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
     }
 
     #[tokio::test]
     async fn a_corrupt_frame_mixed_with_valid_history_yields_no_import_and_preserves_existing_history()
      {
         LocalSet::new()
-            .run_until(a_corrupt_frame_mixed_with_valid_history_yields_no_import_and_preserves_existing_history_on_local_set())
+            .run_until(async {
+                let (reader, control, mut received) = initialized_reader().await;
+                let (_root, sentinel, mut spool) = spool_with_sentinel().await;
+                let signal = CancellationToken::new();
+                let (result, ()) = tokio::join!(
+                    reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
+                    async {
+                        let request = frame(&mut received).await;
+                        assert_eq!(request["method"], "session/load");
+                        notify(&control, update("new", "newest"));
+                        control.write_stdout(b"{definitely-not-json}\n");
+                        notify(&control, marker());
+                        control.write_stdout_line(&json!({
+                            "jsonrpc": "2.0",
+                            "id": request["id"],
+                            "result": {"_meta": {"fx": {}}},
+                        }));
+                    }
+                );
+                let error = result.unwrap_err();
+                assert!(error.to_string().contains("invalid JSON"), "{error}");
+                assert_eq!(spool.page_count(), 0);
+                spool.close().await.unwrap();
+                assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
+            })
             .await;
-    }
-
-    async fn a_corrupt_frame_mixed_with_valid_history_yields_no_import_and_preserves_existing_history_on_local_set()
-     {
-        let (client, control, mut received) = client();
-        initialize(&client, &control, &mut received, initialization()).await;
-        let root = tempfile::tempdir().unwrap();
-        let sentinel = root.path().join("existing-history");
-        fs::write(&sentinel, b"preserved").await.unwrap();
-        let storage = Storage(root.path().to_string_lossy().into_owned());
-        let mut spool = FxHistorySpool::create(&storage).await.unwrap();
-        let signal = CancellationToken::new();
-        let reader = FxHistoryReader::from_client(client);
-        let (result, ()) = tokio::join!(
-            reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
-            async {
-                let request = frame(&mut received).await;
-                assert_eq!(request["method"], "session/load");
-                notify(&control, update("new", "newest"));
-                control.write_stdout(b"{definitely-not-json}\n");
-                notify(&control, marker());
-                control.write_stdout_line(&json!({
-                    "jsonrpc": "2.0",
-                    "id": request["id"],
-                    "result": {"_meta": {"fx": {}}},
-                }));
-            }
-        );
-        let error = result.unwrap_err();
-        assert!(error.to_string().contains("invalid JSON"), "{error}");
-        assert_eq!(spool.page_count(), 0);
-        spool.close().await.unwrap();
-        assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
     }
 
     #[tokio::test]
     async fn malformed_capture_params_keep_their_typed_history_failure_and_yield_no_pages() {
         LocalSet::new()
-            .run_until(
-                malformed_capture_params_keep_their_typed_history_failure_and_yield_no_pages_on_local_set(),
-            )
+            .run_until(async {
+                let (reader, control, mut received) = initialized_reader().await;
+                let (_root, sentinel, mut spool) = spool_with_sentinel().await;
+                let signal = CancellationToken::new();
+                let (result, ()) = tokio::join!(
+                    reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
+                    async {
+                        let request = frame(&mut received).await;
+                        assert_eq!(request["method"], "session/load");
+                        notify(&control, update("new", "newest"));
+                        control.write_stdout_line(&json!({
+                            "jsonrpc": "2.0",
+                            "method": "session/update",
+                            "params": [],
+                        }));
+                        notify(&control, marker());
+                        control.write_stdout_line(&json!({
+                            "jsonrpc": "2.0",
+                            "id": request["id"],
+                            "result": {"_meta": {"fx": {}}},
+                        }));
+                    }
+                );
+                let error = result.unwrap_err();
+                let typed = error.downcast_ref::<AgentIntegrationError>().unwrap();
+                assert_eq!(
+                    typed.code,
+                    garcon_interface::errors::AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
+                );
+                assert_eq!(history_reason_of(error.as_ref()), Some("invalid-page"));
+                assert_eq!(spool.page_count(), 0);
+                spool.close().await.unwrap();
+                assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
+            })
             .await;
-    }
-
-    async fn malformed_capture_params_keep_their_typed_history_failure_and_yield_no_pages_on_local_set()
-     {
-        let (client, control, mut received) = client();
-        initialize(&client, &control, &mut received, initialization()).await;
-        let root = tempfile::tempdir().unwrap();
-        let sentinel = root.path().join("existing-history");
-        fs::write(&sentinel, b"preserved").await.unwrap();
-        let storage = Storage(root.path().to_string_lossy().into_owned());
-        let mut spool = FxHistorySpool::create(&storage).await.unwrap();
-        let signal = CancellationToken::new();
-        let reader = FxHistoryReader::from_client(client);
-        let (result, ()) = tokio::join!(
-            reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
-            async {
-                let request = frame(&mut received).await;
-                assert_eq!(request["method"], "session/load");
-                notify(&control, update("new", "newest"));
-                control.write_stdout_line(&json!({
-                    "jsonrpc": "2.0",
-                    "method": "session/update",
-                    "params": [],
-                }));
-                notify(&control, marker());
-                control.write_stdout_line(&json!({
-                    "jsonrpc": "2.0",
-                    "id": request["id"],
-                    "result": {"_meta": {"fx": {}}},
-                }));
-            }
-        );
-        let error = result.unwrap_err();
-        let typed = error.downcast_ref::<AgentIntegrationError>().unwrap();
-        assert_eq!(
-            typed.code,
-            garcon_interface::errors::AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
-        );
-        assert_eq!(history_reason_of(error.as_ref()), Some("invalid-page"));
-        assert_eq!(spool.page_count(), 0);
-        spool.close().await.unwrap();
-        assert_eq!(fs::read(&sentinel).await.unwrap(), b"preserved");
     }
 
     #[tokio::test]
     async fn refuses_a_wrong_agent_version_or_missing_page_capability_before_load() {
         LocalSet::new()
-            .run_until(
-                refuses_a_wrong_agent_version_or_missing_page_capability_before_load_on_local_set(),
-            )
+            .run_until(async {
+                let mut wrong_agent = initialization();
+                wrong_agent["agentInfo"]["name"] = "other".into();
+                let mut wrong_version = initialization();
+                wrong_version["agentInfo"]["version"] = "0.0.21".into();
+                let mut no_pages = initialization();
+                no_pages["agentCapabilities"]["_meta"]["fx"]["historyPages"] = Value::Bool(false);
+                let mut no_page_field = initialization();
+                no_page_field["agentCapabilities"]["_meta"]["fx"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("historyPages");
+                for initialized in [wrong_agent, wrong_version, no_pages, no_page_field] {
+                    let (client, control, mut received) = client();
+                    initialize(&client, &control, &mut received, initialized).await;
+                    let root = tempfile::tempdir().unwrap();
+                    let storage = Storage(root.path().to_string_lossy().into_owned());
+                    let mut spool = FxHistorySpool::create(&storage, &Default::default())
+                        .await
+                        .unwrap();
+                    let signal = CancellationToken::new();
+                    let reader = FxHistoryReader::from_client(client);
+                    let error = reader
+                        .read_and_close(SESSION, PROJECT, &mut spool, &signal)
+                        .await
+                        .unwrap_err();
+                    assert_eq!(
+                        history_reason_of(error.as_ref()),
+                        Some("paging-unsupported")
+                    );
+                    assert_eq!(spool.page_count(), 0);
+                    assert!(received.try_recv().is_err());
+                    spool.close().await.unwrap();
+                }
+            })
             .await;
-    }
-
-    async fn refuses_a_wrong_agent_version_or_missing_page_capability_before_load_on_local_set() {
-        let mut wrong_agent = initialization();
-        wrong_agent["agentInfo"]["name"] = "other".into();
-        let mut wrong_version = initialization();
-        wrong_version["agentInfo"]["version"] = "0.0.21".into();
-        let mut no_pages = initialization();
-        no_pages["agentCapabilities"]["_meta"]["fx"]["historyPages"] = Value::Bool(false);
-        let mut no_page_field = initialization();
-        no_page_field["agentCapabilities"]["_meta"]["fx"]
-            .as_object_mut()
-            .unwrap()
-            .remove("historyPages");
-        for initialized in [wrong_agent, wrong_version, no_pages, no_page_field] {
-            let (client, control, mut received) = client();
-            initialize(&client, &control, &mut received, initialized).await;
-            let root = tempfile::tempdir().unwrap();
-            let storage = Storage(root.path().to_string_lossy().into_owned());
-            let mut spool = FxHistorySpool::create(&storage).await.unwrap();
-            let signal = CancellationToken::new();
-            let reader = FxHistoryReader::from_client(client);
-            let error = reader
-                .read_and_close(SESSION, PROJECT, &mut spool, &signal)
-                .await
-                .unwrap_err();
-            assert_eq!(
-                history_reason_of(error.as_ref()),
-                Some("paging-unsupported")
-            );
-            assert_eq!(spool.page_count(), 0);
-            assert!(received.try_recv().is_err());
-            spool.close().await.unwrap();
-        }
     }
 }

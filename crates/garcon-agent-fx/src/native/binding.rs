@@ -189,10 +189,7 @@ fn json_object(key: &str, value: Value) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use garcon_agents_common::native_session::path_native_session::{
-        PathNativeSessionCodec, PathNativeSessionValue,
-    };
-    use garcon_contract::agent_integration::AgentSettingsEnvelope;
+    use crate::native::fixtures::{chat, live};
     use serde_json::json;
 
     use super::*;
@@ -222,38 +219,6 @@ mod tests {
             owner_id: FX_AGENT_ID.to_owned(),
             schema_version: 1,
             value: Opaque::from_value(value),
-        }
-    }
-
-    fn live(id: &str) -> AgentNativeSessionRef {
-        PathNativeSessionCodec::new(FX_AGENT_ID)
-            .encode(PathNativeSessionValue {
-                path: create_fx_native_path(id),
-                agent_session_id: Some(id.to_owned()),
-                model_endpoint_id: None,
-            })
-            .ok_or(FxBindingProblem::Foreign)
-            .unwrap()
-    }
-
-    fn chat(
-        native_session: Option<AgentNativeSessionRef>,
-        agent_session_id: Option<&str>,
-    ) -> AgentChatReference {
-        AgentChatReference {
-            chat_id: "synthetic-chat".to_owned(),
-            agent_id: FX_AGENT_ID.to_owned(),
-            agent_session_id: agent_session_id.map(str::to_owned),
-            project_path: "/synthetic/project".to_owned(),
-            model: "synthetic/model".to_owned(),
-            native_session,
-            carry_over_revision: "revision".to_owned(),
-            native_seed_receipt: None,
-            settings: AgentSettingsEnvelope {
-                owner_id: FX_AGENT_ID.to_owned(),
-                schema_version: 1,
-                values: Opaque::from_value(json!({})),
-            },
         }
     }
 

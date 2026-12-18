@@ -72,7 +72,8 @@ async fn prepare(
     let Some(binding) = binding else {
         return Err(binding_failure(FxBindingProblem::Absent));
     };
-    let mut spool = FxHistorySpool::create(context.storage.as_ref()).await?;
+    let mut spool =
+        FxHistorySpool::create(context.storage.as_ref(), &context.runtime.shutdown_scope()).await?;
     let read = async {
         context
             .runtime
@@ -103,8 +104,6 @@ async fn prepare(
         signal: request.signal,
         timestamp: to_iso_string(SystemClock.now_ms())?,
         steps: EventLoopSteps::new("fx-history-replay"),
-        next_oldest: 0,
-        finished: false,
     })
 }
 
@@ -125,36 +124,20 @@ struct FxReplay {
     signal: CancellationToken,
     timestamp: String,
     steps: EventLoopSteps,
-    next_oldest: usize,
-    finished: bool,
 }
 
 impl FxReplay {
     async fn advance(&mut self) -> ExecutorResult<Option<Vec<AgentImportedTranscriptRow>>> {
         loop {
             check_signal(Some(&self.signal))?;
-            let page_count = self.spool.as_ref().map_or(0, FxHistorySpool::page_count);
-            if self.next_oldest >= page_count {
-                if self.finished {
-                    return Ok(None);
-                }
-                self.finished = true;
+            let Some(spool) = self.spool.as_mut() else {
+                return Ok(None);
+            };
+            let Some(page) = spool.read_oldest(&self.session_id).await? else {
                 let rows = imported_rows(self.replay.finish(&self.timestamp)?);
                 self.close_spool().await?;
                 return Ok((!rows.is_empty()).then_some(rows));
-            }
-            let descriptor = self
-                .spool
-                .as_ref()
-                .and_then(|spool| spool.page_from_oldest(self.next_oldest))
-                .ok_or(FxHistoryProblem::Malformed("spool-index"))?;
-            let page = self
-                .spool
-                .as_ref()
-                .ok_or(FxHistoryProblem::Interrupted("spool is closed".to_owned()))?
-                .read(&descriptor, &self.session_id)
-                .await?;
-            self.next_oldest += 1;
+            };
             let mut rows = Vec::new();
             for update in page.updates {
                 check_signal(Some(&self.signal))?;
@@ -192,59 +175,15 @@ fn imported_rows(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use async_trait::async_trait;
     use garcon_contract::chat_types::ChatMessage;
-    use garcon_interface::host::{AgentLegacyDirectoryClaim, AgentScopedStorage};
-    use serde_json::{Map, Value, json};
+    use serde_json::{Map, Value};
     use tokio::fs;
 
     use super::*;
-    use crate::native::history::FxHistoryPage;
-
-    struct Storage(String);
-
-    #[async_trait(?Send)]
-    impl AgentScopedStorage for Storage {
-        fn root_directory(&self) -> &str {
-            &self.0
-        }
-
-        async fn directory(&self, namespace: &str) -> ExecutorResult<String> {
-            let path = PathBuf::from(&self.0).join(namespace);
-            fs::create_dir_all(&path).await?;
-            Ok(path.to_string_lossy().into_owned())
-        }
-
-        async fn claim_legacy_workspace_directory(
-            &self,
-            _name: &str,
-        ) -> ExecutorResult<AgentLegacyDirectoryClaim> {
-            Err("not used".into())
-        }
-    }
+    use crate::native::fixtures::{self, Storage, page};
 
     fn update(kind: &str, id: &str, text: &str) -> Map<String, Value> {
-        json!({
-            "sessionId": "synthetic-session",
-            "update": {
-                "sessionUpdate": kind,
-                "messageId": id,
-                "content": {"type": "text", "text": text},
-            }
-        })
-        .as_object()
-        .cloned()
-        .unwrap()
-    }
-
-    fn page(updates: Vec<Map<String, Value>>, continues: bool) -> FxHistoryPage {
-        FxHistoryPage {
-            updates,
-            cursor: None,
-            continues,
-        }
+        fixtures::update("synthetic-session", kind, id, text)
     }
 
     fn replay(spool: FxHistorySpool) -> FxReplay {
@@ -255,8 +194,6 @@ mod tests {
             signal: CancellationToken::new(),
             timestamp: "2026-01-02T03:04:05.006Z".to_owned(),
             steps: EventLoopSteps::new("fx-history-replay-test"),
-            next_oldest: 0,
-            finished: false,
         }
     }
 
@@ -272,7 +209,9 @@ mod tests {
     async fn replays_pages_oldest_first_and_joins_a_split_user_through_one_converter() {
         let root = tempfile::tempdir().unwrap();
         let storage = Storage(root.path().to_string_lossy().into_owned());
-        let mut spool = FxHistorySpool::create(&storage).await.unwrap();
+        let mut spool = FxHistorySpool::create(&storage, &Default::default())
+            .await
+            .unwrap();
         spool
             .append(page(
                 vec![
@@ -316,7 +255,9 @@ mod tests {
     async fn a_verified_empty_history_finishes_empty_and_cleans_the_spool() {
         let root = tempfile::tempdir().unwrap();
         let storage = Storage(root.path().to_string_lossy().into_owned());
-        let mut spool = FxHistorySpool::create(&storage).await.unwrap();
+        let mut spool = FxHistorySpool::create(&storage, &Default::default())
+            .await
+            .unwrap();
         spool.append(page(vec![], false)).await.unwrap();
         let operation = root.path().join("fx-history-spool");
         let rows = collect(&mut replay(spool)).await.unwrap();
@@ -333,10 +274,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dropping_a_suspended_replay_stream_eventually_cleans_its_operation_off_loop() {
+    async fn shutdown_drains_cleanup_of_a_dropped_replay_stream() {
+        use garcon_agents_acp::{
+            agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
+            policy::AcpAgentPolicy,
+        };
+        let runtime = AcpAgentRuntime::new(
+            AcpAgentPolicy::new("synthetic", "synthetic-agent"),
+            AcpAgentRuntimeOptions {
+                converter: std::rc::Rc::new(crate::converter::FxAcpEventConverter::default()),
+                create_transport: None,
+                logger: None,
+                cancel_settle_timeout_ms: None,
+                steer_decision_timeout_ms: None,
+                clock: None,
+                new_permission_id: None,
+            },
+        );
         let root = tempfile::tempdir().unwrap();
         let storage = Storage(root.path().to_string_lossy().into_owned());
-        let mut spool = FxHistorySpool::create(&storage).await.unwrap();
+        let mut spool = FxHistorySpool::create(&storage, &runtime.shutdown_scope())
+            .await
+            .unwrap();
         for index in 0..32 {
             spool
                 .append(page(
@@ -350,12 +309,14 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let cleanup = std::rc::Rc::clone(&spool.cleanup);
         let stream = replay_stream(replay(spool));
+        let stopped = runtime.shutdown();
+        tokio::pin!(stopped);
+        assert!(futures::poll!(stopped.as_mut()).is_pending());
         drop(stream);
-        cleanup.close();
-        tokio::time::timeout(std::time::Duration::from_secs(5), cleanup.wait())
+        tokio::time::timeout(std::time::Duration::from_secs(5), stopped)
             .await
+            .unwrap()
             .unwrap();
         let operation = root.path().join("fx-history-spool");
         assert!(
@@ -374,7 +335,9 @@ mod tests {
         for cancelled in [false, true] {
             let root = tempfile::tempdir().unwrap();
             let storage = Storage(root.path().to_string_lossy().into_owned());
-            let mut spool = FxHistorySpool::create(&storage).await.unwrap();
+            let mut spool = FxHistorySpool::create(&storage, &Default::default())
+                .await
+                .unwrap();
             spool
                 .append(page(
                     vec![update("agent_message_chunk", "answer", "not a user")],
