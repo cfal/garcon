@@ -1,6 +1,7 @@
 import { access, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Database } from 'bun:sqlite';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import {
   chatCompletionsText,
   chatCompletionsToolUse,
@@ -616,9 +617,24 @@ const openCodeDriver: SacsDriverFactory = {
       holdAssistant: (_fixture, content) => heldTurn(environment.model.scriptHeldTurn([
         chatCompletionsText(content),
       ])),
-      holdInterruptibleAssistant: (_fixture, content) => heldTurn(
-        environment.model.scriptHeldTurn([chatCompletionsText(content)]),
-      ),
+      holdInterruptibleAssistant: (fixture, content) => {
+        const toolId = `sacs-opencode-ready-${crypto.randomUUID()}`;
+        const afterIndex = fixture.client.markEvents();
+        environment.model.scriptTurn([chatCompletionsToolUse(toolId, 'shell', {
+          command: "printf 'sacs opencode ready'",
+        })]);
+        const held = environment.model.scriptHeldTurn([chatCompletionsText(content)]);
+        return heldTurn({
+          requested: held.requested.then(() => fixture.client.waitForEvent(
+            (event): event is ChatMessagesMessage => event.type === 'chat-messages'
+              && event.messages.some(({ message }) =>
+                message.type === 'bash-tool-use' && message.toolId === toolId),
+            'OpenCode prompt delivered',
+            { afterIndex },
+          )),
+          release: () => held.release(),
+        });
+      },
       scriptAssistant: (_fixture, content) => environment.model.scriptTurn([
         chatCompletionsText(content),
       ]),
