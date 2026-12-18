@@ -23,8 +23,6 @@ interface Message {
   text?: string;
 }
 
-type Mode = 'foreground' | 'service';
-
 async function deadline<T>(promise: Promise<T>, label: string) {
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => {
@@ -52,59 +50,51 @@ async function fixture() {
       },
     },
   });
-  const servers = new Set<() => Promise<void>>();
-  async function start(mode: Mode = 'foreground', database = 'shared.db') {
-    const password = crypto.randomUUID();
-    if (mode === 'service') {
-      const directory = join(home, 'config', 'opencode');
-      await mkdir(directory, { recursive: true });
-      await Bun.write(join(directory, 'service.json'), JSON.stringify({ password }), { mode: 0o600 });
-    }
-    const child = Bun.spawn([
-      binary, 'serve', '--hostname', '0.0.0.0', '--port', '0',
-      mode === 'service' ? '--service' : '--stdio',
-    ], {
-      cwd: home,
-      env: {
-        PATH: process.env.PATH,
-        HOME: home,
-        XDG_CONFIG_HOME: join(home, 'config'),
-        XDG_DATA_HOME: join(home, 'data'),
-        XDG_CACHE_HOME: join(home, 'cache'),
-        XDG_STATE_HOME: join(home, 'state'),
-        OPENCODE_DB: join(home, database),
-        OPENCODE_CONFIG_CONTENT: config,
-        OPENCODE_PASSWORD: password,
-        OPENCODE_DISABLE_MODELS_FETCH: '1',
-        OPENCODE_DISABLE_AUTOUPDATE: '1',
-      },
-      stdin: 'pipe',
-      stdout: 'pipe',
-      stderr: 'ignore',
-    });
-    const ready = Promise.withResolvers<string>();
-    const output = (async () => {
-      let line = '';
-      for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
-        line += chunk;
-        const match = /(?:server listening on |"url":")http:\/\/[^:]+:(\d+)/.exec(line);
-        if (match) ready.resolve(`http://127.0.0.1:${match[1]}/api`);
-        line = line.slice(line.lastIndexOf('\n') + 1);
-      }
-      ready.reject(new Error(`${mode} exited before readiness`));
-    })();
-    const close = async (signal: 'SIGKILL' | 'SIGTERM' = 'SIGTERM') => {
-      servers.delete(close);
-      child.kill(signal);
-      await child.exited;
-      await output;
+  const configDirectory = join(home, 'config', 'opencode');
+  await mkdir(configDirectory, { recursive: true });
+  await Bun.write(join(configDirectory, 'service.json'), JSON.stringify({ hostname: '0.0.0.0' }), { mode: 0o600 });
+  const env = {
+    PATH: process.env.PATH,
+    HOME: home,
+    XDG_CONFIG_HOME: join(home, 'config'),
+    XDG_DATA_HOME: join(home, 'data'),
+    XDG_CACHE_HOME: join(home, 'cache'),
+    XDG_STATE_HOME: join(home, 'state'),
+    OPENCODE_CONFIG_CONTENT: config,
+    OPENCODE_SESSION_ID: 'ses_polluted',
+    OPENCODE_DISABLE_MODELS_FETCH: '1',
+    OPENCODE_DISABLE_AUTOUPDATE: '1',
+  };
+
+  async function cli(...args: string[]) {
+    const child = Bun.spawn([binary, ...args], { cwd: home, env, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' });
+    const output = new Response(child.stdout).text();
+    const [status, out] = await deadline(Promise.all([child.exited, output]), args.join(' '))
+      .finally(() => { if (child.exitCode === null) child.kill(); });
+    assert.equal(status, 0, args.join(' '));
+    return out.trim();
+  }
+
+  async function connect() {
+    const directory = await cli('debug', 'paths', 'state');
+    assert.equal(directory, join(env.XDG_STATE_HOME, 'opencode'));
+    const file = join(directory, 'service.json');
+    const url = await cli('service', 'start');
+    const registration = await Bun.file(file).json() as {
+      id: string; pid: number; version: string; url: string; password: string;
     };
-    servers.add(close);
-    const base = await deadline(ready.promise, 'server startup');
+    assert.equal(url, registration.url);
+    assert.match(url, /^http:\/\/(0\.0\.0\.0|127\.0\.0\.1):\d+$/);
+    assert.ok(registration.password);
+    assert.ok(registration.id);
+    assert.ok(Number.isSafeInteger(registration.pid) && registration.pid > 1);
+    assert.equal(registration.version, '2.6.4');
+    const base = url.replace('0.0.0.0', '127.0.0.1') + '/api';
     const request = (path: string, body?: object, method = body ? 'POST' : 'GET') => fetch(base + path, {
       method,
+      redirect: 'error',
       headers: {
-        authorization: `Basic ${btoa('opencode:' + password)}`,
+        authorization: `Basic ${btoa('opencode:' + registration.password)}`,
         'content-type': 'application/json',
         'accept-encoding': 'identity',
       },
@@ -113,7 +103,7 @@ async function fixture() {
     });
     const api = async <T = unknown>(path: string, body?: object) => {
       const response = await request(path, body);
-      assert.ok(response.ok, `${mode} ${path} returned ${response.status}`);
+      assert.ok(response.ok, `${path} returned ${response.status}`);
       const result = await response.json() as { data: T };
       return result.data;
     };
@@ -138,18 +128,34 @@ async function fixture() {
       return response.json();
     };
     const history = (id: string) => api<Message[]>('/session/' + id + '/message?order=asc');
-    return { api, request, close, create, prompt, idle, interrupt, history };
+    const response = await request('/info');
+    assert.equal(response.status, 200);
+    const info = await response.json() as { pid: number; version: string };
+    assert.equal(info.pid, registration.pid);
+    assert.equal(info.version, registration.version);
+    assert.equal((await Bun.file(file).json() as typeof registration).id, registration.id);
+    const crash = async () => {
+      const current = await Bun.file(file).json() as typeof registration;
+      assert.equal(current.id, registration.id);
+      assert.equal(current.pid, info.pid);
+      process.kill(info.pid, 'SIGKILL');
+    };
+    return { api, request, create, prompt, idle, interrupt, history, crash, pid: info.pid, generation: registration.id };
   }
+
   async function close() {
-    model.stop();
-    await Promise.all([...servers].map(stop => stop()));
-    await rm(home, { recursive: true, force: true });
+    try {
+      await cli('service', 'stop');
+    } finally {
+      model.stop();
+      await rm(home, { recursive: true, force: true });
+    }
   }
-  return { model, start, close };
+  return { model, connect, close, cli };
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
-type Server = Awaited<ReturnType<Fixture['start']>>;
+type Server = Awaited<ReturnType<Fixture['connect']>>;
 
 interface Frame {
   id: string;
@@ -199,9 +205,14 @@ async function subscribe(server: Server) {
     events.filter(e => e.data.sessionID === id && e.type === 'session.' + type);
   const completed = (id: string, n: number) =>
     deadline(until(() => select(id, 'execution.succeeded').length >= n), 'execution terminal');
-  return { select, until, completed, close: () => reader.cancel() };
+  async function disconnected() {
+    for (;;) {
+      const result = await reader.read().catch(() => ({ done: true }));
+      if (result.done) return;
+    }
+  }
+  return { select, until, completed, disconnected, close: () => reader.cancel() };
 }
-
 
 async function check(name: string, run: (input: Fixture) => Promise<void>) {
   const input = await fixture();
@@ -214,8 +225,8 @@ async function check(name: string, run: (input: Fixture) => Promise<void>) {
   }
 }
 
-await check('interleaved sessions, two steers, auto and manual compaction', async ({ model, start }) => {
-  const server = await start();
+await check('interleaved sessions, two steers, auto and manual compaction', async ({ model, connect }) => {
+  const server = await connect();
   const stream = await subscribe(server);
   try {
     const a = await server.create();
@@ -272,9 +283,43 @@ await check('interleaved sessions, two steers, auto and manual compaction', asyn
   }
 });
 
+function identityTool(id: string) {
+  return tool(id, 'shell', { command: 'printf "%s" "$OPENCODE_SESSION_ID"', description: 'Read fixture identity' });
+}
+
+await check('native shell identity across concurrent, resumed and forked sessions', async ({ model, connect }) => {
+  const first = await connect();
+  const a = await first.create();
+  const b = await first.create();
+  const held = model.scriptHeldTurn([identityTool('a_tool')]);
+  await first.prompt(a, 'a');
+  await deadline(held.requested, 'first shell prompt');
+  model.scriptTurn([identityTool('b_tool')]);
+  model.scriptTurn([text('b_done')]);
+  await first.prompt(b, 'b');
+  await first.idle(b);
+  model.scriptTurn([text('a_done')]);
+  held.release();
+  await first.idle(a);
+  const next = await connect();
+  const fork = await next.api<{ id: string }>('/session/' + a + '/fork', {});
+  for (const [id, label] of [[fork.id, 'fork'], [a, 'resume']]) {
+    model.scriptTurn([identityTool(label)]);
+    model.scriptTurn([text('done')]);
+    await next.prompt(id, label);
+    await next.idle(id);
+  }
+  const results = model.requests().flatMap(r => r.toolResults.map(t => [t.toolCallId, t.content]));
+  for (const [call, session] of [['a_tool', a], ['b_tool', b], ['fork', fork.id], ['resume', a]]) {
+    const matching = results.filter(([id]) => id === call);
+    assert.ok(matching.length > 0);
+    assert.ok(matching.every(([, value]) => value === session));
+  }
+});
+
 for (const overlap of [false, true]) {
-  await check(overlap ? 'child report joins a newer prompt' : 'child report wakes idle parent', async ({ model, start }) => {
-    const server = await start();
+  await check(overlap ? 'child report joins a newer prompt' : 'child report wakes idle parent', async ({ model, connect }) => {
+    const server = await connect();
     const stream = await subscribe(server);
     const child = Promise.withResolvers<void>();
     const fresh = Promise.withResolvers<void>();
@@ -282,9 +327,12 @@ for (const overlap of [false, true]) {
     try {
       const root = await server.create();
       model.scriptTurn([tool('delegate', 'subagent', { agent: 'general', description: 'Exercise', prompt: 'child' })]);
-      for (let i = 0; i < (overlap ? 4 : 3); i++) {
+      for (let i = 0; i < (overlap ? 5 : 4); i++) {
         model.scriptTurn(async r => {
-          if (r.sessionIdHeader !== root) await child.promise;
+          if (r.sessionIdHeader !== root && !r.toolResults.length) {
+            await child.promise;
+            return [identityTool('child_shell')];
+          }
           if (r.lastUserText === 'fresh') {
             requested.resolve();
             await fresh.promise;
@@ -317,7 +365,9 @@ for (const overlap of [false, true]) {
         overlap ? ['msg_parent', 'msg_fresh', report.data.inboxID] : ['msg_parent', report.data.inboxID]);
       assert.equal(stream.select(root, 'execution.started').length, 2);
       assert.equal(stream.select(childID, 'execution.succeeded').length, 1);
-      assert.deepEqual(model.requests().filter(r => r.parentSessionIdHeader === root).map(r => r.sessionIdHeader), [childID]);
+      const childRequests = model.requests().filter(r => r.parentSessionIdHeader === root);
+      assert.deepEqual(childRequests.map(r => r.sessionIdHeader), [childID, childID]);
+      assert.deepEqual(childRequests[1].toolResults, [{ toolCallId: 'child_shell', content: childID }]);
       assert.equal(model.requests().at(-1)?.sessionIdHeader, root);
     } finally {
       child.resolve();
@@ -327,12 +377,10 @@ for (const overlap of [false, true]) {
   });
 }
 
-await check('shared native history, shell identity, point fork, tip fork and refork', async ({ model, start }) => {
-  const first = await start();
+await check('shared native history, shell identity, point fork, tip fork and refork', async ({ model, connect }) => {
+  const first = await connect();
   const id = await first.create();
-  model.scriptTurn([tool('shell_test', 'shell', {
-    command: 'printf "%s" "$OPENCODE_SESSION_ID"', description: 'Read fixture identity',
-  })]);
+  model.scriptTurn([identityTool('shell_test')]);
   model.scriptTurn([text('reply')]);
   await first.prompt(id, 'initial');
   await first.idle(id);
@@ -341,15 +389,15 @@ await check('shared native history, shell identity, point fork, tip fork and ref
   await first.api('/session/' + id + '/compact', { id: 'msg_compact' });
   await first.idle(id);
   const original = await first.history(id);
-  await first.close();
 
-  const external = await start();
+  const external = await connect();
+  assert.equal(external.generation, first.generation);
   model.scriptTurn([text('native')]);
   await external.prompt(id, 'external');
   await external.idle(id);
-  await external.close();
 
-  const server = await start();
+  const server = await connect();
+  assert.equal(server.generation, first.generation);
   const rows = await server.history(id);
   assert.deepEqual(rows.slice(0, original.length), original);
   assert.deepEqual(rows.map(r => r.type), [
@@ -373,107 +421,128 @@ await check('shared native history, shell identity, point fork, tip fork and ref
   await fork(full.id, full.copied, full.copied[4].id);
 });
 
-for (const action of ['interrupt', 'SIGKILL']) {
-  for (const cancel of [false, true]) {
-    await check(`${action}, ${cancel ? 'cancel' : 'retain'} pending steer`, async ({ model, start }) => {
-      let server = await start();
-      const id = await server.create();
-      const path = '/session/' + id;
-      const held = model.scriptHeldTurn([text('unused')]);
-      await server.prompt(id, 'inflight');
-      await deadline(held.requested, 'held prompt');
-      await server.prompt(id, 'stale');
-      if (action === 'interrupt') {
-        assert.deepEqual(await server.interrupt(id), { interrupted: true });
-      } else {
-        await server.close('SIGKILL');
-        server = await start();
-      }
-      held.release();
-      await server.idle(id);
-      const inbox = await server.api<{ id: string; sessionID: string }[]>(path + '/inbox');
-      assert.deepEqual(inbox.map(i => [i.sessionID, i.id]), [[id, 'msg_stale']]);
-      if (cancel) {
-        assert.equal((await server.request(path + '/inbox/msg_stale', undefined, 'DELETE')).status, 204);
-        assert.deepEqual(await server.api(path + '/inbox'), []);
-      }
-      model.scriptTurn([text('ok')]);
-      await server.prompt(id, 'fresh');
-      await server.idle(id);
-      const expected = cancel ? ['inflight', 'fresh'] : ['inflight', 'stale', 'fresh'];
-      assert.deepEqual(model.requests().map(r => r.userTexts), [['inflight'], expected]);
-    });
-  }
-}
-
-const repeats: string[] = [];
-for (const scenario of ['separate database', 'interrupt', 'live', 'SIGKILL', 'SIGKILL with inbox cleanup']) {
-  await check('service recovery, ' + scenario, async ({ model, start }) => {
-    const separate = scenario === 'separate database';
-    const database = separate ? 'control.db' : 'shared.db';
-    const service = await start('service', database);
-    const control = await service.create();
-    const native = model.scriptHeldTurn([text('unused')]);
-    await service.prompt(control, 'control');
-    assert.equal((await deadline(native.requested, 'native control')).sessionIdHeader, control);
-
-    const owner = await start();
-    const id = await owner.create();
+for (const cancel of [false, true]) {
+  await check(`interrupt, ${cancel ? 'cancel' : 'retain'} pending steer`, async ({ model, connect }) => {
+    const server = await connect();
+    const id = await server.create();
     const path = '/session/' + id;
-    const held = model.scriptHeldTurn([text('held')]);
-    await owner.prompt(id, 'original');
-    assert.equal((await deadline(held.requested, 'first request')).sessionIdHeader, id);
-    const live = separate || scenario === 'live';
-    const cleanup = scenario === 'SIGKILL with inbox cleanup';
-    if (cleanup) await owner.prompt(id, 'stale');
-    if (scenario === 'interrupt') {
-      assert.deepEqual(await owner.interrupt(id), { interrupted: true });
-      held.release();
-      await owner.idle(id);
-    } else if (!live) {
-      await owner.close('SIGKILL');
-      held.release();
-    }
-    if (cleanup) {
-      const replacement = await start();
-      assert.deepEqual(await replacement.interrupt(id), { interrupted: false });
-      assert.equal((await replacement.request(path + '/inbox/msg_stale', undefined, 'DELETE')).status, 204);
-      assert.deepEqual(await replacement.api(path + '/inbox'), []);
-    }
-    await service.close('SIGKILL');
-    native.release();
-    const recovered = Promise.withResolvers<void>();
-    for (let i = 0; i < 2; i++) {
-      model.scriptTurn(r => {
-        if (r.sessionIdHeader === control) recovered.resolve();
-        if (r.sessionIdHeader === id) model.scriptTurn([text('ok')]);
-        return [text('ok')];
-      });
-    }
-    const next = await start('service', database);
-    assert.equal((await next.request(path)).status, separate ? 404 : 200);
-    await deadline(recovered.promise, 'managed service recovery of native control');
-    await next.idle(control);
-    if (!separate) await next.idle(id);
-    const fresh = await next.create();
-    await next.prompt(fresh, 'fresh');
-    await next.idle(fresh);
+    const held = model.scriptHeldTurn([text('unused')]);
+    await server.prompt(id, 'inflight');
+    await deadline(held.requested, 'held prompt');
+    await server.prompt(id, 'stale');
+    assert.deepEqual(await server.interrupt(id), { interrupted: true });
     held.release();
-    if (live) await owner.idle(id);
-    const requests = (session: string) => model.requests().filter(r => r.sessionIdHeader === session);
-    assert.equal(requests(control).length, 2);
-    assert.match(requests(control)[1].lastUserText, /server restarted/);
-    assert.equal(requests(fresh).length, 1);
-    const owned = requests(id);
-    assert.ok(owned.length === 1 || owned.length === 2);
-    if (owned.length > 1) {
-      assert.equal(owned[1].userTexts[0], 'original');
-      assert.equal(owned[1].userTexts.includes('stale'), false);
-      assert.match(owned[1].lastUserText, /server restarted/);
-      repeats.push(scenario);
+    await server.idle(id);
+    const inbox = await server.api<{ id: string; sessionID: string }[]>(path + '/inbox');
+    assert.deepEqual(inbox.map(i => [i.sessionID, i.id]), [[id, 'msg_stale']]);
+    if (cancel) {
+      assert.equal((await server.request(path + '/inbox/msg_stale', undefined, 'DELETE')).status, 204);
+      assert.deepEqual(await server.api(path + '/inbox'), []);
     }
-    console.log(scenario, 'foreground model requests', owned.length);
+    model.scriptTurn([text('ok')]);
+    await server.prompt(id, 'fresh');
+    await server.idle(id);
+    const expected = cancel ? ['inflight', 'fresh'] : ['inflight', 'stale', 'fresh'];
+    assert.deepEqual(model.requests().map(r => r.userTexts), [['inflight'], expected]);
   });
 }
 
-assert.deepEqual(repeats, [], 'Managed service repeated externally owned work without a new user prompt');
+await check('CLI starts first, clients attach and disconnect during a live turn', async ({ model, connect, cli }) => {
+  const native = JSON.parse(await cli('api', 'get', '/api/info'));
+  const first = await connect();
+  assert.equal(first.pid, native.pid);
+  const id = await first.create();
+  const stream = await subscribe(first);
+  const held = model.scriptHeldTurn([text('original')]);
+  const followup = model.scriptHeldTurn([text('fresh')]);
+  try {
+    await first.prompt(id, 'original');
+    await deadline(held.requested, 'first request');
+    const second = await connect();
+    assert.equal(second.generation, first.generation);
+    assert.equal(second.pid, first.pid);
+    const active = JSON.parse(await cli('api', 'get', '/api/session/active'));
+    assert.equal(active.data[id].type, 'running');
+    held.release();
+    await stream.completed(id, 1);
+    assert.deepEqual(model.requests().map(r => r.userTexts), [['original']]);
+    await second.prompt(id, 'fresh');
+    await deadline(followup.requested, 'followup request');
+  } finally {
+    await stream.close();
+  }
+  const third = await connect();
+  assert.equal(third.generation, first.generation);
+  followup.release();
+  await third.idle(id);
+  assert.deepEqual(model.requests().map(r => r.userTexts), [['original'], ['original', 'fresh']]);
+});
+
+for (const steer of [false, true]) {
+  await check(`shared service SIGKILL ${steer ? 'with' : 'without'} pending steer`, async ({ model, connect }) => {
+    const first = await connect();
+    const id = await first.create();
+    const stream = await subscribe(first);
+    const held = model.scriptHeldTurn([text('unused')]);
+    const recovered = model.scriptHeldTurn([text('recovered')]);
+    await first.prompt(id, 'inflight');
+    await deadline(held.requested, 'first request');
+    if (steer) await first.prompt(id, 'pending');
+    await deadline(stream.until(e => e.type === 'session.inbox.delivered' && e.data.inboxID === 'msg_inflight'), 'delivery');
+    const lost = stream.disconnected();
+    await first.crash();
+    await deadline(lost, 'old event stream termination');
+    held.release();
+    const next = await connect();
+    assert.notEqual(next.generation, first.generation);
+    const request = await deadline(recovered.requested, 'native recovery');
+    assert.equal(request.sessionIdHeader, id);
+    assert.equal(request.userTexts[0], 'inflight');
+    assert.match(request.userTexts[1], /server restarted/);
+    assert.deepEqual(request.userTexts.slice(2), steer ? ['pending'] : []);
+    recovered.release();
+    await next.idle(id);
+    assert.deepEqual(await next.api('/session/' + id + '/inbox'), []);
+    const rows = await next.history(id);
+    const expected = steer ? ['msg_inflight', 'msg_pending'] : ['msg_inflight'];
+    assert.deepEqual(rows.filter(r => r.type === 'user').map(r => r.id), expected);
+    assert.equal(rows.filter(r => r.type === 'assistant').length, 1);
+    assert.equal(model.requests().length, 2);
+    const freshStream = await subscribe(next);
+    try {
+      model.scriptTurn([text('fresh')]);
+      await next.prompt(id, 'fresh');
+      await freshStream.completed(id, 1);
+      assert.deepEqual(freshStream.select(id, 'inbox.delivered').map(e => e.data.inboxID), ['msg_fresh']);
+      assert.equal(model.requests().length, 3);
+      assert.equal(model.requests()[2].lastUserText, 'fresh');
+    } finally {
+      await freshStream.close();
+    }
+  });
+}
+
+await check('an explicit interrupt survives a service restart', async ({ model, connect }) => {
+  const first = await connect();
+  const stopped = await first.create();
+  const control = await first.create();
+  const interrupted = model.scriptHeldTurn([text('unused')]);
+  await first.prompt(stopped, 'stopped');
+  await deadline(interrupted.requested, 'interruptible prompt');
+  assert.deepEqual(await first.interrupt(stopped), { interrupted: true });
+  interrupted.release();
+  await first.idle(stopped);
+
+  const active = model.scriptHeldTurn([text('unused')]);
+  const recovered = model.scriptHeldTurn([text('recovered')]);
+  await first.prompt(control, 'control');
+  await deadline(active.requested, 'control request');
+  await first.crash();
+  active.release();
+  const next = await connect();
+  assert.equal((await deadline(recovered.requested, 'control restart')).sessionIdHeader, control);
+  recovered.release();
+  await next.idle(control);
+  await next.idle(stopped);
+  assert.deepEqual(model.requests().map(r => r.sessionIdHeader), [stopped, control, control]);
+});
