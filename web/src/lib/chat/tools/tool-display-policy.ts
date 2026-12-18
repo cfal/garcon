@@ -17,6 +17,12 @@ function hasEmptyRequiredInput(tool: ToolUseChatMessage | undefined): boolean {
 	switch (tool?.type) {
 		case 'bash-tool-use':
 			return tool.command === '';
+		case 'glob-tool-use':
+		case 'grep-tool-use':
+			return tool.pattern === '';
+		case 'web-fetch-tool-use':
+			return tool.url === '';
+		case 'web-search-tool-use':
 		case 'claude-tool-search-tool-use':
 			return tool.query === '';
 		case 'claude-monitor-tool-use':
@@ -24,12 +30,13 @@ function hasEmptyRequiredInput(tool: ToolUseChatMessage | undefined): boolean {
 		case 'fx-shell-tool-use':
 			return tool.sessionId === '';
 		case 'fx-monitor-tool-use':
-			return (tool.action === 'start' && tool.command === '') || (tool.action === 'stop' && tool.id === '');
+			return (tool.action === 'start' && !tool.command) || (tool.action === 'stop' && !tool.id);
 		case 'fx-subagent-tool-use':
-			return (tool.action === 'message' && (tool.agent === '' || tool.message === ''))
-				|| (['stop', 'approve', 'deny'].includes(tool.action) && tool.agent === '');
+			return (tool.action === 'message' && (!tool.agent || !tool.message))
+				|| (tool.action === 'close' && !tool.agent && !tool.agents?.length)
+				|| (['stop', 'approve', 'deny'].includes(tool.action) && !tool.agent);
 		case 'fx-vision-tool-use':
-			return tool.focus === '';
+			return tool.focus === '' || (!tool.imageIds?.length && !tool.paths?.length);
 		case 'fx-install-skill-tool-use':
 			return tool.source === '';
 		case 'exec-tool-use':

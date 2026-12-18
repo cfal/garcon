@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { resolveDisplayRule, shouldRenderToolResult } from '$lib/chat/tools/tool-display-policy.js';
 import type { ToolDisplayRule } from '$lib/chat/tools/tool-display-contract.js';
-import { BashToolUseMessage, EditToolUseMessage, ExecToolUseMessage, ReadToolUseMessage, WriteToolUseMessage } from '$shared/chat-types';
+import {
+	BashToolUseMessage, EditToolUseMessage, ExecToolUseMessage, GlobToolUseMessage, GrepToolUseMessage,
+	ReadToolUseMessage, WebFetchToolUseMessage, WebSearchToolUseMessage, WriteToolUseMessage,
+} from '$shared/chat-types';
 
 describe('shouldRenderToolResult', () => {
 	it('hides empty success envelopes but keeps failures, attachments and explicit structured values', () => {
@@ -28,6 +31,23 @@ describe('shouldRenderToolResult', () => {
 			expect(shouldRenderToolResult({ input: { mode: 'inline' }, result }, {
 				content: { raw: 'Invalid arguments' }, isError: true,
 			}, tool)).toBe(true);
+		}
+	});
+
+	it('distinguishes an empty rejected search pattern from a tool without a pattern', () => {
+		const rule: ToolDisplayRule = { input: { mode: 'inline' }, result: { hidden: true } };
+		const failure = { content: 'Invalid search', isError: true };
+		for (const Search of [GlobToolUseMessage, GrepToolUseMessage]) {
+			expect(shouldRenderToolResult(rule, failure, new Search('', 'invalid', ''))).toBe(true);
+			expect(shouldRenderToolResult(rule, failure, new Search('', 'dynamic'))).toBe(false);
+		}
+	});
+
+	it('shows failures for empty web searches and fetches', () => {
+		const rule: ToolDisplayRule = { input: { mode: 'inline' }, result: { hidden: true } };
+		const failure = { content: 'Missing input', isError: true };
+		for (const tool of [new WebFetchToolUseMessage('', 'fetch', ''), new WebSearchToolUseMessage('', 'search', '')]) {
+			expect(shouldRenderToolResult(rule, failure, tool)).toBe(true);
 		}
 	});
 

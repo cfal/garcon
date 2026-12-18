@@ -1,6 +1,6 @@
 import * as m from '$lib/paraglide/messages.js';
 import type { ToolPayload } from '$lib/chat/tools/tool-display-contract.js';
-import { isEmptyToolResult, isPlainTextPart } from '$shared/tool-result-content';
+import { isEmptyToolResult, plainToolResultTextPart } from '$shared/tool-result-content';
 import { isRecord } from '$shared/json';
 
 interface ReadRangePayload {
@@ -75,9 +75,12 @@ function reportedResultBody(content: ToolPayload): string {
 	const text = typeof raw === 'string' ? raw : '';
 	if (rawOutput === undefined) {
 		if (text) return text;
-		if (Array.isArray(items) && items.every(isPlainTextPart)) {
-			const body = items.map(item => item.text).join('\n');
-			if (body) return body;
+		if (Array.isArray(items)) {
+			const parts = items.map(plainToolResultTextPart);
+			if (parts.every(part => part !== null)) {
+				const body = parts.map(part => part.text).join('\n');
+				if (body) return body;
+			}
 		}
 		return extractContentString(content);
 	}

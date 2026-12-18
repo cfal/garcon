@@ -290,6 +290,19 @@ describe('ChatToolEventRenderer', () => {
 		new BashToolUseMessage('', 'invalid-bash', ''),
 		new ClaudeToolSearchToolUseMessage('', 'invalid-search', ''),
 		new ClaudeMonitorToolUseMessage('', 'invalid-monitor', ''),
+		new FxMonitorToolUseMessage('', 'fx-monitor-start', 'start'),
+		new FxMonitorToolUseMessage('', 'fx-monitor-stop', 'stop'),
+		new FxSubagentToolUseMessage('', 'fx-missing-agent', 'message', undefined, undefined, 'Inspect'),
+		new FxSubagentToolUseMessage('', 'fx-missing-message', 'message', 'reviewer'),
+		new FxSubagentToolUseMessage('', 'fx-subagent-stop', 'stop'),
+		new FxSubagentToolUseMessage('', 'fx-subagent-approve', 'approve'),
+		new FxSubagentToolUseMessage('', 'fx-subagent-deny', 'deny'),
+		new FxSubagentToolUseMessage('', 'fx-subagent-close', 'close', undefined, []),
+		new FxVisionToolUseMessage('', 'fx-vision-no-images', 'Read caption', [], []),
+		new GlobToolUseMessage('', 'invalid-glob', ''),
+		new GrepToolUseMessage('', 'invalid-grep', ''),
+		new WebFetchToolUseMessage('', 'invalid-fetch', ''),
+		new WebSearchToolUseMessage('', 'missing-query', ''),
 		new UpdatePlanToolUseMessage('', 'invalid-plan', [{ content: 'Check', status: 'pending' }]),
 		new BackgroundTaskToolUseMessage('', 'missing-task', 'status', 'job-1'),
 		new AgentMessageToolUseMessage('', 'failed-send', 'agent-2', 'Hello'),
@@ -302,7 +315,7 @@ describe('ChatToolEventRenderer', () => {
 		const diagnostic = 'Invalid arguments for tool "synthetic"\nReceived arguments:\n{"invalid":.5}';
 		const { container } = render(ChatToolEventRenderer, {
 			toolMessage, mode: 'result',
-			toolResult: { content: { items: [{ type: 'text', text: diagnostic }] }, isError: true },
+			toolResult: { content: { items: [{ type: 'content', content: { type: 'text', text: diagnostic } }] }, isError: true },
 			autoExpandTools: true,
 		});
 		expect(screen.getByText('Error')).toBeTruthy();
