@@ -307,31 +307,29 @@ fn proxy_runtime(
 }
 
 #[tokio::test(start_paused = true)]
-async fn discovery_prewarms_then_only_an_idle_turn_replaces_the_route() {
+async fn shared_service_rejects_explicit_proxies_before_launch_and_on_cached_admission() {
     LocalSet::new()
         .run_until(async {
-            let mut first = ScriptedEndpoint::new();
-            let mut next = InstanceFixture::new(true);
-            Rc::get_mut(&mut next.instance).unwrap().applied_proxy = ProviderProxyPolicy::Direct;
-            let (runtime, mut reads) = proxy_runtime(&first.instance, &next);
-            let discovery = spawn_local({
-                let runtime = runtime.clone();
-                async move { runtime.get_models().await }
-            });
-            reads
-                .recv()
-                .await
-                .unwrap()
-                .send(Default::default())
-                .unwrap();
-            first
-                .request(OpenCodeRequest::ProviderList)
-                .await
-                .success(json!({"all":[],"connected":[]}));
-            discovery.await.unwrap();
-            runtime.endpoint.turn_admission_started();
-            let acquire = || runtime.ensure(Acquisition::Turn(AbortSignal::new()));
-            let (same, ()) = tokio::join!(acquire(), async {
+            let first = InstanceFixture::new(true);
+            let next = InstanceFixture::new(true);
+            let (runtime, mut reads) = proxy_runtime(&first, &next);
+            for policy in [
+                ProviderProxyPolicy::Direct,
+                ProviderProxyPolicy::Custom {
+                    http_proxy: Some("http://proxy.example".into()),
+                    https_proxy: None,
+                    no_proxy: String::new(),
+                },
+            ] {
+                let (result, ()) = tokio::join!(
+                    runtime.ensure(Acquisition::Turn(AbortSignal::new())),
+                    async { reads.recv().await.unwrap().send(policy).unwrap() }
+                );
+                assert!(result.err().unwrap().to_string().contains("Inherit"));
+                assert!(runtime.instance().is_none());
+                assert!(!runtime.is_temporarily_unavailable());
+            }
+            let (client, ()) = tokio::join!(runtime.get_client(), async {
                 reads
                     .recv()
                     .await
@@ -339,33 +337,23 @@ async fn discovery_prewarms_then_only_an_idle_turn_replaces_the_route() {
                     .send(Default::default())
                     .unwrap();
             });
-            assert!(Rc::ptr_eq(&same.unwrap(), &first.instance.instance));
+            assert!(Rc::ptr_eq(&client.unwrap(), &first.instance.client));
             runtime.endpoint.request_started();
-            assert!(Rc::ptr_eq(
-                &acquire().await.unwrap(),
-                &first.instance.instance
-            ));
+            let (result, ()) = tokio::join!(
+                runtime.ensure(Acquisition::Turn(AbortSignal::new())),
+                async {
+                    reads
+                        .recv()
+                        .await
+                        .unwrap()
+                        .send(ProviderProxyPolicy::Direct)
+                        .unwrap()
+                }
+            );
             runtime.endpoint.request_finished();
-            assert!(reads.try_recv().is_err());
-            let (busy, ()) = tokio::join!(acquire(), async {
-                let lookup = reads.recv().await.unwrap();
-                runtime.endpoint.turn_admission_started();
-                lookup.send(ProviderProxyPolicy::Direct).unwrap();
-            });
-            runtime.endpoint.turn_admission_finished();
-            assert!(Rc::ptr_eq(&busy.unwrap(), &first.instance.instance));
-            let (changed, ()) = tokio::join!(acquire(), async {
-                reads
-                    .recv()
-                    .await
-                    .unwrap()
-                    .send(ProviderProxyPolicy::Direct)
-                    .unwrap();
-            });
-            runtime.endpoint.turn_admission_finished();
-            assert!(Rc::ptr_eq(&changed.unwrap(), &next.instance));
-            assert_eq!(first.instance.closed.get(), 1);
-            assert!(reads.try_recv().is_err());
+            assert!(result.err().unwrap().to_string().contains("Inherit"));
+            assert!(Rc::ptr_eq(&runtime.instance().unwrap(), &first.instance));
+            assert_eq!(first.closed.get(), 0);
             runtime.shutdown().await;
         })
         .await;

@@ -118,6 +118,20 @@ pub(super) fn closed() -> Box<dyn Error> {
     error("Error", "OpenCode runtime is shutting down")
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "The shared OpenCode service cannot enforce Garcon's Direct or Custom proxy. Select Inherit to use the service's proxy settings."
+)]
+struct UnsupportedServiceProxy;
+
+fn require_service_proxy(policy: &ProviderProxyPolicy) -> ExecutorResult<()> {
+    if matches!(policy, ProviderProxyPolicy::Inherit) {
+        Ok(())
+    } else {
+        Err(UnsupportedServiceProxy.into())
+    }
+}
+
 impl OpenCodeRuntime {
     pub fn new(options: OpenCodeRuntimeOptions) -> Rc<Self> {
         Self::new_with_process_tracker(
@@ -683,28 +697,23 @@ impl OpenCodeRuntime {
             .await
     }
 
-    async fn refresh_proxy(
-        &self,
-        acquisition: Acquisition,
-    ) -> ExecutorResult<Option<ProviderProxyPolicy>> {
+    async fn check_cached_proxy(&self, acquisition: Acquisition) -> ExecutorResult<()> {
         if self.is_shutting_down() {
             return Err(closed());
         }
-        let (admissions, signal, timeout) = match acquisition {
-            Acquisition::Control => return Ok(None),
-            Acquisition::Discovery => (0, None, self.options.model_discovery_timeout),
-            Acquisition::Query(signal) => (0, Some(signal), self.options.startup_timeout),
-            Acquisition::Turn(signal) => (1, Some(signal), self.options.startup_timeout),
+        let (signal, timeout) = match acquisition {
+            Acquisition::Control => return Ok(()),
+            Acquisition::Discovery => (None, self.options.model_discovery_timeout),
+            Acquisition::Query(signal) | Acquisition::Turn(signal) => {
+                (Some(signal), self.options.startup_timeout)
+            }
         };
         if let Some(signal) = &signal {
             signal.throw_if_aborted()?;
         }
         let Some(instance) = self.instance() else {
-            return Ok(None);
+            return Ok(());
         };
-        if !self.idle.can_retire_instance(self, admissions) {
-            return Ok(None);
-        }
         let generation = self.generation();
         let reader = self.options.proxy.clone();
         let resolved = with_abortable_timeout(
@@ -721,7 +730,7 @@ impl OpenCodeRuntime {
             signal.throw_if_aborted()?;
         }
         if generation != self.generation() || self.assert_instance_current(&instance).is_err() {
-            return Ok(None);
+            return Ok(());
         }
         if let Some(outcome) = instance
             .server
@@ -730,22 +739,16 @@ impl OpenCodeRuntime {
             .and_then(FutureExt::now_or_never)
         {
             self.handle_server_termination(&instance, outcome);
-            return Ok(None);
+            return Ok(());
         }
-        let proxy = resolved?;
-        if proxy == instance.applied_proxy || !self.idle.can_retire_instance(self, admissions) {
-            return Ok(None);
-        }
-        self.models.invalidate();
-        self.close_instance();
-        Ok(Some(proxy))
+        require_service_proxy(&resolved?)
     }
 
     async fn ensure_unlocked(
         self: &Rc<Self>,
         acquisition: Acquisition,
     ) -> ExecutorResult<Rc<OpenCodeInstance>> {
-        let proxy = self.refresh_proxy(acquisition).await?;
+        self.check_cached_proxy(acquisition).await?;
         let pending = match &self.state.borrow().server {
             ServerState::Running(instance) => return Ok(instance.clone()),
             ServerState::Starting { startup, .. } => Some(startup.clone()),
@@ -780,8 +783,10 @@ impl OpenCodeRuntime {
         let runtime = self.clone();
         spawn_local(async move {
             test_fault::maybe_panic("opencode.startup");
-            let result = runtime.start_instance(&signal, proxy).await;
-            if let Err(failure) = &result {
+            let result = runtime.start_instance(&signal).await;
+            if let Err(failure) = &result
+                && error_of::<UnsupportedServiceProxy>(failure.as_ref()).is_none()
+            {
                 let reason = failure.to_string();
                 if runtime.mark_temporarily_unavailable(reason.clone(), None) {
                     runtime.logger.warn(
@@ -799,7 +804,6 @@ impl OpenCodeRuntime {
     async fn start_instance(
         self: &Rc<Self>,
         signal: &AbortSignal,
-        proxy: Option<ProviderProxyPolicy>,
     ) -> ExecutorResult<Rc<OpenCodeInstance>> {
         let available = !self.options.requires_executable || self.find_executable().await;
         if self.is_shutting_down() || signal.aborted() {
@@ -817,12 +821,9 @@ impl OpenCodeRuntime {
                 let provider_signal = signal.clone();
                 tracker.track(
                     move || async move {
-                        let policy = match proxy {
-                            Some(value) => value,
-                            None => {
-                                launch_proxy(None, reader.as_ref(), provider_signal.token()).await?
-                            }
-                        };
+                        let policy =
+                            launch_proxy(None, reader.as_ref(), provider_signal.token()).await?;
+                        require_service_proxy(&policy)?;
                         provider_signal.throw_if_aborted()?;
                         if runtime
                             .upgrade()
