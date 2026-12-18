@@ -115,10 +115,15 @@ impl CodexAuthStatusResolver {
         }
     }
 
-    pub(crate) fn start(&self) {
-        if self.pending.reopen() {
+    pub(crate) fn start(&self) -> ExecutorResult<()> {
+        if self.pending.is_closed() {
+            if !self.pending.is_empty() {
+                return Err("Codex authentication probes are still shutting down.".into());
+            }
             self.lifetime.take();
+            self.pending.reopen();
         }
+        Ok(())
     }
 
     pub(crate) async fn stop(&self) {
@@ -274,7 +279,7 @@ async fn resolve_codex_auth_status(
     if normalized.contains("logged in using chatgpt") {
         return Ok(CodexAuthStatus::new(
             Kind::Chatgpt,
-            read_auth_label(config).await,
+            read_auth_label(config, pending).await,
         ));
     }
     if configured_key {
@@ -282,7 +287,7 @@ async fn resolve_codex_auth_status(
     }
     Ok(CodexAuthStatus::new(
         Kind::Unknown,
-        read_auth_label(config).await,
+        read_auth_label(config, pending).await,
     ))
 }
 
@@ -372,10 +377,14 @@ fn effective_codex_environment(
     Ok(env)
 }
 
-async fn read_auth_label(config: &CodexConfig) -> String {
+async fn read_auth_label(config: &CodexConfig, pending: &TaskTracker) -> String {
     let read = async {
         let path = path::join(&[&config.home().ok()?, "auth.json"]);
-        let content = tokio::fs::read(&path).await.ok()?;
+        let content = pending
+            .spawn_blocking(move || std::fs::read(path))
+            .await
+            .ok()?
+            .ok()?;
         let auth: Opaque = from_str(&String::from_utf8_lossy(&content)).ok()?;
         let token = auth["tokens"]["id_token"].as_str()?;
         let payload = token.split('.').nth(1)?.split('=').next()?;

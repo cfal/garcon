@@ -263,9 +263,7 @@ fn create_integration(
             let runtime = runtime.clone();
             let auth = auth_status.clone();
             move || {
-                auth.start();
-                runtime.start_purge_timer();
-                async { Ok(()) }.boxed_local()
+                std::future::ready(auth.start().map(|()| runtime.start_purge_timer())).boxed_local()
             }
         })),
         stop: Some(Box::new({

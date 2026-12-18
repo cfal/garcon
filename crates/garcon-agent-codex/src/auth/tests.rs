@@ -339,6 +339,30 @@ async fn a_failed_retry_clears_the_timeout_and_remains_retryable() {
 }
 
 #[tokio::test]
+async fn restart_is_refused_until_the_previous_probe_drains() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = ProbeFixture::new(Duration::from_secs(5));
+            fixture.set_mode("hang");
+            let mut previous = pin!(fixture.refresh());
+            assert!(futures::poll!(&mut previous).is_pending());
+            let mut stopping = pin!(fixture.resolver.stop());
+            assert!(futures::poll!(&mut stopping).is_pending());
+
+            assert!(fixture.resolver.start().is_err());
+            fixture.set_mode("ready");
+            assert!(previous.await.is_err());
+            tokio::time::timeout(Duration::from_secs(3), stopping)
+                .await
+                .unwrap();
+            fixture.resolver.start().unwrap();
+            assert_eq!(fixture.refresh().await.unwrap().kind, CodexAuthKind::ApiKey);
+            fixture.resolver.stop().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn cancellation_only_aborts_the_waiter_and_preserves_the_cache() {
     tokio::task::LocalSet::new()
         .run_until(async {
