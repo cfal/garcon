@@ -40,14 +40,13 @@ fn chat(settings: AgentSettingsEnvelope) -> AgentChatReference {
 #[test]
 fn composes_the_provider_facets_without_reading_environment_during_construction() {
     let root = tempfile::tempdir().unwrap();
-    let class = OpenCodeAgentIntegration;
+    let definition = OpenCodeAgentIntegration;
     let environment = Rc::new(Environment::default());
-    let mut host = conformance_host(class.integration_id(), root.path()).unwrap();
+    let mut host = conformance_host(definition.integration_id(), root.path()).unwrap();
     host.environment = environment.clone();
-    let integration = class.create(host);
+    let integration = definition.create(host);
 
-    assert_eq!(class.integration_id(), "opencode");
-    assert_eq!(class.api_version(), 5);
+    assert_eq!(definition.integration_id(), "opencode");
     assert_eq!(integration.descriptor.id, "opencode");
     assert!(integration.native_history_import.is_some());
     assert!(integration.native_sessions.is_some());
@@ -65,8 +64,9 @@ fn composes_the_provider_facets_without_reading_environment_during_construction(
 #[tokio::test]
 async fn preserves_version_1_settings_and_native_session_envelopes() {
     let root = tempfile::tempdir().unwrap();
-    let class = OpenCodeAgentIntegration;
-    let integration = class.create(conformance_host(class.integration_id(), root.path()).unwrap());
+    let definition = OpenCodeAgentIntegration;
+    let integration =
+        definition.create(conformance_host(definition.integration_id(), root.path()).unwrap());
     let settings = integration.settings.defaults().unwrap();
     assert_eq!(
         serde_json::to_value(&settings).unwrap(),

@@ -41,7 +41,6 @@ use garcon_ledger::{
         LedgerRow, LedgerRowData, RunOrigin, RunOutcome, TranscriptView, TranscriptViewId,
     },
     service::{TranscriptCommitWork, TranscriptLedgerService, TranscriptNoticeInput},
-    sqlite_operations::LedgerResult,
     store::{InitializeViewInput, LedgerKey, TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
 };
@@ -403,7 +402,7 @@ impl TranscriptViewAdoption for CurrentView {
         &'a self,
         key: &'a LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+    ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
         Box::pin(async move {
             if let Some(signal) = signal {
                 signal.check()?;

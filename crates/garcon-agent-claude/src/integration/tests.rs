@@ -8,7 +8,7 @@ use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     host::{AgentEnvironmentReader, AgentHost},
-    integration::AgentIntegrationClass,
+    integration::AgentIntegrationDefinition,
     native_fork::{AgentNativeForkOutcome, AgentNativeForkRequest},
     native_history::{AgentHistoryImport, AgentHistoryImportRequest},
     resources::ExecutorResult,
@@ -73,12 +73,11 @@ async fn integration_conforms_without_environment_access_during_construction() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let environment = Rc::new(Environment::default());
-            let class = ClaudeAgentIntegration;
-            let integration = class.create(host(root.path(), environment.clone()));
+            let definition = ClaudeAgentIntegration;
+            let integration = definition.create(host(root.path(), environment.clone()));
             assert!(environment.reads.borrow().is_empty());
             run_agent_integration_conformance(AgentIntegrationConformanceOptions {
-                integration_id: class.integration_id(),
-                api_version: class.api_version(),
+                integration_id: definition.integration_id(),
                 integration: &integration,
             })
             .await

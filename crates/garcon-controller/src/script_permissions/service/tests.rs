@@ -476,7 +476,7 @@ async fn pin_preserves_approvals_but_disabling_and_reenabling_scripts_retires_th
 
             let workspace = service.workspace().unwrap();
             f.settings
-                .set_pinned(f.id.to_string(), true, |_| true)
+                .set_pinned_with_authority(f.id.to_string(), true, |_| true, None)
                 .await
                 .unwrap();
             let pinned = service.workspace().unwrap();

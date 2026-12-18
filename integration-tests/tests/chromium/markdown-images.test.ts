@@ -320,11 +320,25 @@ test('opens remote thumbnails in the image viewer with mouse, keyboard, and mobi
       await expectDecodedImage(expandedImage);
       expect(await expandedImage.getAttribute('src')).not.toBe(thumbnailSource);
       await browserExpect(dialog.getByRole('button', { name: 'Fit to window (0)', exact: true })).toBeVisible();
+      await browserExpect(expandedImage).toBeVisible();
       const beforeZoom = await expandedImage.boundingBox();
       await dialog.getByRole('button', { name: 'Zoom in (+)', exact: true }).click();
       await browserExpect.poll(async () => (await expandedImage.boundingBox())!.width).toBeGreaterThan(beforeZoom!.width);
       if (activation === 'click') {
         await page.screenshot({ path: join(artifactDirectory, 'markdown-image-viewer-desktop.png') });
+        await dialog.getByRole('button', { name: 'Fit to window (0)', exact: true }).click();
+        const viewport = dialog.locator('[data-workspace-scroll-region="primary"]');
+        await viewport.evaluate(element => {
+          Object.assign(element.style, { flex: 'none', width: '600.75px', height: '406.75px', zoom: '0.8' });
+        });
+        await browserExpect.poll(() => viewport.evaluate(async element => {
+          for (let frame = 0; frame < 4; frame++) {
+            await new Promise(requestAnimationFrame);
+            if (element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight) return false;
+          }
+          return true;
+        })).toBe(true);
+        await browserExpect(expandedImage).toBeVisible();
       }
       await page.keyboard.press('Escape');
       await browserExpect(dialog).toHaveCount(0);
@@ -348,8 +362,9 @@ test('opens remote thumbnails in the image viewer with mouse, keyboard, and mobi
     await thumbnail.click();
     const mobileImage = page.getByRole('img', { name: 'capture.png', exact: true });
     await expectDecodedImage(mobileImage);
+    await browserExpect(mobileImage).toBeVisible();
     await browserExpect(page.getByRole('button', { name: 'Fit to window (0)', exact: true })).toBeVisible();
     await page.screenshot({ path: join(artifactDirectory, 'markdown-image-viewer-mobile.png') });
     assertNoBrowserErrors();
-  }, undefined, { executionBackend: 'remote-controller-dials', projectRoots: 'separate' });
+  }, undefined, { classicScrollbars: true, executionBackend: 'remote-controller-dials', projectRoots: 'separate' });
 }, 180_000);

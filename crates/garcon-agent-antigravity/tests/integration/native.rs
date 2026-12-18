@@ -12,7 +12,7 @@ use garcon_contract::{
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
-    integration::{AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_fork::{AgentNativeForkOutcome, AgentNativeForkRequest},
     native_history::{AgentHistoryImportRequest, AgentImportedTranscriptRow},
     producer::AgentEstablishedSession,

@@ -8,7 +8,6 @@ use garcon_contract::{
 use garcon_interface::{
     execution::AgentPrepareProjectPathUpdateRequest,
     execution_runtime::{ExecutionRuntimeApi, ExecutorAvailability, ExecutorServices},
-    integration::AGENT_INTEGRATION_API_VERSION,
     services::{AgentGenerationModel, AgentLiteralExecution},
     terminals::TerminalAuthority,
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
@@ -143,7 +142,6 @@ async fn assert_conforms(executor: &dyn ExecutionRuntimeApi) -> Vec<Reported> {
         }
         run_agent_integration_conformance(AgentIntegrationConformanceOptions {
             integration_id: id,
-            api_version: AGENT_INTEGRATION_API_VERSION,
             integration: &integration,
         })
         .await

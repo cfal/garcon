@@ -63,6 +63,7 @@ use garcon_execution::{
     },
     types::ChatExecutionCommands,
 };
+use garcon_interface::resources::ExecutorResult;
 use garcon_interface::{
     execution_runtime::ExecutionRuntimeApi,
     native_history::AgentImportedTranscriptRow,
@@ -76,7 +77,6 @@ use garcon_ledger::{
     producer_lease::ProducerLease,
     reload::{TranscriptReloadOptions, TranscriptReloadService, TranscriptReloadServiceOptions},
     service::{TranscriptLedgerService, TranscriptNoticeInput},
-    sqlite_operations::LedgerResult,
     store::{
         InitializeViewInput, LedgerPin, StageViewInput, TranscriptLedgerStore, TranscriptWatermark,
     },
@@ -92,7 +92,7 @@ use crate::{
 };
 
 use super::{
-    Controller, ControllerResources, ControllerTestHooks, bind_listener, config,
+    Controller, ControllerOptions, ControllerResources, bind_listener, config, for_test,
     hold_metadata_repair,
 };
 use provider::{AGENT, Local, MODEL, Provider, session, settings};
@@ -103,11 +103,11 @@ const RESULT_AT: &str = "2030-01-01T00:01:00.000Z";
 const WAIT: Duration = Duration::from_secs(10);
 const START: &str = "<garcon-start-agent ref=\"task\" agent=\"test\" model=\"synthetic-model\" title=\"Synthetic task\">Synthetic task.</garcon-start-agent>";
 
-fn fixture_writer(store: &TranscriptLedgerStore, chat: &str) -> LedgerResult<LedgerPin> {
+fn fixture_writer(store: &TranscriptLedgerStore, chat: &str) -> ExecutorResult<LedgerPin> {
     Ok(store.pin_installed(&store.capture_chat_key(chat)?)?)
 }
 
-fn fixture_rows(store: &TranscriptLedgerStore, chat: &str) -> LedgerResult<Vec<LedgerRow>> {
+fn fixture_rows(store: &TranscriptLedgerStore, chat: &str) -> ExecutorResult<Vec<LedgerRow>> {
     let _pin = fixture_writer(store, chat)?;
     store.current_rows(chat)
 }
@@ -115,7 +115,7 @@ fn fixture_rows(store: &TranscriptLedgerStore, chat: &str) -> LedgerResult<Vec<L
 fn fixture_watermark(
     store: &TranscriptLedgerStore,
     chat: &str,
-) -> LedgerResult<TranscriptWatermark> {
+) -> ExecutorResult<TranscriptWatermark> {
     let _pin = fixture_writer(store, chat)?;
     store.high_watermark(chat)
 }
@@ -130,14 +130,14 @@ async fn probe_fixture_writer(store: &Rc<TranscriptLedgerStore>, chat: &str) -> 
     store.probe_existing_pinned(&key).await.unwrap().unwrap()
 }
 
-async fn start_with_hooks(
+async fn start_local_fixture(
     config: ServerConfig,
     local: Rc<dyn ExecutionRuntimeApi>,
-    hooks: ControllerTestHooks,
+    transport: Option<crate::telegram::TelegramTransport>,
 ) -> Controller {
-    Controller::start_with_test_hooks(config, Some(local), hooks)
-        .await
-        .unwrap()
+    let mut options = for_test(ControllerOptions::with_local_runtime(config, local));
+    options.telegram_transport = transport;
+    Controller::start_with(options).await.unwrap()
 }
 
 struct Fixture {
@@ -155,14 +155,18 @@ impl Fixture {
         Self::open_using(with_session, Rc::new(Provider::default())).await
     }
 
-    async fn open_with_hooks(with_session: bool, hooks: ControllerTestHooks) -> Self {
-        Self::open_with_resources(
+    async fn open_with_telegram(
+        with_session: bool,
+        transport: crate::telegram::TelegramTransport,
+    ) -> Self {
+        Self::open_configured(
             tempfile::tempdir().unwrap(),
             with_session,
             Rc::new(Provider::default()),
             None,
             None,
-            ControllerResources::with_test_hooks(hooks),
+            ControllerResources::default(),
+            Some(transport),
         )
         .await
     }
@@ -209,8 +213,29 @@ impl Fixture {
         with_session: bool,
         provider: Rc<Provider>,
         target: Option<(&Rc<Provider>, &str)>,
+        phases: Option<&mut WatchdogPhases>,
+        resources: ControllerResources,
+    ) -> Self {
+        Self::open_configured(
+            root,
+            with_session,
+            provider,
+            target,
+            phases,
+            resources,
+            None,
+        )
+        .await
+    }
+
+    async fn open_configured(
+        root: tempfile::TempDir,
+        with_session: bool,
+        provider: Rc<Provider>,
+        target: Option<(&Rc<Provider>, &str)>,
         mut phases: Option<&mut WatchdogPhases>,
         resources: ControllerResources,
+        transport: Option<crate::telegram::TelegramTransport>,
     ) -> Self {
         let mut config = config(root.path());
         config.bind_address = "127.0.0.1".into();
@@ -236,15 +261,12 @@ impl Fixture {
         } else {
             Rc::new(local)
         };
-        let controller = Box::pin(Controller::start_with_resources(
-            config,
-            async move |_| Ok(Some(local)),
-            resources,
-            Rc::new(create_logger("server")),
-            bind_listener,
-        ))
-        .await
-        .unwrap();
+        let mut options = ControllerOptions::with_local_runtime(config, local);
+        options.resources = resources;
+        options.telegram_transport = transport;
+        let controller = Box::pin(Controller::start_with(for_test(options)))
+            .await
+            .unwrap();
         if let Some(phases) = phases.as_deref_mut() {
             phases.enter("write and flush fixture registry");
         }
@@ -322,19 +344,19 @@ impl Fixture {
         &self.controller.chats().execution.runtime.coordinator
     }
 
-    fn rows(&self, chat: &str) -> LedgerResult<Vec<LedgerRow>> {
+    fn rows(&self, chat: &str) -> ExecutorResult<Vec<LedgerRow>> {
         fixture_rows(&self.store, chat)
     }
 
-    fn watermark(&self, chat: &str) -> LedgerResult<TranscriptWatermark> {
+    fn watermark(&self, chat: &str) -> ExecutorResult<TranscriptWatermark> {
         fixture_watermark(&self.store, chat)
     }
 
     fn with_writer<T>(
         &self,
         chat: &str,
-        operation: impl FnOnce() -> LedgerResult<T>,
-    ) -> LedgerResult<T> {
+        operation: impl FnOnce() -> ExecutorResult<T>,
+    ) -> ExecutorResult<T> {
         let _pin = fixture_writer(&self.store, chat)?;
         operation()
     }
@@ -343,10 +365,11 @@ impl Fixture {
         &self,
         view: &TranscriptViewId,
         client_message_id: &str,
-    ) -> LedgerResult<Option<LedgerRow>> {
+    ) -> ExecutorResult<Option<LedgerRow>> {
         self.with_writer(CHAT, || {
             self.store
                 .find_submission_row(CHAT, view, client_message_id)
+                .map_err(Into::into)
         })
     }
 
@@ -379,11 +402,11 @@ impl Fixture {
         chat: &str,
         view: &TranscriptViewId,
         rows: &[LedgerRowDraft],
-    ) -> LedgerResult<Vec<LedgerRow>> {
+    ) -> ExecutorResult<Vec<LedgerRow>> {
         self.with_writer(chat, || self.store.append(chat, view, rows))
     }
 
-    fn producer(&self) -> LedgerResult<Rc<ProducerLease>> {
+    fn producer(&self) -> ExecutorResult<Rc<ProducerLease>> {
         self.with_writer(CHAT, || self.ledger.open_producer(CHAT, AGENT))
     }
 
@@ -404,7 +427,7 @@ impl Fixture {
         assert_eq!(log, checkpointed);
     }
 
-    async fn replace_view(&self, input: StageViewInput<'_>) -> LedgerResult<TranscriptView> {
+    async fn replace_view(&self, input: StageViewInput<'_>) -> ExecutorResult<TranscriptView> {
         let key = self.store.capture_chat_key(CHAT)?;
         let mut staged = self
             .store

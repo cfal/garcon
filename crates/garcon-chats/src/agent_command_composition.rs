@@ -10,12 +10,12 @@ use garcon_contract::{
     garcon_ticket_command::GarconTicketCommand,
     settings::{AgentCommandsFeatureSettings, RemoteExecutionDefaults},
 };
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
 use garcon_ledger::{
     contracts::TranscriptViewId,
     garcon_command_publication::GarconCommandDispatch,
     service::{TranscriptLedgerService, TranscriptNoticeInput},
-    sqlite_operations::LedgerResult,
     store::{LedgerKey, LedgerKeyError, LedgerPin, TranscriptLedgerStore, WritablePinError},
 };
 use tokio_util::task::TaskTracker;
@@ -47,8 +47,11 @@ use crate::{
 };
 
 pub trait AgentTicketCommands {
-    fn request(&self, source: AgentCommandSource, command: GarconTicketCommand)
-    -> LedgerResult<()>;
+    fn request(
+        &self,
+        source: AgentCommandSource,
+        command: GarconTicketCommand,
+    ) -> ExecutorResult<()>;
     fn discard_source(&self, chat_id: &str);
     fn shutdown(&self);
 }
@@ -94,7 +97,7 @@ impl AgentCommandNotices for AgentCommandLedgerNotices {
         Box::pin(self.store.probe_existing_writable_pinned(key))
     }
 
-    fn existing_current_view(&self, chat_id: &str) -> LedgerResult<Option<TranscriptViewId>> {
+    fn existing_current_view(&self, chat_id: &str) -> ExecutorResult<Option<TranscriptViewId>> {
         Ok(self
             .store
             .existing_current_view(chat_id)?
@@ -106,7 +109,7 @@ impl AgentCommandNotices for AgentCommandLedgerNotices {
         chat_id: &str,
         view_id: &TranscriptViewId,
         notice: AgentCommandNotice,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         self.service.append_notice(
             chat_id,
             view_id,
@@ -141,7 +144,7 @@ pub struct AgentCommandComposition {
 }
 
 impl AgentCommandComposition {
-    pub fn initialize(&self, options: AgentCommandCompositionOptions) -> LedgerResult<()> {
+    pub fn initialize(&self, options: AgentCommandCompositionOptions) -> ExecutorResult<()> {
         if self.controllers.get().is_some() {
             return Err("Agent command controllers are already initialized".into());
         }
@@ -232,7 +235,7 @@ impl AgentCommandComposition {
         self.legacy_usage.observe(input);
     }
 
-    pub fn dispatch(&self, input: GarconCommandDispatch<'_>) -> LedgerResult<()> {
+    pub fn dispatch(&self, input: GarconCommandDispatch<'_>) -> ExecutorResult<()> {
         self.observe_legacy_usage(&input);
         let ready = |message| self.controllers.get().ok_or(message);
         match input {
@@ -329,7 +332,7 @@ impl AgentCommandComposition {
         &self,
         chat_id: &str,
         entry: ServerControlInput,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         let Some(receipt) = entry.receipt else {
             return Ok(());
         };

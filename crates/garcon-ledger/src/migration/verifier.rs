@@ -374,8 +374,16 @@ fn compare_lookups(
     compare(
         control,
         "current session",
-        || find_current_session(legacy, view).map(|row| row.map(|row| row.ordinal)),
-        || find_current_session(v4, view).map(|row| row.map(|row| row.ordinal)),
+        || {
+            find_current_session(legacy, view)
+                .map(|row| row.map(|row| row.ordinal))
+                .map_err(Into::into)
+        },
+        || {
+            find_current_session(v4, view)
+                .map(|row| row.map(|row| row.ordinal))
+                .map_err(Into::into)
+        },
     )?;
     compare(
         control,

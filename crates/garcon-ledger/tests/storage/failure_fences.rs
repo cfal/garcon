@@ -12,8 +12,7 @@ use garcon_ledger::{
     errors::{LedgerCodecError, LedgerError, safe_fence_diagnostic},
     failure_fences::LedgerFailureFences,
     sqlite_operations::{
-        LedgerResult, TransactionFailure, as_error, get_transaction_rollback_failure, run_query,
-        run_transaction,
+        TransactionFailure, as_error, get_transaction_rollback_failure, run_query, run_transaction,
     },
 };
 use rusqlite::{
@@ -37,7 +36,7 @@ fn failed_transaction_rolls_back_and_remains_a_write_fence() {
     let response = fences.write(
         "test",
         || Ok(&mut entry),
-        |entry| -> LedgerResult<()> {
+        |entry| -> Result<(), Box<dyn Error>> {
             run_transaction(&entry.db, || {
                 entry.db.execute_batch(
                     "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
@@ -67,7 +66,7 @@ fn failed_transaction_rolls_back_and_remains_a_write_fence() {
         .read(
             "test",
             || Ok(&mut entry),
-            |entry| -> LedgerResult<i64> {
+            |entry| -> Result<i64, Box<dyn Error>> {
                 Ok(entry
                     .db
                     .query_row("SELECT count(*) FROM transcript_views", [], |row| {
@@ -82,7 +81,7 @@ fn failed_transaction_rolls_back_and_remains_a_write_fence() {
             .write(
                 "test",
                 || panic!("a fenced write must not acquire the connection"),
-                |_| -> LedgerResult<()> { Ok(()) },
+                |_| -> Result<(), Box<dyn Error>> { Ok(()) },
                 rehydrate_connection
             )
             .is_err()
@@ -112,7 +111,7 @@ fn a_failed_query_fences_only_the_originating_chat() {
         .read(
             "one",
             || Ok(&mut a),
-            |entry| -> LedgerResult<String> {
+            |entry| -> Result<String, Box<dyn Error>> {
                 run_query(&entry.db, |db| {
                     db.query_row("SELECT nope FROM transcript_views", [], |row| {
                         row.get::<_, String>(0)
@@ -134,14 +133,18 @@ fn a_failed_query_fences_only_the_originating_chat() {
             .write(
                 "one",
                 || panic!("must not reopen a fenced ledger"),
-                |_| -> LedgerResult<()> { Ok(()) },
+                |_| -> Result<(), Box<dyn Error>> { Ok(()) },
                 rehydrate_connection
             )
             .is_err()
     );
     assert!(
         fences
-            .read("two", || Ok(&mut b), |_| -> LedgerResult<()> { Ok(()) })
+            .read(
+                "two",
+                || Ok(&mut b),
+                |_| -> Result<(), Box<dyn Error>> { Ok(()) }
+            )
             .is_ok()
     );
 }
@@ -247,7 +250,7 @@ fn a_malformed_row_type_error_does_not_fence_the_ledger() {
             .read(
                 "test",
                 || Ok(&mut entry),
-                |_| -> LedgerResult<()> { Ok(()) }
+                |_| -> Result<(), Box<dyn Error>> { Ok(()) }
             )
             .is_ok()
     );
@@ -256,7 +259,7 @@ fn a_malformed_row_type_error_does_not_fence_the_ledger() {
             .write(
                 "test",
                 || Ok(&mut entry),
-                |_| -> LedgerResult<()> { Ok(()) },
+                |_| -> Result<(), Box<dyn Error>> { Ok(()) },
                 rehydrate_connection
             )
             .is_ok()
@@ -265,7 +268,7 @@ fn a_malformed_row_type_error_does_not_fence_the_ledger() {
 
 fn assert_read_fence_for_autocommit_write(
     expected_code: &str,
-    work: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<()>,
+    work: impl FnOnce(&mut ConnectionEntry) -> Result<(), Box<dyn Error>>,
 ) {
     let root = tempfile::tempdir().unwrap();
     let mut entry = open_connection(
@@ -334,7 +337,7 @@ fn failed_rollback_preserves_the_sqlite_cause_and_fences_reads() {
             "test",
             || Ok(&mut entry),
             |entry| {
-                run_transaction(&entry.db, || -> LedgerResult<()> {
+                run_transaction(&entry.db, || -> Result<(), Box<dyn Error>> {
                     Err(rusqlite::Error::SqliteFailure(
                         ffi::Error::new(ffi::SQLITE_CORRUPT),
                         Some("database disk image is malformed".into()),
@@ -367,10 +370,11 @@ fn a_busy_begin_does_not_roll_back_another_connections_transaction() {
     let two = Connection::open(path).unwrap();
     two.busy_timeout(std::time::Duration::ZERO).unwrap();
     one.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let result: LedgerResult<()> = run_transaction(&two, || -> LedgerResult<()> {
-        panic!("busy write reached statements")
-    })
-    .map_err(Into::into);
+    let result: Result<(), Box<dyn Error>> =
+        run_transaction(&two, || -> Result<(), Box<dyn Error>> {
+            panic!("busy write reached statements")
+        })
+        .map_err(Into::into);
     let error = result.unwrap_err();
     assert!(get_transaction_rollback_failure(error.as_ref()).is_none());
     assert_eq!(error.to_string(), "database is locked");

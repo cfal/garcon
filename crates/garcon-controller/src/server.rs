@@ -10,8 +10,6 @@ mod provider_utility_routes;
 mod reverse_cli_startup_test;
 mod runtime_environment;
 mod startup_stages;
-#[cfg(test)]
-mod test_hooks;
 
 use std::cell::Cell;
 use std::error::Error;
@@ -69,7 +67,7 @@ use garcon_http::ws::{
 };
 use garcon_ledger::store::TranscriptLedgerStoreOptions;
 use garcon_remote_client::remote_client::cli_dispatcher::ControllerCliDispatcher;
-use garcon_stores::auth::passwords::BunPasswords;
+use garcon_stores::auth::passwords::DefaultPasswords;
 use garcon_stores::auth::service::AuthService;
 use garcon_stores::auth::store::AuthAccountStore;
 use garcon_stores::auth::token::AuthTokens;
@@ -107,8 +105,6 @@ pub use garcon_base::runtime_thread::run_on_server_thread;
 pub use options::ControllerOptions;
 use options::ShutdownPhases;
 pub use runtime_environment::{ControllerStartup, install as install_runtime_environment};
-#[cfg(test)]
-pub(crate) use test_hooks::ControllerTestHooks;
 
 pub(crate) const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 #[cfg(test)]
@@ -192,9 +188,16 @@ impl Controller {
         Self::start_with(ControllerOptions::without_local(config)).await
     }
 
-    pub async fn start_with(mut options: ControllerOptions) -> Result<Self, Box<dyn Error>> {
+    pub async fn start_with(options: ControllerOptions) -> Result<Self, Box<dyn Error>> {
+        Self::start_with_stores(options, DefaultStores).await
+    }
+
+    async fn start_with_stores(
+        mut options: ControllerOptions,
+        stores: impl StartupStores,
+    ) -> Result<Self, Box<dyn Error>> {
         let local = std::mem::replace(&mut options.local, LocalExecutorStart::Disabled);
-        Self::start_composed(options, async move |_| Ok(local), bind_listener).await
+        Self::start_composed(options, async move |_| Ok(local), bind_listener, stores).await
     }
 
     async fn start_composed(
@@ -204,6 +207,7 @@ impl Controller {
         )
             -> garcon_interface::resources::ExecutorResult<LocalExecutorStart>,
         bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
+        startup_stores: impl StartupStores,
     ) -> Result<Self, Box<dyn Error>> {
         let ControllerOptions {
             config,
@@ -244,6 +248,7 @@ impl Controller {
             start_local,
             &mut startup.resources,
             bind,
+            startup_stores,
         )
         .await;
         let BoundController {
@@ -410,6 +415,40 @@ fn observe_event_loop(activities: &Rc<ActivityTracker>, logger: Rc<dyn Logger>) 
     ))
 }
 
+trait StartupStores {
+    async fn telegram(
+        &mut self,
+        directory: &Path,
+        clock: Rc<dyn garcon_js::Clock>,
+    ) -> Result<TelegramSettingsStore, Box<dyn Error>> {
+        Ok(TelegramSettingsStore::open(directory, clock).await?)
+    }
+
+    async fn reviews(
+        &mut self,
+        workspace: &Path,
+        now_ms: i64,
+    ) -> garcon_pull_request_reviews::setup_worker::PreparedPullRequestReviews {
+        garcon_pull_request_reviews::setup_worker::prepare_reviews(workspace, now_ms).await
+    }
+
+    fn ledger_cache_size(&self) -> Option<usize> {
+        None
+    }
+
+    fn before_start(&self, _features: &crate::workspace_features::WorkspaceFeatures) {}
+
+    fn before_bind(
+        &mut self,
+        _tickets: &Rc<garcon_stores::tickets::setup::TicketRuntime>,
+        _features: &crate::workspace_features::WorkspaceFeatures,
+    ) {
+    }
+}
+
+struct DefaultStores;
+impl StartupStores for DefaultStores {}
+
 async fn bind_controller(
     config: &ServerConfig,
     lease: &Rc<ControllerLease>,
@@ -420,6 +459,7 @@ async fn bind_controller(
         -> garcon_interface::resources::ExecutorResult<LocalExecutorStart>,
     resources: &mut ControllerResources,
     bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
+    mut startup_stores: impl StartupStores,
 ) -> Result<BoundController, Box<dyn Error>> {
     let StartupCollaborators {
         clock,
@@ -451,20 +491,7 @@ async fn bind_controller(
     )
     .await?;
     let config_dir = &config.config_dir;
-    #[cfg(not(test))]
-    let telegram = TelegramSettingsStore::open(config_dir, clock.clone()).await?;
-    #[cfg(test)]
-    let telegram = match resources.test.telegram_settings_writes.take() {
-        Some(gate) => {
-            garcon_stores::telegram_settings_store::testing::open_gated(
-                config_dir,
-                clock.clone(),
-                gate,
-            )
-            .await?
-        }
-        None => TelegramSettingsStore::open(config_dir, clock.clone()).await?,
-    };
+    let telegram = startup_stores.telegram(config_dir, clock.clone()).await?;
     let telegram = Rc::new(telegram);
     let catalogs = open_catalogs(
         &startup,
@@ -478,19 +505,8 @@ async fn bind_controller(
     let local = start_local_executor(&startup, start_local, &mut resources.local_executor).await?;
     let prepared_tickets =
         garcon_stores::tickets::setup::prepare_tickets(lease.workspace_dir()).await;
-    #[cfg(not(test))]
-    let prepared_reviews = garcon_pull_request_reviews::setup_worker::prepare_reviews(
-        lease.workspace_dir(),
-        clock.now_ms(),
-    )
-    .await;
-    #[cfg(test)]
-    let prepared_reviews =
-        garcon_pull_request_reviews::setup_worker::prepare_reviews_with_test_options(
-            lease.workspace_dir(),
-            clock.now_ms(),
-            std::mem::take(&mut resources.test.review_store),
-        )
+    let prepared_reviews = startup_stores
+        .reviews(lease.workspace_dir(), clock.now_ms())
         .await;
     let workflow_journal = open_workflow_journal(
         lease.workspace_dir(),
@@ -510,8 +526,7 @@ async fn bind_controller(
             catalogs: &catalogs,
             ledger_store: TranscriptLedgerStoreOptions {
                 activity_tracker: Some(startup.activities.clone()),
-                #[cfg(test)]
-                connection_cache_size: resources.test.ledger_connection_cache_size.take(),
+                connection_cache_size: startup_stores.ledger_cache_size(),
                 ..Default::default()
             },
         },
@@ -583,16 +598,10 @@ async fn bind_controller(
         features.executor_sockets,
         routes,
     );
-    #[cfg(test)]
-    if resources.test.close_reviews_on_start {
-        features.features.reviews().close_blocking();
-    }
+    startup_stores.before_start(features.features);
     features.features.start()?;
     features.workflows.start();
-    #[cfg(test)]
-    if let Some(observe) = resources.test.before_listener_bind.take() {
-        observe(tickets.clone(), features.features.reviews());
-    }
+    startup_stores.before_bind(&tickets, features.features);
     let BoundListeners {
         listener,
         address,
@@ -699,40 +708,70 @@ mod tests {
             .unwrap()
     }
 
-    pub(super) fn with_test_hooks(mut options: ControllerOptions) -> ControllerOptions {
-        garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
-        let hooks = &mut options.resources.test;
-        if let Some(clock) = hooks.clock.take() {
-            options.clock = clock;
+    type ObserveStores = Box<
+        dyn FnOnce(Rc<garcon_stores::tickets::setup::TicketRuntime>, Rc<PullRequestReviewsRuntime>),
+    >;
+
+    #[derive(Default)]
+    pub(super) struct ResourceObservations {
+        pub startup: StoreStartup,
+        pub workspace_route_inventory: Vec<(String, bool)>,
+
+        pub last_drop_probe: Option<Subscription>,
+    }
+
+    #[derive(Default)]
+    pub(super) struct StoreStartup {
+        pub ledger_connection_cache_size: Option<usize>,
+        pub before_listener_bind: Option<ObserveStores>,
+    }
+
+    impl StartupStores for StoreStartup {
+        fn ledger_cache_size(&self) -> Option<usize> {
+            self.ledger_connection_cache_size
         }
-        options.telegram_transport = hooks.telegram_transport.take();
-        if let LocalExecutorStart::Managed(local) = &mut options.local {
-            if let Some(timings) = hooks.local_timings.take() {
-                local.timings = timings;
+
+        fn before_bind(
+            &mut self,
+            tickets: &Rc<garcon_stores::tickets::setup::TicketRuntime>,
+            features: &crate::workspace_features::WorkspaceFeatures,
+        ) {
+            if let Some(observe) = self.before_listener_bind.take() {
+                observe(tickets.clone(), features.reviews());
             }
-            local.on_spawned = hooks.local_spawned.take();
-            local.hold_reap = hooks.local_hold_reap;
         }
-        options.resources.shutdown_timeout = hooks.shutdown_timeout;
-        options.resources.shutdown_phases = Some(hooks.closed.clone());
-        for_test(options)
+    }
+
+    impl StartupStores for garcon_stores::pull_request_reviews::store::ReviewStoreTestOptions {
+        async fn reviews(
+            &mut self,
+            workspace: &Path,
+            now_ms: i64,
+        ) -> garcon_pull_request_reviews::setup_worker::PreparedPullRequestReviews {
+            garcon_pull_request_reviews::setup_worker::prepare_reviews_with_test_options(
+                workspace,
+                now_ms,
+                std::mem::take(self),
+            )
+            .await
+        }
+    }
+
+    struct ClosedReviews;
+    impl StartupStores for ClosedReviews {
+        fn before_start(&self, features: &crate::workspace_features::WorkspaceFeatures) {
+            features.reviews().close_blocking();
+        }
     }
 
     pub(super) fn for_test(mut options: ControllerOptions) -> ControllerOptions {
+        garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
         options
             .resources
             .shutdown_timeout
             .get_or_insert(TEST_SHUTDOWN_TIMEOUT);
         options.resources.shutdown_phases.get_or_insert_default();
         options
-    }
-
-    impl ControllerResources {
-        pub(super) fn with_test_hooks(test: ControllerTestHooks) -> Self {
-            let mut resources = Self::default();
-            resources.test = test;
-            resources
-        }
     }
 
     impl Controller {
@@ -752,14 +791,14 @@ mod tests {
             config: ServerConfig,
             local: Rc<dyn ExecutionRuntimeApi>,
         ) -> Result<Self, Box<dyn Error>> {
-            Self::start_with(with_test_hooks(ControllerOptions::with_local_runtime(
+            Self::start_with(for_test(ControllerOptions::with_local_runtime(
                 config, local,
             )))
             .await
         }
 
         pub(super) async fn start_for_test(config: ServerConfig) -> Result<Self, Box<dyn Error>> {
-            Self::start_with(with_test_hooks(ControllerOptions::without_local(config))).await
+            Self::start_with(for_test(ControllerOptions::without_local(config))).await
         }
 
         pub(super) async fn start_with_resources(
@@ -775,8 +814,9 @@ mod tests {
             let mut options = ControllerOptions::new(config);
             options.logger = logger;
             options.resources = resources;
+            let stores = std::mem::take(&mut options.resources.test.startup);
             Self::start_composed(
-                with_test_hooks(options),
+                for_test(options),
                 async move |workspace| {
                     Ok(match start_test_local(workspace).await? {
                         Some(local) => LocalExecutorStart::Runtime(local),
@@ -784,33 +824,21 @@ mod tests {
                     })
                 },
                 bind,
+                stores,
             )
             .await
         }
 
-        pub(super) async fn start_with_test_hooks(
+        async fn start_with_reviews(
             config: ServerConfig,
             local: Option<Rc<dyn ExecutionRuntimeApi>>,
-            hooks: ControllerTestHooks,
+            reviews: garcon_stores::pull_request_reviews::store::ReviewStoreTestOptions,
         ) -> Result<Self, Box<dyn Error>> {
-            Self::start_with_resources(
-                config,
-                async move |_| Ok(local),
-                ControllerResources::with_test_hooks(hooks),
-                Rc::new(create_logger("server")),
-                bind_listener,
-            )
-            .await
-        }
-
-        #[cfg(unix)]
-        pub(super) async fn start_managed_with_test_hooks(
-            config: ServerConfig,
-            hooks: ControllerTestHooks,
-        ) -> Result<Self, Box<dyn Error>> {
-            let mut options = ControllerOptions::new(config);
-            options.resources.test = hooks;
-            Self::start_with(with_test_hooks(options)).await
+            let options = match local {
+                Some(local) => ControllerOptions::with_local_runtime(config, local),
+                None => ControllerOptions::without_local(config),
+            };
+            Self::start_with_stores(for_test(options), reviews).await
         }
 
         pub(super) fn with_test_shutdown_timeout(mut self, timeout: Duration) -> Self {
@@ -967,13 +995,9 @@ mod tests {
                 config.port = occupied.local_addr().unwrap().port();
                 let local = Rc::new(TestLocal::without_agents(None));
 
-                let result = Controller::start_with_test_hooks(
-                    config,
-                    Some(local.clone() as Rc<dyn ExecutionRuntimeApi>),
-                    ControllerTestHooks {
-                        close_reviews_on_start: true,
-                        ..Default::default()
-                    },
+                let result = Controller::start_with_stores(
+                    for_test(ControllerOptions::with_local_runtime(config, local.clone())),
+                    ClosedReviews,
                 )
                 .await;
                 let error = result.err().unwrap();
@@ -1000,8 +1024,8 @@ mod tests {
                     .unwrap();
                 config.port = occupied.local_addr().unwrap().port();
                 let workspace_lock = Path::new(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
-                let resources = ControllerResources::default();
-                let closed = resources.test.closed.clone();
+                let mut resources = ControllerResources::default();
+                let closed = resources.shutdown_phases.get_or_insert_default().clone();
                 let local = Rc::new(TestLocal::without_agents(None));
                 let error = Controller::start_with_resources(
                     config,
@@ -1053,8 +1077,8 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let config = config(root.path());
-                let resources = ControllerResources::default();
-                let closed = resources.test.closed.clone();
+                let mut resources = ControllerResources::default();
+                let closed = resources.shutdown_phases.get_or_insert_default().clone();
                 let local = Rc::new(TestLocal::without_agents(None));
                 let controller = Controller::start_with_resources(
                     config,
@@ -1497,7 +1521,7 @@ mod tests {
                     .with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
                 add_chat(&controller.chats().registry(), CHAT);
                 let settings = controller.chats().settings.clone();
-                let closed = controller.resources.test.closed.clone();
+                let closed = controller.closed();
                 let lock = controller
                     .chats()
                     .execution

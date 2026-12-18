@@ -14,19 +14,15 @@ use garcon_contract::{
 };
 use garcon_interface::{
     host::AgentHost,
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
 };
 use garcon_js::Number;
 
 pub struct DirectOpenAiCompatibleIntegration;
 
-impl AgentIntegrationClass for DirectOpenAiCompatibleIntegration {
+impl AgentIntegrationDefinition for DirectOpenAiCompatibleIntegration {
     fn integration_id(&self) -> &str {
         ID
-    }
-
-    fn api_version(&self) -> u64 {
-        AGENT_INTEGRATION_API_VERSION
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {

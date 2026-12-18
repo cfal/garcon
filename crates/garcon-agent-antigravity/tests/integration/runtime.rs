@@ -22,7 +22,7 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
 };
 use garcon_interface::{
-    integration::AgentIntegrationClass,
+    integration::AgentIntegrationDefinition,
     native_history::AgentHistoryImportRequest,
     producer::{AgentProviderPermissionLifecycle, AgentRequestedPermission},
     services::{AgentSingleQueryRequest, AgentSteerResult},
@@ -189,13 +189,12 @@ async fn ended(
 async fn satisfies_conformance_and_declares_provider_facets() {
     bounded(async {
         let peer = Peer::new(None);
-        let class = AntigravityAgentIntegration;
-        let mut host = conformance_host(class.integration_id(), peer.root.path()).unwrap();
+        let definition = AntigravityAgentIntegration;
+        let mut host = conformance_host(definition.integration_id(), peer.root.path()).unwrap();
         host.environment = environment(&peer.binary, None, None);
-        let integration = class.create(host);
+        let integration = definition.create(host);
         run_agent_integration_conformance(AgentIntegrationConformanceOptions {
-            integration_id: class.integration_id(),
-            api_version: class.api_version(),
+            integration_id: definition.integration_id(),
             integration: &integration,
         })
         .await

@@ -3,7 +3,7 @@ use std::{cell::RefCell, rc::Rc};
 use garcon_base::subscription::Subscription;
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::{
-    execution_v5::{AgentExecutionContextV5, AgentResumeRequestV5, AgentStartRequestV5},
+    execution::{AgentExecutionContext, AgentExecutionResumeRequest, AgentExecutionStartRequest},
     integration::AgentIntegration,
     producer::{
         AgentProducerBindRequest, AgentProducerEvent, AgentProducerNotification,
@@ -70,8 +70,8 @@ impl ProducerProbe {
         integration: &AgentIntegration,
         project_path: &str,
         prompt: &str,
-    ) -> ExecutorResult<AgentStartRequestV5> {
-        Ok(AgentStartRequestV5 {
+    ) -> ExecutorResult<AgentExecutionStartRequest> {
+        Ok(AgentExecutionStartRequest {
             context: self.context(integration, project_path)?,
             prompt: prompt.to_owned(),
             attachments: Vec::new(),
@@ -85,8 +85,8 @@ impl ProducerProbe {
         project_path: &str,
         agent_session_id: &str,
         prompt: &str,
-    ) -> ExecutorResult<AgentResumeRequestV5> {
-        Ok(AgentResumeRequestV5 {
+    ) -> ExecutorResult<AgentExecutionResumeRequest> {
+        Ok(AgentExecutionResumeRequest {
             context: self.context(integration, project_path)?,
             agent_session_id: agent_session_id.to_owned(),
             native_session: None,
@@ -107,9 +107,9 @@ impl ProducerProbe {
         &self,
         integration: &AgentIntegration,
         project_path: &str,
-    ) -> ExecutorResult<AgentExecutionContextV5> {
+    ) -> ExecutorResult<AgentExecutionContext> {
         let descriptor = &integration.descriptor;
-        Ok(AgentExecutionContextV5 {
+        Ok(AgentExecutionContext {
             chat_id: self.binding.id.clone(),
             project_path: project_path.to_owned(),
             model: String::new(),

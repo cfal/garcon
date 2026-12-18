@@ -7,7 +7,7 @@ use garcon_contract::{
     execution_defaults::normalize_supported_thinking_mode,
 };
 use garcon_interface::{
-    execution::AgentExecutionAdmission, execution_v5::AgentExecutionSubmission,
+    execution::{AgentExecutionAdmission, AgentExecutionSubmission},
     integration::AgentIntegration,
 };
 use garcon_ledger::{

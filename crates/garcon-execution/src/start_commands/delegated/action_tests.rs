@@ -36,10 +36,10 @@ use garcon_contract::{
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_interface::domain_error::DomainError;
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::{ManualClock, OptionalNullable};
 use garcon_ledger::{
     contracts::transcript_view_id,
-    sqlite_operations::LedgerResult,
     store::{LedgerKey, LedgerPin, WritablePinError},
 };
 use serde_json::{Value, json};
@@ -115,7 +115,7 @@ struct Probe {
 
 #[async_trait(?Send)]
 impl AgentStartSelection for Probe {
-    async fn catalog(&self, agent: &str, executor: &str) -> LedgerResult<ModelCatalogResponse> {
+    async fn catalog(&self, agent: &str, executor: &str) -> ExecutorResult<ModelCatalogResponse> {
         self.lookups
             .borrow_mut()
             .push((agent.into(), executor.into()));
@@ -228,7 +228,7 @@ impl AgentCommandNotices for Probe {
         Box::pin(std::future::ready(Ok(None)))
     }
 
-    fn existing_current_view(&self, chat: &str) -> LedgerResult<Option<TranscriptViewId>> {
+    fn existing_current_view(&self, chat: &str) -> ExecutorResult<Option<TranscriptViewId>> {
         assert_eq!(chat, SOURCE);
         Ok(Some(transcript_view_id(VIEW).unwrap()))
     }
@@ -238,7 +238,7 @@ impl AgentCommandNotices for Probe {
         chat: &str,
         view: &TranscriptViewId,
         notice: AgentCommandNotice,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         assert_eq!((chat, view.as_str()), (SOURCE, VIEW));
         self.actions.borrow_mut().push("notice");
         self.notices
@@ -255,7 +255,7 @@ impl AgentCommandControl for Probe {
         chat: &str,
         input: ServerControlInput,
         _: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         assert_eq!((chat, input.transcript_view_id.as_str()), (SOURCE, VIEW));
         assert!(input.receipt.is_none());
         self.actions.borrow_mut().push("reply");
@@ -270,7 +270,7 @@ impl AgentCommandControl for Probe {
         _: &str,
         _: ServerControlInput,
         _: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         panic!("a delegated Start result uses control delivery")
     }
 }
@@ -281,7 +281,7 @@ impl ChildTurnTerminals for Probe {
         _: &str,
         _: &str,
         _: CancellationToken,
-    ) -> LocalBoxFuture<'static, LedgerResult<Option<ChildTurnReceipt>>> {
+    ) -> LocalBoxFuture<'static, ExecutorResult<Option<ChildTurnReceipt>>> {
         panic!("async requests do not wait for the child")
     }
 }

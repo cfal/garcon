@@ -3,8 +3,9 @@ use crate::{remote_fault_test, support::remote_faults};
 use futures::{future::LocalBoxFuture, poll};
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::{
-    execution::AgentPrepareProjectPathUpdateRequest, execution_v5::AgentExecutionHandle,
-    native_fork::AgentNativeForkRequest, resources::ExecutorResult,
+    execution::{AgentExecutionHandle, AgentPrepareProjectPathUpdateRequest},
+    native_fork::AgentNativeForkRequest,
+    resources::ExecutorResult,
 };
 use remote_faults::{
     NativeProvider, ResumePause, assert_unknown, cancelled, chat, context, in_both_directions,

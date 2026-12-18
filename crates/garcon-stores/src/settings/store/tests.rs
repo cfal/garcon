@@ -480,7 +480,7 @@ async fn merges_executor_path_patches_and_preserves_recents_and_other_executors(
         .await
         .unwrap();
     assert_eq!(
-        store.path_settings()["byExecutor"][executor],
+        store.snapshot().paths["byExecutor"][executor],
         json!({
             "defaultPath":"/chosen","recentPaths":[" /preserve/spaces "],"pinnedPaths":["/one"],
         })
@@ -493,9 +493,9 @@ async fn merges_executor_path_patches_and_preserves_recents_and_other_executors(
             .is_err()
     );
     store.forget_executor(executor).await.unwrap();
-    assert!(store.path_settings()["byExecutor"].get(executor).is_none());
+    assert!(store.snapshot().paths["byExecutor"].get(executor).is_none());
     assert_eq!(
-        store.path_settings()["byExecutor"][other]["pinnedPaths"],
+        store.snapshot().paths["byExecutor"][other]["pinnedPaths"],
         json!(["/two"])
     );
     assert!(store.snapshot().recent_agent_settings.is_empty());
@@ -535,7 +535,7 @@ async fn bun_and_rust_mutate_each_others_settings_without_losing_owned_fields() 
         "fixture search"
     );
     assert_eq!(
-        store.path_settings()["recentProjectPaths"],
+        store.snapshot().paths["recentProjectPaths"],
         json!(["/fixture/project"])
     );
     let patch = json!({"appIdentity":{"title":" Rust Title "}});
@@ -592,7 +592,7 @@ async fn bun_and_rust_mutate_each_others_settings_without_losing_owned_fields() 
         ["rust-model", "fixture-model"]
     );
     assert_eq!(
-        store.path_settings()["recentProjectPaths"],
+        store.snapshot().paths["recentProjectPaths"],
         json!(["/fixture/rust", "/fixture/project"])
     );
     assert_eq!(snapshot.chat_folders[0].filter.tags, ["fixture-tag"]);
@@ -1079,7 +1079,12 @@ mod desired_archive_state {
                 writer.failure.set(Some(true));
                 assert!(
                     store
-                        .set_pinned("a".to_owned(), true, |id| KNOWN.contains(&id))
+                        .set_pinned_with_authority(
+                            "a".to_owned(),
+                            true,
+                            |id| KNOWN.contains(&id),
+                            None
+                        )
                         .await
                         .is_err()
                 );
@@ -1088,7 +1093,12 @@ mod desired_archive_state {
                 assert_eq!(
                     state(
                         &store
-                            .set_pinned("a".to_owned(), false, |id| KNOWN.contains(&id))
+                            .set_pinned_with_authority(
+                                "a".to_owned(),
+                                false,
+                                |id| KNOWN.contains(&id),
+                                None
+                            )
                             .await
                             .unwrap(),
                     ),
@@ -1127,7 +1137,12 @@ mod desired_archive_state {
                 assert_eq!(
                     state(
                         &store
-                            .set_pinned("a".to_owned(), true, |id| KNOWN.contains(&id))
+                            .set_pinned_with_authority(
+                                "a".to_owned(),
+                                true,
+                                |id| KNOWN.contains(&id),
+                                None
+                            )
                             .await
                             .unwrap(),
                     ),

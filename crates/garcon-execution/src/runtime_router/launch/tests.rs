@@ -1,6 +1,6 @@
 use garcon_contract::error_codes::ErrorCode;
 use garcon_interface::domain_error::DomainError;
-use garcon_interface::execution_v5::{AgentExecutionSubmission, WorkflowInputJson};
+use garcon_interface::execution::{AgentExecutionSubmission, WorkflowInputJson};
 
 use super::with_workflow_input;
 

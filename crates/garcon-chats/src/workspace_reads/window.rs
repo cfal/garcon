@@ -4,9 +4,10 @@ use garcon_contract::{
     transcript_entry_categories::{TranscriptEntryCategory, transcript_entry_category_for_message},
     workspace_reads::{READ_CHAT_MAX_CONTEXT, ReadChatRequest, ReadChatWindow},
 };
-use garcon_interface::domain_error::{DomainError, TranscriptHistoryUnavailableError};
+use garcon_interface::domain_error::DomainError;
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::errors::LedgerError;
+use garcon_ledger::view_reader::TranscriptHistoryReadError;
 use tokio_util::sync::CancellationToken;
 
 use crate::{chat_message_reader::TranscriptPageReader, store::ChatRegistry};
@@ -298,10 +299,13 @@ impl ReadPages<'_> {
         let page = match result {
             Ok(page) => page,
             Err(error) => {
-                if matches!(error.downcast_ref(), Some(LedgerError::StaleView { .. })) {
+                if matches!(
+                    &error,
+                    TranscriptHistoryReadError::Ledger(LedgerError::StaleView { .. })
+                ) {
                     return Err(stale_view().into());
                 }
-                if let Some(unavailable) = error.downcast_ref::<TranscriptHistoryUnavailableError>()
+                if let TranscriptHistoryReadError::Unavailable(unavailable) = &error
                     && let ChatHistoryState::Degraded {
                         error_code,
                         retryable,
@@ -324,7 +328,7 @@ impl ReadPages<'_> {
                     )
                     .into());
                 }
-                return Err(error);
+                return Err(error.into());
             }
         };
         if view.is_some_and(|expected| expected != page.transcript_view_id) {

@@ -24,11 +24,11 @@ use garcon_execution::{
     types::{ExecutionOperationResult, QueueEntryMutationError, QueuePauseChangedError},
 };
 use garcon_interface::resources::ExecutorCallOptions;
+use garcon_interface::resources::ExecutorResult;
 use garcon_interface::{domain_error::as_domain_error, integration::AgentIntegration};
 use garcon_js::{clock::ManualClock, json::Opaque};
 use garcon_ledger::{
     contracts::{TranscriptView, TranscriptViewStatus, transcript_view_id},
-    sqlite_operations::LedgerResult,
     store::{TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
 };
@@ -48,7 +48,7 @@ impl TranscriptViewAdoption for Transcript {
         &'a self,
         _: &'a garcon_ledger::store::LedgerKey,
         _: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+    ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
         Box::pin(async {
             Ok(TranscriptView {
                 view_id: transcript_view_id("view-1")?,

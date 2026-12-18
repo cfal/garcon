@@ -313,7 +313,7 @@ async fn start_is_refused_before_spawn_while_shutdown_is_pending() {
 #[tokio::test(start_paused = true)]
 async fn lifecycle_stop_joins_a_resumed_turn_with_an_open_producer() {
     use garcon_interface::{
-        execution_v5::{AgentExecutionV5, AgentResumeRequestV5},
+        execution::{AgentExecution, AgentExecutionResumeRequest},
         producer::{AgentProducerBindRequest, AgentProducers},
         resources::AgentResourceScope,
         services::AgentLifecycle,
@@ -366,7 +366,7 @@ async fn lifecycle_stop_joins_a_resumed_turn_with_an_open_producer() {
             ..Default::default()
         });
         lifecycle.start().await.unwrap();
-        let request: AgentResumeRequestV5 = serde_json::from_value(json!({
+        let request: AgentExecutionResumeRequest = serde_json::from_value(json!({
             "chatId": "chat", "projectPath": directory.path(), "model": "default",
             "permissionMode": "default", "thinkingMode": "none", "runId": "run",
             "settings": {"ownerId": "synthetic", "schemaVersion": 1, "values": {}},

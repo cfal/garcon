@@ -7,9 +7,9 @@ use garcon_contract::{
     error_codes::ErrorCode,
 };
 use garcon_interface::domain_error::as_domain_error;
+use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::{
     contracts::{LedgerRowData, LedgerRowDraft, TranscriptView},
-    sqlite_operations::LedgerResult,
     store::{InitializeViewInput, LedgerKey, TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::{StoredTranscriptSnapshot, TranscriptViewAdoption, TranscriptViewReader},
 };
@@ -33,7 +33,7 @@ impl TranscriptViewAdoption for ExistingView {
         &'a self,
         _: &'a LedgerKey,
         _: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+    ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
         Box::pin(ready(Ok(self.0.clone())))
     }
 }

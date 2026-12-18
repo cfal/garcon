@@ -59,7 +59,7 @@ type TransferableRenderer = { prepareRendererTransfer(): void };
 
 export type WorkspaceWorkflows = Pick<
 	WorkflowWorkspace,
-	'needsCloseConfirmation' | 'disposeSurface'
+	'needsCloseConfirmation' | 'captureDraftClose' | 'disposeSurface'
 > & {
 	draft(draftId: string): { readonly view: TransferableRenderer } | null;
 	run(runId: string): { readonly sourceView: TransferableRenderer | null } | null;

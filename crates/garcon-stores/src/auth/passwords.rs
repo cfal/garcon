@@ -20,7 +20,7 @@ pub trait Passwords {
     async fn hash(&self, password: &str) -> Result<String, BoxError>;
 }
 
-pub struct BunPasswords;
+pub struct DefaultPasswords;
 
 fn bcrypt_input(password: &[u8]) -> Cow<'_, [u8]> {
     if password.len() > 72 {
@@ -53,7 +53,7 @@ fn verify_password(password: &[u8], hash: &str) -> Result<bool, VerificationErro
 }
 
 #[async_trait::async_trait(?Send)]
-impl Passwords for BunPasswords {
+impl Passwords for DefaultPasswords {
     async fn verify(&self, password: &str, hash: &str) -> Result<bool, BoxError> {
         let password = password.to_owned();
         let hash = hash.to_owned();

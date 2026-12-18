@@ -26,6 +26,7 @@ impl TranscriptLedgerService {
     ) -> LedgerResult<bool> {
         self.store
             .has_matching_input_submission(chat_id, view_id, detail)
+            .map_err(Into::into)
     }
 
     pub fn append_input_and_compose(

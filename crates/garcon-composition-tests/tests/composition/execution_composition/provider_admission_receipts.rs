@@ -15,7 +15,7 @@ use garcon_execution::{
     types::{AcceptedDirectInput, AcceptedExecutionCommand, ChatExecutionCommands},
 };
 use garcon_interface::{
-    execution_v5::{AgentExecutionContextV5, AgentExecutionV5, AgentStartRequestV5},
+    execution::{AgentExecution, AgentExecutionContext, AgentExecutionStartRequest},
     producer::AgentProducerBindRequest,
     resources::{AgentProducerBindingKind, ExecutorCallOptions, create_agent_resource_ref},
 };
@@ -113,8 +113,8 @@ async fn receipt(root: &Path, binary: &Path, provider: &str, cause: &'static str
         .await
         .unwrap();
     let shell = provider == "shell";
-    let request = AgentStartRequestV5 {
-        context: AgentExecutionContextV5 {
+    let request = AgentExecutionStartRequest {
+        context: AgentExecutionContext {
             chat_id: CHAT.to_owned(),
             project_path: root.to_str().unwrap().to_owned(),
             model: model.to_owned(),
@@ -231,7 +231,7 @@ async fn interrupt(execution: &ChatExecutionCoordinator, cause: &str) {
     }
 }
 
-async fn previous_shell_launch(shell: &dyn AgentExecutionV5, request: &AgentStartRequestV5) {
+async fn previous_shell_launch(shell: &dyn AgentExecution, request: &AgentExecutionStartRequest) {
     let previous = CancellationToken::new();
     let mut prior = request.clone();
     prior.context.run_id = "previous".to_owned();

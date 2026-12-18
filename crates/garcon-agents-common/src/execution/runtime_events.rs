@@ -15,8 +15,10 @@ use garcon_contract::{
     transcript_seed::CarriedContext,
 };
 use garcon_interface::{
-    execution::{AgentExecutionAdmission, AgentRunningSession},
-    execution_v5::{AgentExecutionContextV5, AgentExecutionSubmission},
+    execution::{
+        AgentExecutionAdmission, AgentExecutionContext, AgentExecutionSubmission,
+        AgentRunningSession,
+    },
     native_message_source::NativeSourced,
     producer::{
         AgentEstablishedSession, AgentFinalResponse, AgentProducedRow,
@@ -43,10 +45,10 @@ pub struct AgentRuntimeExecutionContext {
 
 impl AgentRuntimeExecutionContext {
     pub(super) fn new(
-        context: AgentExecutionContextV5,
+        context: AgentExecutionContext,
         admission: Rc<dyn AgentExecutionAdmission>,
     ) -> Self {
-        let AgentExecutionContextV5 {
+        let AgentExecutionContext {
             chat_id,
             project_path,
             model,

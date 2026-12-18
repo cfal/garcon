@@ -16,7 +16,7 @@ use crate::{
 mod result_code_names;
 pub(crate) use result_code_names::sqlite_code_name;
 
-pub type LedgerResult<T> = Result<T, Box<dyn Error>>;
+pub(crate) type LedgerResult<T> = Result<T, Box<dyn Error>>;
 
 #[derive(Debug)]
 pub enum StorageError {

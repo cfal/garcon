@@ -2,7 +2,7 @@ use std::{cell::Cell, rc::Rc};
 
 use futures::TryStreamExt;
 use garcon_agent_pi::{PiAgentIntegration, config::create_pi_config};
-use garcon_interface::integration::AgentIntegrationClass;
+use garcon_interface::integration::AgentIntegrationDefinition;
 use garcon_interface::testing::{
     AgentIntegrationConformanceOptions, run_agent_integration_conformance,
 };
@@ -24,11 +24,10 @@ async fn pi_conforms_to_the_agent_integration_contract() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let class = PiAgentIntegration;
-            let integration = class.create(conformance_host("pi", root.path()).unwrap());
+            let definition = PiAgentIntegration;
+            let integration = definition.create(conformance_host("pi", root.path()).unwrap());
             run_agent_integration_conformance(AgentIntegrationConformanceOptions {
-                integration_id: class.integration_id(),
-                api_version: class.api_version(),
+                integration_id: definition.integration_id(),
                 integration: &integration,
             })
             .await
@@ -83,10 +82,9 @@ fn composes_the_provider_facets_without_reading_environment_during_construction(
     let reads = Rc::new(ObservedEnvironment::default());
     let mut host = conformance_host("pi", directory.path()).unwrap();
     host.environment = reads.clone();
-    let class = PiAgentIntegration;
-    let integration = class.create(host);
-    assert_eq!(class.integration_id(), "pi");
-    assert_eq!(class.api_version(), 5);
+    let definition = PiAgentIntegration;
+    let integration = definition.create(host);
+    assert_eq!(definition.integration_id(), "pi");
     assert_eq!(integration.descriptor.id, "pi");
     assert!(integration.descriptor.supports_project_path_update);
     assert!(

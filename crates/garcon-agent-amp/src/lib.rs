@@ -48,7 +48,7 @@ use garcon_contract::{
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     host::AgentHost,
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_history::{
         AgentHistoryImportRequest, AgentNativeSessionAccess, AgentNativeSessionReleaseRequest,
     },
@@ -75,13 +75,9 @@ const ID: &str = "amp";
 
 pub struct AmpAgentIntegration;
 
-impl AgentIntegrationClass for AmpAgentIntegration {
+impl AgentIntegrationDefinition for AmpAgentIntegration {
     fn integration_id(&self) -> &str {
         ID
-    }
-
-    fn api_version(&self) -> u64 {
-        AGENT_INTEGRATION_API_VERSION
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {

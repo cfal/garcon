@@ -104,7 +104,7 @@ async fn start_resume_and_compaction_keep_provider_outcomes_without_an_implicit_
                     "success" => {
                         assert!(matches!(deadline, RpcTimeout::None));
                         release.send(()).unwrap();
-                        assert_eq!(launch.await.unwrap().kind, garcon_interface::execution_v5::AgentExecutionKind::Execution);
+                        assert_eq!(launch.await.unwrap().kind, garcon_interface::execution::AgentExecutionKind::Execution);
                         assert_eq!(fixture.provider.aborts.get(), aborted);
                     }
                     _ => {

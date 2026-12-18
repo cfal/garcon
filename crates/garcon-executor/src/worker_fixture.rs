@@ -1,18 +1,16 @@
 use super::*;
-use garcon_interface::{host::AgentHost, integration::AGENT_INTEGRATION_API_VERSION};
+use garcon_interface::host::AgentHost;
 
-struct FixtureClass<'a, F> {
+struct FixtureDefinition<'a, F> {
     id: &'a str,
     create: Cell<Option<F>>,
 }
 
-impl<F: FnOnce(AgentHost) -> AgentIntegration> AgentIntegrationClass for FixtureClass<'_, F> {
+impl<F: FnOnce(AgentHost) -> AgentIntegration> AgentIntegrationDefinition
+    for FixtureDefinition<'_, F>
+{
     fn integration_id(&self) -> &str {
         self.id
-    }
-
-    fn api_version(&self) -> u64 {
-        AGENT_INTEGRATION_API_VERSION
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {
@@ -54,7 +52,7 @@ impl WorkerFixture {
             relay.superseded_grace_ms,
             relay.retained_bytes,
         );
-        let class = FixtureClass {
+        let definition = FixtureDefinition {
             id: integration_id,
             create: Cell::new(Some(create)),
         };
@@ -67,7 +65,7 @@ impl WorkerFixture {
                 child_environment: Some(environment),
                 integrations: Some(worker.integration_options()),
             },
-            &[&class],
+            &[&definition],
             &worker.coordination,
         )?;
         worker.executor.replace(Some(executor));
@@ -107,6 +105,17 @@ impl WorkerFixture {
         .await?;
         self.gateway.replace(Some(gateway));
         Ok(endpoint)
+    }
+
+    pub fn projects(&self) -> Rc<ProjectService> {
+        self.worker
+            .executor
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .api
+            .projects
+            .clone()
     }
 
     pub fn journal_size(&self) -> usize {

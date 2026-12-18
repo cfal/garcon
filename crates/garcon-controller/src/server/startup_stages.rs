@@ -58,7 +58,7 @@ pub(super) async fn open_stores<'r>(
     let auth = Rc::new(AuthService::new(
         store,
         AuthTokens::new(config.jwt_token_expiry.clone(), clock.clone()),
-        Rc::new(BunPasswords),
+        Rc::new(DefaultPasswords),
         clock.clone(),
     ));
     let auth_routes = slots.auth_routes.insert(AuthRoutes::new(

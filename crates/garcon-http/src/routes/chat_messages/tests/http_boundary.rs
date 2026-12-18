@@ -7,7 +7,10 @@ use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
 };
 use garcon_js::Number;
-use garcon_ledger::{errors::LedgerError, view_reader::TranscriptHistoryUnavailableError};
+use garcon_ledger::{
+    errors::LedgerError,
+    view_reader::{TranscriptHistoryReadError, TranscriptHistoryUnavailableError},
+};
 use http::{HeaderMap, Request, Response, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use tokio::{sync::Notify, time::timeout};
@@ -70,7 +73,7 @@ where
         expected_view_id: Option<&str>,
         signal: &CancellationToken,
         purpose: Option<TranscriptReadPurpose>,
-    ) -> PageResult {
+    ) -> garcon_ledger::view_reader::HistoryReadResult<TranscriptPage> {
         assert_eq!(chat, CHAT);
         self.0(
             RawMessagesQuery {
@@ -82,6 +85,7 @@ where
             signal,
         )
         .await
+        .map_err(garcon_ledger::view_reader::TranscriptHistoryReadError::from_adoption)
     }
 }
 
@@ -102,6 +106,36 @@ impl Fixture {
         running: bool,
         read: impl AsyncFn(RawMessagesQuery, &CancellationToken) -> PageResult + 'static,
         logger: Rc<dyn Logger>,
+    ) -> Self {
+        Self::with_resends(
+            running,
+            read,
+            logger,
+            Rc::new(move |chat| {
+                assert_eq!(chat, CHAT);
+                Ok(Box::new(move |_, _| {
+                    Box::pin(async move {
+                        assert!(
+                            !running,
+                            "a processing chat must not read resend candidates"
+                        );
+                        Ok(vec![ResendCandidate {
+                            ordinal: Number(11.0),
+                            content: "Try again".into(),
+                            attachment_names: vec![],
+                        }])
+                    })
+                }))
+            }),
+        )
+        .await
+    }
+
+    async fn with_resends(
+        running: bool,
+        read: impl AsyncFn(RawMessagesQuery, &CancellationToken) -> PageResult + 'static,
+        logger: Rc<dyn Logger>,
+        resend_candidates: Rc<CaptureResendRead>,
     ) -> Self {
         let root = tempfile::tempdir().unwrap();
         tokio::fs::write(
@@ -125,22 +159,7 @@ impl Fixture {
                     reservations: processing,
                     is_chat_executor_reconnecting: Rc::new(|_| false),
                 }),
-                resend_candidates: Rc::new(move |chat| {
-                    assert_eq!(chat, CHAT);
-                    Ok(Box::new(move |_, _| {
-                        Box::pin(async move {
-                            assert!(
-                                !running,
-                                "a processing chat must not read resend candidates"
-                            );
-                            Ok(vec![ResendCandidate {
-                                ordinal: Number(11.0),
-                                content: "Try again".into(),
-                                attachment_names: vec![],
-                            }])
-                        })
-                    }))
-                }),
+                resend_candidates,
             }),
             logger,
         );
@@ -475,6 +494,43 @@ async fn rejects_a_newest_page_refresh_from_a_replaced_transcript_view() {
 }
 
 #[tokio::test]
+async fn a_fenced_resend_after_a_successful_page_returns_a_sanitized_retryable_error() {
+    let fixture = Fixture::with_resends(
+        false,
+        async |query, _| {
+            assert_eq!(query.limit, 1);
+            Ok(page())
+        },
+        Rc::new(create_logger("routes:chats")),
+        Rc::new(|chat| {
+            assert_eq!(chat, CHAT);
+            Ok(Box::new(|view, _| {
+                Box::pin(async move {
+                    assert_eq!(view, VIEW);
+                    let fence = LedgerError::Fenced {
+                        chat_id: CHAT.into(),
+                        cause: std::io::Error::other("private resend failure").into(),
+                    };
+                    Err(TranscriptHistoryReadError::from_resend(fence.into()))
+                })
+            }))
+        }),
+    )
+    .await;
+    let reply = fixture.reply("&limit=1", CancellationToken::new()).await;
+    assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(reply.headers().len(), 1);
+    assert_eq!(
+        reply.headers()[CONTENT_TYPE],
+        "application/json;charset=utf-8"
+    );
+    let RouteBody::Buffered(Some(bytes)) = reply.body() else {
+        panic!("expected JSON");
+    };
+    assert_eq!(bytes.as_ref(), br#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#);
+}
+
+#[tokio::test]
 async fn returns_a_typed_fenced_ledger_state_instead_of_an_empty_complete_page() {
     let fixture = Fixture::new(false, async |_, _| {
         Err(TranscriptHistoryUnavailableError::new("LEDGER_FENCED", false, None).into())
@@ -582,4 +638,23 @@ async fn forwarded_and_http_read_windows_answer_alike() {
             "{body}"
         );
     }
+}
+
+#[tokio::test]
+async fn stale_view_text_does_not_trigger_a_stale_response() {
+    let fixture = Fixture::new(false, async |_, _| {
+        Err(std::io::Error::other(
+            LedgerError::StaleView {
+                chat_id: CHAT.into(),
+                requested_view_id: "old".into(),
+                current_view_id: "new".into(),
+            }
+            .to_string(),
+        )
+        .into())
+    })
+    .await;
+    let (status, body) = fixture.get("").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body["errorCode"], "INTERNAL_ERROR");
 }

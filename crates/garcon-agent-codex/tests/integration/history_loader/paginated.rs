@@ -20,7 +20,7 @@ use garcon_contract::{
 };
 use garcon_interface::{
     errors::AgentIntegrationError,
-    integration::{AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_fork::{AgentNativeForkOutcome, AgentNativeForkRequest},
     native_history::{AgentHistoryImportRequest, AgentHistoryStream},
     native_message_source::get_native_message_revision_source,

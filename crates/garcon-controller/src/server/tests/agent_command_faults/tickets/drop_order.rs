@@ -75,10 +75,7 @@ async fn controller_drop_joins_held_ticket_worker_before_releasing_lease() {
             let mut options = config(root.path());
             options.auth_disabled = true;
             let workspace = PathBuf::from(&options.workspace_dir);
-            let controller =
-                Controller::start_with_test_hooks(options, None, ControllerTestHooks::default())
-                    .await
-                    .unwrap();
+            let controller = Controller::start_for_test(options).await.unwrap();
             let mut hold = held_commit(&realpath(&workspace).await.unwrap());
             let address = controller.address;
             let boot = ticket_exchange(address, "GET", "/tickets/bootstrap", "").await;

@@ -1705,7 +1705,7 @@ interface AgentHistoryImport {
 
 interface AgentIntegrationV5 {
   descriptor; settings; catalog; lifecycle; migration;   // unchanged
-  execution: AgentExecutionV5;    // start/steer/abort + admission;
+  execution: AgentExecution;    // start/steer/abort + admission;
                                   // failures are plain errors;
                                   // start() returns an opaque handle
   legacyHistoryImport: AgentHistoryImport | null;

@@ -28,7 +28,7 @@ use garcon_interface::execution_runtime::{
 use garcon_interface::files::ExecutionFilesService;
 use garcon_interface::git::{ExecutionGhService, ExecutionGitService};
 use garcon_interface::host::AgentResolvedCredential;
-use garcon_interface::integration::{AgentIntegration, AgentIntegrationClass};
+use garcon_interface::integration::{AgentIntegration, AgentIntegrationDefinition};
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_interface::terminals::ExecutionTerminalService;
 use garcon_ipc::{Endpoint, RuntimeKind};
@@ -373,7 +373,7 @@ pub(crate) struct Executor {
 impl Executor {
     fn build_unstarted(
         options: ExecutorOptions,
-        classes: &[&dyn AgentIntegrationClass],
+        definitions: &[&dyn AgentIntegrationDefinition],
         coordination: &WorkerCoordination,
     ) -> ExecutorResult<Self> {
         let instance_id = Uuid::new_v4().to_string();
@@ -392,7 +392,7 @@ impl Executor {
                     }),
                     logger_factory: None,
                 });
-                IntegrationRegistry::from_classes(classes, &host)?
+                IntegrationRegistry::from_definitions(definitions, &host)?
             }
             None => IntegrationRegistry::from_instances([])?,
         };
@@ -1184,9 +1184,10 @@ mod tests {
 
         async fn start_with_integrations(
             options: ExecutorOptions,
-            classes: &[&dyn AgentIntegrationClass],
+            definitions: &[&dyn AgentIntegrationDefinition],
         ) -> ExecutorResult<Self> {
-            let executor = Self::build_unstarted(options, classes, &WorkerCoordination::default())?;
+            let executor =
+                Self::build_unstarted(options, definitions, &WorkerCoordination::default())?;
             executor.api.integrations.start().await?;
             Ok(executor)
         }
@@ -1212,23 +1213,19 @@ mod tests {
     type LifecycleEvents = Rc<RefCell<Vec<(String, &'static str)>>>;
 
     struct ObservedIntegration<'a> {
-        class: &'a dyn AgentIntegrationClass,
+        definition: &'a dyn AgentIntegrationDefinition,
         events: LifecycleEvents,
         fail_start: bool,
         fail_stop: bool,
     }
 
-    impl AgentIntegrationClass for ObservedIntegration<'_> {
+    impl AgentIntegrationDefinition for ObservedIntegration<'_> {
         fn integration_id(&self) -> &str {
-            self.class.integration_id()
-        }
-
-        fn api_version(&self) -> u64 {
-            self.class.api_version()
+            self.definition.integration_id()
         }
 
         fn create(&self, host: AgentHost) -> AgentIntegration {
-            let mut integration = self.class.create(host);
+            let mut integration = self.definition.create(host);
             integration.lifecycle = Rc::new(ObservedLifecycle {
                 id: integration.descriptor.id.clone(),
                 delegate: integration.lifecycle,
@@ -1291,18 +1288,18 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let events: LifecycleEvents = Rc::default();
-                let classes = default_agent_integrations()
+                let definitions = default_agent_integrations()
                     .into_iter()
-                    .map(|class| ObservedIntegration {
-                        class,
+                    .map(|definition| ObservedIntegration {
+                        definition,
                         events: events.clone(),
                         fail_start: false,
                         fail_stop: false,
                     })
                     .collect::<Vec<_>>();
-                let roster: Vec<&dyn AgentIntegrationClass> = classes
+                let roster: Vec<&dyn AgentIntegrationDefinition> = definitions
                     .iter()
-                    .map(|class| class as &dyn AgentIntegrationClass)
+                    .map(|definition| definition as &dyn AgentIntegrationDefinition)
                     .collect();
                 let executor = Executor::start_with_integrations(
                     local_options(root.path().to_str().unwrap()),
@@ -1312,7 +1309,7 @@ mod tests {
                 .unwrap();
                 let expected = roster
                     .iter()
-                    .map(|class| (class.integration_id().to_owned(), "start"))
+                    .map(|definition| (definition.integration_id().to_owned(), "start"))
                     .collect::<Vec<_>>();
                 assert_eq!(*events.borrow(), expected);
                 let api = executor.api();
@@ -1322,7 +1319,7 @@ mod tests {
                 let mut stopped = events.borrow()[expected.len()..].to_vec();
                 let mut expected_stops = roster
                     .iter()
-                    .map(|class| (class.integration_id().to_owned(), "stop"))
+                    .map(|definition| (definition.integration_id().to_owned(), "stop"))
                     .collect::<Vec<_>>();
                 stopped.sort();
                 expected_stops.sort();
@@ -1334,7 +1331,7 @@ mod tests {
     #[tokio::test]
     async fn dispose_logs_a_failed_stop_and_joins_every_integration() {
         const CHILD: &str = "GARCON_TEST_EXECUTOR_STOP_LOG";
-        let classes = default_agent_integrations();
+        let definitions = default_agent_integrations();
         if std::env::var_os(CHILD).is_none() {
             let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
             child
@@ -1355,7 +1352,7 @@ mod tests {
                 failures,
                 [format!(
                     "[executor] Failed to stop integration {}: synthetic unconfirmed child exit",
-                    classes[0].integration_id()
+                    definitions[0].integration_id()
                 )]
             );
             return;
@@ -1366,13 +1363,13 @@ mod tests {
                 let root = tempfile::tempdir().unwrap();
                 let events: LifecycleEvents = Rc::default();
                 let failing = ObservedIntegration {
-                    class: classes[0],
+                    definition: definitions[0],
                     events: events.clone(),
                     fail_start: false,
                     fail_stop: true,
                 };
                 let other = ObservedIntegration {
-                    class: classes[1],
+                    definition: definitions[1],
                     events: events.clone(),
                     fail_start: false,
                     fail_stop: false,
@@ -1400,15 +1397,15 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let events: LifecycleEvents = Rc::default();
-                let classes = default_agent_integrations();
+                let definitions = default_agent_integrations();
                 let first = ObservedIntegration {
-                    class: classes[0],
+                    definition: definitions[0],
                     events: events.clone(),
                     fail_start: false,
                     fail_stop: false,
                 };
                 let second = ObservedIntegration {
-                    class: classes[1],
+                    definition: definitions[1],
                     events: events.clone(),
                     fail_start: true,
                     fail_stop: false,

@@ -23,7 +23,7 @@ use garcon_contract::{
     command_output::CommandWorkingDirectory,
 };
 use garcon_interface::{
-    diagnostics::has_node_error_code, execution_v5::WorkflowInputJson, resources::ExecutorResult,
+    diagnostics::has_node_error_code, execution::WorkflowInputJson, resources::ExecutorResult,
 };
 use indexmap::IndexMap;
 use tokio::{fs, time::timeout};

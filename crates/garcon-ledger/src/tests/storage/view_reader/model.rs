@@ -11,7 +11,6 @@ use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage},
     chat_view::{CHAT_MESSAGES_MAX_LIMIT, TranscriptMessage},
 };
-use garcon_js::Number;
 
 use super::{AT, initialize, reader, store, terminal};
 
@@ -128,8 +127,8 @@ async fn assert_page(
     let page = reader
         .page(
             chat,
-            Number(limit as f64),
-            Some(Number(before as f64)),
+            limit as u64,
+            Some(before as u64),
             Some(model.view.as_str()),
             None,
         )
@@ -184,7 +183,7 @@ async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_an
                 2 => {
                     let through = model.rows.len();
                     let first = reader
-                        .replay(chat, &model.view, Number(0.0), None, None)
+                        .replay(chat, &model.view, 0, None, None)
                         .await
                         .unwrap();
                     assert_eq!(first.through_ordinal.0 as usize, through, "{case}");
@@ -216,15 +215,15 @@ async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_an
                             .replay(
                                 chat,
                                 &model.view,
-                                Number(after as f64),
-                                Some(Number(through as f64)),
+                                after as u64,
+                                Some(through as u64),
                                 None,
                             )
                             .await
                             .unwrap();
                     }
                     let tail = reader
-                        .replay(chat, &model.view, Number(through as f64), None, None)
+                        .replay(chat, &model.view, through as u64, None, None)
                         .await
                         .unwrap();
                     assert_visible(
@@ -258,8 +257,8 @@ async fn tlv5_test_06_seeded_ledger_model_matches_append_page_replay_snapshot_an
                         .replay(
                             chat,
                             &prior,
-                            Number(0.0),
-                            Some(Number(model.rows.len() as f64)),
+                            0,
+                            Some(model.rows.len() as u64),
                             None,
                         )
                         .await

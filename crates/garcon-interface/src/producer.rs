@@ -14,7 +14,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    execution_v5::AgentExecutionHandle,
+    execution::AgentExecutionHandle,
     resources::{
         AgentPermissionResponseRef, AgentProducerBinding, AgentResourceScope, ExecutorCallOptions,
         ExecutorResult,

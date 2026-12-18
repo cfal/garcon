@@ -2,7 +2,7 @@ use std::{error::Error, rc::Rc};
 
 use garcon_execution::{
     generation_services::GenerationServices,
-    refine_prompt::{prompt_refinement_refusal, refine_prompt},
+    refine_prompt::{decode_refinement_request, prompt_refinement_refusal, refine_prompt},
 };
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_js::Clock;
@@ -35,7 +35,11 @@ pub fn create_prompt_refinement_routes(
             }
             let signal = AbortSignal::from_token(request.body().cancellation().clone());
             let body = read_json_body(request).await?;
-            match refine_prompt(&body, &services, Some(&signal)).await {
+            let input = match decode_refinement_request(&body) {
+                Ok(input) => input,
+                Err(error) => return route_failure(error).into_response(),
+            };
+            match refine_prompt(&input, &services, Some(&signal)).await {
                 Ok(value) => Ok(json_response(StatusCode::OK, &value)?),
                 Err(error) => route_failure(error).into_response(),
             }

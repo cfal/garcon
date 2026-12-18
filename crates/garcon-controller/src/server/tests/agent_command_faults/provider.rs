@@ -24,20 +24,17 @@ use garcon_interface::{
     abort_signal::AbortSignal,
     errors::{AgentCallError, AgentDeliveryOutcome},
     execution::{
-        AgentConfigurationValidation, AgentPrepareProjectPathUpdateRequest,
-        AgentPreparedProjectPathUpdate, AgentProjectPathUpdates, AgentRunningSession,
-        AgentSessionConfiguration, AgentSessionConfigurationUpdate,
-        AgentSessionConfigurationUpdates,
+        AgentConfigurationValidation, AgentExecution, AgentExecutionContext, AgentExecutionHandle,
+        AgentExecutionKind, AgentExecutionResumeRequest, AgentExecutionStartRequest,
+        AgentPrepareProjectPathUpdateRequest, AgentPreparedProjectPathUpdate,
+        AgentProjectPathUpdates, AgentRunningSession, AgentSessionConfiguration,
+        AgentSessionConfigurationUpdate, AgentSessionConfigurationUpdates,
     },
     execution_runtime::{
         ApiProviderDiscoveryRequest, ExecutionProjectInspectRequest,
         ExecutionProjectInspectResponse, ExecutionProjectService, ExecutionRuntimeApi,
         ExecutorAvailability, ExecutorInfo, ExecutorServices, ResolveFileMentionsRequest,
         TicketProjectDefaultRequest,
-    },
-    execution_v5::{
-        AgentExecutionContextV5, AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5,
-        AgentResumeRequestV5, AgentStartRequestV5,
     },
     files::ExecutionFilesService,
     git::{ExecutionGhService, ExecutionGitService},
@@ -488,8 +485,8 @@ pub(in crate::server::tests) struct Provider {
 }
 
 type Barrier = (oneshot::Sender<()>, oneshot::Receiver<()>);
-type ResumeObserver = Box<dyn FnOnce(&AgentResumeRequestV5)>;
-type StartObserver = Box<dyn FnOnce(&AgentStartRequestV5) -> ExecutorResult<()>>;
+type ResumeObserver = Box<dyn FnOnce(&AgentExecutionResumeRequest)>;
+type StartObserver = Box<dyn FnOnce(&AgentExecutionStartRequest) -> ExecutorResult<()>>;
 type ConfigurationObserver = Box<dyn FnOnce(&AgentSessionConfiguration) -> ExecutorResult<()>>;
 type PermissionResponseObserver =
     Box<dyn FnOnce() -> futures::future::LocalBoxFuture<'static, ExecutorResult<()>>>;
@@ -502,7 +499,7 @@ pub(super) struct Launch {
 }
 
 pub(super) struct HeldRun {
-    context: AgentExecutionContextV5,
+    context: AgentExecutionContext,
     listeners: Rc<ListenerSet<Listener>>,
 }
 
@@ -617,7 +614,7 @@ pub(super) fn session() -> AgentEstablishedSession {
     }
 }
 
-fn handle(context: &AgentExecutionContextV5) -> AgentExecutionHandle {
+fn handle(context: &AgentExecutionContext) -> AgentExecutionHandle {
     create_agent_resource_ref(
         context.producer_binding.scope.clone(),
         AgentExecutionKind::Execution,
@@ -627,7 +624,7 @@ fn handle(context: &AgentExecutionContextV5) -> AgentExecutionHandle {
 
 fn publish(
     listeners: &ListenerSet<Listener>,
-    context: &AgentExecutionContextV5,
+    context: &AgentExecutionContext,
     event: AgentProducerNotificationEvent,
 ) -> ExecutorResult<()> {
     let notification = AgentProducerNotification {
@@ -649,7 +646,7 @@ impl Provider {
         }
     }
 
-    fn started(&self, context: &AgentExecutionContextV5) -> ExecutorResult<()> {
+    fn started(&self, context: &AgentExecutionContext) -> ExecutorResult<()> {
         publish(
             &self.listeners,
             context,
@@ -661,7 +658,7 @@ impl Provider {
 
     async fn publish_held_session_fact(
         &self,
-        context: &AgentExecutionContextV5,
+        context: &AgentExecutionContext,
     ) -> ExecutorResult<bool> {
         let Some((entered, release)) = self.session_fact_barrier.take() else {
             return Ok(false);
@@ -689,10 +686,10 @@ impl Provider {
 }
 
 #[async_trait(?Send)]
-impl AgentExecutionV5 for Provider {
+impl AgentExecution for Provider {
     async fn start(
         &self,
-        request: AgentStartRequestV5,
+        request: AgentExecutionStartRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.start_count.set(self.start_count.get() + 1);
@@ -765,7 +762,7 @@ impl AgentExecutionV5 for Provider {
 
     async fn resume(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         if let Some(check) = self.before_resume.take() {
@@ -854,7 +851,7 @@ impl AgentExecutionV5 for Provider {
 impl AgentCompaction for Provider {
     async fn compact(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.started(&request.context)?;

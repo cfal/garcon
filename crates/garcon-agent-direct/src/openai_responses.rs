@@ -14,19 +14,15 @@ use garcon_contract::{
 };
 use garcon_interface::{
     host::AgentHost,
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
 };
 use garcon_js::Number;
 
 pub struct DirectOpenAiResponsesCompatibleIntegration;
 
-impl AgentIntegrationClass for DirectOpenAiResponsesCompatibleIntegration {
+impl AgentIntegrationDefinition for DirectOpenAiResponsesCompatibleIntegration {
     fn integration_id(&self) -> &str {
         ID
-    }
-
-    fn api_version(&self) -> u64 {
-        AGENT_INTEGRATION_API_VERSION
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {
@@ -78,12 +74,11 @@ mod tests {
     async fn responses_conforms_and_exposes_its_generation_priority() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                let class = DirectOpenAiResponsesCompatibleIntegration;
+                let definition = DirectOpenAiResponsesCompatibleIntegration;
                 let root = tempfile::tempdir().unwrap();
-                let integration = class.create(conformance_host(ID, root.path()).unwrap());
+                let integration = definition.create(conformance_host(ID, root.path()).unwrap());
                 run_agent_integration_conformance(AgentIntegrationConformanceOptions {
-                    integration_id: class.integration_id(),
-                    api_version: class.api_version(),
+                    integration_id: definition.integration_id(),
                     integration: &integration,
                 })
                 .await

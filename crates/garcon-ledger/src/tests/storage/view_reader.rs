@@ -129,17 +129,17 @@ async fn caught_up_replay_returns_an_empty_append_at_the_same_cursor() {
                 initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]).await;
             let reader = reader(&store);
             let view = transcript_view_id(VIEW).unwrap();
-            for (cursor, watermark) in [(1.0, Some(Number(1.0))), (2.0, None)] {
+            for (cursor, watermark) in [(1, Some(1)), (2, None)] {
                 let result = reader
-                    .replay(CHAT_ID, &view, Number(cursor), watermark, None)
+                    .replay(CHAT_ID, &view, cursor, watermark, None)
                     .await
                     .unwrap();
                 assert_eq!(result.append.transcript_view_id, VIEW);
-                assert_eq!(result.append.first_ordinal, Number(cursor + 1.0));
-                assert_eq!(result.append.last_ordinal, Number(cursor));
+                assert_eq!(result.append.first_ordinal, Number(cursor as f64 + 1.0));
+                assert_eq!(result.append.last_ordinal, Number(cursor as f64));
                 assert!(result.append.messages.is_empty());
-                assert_eq!(result.next_after_ordinal, Number(cursor));
-                assert_eq!(result.through_ordinal, Number(cursor));
+                assert_eq!(result.next_after_ordinal, Number(cursor as f64));
+                assert_eq!(result.through_ordinal, Number(cursor as f64));
                 assert!(!result.has_more);
             }
         })
@@ -168,7 +168,7 @@ async fn replay_rejects_a_missing_page_below_the_committed_watermark() {
             assert_eq!(store.high_watermark(CHAT_ID).unwrap().ordinal, 2);
 
             let error = reader(&store)
-                .replay(CHAT_ID, &view, Number(1.0), Some(Number(2.0)), None)
+                .replay(CHAT_ID, &view, 1, Some(2), None)
                 .await
                 .unwrap_err();
             assert_eq!(
@@ -191,28 +191,28 @@ async fn replay_rejects_invalid_cursors_and_watermarks_before_reading_rows() {
             let view = transcript_view_id(VIEW).unwrap();
             for (after, through, message) in [
                 (
-                    0.5,
-                    2.0,
+                    1 << 53,
+                    2,
                     "Transcript replay cursor must be a non-negative safe integer",
                 ),
                 (
-                    -1.0,
-                    2.0,
+                    u64::MAX,
+                    2,
                     "Transcript replay cursor must be a non-negative safe integer",
                 ),
                 (
-                    0.0,
-                    0.5,
+                    0,
+                    1 << 53,
                     "Transcript replay watermark must not precede its cursor",
                 ),
                 (
-                    2.0,
-                    1.0,
+                    2,
+                    1,
                     "Transcript replay watermark must not precede its cursor",
                 ),
             ] {
                 let error = reader
-                    .replay(CHAT_ID, &view, Number(after), Some(Number(through)), None)
+                    .replay(CHAT_ID, &view, after, Some(through), None)
                     .await
                     .unwrap_err();
                 assert!(matches!(
@@ -226,43 +226,40 @@ async fn replay_rejects_invalid_cursors_and_watermarks_before_reading_rows() {
 }
 
 #[tokio::test]
-async fn page_rejects_out_of_range_limits_and_fractional_cursors_before_adoption() {
+async fn page_rejects_out_of_range_limits_and_unsafe_cursors_before_adoption() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let store = store(root.path());
             let reader = reader(&store);
             for (limit, before, message) in [
+                (0, None, "Transcript page limit must be between 1 and 1000"),
                 (
-                    0.0,
+                    1001,
                     None,
                     "Transcript page limit must be between 1 and 1000",
                 ),
                 (
-                    1001.0,
+                    u64::MAX,
                     None,
                     "Transcript page limit must be between 1 and 1000",
                 ),
                 (
-                    42.5,
-                    None,
-                    "Transcript page limit must be between 1 and 1000",
-                ),
-                (
-                    1.0,
-                    Some(Number(-1.0)),
+                    1,
+                    Some(0),
                     "Transcript page cursor must be a positive integer",
                 ),
                 (
-                    1.0,
-                    Some(Number(1.5)),
+                    1,
+                    Some(1 << 53),
                     "Transcript page cursor must be a positive integer",
                 ),
             ] {
                 let error = reader
-                    .page(CHAT_ID, Number(limit), before, None, None)
+                    .page(CHAT_ID, limit, before, None, None)
                     .await
                     .unwrap_err();
+                let error: Box<dyn Error> = error.into();
                 assert_eq!(error.to_string(), message);
             }
             assert!(!root.path().join(CHAT_ID).exists());
@@ -287,6 +284,7 @@ async fn anchor_rejects_either_a_cursor_or_watermark_ahead_of_the_view() {
             };
             for input in [request(4, None), request(1, Some(3))] {
                 let error = reader.anchor_page(&input, None).await.unwrap_err();
+                let error: Box<dyn Error> = error.into();
                 let domain = as_domain_error(error.as_ref()).unwrap();
                 assert_eq!(
                     (domain.code, domain.status, domain.retryable),
@@ -321,7 +319,7 @@ async fn native_read(root: &Path) -> String {
     let reader = reader(&store);
     let view = transcript_view_id(VIEW).unwrap();
     let newest = reader
-        .page(CHAT_ID, Number(1.0), Some(Number(999.0)), Some(VIEW), None)
+        .page(CHAT_ID, 1, Some(999), Some(VIEW), None)
         .await
         .unwrap();
     assert_eq!(
@@ -329,13 +327,7 @@ async fn native_read(root: &Path) -> String {
         (204, 204)
     );
     let hidden = reader
-        .page(
-            CHAT_ID,
-            Number(1.0),
-            newest.next_before_ordinal.map(|id| Number(id as f64)),
-            Some(VIEW),
-            None,
-        )
+        .page(CHAT_ID, 1, newest.next_before_ordinal, Some(VIEW), None)
         .await
         .unwrap();
     assert_eq!(
@@ -344,23 +336,20 @@ async fn native_read(root: &Path) -> String {
     );
     assert!(hidden.has_more && hidden.messages.is_empty());
     let empty = reader
-        .page(CHAT_ID, Number(1.0), Some(Number(1.0)), Some(VIEW), None)
+        .page(CHAT_ID, 1, Some(1), Some(VIEW), None)
         .await
         .unwrap();
     assert!(!empty.has_more && empty.messages.is_empty());
     assert_eq!(empty.page_newest_ordinal, 0);
-    let replay = reader
-        .replay(CHAT_ID, &view, Number(1.0), None, None)
-        .await
-        .unwrap();
+    let replay = reader.replay(CHAT_ID, &view, 1, None, None).await.unwrap();
     assert!(replay.has_more && replay.append.messages.is_empty());
     assert_eq!(replay.next_after_ordinal.0, 201.0);
     let continued = reader
         .replay(
             CHAT_ID,
             &view,
-            replay.next_after_ordinal,
-            Some(replay.through_ordinal),
+            replay.next_after_ordinal.0 as u64,
+            Some(replay.through_ordinal.0 as u64),
             None,
         )
         .await
@@ -428,16 +417,17 @@ async fn tlv5_l11_01_view_reader_unit_01_presents_fenced_reads_as_non_retryable_
             db.execute("UPDATE transcript_rows SET payload_json = '{}'", [])
                 .unwrap();
             let error = reader
-                .page(CHAT_ID, Number(1.0), None, Some("replaced"), None)
+                .page(CHAT_ID, 1, None, Some("replaced"), None)
                 .await
                 .unwrap_err();
+            let error: Box<dyn Error> = error.into();
             assert!(matches!(
                 error.downcast_ref(),
                 Some(LedgerError::StaleView { .. })
             ));
             let view = transcript_view_id(VIEW).unwrap();
             let error = reader
-                .replay(CHAT_ID, &view, Number(0.0), Some(Number(2.0)), None)
+                .replay(CHAT_ID, &view, 0, Some(2), None)
                 .await
                 .unwrap_err();
             assert!(matches!(
@@ -445,9 +435,10 @@ async fn tlv5_l11_01_view_reader_unit_01_presents_fenced_reads_as_non_retryable_
                 Some(LedgerError::InvalidReplayRequest(_))
             ));
             let error = reader
-                .page(CHAT_ID, Number(1.0), None, Some(VIEW), None)
+                .page(CHAT_ID, 1, None, Some(VIEW), None)
                 .await
                 .unwrap_err();
+            let error: Box<dyn Error> = error.into();
             let domain =
                 as_domain_error(error.as_ref()).expect("erased transcript error is a DomainError");
             assert_eq!(domain.code, ErrorCode::TRANSCRIPT_UNAVAILABLE);
@@ -488,7 +479,7 @@ async fn the_probe_forward_presents_a_fenced_ledger_as_non_retryable_degraded_hi
             db.execute("UPDATE transcript_rows SET payload_json = '{}'", [])
                 .unwrap();
             reader
-                .page(CHAT_ID, Number(1.0), None, Some(VIEW), None)
+                .page(CHAT_ID, 1, None, Some(VIEW), None)
                 .await
                 .unwrap_err();
             let key = reader.capture_chat_key(CHAT_ID).unwrap();
@@ -589,6 +580,7 @@ async fn anchor_shutdown_and_cancellation_do_not_adopt_a_view() {
                 .anchor_page(&anchor_request(), None)
                 .await
                 .unwrap_err();
+            let error: Box<dyn Error> = error.into();
             assert_eq!(
                 as_domain_error(error.as_ref()).unwrap().code,
                 ErrorCode::SERVER_SHUTTING_DOWN
@@ -603,6 +595,7 @@ async fn anchor_shutdown_and_cancellation_do_not_adopt_a_view() {
                 )
                 .await
                 .unwrap_err();
+            let error: Box<dyn Error> = error.into();
             assert_eq!(error.to_string(), "synthetic abort");
             assert!(!root.path().join(CHAT_ID).exists());
         })

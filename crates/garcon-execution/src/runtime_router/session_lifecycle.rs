@@ -11,7 +11,7 @@ use garcon_interface::errors::executor_disconnect::{
     EXECUTOR_DISCONNECTED_BEFORE_START, EXECUTOR_DISCONNECTED_MID_TURN,
 };
 use garcon_interface::{
-    execution_v5::AgentExecutionHandle,
+    execution::AgentExecutionHandle,
     producer::{AgentLaunchOutcome, AgentRunFailureDetail},
     resources::AgentResourceScope,
 };

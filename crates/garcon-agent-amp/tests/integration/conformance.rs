@@ -1,7 +1,7 @@
 use garcon_agent_amp::AmpAgentIntegration;
 use garcon_contract::{agent_integration::AgentSettingsEnvelope, chat_modes::PermissionMode};
 use garcon_interface::{
-    integration::AgentIntegrationClass,
+    integration::AgentIntegrationDefinition,
     services::AgentCatalogRequest,
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
 };
@@ -14,11 +14,10 @@ async fn amp_conforms_to_the_integration_contract_and_marks_unrestricted_one_sho
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let class = AmpAgentIntegration;
-            let integration = class.create(conformance_host("amp", root.path()).unwrap());
+            let definition = AmpAgentIntegration;
+            let integration = definition.create(conformance_host("amp", root.path()).unwrap());
             run_agent_integration_conformance(AgentIntegrationConformanceOptions {
-                integration_id: class.integration_id(),
-                api_version: class.api_version(),
+                integration_id: definition.integration_id(),
                 integration: &integration,
             })
             .await

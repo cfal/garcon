@@ -7,7 +7,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use garcon_base::event_loop::spawn_started;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
-use garcon_interface::execution_v5::AgentExecutionV5;
+use garcon_interface::execution::AgentExecution;
 use garcon_interface::integration::AgentIntegration;
 use garcon_interface::native_history::{
     AgentHistoryImport, AgentHistoryImportRequest, AgentImportedTranscriptRow,
@@ -39,7 +39,7 @@ const READER_IDLE: Duration = Duration::from_secs(120);
 
 pub(crate) struct HistoryIntegration<'a> {
     producers: &'a dyn AgentProducers,
-    execution: &'a dyn AgentExecutionV5,
+    execution: &'a dyn AgentExecution,
     native: Option<Rc<dyn AgentHistoryImport>>,
 }
 

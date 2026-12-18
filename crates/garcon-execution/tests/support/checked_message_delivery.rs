@@ -23,9 +23,9 @@ use garcon_execution::{
     workflow_control::WorkflowControlCheck,
 };
 use garcon_interface::domain_error::as_domain_error;
+use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::{
     contracts::{TranscriptViewId, transcript_view_id},
-    sqlite_operations::LedgerResult,
     store::{
         InitializeViewInput, LedgerKey, LedgerKeyError, LedgerPin, TranscriptLedgerStore,
         WritablePinError,
@@ -325,7 +325,7 @@ impl AgentCommandNotices for LedgerViews {
         Box::pin(async move { Ok(self.store.probe_existing_pinned(key).await?) })
     }
 
-    fn existing_current_view(&self, chat: &str) -> LedgerResult<Option<TranscriptViewId>> {
+    fn existing_current_view(&self, chat: &str) -> ExecutorResult<Option<TranscriptViewId>> {
         Ok(self
             .store
             .existing_current_view(chat)?
@@ -337,7 +337,7 @@ impl AgentCommandNotices for LedgerViews {
         _: &str,
         _: &TranscriptViewId,
         _: AgentCommandNotice,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         self.notices.set(self.notices.get() + 1);
         Ok(())
     }
@@ -350,7 +350,7 @@ impl InterAgentMessageAdoption for LedgerViews {
         chat: &str,
         _: Option<&LedgerKey>,
         _: &CancellationToken,
-    ) -> LedgerResult<TranscriptViewId> {
+    ) -> ExecutorResult<TranscriptViewId> {
         self.adoptions.set(self.adoptions.get() + 1);
         self.existing_current_view(chat)?
             .ok_or_else(|| "Synthetic view missing".into())

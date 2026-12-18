@@ -1,6 +1,6 @@
 use garcon_agent_factory::FactoryAgentIntegration;
 use garcon_interface::{
-    integration::AgentIntegrationClass,
+    integration::AgentIntegrationDefinition,
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
 };
 use garcon_test_doubles::conformance_host;
@@ -11,11 +11,10 @@ async fn factory_conforms_to_the_agent_integration_contract() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let class = FactoryAgentIntegration;
-            let integration = class.create(conformance_host("factory", root.path()).unwrap());
+            let definition = FactoryAgentIntegration;
+            let integration = definition.create(conformance_host("factory", root.path()).unwrap());
             run_agent_integration_conformance(AgentIntegrationConformanceOptions {
-                integration_id: class.integration_id(),
-                api_version: class.api_version(),
+                integration_id: definition.integration_id(),
                 integration: &integration,
             })
             .await

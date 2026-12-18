@@ -189,6 +189,76 @@ async fn close_observers_follow_their_own_store_on_the_same_loop() {
         .await;
 }
 
+#[tokio::test]
+async fn cancelling_after_open_is_isolated_from_a_peer_sync_failure() {
+    tokio::task::LocalSet::new()
+        .run_until(tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            async {
+                use super::testing::on_open_async;
+                use std::sync::{
+                    Arc,
+                    atomic::{AtomicBool, Ordering},
+                };
+                let [
+                    (_root_a, a, _session_a, closed_a),
+                    (_root_b, b, _session_b, closed_b),
+                ] = [(); 2].map(|_| {
+                    let root = tempfile::tempdir().unwrap();
+                    let store = observed_store(&conformance_host("shell", root.path()).unwrap());
+                    let closed = Arc::new(AtomicBool::new(false));
+                    let done = closed.clone();
+                    let session = observe_close(
+                        &store,
+                        SESSION_ID,
+                        Arc::new(move |boundary| {
+                            if boundary == CloseBoundary::After {
+                                done.store(true, Ordering::Release);
+                            }
+                        }),
+                    );
+                    (root, store, session, closed)
+                });
+                let path = b.path(SESSION_ID).await.unwrap();
+                let opened = CancellationToken::new();
+                let signal = opened.clone();
+                let _opening = a.io.observe(
+                    Some(on_open_async(move |_| {
+                        signal.cancel();
+                        Box::pin(std::future::pending())
+                    })),
+                    None,
+                );
+                let failed = closed_b.clone();
+                let _failing = b.io.observe(
+                    None,
+                    Some(Rc::new(move |_| {
+                        if failed.load(Ordering::Acquire) {
+                            Ok(())
+                        } else {
+                            Err("peer sync failed".into())
+                        }
+                    })),
+                );
+                let mut create = Box::pin(a.create(SESSION_ID, CHAT_ID));
+                tokio::select! {
+                    _ = opened.cancelled() => {},
+                    _ = &mut create => panic!("create finished before cancellation"),
+                }
+                let error = b.create(SESSION_ID, CHAT_ID).await.err().unwrap();
+                assert_eq!(error.to_string(), "peer sync failed");
+                assert!(closed_b.load(Ordering::Acquire));
+                assert!(!std::path::Path::new(&path).exists());
+                assert!(!closed_a.load(Ordering::Acquire));
+                drop(create);
+                a.remove(SESSION_ID).await.unwrap();
+                assert!(closed_a.load(Ordering::Acquire));
+            },
+        ))
+        .await
+        .expect("store operations did not settle");
+}
+
 async fn peer_closes_on_its_own_worker() -> bool {
     use std::{sync::Arc, thread};
 
@@ -515,12 +585,16 @@ async fn closes_before_failed_create_cleanup_and_failed_load_return() {
                 atomic::{AtomicBool, Ordering},
             };
 
-            use crate::native_store::testing::set_hooks;
+            use crate::native_store::testing::ObservedIo;
 
             let root = tempfile::tempdir().unwrap();
             let host = conformance_host("shell", root.path()).unwrap();
-            let store =
-                ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+            let store = ShellNativeStore::with_io(
+                host.agent_id,
+                host.storage,
+                Rc::new(ManualClock::new(0)),
+                ObservedIo::default(),
+            );
             let path = store.path(SESSION_ID).await.unwrap();
             let closed = Arc::new(AtomicBool::new(false));
             let _observed = observe_close(
@@ -537,7 +611,7 @@ async fn closes_before_failed_create_cleanup_and_failed_load_return() {
                     }
                 }),
             );
-            let sync = set_hooks(
+            let sync = store.io.observe(
                 None,
                 Some(Rc::new({
                     let closed = closed.clone();
@@ -714,6 +788,17 @@ async fn original_reads_the_same_reconciled_database() {
         .await;
 }
 
+fn observed_store(
+    host: &garcon_interface::host::AgentHost,
+) -> ShellNativeStore<super::testing::ObservedIo> {
+    ShellNativeStore::with_io(
+        host.agent_id.clone(),
+        host.storage.clone(),
+        Rc::new(ManualClock::new(0)),
+        Default::default(),
+    )
+}
+
 mod store_tests {
     use std::{cell::RefCell, rc::Rc};
 
@@ -730,7 +815,10 @@ mod store_tests {
     use futures::TryStreamExt;
 
     use super::support::integration_error;
-    use super::{CHAT_ID, CommandOutcomeKind, InputFormat, SESSION_ID, literal_input, support};
+    use super::{
+        CHAT_ID, CommandOutcomeKind, InputFormat, SESSION_ID, literal_input, observed_store,
+        support,
+    };
 
     #[cfg(unix)]
     const OTHER_ID: &str = "00000000-0000-4000-8000-000000000002";
@@ -768,7 +856,8 @@ mod store_tests {
                 *test_host.storage_root.borrow_mut() = Some(storage_root.clone());
                 let synced = Rc::new(RefCell::new(Vec::new()));
                 let record = synced.clone();
-                let _reset = store_testing::set_hooks(
+                let store = observed_store(&host);
+                let _reset = store.io.observe(
                     None,
                     Some(Rc::new(move |directory: &str| {
                         record.borrow_mut().push(directory.to_owned());
@@ -776,12 +865,7 @@ mod store_tests {
                     })),
                 );
                 let text = |path: &std::path::Path| path.to_str().unwrap().to_owned();
-                drop(
-                    support::store(&host)
-                        .create(SESSION_ID, CHAT_ID)
-                        .await
-                        .unwrap(),
-                );
+                drop(store.create(SESSION_ID, CHAT_ID).await.unwrap());
                 let synced = synced.borrow();
                 for ancestor in [
                     storage_root.join("sessions-v1"),
@@ -826,7 +910,10 @@ mod store_tests {
             .run_until(async {
                 let configured = Rc::new(RefCell::new(Vec::new()));
                 let seen = configured.clone();
-                let _reset = store_testing::set_hooks(
+                let directory = tempfile::tempdir().unwrap();
+                let (host, _) = support::host(directory.path());
+                let store = observed_store(&host);
+                let _reset = store.io.observe(
                     Some(store_testing::on_open_async(move |log| {
                         let seen = seen.clone();
                         Box::pin(async move {
@@ -836,9 +923,6 @@ mod store_tests {
                     })),
                     None,
                 );
-                let directory = tempfile::tempdir().unwrap();
-                let (host, _) = support::host(directory.path());
-                let store = support::store(&host);
                 let log = store.create(SESSION_ID, CHAT_ID).await.unwrap();
                 log.append(
                     "command-1",

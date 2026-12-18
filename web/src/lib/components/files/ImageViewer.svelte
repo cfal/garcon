@@ -12,6 +12,7 @@
 		type ZoomSize,
 	} from '$lib/components/shared/zoom-viewport.js';
 	import type { FileViewSession } from '$lib/files/sessions/file-view-session.svelte.js';
+	import { createAnimationFrameResizeObserver } from '$lib/utils/animation-frame-resize-observer.js';
 	import { nativeWorkspaceScrollRegion } from '$lib/workspace/workspace-scroll-region.js';
 	import * as m from '$lib/paraglide/messages.js';
 
@@ -24,15 +25,19 @@
 	const ZOOM_MAX = 5;
 	const VIEWPORT_PADDING = 16;
 	const primaryScrollRegion = nativeWorkspaceScrollRegion('primary');
-	let viewportSize = $state<ZoomSize>({ width: 1, height: 1 });
+	let viewportSize = $state<ZoomSize>({ width: 0, height: 0 });
 	let naturalSize = $state<ZoomSize>({ width: 0, height: 0 });
 	let pendingZoomAnchor: ZoomAnchor | null = null;
 	let zoomFrame: number | null = null;
 	let savedViewportFrame: number | null = null;
 	let scrollReleaseFrame: number | null = null;
 	let correctingScroll = false;
-	const stageWidth = $derived(naturalSize.width * session.image.scale);
-	const stageHeight = $derived(naturalSize.height * session.image.scale);
+	const hasViewport = $derived(viewportSize.width > 0 && viewportSize.height > 0);
+	const stageScale = $derived(
+		session.image.mode === 'fit' && !hasViewport ? 0 : session.image.scale,
+	);
+	const stageWidth = $derived(naturalSize.width * stageScale);
+	const stageHeight = $derived(naturalSize.height * stageScale);
 	const canvasWidth = $derived(Math.max(viewportSize.width, stageWidth + VIEWPORT_PADDING * 2));
 	const canvasHeight = $derived(Math.max(viewportSize.height, stageHeight + VIEWPORT_PADDING * 2));
 	const stageLeft = $derived((canvasWidth - stageWidth) / 2);
@@ -42,26 +47,6 @@
 		if (zoomFrame !== null) cancelAnimationFrame(zoomFrame);
 		zoomFrame = null;
 		pendingZoomAnchor = null;
-	}
-
-	function updateViewportSize(): void {
-		if (!viewportElement) return;
-		const width = Math.max(1, viewportElement.clientWidth);
-		const height = Math.max(1, viewportElement.clientHeight);
-		if (viewportSize.width === width && viewportSize.height === height) return;
-		viewportSize = { width, height };
-	}
-
-	function updateNaturalSize(): boolean {
-		if (!imageElement || imageElement.naturalWidth <= 0 || imageElement.naturalHeight <= 0) {
-			return false;
-		}
-		const width = imageElement.naturalWidth;
-		const height = imageElement.naturalHeight;
-		if (naturalSize.width !== width || naturalSize.height !== height) {
-			naturalSize = { width, height };
-		}
-		return true;
 	}
 
 	function scheduleScrollRelease(): void {
@@ -89,20 +74,18 @@
 
 	function fitToWindow(): void {
 		const viewport = viewportElement;
-		if (!viewport || !updateNaturalSize()) return;
 		cancelPendingManualZoom();
-		updateViewportSize();
-		const scale = calculateFitScale({
+		session.image.mode = 'fit';
+		session.image.scrollLeft = 0;
+		session.image.scrollTop = 0;
+		if (!viewport || !hasViewport || !naturalSize.width || !naturalSize.height) return;
+		session.image.scale = calculateFitScale({
 			viewport: viewportSize,
 			content: naturalSize,
 			padding: VIEWPORT_PADDING,
 			minScale: ZOOM_MIN,
 			maxScale: ZOOM_MAX,
 		});
-		session.image.mode = 'fit';
-		session.image.scale = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, scale));
-		session.image.scrollLeft = 0;
-		session.image.scrollTop = 0;
 		correctingScroll = true;
 		viewport.scrollLeft = 0;
 		viewport.scrollTop = 0;
@@ -149,7 +132,8 @@
 	}
 
 	function handleImageLoad(): void {
-		if (!updateNaturalSize()) return;
+		if (!imageElement) return;
+		naturalSize = { width: imageElement.naturalWidth, height: imageElement.naturalHeight };
 		if (session.image.mode === 'fit') fitToWindow();
 		else scheduleSavedViewportRestore();
 	}
@@ -164,29 +148,21 @@
 	$effect(() => {
 		const viewport = viewportElement;
 		if (!viewport) return;
-		let resizeFrame: number | null = null;
-		const observer = new ResizeObserver(() => {
-			if (resizeFrame !== null) return;
-			resizeFrame = requestAnimationFrame(() => {
-				resizeFrame = null;
-				updateViewportSize();
-				if (session.image.mode === 'fit') fitToWindow();
-			});
+		const observer = createAnimationFrameResizeObserver(([entry]) => {
+			viewportSize = entry.contentRect;
+			if (session.image.mode === 'fit') fitToWindow();
 		});
 		observer.observe(viewport);
 		correctingScroll = true;
 		const frame = requestAnimationFrame(() => {
-			updateViewportSize();
-			if (session.image.mode === 'fit') fitToWindow();
-			else restoreSavedViewport();
-			scheduleScrollRelease();
+			if (session.image.mode === 'manual') restoreSavedViewport();
+			else scheduleScrollRelease();
 		});
 		return () => {
 			cancelAnimationFrame(frame);
 			cancelPendingManualZoom();
 			if (savedViewportFrame !== null) cancelAnimationFrame(savedViewportFrame);
 			if (scrollReleaseFrame !== null) cancelAnimationFrame(scrollReleaseFrame);
-			if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
 			observer.disconnect();
 		};
 	});

@@ -274,7 +274,7 @@ async fn keeps_no_store_on_production_wrapped_authentication_failures_for_every_
     LocalSet::new()
         .run_until(async {
             use garcon_stores::auth::{
-                passwords::BunPasswords, service::AuthService, store::AuthAccountStore,
+                passwords::DefaultPasswords, service::AuthService, store::AuthAccountStore,
                 token::AuthTokens,
             };
 
@@ -296,7 +296,7 @@ async fn keeps_no_store_on_production_wrapped_authentication_failures_for_every_
             let auth = Rc::new(AuthService::new(
                 store,
                 AuthTokens::new("30d".into(), clock.clone()),
-                Rc::new(BunPasswords),
+                Rc::new(DefaultPasswords),
                 clock,
             ));
             let router = HttpRouter::new(

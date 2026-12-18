@@ -31,23 +31,35 @@ enum LocalRuntime {
 
 #[derive(Default)]
 pub(super) struct LocalSlot {
-    runtime: RefCell<Option<LocalRuntime>>,
-    pub(super) info: RefCell<Option<ExecutorInfo>>,
-    pub(super) integrations: RefCell<Option<Integrations>>,
-    pub(super) error: RefCell<Option<ExecutorError>>,
-    preparation: RefCell<Option<Rc<()>>>,
     pub(super) project_base_path: OnceCell<String>,
-    subscriptions: RefCell<Vec<Subscription>>,
+    pub(super) state: RefCell<LocalSlotState>,
+}
+
+#[derive(Default)]
+pub(super) struct LocalSlotState {
+    runtime: Option<LocalRuntime>,
+    pub(super) info: Option<ExecutorInfo>,
+    pub(super) integrations: Option<Integrations>,
+    pub(super) error: Option<ExecutorError>,
+    preparation: Option<Rc<()>>,
+    subscriptions: Vec<Subscription>,
 }
 
 impl LocalSlot {
+    fn record_error(&self, message: &str) -> bool {
+        record_error(&mut self.state.borrow_mut().error, message)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn test_double(
         runtime: Rc<dyn ExecutionRuntimeApi>,
         described: Option<(ExecutorInfo, Integrations)>,
     ) -> Self {
         let slot = Self {
-            runtime: RefCell::new(Some(LocalRuntime::TestDouble(runtime))),
+            state: RefCell::new(LocalSlotState {
+                runtime: Some(LocalRuntime::TestDouble(runtime)),
+                ..Default::default()
+            }),
             ..Self::default()
         };
         if let Some((info, integrations)) = described {
@@ -57,17 +69,21 @@ impl LocalSlot {
     }
 
     pub(super) fn runtime(&self) -> Option<Rc<dyn ExecutionRuntimeApi>> {
-        self.runtime.borrow().as_ref().map(|runtime| match runtime {
-            LocalRuntime::Managed { executor, .. } => {
-                executor.clone() as Rc<dyn ExecutionRuntimeApi>
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            LocalRuntime::TestDouble(runtime) => runtime.clone(),
-        })
+        self.state
+            .borrow()
+            .runtime
+            .as_ref()
+            .map(|runtime| match runtime {
+                LocalRuntime::Managed { executor, .. } => {
+                    executor.clone() as Rc<dyn ExecutionRuntimeApi>
+                }
+                #[cfg(any(test, feature = "test-support"))]
+                LocalRuntime::TestDouble(runtime) => runtime.clone(),
+            })
     }
 
     pub(super) fn link(&self) -> Option<Rc<WebSocketLink>> {
-        match self.runtime.borrow().as_ref() {
+        match self.state.borrow().runtime.as_ref() {
             Some(LocalRuntime::Managed { link, .. }) => Some(link.clone()),
             #[cfg(any(test, feature = "test-support"))]
             Some(LocalRuntime::TestDouble(_)) => None,
@@ -76,7 +92,7 @@ impl LocalSlot {
     }
 
     pub(super) fn managed_executor(&self) -> Option<Rc<dyn ManagedRemoteExecutor>> {
-        match self.runtime.borrow().as_ref() {
+        match self.state.borrow().runtime.as_ref() {
             Some(LocalRuntime::Managed { executor, .. }) => Some(executor.clone()),
             _ => None,
         }
@@ -87,13 +103,16 @@ impl LocalSlot {
     }
 
     pub(super) fn is_ready(&self) -> bool {
-        self.preparation.borrow().is_none()
-            && self.integrations.borrow().is_some()
-            && self.availability() == Some(ExecutorAvailability::Ready)
+        let published = {
+            let state = self.state.borrow();
+            state.preparation.is_none() && state.integrations.is_some()
+        };
+        published && self.availability() == Some(ExecutorAvailability::Ready)
     }
 
     pub(super) fn holds_calls(&self) -> bool {
-        self.integrations.borrow().is_some()
+        let installed = self.state.borrow().integrations.is_some();
+        installed
             && matches!(
                 self.availability(),
                 Some(ExecutorAvailability::Ready | ExecutorAvailability::Reconnecting)
@@ -103,14 +122,19 @@ impl LocalSlot {
     fn install(&self, info: ExecutorInfo, integrations: Integrations) {
         self.project_base_path
             .get_or_init(|| info.project_base_path.clone());
-        self.info.replace(Some(info));
-        self.integrations.replace(Some(integrations));
-        self.error.take();
-        self.preparation.take();
+        let previous = {
+            let mut state = self.state.borrow_mut();
+            state.info = Some(info);
+            state.error = None;
+            state.preparation = None;
+            state.integrations.replace(integrations)
+        };
+        drop(previous);
     }
 
     pub(super) fn clear_subscriptions(&self) {
-        self.subscriptions.take();
+        let subscriptions = std::mem::take(&mut self.state.borrow_mut().subscriptions);
+        drop(subscriptions);
     }
 }
 
@@ -136,17 +160,17 @@ impl ExecutorManager {
         expected_instance_id: Option<&str>,
         reason: &str,
     ) {
-        let executor = match self.local.runtime.borrow().as_ref() {
+        let executor = match self.local.state.borrow().runtime.as_ref() {
             Some(LocalRuntime::Managed { executor, .. }) => executor.clone(),
             #[cfg(any(test, feature = "test-support"))]
             Some(LocalRuntime::TestDouble(_)) => return,
             None => return,
         };
-        let previous = self.local.error.borrow().clone();
-        let recorded = record_error(&self.local.error, reason);
+        let previous = self.local.state.borrow().error.clone();
+        let recorded = self.local.record_error(reason);
         let offline = executor.availability() == ExecutorAvailability::Offline;
         if !executor.worker_process_exited(expected_instance_id) {
-            self.local.error.replace(previous);
+            self.local.state.borrow_mut().error = previous;
         } else if recorded && offline {
             self.changed();
         }
@@ -166,7 +190,7 @@ impl ExecutorManager {
             },
             report_setup_error: Rc::new(move |message| {
                 if let Some(manager) = owner.upgrade().filter(|manager| !manager.disposed.get())
-                    && record_error(&manager.local.error, message)
+                    && manager.local.record_error(message)
                 {
                     manager.changed();
                 }
@@ -181,13 +205,11 @@ impl ExecutorManager {
             }
         }));
         let scripts = self.observe_script_failures(LOCAL_EXECUTOR_ID, &executor);
-        self.local
-            .subscriptions
-            .borrow_mut()
-            .extend([bulk, scripts]);
-        self.local
-            .runtime
-            .replace(Some(LocalRuntime::Managed { executor, link }));
+        {
+            let mut state = self.local.state.borrow_mut();
+            state.subscriptions.extend([bulk, scripts]);
+            state.runtime = Some(LocalRuntime::Managed { executor, link });
+        }
         self.observe_local();
         Ok(())
     }
@@ -203,50 +225,61 @@ impl ExecutorManager {
             };
             if availability == ExecutorAvailability::Ready {
                 let preparation = Rc::new(());
-                manager.local.preparation.replace(Some(preparation.clone()));
+                manager.local.state.borrow_mut().preparation = Some(preparation.clone());
                 tokio::task::spawn_local(async move {
                     manager.prepare_local(preparation).await;
                 });
             } else {
-                manager.local.preparation.take();
+                manager.local.state.borrow_mut().preparation = None;
                 manager.publish_availability(LOCAL_EXECUTOR_ID, availability);
                 manager.changed();
             }
         }));
-        self.local.subscriptions.borrow_mut().push(subscription);
+        self.local
+            .state
+            .borrow_mut()
+            .subscriptions
+            .push(subscription);
     }
 
     async fn prepare_local(&self, preparation: Rc<()>) {
         let Some(runtime) = self.local.runtime() else {
             return;
         };
-        let installed = self.local.integrations.borrow().clone();
+        let installed = self.local.state.borrow().integrations.clone();
+        let current = || {
+            !self.disposed.get()
+                && self
+                    .local
+                    .state
+                    .borrow()
+                    .preparation
+                    .as_ref()
+                    .is_some_and(|pending| Rc::ptr_eq(pending, &preparation))
+        };
         let result = describe_runtime(runtime.as_ref(), installed).await;
-        if self.disposed.get()
-            || !self
-                .local
-                .preparation
-                .borrow()
-                .as_ref()
-                .is_some_and(|current| Rc::ptr_eq(current, &preparation))
-        {
+        let availability = runtime.availability();
+        let transport = self.local.link().and_then(|link| link.current());
+        if !current() {
             return;
         }
         match result {
-            Ok((info, integrations)) if runtime.availability() == ExecutorAvailability::Ready => {
+            Ok((info, integrations)) if availability == ExecutorAvailability::Ready => {
                 self.local.install(info, integrations);
                 self.publish_availability(LOCAL_EXECUTOR_ID, ExecutorAvailability::Ready);
                 self.changed();
             }
             Ok(_) => {}
             Err(_) => {
-                if record_error(
-                    &self.local.error,
-                    "Executor inventory could not be initialized",
-                ) {
+                if self
+                    .local
+                    .record_error("Executor inventory could not be initialized")
+                {
                     self.changed();
                 }
-                if let Some(transport) = self.local.link().and_then(|link| link.current()) {
+                if let Some(transport) = transport
+                    && current()
+                {
                     transport.close(Some(Rc::new(std::io::Error::other(
                         "Executor inventory initialization failed",
                     ))));
@@ -280,7 +313,7 @@ fn bind_local_reverse_requests(rpc: &Rc<ExecutorRpc>, owner: &Weak<ExecutorManag
                 }) {
                     return Err(credential_denied());
                 }
-                let integrations = manager.local.integrations.borrow().clone();
+                let integrations = manager.local.state.borrow().integrations.clone();
                 resolve_provider_call(&manager, LOCAL_EXECUTOR_ID, integrations, &call, signal)
                     .await
             })

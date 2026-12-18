@@ -68,7 +68,7 @@ pub(in crate::execution) struct Fixture {
     pub(in crate::execution) adapter: Rc<AgentProducerAdapter>,
     runtime: Rc<Runtime>,
     logger: Rc<RecordingLogger>,
-    pub(in crate::execution) source: AgentStartRequestV5,
+    pub(in crate::execution) source: AgentExecutionStartRequest,
     events: Rc<RefCell<Vec<AgentProducerNotification>>>,
     abortions: Rc<RefCell<Vec<String>>>,
     closed_sink: Rc<Cell<bool>>,
@@ -77,7 +77,7 @@ pub(in crate::execution) struct Fixture {
 
 impl Fixture {
     pub(in crate::execution) async fn new() -> Self {
-        let source: AgentStartRequestV5 = garcon_js::json::from_str(r#"{
+        let source: AgentExecutionStartRequest = garcon_js::json::from_str(r#"{
           "chatId":"chat-1","projectPath":"/project","model":"model","permissionMode":"default",
           "thinkingMode":"medium","settings":{"ownerId":"test","schemaVersion":1,"values":{}},
           "endpoint":null,"runId":"run-1",
@@ -141,7 +141,7 @@ impl Fixture {
         self.adapter.start(self.source.clone(), None).await
     }
 
-    async fn replacement(&self) -> AgentStartRequestV5 {
+    async fn replacement(&self) -> AgentExecutionStartRequest {
         let mut next = self.source.clone();
         next.context.run_id = "replacement".into();
         next.context.producer_binding.id = "replacement-binding".into();
@@ -199,8 +199,8 @@ fn session(id: &str) -> AgentEstablishedSession {
     }
 }
 
-fn resume(request: &AgentStartRequestV5) -> AgentResumeRequestV5 {
-    AgentResumeRequestV5 {
+fn resume(request: &AgentExecutionStartRequest) -> AgentExecutionResumeRequest {
+    AgentExecutionResumeRequest {
         context: request.context.clone(),
         agent_session_id: "session-1".into(),
         native_session: None,
@@ -330,7 +330,10 @@ fn response(notification: &AgentProducerNotification) -> AgentPermissionRespondR
     }
 }
 
-async fn start_publishing(fixture: &Fixture, source: AgentStartRequestV5) -> AgentRuntimePublisher {
+async fn start_publishing(
+    fixture: &Fixture,
+    source: AgentExecutionStartRequest,
+) -> AgentRuntimePublisher {
     let (send, receive) = oneshot::channel();
     let send = RefCell::new(Some(send));
     fixture
@@ -345,7 +348,7 @@ async fn start_publishing(fixture: &Fixture, source: AgentStartRequestV5) -> Age
     receive.await.unwrap()
 }
 
-async fn another_chat(fixture: &Fixture, index: usize) -> AgentStartRequestV5 {
+async fn another_chat(fixture: &Fixture, index: usize) -> AgentExecutionStartRequest {
     let mut source = fixture.source.clone();
     source.context.chat_id = format!("other-chat-{index}");
     source.context.run_id = format!("other-run-{index}");

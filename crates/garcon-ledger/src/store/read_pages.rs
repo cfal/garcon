@@ -368,7 +368,9 @@ impl TranscriptLedgerStore {
                 check_signal()?;
                 if exhausted {
                     self.read(chat_id, |entry| {
-                        assert_current(entry, &watermark.view_id).map(|_| ())
+                        assert_current(entry, &watermark.view_id)
+                            .map(|_| ())
+                            .map_err(Into::into)
                     })?;
                     return Ok(None);
                 }

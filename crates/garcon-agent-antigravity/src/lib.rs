@@ -42,7 +42,7 @@ use garcon_contract::{
 };
 use garcon_interface::{
     host::AgentHost,
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_history::{
         AgentHistoryImportRequest, AgentNativeSessionAccess, AgentNativeSessionReleaseRequest,
     },
@@ -99,13 +99,9 @@ pub(crate) fn antigravity_descriptor() -> AgentDescriptor {
 
 pub struct AntigravityAgentIntegration;
 
-impl AgentIntegrationClass for AntigravityAgentIntegration {
+impl AgentIntegrationDefinition for AntigravityAgentIntegration {
     fn integration_id(&self) -> &str {
         ANTIGRAVITY_AGENT_ID
-    }
-
-    fn api_version(&self) -> u64 {
-        AGENT_INTEGRATION_API_VERSION
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {
