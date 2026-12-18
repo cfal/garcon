@@ -1,6 +1,6 @@
 # Google Antigravity Agent
 
-Status: implemented, 2026-11-20. Garcon hosts Google's Antigravity CLI (`agy`) as the `antigravity` agent through the Agent Client Protocol (ACP). The behavior below was verified against `agy` 1.5.13 (linux_amd64, SHA-512 `014b3738...c68f`) driven by a scripted Gemini model.
+Garcon hosts Google's Antigravity CLI (`agy`) as the `antigravity` agent through the Agent Client Protocol (ACP). The pinned test CLI is `agy` 1.6.0 (linux_amd64, SHA-512 `213ec476...a843`). The behavior below was verified against `agy` 1.5.13 (linux_amd64, SHA-512 `014b3738...c68f`), `agy` 1.5.25 where noted, and `agy` 1.6.0 for native session load, fork, and close, driven by a scripted Gemini model.
 
 Gemini models remain separately reachable without an agent through the `gemini` API-provider preset (`contract/api-provider-templates.ts`). This document covers only the agent.
 
@@ -16,7 +16,7 @@ Gemini models remain separately reachable without an agent through the `gemini` 
 
 ## Why ACP
 
-agy 1.5.13 has three surfaces, and ACP is the only one that covers Garcon's needs.
+agy has three surfaces, and ACP is the only one that covers Garcon's needs.
 
 | Capability | `agy acp` | `agy -p --input-format stream-json --output-format stream-json` | TUI |
 | --- | --- | --- | --- |
@@ -25,14 +25,15 @@ agy 1.5.13 has three surfaces, and ACP is the only one that covers Garcon's need
 | Resume | `session/resume` | `--conversation <id>`, one process per session | `/resume` |
 | Model and mode | `session/set_model`, `mode` config option | Process flags | Interactive |
 | Mid-turn steering | An overlapping `session/prompt` joins the running turn; see [Steering](#steering) | A second input line queued a separate turn in the held-model probe | `queuedMessages` setting |
-| Fork / rewind | Absent (`session/fork` returns -32601; `/fork` is sent to the model as text) | Rejected: "/fork is not available in print mode" | `/fork` (alias `/branch`), `/rewind` (alias `/undo`) |
+| Fork / rewind | `session/fork` from the tip or a completed turn | Rejected: "/fork is not available in print mode" | `/fork` (alias `/branch`), `/rewind` (alias `/undo`) |
 
-ACP defines an [optional native fork](https://github.com/agentclientprotocol/agent-client-protocol/blob/c9fef684e0ed6686a7b4aac6b9edb89f5187eed9/docs/rfds/session-fork.mdx#L45). The agy engine implements `ForkConversation` (with a step index) and `RewindConversation` internally, but only the TUI exposes them. Garcon therefore forks Antigravity chats through its provider-neutral path: the fork seeds a new chat from the Garcon ledger, and the first turn carries that transcript as a prefix into a fresh agy session. Fork-at-message works the same way. What is lost compared with a native fork is agy's internal state (cached reads, plan state) rather than the conversation itself.
+ACP defines an [optional native fork](https://github.com/agentclientprotocol/agent-client-protocol/blob/c9fef684e0ed6686a7b4aac6b9edb89f5187eed9/docs/rfds/session-fork.mdx#L45). `agy` 1.6.0 implements `session/fork` from the tip and from a completed turn. Garcon sends the nested `_meta.jetbrains.air.fork.messageId` only when the CLI advertises fork support and reports version 1.5.28 or later. A flat key silently forks the tip. Because agy includes the entire turn, Garcon records a fork position only on its final assistant reply. Unavailable positions require explicit consent to continue as a handoff fork.
 
-Native storage cannot back a file-level fork the way Claude's JSONL does:
+Garcon seeds the new ledger from the child session. Closing the ACP session leaves the child on disk, so rollback runs `agy conversations clean --yes <child-uuid>` after verifying the child has a distinct, canonical UUID.
 
-- **`~/.gemini/antigravity-cli/conversations/<id>.db`** is the store agy resumes from. It is SQLite, with protobuf step payloads in `steps`, and it is also indexed outside the file. A copy under a new ID fails to resume with `trajectory not found`.
-- **`brain/<id>/.system_generated/logs/transcript.jsonl`** and **`transcript_full.jsonl`** are derived step logs. They carry no tool-call IDs, and tool results are untyped `GENERIC` steps with no link to their call. They could support a lossy Reload, but they are not a resume source.
+Native history Reload uses `session/load` replay. The replay carries text, thoughts, and tool updates with tool-call IDs. User media can be omitted. The CLI's native conversation store remains the SQLite database at `~/.gemini/antigravity-cli/conversations/<id>.db`.
+
+Native forks and Reload show what `agy` received. A steer that Garcon recorded but `agy` refused or never received can remain visible in the original chat and be absent from a native fork. If the worker is still delivering a steer or knows it was refused when a reply finishes, Garcon withholds that reply's fork position. A whole-chat fork or a fork at a later completed reply still uses native history. Use a handoff to preserve the visible conversation.
 
 ## Process And Transport
 
@@ -48,6 +49,8 @@ ACP calls:
 | `authenticate` | Depends on `initialize.authMethods` and the [configured method](#authentication). |
 | `session/new` | Starts a chat. The result carries `models.availableModels`, `models.currentModelId`, and the `mode` config option. |
 | `session/resume` | Reopens a session after process loss without replaying history ([t3code AntigravityAdapterV2.ts](https://github.com/pingdotgg/t3code/blob/be9176761ce2f6597013678b4538c772ae507400/apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts#L237)). The CLI advertises `sessionCapabilities.resume`, so the shared reconnect order already prefers it. |
+| `session/load` | Replays a native conversation for Reload with text, thought, and tool updates that carry tool-call IDs; user media blocks are omitted. |
+| `session/fork` | Creates a native fork from the tip or from a completed turn selected by nested `_meta.jetbrains.air.fork.messageId`. |
 | `session/set_model` | Selects a model before a prompt when the request differs from the session's current model. |
 | `session/set_config_option` (`mode`) | Sets the mapped permission mode before every prompt and checks the mode in the reply. A missing or different mode stops the prompt. The agent can change its own mode, so a cached value is not confirmation. |
 | `session/prompt` | Text, plus inline base64 `image` blocks; `promptCapabilities.image` is true. |
@@ -100,11 +103,11 @@ A later message, thought, or new tool call means the chunk was ordinary text tha
 
 ## Authentication
 
-The ACP auth method comes from `GARCON_ANTIGRAVITY_AUTH_METHOD` when it is set. Otherwise it is `gemini-api-key` when `GEMINI_API_KEY` is set, and `oauth-personal` when it is not. The accepted values are the CLI's advertised methods: `oauth-personal`, `oauth-business`, `gemini-api-key`, and `agent-platform`. An executor without an executable `agy` is not ready, even if it has a Gemini API key. The controller Compose service forwards both variables; workers take them from their executor environment file.
+The ACP auth method comes from `GARCON_ANTIGRAVITY_AUTH_METHOD` when it is set. Otherwise it is `gemini-api-key` when `GEMINI_API_KEY` is set, and `oauth-personal` when it is not. The accepted values are `oauth-personal`, `gemini-api-key`, and `agent-platform`. `oauth-business` is no longer supported; Google Workspace and enterprise users use `oauth-personal`. Garcon rejects `oauth-business` with an error that says so instead of falling back to another method or credential. An executor without an executable `agy` is not ready, even if it has a Gemini API key. The controller Compose service forwards both variables; workers take them from their executor environment file.
 
 If `initialize` omits `authMethods` or lists the configured method, Garcon sends that method. A nonempty list without it fails the handshake; Garcon never substitutes another method. An explicit `[]` skips `authenticate` without confirming sign-in. Opening or resuming the session can still fail.
 
-- **Google account (`oauth-personal`):** uses credentials the CLI cached from an interactive `agy` or `agy acp --login`. When none are cached on a headless executor, `authenticate` fails fast with the CLI's actionable "Run `agy acp --login`..." message, which surfaces as the run error. With a display, agy may open its browser sign-in instead, and the turn waits for it within the ACP request timeout. Sessions keep the display because commands the agent runs inherit its environment; only the status probe and the in-app sign-in drop it.
+- **Google account, including enterprise accounts (`oauth-personal`):** uses credentials the CLI cached from an interactive `agy` or `agy acp --login`. When none are cached on a headless executor, `authenticate` fails fast with the CLI's actionable "Run `agy acp --login`..." message, which surfaces as the run error. With a display, agy may open its browser sign-in instead, and the turn waits for it within the ACP request timeout. Interactive sessions keep the display because commands inherit the agent’s environment. Status probes, in-app sign-in, Reload, and fork omit the display variables.
 - **In-app sign-in:** `auth.launchLogin` runs `agy acp --login` through the shared `CliLoginController` in `browser-code` mode, with `DISPLAY` and `WAYLAND_DISPLAY` removed so the CLI prints its Google link instead of opening a browser ([t3code AntigravityDriver.ts](https://github.com/pingdotgg/t3code/blob/be9176761ce2f6597013678b4538c772ae507400/apps/server/src/provider/Drivers/AntigravityDriver.ts#L402-L474)). The user opens the link, then pastes the code or the final URL, which is written to the CLI's stdin. Exit code 0 means the credentials are stored. This works when the executor is headless or remote, and was verified on Linux. A macOS executor may also open its own browser, since removing the display variables does not stop LaunchServices; the printed link and code still complete the sign-in. While a sign-in is running, auth status does not probe the CLI. It repeats the last probed status, or "Sign-in in progress" if there is none.
 - **Credential storage:** the CLI stores Google sign-in in the OS keyring (Secret Service over D-Bus on Linux). On a headless executor without a running Secret Service, Antigravity's documented fix is to start a session bus (`export $(dbus-launch)`) before `agy` runs. The Docker image persists `~/.gemini` so CLI settings and history survive container recreation.
 - **Gemini API key / Agent Platform:** Garcon drops any `GEMINI_API_KEY` the process inherited and passes the key from the integration's environment reader, only under the `gemini-api-key` method, so no other method can succeed on a stray key. Google Cloud variables pass through unchanged for `agent-platform`. Antigravity documents that `agy models` needs `"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json` for API-key accounts. Without that setting, model discovery returns no models and chats use the CLI's default model.
@@ -193,7 +196,7 @@ For `run_command`, ACP `completed` means the invocation finished, not that the c
 | `manage_task` | `background-task-tool-use`: list tasks, check status, request stop (`kill`), or send input to a task |
 | `update_steps` (also identified by the native title `Run update_steps`) | `update-plan-tool-use`: step titles and statuses; `done` becomes `completed`, while `skipped` and `failed` remain distinct |
 | `send_message` | `agent-message-tool-use`: recipient and literal message body |
-| `schedule` | `schedule-tool-use`: a delayed wakeup with its prompt and optional cancellation condition, or a cron request with its iteration limit, daemon setting and exact-timing (no jitter) option. The schedule belongs to agy, not Garcon's scheduled prompts. |
+| `schedule` | `schedule-tool-use`: a delayed wakeup with its prompt and optional cancellation condition, or a cron request with its iteration limit, daemon setting and exact-timing (no jitter) option. In 1.6.0 a one-time wakeup completes within the open prompt. Daemon mode requires a recurring schedule. |
 | `enter_plan_mode`, `exit_plan_mode` | Informational Antigravity rows: the reason for entering and the Markdown plan on exit. Neither changes Garcon's permission mode nor asks for approval. |
 | MCP calls (`rawInput.server` + `rawInput.tool`) | `mcp-tool-use` |
 | Any other named agy tool, such as `ask_question` or `run_workflow` | `external-tool-use` with namespace `antigravity` |
@@ -223,14 +226,14 @@ An interactive permission releases calls older than its target, or all waiting c
   - The shared scripted steering conformance suite (`scripted-steering-conformance.test.ts`) runs the same binary: queued guidance becomes same-turn input exactly once, and accepted guidance survives Stop.
   - `antigravity-scripted-steer.test.ts` checks concurrent steers in committed ledger order and delivery after command approval. Its delayed-stdin cases distinguish completions with and without usage, preserve errors from either prompt, and check the exact transcript for confirmed native boundaries.
   - `ANTIGRAVITY_BIN` supplies the binary. `scripts/install-antigravity-cli.ts` downloads the pinned version and verifies its SHA-512, and CI caches it as it does Lightpanda. When `ANTIGRAVITY_BIN` is unset, the real-CLI scenarios are skipped; synthetic discovery-failure cases still run.
-- **Server agent compatibility suite** (`integration-tests/tests/sacs`) registers an Antigravity driver on the same binary and fake model whenever `ANTIGRAVITY_BIN` is set. It exercises transcript lifecycle, interrupt, restart and remote disconnect, plus a handoff fork that submits exactly the selected transcript prefix to a fresh native session. Its steering facet runs the shared commit-before-delivery case. The driver has no history-import or native-forking facets.
+- **Server agent compatibility suite** (`integration-tests/tests/sacs`) registers an Antigravity driver on the same binary and fake model whenever `ANTIGRAVITY_BIN` is set. It exercises transcript lifecycle, interrupt, restart and remote disconnect, and the shared history-import and native-forking cases. Its steering facet runs the shared commit-before-delivery case.
 
 ## Comparison With t3code
 
 | Capability | t3code | Garcon |
 | --- | --- | --- |
 | Transport | ACP stdio, `session/resume` | Same |
-| Google sign-in | `agy acp --login` code paste; loopback replay for `oauth-business` | Code paste for the default account; other methods via the CLI |
+| Google sign-in | `agy acp --login` code paste; loopback replay for `oauth-business` | Code paste for `oauth-personal`, including enterprise accounts; other methods via the CLI |
 | API key / Vertex | Per-instance secret and settings file | Executor environment |
 | Account isolation | Private `GEMINI_HOME` per provider instance | User's native `agy` home (one account per executor) |
 | CLI install | Managed, checksummed download with version leases | User-installed `agy` on the executor; pinned download for tests |
@@ -243,5 +246,5 @@ An interactive permission releases calls older than its target, or all waiting c
 | Usage limits / quota | OAuth quota API, token cost from native DBs | Not implemented |
 | Text generation | Disposable ACP session | `singleQuery` via a disposable ACP session |
 
-Gaps deliberately left for follow-up are Reload from native history (`session/load` replay), quota reporting, and ACP elicitation for `ask_question`.
+Gaps deliberately left for follow-up are quota reporting and ACP elicitation for `ask_question`.
 

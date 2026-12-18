@@ -13,6 +13,7 @@ import {
 } from '../../support/integration-fixture.js';
 import { allSacsScriptedDriverFactories, sacsScriptedDriverFactories } from './drivers.js';
 import type { SacsDriverEnvironment } from './driver.js';
+import { ANTIGRAVITY_BINARY } from '../../support/scripted-antigravity.js';
 
 const SACS_TIMEOUT_MS = 120_000;
 
@@ -20,10 +21,12 @@ const EXPECTED_FORKING_DRIVER_IDS = [
   'claude',
   'codex',
   ...(process.platform === 'linux' ? ['opencode'] : []),
+  ...(ANTIGRAVITY_BINARY ? ['antigravity'] : []),
 ];
 const EXPECTED_POINT_FORKING_DRIVER_IDS = [
   'claude',
   ...(process.platform === 'linux' ? ['opencode'] : []),
+  ...(ANTIGRAVITY_BINARY ? ['antigravity'] : []),
 ];
 
 test('[TLV5-FORK.01-SACS-CAPABILITY-01] registers the native forking facet for every native-fork provider', () => {

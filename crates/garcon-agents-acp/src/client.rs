@@ -14,7 +14,7 @@ use super::protocol::{
     AcpSessionLoadResult, AcpSessionNewResult, AcpSessionPromptResult,
 };
 use super::reconnect_policy::AcpAdvertisedCapabilities;
-use super::transport::{AcpRequestOptions, AcpSpawnSpec, AcpTransport};
+use super::transport::{AcpRequestOptions, AcpSpawnSpec, AcpTransport, SentCallback};
 
 pub struct AcpClientOptions {
     pub initialize: AcpInitializeParams,
@@ -143,7 +143,16 @@ impl AcpClient {
         &self,
         params: &AcpLoadSessionParams<'_>,
     ) -> impl Future<Output = ExecutorResult<AcpSessionLoadResult>> + use<> {
-        self.request("session/load", load_params(params))
+        self.load_session_with_options(params, AcpRequestOptions::default())
+    }
+
+    pub fn load_session_with_options(
+        &self,
+        params: &AcpLoadSessionParams<'_>,
+        options: AcpRequestOptions,
+    ) -> impl Future<Output = ExecutorResult<AcpSessionLoadResult>> + use<> {
+        self.transport
+            .request("session/load", Some(load_params(params)), options)
     }
 
     pub fn resume_session(
@@ -151,6 +160,27 @@ impl AcpClient {
         params: &AcpLoadSessionParams<'_>,
     ) -> impl Future<Output = ExecutorResult<AcpSessionLoadResult>> + use<> {
         self.request("session/resume", load_params(params))
+    }
+
+    pub fn fork_session(
+        &self,
+        params: &AcpLoadSessionParams<'_>,
+        meta: Option<&Value>,
+        on_sent: SentCallback,
+    ) -> impl Future<Output = ExecutorResult<Value>> + use<> {
+        let mut normalized = load_params(params);
+        if let Some(meta) = meta {
+            normalized["_meta"] = meta.clone();
+        }
+        self.transport.request(
+            "session/fork",
+            Some(normalized),
+            AcpRequestOptions {
+                strict_json_rpc: true,
+                on_sent: Some(on_sent),
+                ..Default::default()
+            },
+        )
     }
 
     pub fn prompt_session(
@@ -220,6 +250,23 @@ impl AcpClient {
                 .and_then(Value::as_object)
                 .is_some_and(|caps| caps.contains_key("resume")),
         }
+    }
+
+    pub fn supports_fork(&self) -> bool {
+        self.initialize_result
+            .borrow()
+            .as_ref()
+            .and_then(|result| result.pointer("/agentCapabilities/sessionCapabilities/fork"))
+            .is_some_and(Value::is_object)
+    }
+
+    pub fn agent_version(&self) -> Option<String> {
+        self.initialize_result
+            .borrow()
+            .as_ref()
+            .and_then(|result| result.pointer("/agentInfo/version"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
     }
 
     pub fn on_rpc_message(

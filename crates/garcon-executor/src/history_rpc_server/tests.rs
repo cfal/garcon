@@ -134,8 +134,15 @@ impl Fixture {
     fn new(
         source: impl Fn(AgentHistoryImportRequest) -> LocalBoxStream<'static, Batch> + 'static,
     ) -> Rc<Self> {
+        Self::with_tasks(Rc::default(), source)
+    }
+
+    fn with_tasks(
+        tasks: Rc<WorkerRpcTasks>,
+        source: impl Fn(AgentHistoryImportRequest) -> LocalBoxStream<'static, Batch> + 'static,
+    ) -> Rc<Self> {
         Rc::new(Self {
-            server: Rc::default(),
+            server: Rc::new(HistoryRpcServer::new(tasks)),
             producers: ScopeProbe {
                 scope: AgentResourceScope {
                     executor_id: "local".into(),
@@ -525,4 +532,78 @@ async fn closes_unread_streams_and_yields_a_row_larger_than_the_target_on_its_ow
         assert_eq!(*end, json!({"done":true,"rows":[]}));
         fixture.server.dispose();
     })).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_readers_remain_in_the_budget_after_expiry() {
+    LocalSet::new()
+        .run_until(async {
+            let tasks = Rc::new(WorkerRpcTasks::default());
+            let release = CancellationToken::new();
+            for _ in 0..MAX_READERS {
+                let gate = release.clone();
+                let fixture = Fixture::with_tasks(tasks.clone(), move |_| {
+                    let gate = gate.clone();
+                    stream::once(async move {
+                        gate.cancelled().await;
+                        Ok(Vec::new())
+                    })
+                    .boxed_local()
+                });
+                let reader = fixture.open().await.unwrap().unwrap();
+                let next = fixture.call(RpcMethod::HistoryNext, json!({"reader": reader,"page":0}));
+                assert_eq!(code(next.await), AgentIntegrationErrorCode::STALE_RESOURCE);
+                fixture.server.dispose();
+            }
+            let fixture = Fixture::with_tasks(tasks.clone(), |_| panic!("reader budget exhausted"));
+            assert_eq!(
+                fixture.open().await.unwrap_err().to_string(),
+                "Resource budget exhausted"
+            );
+            assert_eq!(tasks.admission.incoming.snapshot().bulk, MAX_READERS);
+            assert_eq!(tasks.handlers.len(), MAX_READERS);
+            tasks.handlers.close();
+            release.cancel();
+            timeout(Duration::from_secs(1), tasks.handlers.wait())
+                .await
+                .unwrap();
+            assert_eq!(tasks.admission.incoming.size(), 0);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn idle_expiry_releases_a_page_even_if_the_source_ignores_cancellation() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new(|_| stream::pending().boxed_local());
+            let reader = fixture.open().await.unwrap().unwrap();
+            let next = fixture.call(RpcMethod::HistoryNext, json!({"reader": reader,"page":0}));
+            let result = timeout(READER_IDLE * 2, next)
+                .await
+                .expect("page did not expire");
+            assert_eq!(code(result), AgentIntegrationErrorCode::STALE_RESOURCE);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn progressing_history_batches_keep_the_open_reader_alive_between_pages() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new(|_| {
+                Box::pin(stream::iter(0..3).then(|index| async move {
+                    tokio::time::sleep(READER_IDLE / 2).await;
+                    Ok(vec![row(index.to_string())])
+                }))
+            });
+            let reader = fixture.open().await.unwrap().unwrap();
+            let page = fixture
+                .call(RpcMethod::HistoryNext, json!({"reader":reader,"page":0}))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(page["rows"].as_array().unwrap().len(), 3);
+        })
+        .await;
 }

@@ -201,8 +201,8 @@ async fn satisfies_conformance_and_declares_provider_facets() {
         .unwrap();
         assert!(integration.descriptor.supports_images);
         assert!(!integration.descriptor.supports_project_path_update);
-        assert!(integration.project_path_updates.is_none() && integration.forking.is_none());
-        assert!(integration.native_history_import.is_none());
+        assert!(integration.project_path_updates.is_none() && integration.forking.is_some());
+        assert!(integration.native_history_import.is_some());
         assert!(integration.steering.is_some());
     })
     .await;

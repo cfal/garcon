@@ -159,6 +159,7 @@ async fn lazy_native_history_resolves_a_stale_path_and_reports_strict_errors() {
         endpoint: None,
         signal: CancellationToken::new(),
         source: chat.clone(),
+        at_user_input: false,
         provider_meta: Some(
             json!({"entryId":"synthetic-user","lineNumber":1,"withinSourceOrdinal":0}).into(),
         ),

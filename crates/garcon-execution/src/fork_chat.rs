@@ -40,7 +40,7 @@ use garcon_js::{Clock, clock::to_iso_string, json::Opaque};
 use garcon_ledger::{
     contracts::{
         LedgerNoticeDetail, LedgerRow, LedgerRowData, LedgerRowDraft, TranscriptViewId,
-        is_presentation_only_provider_row,
+        is_conversational_ledger_row,
     },
     preamble_history::PreambleHistoryCollector,
     projection::FrozenConversationDrafts,
@@ -76,6 +76,7 @@ pub struct ForkSessionRequest<'a> {
 
 pub struct ForkSessionPoint<'a> {
     pub ordinal: u64,
+    pub at_user_input: bool,
     pub provider_meta: Option<&'a Opaque>,
 }
 
@@ -487,7 +488,9 @@ impl ForkChatService {
         {
             let point = up_to_ordinal.map(|ordinal| ForkSessionPoint {
                 ordinal,
-                provider_meta: anchor.and_then(|anchor| anchor.provider_meta.as_ref()),
+                at_user_input: anchor
+                    .is_some_and(|row| matches!(row.data, LedgerRowData::UserInput { .. })),
+                provider_meta: anchor.and_then(|row| row.provider_meta.as_ref()),
             });
             let request = ForkSessionRequest {
                 source,
@@ -981,9 +984,7 @@ async fn native_fork_anchor<'a>(
 ) -> ExecutionOperationResult<Option<&'a LedgerRow>> {
     for row in rows.iter().rev().take_while(|row| row.ordinal >= start) {
         signal.check()?;
-        if matches!(row.data, LedgerRowData::ProviderRow { .. })
-            && !is_presentation_only_provider_row(row)
-        {
+        if is_conversational_ledger_row(row) {
             return Ok(Some(row));
         }
         steps.next().await;

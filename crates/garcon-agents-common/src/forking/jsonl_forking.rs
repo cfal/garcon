@@ -62,6 +62,18 @@ pub fn create_jsonl_native_forking(options: JsonlNativeForkingOptions) -> JsonlN
     JsonlNativeForking(options)
 }
 
+pub fn check_native_point_metadata(request: &AgentNativeForkRequest) -> ExecutorResult<()> {
+    if request
+        .provider_meta
+        .as_ref()
+        .and_then(|meta| meta.as_object())
+        .is_some_and(serde_json::Map::is_empty)
+    {
+        return Err(missing_native_point().into());
+    }
+    Ok(())
+}
+
 #[async_trait(?Send)]
 impl AgentNativeFork for JsonlNativeForking {
     async fn fork(
@@ -70,6 +82,7 @@ impl AgentNativeFork for JsonlNativeForking {
         _options: Option<AgentInstanceCallOptions>,
     ) -> ExecutorResult<AgentNativeForkOutcome> {
         check_signal(Some(&request.signal))?;
+        check_native_point_metadata(&request)?;
         request.source.native_session = self
             .0
             .native_evidence
@@ -355,7 +368,7 @@ fn source_revision_changed() -> AgentIntegrationError {
     )
 }
 
-fn missing_native_source() -> AgentIntegrationError {
+pub fn missing_native_source() -> AgentIntegrationError {
     AgentIntegrationError::new(
         AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
         "The source native transcript is unavailable",

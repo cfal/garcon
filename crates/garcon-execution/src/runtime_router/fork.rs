@@ -150,6 +150,10 @@ impl ScopedForkSessions {
                     endpoint: config.endpoint,
                     signal: signal.clone(),
                     source: source_reference,
+                    at_user_input: request
+                        .point
+                        .as_ref()
+                        .is_some_and(|point| point.at_user_input),
                     provider_meta: request.point.map(|point| {
                         point
                             .provider_meta

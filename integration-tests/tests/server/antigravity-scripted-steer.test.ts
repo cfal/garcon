@@ -1,13 +1,15 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatExecutionControlUpdatedMessage } from '../../../contract/ws-events.js';
-import { antigravitySteerProbeEnvironment, waitForSteerProbeMarker, writeAntigravitySteerProbe } from '../../support/antigravity-steer-probe.js';
+import type { ChatExecutionControlUpdatedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
+import { antigravityLedgerProbeOptions, antigravityObservation, watchAntigravityLedger } from '../../support/antigravity-ledger-probe.js';
+import { antigravityPermissionRaceEnvironment, antigravitySteerProbeEnvironment, waitForSteerProbeMarker, writeAntigravitySteerProbe } from '../../support/antigravity-steer-probe.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { geminiFunctionCall, geminiText } from '../../support/fake-gemini-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { expectFinished, LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   ANTIGRAVITY_BINARY,
   scriptedAntigravityStartRequest,
@@ -88,7 +90,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
     });
   }, 120_000);
 
-  test.each(['original success', 'success without usage', 'original error', 'steer error'])('attributes a delayed steer: %s', async (outcome) => {
+  test.each(['original success', 'before timeout', 'success without usage', 'original error', 'steer error'])('attributes a delayed steer: %s', async (outcome) => {
     if (!environment) throw new Error('Scripted Antigravity environment was not initialized.');
     const { model, prepareWorkspace, serverEnvironment } = environment;
     const steer = marker('DELAYED_STEER');
@@ -116,11 +118,11 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       try {
         await waitForSteerProbeMarker(executionDirs.home, 'steer-written', LIVE_TURN_TIMEOUT_MS);
         held.release();
-        if (outcome === 'steer error') {
+        if (outcome === 'steer error' || outcome === 'before timeout') {
           await waitForSteerProbeMarker(executionDirs.home, 'agy-original-reply', LIVE_TURN_TIMEOUT_MS);
           await release();
         }
-        expect(await result).toMatchObject(outcome === 'success without usage'
+        expect(await result).toMatchObject(outcome === 'success without usage' || outcome === 'before timeout'
           ? { ack: { status: 'accepted' } } : { error: { body: { errorCode: 'STEER_OUTCOME_UNKNOWN' } } });
       } finally {
         await release();
@@ -128,7 +130,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       const terminal = await client.waitForTurnTerminal(chatId, started.turnId, {
         afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
       });
-      const transcript = (await client.getMessages(chatId)).messages;
+      const { messages: transcript, transcriptViewId } = await client.getMessages(chatId);
       if (outcome === 'original error' || outcome === 'steer error') {
         expect(terminal.type).toBe('agent-run-failed');
         const output = transcript.flatMap(({ message }) => message.type === 'assistant-message' || message.type === 'error'
@@ -140,8 +142,35 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       } else {
         expectFinished(terminal.type);
         const answers = assistantContents(transcript);
-        if (outcome === 'original success') expect(answers).toEqual(['Original answer.', reply]);
-        else expect(answers.join('')).toBe('Original answer.' + reply);
+        if (outcome === 'before timeout') {
+          const point = {
+            sourceChatId: chatId, chatId: fixture.newChatId(), transcriptViewId,
+            upToOrdinal: transcript.at(-1)!.ordinal,
+          };
+          await client.forkChat(point);
+          const child = await client.getMessages(point.chatId);
+          expect(userContents(child.messages)).toEqual(['Answer first.', steer]);
+          expect(assistantContents(child.messages)).toEqual(['Original answer.', reply]);
+        } else if (outcome === 'original success') {
+          expect(answers).toEqual(['Original answer.', reply]);
+          const original = transcript.find(entry => entry.message.type === 'assistant-message')!;
+          const point = {
+            sourceChatId: chatId,
+            chatId: fixture.newChatId(),
+            transcriptViewId,
+            upToOrdinal: original.ordinal,
+          };
+          expect(await rejectionOf(client.forkChat(point))).toMatchObject({
+            status: 409,
+            body: { errorCode: 'TRANSCRIPT_NOT_YET_PERSISTED' },
+          });
+          await client.forkChat({ ...point, allowHandoffFork: true });
+          const child = await client.getMessages(point.chatId);
+          expect(userContents(child.messages)).toEqual(['Answer first.', steer]);
+          expect(assistantContents(child.messages)).toEqual(['Original answer.']);
+        } else {
+          expect(answers.join('')).toBe('Original answer.' + reply);
+        }
       }
       expect(userContents(transcript)).toEqual(['Answer first.', steer]);
       const requests = model.requestsSince(requestCursor);
@@ -156,6 +185,61 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
         await writeAntigravitySteerProbe(dirs.home);
       },
     }).finally(() => { held.release(); model.reset(); });
+  }, 120_000);
+
+  test('requires handoff to keep a committed steer refused during a permission race', async () => {
+    if (!environment) throw new Error('Scripted Antigravity environment was not initialized.');
+    const { model, serverEnvironment, prepareWorkspace } = environment;
+    const toolCallId = 'permission-race';
+    const prompt = marker('PROMPT');
+    const steer = marker('REFUSED');
+    const reply = marker('ANSWER');
+    model.scriptTurn([geminiFunctionCall(toolCallId, 'run_command', {
+      CommandLine: 'touch synthetic-marker', toolSummary: 'Create a marker', WaitMsBeforeAsync: 1000,
+    })]);
+    model.scriptTurn([geminiText(reply)]);
+    await withIntegrationFixture('antigravity-scripted-steer-refusal', async (fixture) => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      const since = { afterIndex: client.markEvents(), timeoutMs: 20_000 };
+      await waitForScriptedFixtureSettings(client);
+      const started = await startAndObserveStartupPreferences(client, scriptedAntigravityStartRequest({
+        chatId, projectPath: fixture.executionDirs.project, command: prompt,
+      }));
+      await client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+          && event.messages.some(({ message }) => message.type === 'bash-tool-use'),
+        'pending command', since,
+      );
+      expect(await rejectionOf(client.steer({
+        chatId, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), content: steer,
+      }))).toMatchObject({ status: 409 });
+      const permission = await client.waitForTransientPermission(chatId, undefined, since);
+      if (permission.message.type !== 'permission-request') throw new Error('Expected a permission request.');
+      await client.sendPermissionDecision({
+        clientRequestId: crypto.randomUUID(), chatId,
+        permissionOccurrenceId: permission.message.permissionOccurrenceId, allow: true, alwaysAllow: false,
+      });
+      expectFinished((await client.waitForTurnTerminal(chatId, started.turnId, since)).type);
+      const { messages, transcriptViewId } = await client.getMessages(chatId);
+      expect(userContents(messages)).toEqual([prompt, steer]);
+      const point = { sourceChatId: chatId, chatId: fixture.newChatId(), transcriptViewId, upToOrdinal: messages.at(-1)!.ordinal };
+      expect(await rejectionOf(client.forkChat(point))).toMatchObject({
+        status: 409, body: { errorCode: 'TRANSCRIPT_NOT_YET_PERSISTED' },
+      });
+      await client.forkChat({ ...point, allowHandoffFork: true });
+      const child = await client.getMessages(point.chatId);
+      expect(userContents(child.messages)).toEqual([prompt, steer]);
+      expect(assistantContents(child.messages)).toEqual([reply]);
+      model.assertSettled();
+    }, {
+      serverEnvironment: { ...serverEnvironment, ...antigravityPermissionRaceEnvironment(ANTIGRAVITY_BINARY, toolCallId) },
+      resolveServerEnvironment: (dirs) => ({ GARCON_ANTIGRAVITY_BINARY: join(dirs.home, 'hold-steer') }),
+      async prepareWorkspace(dirs) {
+        await prepareWorkspace(dirs);
+        await writeAntigravitySteerProbe(dirs.home);
+      },
+    }).finally(() => model.reset());
   }, 120_000);
 
   test('holds a steer while a command awaits approval and delivers it into the same turn', async () => {
@@ -175,6 +259,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
 
     await withIntegrationFixture('antigravity-scripted-steer-approval', async (fixture) => {
       const chatId = fixture.newChatId();
+      await watchAntigravityLedger(fixture, chatId);
       const cursor = fixture.client.markEvents();
       await waitForScriptedFixtureSettings(fixture.client);
       const started = await startAndObserveStartupPreferences(fixture.client, scriptedAntigravityStartRequest({
@@ -209,14 +294,15 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
           allow: true,
           alwaysAllow: false,
         });
-        await fixture.client.waitForEvent(
-          (event): event is ChatExecutionControlUpdatedMessage => event.type === 'chat-execution-control-updated'
-            && event.chatId === chatId && event.control.queue.entries.length === 0,
-          'pending steer consumed', { afterIndex: beforeApproval, timeoutMs: LIVE_TURN_TIMEOUT_MS },
-        );
+        await antigravityObservation(fixture, 'session/prompt', LIVE_TURN_TIMEOUT_MS, steer);
       } finally {
         await writeFile(join(fixture.executionDirs.project, 'steer-delivered'), '');
       }
+      await fixture.client.waitForEvent(
+        (event): event is ChatExecutionControlUpdatedMessage => event.type === 'chat-execution-control-updated'
+          && event.chatId === chatId && event.control.queue.entries.length === 0,
+        'pending steer consumed', { afterIndex: beforeApproval, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+      );
       expectFinished((await fixture.client.waitForTurnTerminal(chatId, started.turnId, {
         afterIndex: cursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
@@ -233,10 +319,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       expect(requests[1]?.functionResponses.map((response) => response.id)).toEqual(['approval-command']);
       expect(requests[1]?.userTexts.join('\n')).toContain(steer);
       model.assertSettled();
-    }, {
-      serverEnvironment: environment.serverEnvironment,
-      prepareWorkspace: environment.prepareWorkspace,
-    }).finally(() => { held.release(); model.reset(); });
+    }, antigravityLedgerProbeOptions(environment)).finally(() => { held.release(); model.reset(); });
   }, 120_000);
 });
 

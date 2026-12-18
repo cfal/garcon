@@ -10,6 +10,9 @@ use garcon_agents_acp::in_band_failure::{AcpInBandFailure, AcpSplitChunk, acp_ou
 use garcon_contract::chat_types::{
     AssistantMessage, ChatMessage, ErrorMessage, ThinkingMessage, ToolUseChatMessage,
 };
+use garcon_interface::native_message_source::{
+    NativeMessageSourceInput, NativeSourced, attach_native_message_source,
+};
 use garcon_js::{trim, trim_end};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value};
@@ -27,6 +30,7 @@ struct DeferredCall {
 
 struct SessionState {
     assistant_text: String,
+    assistant_message_id: Option<String>,
     answer_started: bool,
     thinking_text: String,
     failure: AcpInBandFailure,
@@ -41,6 +45,7 @@ impl Default for SessionState {
     fn default() -> Self {
         Self {
             assistant_text: String::new(),
+            assistant_message_id: None,
             answer_started: false,
             thinking_text: String::new(),
             failure: AcpInBandFailure::new(Rc::new(split_executor_error)),
@@ -99,6 +104,7 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
         let mut sessions = self.sessions.borrow_mut();
         let session = sessions.entry(id.to_owned()).or_default();
         session.assistant_text.clear();
+        session.assistant_message_id = None;
         session.answer_started = false;
         session.thinking_text.clear();
         session.failure.reset();
@@ -155,7 +161,15 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
         let content = || acp_content_text(update.get("content").unwrap_or(&Value::Null));
         match update.get("sessionUpdate").and_then(Value::as_str) {
             Some("agent_message" | "agent_message_chunk") => {
-                let text = session.failure.offer(&content());
+                let raw = content();
+                if !raw.is_empty() {
+                    session.assistant_message_id = update
+                        .get("messageId")
+                        .and_then(Value::as_str)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned);
+                }
+                let text = session.failure.offer(&raw);
                 messages.extend(append_answer(session, &text, timestamp));
             }
             Some("agent_thought_chunk") => session.thinking_text.push_str(&content()),
@@ -182,6 +196,32 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
             }));
         }
         rows
+    }
+
+    fn finish_prompt(&self, context: &AcpSessionUpdateContext) -> Vec<NativeSourced<ChatMessage>> {
+        let entry_id = self
+            .sessions
+            .borrow_mut()
+            .get_mut(&context.session_id)
+            .and_then(|session| session.assistant_message_id.take());
+        let mut messages: Vec<NativeSourced<ChatMessage>> = self
+            .end_turn(&context.session_id, context)
+            .into_iter()
+            .map(NativeSourced::new)
+            .collect();
+        if let Some(entry_id) = entry_id
+            && let Some(last) = messages.last_mut()
+            && matches!(last.value, ChatMessage::Assistant(_))
+        {
+            attach_native_message_source(
+                last,
+                Some(NativeMessageSourceInput {
+                    entry_id: Some(entry_id.as_str()),
+                    ..Default::default()
+                }),
+            );
+        }
+        messages
     }
 
     fn release_session(&self, id: &str) {
@@ -366,6 +406,7 @@ fn flush_thinking(session: &mut SessionState, timestamp: &str) -> Vec<ChatMessag
 fn flush(session: &mut SessionState, timestamp: &str) -> Vec<ChatMessage> {
     let mut messages = flush_thinking(session, timestamp);
     let content = mem::take(&mut session.assistant_text);
+    session.assistant_message_id = None;
     if mem::take(&mut session.answer_started) {
         messages.push(ChatMessage::Assistant(AssistantMessage {
             timestamp: timestamp.to_owned(),

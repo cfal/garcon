@@ -1,11 +1,21 @@
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCodexRolloutFileName } from '../../support/codex-rollout-filename.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { restartWithImportedChat } from '../../support/persisted-chat.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
+
+async function forkAtPrompt(fixture: IntegrationFixture, sourceChatId: string, transcriptViewId: string, upToOrdinal: number) {
+  const point = { sourceChatId, chatId: fixture.newChatId(), transcriptViewId, upToOrdinal };
+  expect(await rejectionOf(fixture.client.forkChat(point))).toMatchObject({
+    status: 409,
+    body: { errorCode: 'TRANSCRIPT_NOT_YET_PERSISTED', retryable: true },
+  });
+  return fixture.client.forkChat({ ...point, allowHandoffFork: true });
+}
 
 describe('Codex history modes', () => {
   test('falls back to a frozen point fork when paginated native history cannot fork', async () => {
@@ -46,14 +56,8 @@ describe('Codex history modes', () => {
           : entry.message.type
       ))).toEqual(['paginated prompt', 'paginated answer']);
 
-      const pointTargetChatId = fixture.newChatId();
-      const pointFork = await fixture.client.forkChat({
-        sourceChatId,
-        chatId: pointTargetChatId,
-        transcriptViewId: messages.transcriptViewId,
-        upToOrdinal: messages.messages[0]!.ordinal,
-      });
-      expect(pointFork.chat.id).toBe(pointTargetChatId);
+      const pointFork = await forkAtPrompt(fixture, sourceChatId, messages.transcriptViewId, messages.messages[0]!.ordinal);
+      const pointTargetChatId = pointFork.chat.id;
       expect((await fixture.client.getMessages(pointTargetChatId)).messages.map((entry) => (
         entry.message.type === 'user-message' || entry.message.type === 'assistant-message'
           ? entry.message.content
@@ -139,6 +143,11 @@ describe('Codex history modes', () => {
         'second answer',
       ]);
       const sourceBefore = await readFile(sourceNativePath, 'utf8');
+      for (const index of [0, 2]) {
+        const fork = await forkAtPrompt(fixture, sourceChatId, messages.transcriptViewId, messages.messages[index]!.ordinal);
+        const child = await fixture.client.getMessages(fork.chat.id);
+        expect(child.messages.map(row => row.message)).toEqual(messages.messages.slice(0, index + 1).map(row => row.message));
+      }
 
       const targetChatId = fixture.newChatId();
       const pointFork = await fixture.client.forkChat({
@@ -182,6 +191,14 @@ describe('Codex history modes', () => {
         modelProvider: 'openai',
       }]);
       expect(await readFile(sourceNativePath, 'utf8')).toBe(sourceBefore);
+
+      for (const rollout of ['empty', 'missing']) {
+        if (rollout === 'empty') await writeFile(sourceNativePath, '');
+        else await unlink(sourceNativePath);
+        const handoff = await forkAtPrompt(fixture, sourceChatId, messages.transcriptViewId, messages.messages[0]!.ordinal);
+        const child = await fixture.client.getMessages(handoff.chat.id);
+        expect(child.messages.map(row => row.message)).toEqual([messages.messages[0]!.message]);
+      }
     }, {
       serverEnvironment,
       async prepareWorkspace(directories) {

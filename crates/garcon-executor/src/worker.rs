@@ -36,7 +36,6 @@ use garcon_js::{Number, json::Opaque};
 use garcon_link::link_handshake::LinkRole;
 use garcon_link::message_session::SessionError;
 use garcon_link::rpc::{ExecutorRpc, ExecutorRpcContinuity, RpcCallOptions, own_rpc_error};
-use garcon_link::rpc_admission::RpcAdmissionBudgets;
 use garcon_link::rpc_connection::{ExecutorRpcConnection, RpcConnectionOptions};
 use garcon_link::rpc_journal::RpcReplyJournal;
 use garcon_link::rpc_protocol::RpcMethod;
@@ -63,14 +62,15 @@ use garcon_runtime::terminals::terminal_manager::TerminalManagerOptions;
 use serde::Serialize;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
 use url::Url;
 use uuid::Uuid;
 
 use crate::cli::{environment_home, environment_value};
 use crate::cli_gateway::CliGateway;
 use crate::default_agent_integrations::default_agent_integrations;
-use crate::executor_rpc_server::{ExecutorRpcServer, decode_opaque, describe, not_dispatched};
+use crate::executor_rpc_server::{
+    ExecutorRpcServer, WorkerRpcTasks, decode_opaque, describe, not_dispatched,
+};
 use crate::listener_secret::load_listener_secret;
 use crate::managed_local::{ManagedLocalBootstrap, ManagedLocalOptions};
 use crate::producer_relay::ProducerRelay;
@@ -615,8 +615,7 @@ struct Worker {
     mismatched: RefCell<Option<Rc<ExecutorRpc>>>,
     relay: Rc<ProducerRelay>,
     journal: Rc<RpcReplyJournal>,
-    handlers: TaskTracker,
-    admission: Rc<RpcAdmissionBudgets>,
+    rpc_tasks: Rc<WorkerRpcTasks>,
     activity: Rc<ActivityTracker>,
 }
 
@@ -667,8 +666,7 @@ impl Worker {
             mismatched: RefCell::default(),
             relay: ProducerRelay::new(Default::default()),
             journal: RpcReplyJournal::new(Default::default()),
-            handlers: TaskTracker::new(),
-            admission: Rc::default(),
+            rpc_tasks: Rc::default(),
             activity: Rc::new(ActivityTracker::default()),
         })
     }
@@ -728,7 +726,7 @@ impl Worker {
             Rc::clone(&self.link),
             Rc::clone(&transport),
             RpcConnectionOptions {
-                admission: Rc::clone(&self.admission),
+                admission: Rc::clone(&self.rpc_tasks.admission),
                 journal: Some(Rc::clone(&self.journal)),
                 activity: Some(Rc::clone(&self.activity)),
                 bulk_failed: Some(Rc::new(|failure| {
@@ -748,7 +746,7 @@ impl Worker {
             api,
             &connection.primary,
             Rc::clone(&self.relay),
-            self.handlers.clone(),
+            self.rpc_tasks.clone(),
         );
         let endpoint = connection.on_endpoint(Rc::new({
             let server = Rc::downgrade(&server);
@@ -1091,7 +1089,7 @@ async fn serve_worker(
         Ok(())
     }
     .await;
-    worker.handlers.close();
+    worker.rpc_tasks.handlers.close();
     stop_monitor();
     let gateway_cleanup = match gateway {
         Some(gateway) => gateway.dispose().await,
@@ -1112,7 +1110,7 @@ async fn serve_worker(
         Some(executor) => executor.api.dispose().await,
         None => Ok(()),
     };
-    worker.handlers.wait().await;
+    worker.rpc_tasks.handlers.wait().await;
     gateway_cleanup.and(executor_cleanup).and(result)
 }
 

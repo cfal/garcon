@@ -263,9 +263,9 @@ mod tests {
                         | "opencode"
                         | "amp"
                         | "cursor"
+                        | "antigravity"
                         | "factory"
                         | "pi" => (true, true),
-                        "antigravity" => (false, true),
                         id => panic!("Unclassified history facets for {id}"),
                     };
                     assert_eq!(

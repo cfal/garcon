@@ -367,7 +367,7 @@ async fn worker_keeps_its_lease_until_an_admitted_native_fork_commits() {
         let fork = worker.connection.primary.call(id, RpcMethod::ForkingFork, Opaque::from_value(json!({
             "chatId": "fork", "projectPath": data, "model": "synthetic",
             "permissionMode": "default", "thinkingMode": "none",
-            "settings": settings, "providerMeta": null,
+            "settings": settings, "atUserInput": false, "providerMeta": null,
             "source": {
                 "chatId": "source", "agentId": id, "agentSessionId": "source",
                 "projectPath": data, "model": "synthetic", "carryOverRevision": "", "settings": settings,
