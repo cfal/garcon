@@ -3,7 +3,7 @@ use crate::{chat_id::ChatId, garcon_agent_request::is_agent_reference};
 use serde::{Deserialize, Serialize};
 
 const PAGE_BYTES: u32 = 10_000;
-const MAX_TURNS: usize = 16;
+pub(crate) const MAX_TURNS: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

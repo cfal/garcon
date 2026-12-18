@@ -13,7 +13,7 @@ use super::*;
 use crate::{
     anchor_page::{AnchorBatchStop, AnchorScanInput, AnchorScanProgress, read_anchor_batch},
     blocks::{BlockDecoder, BlockEncoder, BlockRowRef},
-    codec::StoredLedgerRow,
+    codec::{StoredLedgerRow, decode_stored_ledger_row},
     connection_entry::LedgerDatabase,
     connection_setup::create_legacy_schema,
     contracts::{
@@ -476,6 +476,14 @@ fn provider_activity_watermarks_match_legacy_at_each_append_prefix() {
             notice(json!({"type": "script-outcome", "nativeResultInput": false})),
             false,
         ),
+        (
+            notice(json!({"type": "script-update", "nativeResultInput": true})),
+            true,
+        ),
+        (
+            notice(json!({"type": "script-update", "nativeResultInput": false})),
+            false,
+        ),
         (notice(json!({"type": "chat-id-request"})), true),
         (
             notice(json!({"type": "agent-start-outcome", "nativeResultInput": true})),
@@ -518,6 +526,165 @@ fn provider_activity_watermarks_match_legacy_at_each_append_prefix() {
             });
         }
         assert_prefix(ordinal, watermark.as_ref());
+    }
+}
+
+#[test]
+fn sealed_script_update_provider_activity_matches_hot_and_legacy() {
+    let decoder = BlockDecoder::default();
+    let legacy_decoder = BlockDecoder::default();
+    let legacy_db = legacy_ledger(&[]);
+    let hot_db = v4_ledger();
+    let sealed_db = v4_ledger();
+    let view = view_id();
+    let request_view = "41a9eae5-d032-4acd-97d9-411408afc8ae";
+    let invocation = "11111111-1111-4111-8111-111111111111";
+    let update = |ordinal: u64, native_result_input: Option<bool>| {
+        let mut detail = json!({
+            "type": "script-update",
+            "invocationId": invocation,
+            "requestViewId": request_view,
+            "requestOrdinal": 1,
+            "updateId": format!("child:{ordinal}"),
+            "kind": "child",
+            "status": "ok",
+            "count": 1,
+        });
+        if let Some(native) = native_result_input {
+            detail["nativeResultInput"] = json!(native);
+        }
+        notice(detail)
+    };
+    let timestamp =
+        |ordinal: u64| format!("2026-12-01T00:{:02}:{:02}.000Z", ordinal / 60, ordinal % 60);
+    let mut rows = vec![
+        update(1, Some(true)),
+        update(2, Some(false)),
+        update(3, None),
+    ];
+    for _ in 0..60 {
+        rows.push(notice(json!({})));
+    }
+    rows.push(update(64, Some(true)));
+    assert_eq!(rows.len(), 64);
+    let mut watermark = None;
+    for (index, mut draft) in rows.into_iter().enumerate() {
+        let ordinal = index as u64 + 1;
+        draft.at = timestamp(ordinal);
+        let rows = std::slice::from_ref(&draft);
+        insert_legacy_rows(&legacy_db, VIEW, ordinal, rows);
+        append(&hot_db, rows, ordinal);
+        append(&sealed_db, rows, ordinal);
+        if matches!(ordinal, 1 | 64) {
+            watermark = Some(NativeActivityProviderWatermark {
+                ordinal,
+                at: draft.at.clone(),
+            });
+        }
+        for database in [
+            legacy(&legacy_db, &legacy_decoder),
+            v4(&hot_db, &decoder),
+            v4(&sealed_db, &decoder),
+        ] {
+            assert_eq!(
+                read_provider_activity_watermark(database, &view, 1).unwrap(),
+                watermark,
+                "prefix {ordinal} {:?}",
+                database.format
+            );
+        }
+    }
+    assert_eq!(seal(&sealed_db), 64);
+    assert_eq!(block_count(&sealed_db), 1);
+    assert_eq!(tail_count(&sealed_db), 0);
+    let sealed_watermark =
+        read_provider_activity_watermark(v4(&sealed_db, &decoder), &view, 1).unwrap();
+    assert_eq!(
+        sealed_watermark,
+        read_provider_activity_watermark(v4(&hot_db, &decoder), &view, 1).unwrap()
+    );
+    assert_eq!(
+        sealed_watermark,
+        read_provider_activity_watermark(legacy(&legacy_db, &legacy_decoder), &view, 1).unwrap()
+    );
+    for content_start in 1..=65 {
+        let expected = sealed_watermark
+            .as_ref()
+            .filter(|mark| mark.ordinal >= content_start)
+            .cloned();
+        for database in [
+            legacy(&legacy_db, &legacy_decoder),
+            v4(&hot_db, &decoder),
+            v4(&sealed_db, &decoder),
+        ] {
+            assert_eq!(
+                read_provider_activity_watermark(database, &view, content_start).unwrap(),
+                expected,
+                "sealed content start {content_start} {:?}",
+                database.format
+            );
+        }
+    }
+    let hot_rows = page(v4(&hot_db, &decoder), 0, 64).rows;
+    let sealed_rows = page(v4(&sealed_db, &decoder), 0, 64).rows;
+    let legacy_rows = page(legacy(&legacy_db, &legacy_decoder), 0, 64).rows;
+    assert_eq!(sealed_rows.len(), 64);
+    for ((hot, sealed), legacy) in hot_rows.iter().zip(&sealed_rows).zip(&legacy_rows) {
+        let hot_row = decode_stored_ledger_row(hot).unwrap();
+        let sealed_row = decode_stored_ledger_row(sealed).unwrap();
+        let legacy_row = decode_stored_ledger_row(legacy).unwrap();
+        assert_eq!(sealed_row, hot_row, "ordinal {}", sealed.ordinal);
+        assert_eq!(sealed_row, legacy_row, "ordinal {}", sealed.ordinal);
+        let hot_activity = is_provider_activity(&hot_row.data, hot.client_message_id.as_deref());
+        let sealed_activity =
+            is_provider_activity(&sealed_row.data, sealed.client_message_id.as_deref());
+        let legacy_activity =
+            is_provider_activity(&legacy_row.data, legacy.client_message_id.as_deref());
+        assert_eq!(sealed_activity, hot_activity, "ordinal {}", sealed.ordinal);
+        assert_eq!(
+            sealed_activity, legacy_activity,
+            "ordinal {}",
+            sealed.ordinal
+        );
+        match sealed.ordinal.0 as u64 {
+            1 | 64 => assert!(sealed_activity),
+            2 | 3 => assert!(!sealed_activity),
+            _ => {}
+        }
+    }
+    let mut tail_watermark = sealed_watermark;
+    for (index, mut draft) in [
+        update(65, Some(false)),
+        update(66, Some(true)),
+        update(67, Some(false)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ordinal = 65 + index as u64;
+        draft.at = timestamp(ordinal);
+        let rows = std::slice::from_ref(&draft);
+        insert_legacy_rows(&legacy_db, VIEW, ordinal, rows);
+        append(&hot_db, rows, ordinal);
+        append(&sealed_db, rows, ordinal);
+        if ordinal == 66 {
+            tail_watermark = Some(NativeActivityProviderWatermark {
+                ordinal,
+                at: draft.at.clone(),
+            });
+        }
+        for database in [
+            legacy(&legacy_db, &legacy_decoder),
+            v4(&hot_db, &decoder),
+            v4(&sealed_db, &decoder),
+        ] {
+            assert_eq!(
+                read_provider_activity_watermark(database, &view, 1).unwrap(),
+                tail_watermark,
+                "tail {ordinal} {:?}",
+                database.format
+            );
+        }
     }
 }
 

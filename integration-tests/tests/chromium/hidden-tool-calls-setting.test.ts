@@ -29,7 +29,8 @@ test('hidden tool call types toggle from one dropdown inside the settings dialog
       await web.click();
       await browserExpect(bash).toHaveAttribute('aria-checked', 'true');
       await browserExpect(web).toHaveAttribute('aria-checked', 'true');
-      await browserExpect(trigger).toHaveText(/2 of 7 hidden/);
+      await browserExpect(page.getByRole('menuitemcheckbox', { name: 'Garcon Scripts', exact: true })).toBeVisible();
+      await browserExpect(trigger).toHaveText(/2 of 8 hidden/);
       const menuBounds = await page.getByRole('menu').boundingBox();
       expect(menuBounds).not.toBeNull();
       expect(menuBounds!.x).toBeGreaterThanOrEqual(0);

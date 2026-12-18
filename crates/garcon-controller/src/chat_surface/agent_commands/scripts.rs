@@ -23,10 +23,13 @@ use garcon_contract::{
     script::{ScriptStepReply, ScriptStepRequest},
     script_library::ScriptLibrary,
     script_permissions::{
-        ExecutorScriptLimits, ScriptPermissionKey, ScriptPermissionMode, ScriptPermissionValue,
+        DenialCause, ScriptPermissionKey, ScriptPermissionMode, ScriptPermissionValue,
         ScriptTurnProfile, WorkspaceScriptPolicySnapshot, resolve_script_policy,
+        script_policy_denial_cause,
     },
-    script_result::ScriptResultEnvelope,
+    script_result::{
+        ScriptOutcomeStored, ScriptResultEnvelope, ScriptResultStatus, ScriptReturnKind,
+    },
 };
 use garcon_execution::{
     agent_registry::AgentRegistry, chat_execution_coordinator::ChatExecutionCoordinator,
@@ -170,14 +173,43 @@ struct Scope {
     preambles: Rc<garcon_stores::preambles::store::PreambleStore>,
 }
 
+enum WorkspacePolicy {
+    Enabled(WorkspaceScriptPolicySnapshot),
+    Disabled,
+    Unavailable,
+}
+
 impl Scope {
-    fn policy(&self, legacy: bool) -> Option<WorkspaceScriptPolicySnapshot> {
-        let mut policy = self.settings.script_policy()?;
+    fn workspace_policy(&self, legacy: bool) -> WorkspacePolicy {
+        let Some(mut policy) = self.settings.script_policy() else {
+            return WorkspacePolicy::Unavailable;
+        };
         if !policy.master_enabled || !(policy.scripts_enabled || legacy) {
-            return None;
+            return WorkspacePolicy::Disabled;
         }
-        policy.policy_revision = self.settings.script_authority_generation()?;
-        Some(policy)
+        let Some(revision) = self.settings.script_authority_generation() else {
+            return WorkspacePolicy::Unavailable;
+        };
+        policy.policy_revision = revision;
+        WorkspacePolicy::Enabled(policy)
+    }
+
+    fn policy(&self, legacy: bool) -> Option<WorkspaceScriptPolicySnapshot> {
+        match self.workspace_policy(legacy) {
+            WorkspacePolicy::Enabled(policy) => Some(policy),
+            WorkspacePolicy::Disabled | WorkspacePolicy::Unavailable => None,
+        }
+    }
+
+    fn policy_denial(&self, chat: &str, legacy: bool) -> Option<DenialCause> {
+        match self.workspace_policy(legacy) {
+            WorkspacePolicy::Disabled => return Some(DenialCause::WorkspaceDisabled),
+            WorkspacePolicy::Unavailable => return None,
+            WorkspacePolicy::Enabled(_) => {}
+        }
+        let authority = self.chats.script_policy(chat)?;
+        (authority.script_permissions.mode() == ScriptPermissionMode::Off)
+            .then_some(DenialCause::Rule)
     }
 
     fn allows(&self, origin: &ScriptInvocationOrigin, key: ScriptPermissionKey) -> bool {
@@ -187,11 +219,18 @@ impl Scope {
         let Some(policy) = self.policy(origin.legacy) else {
             return false;
         };
+        let limits = crate::script_permissions::executor_policy(
+            &self.executors,
+            &policy,
+            &origin.scope.executor_id,
+        )
+        .map(|(limits, _)| limits)
+        .unwrap_or_default();
         let effective = resolve_script_policy(
             true,
             &policy.script_defaults,
             &origin.permissions,
-            ExecutorScriptLimits::default(),
+            limits,
             origin.profile,
         );
         effective
@@ -199,11 +238,45 @@ impl Scope {
             .is_some_and(|rule| rule.value == ScriptPermissionValue::Allow)
     }
 
+    fn chat_id_denial(&self, origin: &ScriptInvocationOrigin) -> Option<DenialCause> {
+        if !self.is_current_for_authority(origin) {
+            return None;
+        }
+        match self.workspace_policy(origin.legacy) {
+            WorkspacePolicy::Disabled => Some(DenialCause::WorkspaceDisabled),
+            WorkspacePolicy::Unavailable => None,
+            WorkspacePolicy::Enabled(policy) => {
+                if policy.policy_revision != origin.policy_revision {
+                    return None;
+                }
+                let limits = crate::script_permissions::executor_policy(
+                    &self.executors,
+                    &policy,
+                    &origin.scope.executor_id,
+                )
+                .map(|(limits, _)| limits)
+                .unwrap_or_default();
+                let effective = resolve_script_policy(
+                    true,
+                    &policy.script_defaults,
+                    &origin.permissions,
+                    limits,
+                    origin.profile,
+                );
+                script_policy_denial_cause(&effective, &[ScriptPermissionKey::ChatId])
+            }
+        }
+    }
+
     fn is_current(&self, origin: &ScriptInvocationOrigin) -> bool {
-        let chat = origin.ledger_key.chat_id();
         self.policy(origin.legacy)
             .is_some_and(|policy| policy.policy_revision == origin.policy_revision)
-            && !origin.lifetime.is_cancelled()
+            && self.is_current_for_authority(origin)
+    }
+
+    fn is_current_for_authority(&self, origin: &ScriptInvocationOrigin) -> bool {
+        let chat = origin.ledger_key.chat_id();
+        !origin.lifetime.is_cancelled()
             && !origin.reply_chain.lifetime().is_cancelled()
             && !self.ownership.has_pending(chat)
             && self
@@ -252,7 +325,70 @@ struct Ports {
     operations: Operations,
 }
 
+enum OriginRefusal {
+    PolicyDenied {
+        cause: DenialCause,
+        producer: Box<garcon_execution::runtime_router::session_lifecycle::ScriptProducerOrigin>,
+    },
+    Unavailable,
+}
+
+fn policy_denial_outcome(
+    view: &TranscriptViewId,
+    script: &CommittedScript<'_>,
+    cause: DenialCause,
+) -> ScriptOutcomeStored {
+    ScriptOutcomeStored {
+        invocation_id: Some(script.invocation_id.to_owned()),
+        request_view_id: view.to_string(),
+        request_ordinal: script.request_ordinal,
+        status: ScriptResultStatus::Error,
+        return_kind: ScriptReturnKind::Silent,
+        effect_count: 0,
+        code: Some("PERMISSION_DENIED".into()),
+        line: None,
+        denial_cause: Some(cause),
+        executor_id: None,
+        native_result_input: false,
+    }
+}
+
+type AdmittedOrigin = (
+    ScriptInvocationOrigin,
+    garcon_execution::runtime_router::session_lifecycle::ScriptProducerOrigin,
+);
+
 impl Ports {
+    fn denyable_producer(
+        &self,
+        registry: &AgentRegistry,
+        chat: &str,
+        view: &TranscriptViewId,
+        run: Option<&str>,
+    ) -> Option<garcon_execution::runtime_router::session_lifecycle::ScriptProducerOrigin> {
+        let run = run?;
+        let producer = registry
+            .runtime_sessions()
+            .script_producer_origin(chat, run)?;
+        let entry = self.scope.chats.get_chat(chat)?;
+        let current = !producer.lifetime.is_cancelled()
+            && !self.scope.ownership.has_pending(chat)
+            && entry.agent_ownership_epoch == producer.ownership_epoch
+            && entry.agent_id == producer.scope.integration_id
+            && effective_executor_id(entry.executor_id.as_deref()) == producer.scope.executor_id
+            && self
+                .scope
+                .executors
+                .instance_id(&producer.scope.executor_id)
+                .is_ok_and(|instance| instance == producer.scope.instance_id)
+            && self
+                .scope
+                .store
+                .existing_current_view(chat)
+                .is_ok_and(|current| current.is_some_and(|current| current.view_id == *view));
+        current.then_some(producer)
+    }
+
     fn capture_origin(
         &self,
         registry: &AgentRegistry,
@@ -261,22 +397,55 @@ impl Ports {
         run: Option<&str>,
         managed: bool,
         legacy: bool,
-    ) -> Option<(
-        ScriptInvocationOrigin,
-        garcon_execution::runtime_router::session_lifecycle::ScriptProducerOrigin,
-    )> {
-        let run = run?;
-        let policy = self.scope.policy(legacy)?;
-        let authority = self.scope.chats.script_policy(chat)?;
-        if authority.script_permissions.mode() == ScriptPermissionMode::Off {
-            return None;
+    ) -> Result<AdmittedOrigin, OriginRefusal> {
+        let policy = match self.scope.workspace_policy(legacy) {
+            WorkspacePolicy::Enabled(policy) => Some(policy),
+            WorkspacePolicy::Disabled => None,
+            WorkspacePolicy::Unavailable => return Err(OriginRefusal::Unavailable),
+        };
+        let authority = self.scope.chats.script_policy(chat);
+        let denial = if policy.is_none() {
+            Some(DenialCause::WorkspaceDisabled)
+        } else if authority.as_ref().is_some_and(|authority| {
+            authority.script_permissions.mode() == ScriptPermissionMode::Off
+        }) {
+            Some(DenialCause::Rule)
+        } else {
+            None
+        };
+        if let Some(cause) = denial {
+            let producer = self
+                .denyable_producer(registry, chat, view, run)
+                .ok_or(OriginRefusal::Unavailable)?;
+            return Err(OriginRefusal::PolicyDenied {
+                cause,
+                producer: Box::new(producer),
+            });
         }
-        let producer = registry
+        let Some(policy) = policy else {
+            return Err(OriginRefusal::Unavailable);
+        };
+        let Some(authority) = authority else {
+            return Err(OriginRefusal::Unavailable);
+        };
+        let Some(run) = run else {
+            return Err(OriginRefusal::Unavailable);
+        };
+        let Some(producer) = registry
             .runtime_sessions()
-            .script_producer_origin(chat, run)?;
-        let key = self.scope.store.capture_chat_key(chat).ok()?;
-        let reply_chain = producer.reserve_reply_chain(|| self.chains.acquire(chat))?;
-        let entry = self.scope.chats.get_chat(chat)?;
+            .script_producer_origin(chat, run)
+        else {
+            return Err(OriginRefusal::Unavailable);
+        };
+        let Ok(key) = self.scope.store.capture_chat_key(chat) else {
+            return Err(OriginRefusal::Unavailable);
+        };
+        let Some(reply_chain) = producer.reserve_reply_chain(|| self.chains.acquire(chat)) else {
+            return Err(OriginRefusal::Unavailable);
+        };
+        let Some(entry) = self.scope.chats.get_chat(chat) else {
+            return Err(OriginRefusal::Unavailable);
+        };
         let libraries =
             if legacy || managed || entry.preamble_selection.ordered_preamble_ids.is_empty() {
                 Some(Rc::default())
@@ -314,7 +483,34 @@ impl Ports {
             policy_revision: policy.policy_revision,
             permissions: authority.script_permissions,
         };
-        Some((origin, producer))
+        Ok((origin, producer))
+    }
+
+    fn commit_policy_denials(
+        &self,
+        chat: &str,
+        view: &TranscriptViewId,
+        mut outcomes: Vec<ScriptOutcomeStored>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if self.scope.chats.get_chat(chat).is_none()
+            || self.scope.ownership.has_pending(chat)
+            || !self
+                .scope
+                .store
+                .existing_current_view(chat)
+                .is_ok_and(|current| current.is_some_and(|current| current.view_id == *view))
+        {
+            return Ok(());
+        }
+        let Some(cause) = self.scope.policy_denial(chat, false) else {
+            return Ok(());
+        };
+        outcomes.retain(|outcome| outcome.denial_cause == Some(cause));
+        if outcomes.is_empty() {
+            return Ok(());
+        }
+        self.ledger.append_script_outcomes(chat, view, &outcomes)?;
+        Ok(())
     }
 
     fn legacy_compatibility(&self, chat: &str) -> bool {
@@ -404,6 +600,10 @@ impl ScriptInvocationPorts for Ports {
         self.scope.allows(origin, ScriptPermissionKey::ChatId)
     }
 
+    fn chat_id_denial_cause(&self, origin: &ScriptInvocationOrigin) -> Option<DenialCause> {
+        self.scope.chat_id_denial(origin)
+    }
+
     fn allows_persist(&self, origin: &ScriptInvocationOrigin) -> bool {
         self.scope.allows(origin, ScriptPermissionKey::Persist)
     }
@@ -454,6 +654,7 @@ impl ScriptInvocationPorts for Ports {
         &self,
         invocation: &ScriptInvocation,
         result: ScriptResultEnvelope,
+        denial_cause: Option<DenialCause>,
         disclosures: Vec<ScriptDisclosureGuard>,
         signal: &CancellationToken,
     ) -> ExecutorResult<()> {
@@ -485,18 +686,17 @@ impl ScriptInvocationPorts for Ports {
             suppress(ScriptFollowUpSuppression::Stale);
             return Ok(());
         }
-        let (summary, detail) = result.notice();
+        let Some(outcome) = result.stored_outcome(
+            &invocation.invocation_id,
+            denial_cause,
+            Some(origin.scope.executor_id.as_str()),
+            false,
+        ) else {
+            suppress(ScriptFollowUpSuppression::Unavailable);
+            return Ok(());
+        };
         self.ledger
-            .append_notice(
-                chat,
-                &origin.view_id,
-                TranscriptNoticeInput {
-                    title: Some("Garcon Script"),
-                    content: &summary,
-                    detail: Some(&detail),
-                    at: None,
-                },
-            )
+            .append_script_outcome(chat, &origin.view_id, &outcome)
             .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
         drop(pin);
         let Some(content) = result.to_control_input() else {
@@ -523,6 +723,7 @@ impl ChatScripts {
         settings: Rc<SettingsStore>,
         preambles: Rc<garcon_stores::preambles::store::PreambleStore>,
         approvals: Rc<ScriptApprovalBroker>,
+        activities: Rc<garcon_chats::script_activities::ScriptActivityStore>,
         messages: Rc<garcon_chats::agent_command_composition::InterAgentMessageComposition>,
         starts: Rc<garcon_execution::start_commands::DelegatedStartCommands>,
         selection: Rc<garcon_execution::agent_start_selection_service::AgentStartSelectionService>,
@@ -586,10 +787,11 @@ impl ChatScripts {
                 projector: execution.command_chat_projection.projector.clone(),
             },
         });
-        let driver = ScriptInvocations::with_usage(
+        let driver = ScriptInvocations::with_usage_and_activities(
             ports.clone(),
             Some(ScriptStateStore::new(ports.scope.store.clone())),
             usage,
+            activities,
         );
         let registry = execution.runtime.registry.clone();
         let rows = ledger.subscribe_provider_rows_committed(Rc::new({
@@ -605,38 +807,60 @@ impl ChatScripts {
                 } else {
                     &event.legacy_commands
                 };
+                let mut denials = Vec::new();
                 for operation in merge_operations(&event.scripts, legacy) {
                     let is_legacy = matches!(operation, CommittedOperation::Legacy(_));
-                    let Some((origin, producer)) = ports.capture_origin(
+                    match ports.capture_origin(
                         &registry,
                         event.chat_id,
                         event.view_id,
                         event.run_id,
                         event.managed,
                         is_legacy,
-                    ) else {
-                        continue;
-                    };
-                    if !producer.admit() {
-                        break;
+                    ) {
+                        Ok((origin, producer)) => {
+                            if !producer.admit() {
+                                break;
+                            }
+                            let queued = match operation {
+                                CommittedOperation::Script(script) => driver.enqueue_script(
+                                    &origin,
+                                    script.invocation_id,
+                                    script.request_ordinal,
+                                    script.at,
+                                    script.source,
+                                    script.kind,
+                                ),
+                                CommittedOperation::Legacy(command) => driver.enqueue_legacy(
+                                    &origin,
+                                    command.request_ordinal,
+                                    command.at,
+                                    command.command.clone(),
+                                ),
+                            };
+                            if !queued {
+                                break;
+                            }
+                        }
+                        Err(OriginRefusal::PolicyDenied { cause, producer }) => {
+                            if let CommittedOperation::Script(script) = operation {
+                                if !producer.admit() {
+                                    break;
+                                }
+                                if script.source.is_ok() {
+                                    denials.push(policy_denial_outcome(
+                                        event.view_id,
+                                        script,
+                                        cause,
+                                    ));
+                                }
+                            }
+                        }
+                        Err(OriginRefusal::Unavailable) => {}
                     }
-                    let queued = match operation {
-                        CommittedOperation::Script(script) => driver.enqueue(
-                            &origin,
-                            script.request_ordinal,
-                            script.at,
-                            script.source,
-                        ),
-                        CommittedOperation::Legacy(command) => driver.enqueue_legacy(
-                            &origin,
-                            command.request_ordinal,
-                            command.at,
-                            command.command.clone(),
-                        ),
-                    };
-                    if !queued {
-                        break;
-                    }
+                }
+                if !denials.is_empty() {
+                    ports.commit_policy_denials(event.chat_id, event.view_id, denials)?;
                 }
                 Ok(())
             }
@@ -779,8 +1003,10 @@ mod reply_chain_tests {
     fn legacy_and_script_requests_are_offered_in_committed_ordinal_order() {
         let scripts = [2, 4].map(|request_ordinal| CommittedScript {
             request_ordinal,
+            invocation_id: "00000000-0000-4000-8000-000000000001",
             at: "synthetic-time",
             source: Ok("return chat_id()"),
+            kind: garcon_contract::script_frame::ScriptKind::Ordinary,
         });
         let legacy = [1, 3, 5].map(|request_ordinal| CommittedLegacyCommand {
             request_ordinal,

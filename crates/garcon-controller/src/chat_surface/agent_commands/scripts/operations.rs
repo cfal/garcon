@@ -16,8 +16,8 @@ use garcon_contract::{
         ScriptCall, ScriptCallResult, ScriptMessageReceipt, ScriptMessageStatus, ScriptSendMessage,
     },
     script_permissions::{
-        ScriptApprovalPresentation, ScriptPermissionKey, ScriptPermissionValue, ScriptTurnProfile,
-        required_script_permission,
+        DenialCause, ScriptApprovalPresentation, ScriptPermissionKey, ScriptPermissionValue,
+        ScriptTurnProfile, required_script_permission, script_policy_denial_cause,
     },
     script_result::{
         ScriptEffect, ScriptEffectStatus, ScriptErrorPhase, ScriptMessageEffect,
@@ -148,8 +148,11 @@ impl Operations {
         rules: &[ScriptPermissionKey],
     ) -> Result<ScriptOrigin, ScriptResultError> {
         self.check_request(request)?;
-        let policy_failure =
-            |cause| policy_error(request.index, function_name(&request.call), cause);
+        let policy_failure = |cause: ScriptPolicyError| {
+            let error = policy_error(request.index, function_name(&request.call), cause);
+            record_denial(request, &error, cause);
+            error
+        };
         let source = to_policy_origin(&request.invocation.origin)
             .map_err(|_| policy_failure(ScriptPolicyError::Stale))?;
         preflight_policy(&self.approvals, &source, rules).map_err(policy_failure)?;
@@ -175,10 +178,15 @@ impl Operations {
     ) -> Result<ScriptAuthorization, ScriptResultError> {
         self.check_request(request)?;
         let function = function_name(&request.call);
-        let policy = self
+        let mut policy = self
             .approvals
             .snapshot(source)
             .map_err(|error| policy_error(request.index, function, error))?;
+        if !request.invocation.invocation_id.is_empty() {
+            policy.tool_id = Some(garcon_contract::script_result::script_tool_id(
+                &request.invocation.invocation_id,
+            ));
+        }
         let permit = authorize_with_prior_disclosure(
             request.prior_disclosure.as_ref(),
             self.approvals.authorize_with_mode(
@@ -190,7 +198,11 @@ impl Operations {
             ),
         )
         .await
-        .map_err(|error| policy_error(request.index, function, error))?;
+        .map_err(|error| {
+            let failure = policy_error(request.index, function, error);
+            record_denial(request, &failure, error);
+            failure
+        })?;
         request.budget.exclude_approval_wait(permit.approval_wait());
         Ok(permit)
     }
@@ -485,10 +497,17 @@ fn preflight_policy(
     rules: &[ScriptPermissionKey],
 ) -> Result<(), ScriptPolicyError> {
     let policy = approvals.snapshot(source)?;
-    match required_script_permission(&policy.effective, rules) {
+    let permission = required_script_permission(&policy.effective, rules);
+    match permission {
         ScriptPermissionValue::Allow if source.profile != ScriptTurnProfile::EmitOnly => Ok(()),
         ScriptPermissionValue::Ask if source.profile == ScriptTurnProfile::Interactive => Ok(()),
-        _ => Err(ScriptPolicyError::PermissionDenied),
+        _ => Err(ScriptPolicyError::PermissionDenied(
+            script_policy_denial_cause(&policy.effective, rules).or((source.profile
+                == ScriptTurnProfile::EmitOnly
+                || (source.profile != ScriptTurnProfile::Interactive
+                    && permission == ScriptPermissionValue::Ask))
+                .then_some(DenialCause::TurnProfile)),
+        )),
     }
 }
 
@@ -650,6 +669,16 @@ fn policy_error(index: u32, function: &str, policy: ScriptPolicyError) -> Script
         _ => "PERMISSION_DENIED",
     };
     error(index, function, code, &policy.to_string())
+}
+
+fn record_denial(
+    request: &ScriptHostRequest<'_>,
+    error: &ScriptResultError,
+    policy: ScriptPolicyError,
+) {
+    if let Some(cause) = policy.denial_cause() {
+        *request.denial.borrow_mut() = Some((error.clone(), cause));
+    }
 }
 
 fn error(index: u32, function: &str, code: &str, message: &str) -> ScriptResultError {

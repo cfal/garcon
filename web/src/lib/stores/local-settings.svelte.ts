@@ -152,6 +152,10 @@ export const HIDEABLE_TOOL_GROUPS = [
 		],
 	},
 	{
+		id: 'garcon-script',
+		toolTypes: ['garcon-script-tool-use', 'garcon-script-update'],
+	},
+	{
 		id: 'provider',
 		toolTypes: [
 			'amp-finder-tool-use',

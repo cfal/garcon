@@ -24,12 +24,13 @@ const PROVIDER_ACTIVITY_NOTICES: [&str; 11] = [
     "inter-agent-message-received",
 ];
 
-const NATIVE_RESULT_OUTCOME_NOTICES: [&str; 5] = [
+const NATIVE_RESULT_OUTCOME_NOTICES: [&str; 6] = [
     "agent-start-outcome",
     "agent-resume-outcome",
     "agent-schedule-outcome",
     "ticket-command-outcome",
     "script-outcome",
+    "script-update",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

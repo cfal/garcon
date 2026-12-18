@@ -9,6 +9,7 @@ use garcon_contract::{
 };
 use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_ledger::{
+    presentation::PresentationAudience,
     store::{LedgerAdmissionError, LedgerKeyError, TranscriptReadSignal},
     view_reader::{HistoryPinError, HistoryReadResult, TranscriptAnchorRead, TranscriptViewReader},
 };
@@ -34,6 +35,31 @@ pub trait TranscriptPageReader {
         signal: &CancellationToken,
         purpose: Option<TranscriptReadPurpose>,
     ) -> HistoryReadResult<TranscriptPage>;
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "transcript page reads carry cursor, signal, purpose and presentation audience"
+    )]
+    async fn page_for_audience(
+        &self,
+        chat_id: &str,
+        limit: u64,
+        before_ordinal: Option<u64>,
+        expected_transcript_view_id: Option<&str>,
+        signal: &CancellationToken,
+        purpose: Option<TranscriptReadPurpose>,
+        _audience: PresentationAudience,
+    ) -> HistoryReadResult<TranscriptPage> {
+        self.page(
+            chat_id,
+            limit,
+            before_ordinal,
+            expected_transcript_view_id,
+            signal,
+            purpose,
+        )
+        .await
+    }
 }
 
 #[async_trait(?Send)]
@@ -52,6 +78,15 @@ pub trait TranscriptAnchorPageReader {
         request: &TranscriptAnchorRequest,
         signal: &CancellationToken,
     ) -> HistoryReadResult<TranscriptAnchorRead>;
+
+    async fn anchor_page_for_audience(
+        &self,
+        request: &TranscriptAnchorRequest,
+        signal: &CancellationToken,
+        _audience: PresentationAudience,
+    ) -> HistoryReadResult<TranscriptAnchorRead> {
+        self.anchor_page(request, signal).await
+    }
 }
 
 #[async_trait(?Send)]
@@ -74,6 +109,27 @@ impl TranscriptPageReader for TranscriptViewReader {
         )
         .await
     }
+
+    async fn page_for_audience(
+        &self,
+        chat_id: &str,
+        limit: u64,
+        before_ordinal: Option<u64>,
+        expected_transcript_view_id: Option<&str>,
+        signal: &CancellationToken,
+        _purpose: Option<TranscriptReadPurpose>,
+        audience: PresentationAudience,
+    ) -> HistoryReadResult<TranscriptPage> {
+        self.page_with_audience(
+            chat_id,
+            limit,
+            before_ordinal,
+            expected_transcript_view_id,
+            Some(TranscriptReadSignal::new(signal)),
+            audience,
+        )
+        .await
+    }
 }
 
 #[async_trait(?Send)]
@@ -84,6 +140,16 @@ impl TranscriptAnchorPageReader for TranscriptViewReader {
         signal: &CancellationToken,
     ) -> HistoryReadResult<TranscriptAnchorRead> {
         self.anchor_page(request, Some(TranscriptReadSignal::new(signal)))
+            .await
+    }
+
+    async fn anchor_page_for_audience(
+        &self,
+        request: &TranscriptAnchorRequest,
+        signal: &CancellationToken,
+        audience: PresentationAudience,
+    ) -> HistoryReadResult<TranscriptAnchorRead> {
+        self.anchor_page_with_audience(request, Some(TranscriptReadSignal::new(signal)), audience)
             .await
     }
 }

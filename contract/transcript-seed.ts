@@ -574,6 +574,7 @@ export interface ProjectedToolUseSummary {
 }
 
 export function projectToolUseSummary(message: ToolUseChatMessage, redact?: (value: string) => string): ProjectedToolUseSummary {
+  if (message.type === 'garcon-script-tool-use') return { text: 'Garcon Script', abridged: false };
   if (message.type === 'update-plan-tool-use') return summarizePlan(message.todos);
   if (message.type === 'schedule-tool-use') return summarizeSchedule(message.request, redact);
   if (message.type === 'background-task-tool-use' && message.input !== undefined) {
@@ -642,6 +643,7 @@ function extractLegacyToolDetail(message: ToolUseChatMessage): string {
     case 'external-tool-use': return message.name;
     case 'mcp-tool-use': return `${message.server}/${message.tool}`;
     case 'unknown-tool-use': return message.rawName;
+    case 'garcon-script-tool-use': return 'Garcon Script';
     default: return '';
   }
 }
@@ -714,6 +716,7 @@ function stringifyToolPayload(content: Record<string, unknown>): string {
 }
 
 function stringifyLegacyToolResult(content: Record<string, unknown>): string {
+  if (content.type === 'garcon-script-result') return 'Garcon Script result';
   const text = content.text ?? content.output ?? content.content ?? content.stdout;
   if (typeof text === 'string') return text;
   try {

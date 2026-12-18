@@ -716,6 +716,7 @@ async fn a_malformed_signal_in_the_managed_run_leaves_a_notice_and_fails_the_tur
             fixture.stored().await,
             [
                 json!({"notice":"script-request"}),
+                json!({"notice":"script-outcome"}),
                 json!({"row":"run-ended"})
             ]
         );
@@ -819,6 +820,60 @@ async fn signals_beyond_the_per_turn_byte_limit_make_the_turn_unknown() {
                 reason: ManagedUnknownReason::SignalLimitExceeded,
             }
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn signals_beyond_the_per_turn_count_limit_record_terminal_outcomes_and_settle_unknown() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        let messages = (0..=MAX_SIGNALS_PER_TURN)
+            .map(|index| {
+                assistant(&format!(
+                    "Batch {index}\n<garcon-script>emit_signal('finding', 'F-{index}', {{'claim':'Synthetic'}})</garcon-script>"
+                ))
+            })
+            .collect();
+        fixture.rows(messages);
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::Text {
+                    text: "Batch".into(),
+                }),
+            },
+        );
+        let (signals, evidence, _) = settle(&mut watch).await;
+        assert_eq!(signals.len(), MAX_SIGNALS_PER_TURN);
+        assert_eq!(
+            evidence,
+            ManagedTurnEvidence::Unknown {
+                reason: ManagedUnknownReason::SignalLimitExceeded,
+            }
+        );
+        let rows = fixture
+            .store
+            .with_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+            .await
+            .unwrap();
+        let outcomes: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match &row.data {
+                LedgerRowData::Notice {
+                    detail: LedgerNoticeDetail::Other(detail),
+                    ..
+                } if detail.as_value()["type"] == "script-outcome" => {
+                    Some(detail.as_value().clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0]["status"], "error");
+        assert_eq!(outcomes[0]["code"], "SIGNAL_LIMIT_EXCEEDED");
+        assert!(outcomes[0].get("nativeResultInput").is_none());
     })
     .await;
 }

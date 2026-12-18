@@ -1,6 +1,6 @@
 import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { describe, expect, it } from 'vitest';
-import { AssistantMessage, BashToolUseMessage, GrepToolUseMessage, ReadToolUseMessage, ThinkingMessage, ToolResultMessage, UserMessage } from '$shared/chat-types';
+import { AssistantMessage, BashToolUseMessage, GarconScriptToolUseMessage, GarconScriptUpdateMessage, GrepToolUseMessage, ReadToolUseMessage, ThinkingMessage, ToolResultMessage, UserMessage } from '$shared/chat-types';
 import { CommandOutputMessage, CommandResultMessage, TranscriptNoticeMessage, type ChatMessage } from '$shared/chat-types';
 import { parseServerWsMessage } from '$shared/ws-events';
 import {
@@ -52,6 +52,7 @@ function input(overrides: Partial<ProjectionInput> = {}): ProjectionInput {
 	return {
 		surfaceIdentity: 'chat-1:generation-1',
 		rows: rows(),
+		chatId: 'chat-1',
 		mutationClock: clock(1, { replacement: 1 }),
 		hiddenToolTypes: NO_HIDDEN_TOOL_TYPES,
 		hiddenBashCommands: null,
@@ -621,5 +622,136 @@ describe('ConversationFeedProjectionState', () => {
 
 		expect(replaced.geometry.mutationKinds).toEqual(new Set(['replacement', 'live-append']));
 		expect(replaced.geometry.endBehavior).toBe('explicit-navigation');
+	});
+});
+
+describe('Garcon Script reveal aliases', () => {
+	const view = '3502b645-222b-49d2-ac39-1c91f9fb1174';
+	const toolId = `garcon-script:${view}`;
+	function scriptRows(): ChatDisplayRow[] {
+		return [
+			{ kind: 'message', id: 'shared:1', ordinal: 1, message: new UserMessage(TS, 'Synthetic prompt') },
+			{
+				kind: 'message', id: 'shared:2', ordinal: 2,
+				message: new GarconScriptToolUseMessage(TS, toolId, { code: 'return 1' }, 'ordinary'),
+			},
+			{
+				kind: 'message', id: 'shared:3', ordinal: 3,
+				message: new ToolResultMessage(TS, toolId, {
+					type: 'garcon-script-result', requestViewId: view, requestOrdinal: 2,
+					status: 'error', returnKind: 'silent', effectCount: 0, code: 'SYNTAX',
+				}, true),
+			},
+			{
+				kind: 'message', id: 'shared:4', ordinal: 4,
+				message: new GarconScriptUpdateMessage(
+					TS, toolId, 'child:0', 'child', 'error', 1, view, 2, 'CHILD_INTERRUPTED',
+				),
+			},
+		];
+	}
+
+	it('resolves paired script result and update row ids and DOM anchors to the command', () => {
+		const controller = new ConversationFeedProjectionState();
+		const base = input({ rows: scriptRows(), transcriptViewId: view, combineToolUseMessages: true });
+		const collapsed = controller.reconcile(base);
+		expect(collapsed.model.indexByRowId.has('shared:3')).toBe(false);
+		expect(collapsed.model.indexByRowId.has('shared:4')).toBe(false);
+		expect(resolveConversationVirtualTarget(collapsed.model, { kind: 'row', id: 'shared:3' }))
+			.toMatchObject({ collapsedMemberRowId: 'shared:2' });
+		expect(resolveConversationVirtualTarget(collapsed.model, {
+			kind: 'dom-anchor', id: 'tool-result-shared:3',
+		})).toMatchObject({ collapsedMemberRowId: 'shared:2' });
+		expect(resolveConversationVirtualTarget(collapsed.model, { kind: 'row', id: 'shared:4' }))
+			.toMatchObject({ collapsedMemberRowId: 'shared:2' });
+		const expanded = controller.reconcile({
+			...base,
+			expandedToolMemberIds: new Set(['shared:2']),
+		});
+		expect(resolveConversationVirtualTarget(expanded.model, { kind: 'row', id: 'shared:3' }))
+			.toEqual({ index: 3, innerRowId: 'shared:2' });
+		expect(resolveConversationVirtualTarget(expanded.model, {
+			kind: 'dom-anchor', id: 'tool-result-shared:3',
+		})).toEqual({ index: 3, innerRowId: 'shared:2' });
+	});
+
+	it('honors explicit hide for script command reveal aliases', () => {
+		const controller = new ConversationFeedProjectionState();
+		const hidden = controller.reconcile(input({
+			rows: scriptRows(),
+			transcriptViewId: view,
+			combineToolUseMessages: true,
+			hiddenToolTypes: ['garcon-script-tool-use', 'garcon-script-update'],
+		}));
+		expect(resolveConversationVirtualTarget(hidden.model, { kind: 'row', id: 'shared:3' })).toBeUndefined();
+		expect(resolveConversationVirtualTarget(hidden.model, {
+			kind: 'dom-anchor', id: 'tool-result-shared:3',
+		})).toBeUndefined();
+	});
+
+	it('rebuilds script pairing when the transcript view binding changes', () => {
+		const controller = new ConversationFeedProjectionState();
+		const rows = scriptRows();
+		const first = controller.reconcile(input({ rows, transcriptViewId: view }));
+		expect(first.renderModel.toolResultByUseRowId.get('shared:2')).toBeDefined();
+		const otherView = '8d4e1a52-3f0c-4f3e-9c2a-6b1d7e8f9a0b';
+		const changed = controller.reconcile(input({
+			rows,
+			transcriptViewId: otherView,
+			mutationClock: clock(2, { replacement: 2 }),
+		}));
+		expect(changed.renderModel.toolResultByUseRowId.size).toBe(0);
+		expect(changed.renderModel.scriptUpdatesByUseRowId.size).toBe(0);
+	});
+});
+
+describe('Garcon Script tail invalidation', () => {
+	const view = '3502b645-222b-49d2-ac39-1c91f9fb1174';
+	const toolId = `garcon-script:${view}`;
+	function scriptRows(): ChatDisplayRow[] {
+		return [
+			{ kind: 'message', id: `${view}:1`, ordinal: 1, message: new UserMessage(TS, 'Synthetic prompt') },
+			{
+				kind: 'message', id: `${view}:2`, ordinal: 2,
+				message: new GarconScriptToolUseMessage(TS, toolId, { code: 'return 1' }, 'ordinary'),
+			},
+		];
+	}
+
+	it.each(['result', 'update'] as const)('invalidates paired projection and geometry for a hidden tail %s', (kind) => {
+		const controller = new ConversationFeedProjectionState();
+		const base = scriptRows();
+		const first = controller.reconcile(input({ rows: base, transcriptViewId: view }));
+		const appended: ChatDisplayRow = kind === 'result'
+			? {
+				kind: 'message', id: `${view}:3`, ordinal: 3,
+				message: new ToolResultMessage(TS, toolId, {
+					type: 'garcon-script-result', requestViewId: view, requestOrdinal: 2,
+					status: 'error', returnKind: 'silent', effectCount: 0, code: 'SYNTAX',
+				}, true),
+			}
+			: {
+				kind: 'message', id: `${view}:3`, ordinal: 3,
+				message: new GarconScriptUpdateMessage(
+					TS, toolId, 'child:0', 'child', 'unknown', 1, view, 2, 'CHILD_RESULT_UNAVAILABLE',
+				),
+			};
+		const config = input({
+			rows: [...base, appended],
+			transcriptViewId: view,
+			mutationClock: clock(2, { 'live-append': 2 }),
+		});
+		const next = controller.reconcile(config);
+		expect(next.geometry.geometryRevision).toBeGreaterThan(first.geometry.geometryRevision);
+		const visible = (projection: typeof first) =>
+			projection.model.items.filter((item) => item.kind === 'transcript').length;
+		expect(visible(next)).toBe(visible(first));
+		if (kind === 'result') {
+			expect(next.renderModel.toolResultByUseRowId.get(`${view}:2`)).toBe(appended.message);
+		} else {
+			expect(next.renderModel.scriptUpdatesByUseRowId.get(`${view}:2`))
+				.toEqual([appended.message]);
+		}
+		expectMatchesFullProjection(next, config);
 	});
 });

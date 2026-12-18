@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import type {
   ChatPreambleSelectionTargetResponse,
   UpdateChatPreambleSelectionResponse,
@@ -67,6 +68,10 @@ test('Python preserves an ordered live watch across a Markdown selection change 
       expect(receipt.status).toBe('ok');
       const watchId = (receipt.value as { watch_id: string }).watch_id;
       expect(typeof watchId).toBe('string');
+      const { requestViewId, requestOrdinal } = receipt;
+      if (typeof requestViewId !== 'string' || typeof requestOrdinal !== 'number') {
+        throw new Error('Missing watch request correlation');
+      }
       async function receive() {
         const aggregate = await withTimeout(callback.received, 15_000, () => 'Missing watch callback');
         const result = resultFromModelInput(aggregate.lastUserText);
@@ -76,7 +81,7 @@ test('Python preserves an ordered live watch across a Markdown selection change 
         expect((await client.waitForTurnTerminal(parent, undefined, { afterIndex })).type).toBe('agent-run-finished');
         return result.value;
       }
-      return { watchId, receive };
+      return { watchId, requestViewId, requestOrdinal, source, receive };
     }
 
     const title = 'Synthetic Markdown guidance';
@@ -149,6 +154,79 @@ test('Python preserves an ordered live watch across a Markdown selection change 
     const { sessions } = await client.listChats();
     for (const child of [first, second, third]) {
       expect(sessions.find(chat => chat.id === child.chat_id)).toMatchObject({ isArchived: true });
+    }
+    const transcript = await client.getMessages(parent, { limit: 200 });
+    const viewId = transcript.transcriptViewId;
+    expect(live.requestViewId).toBe(viewId);
+    expect(archive.requestViewId).toBe(viewId);
+    const uses = transcript.messages.filter(entry => entry.message.type === 'garcon-script-tool-use');
+    const liveUse = uses.find(entry => entry.ordinal === live.requestOrdinal);
+    const archiveUse = uses.find(entry => entry.ordinal === archive.requestOrdinal);
+    if (!liveUse || liveUse.message.type !== 'garcon-script-tool-use'
+      || !archiveUse || archiveUse.message.type !== 'garcon-script-tool-use') {
+      throw new Error('Missing committed watch script requests');
+    }
+    expect(liveUse.message).toMatchObject({
+      type: 'garcon-script-tool-use', kind: 'ordinary', source: { code: live.source },
+    });
+    expect(archiveUse.message).toMatchObject({
+      type: 'garcon-script-tool-use', kind: 'ordinary', source: { code: archive.source },
+    });
+    const liveToolId = liveUse.message.toolId;
+    const archiveToolId = archiveUse.message.toolId;
+    expect(liveToolId).not.toBe(archiveToolId);
+    const results = transcript.messages.filter(entry => entry.message.type === 'tool-result'
+      && parseGarconScriptResultContent(entry.message.content) !== null);
+    const updates = transcript.messages.filter(entry => entry.message.type === 'garcon-script-update');
+    const liveResults = results.filter(entry => entry.message.type === 'tool-result' && entry.message.toolId === liveToolId);
+    const archiveResults = results.filter(entry => entry.message.type === 'tool-result' && entry.message.toolId === archiveToolId);
+    const liveUpdates = updates.filter(entry => entry.message.type === 'garcon-script-update' && entry.message.toolId === liveToolId);
+    const archiveUpdates = updates.filter(entry => entry.message.type === 'garcon-script-update' && entry.message.toolId === archiveToolId);
+    expect(liveResults).toHaveLength(1);
+    expect(archiveResults).toHaveLength(1);
+    expect(liveUpdates).toHaveLength(1);
+    expect(archiveUpdates).toHaveLength(1);
+    const liveResult = liveResults[0]!;
+    const archiveResult = archiveResults[0]!;
+    const liveUpdate = liveUpdates[0]!;
+    const archiveUpdate = archiveUpdates[0]!;
+    if (liveResult.message.type !== 'tool-result' || archiveResult.message.type !== 'tool-result'
+      || liveUpdate.message.type !== 'garcon-script-update'
+      || archiveUpdate.message.type !== 'garcon-script-update') {
+      throw new Error('Missing typed watch evidence');
+    }
+    expect(parseGarconScriptResultContent(liveResult.message.content)).toMatchObject({
+      type: 'garcon-script-result', requestViewId: viewId, requestOrdinal: liveUse.ordinal,
+      status: 'ok', returnKind: 'value',
+    });
+    expect(parseGarconScriptResultContent(archiveResult.message.content)).toMatchObject({
+      type: 'garcon-script-result', requestViewId: viewId, requestOrdinal: archiveUse.ordinal,
+      status: 'ok', returnKind: 'value',
+    });
+    expect(liveUpdate.message).toMatchObject({
+      type: 'garcon-script-update', toolId: liveToolId, updateId: 'watch:0', kind: 'watch',
+      status: 'error', code: 'WATCH_MEMBER_FAILED', count: 3,
+      requestViewId: viewId, requestOrdinal: liveUse.ordinal,
+    });
+    expect(archiveUpdate.message).toMatchObject({
+      type: 'garcon-script-update', toolId: archiveToolId, updateId: 'watch:0', kind: 'watch',
+      status: 'error', code: 'WATCH_MEMBER_FAILED', count: 3,
+      requestViewId: viewId, requestOrdinal: archiveUse.ordinal,
+    });
+    expect(liveUse.ordinal).toBeLessThan(liveResult.ordinal);
+    expect(liveResult.ordinal).toBeLessThan(liveUpdate.ordinal);
+    expect(liveUpdate.ordinal).toBeLessThan(archiveUse.ordinal);
+    expect(archiveUse.ordinal).toBeLessThan(archiveResult.ordinal);
+    expect(archiveResult.ordinal).toBeLessThan(archiveUpdate.ordinal);
+    for (const updateMessage of [liveUpdate.message, archiveUpdate.message]) {
+      const evidence = JSON.stringify(updateMessage);
+      for (const privateFragment of [
+        '<garcon-script', 'Synthetic slow task', 'Synthetic fast task', 'Synthetic failing task',
+        'First answer', 'Second answer', 'watch_id', '"turns"', '"value"', '"effects"',
+        first.chat_id, first.turn_id, second.chat_id, second.turn_id, third.chat_id, third.turn_id,
+      ]) {
+        expect(evidence).not.toContain(privateFragment);
+      }
     }
     expect(callbackIds()).toEqual([live.watchId, archive.watchId]);
   }, { prepareControllerWorkspace });

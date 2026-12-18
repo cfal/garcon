@@ -62,7 +62,7 @@ pub(crate) fn read_provider_activity_watermark(
           OR (
             json_extract(payload_json, '$.value.detail.type') IN (
               'agent-start-outcome', 'agent-resume-outcome', 'agent-schedule-outcome',
-              'ticket-command-outcome', 'script-outcome'
+              'ticket-command-outcome', 'script-outcome', 'script-update'
             )
             AND json_type(payload_json, '$.value.detail.nativeResultInput') = 'true'
           )

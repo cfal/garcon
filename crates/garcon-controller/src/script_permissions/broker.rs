@@ -3,10 +3,10 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use garcon_contract::{
     chat_id::ChatId,
     script_permissions::{
-        DecideScriptApprovalRequest, EffectiveScriptPolicy, PendingScriptApproval,
-        RevokeScriptGrantRequest, ScriptApprovalDecision, ScriptApprovalPresentation,
-        ScriptPermissionKey, ScriptPermissionValue, ScriptSessionGrant, ScriptTurnProfile,
-        required_script_permission,
+        DecideScriptApprovalRequest, DenialCause, EffectiveScriptPolicy, PendingScriptApproval,
+        RevokeScriptGrantRequest, ScriptActivityPhase, ScriptApprovalDecision,
+        ScriptApprovalPresentation, ScriptPermissionKey, ScriptPermissionValue, ScriptSessionGrant,
+        ScriptTurnProfile, required_script_permission, script_policy_denial_cause,
     },
 };
 use garcon_js::{Clock, clock::to_iso_string};
@@ -55,6 +55,7 @@ pub(crate) struct ScriptPolicySnapshot {
     origin: ScriptOrigin,
     stamp: ScriptPolicyStamp,
     pub effective: EffectiveScriptPolicy,
+    pub(crate) tool_id: Option<String>,
 }
 
 pub(crate) struct CurrentScriptPolicy {
@@ -104,7 +105,7 @@ impl ScriptOperation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum ScriptPolicyError {
     #[error("The script operation is not permitted")]
-    PermissionDenied,
+    PermissionDenied(Option<DenialCause>),
     #[error("The user denied the script operation")]
     UserDenied,
     #[error("The script approval expired")]
@@ -113,6 +114,15 @@ pub(crate) enum ScriptPolicyError {
     Stale,
     #[error("The approval capacity is full")]
     Busy,
+}
+
+impl ScriptPolicyError {
+    pub(crate) fn denial_cause(self) -> Option<DenialCause> {
+        match self {
+            Self::PermissionDenied(cause) => cause,
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -170,19 +180,22 @@ pub(crate) struct ScriptApprovalBroker {
     current: Rc<ReadPolicy>,
     invalidate: Rc<Invalidate>,
     clock: Rc<dyn Clock>,
+    activities: Rc<garcon_chats::script_activities::ScriptActivityStore>,
     state: RefCell<State>,
 }
 
 impl ScriptApprovalBroker {
-    pub(crate) fn new(
+    pub(crate) fn with_activities(
         current: Rc<ReadPolicy>,
         invalidate: Rc<Invalidate>,
         clock: Rc<dyn Clock>,
+        activities: Rc<garcon_chats::script_activities::ScriptActivityStore>,
     ) -> Self {
         Self {
             current,
             invalidate,
             clock,
+            activities,
             state: RefCell::default(),
         }
     }
@@ -199,6 +212,7 @@ impl ScriptApprovalBroker {
             origin: origin.clone(),
             stamp: current.stamp,
             effective: current.effective,
+            tool_id: None,
         })
     }
 
@@ -226,12 +240,20 @@ impl ScriptApprovalBroker {
         cancellation: &CancellationToken,
     ) -> Result<ScriptAuthorization, ScriptPolicyError> {
         self.check(policy, cancellation)?;
-        if !operation.bounded() || policy.origin.profile == ScriptTurnProfile::EmitOnly {
-            return Err(ScriptPolicyError::PermissionDenied);
+        if !operation.bounded() {
+            return Err(ScriptPolicyError::PermissionDenied(None));
+        }
+        if let Some(cause) = script_policy_denial_cause(&policy.effective, &operation.rules) {
+            return Err(ScriptPolicyError::PermissionDenied(Some(cause)));
+        }
+        if policy.origin.profile == ScriptTurnProfile::EmitOnly {
+            return Err(ScriptPolicyError::PermissionDenied(Some(
+                DenialCause::TurnProfile,
+            )));
         }
         let permission = required_script_permission(&policy.effective, &operation.rules);
         if permission == ScriptPermissionValue::Deny {
-            return Err(ScriptPolicyError::PermissionDenied);
+            return Err(ScriptPolicyError::PermissionDenied(None));
         }
         let mut approval_wait = Duration::ZERO;
         let (session_grant, grant_session) = match mode {
@@ -239,14 +261,16 @@ impl ScriptApprovalBroker {
                 (None, false)
             }
             _ if policy.origin.profile != ScriptTurnProfile::Interactive => {
-                return Err(ScriptPolicyError::PermissionDenied);
+                return Err(ScriptPolicyError::PermissionDenied(Some(
+                    DenialCause::TurnProfile,
+                )));
             }
             ScriptApprovalMode::ExactTarget
                 if policy.origin.legacy
                     || !operation.rules.contains(&ScriptPermissionKey::StartChat)
                     || !operation.rules.contains(&ScriptPermissionKey::ChangeTarget) =>
             {
-                return Err(ScriptPolicyError::PermissionDenied);
+                return Err(ScriptPolicyError::PermissionDenied(None));
             }
             _ => {
                 let grant = match mode {
@@ -350,6 +374,7 @@ impl ScriptApprovalBroker {
                         expires_at,
                         allows_session,
                         operation: operation.presentation.clone(),
+                        tool_id: policy.tool_id.clone(),
                     },
                     reply,
                 },
@@ -360,6 +385,10 @@ impl ScriptApprovalBroker {
             chat_id,
             id: &id,
         };
+        if let Some(tool_id) = policy.tool_id.as_deref() {
+            self.activities
+                .set_phase(chat_id.as_str(), tool_id, ScriptActivityPhase::Waiting);
+        }
         (self.invalidate)(chat_id);
         let decision = tokio::select! {
             biased;
@@ -382,7 +411,7 @@ impl ScriptApprovalBroker {
     ) -> Result<String, ScriptPolicyError> {
         let scope = operation
             .session_scope()
-            .ok_or(ScriptPolicyError::PermissionDenied)?;
+            .ok_or(ScriptPolicyError::PermissionDenied(None))?;
         let chat_id = &policy.origin.chat_id;
         let id = uuid::Uuid::new_v4().to_string();
         {
@@ -506,30 +535,53 @@ impl ScriptApprovalBroker {
         id: &str,
         can_take: impl FnOnce(&Pending) -> bool,
     ) -> Option<Pending> {
-        let mut state = self.state.borrow_mut();
-        let pending = state.pending.get(chat_id)?;
-        (pending.view.approval_id == id && can_take(pending))
-            .then(|| state.pending.remove(chat_id))
-            .flatten()
+        let pending = {
+            let mut state = self.state.borrow_mut();
+            let pending = state.pending.get(chat_id)?;
+            (pending.view.approval_id == id && can_take(pending))
+                .then(|| state.pending.remove(chat_id))
+                .flatten()
+        };
+        if let Some(pending) = &pending
+            && let Some(tool_id) = pending.view.tool_id.as_deref()
+        {
+            self.activities.resolve_waiting(chat_id.as_str(), tool_id);
+        }
+        pending
     }
 
     pub(crate) fn invalidate_chat(&self, chat_id: &ChatId) {
-        {
+        let pending = {
             let mut state = self.state.borrow_mut();
-            state.pending.remove(chat_id);
+            let pending = state.pending.remove(chat_id);
             state.grants.remove(chat_id);
+            pending
+        };
+        if let Some(pending) = &pending
+            && let Some(tool_id) = pending.view.tool_id.as_deref()
+        {
+            self.activities.resolve_waiting(chat_id.as_str(), tool_id);
         }
         (self.invalidate)(chat_id);
     }
 
     pub(crate) fn invalidate_all(&self) {
-        let ids = {
+        let (ids, pendings) = {
             let mut state = self.state.borrow_mut();
-            std::mem::take(&mut state.pending)
-                .into_keys()
+            let pendings: Vec<_> = std::mem::take(&mut state.pending).into_values().collect();
+            let ids = pendings
+                .iter()
+                .map(|pending| pending.policy.origin.chat_id.clone())
                 .chain(std::mem::take(&mut state.grants).into_keys())
-                .collect::<std::collections::BTreeSet<_>>()
+                .collect::<std::collections::BTreeSet<_>>();
+            (ids, pendings)
         };
+        for pending in pendings {
+            if let Some(tool_id) = pending.view.tool_id.as_deref() {
+                self.activities
+                    .resolve_waiting(pending.policy.origin.chat_id.as_str(), tool_id);
+            }
+        }
         for id in ids {
             (self.invalidate)(&id);
         }
@@ -537,19 +589,23 @@ impl ScriptApprovalBroker {
 
     pub(crate) fn invalidate_stale(&self) {
         let mut changed = std::collections::BTreeSet::new();
+        let mut removed_pending = Vec::new();
         {
             let mut state = self.state.borrow_mut();
-            state.pending.retain(|chat, pending| {
-                let current = (self.current)(&pending.policy.origin);
+            let pending = std::mem::take(&mut state.pending);
+            for (chat, candidate) in pending {
+                let current = (self.current)(&candidate.policy.origin);
                 let keep = current.is_some_and(|current| {
-                    current.stamp == pending.policy.stamp
-                        && current.effective == pending.policy.effective
+                    current.stamp == candidate.policy.stamp
+                        && current.effective == candidate.policy.effective
                 });
-                if !keep {
-                    changed.insert(chat.clone());
+                if keep {
+                    state.pending.insert(chat, candidate);
+                } else {
+                    changed.insert(chat);
+                    removed_pending.push(candidate);
                 }
-                keep
-            });
+            }
             state.grants.retain(|chat, grants| {
                 let count = grants.len();
                 grants.retain(|grant| {
@@ -561,6 +617,12 @@ impl ScriptApprovalBroker {
                 }
                 !grants.is_empty()
             });
+        }
+        for pending in removed_pending {
+            if let Some(tool_id) = pending.view.tool_id.as_deref() {
+                self.activities
+                    .resolve_waiting(pending.policy.origin.chat_id.as_str(), tool_id);
+            }
         }
         for id in changed {
             (self.invalidate)(&id);

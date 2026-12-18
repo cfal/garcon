@@ -13,6 +13,8 @@ use crate::chat_plan::{
     CursorPlanPhase, CursorPlanTodo, PlanStep, TodoItem, as_cursor_plan_phases,
     as_cursor_plan_todos, coerce_plan_steps, coerce_todo_items,
 };
+use crate::script_frame::{ScriptKind, ScriptSource, parse_script_source};
+use crate::script_result::parse_script_tool_id;
 use crate::tool_schedule::{ToolScheduleRequest, parse_tool_schedule_request};
 
 macro_rules! emit_field {
@@ -80,6 +82,10 @@ macro_rules! tool_messages {
 }
 
 tool_messages! {
+    GarconScript("garcon-script-tool-use") {
+        "source" => source: ScriptSource [required],
+        "kind" => kind: ScriptKind [required],
+    }
     Bash("bash-tool-use") {
         "command" => command: String [required],
         "description" => description: Option<String> [optional],
@@ -614,6 +620,17 @@ pub fn parse_tool_use_message(value: &Value) -> Option<ToolUseChatMessage> {
     let flag = |key| as_optional_boolean(get(key));
     let fallback = |key| str(get(key)).to_owned();
     Some(match tag {
+        "garcon-script-tool-use" => {
+            let timestamp = get("timestamp").as_str()?.to_owned();
+            let tool_id = get("toolId").as_str()?.to_owned();
+            parse_script_tool_id(&tool_id)?;
+            ToolUseChatMessage::GarconScript {
+                timestamp,
+                tool_id,
+                source: parse_script_source(get("source"))?,
+                kind: ScriptKind::parse(get("kind").as_str()?)?,
+            }
+        }
         "bash-tool-use" => ToolUseChatMessage::Bash {
             timestamp,
             tool_id,

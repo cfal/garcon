@@ -160,6 +160,54 @@ impl TranscriptPageReader for Pages {
     }
 }
 
+struct ScriptPages {
+    calls: Rc<Calls>,
+    rows: Vec<garcon_ledger::contracts::LedgerRow>,
+}
+
+#[async_trait(?Send)]
+impl TranscriptPageReader for ScriptPages {
+    async fn page(
+        &self,
+        _: &str,
+        _: u64,
+        _: Option<u64>,
+        _: Option<&str>,
+        _: &CancellationToken,
+        _: Option<TranscriptReadPurpose>,
+    ) -> garcon_ledger::view_reader::HistoryReadResult<TranscriptPage> {
+        unreachable!("script snapshot reads carry an audience")
+    }
+
+    async fn page_for_audience(
+        &self,
+        chat_id: &str,
+        limit: u64,
+        before_ordinal: Option<u64>,
+        expected_view: Option<&str>,
+        _: &CancellationToken,
+        _: Option<TranscriptReadPurpose>,
+        audience: garcon_ledger::presentation::PresentationAudience,
+    ) -> garcon_ledger::view_reader::HistoryReadResult<TranscriptPage> {
+        assert_eq!(chat_id, CHAT);
+        assert!(before_ordinal.is_none());
+        assert!(expected_view.is_none());
+        self.calls.0.borrow_mut().push(Call::Messages(limit));
+        let messages = garcon_ledger::presentation::ledger_rows_to_transcript_messages_for(
+            CHAT, &self.rows, audience,
+        );
+        Ok(TranscriptPage {
+            transcript_view_id: VIEW.into(),
+            last_ordinal: self.rows.len() as u64,
+            page_oldest_ordinal: 1,
+            page_newest_ordinal: self.rows.len() as u64,
+            next_before_ordinal: None,
+            has_more: false,
+            messages,
+        })
+    }
+}
+
 struct Fixture {
     _root: tempfile::TempDir,
     routes: RouteMap<Route>,
@@ -169,6 +217,21 @@ struct Fixture {
 
 impl Fixture {
     async fn new(page: Option<Result<TranscriptPage, Box<dyn Error>>>) -> Self {
+        let calls = Rc::new(Calls::default());
+        let pages = Rc::new(Pages(calls.clone(), PageReply(RefCell::new(page))));
+        Self::build(calls, pages).await
+    }
+
+    async fn with_script_rows(rows: Vec<garcon_ledger::contracts::LedgerRow>) -> Self {
+        let calls = Rc::new(Calls::default());
+        let pages = Rc::new(ScriptPages {
+            calls: calls.clone(),
+            rows,
+        });
+        Self::build(calls, pages).await
+    }
+
+    async fn build(calls: Rc<Calls>, pages: Rc<dyn TranscriptPageReader>) -> Self {
         let root = tempfile::tempdir().unwrap();
         tokio::fs::write(root.path().join("chats.json"), json!({"version":6,"sessions":{
             (CHAT):{"agentId":"codex","agentOwnershipEpoch":"fixture-epoch","agentSettingsById":{},
@@ -176,7 +239,6 @@ impl Fixture {
                 "lineage":null,"nativeSeedReceipt":null,"carryOverMigrationQuarantine":null}
         }}).to_string()).await.unwrap();
         let registry = ChatRegistry::open(root.path()).await.unwrap();
-        let calls = Rc::new(Calls::default());
         let summary_calls = calls.clone();
         let no_metadata = Rc::new(NoMetadata);
         let metadata =
@@ -195,7 +257,7 @@ impl Fixture {
                 can_reload_from_native_history: Rc::new(|_, _| false),
             })),
             execution: calls.clone(),
-            pages: Rc::new(Pages(calls.clone(), PageReply(RefCell::new(page)))),
+            pages,
             feeds: Rc::new(ChatTransientFeedStore::new("instance-1".into()).unwrap()),
             clock: Rc::new(FixedClock),
         });
@@ -213,6 +275,18 @@ impl Fixture {
     }
 
     async fn get(&self, query: &str) -> (StatusCode, Value) {
+        self.get_with_context(
+            query,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        )
+        .await
+    }
+
+    async fn get_with_context(
+        &self,
+        query: &str,
+        context: HttpRouteContext,
+    ) -> (StatusCode, Value) {
         let url = Url::parse(&format!("http://localhost{PATH}?{query}")).unwrap();
         let request = Request::get(url.as_str())
             .body(RequestBody::new(
@@ -220,14 +294,9 @@ impl Fixture {
                 CancellationToken::new(),
             ))
             .unwrap();
-        let reply = invoke_raw_route(
-            &self.routes[PATH][&Method::GET],
-            request,
-            url,
-            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
-        )
-        .await
-        .unwrap();
+        let reply = invoke_raw_route(&self.routes[PATH][&Method::GET], request, url, context)
+            .await
+            .unwrap();
         assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
         let RouteBody::Buffered(Some(body)) = reply.body() else {
             panic!("expected a JSON response");
@@ -236,6 +305,18 @@ impl Fixture {
     }
 
     async fn get_forwarded(&self, query: &str) -> (StatusCode, Value) {
+        self.get_forwarded_with_context(
+            query,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        )
+        .await
+    }
+
+    async fn get_forwarded_with_context(
+        &self,
+        query: &str,
+        context: HttpRouteContext,
+    ) -> (StatusCode, Value) {
         let url = Url::parse(&format!("http://localhost{PATH}?{query}")).unwrap();
         let call = ForwardedCall {
             path: PATH.into(),
@@ -246,10 +327,7 @@ impl Fixture {
             body: garcon_js::json::Opaque::from_value(Value::Null),
             signal: CancellationToken::new(),
         };
-        let Some(reply) = self.routes[PATH][&Method::GET].handle_forwarded(
-            call,
-            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
-        ) else {
+        let Some(reply) = self.routes[PATH][&Method::GET].handle_forwarded(call, context) else {
             panic!("the snapshot route must be a shared route");
         };
         let reply = invoke_shared_route(reply).await.unwrap();
@@ -455,4 +533,102 @@ async fn forwarded_snapshots_answer_like_http_snapshots() {
             .await;
         assert_eq!(forwarded, http, "{query}");
     }
+}
+
+#[tokio::test]
+async fn transcript_presentation_redacts_cli_and_missing_principal_origins() {
+    let row_view =
+        garcon_ledger::contracts::transcript_view_id("41a9eae5-d032-4acd-97d9-411408afc8ae")
+            .unwrap();
+    let invocation = "11111111-1111-4111-8111-111111111111";
+    let row = |ordinal: u64, detail: Value| garcon_ledger::contracts::LedgerRow {
+        view_id: row_view.clone(),
+        ordinal,
+        at: AT.into(),
+        provider_meta: None,
+        data: garcon_ledger::contracts::LedgerRowData::Notice {
+            message: "Script".into(),
+            detail: garcon_ledger::contracts::LedgerNoticeDetail::Other(detail.into()),
+        },
+    };
+    let rows = vec![
+        row(
+            1,
+            json!({
+                "type": "script-request",
+                "invocationId": invocation,
+                "source": {"code": "return synthetic_secret"},
+                "kind": "ordinary",
+            }),
+        ),
+        row(
+            2,
+            json!({
+                "type": "script-outcome",
+                "invocationId": invocation,
+                "requestViewId": row_view.as_str(),
+                "requestOrdinal": 1,
+                "status": "ok",
+                "returnKind": "value",
+                "effectCount": 0,
+                "executorId": "remote-1",
+            }),
+        ),
+    ];
+    let f = Fixture::with_script_rows(rows).await;
+    let peer = ([127, 0, 0, 1], 0).into();
+    let (status, body) = f
+        .get_with_context(
+            &format!("chatId={CHAT}"),
+            HttpRouteContext::new(Some(crate::http_route_types::ServerPrincipal::Local), peer),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let messages = body["transcript"]["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(
+        messages[0]["message"]["source"],
+        json!({"code": "return synthetic_secret"})
+    );
+    assert_eq!(messages[1]["message"]["content"]["executorId"], "remote-1");
+    for context in [
+        HttpRouteContext::private_cli(None),
+        HttpRouteContext::delegated("executor-fixture".into(), || Ok(())),
+        HttpRouteContext::new(None, peer),
+    ] {
+        let (status, body) = f.get_with_context(&format!("chatId={CHAT}"), context).await;
+        assert_eq!(status, 200, "{body}");
+        let messages = body["transcript"]["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(
+            messages[0]["message"]["source"],
+            json!({"unavailable": "redacted"})
+        );
+        assert!(
+            messages[1]["message"]["content"]
+                .get("executorId")
+                .is_none()
+        );
+        assert!(!body.to_string().contains("synthetic_secret"));
+        assert!(!body.to_string().contains("remote-1"));
+    }
+    let (status, body) = f
+        .get_forwarded_with_context(
+            &format!("chatId={CHAT}"),
+            HttpRouteContext::delegated("executor-fixture".into(), || Ok(())),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let messages = body["transcript"]["messages"].as_array().unwrap();
+    assert_eq!(
+        messages[0]["message"]["source"],
+        json!({"unavailable": "redacted"})
+    );
+    assert!(
+        messages[1]["message"]["content"]
+            .get("executorId")
+            .is_none()
+    );
+    assert!(!body.to_string().contains("synthetic_secret"));
+    assert!(!body.to_string().contains("remote-1"));
 }

@@ -80,6 +80,7 @@ impl ScriptPermissionRoutes for Service {
             effective: Default::default(),
             approval: None,
             session_grants: Vec::new(),
+            activities: Vec::new(),
         })
     }
 

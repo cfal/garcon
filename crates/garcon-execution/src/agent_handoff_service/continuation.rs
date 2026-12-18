@@ -63,21 +63,25 @@ impl AgentHandoffService {
             })?;
         let watermark = store.high_watermark(source)?;
         let rows = store.rows_through(source, &watermark).await?;
-        let mut drafts = Vec::new();
+        let target_view_id = store.new_view_id()?;
+        let mut frozen_copy = FrozenConversationDrafts::new(target_view_id.clone());
         let mut steps = EventLoopSteps::new("handoff:freeze-continuation");
         for batch in rows.chunks(64) {
             if let Some(signal) = signal {
                 signal.check()?;
             }
-            drafts.extend(frozen_conversation_drafts(batch));
+            for row in batch {
+                frozen_copy.push(row);
+            }
             steps.next().await;
         }
+        let drafts = frozen_copy.into_drafts();
         drop(source_pin);
         if let Some(signal) = signal {
             signal.check()?;
         }
         let seed = InitializeViewInput {
-            view_id: None,
+            view_id: Some(target_view_id),
             content_start_ordinal: drafts.len() as u64 + 1,
             rows: &drafts,
         };

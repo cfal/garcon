@@ -49,6 +49,9 @@ pub fn project_tool_use_summary(
     redact: Option<&ToolSummaryRedactor<'_>>,
 ) -> ProjectedToolUseSummary {
     match message {
+        ToolUseChatMessage::GarconScript { .. } => {
+            return ProjectedToolUseSummary::new("Garcon Script", false);
+        }
         ToolUseChatMessage::UpdatePlan { todos, .. } => return summarize_plan(todos.as_deref()),
         ToolUseChatMessage::Schedule { request, .. } => return summarize_schedule(request, redact),
         ToolUseChatMessage::BackgroundTask {
@@ -250,6 +253,7 @@ fn legacy_tool_detail(message: &ToolUseChatMessage) -> Cow<'_, str> {
         External { name, .. } => Cow::Borrowed(name),
         Mcp { server, tool, .. } => Cow::Owned(format!("{server}/{tool}")),
         Unknown { raw_name, .. } => Cow::Borrowed(raw_name),
+        GarconScript { .. } => Cow::Borrowed("Garcon Script"),
         _ => Cow::Borrowed(""),
     }
 }
@@ -271,6 +275,9 @@ pub(super) fn legacy_tool_summary(message: &ToolUseChatMessage) -> String {
 }
 
 pub(super) fn legacy_tool_result(content: &Opaque) -> Cow<'_, str> {
+    if content.get("type").and_then(Value::as_str) == Some("garcon-script-result") {
+        return Cow::Borrowed("Garcon Script result");
+    }
     match tool_payload_text(content, &["text", "output", "content", "stdout"]) {
         Some(text) => Cow::Borrowed(text),
         None => Cow::Owned(json_text(content)),

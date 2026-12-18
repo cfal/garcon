@@ -1,4 +1,8 @@
-use garcon_contract::garcon_commands::GarconEdgeCommand;
+use garcon_contract::{
+    garcon_commands::GarconEdgeCommand,
+    script_frame::{ScriptKind, ScriptSource},
+    script_result::{ScriptOutcomeStored, ScriptRequestStored, ScriptUpdateStored},
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -14,6 +18,8 @@ const AGENT_STOP_REQUEST: &str = "agent-stop-request";
 const AGENT_SCHEDULE_REQUEST: &str = "agent-schedule-request";
 const TICKET_COMMAND_REQUEST: &str = "ticket-command-request";
 const SCRIPT_REQUEST: &str = "script-request";
+const SCRIPT_OUTCOME: &str = "script-outcome";
+const SCRIPT_UPDATE: &str = "script-update";
 
 pub(crate) fn is_private_notice_detail(detail: &Value) -> bool {
     matches!(
@@ -27,6 +33,8 @@ pub(crate) fn is_private_notice_detail(detail: &Value) -> bool {
                 | AGENT_SCHEDULE_REQUEST
                 | TICKET_COMMAND_REQUEST
                 | SCRIPT_REQUEST
+                | SCRIPT_OUTCOME
+                | SCRIPT_UPDATE
         )
     )
 }
@@ -76,12 +84,45 @@ pub(crate) fn request_notice(
     ))
 }
 
-pub(crate) fn script_request_notice(at: &str) -> LedgerRowDraft {
-    notice(
-        at,
-        "Agent requested a script",
-        json!({ "type": SCRIPT_REQUEST }),
-    )
+pub(crate) fn script_request_notice(
+    at: &str,
+    invocation_id: &str,
+    source: &ScriptSource,
+    kind: ScriptKind,
+) -> LedgerRowDraft {
+    let detail = ScriptRequestStored::Current {
+        invocation_id: invocation_id.to_owned(),
+        source: source.clone(),
+        kind,
+    }
+    .to_detail_value();
+    notice(at, "Agent requested a script", detail)
+}
+
+pub(crate) fn script_outcome_notice(
+    at: &str,
+    detail: &ScriptOutcomeStored,
+    summary: &str,
+) -> LedgerRowDraft {
+    notice(at, summary, detail.to_detail_value())
+}
+
+pub(crate) fn script_update_notice(
+    at: &str,
+    detail: &ScriptUpdateStored,
+    summary: &str,
+) -> LedgerRowDraft {
+    notice(at, summary, detail.to_detail_value())
+}
+
+pub(crate) fn script_outcome_summary(
+    status: garcon_contract::script_result::ScriptResultStatus,
+) -> &'static str {
+    match status {
+        garcon_contract::script_result::ScriptResultStatus::Ok => "Script completed.",
+        garcon_contract::script_result::ScriptResultStatus::Error => "Script failed.",
+        garcon_contract::script_result::ScriptResultStatus::Unknown => "Script outcome is unknown.",
+    }
 }
 
 pub(crate) fn notice(at: &str, message: impl Into<String>, detail: Value) -> LedgerRowDraft {

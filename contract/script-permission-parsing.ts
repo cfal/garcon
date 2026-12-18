@@ -16,6 +16,8 @@ import {
 	type ExecutorScriptLimits,
 	type ExecutorScriptPolicySnapshot,
 	type PendingScriptApproval,
+	type ScriptActivity,
+	type ScriptActivityPhase,
 	type ScriptApprovalPresentation,
 	type ScriptDefaults,
 	type ScriptPermissionKey,
@@ -229,6 +231,8 @@ function nonemptyString(value: unknown): value is string {
 	return typeof value === 'string' && value.trim().length > 0;
 }
 
+const requestViewIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 function parseOperation(value: unknown): ScriptApprovalPresentation | null {
 	if (!isRecord(value) || !hasOnly(value, ['summary', 'details'])) return null;
 	const { summary, details } = value;
@@ -245,15 +249,43 @@ function parseOperation(value: unknown): ScriptApprovalPresentation | null {
 	return { summary, details: [...details] };
 }
 
+const scriptToolIdPattern = /^[!-~]{15,128}$/;
+
+function isScriptToolId(value: unknown): value is string {
+	return typeof value === 'string' && value.startsWith('garcon-script:') && scriptToolIdPattern.test(value);
+}
+
 function parseApproval(value: unknown): PendingScriptApproval | null {
-	if (!isRecord(value) || !hasOnly(value, ['approvalId', 'allowsSession', 'expiresAt', 'operation'])) return null;
+	if (!isRecord(value) || !hasOnly(value, ['approvalId', 'allowsSession', 'expiresAt', 'operation', 'toolId'])) return null;
 	const { approvalId, allowsSession, expiresAt } = value;
 	if (!nonemptyString(approvalId) || typeof allowsSession !== 'boolean' ||
 		typeof expiresAt !== 'string') return null;
 	const expiry = Date.parse(expiresAt);
 	if (!Number.isFinite(expiry) || new Date(expiry).toISOString() !== expiresAt) return null;
 	const operation = parseOperation(value.operation);
-	return operation ? { approvalId, allowsSession, expiresAt, operation } : null;
+	if (!operation) return null;
+	if (Object.hasOwn(value, 'toolId')) {
+		if (!isScriptToolId(value.toolId)) return null;
+		return { approvalId, allowsSession, expiresAt, operation, toolId: value.toolId };
+	}
+	return { approvalId, allowsSession, expiresAt, operation };
+}
+
+function parseActivities(value: unknown): ScriptActivity[] | null {
+	if (!Array.isArray(value) || value.length > 128) return null;
+	const ids = new Set<string>();
+	const activities: ScriptActivity[] = [];
+	for (const candidate of value) {
+		if (!isRecord(candidate) || !hasOnly(candidate, ['requestViewId', 'requestOrdinal', 'toolId', 'phase'])) return null;
+		const { requestViewId, requestOrdinal, toolId, phase } = candidate;
+		if (typeof requestViewId !== 'string' || !requestViewIdPattern.test(requestViewId) ||
+			typeof requestOrdinal !== 'number' || !Number.isSafeInteger(requestOrdinal) || requestOrdinal < 1 ||
+			!isScriptToolId(toolId) || ids.has(toolId) ||
+			(phase !== 'queued' && phase !== 'running' && phase !== 'waiting')) return null;
+		ids.add(toolId);
+		activities.push({ requestViewId, requestOrdinal, toolId, phase: phase as ScriptActivityPhase });
+	}
+	return activities;
 }
 
 function parseGrants(value: unknown): ScriptSessionGrant[] | null {
@@ -275,7 +307,7 @@ function parseGrants(value: unknown): ScriptSessionGrant[] | null {
 export function parseChatScriptPolicySnapshot(value: unknown): ChatScriptPolicySnapshot | null {
 	if (!isRecord(value) || !hasOnly(value, [
 		'chatId', 'transcriptViewId', 'agentOwnershipEpoch', 'policyRevision', 'scriptPermissions',
-		'effective', 'approval', 'sessionGrants',
+		'effective', 'approval', 'sessionGrants', 'activities',
 	])) return null;
 	let chatId: string;
 	try {
@@ -290,12 +322,17 @@ export function parseChatScriptPolicySnapshot(value: unknown): ChatScriptPolicyS
 	const effective = parseEffectivePolicy(value.effective);
 	const approval = value.approval === null ? null : parseApproval(value.approval);
 	const sessionGrants = parseGrants(value.sessionGrants);
-	if (!scriptPermissions || !effective || (value.approval !== null && !approval) || !sessionGrants) {
+	const activities = parseActivities(value.activities);
+	if (!scriptPermissions || !effective || (value.approval !== null && !approval) || !sessionGrants || !activities) {
 		return null;
 	}
-	if (transcriptViewId === null && (approval || sessionGrants.length > 0)) return null;
+	if (transcriptViewId === null && (approval || sessionGrants.length > 0 || activities.length > 0)) return null;
+	const waiting = activities.filter((activity) => activity.phase === 'waiting');
+	if (waiting.some((activity) => approval?.toolId !== activity.toolId)) return null;
+	if (waiting.length > 1) return null;
+	if (approval?.toolId !== undefined && waiting.length !== 1) return null;
 	return {
 		chatId, transcriptViewId, agentOwnershipEpoch, policyRevision, scriptPermissions,
-		effective, approval, sessionGrants,
+		effective, approval, sessionGrants, activities,
 	};
 }

@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { resolveDisplayRule, shouldRenderToolResult } from '$lib/chat/tools/tool-display-policy.js';
+import { resolveDisplayRule, resolveToolResultDisplayRule, shouldRenderToolResult } from '$lib/chat/tools/tool-display-policy.js';
 import type { ToolDisplayRule } from '$lib/chat/tools/tool-display-contract.js';
 import {
-	BashToolUseMessage, EditToolUseMessage, ExecToolUseMessage, GlobToolUseMessage, GrepToolUseMessage,
+	BashToolUseMessage, EditToolUseMessage, ExecToolUseMessage, GarconScriptToolUseMessage, GlobToolUseMessage, GrepToolUseMessage,
 	ReadToolUseMessage, WebFetchToolUseMessage, WebSearchToolUseMessage, WriteToolUseMessage,
 } from '$shared/chat-types';
 
@@ -93,6 +93,29 @@ describe('shouldRenderToolResult', () => {
 		};
 		expect(shouldRenderToolResult(rule, { content: 'ok' })).toBe(false);
 		expect(shouldRenderToolResult(rule, { content: 'failed', isError: true })).toBe(true);
+	});
+});
+
+describe('Garcon Script input validation', () => {
+	const rule: ToolDisplayRule = { input: { mode: 'inline' }, result: { mode: 'special' } };
+
+	it('treats a placeholder source as displayable evidence', () => {
+		for (const source of [
+			{ unavailable: 'redacted' as const },
+			{ unavailable: 'unavailable' as const },
+			{ unavailable: 'rejected' as const, code: 'INVALID_SCRIPT_FRAME' },
+		]) {
+			const tool = new GarconScriptToolUseMessage('', 'garcon-script:id', source, 'ordinary');
+			expect(resolveToolResultDisplayRule(rule, { content: { raw: 'failed' }, isError: true }, tool))
+				.toMatchObject({ mode: 'special' });
+		}
+	});
+
+	it('checks empty text only on the actual source arm', () => {
+		const empty = new GarconScriptToolUseMessage('', 'garcon-script:id', { code: '' }, 'ordinary');
+		expect(shouldRenderToolResult(rule, { content: { raw: 'failed' }, isError: true }, empty)).toBe(true);
+		const nonempty = new GarconScriptToolUseMessage('', 'garcon-script:id', { code: 'return 1' }, 'ordinary');
+		expect(shouldRenderToolResult(rule, { content: { raw: 'failed' }, isError: true }, nonempty)).toBe(false);
 	});
 });
 

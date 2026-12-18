@@ -44,6 +44,53 @@ function response(
 	};
 }
 
+const SCRIPT_VIEW = '3502b645-222b-49d2-ac39-1c91f9fb1174';
+const SCRIPT_TOOL_ID = `garcon-script:${SCRIPT_VIEW}`;
+
+function scriptUse(source: unknown = { unavailable: 'redacted' }) {
+	return {
+		type: 'garcon-script-tool-use',
+		timestamp: '2025-01-02T03:04:59.000Z',
+		toolId: SCRIPT_TOOL_ID,
+		source,
+		kind: 'ordinary',
+	};
+}
+
+function scriptResult(overrides: Record<string, unknown> = {}) {
+	const content = {
+		type: 'garcon-script-result',
+		requestViewId: SCRIPT_VIEW,
+		requestOrdinal: 2,
+		status: 'ok',
+		returnKind: 'silent',
+		effectCount: 0,
+		...overrides,
+	};
+	return {
+		type: 'tool-result',
+		timestamp: '2025-01-02T03:05:00.000Z',
+		toolId: SCRIPT_TOOL_ID,
+		content,
+		isError: content.status === 'error',
+	};
+}
+
+function scriptUpdate(overrides: Record<string, unknown> = {}) {
+	return {
+		type: 'garcon-script-update',
+		timestamp: '2025-01-02T03:05:01.000Z',
+		toolId: SCRIPT_TOOL_ID,
+		updateId: 'update-1',
+		kind: 'child',
+		status: 'ok',
+		count: 0,
+		requestViewId: SCRIPT_VIEW,
+		requestOrdinal: 2,
+		...overrides,
+	};
+}
+
 describe('SharedChatPage', () => {
 	let collapsibleLayout: CollapsibleBodyLayoutHarness;
 
@@ -674,5 +721,143 @@ describe('SharedChatPage', () => {
 		await screen.findByText('Two screenshots');
 		expect(container.querySelectorAll('img')).toHaveLength(2);
 		expect(screen.queryByText(/Failed to render message/)).toBeNull();
+	});
+
+	it('renders redacted script requests and error results without private context or actions', async () => {
+		const shared = response([], 0, 2, { nextBefore: null });
+		shared.snapshot.messages = [
+			scriptUse({ code: 'print("private-secret")' }),
+			scriptResult({
+				status: 'error',
+				returnKind: 'silent',
+				effectCount: 1,
+				code: 'SYNTAX',
+				line: 2,
+				denialCause: 'rule',
+				executorId: 'private-executor',
+			}),
+		];
+		shared.page.end = 2;
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(shared);
+
+		const { container } = render(SharedChatPageTestHost);
+
+		await waitFor(() =>
+			expect(container.querySelector('[data-garcon-script-shared-result]')).toBeTruthy());
+		expect(container.querySelectorAll('[data-garcon-script-tool]')).toHaveLength(1);
+		expect(container.querySelectorAll('[data-garcon-script-shared-result]')).toHaveLength(1);
+		expect(container.querySelector('[data-garcon-script-tool] [data-script-command-status]')).toBeNull();
+		expect(container.querySelector('[data-garcon-script-tool] [data-script-command-announcement]')).toBeNull();
+		expect(screen.queryByText('Status unavailable')).toBeNull();
+		expect(screen.getAllByText('Script source redacted').length).toBeGreaterThan(0);
+		expect(screen.getByText('Script failed')).toBeTruthy();
+		expect(screen.getByText('A script permission rule denied this operation.')).toBeTruthy();
+		expect(screen.getByText('SYNTAX')).toBeTruthy();
+		expect(screen.getByText('Line 2')).toBeTruthy();
+		expect(screen.getByText('Recorded effects: 1')).toBeTruthy();
+		const card = container.querySelector('[data-garcon-script-shared-result]')?.closest('article');
+		expect(card?.className).toContain('border-status-error-border');
+		expect(container.textContent).not.toContain('private-secret');
+		expect(container.textContent).not.toContain('private-executor');
+		expect(screen.queryByRole('button', { name: 'Load request' })).toBeNull();
+		for (const row of container.querySelectorAll('.chat-message')) {
+			expect(row.textContent?.trim()).not.toBe('');
+		}
+	});
+
+	it('renders unknown outcomes, legacy historical results and safe source placeholders', async () => {
+		const shared = response([], 0, 3, { nextBefore: null });
+		shared.snapshot.messages = [
+			scriptUse({ unavailable: 'unavailable' }),
+			scriptResult({ status: 'unknown', returnKind: 'silent', effectCount: 2 }),
+			scriptResult({ status: 'ok', returnKind: 'historical', effectCount: 0 }),
+		];
+		shared.page.end = 3;
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(shared);
+
+		const { container } = render(SharedChatPageTestHost);
+
+		await waitFor(() =>
+			expect(container.querySelectorAll('[data-garcon-script-shared-result]')).toHaveLength(2));
+		expect(screen.getAllByText('Script source unavailable').length).toBeGreaterThan(0);
+		expect(screen.getByText('Script outcome unknown')).toBeTruthy();
+		expect(screen.getByText('Effects may have happened.')).toBeTruthy();
+		expect(screen.getByText('Recorded effects: 2')).toBeTruthy();
+		expect(screen.getByText('Completed')).toBeTruthy();
+		const results = container.querySelectorAll('[data-garcon-script-shared-result]');
+		expect(results[0].getAttribute('data-garcon-script-shared-result')).toBe('unknown');
+		expect(results[1].getAttribute('data-garcon-script-shared-result')).toBe('ok');
+		expect(results[0].closest('article')?.className).toContain('border-status-warning-border');
+		expect(results[1].closest('article')?.className).toContain('border-status-neutral-border');
+	});
+
+	it('renders child and watch updates once without pairing them into the script command', async () => {
+		const shared = response([], 0, 4, { nextBefore: null });
+		shared.snapshot.messages = [
+			scriptUse(),
+			scriptUpdate({ kind: 'child', status: 'ok', count: 2, updateId: 'update-child' }),
+			scriptUpdate({ kind: 'watch', status: 'error', count: 1, code: 'TIMEOUT', updateId: 'update-watch' }),
+			scriptResult({ status: 'ok', returnKind: 'value', effectCount: 0 }),
+		];
+		shared.page.end = 4;
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(shared);
+
+		const { container } = render(SharedChatPageTestHost);
+
+		await waitFor(() =>
+			expect(container.querySelectorAll('[data-garcon-script-update]')).toHaveLength(2));
+		expect(container.querySelectorAll('[data-garcon-script-shared-result]')).toHaveLength(1);
+		expect(container.querySelectorAll('[data-garcon-script-tool]')).toHaveLength(1);
+		const updates = container.querySelectorAll('[data-garcon-script-update]');
+		expect(updates[0].getAttribute('data-garcon-script-update')).toBe('ok');
+		expect(updates[1].getAttribute('data-garcon-script-update')).toBe('error');
+		expect(screen.getAllByText('Child update')).toHaveLength(1);
+		expect(screen.getAllByText('Watch update')).toHaveLength(1);
+		expect(screen.getByText('Count: 2')).toBeTruthy();
+		expect(screen.getByText('Count: 1')).toBeTruthy();
+		expect(screen.getByText('TIMEOUT')).toBeTruthy();
+		expect(screen.getAllByText('Script failed')).toHaveLength(1);
+		expect(container.querySelector('[data-garcon-script-tool] [data-garcon-script-update]')).toBeNull();
+		expect(container.querySelector('[data-garcon-script-tool] [data-garcon-script-result]')).toBeNull();
+		expect(container.querySelector('[data-garcon-script-tool] [data-garcon-script-updates]')).toBeNull();
+		for (const row of container.querySelectorAll('.chat-message')) {
+			expect(row.textContent?.trim()).not.toBe('');
+		}
+	});
+
+	it('keeps unproven script results and updates standalone across paged frozen history', async () => {
+		const newest = response([], 1, 3);
+		newest.snapshot.frozenMessageCount = 1;
+		newest.snapshot.messages = [
+			scriptResult({ status: 'ok', returnKind: 'silent', effectCount: 0 }),
+			scriptUpdate({ kind: 'child', status: 'ok', count: 1 }),
+		];
+		newest.page.end = 3;
+		const older = response([], 0, 3);
+		older.snapshot.frozenMessageCount = 1;
+		older.snapshot.messages = [scriptUse()];
+		older.page.end = 1;
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(newest).mockResolvedValueOnce(older);
+
+		const { container } = render(SharedChatPageTestHost);
+
+		await waitFor(() =>
+			expect(container.querySelector('[data-garcon-script-shared-result]')).toBeTruthy());
+		expect(container.querySelectorAll('[data-garcon-script-shared-result]')).toHaveLength(1);
+		expect(container.querySelectorAll('[data-garcon-script-update]')).toHaveLength(1);
+		expect(container.querySelector('[data-garcon-script-tool]')).toBeNull();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Load earlier messages' }));
+		await waitFor(() => expect(container.querySelector('[data-garcon-script-tool]')).toBeTruthy());
+		expect(container.querySelectorAll('[data-garcon-script-tool]')).toHaveLength(1);
+		expect(container.querySelectorAll('[data-garcon-script-shared-result]')).toHaveLength(1);
+		expect(container.querySelectorAll('[data-garcon-script-update]')).toHaveLength(1);
+		expect(container.querySelector('[data-garcon-script-tool] [data-garcon-script-result]')).toBeNull();
+		expect(container.querySelector('[data-garcon-script-tool] [data-garcon-script-update]')).toBeNull();
+		expect(container.querySelector('[data-garcon-script-tool] [data-garcon-script-updates]')).toBeNull();
+		expect(screen.getByText('3 of 3 messages')).toBeTruthy();
+		for (const row of container.querySelectorAll('.chat-message')) {
+			expect(row.textContent?.trim()).not.toBe('');
+		}
 	});
 });

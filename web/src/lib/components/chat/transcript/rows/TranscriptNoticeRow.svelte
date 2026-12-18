@@ -16,7 +16,6 @@
 	import InterAgentMessageRow from './InterAgentMessageRow.svelte';
 	import PreambleApplicationRow from './PreambleApplicationRow.svelte';
 	import PreambleSelectionChangedRow from './PreambleSelectionChangedRow.svelte';
-	import ScriptOutcomeRow from './ScriptOutcomeRow.svelte';
 	import TicketCommandOutcomeRow from './TicketCommandOutcomeRow.svelte';
 	import Markdown from '$lib/components/rich-text/Markdown.svelte';
 	import type { MarkdownLinkNavigateEvent } from '$lib/components/rich-text/Markdown.svelte';
@@ -86,8 +85,6 @@
 	</ChatEventCard>
 {:else if message.detail?.type === 'ticket-command-outcome'}
 	<TicketCommandOutcomeRow detail={message.detail} {onOpenTicket} />
-{:else if message.detail?.type === 'script-outcome'}
-	<ScriptOutcomeRow detail={message.detail} content={message.content} />
 {:else if preambleApplication}
 	<PreambleApplicationRow detail={preambleApplication} />
 {:else if preambleSelectionChanged}

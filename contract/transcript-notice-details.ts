@@ -92,18 +92,7 @@ export interface InterAgentMessageReceivedNoticeDetail {
 
 export type ServerControlReceiptDetail = InterAgentMessageReceivedNoticeDetail;
 
-export interface ScriptOutcomeNoticeDetail {
-  type: 'script-outcome';
-  requestViewId: string;
-  requestOrdinal: number;
-  status: 'ok' | 'error' | 'unknown';
-  code?: string;
-  line?: number;
-  effectCount: number;
-}
-
 export type TranscriptNoticeDetail =
-  | ScriptOutcomeNoticeDetail
   | TicketCommandOutcome
   | AgentStartProgressNoticeDetail
   | AgentStartOutcomeNoticeDetail
@@ -253,22 +242,6 @@ function hasType(value: unknown, type: string): boolean {
 }
 
 export function parseTranscriptNoticeDetail(value: unknown): TranscriptNoticeDetail | null {
-  if (hasType(value, 'script-outcome')) {
-    const raw = value as Record<string, unknown>;
-    const { requestViewId, requestOrdinal, status, code, line, effectCount } = raw;
-    if (typeof requestViewId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(requestViewId)
-      || typeof requestOrdinal !== 'number' || !Number.isSafeInteger(requestOrdinal) || requestOrdinal < 1
-      || (status !== 'ok' && status !== 'error' && status !== 'unknown')
-      || typeof effectCount !== 'number' || !Number.isInteger(effectCount) || effectCount < 0 || effectCount > 0xffffffff
-      || (line !== undefined && (typeof line !== 'number' || !Number.isInteger(line) || line < 1 || line > 0xffffffff))
-      || (code !== undefined && (typeof code !== 'string' || !/^[!-~]{1,128}$/.test(code)))
-      || Object.keys(raw).length !== 5 + Number(line !== undefined) + Number(code !== undefined)) return null;
-    return {
-      type: 'script-outcome', requestViewId, requestOrdinal, status, effectCount,
-      ...(code !== undefined ? { code } : {}),
-      ...(line !== undefined ? { line } : {}),
-    };
-  }
   if (isPublicationGapNoticeDetail(value)) return { type: value.type };
   const progress = parseAgentStartProgressNotice(value);
   if (progress) return progress;

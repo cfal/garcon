@@ -122,9 +122,20 @@ not stored in the transcript and do not survive controller restart.
 
 You can revoke session approvals in **Script permissions**.
 
-Script results show bounded summaries rather than the snippet's source or
-returned private data. The underlying request is not a public transcript row.
-An **unknown** outcome means a write or delivery may have
+The originating chat view shows the validated request as an Execute garcon-script
+command with its paired outcome and any child or watch updates. Results are
+bounded summaries and never include returned private data, arbitrary exception
+messages, operation arguments, effect payloads or secrets. Shared links, exports,
+CLI reads, read-window requests and seed summaries redact the source and omit the
+originating executor ID; only authenticated interactive browser history, reload
+and replay show the source. Malformed, mixed or oversized frames appear only as
+a rejected placeholder with the frame error code. A proven policy denial carries
+a plain-language cause in the outcome, one of `workspace-disabled`,
+`executor-limit`, `turn-profile` or `rule`. User denials, expired approvals,
+stale requests and uncertain failures carry no cause. Child and watch updates
+are separate secondary entries on the command and never count as another
+completion. Stored requests and results are read-only, and reload or import
+never runs them again. An **unknown** outcome means a write or delivery may have
 happened. Inspect the reported effects before attempting the operation again.
 
 ## Forwarded CLI

@@ -131,7 +131,7 @@ struct StoreState {
 }
 
 impl TranscriptLedgerStore {
-    pub(crate) fn new_view_id(&self) -> Result<TranscriptViewId, LedgerCodecError> {
+    pub fn new_view_id(&self) -> Result<TranscriptViewId, LedgerCodecError> {
         (self.create_view_id)()
     }
 
