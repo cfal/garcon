@@ -174,6 +174,31 @@ struct Replay {
     sequence: u64,
 }
 
+fn replay_text(content: &Value) -> ExecutorResult<Option<&str>> {
+    match (content["type"].as_str(), content["text"].as_str()) {
+        (Some("text"), Some(text)) => Ok(Some(text)),
+        (Some("image" | "audio" | "resource" | "resource_link"), _) => Ok(None),
+        _ => Err("Invalid Antigravity replay content".into()),
+    }
+}
+
+fn validate_tool_content(content: &Value) -> ExecutorResult<()> {
+    if content.is_null() {
+        return Ok(());
+    }
+    let blocks = content
+        .as_array()
+        .ok_or("Invalid Antigravity tool content")?;
+    for block in blocks {
+        match block["type"].as_str() {
+            Some("diff" | "terminal") => continue,
+            Some("content") => replay_text(&block["content"])?,
+            _ => replay_text(block)?,
+        };
+    }
+    Ok(())
+}
+
 impl Replay {
     fn accept(&mut self, notification: &Map<String, Value>) -> ExecutorResult<()> {
         let update = notification
@@ -194,11 +219,7 @@ impl Replay {
                 let content = update
                     .get("content")
                     .ok_or("Missing Antigravity replay content")?;
-                let text = match (content["type"].as_str(), content["text"].as_str()) {
-                    (Some("text"), Some(text)) => Some(text),
-                    (Some("image" | "audio" | "resource" | "resource_link"), _) => None,
-                    _ => return Err("Invalid Antigravity replay content".into()),
-                };
+                let text = replay_text(content)?;
                 if kind == "user_message_chunk" {
                     self.rows
                         .extend(self.converter.finish_prompt(&self.context));
@@ -225,6 +246,9 @@ impl Replay {
                         if matches!(status.as_str(), "pending" | "in_progress")
                             || is_acp_terminal_tool_status(status) => {}
                     _ => return Err("Invalid Antigravity replay tool status".into()),
+                }
+                if let Some(content) = update.get("content") {
+                    validate_tool_content(content)?;
                 }
             }
             _ => {}

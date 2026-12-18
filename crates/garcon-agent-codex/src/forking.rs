@@ -3,7 +3,9 @@ use std::{error::Error, io, rc::Rc, sync::LazyLock};
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_agents_common::{
-    forking::jsonl_forking::{missing_native_point, missing_native_source},
+    forking::jsonl_forking::{
+        check_native_point_metadata, missing_native_point, missing_native_source,
+    },
     native_session::path_native_session::PathNativeSessionCodec,
 };
 use garcon_interface::{
@@ -59,14 +61,7 @@ impl AgentNativeFork for CodexForking {
                     .map(|endpoint| endpoint.endpoint_id.as_str()),
             )?;
         }
-        if request
-            .provider_meta
-            .as_ref()
-            .and_then(|meta| meta.as_object())
-            .is_some_and(Map::is_empty)
-        {
-            return Err(missing_native_point().into());
-        }
+        check_native_point_metadata(&request)?;
         let resolved = self
             .native_evidence
             .resolve_native_session(AgentHistoryImportRequest {

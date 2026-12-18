@@ -217,7 +217,7 @@ pub(crate) fn tool_call_result(
         );
     }
     let terminal_content = terminal.get("content").is_some_and(Value::is_array);
-    let raw_output = if terminal_content {
+    let raw_output = if terminal_content || call.content_is_newer {
         terminal.get("rawOutput")
     } else {
         call.output()

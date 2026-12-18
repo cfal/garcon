@@ -536,7 +536,10 @@ async fn replay_preserves_partial_tool_updates_until_the_result() {
     bounded(async {
         let peer = Peer::new(json!({"loadUpdates": [
             {"sessionUpdate":"tool_call","toolCallId":"command","name":"run_command","status":"pending"},
-            {"sessionUpdate":"tool_call_update","toolCallId":"command","status":"in_progress"},
+            {"sessionUpdate":"tool_call_update","toolCallId":"command","status":"in_progress","content":[
+                {"type":"terminal","terminalId":"term"},
+                {"type":"content","content":{"type":"image","data":"AA==","mimeType":"image/png"}}
+            ]},
             {"sessionUpdate":"tool_call_update","toolCallId":"command","rawOutput":{"output":"result"}},
             {"sessionUpdate":"tool_call_update","toolCallId":"command","status":"completed"}
         ]}));
@@ -551,12 +554,40 @@ async fn replay_preserves_partial_tool_updates_until_the_result() {
 }
 
 #[tokio::test]
+async fn replay_uses_the_latest_command_output_with_combined_or_split_completion() {
+    bounded(async {
+        for split in [false, true] {
+            let mut updates = vec![
+                json!({"sessionUpdate":"tool_call","toolCallId":"command","name":"run_command","status":"pending"}),
+                json!({"sessionUpdate":"tool_call_update","toolCallId":"command","rawOutput":{"output":"In progress"}}),
+                json!({"sessionUpdate":"tool_call_update","toolCallId":"command","content":[
+                    {"type":"content","content":{"type":"text","text":"Operation refused"}}
+                ]}),
+            ];
+            if split {
+                updates.push(json!({"sessionUpdate":"tool_call_update","toolCallId":"command"}));
+            }
+            updates.last_mut().unwrap()["status"] = json!("failed");
+            let peer = Peer::new(json!({"loadUpdates": updates}));
+            let rows = history_rows(&peer.integration(), history_request(&peer, Some(PARENT), None)).await.unwrap();
+            let ChatMessage::ToolResult(result) = &rows[1].message else { panic!() };
+            assert_eq!(result.content["raw"], "Operation refused");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn replay_streams_before_load_returns_and_rejects_late_malformed_updates() {
     bounded(async {
         for malformed in [
             json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":42}}),
             json!({"sessionUpdate":"tool_call_update","toolCallId":"command","status":42,"rawOutput":"result"}),
             json!({"sessionUpdate":"tool_call","toolCallId":"command","status":"invalid"}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"command","status":"completed",
+                "content":[{"type":"content","content":{"type":"text","text":42}}]}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"command","content":{}}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"command","content":[null]}),
         ] {
             let peer = Peer::new(json!({
                 "loadUpdates": [
