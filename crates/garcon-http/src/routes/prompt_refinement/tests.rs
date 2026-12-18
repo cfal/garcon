@@ -168,7 +168,10 @@ async fn route_failure_reports_the_domain_error_without_its_cause() {
                     r#"{"success":false,"error":"Prompt refinement failed. Check the configured provider and model.","errorCode":"PROMPT_REFINEMENT_FAILED","retryable":true}"#,
                 ),
             ] {
-                let error = refine_prompt(&request, &services, None).await.unwrap_err();
+                let error = match decode_refinement_request(&request) {
+                    Ok(input) => refine_prompt(&input, &services, None).await.unwrap_err(),
+                    Err(error) => error,
+                };
                 let reply = route_failure(error).into_response().unwrap();
                 assert_eq!(reply.status(), status);
                 assert_eq!(reply.headers().len(), 1);
@@ -338,6 +341,34 @@ async fn applies_its_request_limiter_before_parsing_or_invoking_the_model() {
                 String::from_utf8(body.to_vec()).unwrap(),
                 r#"{"success":false,"error":"Too many requests. Please try again later.","errorCode":"RATE_LIMITED","retryable":true}"#
             );
+            assert_eq!(provider.settings.get(), 0);
+            assert_eq!(provider.queries.get(), 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn invalid_refinement_shapes_never_reach_generation() {
+    LocalSet::new()
+        .run_until(async {
+            let provider = Rc::new(Provider::default());
+            let route = route(&provider);
+            let oversized = "x".repeat(PROMPT_REFINEMENT_DRAFT_MAX_LENGTH + 1);
+            let input = json!({"draft": oversized, "target": "prompt", "extra": true});
+            let (status, body) = post(&route, serde_json::to_vec(&input).unwrap()).await;
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+            assert_eq!(body["errorCode"], "PROMPT_REFINEMENT_INPUT_TOO_LONG");
+
+            let ticket_bytes = garcon_contract::tickets::TICKET_LIMITS.body_bytes;
+            for input in [
+                json!({"draft": oversized, "target": "other"}),
+                json!({"draft": "é".repeat(ticket_bytes / 2 + 1), "target": "ticket-comment"}),
+                json!(["rough request", "prompt"]),
+            ] {
+                let (status, body) = post(&route, serde_json::to_vec(&input).unwrap()).await;
+                assert_eq!(status, StatusCode::BAD_REQUEST);
+                assert_eq!(body["errorCode"], "PROMPT_REFINEMENT_INVALID_REQUEST");
+            }
             assert_eq!(provider.settings.get(), 0);
             assert_eq!(provider.queries.get(), 0);
         })

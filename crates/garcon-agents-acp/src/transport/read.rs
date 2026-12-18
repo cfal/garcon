@@ -1,5 +1,7 @@
 use super::exit::close_generation;
 use super::*;
+use garcon_base::event_loop::EventLoopSteps;
+use std::borrow::Cow;
 
 impl TransportInner {
     pub(super) fn consume(
@@ -16,9 +18,15 @@ impl TransportInner {
         let received_all = lines
             .borrow_mut()
             .receive(value, self.max_line_bytes, &mut received);
-        for line in &received {
+        for bytes in &received {
+            let strict = stream == Stream::Stdout && self.strict_json();
+            let decoded = decode_line(bytes, strict)?;
+            let line = trim(&decoded);
+            if line.is_empty() {
+                continue;
+            }
             match stream {
-                Stream::Stdout => self.handle_stdout_line(line)?,
+                Stream::Stdout => self.handle_stdout_line(line, strict)?,
                 Stream::Stderr => self.emit_stderr(line),
             }
         }
@@ -32,14 +40,31 @@ impl TransportInner {
         Ok(lines.borrow().pending.len())
     }
 
-    fn handle_stdout_line(&self, line: &str) -> ExecutorResult<()> {
+    fn strict_json(&self) -> bool {
+        self.state
+            .borrow()
+            .pending
+            .iter()
+            .any(|(_, request)| request.strict_json_rpc)
+    }
+
+    fn handle_stdout_line(&self, line: &str, strict: bool) -> ExecutorResult<()> {
         let message = match Opaque::parse(line) {
             Ok(json) => AcpJsonRpcMessage::new(json),
             Err(error) => {
-                self.emit_stderr(&format!("ACP transport received invalid JSON: {error}"));
+                let diagnostic = format!("ACP transport received invalid JSON: {error}");
+                if strict {
+                    return Err(plain_error(diagnostic));
+                }
+                self.emit_stderr(&diagnostic);
                 return Ok(());
             }
         };
+        if strict && !valid_rpc_envelope(&message) {
+            return Err(plain_error(
+                "ACP transport received an invalid JSON-RPC message",
+            ));
+        }
         if let Some(id) = message.read_id()? {
             let error = message.get("error");
             if message.has("error") && error.is_some_and(is_truthy) {
@@ -121,6 +146,34 @@ impl TransportInner {
     }
 }
 
+fn valid_rpc_envelope(message: &AcpJsonRpcMessage) -> bool {
+    if message.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return false;
+    }
+    if let Some(method) = message.method() {
+        return !method.is_empty()
+            && (!message.has("id") || message.id().is_some())
+            && !message.has("result")
+            && !message.has("error")
+            && (!message.has("params")
+                || message.params().is_object()
+                || message.params().is_array());
+    }
+    if message.id().is_none() || message.has("method") || message.has("params") {
+        return false;
+    }
+    match (message.get("result"), message.get("error")) {
+        (Some(_), None) => true,
+        (None, Some(error)) => {
+            error["code"]
+                .as_f64()
+                .is_some_and(garcon_js::is_safe_integer)
+                && error["message"].is_string()
+        }
+        _ => false,
+    }
+}
+
 type ReadFailure = ScopeGuard<Box<dyn FnOnce()>>;
 
 pub(super) struct ReadTask {
@@ -181,6 +234,7 @@ async fn read_lines(
 ) -> ExecutorResult<()> {
     let mut chunk = vec![0u8; READ_CHUNK];
     let mut line_bytes = 0;
+    let mut steps = None;
     loop {
         {
             let Some(inner) = transport.upgrade() else {
@@ -217,6 +271,22 @@ async fn read_lines(
         if count == 0 {
             return Ok(());
         }
+        if stream == Stream::Stdout {
+            let pause = inner
+                .state
+                .borrow()
+                .pending
+                .iter()
+                .find_map(|(_, request)| request.pause_stdout.clone());
+            if let Some(mut paused) = pause {
+                drop(inner);
+                steps
+                    .get_or_insert_with(|| EventLoopSteps::new("acp-replay"))
+                    .next()
+                    .await;
+                let _ = paused.wait_for(|paused| !*paused).await;
+            }
+        }
     }
 }
 
@@ -235,27 +305,29 @@ impl LineBuffer {
         &mut self,
         value: Option<&[u8]>,
         limit: usize,
-        lines: &mut Vec<String>,
+        lines: &mut Vec<Vec<u8>>,
     ) -> Result<(), StdoutFrameTooLarge> {
         let Some(bytes) = value else {
-            lines.extend(decode_line(&std::mem::take(&mut self.pending)));
+            lines.push(std::mem::take(&mut self.pending));
             return Ok(());
         };
         for part in bytes.split_inclusive(|byte| *byte == b'\n') {
             append_stdout_frame(&mut self.pending, part, limit)?;
             if part.ends_with(b"\n") {
-                lines.extend(decode_line(&self.pending));
-                self.pending.clear();
+                lines.push(std::mem::take(&mut self.pending));
             }
         }
         Ok(())
     }
 }
 
-fn decode_line(bytes: &[u8]) -> Option<String> {
-    let decoded = String::from_utf8_lossy(bytes);
-    let line = trim(&decoded);
-    (!line.is_empty()).then(|| line.to_owned())
+fn decode_line(bytes: &[u8], strict: bool) -> ExecutorResult<Cow<'_, str>> {
+    if strict {
+        let line = std::str::from_utf8(bytes)
+            .map_err(|_| plain_error("ACP transport received invalid UTF-8"))?;
+        return Ok(Cow::Borrowed(line));
+    }
+    Ok(String::from_utf8_lossy(bytes))
 }
 
 #[cfg(test)]

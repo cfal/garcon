@@ -54,6 +54,8 @@ import { WorkspaceWindowDestructionService } from './workspace-window-destructio
 import {
 	disposeClosedSurface,
 	prepareSurfaceClose,
+	type CloseLease,
+	type SurfaceCloseGuardRequest,
 	surfaceCloseMutation,
 } from './workspace-surface-lifecycle.js';
 import { type DelegatePlacement, WorkspaceChatPlacementService } from './workspace-chat-placement.js';
@@ -108,12 +110,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	readonly #tabMovement: WorkspaceTabMovementService;
 	readonly #windowDestruction: WorkspaceWindowDestructionService;
 	readonly #chatPlacement: WorkspaceChatPlacementService;
-	closeGuardRequest = $state<{
-		surfaceId: string;
-		title: string;
-		description: string;
-		confirmLabel: string;
-	} | null>(null);
+	closeGuardRequest = $state<SurfaceCloseGuardRequest | null>(null);
 	#closeGuardResolve: ((confirmed: boolean) => void) | null = null;
 
 	constructor(deps: WorkspaceCoordinatorDeps) {
@@ -570,12 +567,12 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			onTerminalLauncherDismissed: this.#deps.onTerminalLauncherDismissed,
 			browserTabs: this.#deps.browserTabs,
 		};
-		let releaseClose: (() => void) | null = null;
+		let lease: CloseLease | null = null;
 		try {
 			const preparation = prepareSurfaceClose(lifecycle, [surface]);
-			releaseClose =
-				preparation === null || typeof preparation === 'function' ? preparation : await preparation;
-			if (!releaseClose) return false;
+			lease = preparation instanceof Promise ? await preparation : preparation;
+			if (!lease) return false;
+			const { canPublish } = lease;
 			const sourceWindowId = this.#presentation.windowOf(surfaceId);
 			const wasDialog = this.layout.snapshot.dialogFileSurfaceId === surfaceId;
 			const dialogReturnSurfaceId = wasDialog ? this.#fileDialog.returnSurfaceId : null;
@@ -583,7 +580,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			let removalBlocked = false;
 			const removalPlan = (latest: WorkspaceLayoutSnapshot): WorkspaceLayoutMutation[] => {
 				if (!latest.surfaces[surfaceId]) return [];
-				if (surface.type === 'chat' && workspaceChatViewCount(latest) <= 1) {
+				if (!canPublish() || (surface.type === 'chat' && workspaceChatViewCount(latest) <= 1)) {
 					removalBlocked = true;
 					return [];
 				}
@@ -627,7 +624,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			this.#presentation.focusPresentedSurface(fallbackSurfaceId);
 			return true;
 		} finally {
-			releaseClose?.();
+			lease?.release();
 			this.#reservedSurfaceIds.delete(surfaceId);
 			if (surface.type === 'terminal') {
 				await this.#terminalPlacement.afterPlacementReleased(surface.terminalId);

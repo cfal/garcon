@@ -30,7 +30,7 @@ use garcon_contract::{
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     execution::AgentExecutionAdmission,
-    integration::AgentIntegrationClass,
+    integration::AgentIntegrationDefinition,
     producer::{AgentProviderPermissionLifecycle, AgentRequestedPermission},
     resources::ExecutorResult,
     services::{AgentCatalogRequest, AgentSingleQueryRequest},
@@ -187,7 +187,6 @@ async fn integration_conforms_and_probes_status_and_catalog_through_the_cli() {
         let integration = peer.integration(None);
         run_agent_integration_conformance(AgentIntegrationConformanceOptions {
             integration_id: "cursor",
-            api_version: 5,
             integration: &integration,
         })
         .await

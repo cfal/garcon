@@ -31,6 +31,38 @@ async function applyDisplay(): Promise<void> {
 	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 }
 
+it('gives active branches the same indentation when one has a hidden inactive delegate', async () => {
+	const recent = { createdAt: '2025-01-01T00:00:00Z', lastActivityAt: '2025-01-01T12:00:00Z' };
+	const { container } = render(SidebarHost, {
+		chats: [
+			chat('first', recent),
+			delegated('first-task', 'first', { ...recent, ...working }),
+			chat('second', recent),
+			delegated('second-task', 'second', { ...recent, ...working }),
+			delegated('old', 'second', { createdAt: '2024-12-01T00:00:00Z', lastActivityAt: null }),
+		],
+		sidebarGroupingFields: [{ field: 'activity', enabled: true }],
+		sidebarChatItemLayout: 'single-line',
+		sidebarNestDelegatedChats: true,
+		sidebarHideIdleDelegatedChats: true,
+		autoLoadSavedSearches: false,
+	});
+	const sections = () =>
+		[...container.querySelectorAll('[data-sidebar-section-header]')].map((header) =>
+			header.getAttribute('data-sidebar-section-header'),
+		);
+	expect(row(container, 'old')).toBeNull();
+	expect(sections()).toEqual(['active']);
+	for (const id of ['first-task', 'second-task']) {
+		expect(row(container, id)?.getAttribute('data-sidebar-row-depth')).toBe('2');
+	}
+	await openDisplay();
+	await fireEvent.click(screen.getByRole('checkbox', { name: hideIdleLabel }));
+	await applyDisplay();
+	await waitFor(() => expect(row(container, 'old')).toBeTruthy());
+	expect(sections()).toEqual(['active', 'active', 'inactive']);
+});
+
 it('hides idle delegates but keeps idle top-level chats, toggled from Sidebar display', async () => {
 	const { container } = render(SidebarHost, {
 		chats: [

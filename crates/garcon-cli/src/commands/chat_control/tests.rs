@@ -92,6 +92,8 @@ async fn resumes_with_a_new_turn_on_the_current_view() {
     assert_eq!(run["chatId"], CHAT_ID);
     assert_eq!(run["transcriptViewId"], "view-1");
     assert_eq!(run["command"], "Also update the test.");
+    assert!(run.get("permissionFallbackPolicy").is_none());
+    assert!(run.get("permissionMode").is_none());
     assert_eq!(run["userMessagePresentation"]["title"], "New blocker");
 }
 
@@ -192,6 +194,28 @@ async fn gives_up_when_the_route_keeps_changing() {
             CliExitCode::ConnectionFailure
         )
     );
+}
+
+#[tokio::test]
+async fn denial_ends_delivery_without_a_route_change() {
+    let denied = || Reply::error(403, "CLI_ACCESS_DENIED", "Denied");
+    for replies in [vec![ready(), denied()], vec![ready(), busy(), denied()]] {
+        let count = replies.len();
+        let (result, requests) = resume(replies, true).await;
+        assert_eq!(requests.len(), count);
+        assert_eq!(requests[1].target, "/api/v1/chats/run");
+        if count == 3 {
+            assert_eq!(requests[2].target, "/api/v1/chats/steer");
+        }
+        assert_eq!(
+            failure(result),
+            (
+                CliErrorPhase::Authentication,
+                "Denied (HTTP 403, CLI_ACCESS_DENIED)".into(),
+                CliExitCode::ConnectionFailure
+            )
+        );
+    }
 }
 
 #[tokio::test]

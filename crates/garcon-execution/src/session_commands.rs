@@ -20,7 +20,7 @@ use garcon_contract::{
         PermissionFallbackPolicy,
     },
     chat_id::ChatId,
-    chat_modes::{PermissionMode, ThinkingMode},
+    chat_modes::ThinkingMode,
     chat_tag_mutations::{
         ApplyChatTagDeltaRequest, CHAT_TAG_ERROR_CODES, ChatTagSaveFailedCode,
         ChatTagSaveUnknownCode, CommandTagMutationOutcome,
@@ -523,10 +523,7 @@ impl SessionCommands {
         let requires_explicit_bypass = input.permission_fallback_policy
             == Some(PermissionFallbackPolicy::RequireExplicitBypass)
             && input.permission_mode.is_none()
-            && matches!(
-                chat.permission_mode,
-                PermissionMode::ManualBypass | PermissionMode::BypassPermissions
-            );
+            && chat.permission_mode.is_bypass();
         let delegated_busy = requires_explicit_bypass
             && matches!(origin, DirectRunOrigin::Cli(_))
             && self.queue.owns_execution(input.chat_id.as_str());

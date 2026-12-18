@@ -12,9 +12,8 @@ use garcon_contract::{
         PROMPT_REFINEMENT_USER_PROMPT_TOKEN,
     },
     prompt_refinement::{
-        PromptRefinementTarget, RefinePromptResponse, is_prompt_refinement_target,
-        normalize_refine_prompt_request, normalize_refine_prompt_response,
-        prompt_refinement_target_max_length,
+        PromptRefinementTarget, RefinePromptRequest, RefinePromptResponse, RefinementInputError,
+        normalize_refine_prompt_response,
     },
     public_refusal::PublicRefusal,
     snippets::has_same_snippet_template_token_signature,
@@ -193,8 +192,27 @@ fn classify(error: Box<dyn Error>) -> PromptRefinementError {
     PromptRefinementError(DomainError::new(code, message, status, retryable).with_cause(error))
 }
 
+pub fn decode_refinement_request(value: &Value) -> ExecutionOperationResult<RefinePromptRequest> {
+    RefinePromptRequest::decode(value).map_err(|error| match error {
+        RefinementInputError::TooLong => PromptRefinementError::new(
+            ErrorCode::PROMPT_REFINEMENT_INPUT_TOO_LONG,
+            "The prompt draft exceeds the supported size limit.",
+            413,
+            false,
+        )
+        .into(),
+        RefinementInputError::Invalid => PromptRefinementError::new(
+            ErrorCode::PROMPT_REFINEMENT_INVALID_REQUEST,
+            "A non-empty draft within the supported size limit is required.",
+            400,
+            false,
+        )
+        .into(),
+    })
+}
+
 pub async fn refine_prompt(
-    request: &Value,
+    request: &RefinePromptRequest,
     services: &GenerationServices,
     external: Option<&AbortSignal>,
 ) -> ExecutionOperationResult<RefinePromptResponse> {
@@ -208,33 +226,11 @@ pub async fn refine_prompt(
 }
 
 pub async fn refine_prompt_with_logger(
-    request: &Value,
+    request: &RefinePromptRequest,
     services: &GenerationServices,
     external: Option<&AbortSignal>,
     logger: &dyn Logger,
 ) -> ExecutionOperationResult<RefinePromptResponse> {
-    if let (Some(draft), Some(target)) = (
-        request["draft"].as_str(),
-        is_prompt_refinement_target(&request["target"]),
-    ) && utf16::len(draft) > prompt_refinement_target_max_length(target)
-    {
-        return Err(PromptRefinementError::new(
-            ErrorCode::PROMPT_REFINEMENT_INPUT_TOO_LONG,
-            "The prompt draft exceeds the supported size limit.",
-            413,
-            false,
-        )
-        .into());
-    }
-    let input = normalize_refine_prompt_request(request).ok_or_else(|| {
-        PromptRefinementError::new(
-            ErrorCode::PROMPT_REFINEMENT_INVALID_REQUEST,
-            "A non-empty draft within the supported size limit is required.",
-            400,
-            false,
-        )
-    })?;
-
     let started = performance_now_ms();
     let signal = create_generation_request_signal(
         external.map(AbortSignal::token),
@@ -277,8 +273,8 @@ pub async fn refine_prompt_with_logger(
             .into());
         }
         signal.check()?;
-        let template = template_for_target(configured_template(persisted)?, input.target);
-        let prompt = render_template(&template, &input.draft)?;
+        let template = template_for_target(configured_template(persisted)?, request.target);
+        let prompt = render_template(&template, &request.draft)?;
         let output = services
             .query
             .run(&prompt, &query_options(config, &signal))
@@ -294,7 +290,7 @@ pub async fn refine_prompt_with_logger(
         }
         let response = normalize_refine_prompt_response(
             &json!({ "success": true, "refinedPrompt": output }),
-            input.target,
+            request.target,
         )
         .ok_or_else(|| {
             PromptRefinementError::new(
@@ -304,8 +300,8 @@ pub async fn refine_prompt_with_logger(
                 true,
             )
         })?;
-        if input.target == PromptRefinementTarget::SnippetTemplate
-            && !has_same_snippet_template_token_signature(&input.draft, &response.refined_prompt)
+        if request.target == PromptRefinementTarget::SnippetTemplate
+            && !has_same_snippet_template_token_signature(&request.draft, &response.refined_prompt)
         {
             return Err(PromptRefinementError::new(
                 ErrorCode::PROMPT_REFINEMENT_TOKEN_SIGNATURE_CHANGED,
@@ -319,7 +315,7 @@ pub async fn refine_prompt_with_logger(
     }
     .await;
     let duration_ms = Number(math_round(performance_now_ms() - started));
-    let target = request["target"].as_str().unwrap_or_default();
+    let target = request.target.as_str();
     let diagnostic = |selection: Option<&EffectiveGenerationConfig>, outcome: &str| {
         let (agent, model, thinking) =
             selection.map_or(("unresolved", "unresolved", "none"), |selection| {

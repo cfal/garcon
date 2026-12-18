@@ -92,6 +92,7 @@ fn fork_request(fixture: &Fixture) -> AgentNativeForkRequest {
         thinking_mode: ThinkingMode::None,
         endpoint: None,
         signal: CancellationToken::new(),
+        at_user_input: false,
         provider_meta: None,
     }
 }

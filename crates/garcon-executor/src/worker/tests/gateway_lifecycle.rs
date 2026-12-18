@@ -257,7 +257,7 @@ async fn worker_keeps_its_lease_until_an_admitted_bulk_save_commits() {
 }
 
 struct HeldFork {
-    class: &'static dyn AgentIntegrationClass,
+    definition: &'static dyn AgentIntegrationDefinition,
     data_dir: String,
     transform: Rc<TransformEntries>,
 }
@@ -308,19 +308,15 @@ impl AgentNativeFork for HeldFork {
     }
 }
 
-impl AgentIntegrationClass for HeldFork {
+impl AgentIntegrationDefinition for HeldFork {
     fn integration_id(&self) -> &str {
-        self.class.integration_id()
-    }
-
-    fn api_version(&self) -> u64 {
-        self.class.api_version()
+        self.definition.integration_id()
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {
-        let mut integration = self.class.create(host);
+        let mut integration = self.definition.create(host);
         integration.forking = Some(Rc::new(Self {
-            class: self.class,
+            definition: self.definition,
             data_dir: self.data_dir.clone(),
             transform: Rc::clone(&self.transform),
         }));
@@ -340,11 +336,11 @@ async fn worker_keeps_its_lease_until_an_admitted_native_fork_commits() {
         let (entered, admitted) = oneshot::channel();
         let (release, resume) = oneshot::channel();
         let provider = default_agent_integrations().into_iter()
-            .find(|class| class.integration_id() == "pi").unwrap();
+            .find(|definition| definition.integration_id() == "pi").unwrap();
         let mut worker = HeldWorker::start(root.path(), move |worker, data_dir| {
             let barrier = RefCell::new(Some((entered, resume)));
-            let class = HeldFork {
-                class: provider,
+            let definition = HeldFork {
+                definition: provider,
                 data_dir: data_dir.to_owned(),
                 transform: Rc::new(move |input| {
                     let (entered, resume) = barrier.take().expect("one admitted native fork");
@@ -360,7 +356,7 @@ async fn worker_keeps_its_lease_until_an_admitted_native_fork_commits() {
             };
             let executor = Executor::build_unstarted(
                 ExecutorOptions { executor_id: HELD_EXECUTOR.into(), ..local_options(data_dir) },
-                &[&class],
+                &[&definition],
                 &worker.coordination,
             )?;
             worker.executor.replace(Some(executor));
@@ -371,7 +367,7 @@ async fn worker_keeps_its_lease_until_an_admitted_native_fork_commits() {
         let fork = worker.connection.primary.call(id, RpcMethod::ForkingFork, Opaque::from_value(json!({
             "chatId": "fork", "projectPath": data, "model": "synthetic",
             "permissionMode": "default", "thinkingMode": "none",
-            "settings": settings, "providerMeta": null,
+            "settings": settings, "atUserInput": false, "providerMeta": null,
             "source": {
                 "chatId": "source", "agentId": id, "agentSessionId": "source",
                 "projectPath": data, "model": "synthetic", "carryOverRevision": "", "settings": settings,

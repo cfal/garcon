@@ -3,9 +3,9 @@ use garcon_agent_direct::DirectAnthropicCompatibleIntegration;
 use garcon_agent_direct::DirectOpenAiCompatibleIntegration;
 use garcon_agent_direct::DirectOpenAiResponsesCompatibleIntegration;
 use garcon_agent_opencode::OpenCodeAgentIntegration;
-use garcon_interface::integration::AgentIntegrationClass;
+use garcon_interface::integration::AgentIntegrationDefinition;
 
-pub(crate) fn default_agent_integrations() -> Vec<&'static dyn AgentIntegrationClass> {
+pub(crate) fn default_agent_integrations() -> Vec<&'static dyn AgentIntegrationDefinition> {
     vec![
         &ClaudeAgentIntegration,
         &garcon_agent_codex::CodexAgentIntegration,
@@ -124,8 +124,11 @@ mod tests {
 
     #[test]
     fn linked_integration_crates_are_registered_in_original_order() {
-        let classes = default_agent_integrations();
-        let actual: Vec<_> = classes.iter().map(|class| class.integration_id()).collect();
+        let definitions = default_agent_integrations();
+        let actual: Vec<_> = definitions
+            .iter()
+            .map(|definition| definition.integration_id())
+            .collect();
         assert_eq!(actual, expected_roster());
     }
 
@@ -141,7 +144,7 @@ mod tests {
             read_environment: Some(Rc::new(|_| None)),
             logger_factory: None,
         });
-        IntegrationRegistry::from_classes(&default_agent_integrations(), &host).unwrap()
+        IntegrationRegistry::from_definitions(&default_agent_integrations(), &host).unwrap()
     }
 
     #[tokio::test]
@@ -246,11 +249,11 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let registry = fixture_registry(root.path());
-                let classes = default_agent_integrations();
-                assert_eq!(registry.list().len(), classes.len());
-                for class in classes {
-                    let integration = registry.require(class.integration_id()).unwrap();
-                    let history_facets = match class.integration_id() {
+                let definitions = default_agent_integrations();
+                assert_eq!(registry.list().len(), definitions.len());
+                for definition in definitions {
+                    let integration = registry.require(definition.integration_id()).unwrap();
+                    let history_facets = match definition.integration_id() {
                         "direct-openai-responses-compatible"
                         | "direct-openai-compatible"
                         | "direct-anthropic-compatible"
@@ -260,9 +263,9 @@ mod tests {
                         | "opencode"
                         | "amp"
                         | "cursor"
+                        | "antigravity"
                         | "factory"
                         | "pi" => (true, true),
-                        "antigravity" => (false, true),
                         id => panic!("Unclassified history facets for {id}"),
                     };
                     assert_eq!(
@@ -272,11 +275,11 @@ mod tests {
                         ),
                         history_facets,
                         "history facets for {}",
-                        class.integration_id()
+                        definition.integration_id()
                     );
                     let manifest = IntegrationManifest::from_integration(&integration).unwrap();
-                    assert_eq!(manifest.descriptor.id, class.integration_id());
-                    assert_eq!(manifest.scope.integration_id, class.integration_id());
+                    assert_eq!(manifest.descriptor.id, definition.integration_id());
+                    assert_eq!(manifest.scope.integration_id, definition.integration_id());
                     assert_eq!(
                         manifest
                             .capabilities
@@ -286,8 +289,7 @@ mod tests {
                         NULLABLE_AGENT_FACETS
                     );
                     run_agent_integration_conformance(AgentIntegrationConformanceOptions {
-                        integration_id: class.integration_id(),
-                        api_version: class.api_version(),
+                        integration_id: definition.integration_id(),
                         integration: integration.as_ref(),
                     })
                     .await
@@ -304,8 +306,8 @@ mod tests {
                 let root = tempfile::tempdir().unwrap();
                 let registry = fixture_registry(root.path());
                 let mut generations = 0;
-                for class in default_agent_integrations() {
-                    let id = class.integration_id();
+                for definition in default_agent_integrations() {
+                    let id = definition.integration_id();
                     let integration = registry.require(id).unwrap();
                     let manifest = IntegrationManifest::from_integration(&integration).unwrap();
                     let encoded = crate::executor_rpc_server::reply(Ok(manifest))

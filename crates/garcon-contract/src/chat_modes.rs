@@ -12,6 +12,13 @@ pub enum PermissionMode {
 }
 
 impl PermissionMode {
+    pub fn is_bypass(self) -> bool {
+        match self {
+            Self::ManualBypass | Self::BypassPermissions => true,
+            Self::Default | Self::AcceptEdits | Self::Plan => false,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             PermissionMode::Default => "default",
@@ -141,6 +148,21 @@ pub fn normalize_thinking_mode(value: &Value, fallback: ThinkingMode) -> Thinkin
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_manual_and_automatic_bypass_require_bypass_confirmation() {
+        assert_eq!(
+            PERMISSION_MODE_VALUES
+                .iter()
+                .copied()
+                .filter(|mode| mode.is_bypass())
+                .collect::<Vec<_>>(),
+            [
+                PermissionMode::ManualBypass,
+                PermissionMode::BypassPermissions
+            ]
+        );
+    }
 
     #[test]
     fn exposes_effort_level_values() {

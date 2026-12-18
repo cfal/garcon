@@ -319,13 +319,23 @@ async fn pins_once_and_preserves_order_persistence_version_and_events_on_retry()
             let (events, _stop) = order_events(&store);
             let path = root.path().join("project-settings.json");
             assert_eq!(
-                saved(&store.set_pinned("a".into(), true, is_known).await.unwrap()),
+                saved(
+                    &store
+                        .set_pinned_with_authority("a".into(), true, is_known, None)
+                        .await
+                        .unwrap()
+                ),
                 (Pinned, true, false, true)
             );
             let version = store.snapshot().remote_settings_version;
             let bytes = std::fs::read(&path).unwrap();
             assert_eq!(
-                saved(&store.set_pinned("a".into(), true, is_known).await.unwrap()),
+                saved(
+                    &store
+                        .set_pinned_with_authority("a".into(), true, is_known, None)
+                        .await
+                        .unwrap()
+                ),
                 (Pinned, true, false, false)
             );
             let state = store.reload().await.unwrap();

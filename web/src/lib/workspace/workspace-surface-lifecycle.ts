@@ -14,6 +14,7 @@ import {
 export interface SurfaceCloseGuardRequest {
 	surfaceId: string;
 	title: string;
+	positionLabel?: string;
 	description: string;
 	confirmLabel: string;
 }
@@ -25,7 +26,11 @@ interface SurfaceCloseDependencies {
 	confirmClose(request: SurfaceCloseGuardRequest): Promise<boolean>;
 }
 
-type CloseLease = () => void;
+export interface CloseLease {
+	release(): void;
+	canPublish(): boolean;
+}
+
 type ClosePreparation = CloseLease | null | Promise<CloseLease | null>;
 
 export function prepareSurfaceClose(
@@ -43,8 +48,18 @@ export function prepareSurfaceClose(
 	const fileIds = descriptors.flatMap((surface) =>
 		surface.type === 'file' ? [surface.fileSessionId] : [],
 	);
-	const prepareFiles = (): ClosePreparation =>
-		fileIds.length ? deps.files.prepareDestructiveViews(fileIds, 'close') : () => {};
+	const editors = descriptors.filter((surface) => surface.type === 'workflow-editor');
+	const approvals = new Map<string, () => boolean>();
+	const canPublish = () =>
+		editors.every(
+			(editor) => !deps.workflows.needsCloseConfirmation(editor) || approvals.get(editor.id)?.(),
+		);
+	const prepareFiles = (): ClosePreparation => {
+		if (!fileIds.length) return { release: () => {}, canPublish };
+		return deps.files
+			.prepareDestructiveViews(fileIds, 'close')
+			.then((release) => (release ? { release, canPublish } : null));
+	};
 
 	const prepareCommit = (): ClosePreparation => {
 		const commit = descriptors.find(
@@ -71,22 +86,33 @@ export function prepareSurfaceClose(
 		return prepareFiles();
 	};
 
-	const workflowDraft = descriptors.find(
-		(surface) => isWorkflowSurface(surface) && deps.workflows.needsCloseConfirmation(surface),
-	);
-	const prepareWorkflows = (next: () => ClosePreparation): ClosePreparation =>
-		workflowDraft
-			? deps
-					.confirmClose({
-						surfaceId: workflowDraft.id,
-						title: m.workflow_close_draft_title(),
-						description: m.workflow_close_draft_description(),
-						confirmLabel: m.workflow_close_draft_confirm(),
-					})
-					.then((confirmed) => (confirmed ? next() : null))
-			: next();
-
-	const prepareRemaining = (): ClosePreparation => prepareWorkflows(prepareTickets);
+	const prepareRemaining = (start = 0): ClosePreparation => {
+		for (let index = start; index < editors.length; index++) {
+			const editor = editors[index];
+			if (!deps.workflows.needsCloseConfirmation(editor)) continue;
+			const draft = deps.workflows.captureDraftClose(editor.draftId);
+			if (!draft) continue;
+			return deps
+				.confirmClose({
+					surfaceId: editor.id,
+					title: m.workflow_close_editor_title({
+						name: draft.displayName.trim() || m.workflow_untitled(),
+					}),
+					positionLabel: m.workflow_close_editor_position({
+						position: index + 1,
+						total: editors.length,
+					}),
+					description: m.workflow_close_draft_description(),
+					confirmLabel: m.workflow_close_draft_confirm(),
+				})
+				.then((confirmed) => {
+					if (!confirmed) return null;
+					approvals.set(editor.id, draft.isCurrent);
+					return prepareRemaining(index + 1);
+				});
+		}
+		return prepareTickets();
+	};
 
 	const prepareTickets = (): ClosePreparation => {
 		if (ticketSurface) {
@@ -109,19 +135,23 @@ export function prepareSurfaceClose(
 	if (!canvas) return prepareRemaining();
 	return canvas.prepareClose().then(async (releaseCanvas) => {
 		if (!releaseCanvas) return null;
-		let releaseRemaining: CloseLease | null = null;
+		let remaining: CloseLease | null = null;
 		try {
-			releaseRemaining = await prepareRemaining();
-			if (!releaseRemaining) return null;
-			return () => {
-				try {
-					releaseCanvas();
-				} finally {
-					releaseRemaining?.();
-				}
+			remaining = await prepareRemaining();
+			if (!remaining) return null;
+			const { release, canPublish } = remaining;
+			return {
+				canPublish,
+				release() {
+					try {
+						releaseCanvas();
+					} finally {
+						release();
+					}
+				},
 			};
 		} finally {
-			if (!releaseRemaining) releaseCanvas();
+			if (!remaining) releaseCanvas();
 		}
 	});
 }

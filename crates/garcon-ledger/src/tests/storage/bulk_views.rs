@@ -5,6 +5,8 @@ use crate::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, TranscriptViewStatus, transcript_view_id,
     },
     errors::{LedgerError, safe_fence_diagnostic},
+    failure_fences::StoreAccessError,
+    sqlite_operations::StorageError,
     store::{
         InitializeViewInput, LedgerAdmissionError, LedgerPin, PinInstalledError, StageViewInput,
         TranscriptLedgerStore, TranscriptLedgerStoreOptions,
@@ -181,11 +183,8 @@ async fn check_utf8_batches() {
         [vec![1, 2, 3], vec![4, 5], vec![6], vec![7], vec![8]]
     );
     assert!(matches!(
-        store
-            .page("ledger", &current, 1, None)
-            .unwrap_err()
-            .downcast_ref::<LedgerError>(),
-        Some(LedgerError::StaleView { .. })
+        store.page("ledger", &current, 1, None).unwrap_err(),
+        StoreAccessError::Work(StorageError::Ledger(LedgerError::StaleView { .. }))
     ));
     drop(pin);
     store.close_for_test().await.unwrap();
@@ -239,11 +238,8 @@ async fn check_staged_cutover() {
         .unwrap();
     assert_eq!(promoted.view_id, replacement);
     assert!(matches!(
-        store
-            .page("ledger", &old, 1, None)
-            .unwrap_err()
-            .downcast_ref::<LedgerError>(),
-        Some(LedgerError::StaleView { .. })
+        store.page("ledger", &old, 1, None).unwrap_err(),
+        StoreAccessError::Work(StorageError::Ledger(LedgerError::StaleView { .. }))
     ));
     drop(pin);
     discarded_while_open(root, old.as_str()).await;
@@ -287,11 +283,8 @@ async fn check_atomic_promotion() {
         matches!(&page.rows[0].data, LedgerRowData::Notice { message, .. } if message == "new")
     );
     assert!(matches!(
-        store
-            .page("ledger", &old, 10, None)
-            .unwrap_err()
-            .downcast_ref::<LedgerError>(),
-        Some(LedgerError::StaleView { .. })
+        store.page("ledger", &old, 10, None).unwrap_err(),
+        StoreAccessError::Work(StorageError::Ledger(LedgerError::StaleView { .. }))
     ));
     drop(pin);
     store.close_for_test().await.unwrap();

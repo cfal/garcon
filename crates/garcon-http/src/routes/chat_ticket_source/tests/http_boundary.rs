@@ -3,7 +3,7 @@ use std::{cell::RefCell, time::Duration};
 use garcon_base::errors::abort_error;
 use garcon_js::{Clock, SystemClock};
 use garcon_stores::auth::{
-    passwords::BunPasswords, service::AuthService, store::AuthAccountStore, token::AuthTokens,
+    passwords::DefaultPasswords, service::AuthService, store::AuthAccountStore, token::AuthTokens,
 };
 use http::Request;
 use http_body_util::BodyExt;
@@ -73,7 +73,7 @@ impl Fixture {
         let service = Rc::new(AuthService::new(
             store,
             AuthTokens::new("30d".into(), clock.clone()),
-            Rc::new(BunPasswords),
+            Rc::new(DefaultPasswords),
             clock,
         ));
         let browser_token = service

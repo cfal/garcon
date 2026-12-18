@@ -126,8 +126,7 @@ impl LocalExecutorSupervisor {
                 timings: local.timings,
                 logger: Rc::new(create_logger("executors")),
                 on_spawned: local.on_spawned,
-                #[cfg(test)]
-                hold_reap: local.hold_reap,
+                reaper: local.reaper,
             }),
             link,
             starting: None,
@@ -199,8 +198,7 @@ struct Launcher {
     timings: SupervisionTimings,
     logger: Rc<dyn Logger>,
     on_spawned: Option<tokio::sync::mpsc::UnboundedSender<u32>>,
-    #[cfg(test)]
-    hold_reap: bool,
+    reaper: WorkerReaper,
 }
 
 impl Launcher {
@@ -271,11 +269,11 @@ impl Launcher {
     async fn terminate(&self, mut worker: WorkerProcess) -> Result<(), LocalExecutorNotReaped> {
         drop(worker.stdin.take());
         worker.request_stop();
-        let reaped = match timeout(self.timings.stop_grace, self.reap(&mut worker)).await {
+        let reaped = match timeout(self.timings.stop_grace, (self.reaper.0)(&mut worker)).await {
             Ok(Ok(status)) => Some(status),
             Ok(Err(_)) | Err(_) => {
                 let _ = worker.child.start_kill();
-                match timeout(self.timings.kill_grace, self.reap(&mut worker)).await {
+                match timeout(self.timings.kill_grace, (self.reaper.0)(&mut worker)).await {
                     Ok(Ok(status)) => Some(status),
                     Ok(Err(_)) | Err(_) => None,
                 }
@@ -292,13 +290,16 @@ impl Launcher {
             }),
         }
     }
+}
 
-    async fn reap(&self, worker: &mut WorkerProcess) -> io::Result<ExitStatus> {
-        #[cfg(test)]
-        if self.hold_reap {
-            return std::future::pending().await;
-        }
-        worker.wait().await
+type Reap = for<'a> fn(
+    &'a mut WorkerProcess,
+) -> futures::future::LocalBoxFuture<'a, io::Result<ExitStatus>>;
+pub(super) struct WorkerReaper(Reap);
+
+impl Default for WorkerReaper {
+    fn default() -> Self {
+        Self(|worker| Box::pin(worker.wait()))
     }
 }
 

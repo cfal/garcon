@@ -134,8 +134,8 @@
 	});
 
 	const chatId = $derived(chat.id);
-	const tasks = $derived(scheduledPrompts.promptsByChatId.get(chatId) ?? []);
-	const showTasks = $derived(localSettings.composerStatusBarAlwaysShowScheduledTasks || tasks.length > 0);
+	const taskCounts = $derived(scheduledPrompts.countsByChatId.get(chatId));
+	const showTasks = $derived(localSettings.composerStatusBarAlwaysShowScheduledTasks || !!taskCounts);
 	const availabilityNotice = $derived(
 		ownsComposer && composerNotice?.chatId === chatId ? composerNotice : null,
 	);
@@ -161,7 +161,7 @@
 			: nativeEntries,
 	);
 	const counts = $derived(agentCounts(sessions.childrenByParent.get(chatId) ?? [], subagents));
-	const enabledCount = $derived(tasks.filter((task) => task.enabled).length);
+	const enabledCount = $derived(taskCounts?.enabled ?? 0);
 	const onJumpToTool = $derived.by(() => {
 		const source = panel;
 		const viewId = source.transcript.transcriptViewId;
@@ -508,7 +508,7 @@
 					{compact}
 					{enabledCount}
 					{chatId}
-					{tasks}
+					totalCount={taskCounts?.total ?? 0}
 					draft={chat.status === 'draft'}
 					isMobile={appShell.isMobile}
 				/>

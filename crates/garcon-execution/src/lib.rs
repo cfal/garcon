@@ -53,7 +53,7 @@ pub mod interactive_read;
 pub mod listener_dispatch;
 pub mod managed_operation;
 pub mod model_catalog_cache;
-pub mod native_session_status;
+pub(crate) mod native_session_status;
 pub mod preamble_selection;
 pub mod producer_bindings;
 pub mod project_admission;

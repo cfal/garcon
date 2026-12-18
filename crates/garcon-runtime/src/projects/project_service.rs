@@ -26,42 +26,71 @@ use super::ticket_project_default::resolve_ticket_project_default_with_environme
 
 type AssertAvailable = dyn Fn(Option<&ExecutorCallOptions>) -> ExecutorResult<()>;
 
+type InspectionObserver = dyn Fn(
+    &str,
+    Option<tokio_util::sync::CancellationToken>,
+) -> futures::future::LocalBoxFuture<'static, ExecutorResult<()>>;
+
 #[cfg(feature = "test-support")]
 pub mod testing {
-    use std::cell::RefCell;
-
-    use futures::future::LocalBoxFuture;
+    use super::{InspectionObserver, ProjectService, Rc};
     use garcon_base::subscription::Subscription;
-    use tokio_util::sync::CancellationToken;
 
-    use super::{ExecutorCallOptions, ExecutorResult, Rc};
-
-    type Hook =
-        dyn Fn(&str, Option<CancellationToken>) -> LocalBoxFuture<'static, ExecutorResult<()>>;
-
-    thread_local! {
-        static HOOK: RefCell<Option<Rc<Hook>>> = const { RefCell::new(None) };
+    pub fn observe_inspection(
+        service: &Rc<ProjectService>,
+        observer: Rc<InspectionObserver>,
+    ) -> Subscription {
+        let previous = service.inspection.replace(Some(observer));
+        let service = Rc::downgrade(service);
+        Subscription::new(move || {
+            if let Some(service) = service.upgrade() {
+                service.inspection.replace(previous);
+            }
+        })
     }
 
-    pub fn observe_inspection(hook: Rc<Hook>) -> Subscription {
-        let previous = HOOK.replace(Some(hook));
-        Subscription::new(move || drop(HOOK.replace(previous)))
-    }
-
-    pub(super) async fn before(
-        path: &str,
-        options: Option<&ExecutorCallOptions>,
-    ) -> ExecutorResult<()> {
-        let hook = HOOK.with_borrow(Clone::clone);
-        if let Some(hook) = hook {
-            hook(path, options.and_then(|options| options.signal.clone())).await?;
-        }
-        Ok(())
+    #[tokio::test]
+    async fn inspection_is_scoped_to_one_service_and_restores_the_outer_observer() {
+        use garcon_interface::execution_runtime::{
+            ExecutionProjectInspectRequest, ExecutionProjectService,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_str().unwrap();
+        let new_service = || Rc::new(ProjectService::new(path, Rc::new(|_| Ok(()))).unwrap());
+        let a = new_service();
+        let b = new_service();
+        let request = ExecutionProjectInspectRequest {
+            project_path: path.to_owned(),
+            include_git_repository: None,
+        };
+        let _outer = observe_inspection(
+            &a,
+            Rc::new(|_, _| Box::pin(async { Err("outer inspection".into()) })),
+        );
+        let inner = observe_inspection(
+            &a,
+            Rc::new(|_, _| Box::pin(async { Err("inner inspection".into()) })),
+        );
+        b.inspect(request.clone(), None).await.unwrap();
+        assert_eq!(
+            a.inspect(request.clone(), None)
+                .await
+                .err()
+                .unwrap()
+                .to_string(),
+            "inner inspection"
+        );
+        drop(inner);
+        assert_eq!(
+            a.inspect(request, None).await.err().unwrap().to_string(),
+            "outer inspection"
+        );
     }
 }
 
 pub struct ProjectService {
     pub project_base_path: String,
+    inspection: std::cell::RefCell<Option<Rc<InspectionObserver>>>,
     assert_available: Rc<AssertAvailable>,
     child_environment: Option<ChildEnvironment>,
 }
@@ -78,6 +107,7 @@ impl ProjectService {
         };
         Ok(Self {
             project_base_path: to_executor_path(&native::resolve(&cwd, &[project_base_path]), None),
+            inspection: Default::default(),
             assert_available,
             child_environment: None,
         })
@@ -173,8 +203,14 @@ impl ExecutionProjectService for ProjectService {
     ) -> ExecutorResult<ExecutionProjectInspectResponse> {
         let options = options.as_ref();
         (self.assert_available)(options)?;
-        #[cfg(feature = "test-support")]
-        testing::before(&request.project_path, options).await?;
+        let observer = self.inspection.borrow().clone();
+        if let Some(observer) = observer {
+            observer(
+                &request.project_path,
+                options.and_then(|options| options.signal.clone()),
+            )
+            .await?;
+        }
         let base = to_native_path(&self.project_base_path, None);
         let input = to_native_path(&request.project_path, None);
         let resolution =

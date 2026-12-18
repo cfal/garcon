@@ -3,7 +3,6 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import {
-  antigravityAcpFrames,
   antigravityLedgerProbeOptions,
   antigravityObservation,
   antigravityObservations,
@@ -21,6 +20,7 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   ANTIGRAVITY_BINARY,
   antigravityAgentSessionId,
+  hideAntigravityConversation,
   scriptedAntigravityRunRequest,
   scriptedAntigravityStartRequest,
   startScriptedAntigravityTestEnvironment,
@@ -302,7 +302,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
     } finally { held.release(); environment.dispose(); }
   }, TIMEOUT_MS);
 
-  test('commits the real agy wakeup output that arrives after its prompt settled', async () => {
+  test('commits both replies and the wakeup tool result before a single run-ended', async () => {
     const environment = startScriptedAntigravityTestEnvironment();
     environment.model.scriptTurn([geminiFunctionCall('wakeup-call', 'schedule', {
       DurationSeconds: 2, Prompt: 'Check the result.', TimerCondition: '', IsDaemon: false, ExactTiming: false,
@@ -315,50 +315,38 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
         const { client, executionDirs } = fixture;
         const chatId = fixture.newChatId();
         const path = await watchAntigravityLedger(fixture, chatId);
-        const held = join(executionDirs.home, 'agy-held-tool-update');
-        await writeFile(held, 'wakeup-call');
         const cursor = client.markEvents();
         const turn = await client.startChat(scriptedAntigravityStartRequest({
           chatId, projectPath: executionDirs.project, command: FIRST, permissionMode: 'bypassPermissions',
         }));
+        await Promise.all([
+          withTimeout(woken.requested, LIVE_TURN_TIMEOUT_MS, () => 'agy never ran its scheduled wakeup'),
+          client.waitForEvent(
+            (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+              && event.messages.some(({ message }) => message.type === 'tool-result' && message.toolId === 'wakeup-call'),
+            'wakeup tool result', { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+          ),
+        ]);
+        woken.release();
         expectFinished((await client.waitForTurnTerminal(chatId, turn.turnId, {
           afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
         })).type);
-        const settled = readScriptedLedgerRows(path);
-        expect(settled.map(row => row.kind)).toEqual(['user-input', 'session', 'provider-row', 'provider-row', 'run-ended']);
-        expect(storedValue(settled[2]!)).toMatchObject({ type: 'schedule-tool-use', toolId: 'wakeup-call' });
-        expect(storedValue(settled[3]!)).toMatchObject({ type: 'assistant-message', content: 'Synthetic reply before the wakeup' });
-        expect(storedValue(settled[4]!)).toMatchObject({ origin: 'provider', outcome: 'finished' });
-        await rm(held);
-
-        await withTimeout(woken.requested, LIVE_TURN_TIMEOUT_MS, () => 'agy never ran its scheduled wakeup');
-        await client.waitForEvent(
-          (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
-            && event.messages.some(({ message }) => message.type === 'tool-result' && message.toolId === 'wakeup-call'),
-          'wakeup tool result', { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
-        );
-        woken.release();
-        await client.waitForEvent(
-          (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
-            && event.messages.some(({ message }) => message.type === 'assistant-message'
-              && message.content.includes('Synthetic reply after the wakeup')),
-          'wakeup output', { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
-        );
         const final = readScriptedLedgerRows(path);
-        expect(final.slice(0, settled.length)).toEqual(settled);
-        expect(final.slice(settled.length).map(row => row.kind)).toEqual(['provider-row', 'provider-row']);
-        expect(storedValue(final[settled.length]!)).toMatchObject({ type: 'tool-result', toolId: 'wakeup-call' });
-        expect(storedValue(final.at(-1)!)).toMatchObject({
+        expect(final.map(row => row.kind)).toEqual([
+          'user-input', 'session', 'provider-row', 'provider-row', 'provider-row', 'provider-row', 'run-ended',
+        ]);
+        const providerValues = final.flatMap(row => row.kind === 'provider-row' ? [storedValue(row)] : []);
+        expect(providerValues[0]).toMatchObject({ type: 'schedule-tool-use', toolId: 'wakeup-call' });
+        expect(providerValues).toContainEqual(expect.objectContaining({
+          type: 'assistant-message', content: 'Synthetic reply before the wakeup',
+        }));
+        expect(providerValues).toContainEqual(expect.objectContaining({
+          type: 'tool-result', toolId: 'wakeup-call',
+        }));
+        expect(providerValues).toContainEqual(expect.objectContaining({
           type: 'assistant-message', content: expect.stringContaining('Synthetic reply after the wakeup'),
-        });
-        const late = (await antigravityAcpFrames(fixture)).filter(frame => frame.kind === 'update'
-          && ['tool_call_update', 'agent_message_chunk'].includes(frame.update ?? '') && frame.rows.length >= settled.length);
-        expect(late.length).toBeGreaterThanOrEqual(2);
-        expect(late[0]!.update).toBe('tool_call_update');
-        expect(late[0]!.rows).toEqual(settled);
-        expect(late.at(-1)!.update).toBe('agent_message_chunk');
-        expect(late.at(-1)!.rows.slice(0, settled.length)).toEqual(settled);
-        expect(storedValue(late.at(-1)!.rows[settled.length]!)).toMatchObject({ type: 'tool-result', toolId: 'wakeup-call' });
+        }));
+        expect(storedValue(final.at(-1)!)).toMatchObject({ origin: 'provider', outcome: 'finished' });
         environment.model.assertSettled();
       }, antigravityLedgerProbeOptions(environment));
     } finally { woken.release(); environment.dispose(); }
@@ -381,6 +369,8 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
         expectFinished((await client.waitForTurnTerminal(sourceChatId, source.turnId, {
           afterIndex: sourceCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
         })).type);
+        const sourceSessionId = await antigravityAgentSessionId(fixture, sourceChatId);
+        await hideAntigravityConversation(executionDirs.home, sourceSessionId);
         const hold = join(executionDirs.home, 'agy-hold-prompt');
         await writeFile(hold, '');
         const cursor = client.markEvents();
@@ -411,8 +401,11 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
         expect(final.slice(stopped.length).map(row => row.kind)).toEqual(['user-input', 'session', 'provider-row', 'run-ended']);
         expect(await antigravityAgentSessionId(fixture, chatId))
           .toBe((storedValue(final[stopped.length + 1]!) as { agentSessionId: string }).agentSessionId);
-        expect((await antigravityObservations(fixture)).map(entry => entry.method)).toEqual([
+        const observationMethods = (await antigravityObservations(fixture)).map(entry => entry.method);
+        expect(observationMethods.slice(0, 4)).toEqual([
           'source-start', 'initialize', 'session/new', 'session/prompt',
+        ]);
+        expect(observationMethods.slice(-8)).toEqual([
           'source-start', 'initialize', 'session/new', 'prompt-writing',
           'source-start', 'initialize', 'session/new', 'session/prompt',
         ]);

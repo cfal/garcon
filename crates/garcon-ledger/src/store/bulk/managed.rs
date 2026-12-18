@@ -431,7 +431,9 @@ impl TranscriptLedgerStore {
             })?;
         check_work(signal, &|| Ok::<(), Infallible>(()))?;
         self.read(key.chat_id(), |entry| {
-            assert_current(entry, expected_source).map(|_| ())
+            assert_current(entry, expected_source)
+                .map(|_| ())
+                .map_err(Into::into)
         })?;
         let mut receipt = self.begin_managed_stage(
             key,

@@ -15,13 +15,11 @@ use garcon_interface::{
     cli_updates::{AgentCliUpdateStatusRequest, AgentCliUpdates},
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::{
-        AgentConfigurationValidation, AgentPrepareProjectPathUpdateRequest,
-        AgentPreparedProjectPathUpdate, AgentProjectPathUpdates, AgentRunningSession,
-        AgentSessionConfiguration, AgentSessionConfigurationUpdate,
-        AgentSessionConfigurationUpdates,
-    },
-    execution_v5::{
-        AgentExecutionHandle, AgentExecutionV5, AgentResumeRequestV5, AgentStartRequestV5,
+        AgentConfigurationValidation, AgentExecution, AgentExecutionHandle,
+        AgentExecutionResumeRequest, AgentExecutionStartRequest,
+        AgentPrepareProjectPathUpdateRequest, AgentPreparedProjectPathUpdate,
+        AgentProjectPathUpdates, AgentRunningSession, AgentSessionConfiguration,
+        AgentSessionConfigurationUpdate, AgentSessionConfigurationUpdates,
     },
     integration::AgentIntegration,
     native_fork::{AgentNativeFork, AgentNativeForkOutcome, AgentNativeForkRequest},
@@ -284,10 +282,10 @@ impl RemoteFacetClient {
 }
 
 #[async_trait(?Send)]
-impl AgentExecutionV5 for RemoteFacetClient {
+impl AgentExecution for RemoteFacetClient {
     async fn start(
         &self,
-        request: AgentStartRequestV5,
+        request: AgentExecutionStartRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         let payload = encode(&request)?;
@@ -304,7 +302,7 @@ impl AgentExecutionV5 for RemoteFacetClient {
 
     async fn resume(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         let payload = encode(&request)?;
@@ -340,7 +338,7 @@ impl AgentExecutionV5 for RemoteFacetClient {
 impl AgentCompaction for RemoteFacetClient {
     async fn compact(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.producers

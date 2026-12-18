@@ -37,9 +37,9 @@ use garcon_contract::{
     settings::{RemoteExecutionDefaults, default_execution_defaults},
     start_selection::{ResolvedModelSelection, ResolvedStartSelection, StartSelectionError},
 };
+use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::{
     contracts::{TranscriptViewId, transcript_view_id},
-    sqlite_operations::LedgerResult,
     store::{LedgerKey, LedgerPin, WritablePinError},
 };
 use tokio::{
@@ -81,7 +81,7 @@ impl AgentCommandNotices for Probe {
         Box::pin(std::future::ready(Ok(None)))
     }
 
-    fn existing_current_view(&self, chat: &str) -> LedgerResult<Option<TranscriptViewId>> {
+    fn existing_current_view(&self, chat: &str) -> ExecutorResult<Option<TranscriptViewId>> {
         assert_eq!(chat, PARENT);
         if self.fail_view.get() {
             return Err("Synthetic parent view failure".into());
@@ -94,7 +94,7 @@ impl AgentCommandNotices for Probe {
         chat: &str,
         view: &TranscriptViewId,
         notice: AgentCommandNotice,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         assert_eq!((chat, view.as_str()), (PARENT, VIEW));
         if self.fail_notice.replace(false) {
             return Err("Synthetic admission notice failure".into());
@@ -114,7 +114,7 @@ impl AgentCommandControl for Probe {
         chat: &str,
         input: ServerControlInput,
         _: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         assert_eq!((chat, input.transcript_view_id.as_str()), (PARENT, VIEW));
         assert!(input.receipt.is_none());
         let result = parse_garcon_command_result(&input.content).unwrap();
@@ -135,7 +135,7 @@ impl AgentCommandControl for Probe {
         _: &str,
         _: ServerControlInput,
         _: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         panic!("child outcomes deliver through the captured parent")
     }
 }
@@ -153,7 +153,7 @@ impl ChildTurnTerminals for Turns {
         chat: &str,
         turn: &str,
         signal: CancellationToken,
-    ) -> LocalBoxFuture<'static, LedgerResult<Option<ChildTurnReceipt>>> {
+    ) -> LocalBoxFuture<'static, ExecutorResult<Option<ChildTurnReceipt>>> {
         self.waits.borrow_mut().push((chat.into(), turn.into()));
         self.signal.replace(Some(signal.clone()));
         let wait = ChildTurnTerminals::wait_for_turn_terminal(&self.ledger, chat, turn, signal);
@@ -423,7 +423,7 @@ impl AgentResumeCommands for Admissions {
 
 #[async_trait(?Send)]
 impl AgentStartSelection for Admissions {
-    async fn catalog(&self, _: &str, _: &str) -> LedgerResult<ModelCatalogResponse> {
+    async fn catalog(&self, _: &str, _: &str) -> ExecutorResult<ModelCatalogResponse> {
         Ok(ModelCatalogResponse {
             catalog: AgentCatalog {
                 agents: vec![],

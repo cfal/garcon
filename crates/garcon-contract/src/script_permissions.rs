@@ -501,13 +501,6 @@ impl WorkspaceScriptPolicySnapshot {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExecutorScriptPermissions {
-    pub script_limits: ExecutorScriptLimits,
-    pub cli_permissions: CliPermissions,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetExecutorScriptPermissionsRequest {

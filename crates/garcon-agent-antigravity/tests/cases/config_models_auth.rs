@@ -101,8 +101,12 @@ fn recorded_antigravity_config_models_auth_and_prompt_cases_match() {
 #[test]
 fn prefers_an_explicit_auth_method_then_an_api_key_then_google_sign_in() {
     assert_eq!(
-        resolve_auth_method(Some("oauth-business"), true).unwrap(),
-        "oauth-business"
+        resolve_auth_method(Some("oauth-personal"), true).unwrap(),
+        "oauth-personal"
+    );
+    assert_eq!(
+        resolve_auth_method(Some("agent-platform"), true).unwrap(),
+        "agent-platform"
     );
     assert_eq!(resolve_auth_method(None, true).unwrap(), "gemini-api-key");
     assert_eq!(resolve_auth_method(None, false).unwrap(), "oauth-personal");
@@ -111,6 +115,12 @@ fn prefers_an_explicit_auth_method_then_an_api_key_then_google_sign_in() {
             .unwrap_err()
             .to_string()
             .contains("GARCON_ANTIGRAVITY_AUTH_METHOD must be one of")
+    );
+    let obsolete = resolve_auth_method(Some("oauth-business"), true).unwrap_err();
+    assert!(
+        obsolete
+            .to_string()
+            .contains("oauth-business is no longer supported; use oauth-personal")
     );
 }
 
@@ -258,5 +268,16 @@ mod environment {
         let personal =
             child_environment(&config(None, Some("oauth-personal")), &Default::default()).unwrap();
         assert!(!personal.contains_key("GEMINI_API_KEY"));
+        let platform =
+            child_environment(&config(None, Some("agent-platform")), &Default::default()).unwrap();
+        assert!(!platform.contains_key("GEMINI_API_KEY"));
+        let obsolete =
+            child_environment(&config(None, Some("oauth-business")), &Default::default())
+                .unwrap_err();
+        assert!(
+            obsolete
+                .to_string()
+                .contains("oauth-business is no longer supported; use oauth-personal")
+        );
     }
 }

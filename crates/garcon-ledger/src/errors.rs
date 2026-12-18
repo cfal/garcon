@@ -177,15 +177,6 @@ pub struct SafeFenceDiagnostic {
     pub cause_code: String,
 }
 
-impl LedgerError {
-    pub fn is_bulk_operation_abandoned(error: &(dyn Error + 'static)) -> bool {
-        matches!(
-            error.downcast_ref(),
-            Some(LedgerError::BulkOperationAbandoned { .. })
-        )
-    }
-}
-
 pub fn safe_fence_diagnostic(error: &(dyn Error + 'static)) -> SafeFenceDiagnostic {
     let cause = match error.downcast_ref::<LedgerError>() {
         Some(LedgerError::Fenced { cause, .. }) => Some(cause.as_ref()),
@@ -365,20 +356,6 @@ mod tests {
             assert_eq!(error.diagnostic_metadata().name, *name, "{error:?}");
             assert_eq!(error.is_domain_error(), *name == "TypeError", "{error:?}");
         }
-    }
-
-    #[test]
-    fn only_an_abandoned_bulk_operation_interrupts_a_combined_read() {
-        let abandoned = LedgerError::BulkOperationAbandoned {
-            chat_id: "chat".into(),
-        };
-        assert!(LedgerError::is_bulk_operation_abandoned(&abandoned));
-        assert!(!LedgerError::is_bulk_operation_abandoned(
-            &LedgerError::Schema(abandoned.to_string())
-        ));
-        assert!(!LedgerError::is_bulk_operation_abandoned(
-            &io::Error::other(abandoned.to_string())
-        ));
     }
 
     #[test]

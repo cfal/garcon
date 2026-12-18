@@ -1,6 +1,17 @@
 #!/usr/bin/env bun
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+
+const scenarioPath = `${import.meta.dir}/scenario.json`;
+const scenario = existsSync(scenarioPath) ? JSON.parse(readFileSync(scenarioPath, 'utf8')) : {};
+async function waitForContinue() {
+  while (!existsSync(`${import.meta.dir}/continue`)) await Bun.sleep(5);
+}
+if (process.argv[2] === 'conversations') {
+  appendFileSync(`${import.meta.dir}/clean.jsonl`, JSON.stringify(process.argv.slice(2)) + '\n');
+  if (scenario.lateFork) await Bun.sleep(60_000);
+  process.exit(0);
+}
 
 const modelId = 'gemini-test-low';
 const availableModels = [
@@ -55,8 +66,16 @@ for await (const line of createInterface({ input: process.stdin })) {
   switch (method) {
     case 'initialize':
       send(reply(id, {
-        protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
+        protocolVersion: 1,
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: {
+            resume: {},
+            ...(scenario.agentVersion ? { fork: {} } : {}),
+          },
+        },
         authMethods: [{ id: process.env.GEMINI_API_KEY ? 'gemini-api-key' : 'oauth-personal' }],
+        ...(scenario.agentVersion ? { agentInfo: { name: 'Antigravity', version: scenario.agentVersion } } : {}),
       }));
       break;
     case 'authenticate':
@@ -74,6 +93,46 @@ for await (const line of createInterface({ input: process.stdin })) {
       send(reply(id, { models: setting === 'resume-default-unavailable'
         ? { currentModelId: 'gemini-test-high', availableModels: availableModels.slice(1) }
         : { currentModelId, availableModels } }));
+      break;
+    case 'session/load': {
+      for (const entry of scenario.loadUpdates ?? []) {
+        send({
+          method: 'session/update',
+          params: entry.sessionId === undefined
+            ? { sessionId: params.sessionId, update: entry }
+            : entry,
+        });
+        if (scenario.paceReplay) await waitForContinue();
+      }
+      if (scenario.truncatedUpdate) process.stdout.write('{"method":"session/update","params":\n');
+      if (scenario.malformedEnvelope) send({ params: { sessionId: params.sessionId, update: scenario.malformedEnvelope } });
+      if (scenario.invalidUtf8) {
+        const frame = JSON.stringify({
+          method: 'session/update',
+          params: { sessionId: params.sessionId, update: {
+            sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'X' },
+          } },
+        });
+        const bytes = Buffer.from(frame + '\n');
+        bytes[bytes.lastIndexOf('X')] = 0xff;
+        process.stdout.write(bytes);
+      }
+      if (scenario.afterLoad) {
+        send(reply(id, {}), { method: 'session/update', params: { sessionId: params.sessionId, update: scenario.afterLoad } });
+        break;
+      }
+      send(reply(id, {}));
+      break;
+    }
+    case 'session/fork':
+      if (scenario.forkReply) {
+        send({ id, ...scenario.forkReply });
+        break;
+      }
+      if (scenario.lostForkReply) process.exit(1);
+      if (scenario.lateFork) await waitForContinue();
+      if (scenario.forkError) send({ id, error: scenario.forkError });
+      else send(reply(id, { sessionId: scenario.forkSessionId ?? sessionId }));
       break;
     case 'session/set_model':
       currentModelId = params.modelId;

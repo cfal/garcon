@@ -378,3 +378,28 @@ async fn a_corrupt_row_decoded_by_a_stored_rows_consumer_fences_only_its_current
         })
         .await;
 }
+
+#[tokio::test]
+async fn reload_cancellation_prevents_decoding_a_corrupt_later_page() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let store = store(root.path());
+        let _pin = initialize(&store, "ledger", "initial", &vec![notice("synthetic"); 1001]).await;
+        let db = Connection::open(root.path().join("ledger/ledger-v4.sqlite")).unwrap();
+        assert_eq!(db.execute("UPDATE transcript_rows SET payload_json = 'invalid' WHERE id & 4294967295 = 1001", []).unwrap(), 1);
+        let token = tokio_util::sync::CancellationToken::new();
+        let reason = || -> Box<dyn std::error::Error> { "cancelled reload".into() };
+        let signal = crate::store::TranscriptReadSignal::with_reason(&token, &reason);
+        let steps = || garcon_base::event_loop::EventLoopSteps::with_clock("reload-test", || 0.0);
+        let mut read = std::pin::pin!(crate::reload::read_reload_history(&store, "ledger", 1, signal, steps()));
+        assert!(futures::poll!(read.as_mut()).is_pending());
+        token.cancel();
+        let Err(error) = read.await else {panic!("reload completed after cancellation")};
+        assert_eq!(error.to_string(), "cancelled reload");
+        assert!(store.current_view("ledger").unwrap().is_some());
+        let token = tokio_util::sync::CancellationToken::new();
+        let signal = crate::store::TranscriptReadSignal::new(&token);
+        assert!(crate::reload::read_reload_history(&store, "ledger", 1, signal, steps()).await.is_err());
+        assert!(store.current_view("ledger").is_err());
+    }).await;
+}

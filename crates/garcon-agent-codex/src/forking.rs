@@ -3,7 +3,9 @@ use std::{error::Error, io, rc::Rc, sync::LazyLock};
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_agents_common::{
-    forking::jsonl_forking::missing_native_point,
+    forking::jsonl_forking::{
+        check_native_point_metadata, missing_native_point, missing_native_source,
+    },
     native_session::path_native_session::PathNativeSessionCodec,
 };
 use garcon_interface::{
@@ -59,6 +61,7 @@ impl AgentNativeFork for CodexForking {
                     .map(|endpoint| endpoint.endpoint_id.as_str()),
             )?;
         }
+        check_native_point_metadata(&request)?;
         let resolved = self
             .native_evidence
             .resolve_native_session(AgentHistoryImportRequest {
@@ -69,6 +72,9 @@ impl AgentNativeFork for CodexForking {
         check_aborted(&request.signal)?;
         request.source.native_session = match resolved {
             Ok(session) => session,
+            Err(error) if request.at_user_input && is_empty_source(error.as_ref()) => {
+                return Err(missing_native_source().into());
+            }
             Err(error) if request.provider_meta.is_none() && is_empty_source(error.as_ref()) => {
                 return Ok(AgentNativeForkOutcome::Unmaterialized);
             }
@@ -81,6 +87,9 @@ impl AgentNativeFork for CodexForking {
             return self.journal.fork(request, options).await;
         }
 
+        if request.at_user_input {
+            return Err(missing_native_point().into());
+        }
         let last_turn_id = request
             .provider_meta
             .as_ref()
@@ -136,6 +145,9 @@ impl CodexForking {
             })
             .await
             .map(Some);
+        }
+        if request.at_user_input {
+            return Err(missing_native_source().into());
         }
         if request.provider_meta.is_some() {
             return Err(AgentIntegrationError::new(

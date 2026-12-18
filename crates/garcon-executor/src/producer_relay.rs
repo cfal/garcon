@@ -11,7 +11,7 @@ use garcon_interface::errors::executor_disconnect::{
     EXECUTOR_DISCONNECTED_BEFORE_START, ExecutorSessionLostError,
 };
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationError};
-use garcon_interface::execution_v5::{AgentExecutionHandle, AgentExecutionV5};
+use garcon_interface::execution::{AgentExecution, AgentExecutionHandle};
 use garcon_interface::integration::AgentIntegration;
 use garcon_interface::producer::{
     AgentLaunchOutcome, AgentProducerControlEvent, AgentProducerEvent, AgentProducerNotification,
@@ -39,7 +39,7 @@ pub(crate) type ProducerRelaySession = Rc<dyn Fn(String) -> bool>;
 #[derive(Clone)]
 pub(crate) struct RelayIntegration {
     producers: Rc<dyn AgentProducers>,
-    execution: Rc<dyn AgentExecutionV5>,
+    execution: Rc<dyn AgentExecution>,
 }
 
 impl From<&AgentIntegration> for RelayIntegration {

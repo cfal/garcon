@@ -142,7 +142,7 @@ fn check_lease_on_drop(
     if let (Some(tickets), Some(features)) = (&resources.tickets, &resources.features) {
         observe_stores(tickets.runtime_for_test(), features.reviews());
     } else {
-        resources.test.before_listener_bind = Some(Box::new(observe_stores));
+        resources.test.startup.before_listener_bind = Some(Box::new(observe_stores));
     }
     let shutting_down = resources.shutting_down.clone();
     let refused = Rc::new(Cell::new(None));

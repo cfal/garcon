@@ -15,7 +15,7 @@ use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
     },
-    execution_v5::AgentExecutionHandle,
+    execution::AgentExecutionHandle,
     producer::{
         AgentLaunchOutcome, AgentProducedRow, AgentProducerBindRequest, AgentProducerControlEvent,
         AgentProducerEvent, AgentProducerNotification, AgentProducerNotificationEvent,

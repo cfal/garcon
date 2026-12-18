@@ -20,11 +20,11 @@ use garcon_contract::{
     transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_interface::diagnostics::diagnostic_error_code;
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, to_iso_string};
 use garcon_ledger::{
     contracts::TranscriptViewId,
     garcon_command_publication,
-    sqlite_operations::LedgerResult,
     store::{LedgerKey, LedgerKeyError, LedgerPin, WritablePinError},
 };
 use indexmap::IndexMap;
@@ -113,13 +113,13 @@ pub trait AgentCommandNotices {
         key: &'a LedgerKey,
     ) -> LocalBoxFuture<'a, Result<Option<LedgerPin>, WritablePinError>>;
 
-    fn existing_current_view(&self, chat_id: &str) -> LedgerResult<Option<TranscriptViewId>>;
+    fn existing_current_view(&self, chat_id: &str) -> ExecutorResult<Option<TranscriptViewId>>;
     fn append_notice(
         &self,
         chat_id: &str,
         view_id: &TranscriptViewId,
         notice: AgentCommandNotice,
-    ) -> LedgerResult<()>;
+    ) -> ExecutorResult<()>;
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -151,13 +151,13 @@ pub trait AgentCommandControl {
         chat_id: &str,
         input: ServerControlInput,
         signal: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition>;
+    ) -> ExecutorResult<ServerControlDisposition>;
     async fn queue_server_control_input(
         &self,
         chat_id: &str,
         input: ServerControlInput,
         signal: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition>;
+    ) -> ExecutorResult<ServerControlDisposition>;
 }
 
 #[derive(Clone)]
@@ -217,7 +217,7 @@ impl AgentCommandReplies {
     pub fn launch<F, Fut>(&self, source: ReplySource, operation: F)
     where
         F: FnOnce(ReplyAttempt) -> Fut + 'static,
-        Fut: Future<Output = LedgerResult<()>> + 'static,
+        Fut: Future<Output = ExecutorResult<()>> + 'static,
     {
         if self.attempts.stopped.get() {
             return;
@@ -294,7 +294,7 @@ impl AgentCommandReplies {
         }
     }
 
-    pub fn current(&self, source: &ReplySource, attempt: &ReplyAttempt) -> LedgerResult<bool> {
+    pub fn current(&self, source: &ReplySource, attempt: &ReplyAttempt) -> ExecutorResult<bool> {
         if attempt.is_cancelled() || !(self.context.chat_exists)(source.chat_id()) {
             return Ok(false);
         }
@@ -310,7 +310,7 @@ impl AgentCommandReplies {
         &self,
         source: &ReplySource,
         attempt: &ReplyAttempt,
-    ) -> LedgerResult<Option<ReplyPin>> {
+    ) -> ExecutorResult<Option<ReplyPin>> {
         if !self.current(source, attempt)? {
             return Ok(None);
         }
@@ -325,7 +325,11 @@ impl AgentCommandReplies {
         Ok(self.current(source, attempt)?.then_some(pin))
     }
 
-    pub fn can_deliver(&self, source: &ReplySource, attempt: &ReplyAttempt) -> LedgerResult<bool> {
+    pub fn can_deliver(
+        &self,
+        source: &ReplySource,
+        attempt: &ReplyAttempt,
+    ) -> ExecutorResult<bool> {
         if attempt.key.is_none() {
             return Ok(!attempt.is_cancelled());
         }
@@ -407,7 +411,7 @@ pub(crate) fn original_chat(
     notices: &dyn AgentCommandNotices,
     chat_id: &str,
     key: Option<&LedgerKey>,
-) -> LedgerResult<bool> {
+) -> ExecutorResult<bool> {
     match notices.capture_chat_key(chat_id) {
         Ok(current) => Ok(current.as_ref() == key),
         Err(error) if error.chat_is_gone() => Ok(false),
@@ -418,7 +422,7 @@ pub(crate) fn original_chat(
 pub(crate) async fn pin_captured_chat(
     notices: &dyn AgentCommandNotices,
     key: Option<&LedgerKey>,
-) -> LedgerResult<Option<ReplyPin>> {
+) -> ExecutorResult<Option<ReplyPin>> {
     let pin = match key {
         Some(key) => match notices.probe_existing_pinned(key).await {
             Ok(Some(pin)) => Some(pin),

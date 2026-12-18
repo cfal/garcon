@@ -31,14 +31,14 @@ use garcon_execution::{
         QueuedAttachmentAdmissionPort,
     },
 };
+use garcon_interface::resources::ExecutorResult;
 use garcon_interface::{
     resources::{AgentResourceRef, AgentResourceScope},
     services::{AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind},
 };
 use garcon_js::clock::ManualClock;
 use garcon_ledger::{
-    contracts::TranscriptView, sqlite_operations::LedgerResult, store::TranscriptReadSignal,
-    view_reader::TranscriptViewAdoption,
+    contracts::TranscriptView, store::TranscriptReadSignal, view_reader::TranscriptViewAdoption,
 };
 
 use super::*;
@@ -195,7 +195,7 @@ impl TranscriptViewAdoption for Adoption {
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+    ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
         Box::pin(async move {
             self.calls.set(self.calls.get() + 1);
             self.pause.wait().await;
@@ -208,7 +208,7 @@ impl TranscriptViewAdoption for Adoption {
         key: &garcon_ledger::store::LedgerKey,
         pin: &garcon_ledger::store::LedgerPin,
         expected_view_id: &garcon_ledger::contracts::TranscriptViewId,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         self.delegate
             .repair_pinned_existing(key, pin, expected_view_id)
     }

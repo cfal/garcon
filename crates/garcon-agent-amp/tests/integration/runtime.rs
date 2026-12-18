@@ -36,7 +36,7 @@ use garcon_interface::{
     diagnostics::{error_metadata, has_node_error_code},
     execution::AgentExecutionAdmission,
     host::AgentEnvironmentReader,
-    integration::AgentIntegrationClass,
+    integration::AgentIntegrationDefinition,
     producer::AgentFinalResponse,
     resources::ExecutorResult,
     services::{AgentSteerRejectionReason, AgentSteerResult},

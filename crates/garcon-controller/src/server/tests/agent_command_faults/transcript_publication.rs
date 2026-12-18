@@ -434,10 +434,10 @@ async fn invalidates_the_browser_list_once_after_paced_startup_metadata_repair_c
             let base = root.path().to_str().unwrap().to_owned();
             config.project_base_path = base.clone();
             let repair = hold_metadata_repair(root.path()).await;
-            let controller = start_with_hooks(
+            let controller = start_local_fixture(
                 config,
                 Rc::new(Local::new(base, &provider)),
-                ControllerTestHooks::default(),
+                None,
             )
             .await;
             timeout(WAIT, async {

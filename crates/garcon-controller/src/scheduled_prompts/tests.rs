@@ -230,6 +230,8 @@ async fn serves_every_scheduler_backed_prompt_route() {
                 [
                     "DELETE /api/v1/scheduled-prompts",
                     "GET /api/v1/scheduled-prompts",
+                    "GET /api/v1/scheduled-prompts/details",
+                    "GET /api/v1/scheduled-prompts/summary",
                     "POST /api/v1/scheduled-prompts",
                     "POST /api/v1/scheduled-prompts/in",
                     "PUT /api/v1/scheduled-prompts",

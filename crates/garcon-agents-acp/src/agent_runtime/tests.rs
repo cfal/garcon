@@ -5,6 +5,9 @@ use garcon_agents_common::execution::provider_proxy::testing::TestProxy;
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
+use garcon_interface::native_message_source::{
+    NativeMessageSourceInput, NativeSourced, attach_native_message_source,
+};
 use garcon_interface::producer::{
     AgentFinalResponse, AgentProviderPermissionLifecycle, AgentRequestedPermission,
 };
@@ -27,6 +30,7 @@ use garcon_agents_common::which::which;
 #[derive(Default)]
 struct Converter {
     buffered: RefCell<IndexMap<String, String>>,
+    finish_source: RefCell<Option<String>>,
     release_fault: Cell<ReleaseFault>,
 }
 
@@ -66,6 +70,26 @@ impl AcpEventConverter for Converter {
                 })
             })
             .into_iter()
+            .collect()
+    }
+
+    fn finish_prompt(&self, context: &AcpSessionUpdateContext) -> Vec<NativeSourced<ChatMessage>> {
+        let source = self.finish_source.borrow().clone();
+        self.end_turn(&context.session_id, context)
+            .into_iter()
+            .map(|message| {
+                let mut row = NativeSourced::new(message);
+                if let Some(entry_id) = source.as_deref() {
+                    attach_native_message_source(
+                        &mut row,
+                        Some(NativeMessageSourceInput {
+                            entry_id: Some(entry_id),
+                            ..Default::default()
+                        }),
+                    );
+                }
+                row
+            })
             .collect()
     }
 
@@ -289,7 +313,7 @@ async fn start_is_refused_before_spawn_while_shutdown_is_pending() {
 #[tokio::test(start_paused = true)]
 async fn lifecycle_stop_joins_a_resumed_turn_with_an_open_producer() {
     use garcon_interface::{
-        execution_v5::{AgentExecutionV5, AgentResumeRequestV5},
+        execution::{AgentExecution, AgentExecutionResumeRequest},
         producer::{AgentProducerBindRequest, AgentProducers},
         resources::AgentResourceScope,
         services::AgentLifecycle,
@@ -342,7 +366,7 @@ async fn lifecycle_stop_joins_a_resumed_turn_with_an_open_producer() {
             ..Default::default()
         });
         lifecycle.start().await.unwrap();
-        let request: AgentResumeRequestV5 = serde_json::from_value(json!({
+        let request: AgentExecutionResumeRequest = serde_json::from_value(json!({
             "chatId": "chat", "projectPath": directory.path(), "model": "default",
             "permissionMode": "default", "thinkingMode": "none", "runId": "run",
             "settings": {"ownerId": "synthetic", "schemaVersion": 1, "values": {}},
@@ -431,21 +455,21 @@ async fn bounded(test: impl Future<Output = ()>) {
         .await;
 }
 
-#[tokio::test]
-async fn runtime_signal_forwards_cancelled_admission_before_returning() {
-    struct Admission(CancellationToken);
+struct Admission(CancellationToken);
 
-    #[async_trait::async_trait(?Send)]
-    impl AgentExecutionAdmission for Admission {
-        fn signal(&self) -> &CancellationToken {
-            &self.0
-        }
-
-        async fn mark_started(&self) -> ExecutorResult<()> {
-            Ok(())
-        }
+#[async_trait::async_trait(?Send)]
+impl AgentExecutionAdmission for Admission {
+    fn signal(&self) -> &CancellationToken {
+        &self.0
     }
 
+    async fn mark_started(&self) -> ExecutorResult<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn runtime_signal_forwards_cancelled_admission_before_returning() {
     LocalSet::new()
         .run_until(async {
             let admission = Admission(CancellationToken::new());
@@ -573,6 +597,112 @@ async fn the_running_runtime_emits_the_same_rows_and_terminal_outcomes_as_bun() 
         assert_eq!(actual, expected);
         runtime.shutdown().await.unwrap();
     }).await;
+}
+
+#[tokio::test]
+async fn publishes_source_metadata_for_a_confirmed_prompt_boundary() {
+    bounded(async {
+        let converter = Rc::new(Converter::default());
+        converter
+            .finish_source
+            .replace(Some("native-entry-1".to_owned()));
+        let (runtime, sender, mut events) = setup_with_converter(
+            AcpAbortStrategy::Cancel,
+            None,
+            converter,
+            Rc::new(TestProxy::direct()),
+        );
+        runtime
+            .start_session(AcpStartRequest {
+                execution: request("first", "first", &sender),
+                on_session_activated: None,
+            })
+            .await
+            .unwrap();
+        let mut rows = Vec::new();
+        loop {
+            match events.recv().await.expect("the run publishes a terminal") {
+                AgentRuntimeEvent::Rows { rows: published } => rows.extend(published),
+                AgentRuntimeEvent::RunEnded { outcome, .. } => {
+                    assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let [row] = rows.as_slice() else {
+            panic!("expected one produced row, got {} rows", rows.len());
+        };
+        assert_eq!(
+            row.message,
+            ChatMessage::Assistant(AssistantMessage {
+                timestamp: "1970-01-01T00:00:00.000Z".to_owned(),
+                content: "first:1".to_owned(),
+                questions: None,
+            })
+        );
+        assert_eq!(
+            row.provider_meta.as_ref().map(|meta| meta.as_value()),
+            Some(&json!({"entryId": "native-entry-1"}))
+        );
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_cancelled_turn_cannot_publish_a_source_even_if_the_peer_replies_end_turn() {
+    bounded(async {
+        for abort in [true, false] {
+            let converter = Rc::new(Converter::default());
+            converter
+                .finish_source
+                .replace(Some("native-entry-1".into()));
+            let (runtime, sender, mut events) = setup_with_converter(
+                AcpAbortStrategy::Cancel,
+                None,
+                converter,
+                Rc::new(TestProxy::direct()),
+            );
+            let admission = Rc::new(Admission(CancellationToken::new()));
+            let mut execution = request("first", "permission", &sender);
+            execution.execution_admission = Some(admission.clone());
+            let session = runtime
+                .start_session(AcpStartRequest {
+                    execution,
+                    on_session_activated: None,
+                })
+                .await
+                .unwrap();
+            let Some(AgentRuntimeEvent::Permission {
+                decision: Some(decision),
+                ..
+            }) = events.recv().await
+            else {
+                panic!("expected permission before the prompt reply");
+            };
+            decision
+                .respond(PermissionDecisionPayload {
+                    allow: true,
+                    always_allow: None,
+                    response: None,
+                })
+                .await
+                .unwrap();
+            if abort {
+                assert!(runtime.abort(&session.agent_session_id));
+            } else {
+                admission.0.cancel();
+            }
+            let Some(AgentRuntimeEvent::Rows { rows }) = events.recv().await else {
+                panic!("expected the buffered reply");
+            };
+            assert_eq!(rows.len(), 1);
+            assert!(rows[0].provider_meta.is_none());
+            runtime.shutdown().await.unwrap();
+        }
+    })
+    .await;
 }
 
 #[tokio::test]

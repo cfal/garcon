@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
 use garcon_contract::chat_types::{ChatMessage, ToolUseChatMessage};
+use garcon_interface::native_message_source::NativeSourced;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value};
 
@@ -87,6 +88,12 @@ pub trait AcpEventConverter {
     }
     fn end_turn(&self, _session_id: &str, _context: &AcpSessionUpdateContext) -> Vec<ChatMessage> {
         Vec::new()
+    }
+    fn finish_prompt(&self, context: &AcpSessionUpdateContext) -> Vec<NativeSourced<ChatMessage>> {
+        self.end_turn(&context.session_id, context)
+            .into_iter()
+            .map(NativeSourced::new)
+            .collect()
     }
     fn take_turn_failure(&self, _session_id: &str) -> Option<String> {
         None

@@ -3,8 +3,8 @@ use crate::{remote_fault_test, support::remote_faults};
 use garcon_contract::agent_execution::{AgentAttachment, AgentAttachmentKind};
 use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
-    errors::AgentDeliveryOutcome, execution_runtime::ExecutorAvailability,
-    execution_v5::AgentStartRequestV5,
+    errors::AgentDeliveryOutcome, execution::AgentExecutionStartRequest,
+    execution_runtime::ExecutorAvailability,
 };
 use garcon_link::session_socket::SESSION_MESSAGE_BYTES;
 use remote_faults::{context, in_both_directions, start};
@@ -40,7 +40,7 @@ async fn rpc_frame_admission_counts_the_bytes_added_by_json_escaping() {
 }
 }
 
-async fn oversized_start(change: impl Fn(&mut AgentStartRequestV5)) {
+async fn oversized_start(change: impl Fn(&mut AgentExecutionStartRequest)) {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
         let ctx = context(&integration, &fixture.project, "synthetic-size-check").await;

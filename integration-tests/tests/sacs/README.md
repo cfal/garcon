@@ -61,8 +61,8 @@ it does not choose an oracle.
 The reference scripted drivers are Claude, Codex, OpenCode, Pi, Antigravity,
 and the three Direct integrations. OpenCode's real-binary tier is Linux-only.
 Antigravity registers only when `ANTIGRAVITY_BIN` names the pinned `agy`
-binary, which CI installs; it has no history import facets, since it postdates
-the ledger and its native history cannot be parsed. New
+binary, which CI installs; it exercises native history import and native
+forking through the pinned CLI. New
 reference-tier integrations register in `drivers.ts`, after which every shared
 case runs automatically.
 

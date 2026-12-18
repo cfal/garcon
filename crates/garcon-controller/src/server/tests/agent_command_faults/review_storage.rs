@@ -81,16 +81,9 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
         })),
         ..Default::default()
     };
-    let controller = Controller::start_with_test_hooks(
-        options,
-        None,
-        ControllerTestHooks {
-            review_store,
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
+    let controller = Controller::start_with_reviews(options, None, review_store)
+        .await
+        .unwrap();
     let address = controller.address;
     let mut boot = wait_for_boot_scan(&controller).await;
     let browsers = [
@@ -364,13 +357,10 @@ async fn provider_deletion_checks_both_review_references_until_a_detached_update
                 })),
                 ..Default::default()
             };
-            let controller = Controller::start_with_test_hooks(
+            let controller = Controller::start_with_reviews(
                 options(),
                 Some(make_local()),
-                ControllerTestHooks {
-                    review_store,
-                    ..Default::default()
-                },
+                review_store,
             )
             .await
             .unwrap();
@@ -465,13 +455,10 @@ async fn two_review_permissions_and_the_attention_listener_progress_while_storag
                 ..Default::default()
             };
             let provider = Rc::new(Provider::default());
-            let controller = Controller::start_with_test_hooks(
+            let controller = Controller::start_with_reviews(
                 options,
                 Some(Rc::new(Local::new(project, &provider))),
-                ControllerTestHooks {
-                    review_store,
-                    ..Default::default()
-                },
+                review_store,
             )
             .await
             .unwrap();

@@ -11,11 +11,10 @@ async fn chat_completions_conforms_to_the_agent_integration_contract() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let class = DirectOpenAiCompatibleIntegration;
-            let integration = class.create(conformance_host(ID, root.path()).unwrap());
+            let definition = DirectOpenAiCompatibleIntegration;
+            let integration = definition.create(conformance_host(ID, root.path()).unwrap());
             run_agent_integration_conformance(AgentIntegrationConformanceOptions {
-                integration_id: class.integration_id(),
-                api_version: class.api_version(),
+                integration_id: definition.integration_id(),
                 integration: &integration,
             })
             .await

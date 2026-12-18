@@ -42,7 +42,7 @@ use garcon_interface::{
         ExecutorAvailability, ExecutorInfo, ResolveFileMentionsRequest,
     },
     host::{AgentResolveCredentialRequest, AgentResolvedCredential},
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration},
+    integration::AgentIntegration,
     resources::{ExecutorCallOptions, ExecutorResult},
 };
 use garcon_link::{socket_admission::ExecutorSocketAdmission, websocket_link::WebSocketLink};
@@ -127,50 +127,69 @@ impl RemoteInstallation {
 
 struct ManagedRemote {
     id: String,
-    config: RefCell<RemoteExecutorConfig>,
-    installation: RefCell<RemoteInstallation>,
-    subscriptions: RefCell<Vec<Subscription>>,
-    integrations: RefCell<Option<Integrations>>,
-    known_integrations: RefCell<Option<Integrations>>,
-    inventory: RefCell<Option<RemoteExecutorInventory>>,
-    info: RefCell<Option<ExecutorInfo>>,
-    error: RefCell<Option<ExecutorError>>,
-    preparation: RefCell<Option<Rc<()>>>,
-    cli_lease: RefCell<Rc<CancellationToken>>,
+    state: RefCell<ManagedRemoteState>,
+}
+
+struct ManagedRemoteState {
+    config: RemoteExecutorConfig,
+    installation: RemoteInstallation,
+    subscriptions: Vec<Subscription>,
+    integrations: Option<Integrations>,
+    known_integrations: Option<Integrations>,
+    inventory: Option<RemoteExecutorInventory>,
+    info: Option<ExecutorInfo>,
+    error: Option<ExecutorError>,
+    preparation: Option<Rc<()>>,
+    cli_lease: Rc<CancellationToken>,
 }
 
 impl ManagedRemote {
     fn new(config: RemoteExecutorConfig, known: Option<&Rc<Self>>) -> Self {
+        let known = known.map(|entry| entry.state.borrow());
         Self {
             id: config.id.clone(),
-            config: RefCell::new(config),
-            installation: RefCell::new(RemoteInstallation::Uninstalled),
-            subscriptions: RefCell::default(),
-            integrations: RefCell::default(),
-            known_integrations: RefCell::new(
-                known.and_then(|entry| entry.known_integrations.borrow().clone()),
-            ),
-            inventory: RefCell::new(known.and_then(|entry| entry.inventory.borrow().clone())),
-            info: RefCell::new(known.and_then(|entry| entry.info.borrow().clone())),
-            error: RefCell::default(),
-            preparation: RefCell::default(),
-            cli_lease: RefCell::default(),
+            state: RefCell::new(ManagedRemoteState {
+                config,
+                installation: RemoteInstallation::Uninstalled,
+                subscriptions: Vec::new(),
+                integrations: None,
+                known_integrations: known
+                    .as_ref()
+                    .and_then(|state| state.known_integrations.clone()),
+                inventory: known.as_ref().and_then(|state| state.inventory.clone()),
+                info: known.as_ref().and_then(|state| state.info.clone()),
+                error: None,
+                preparation: None,
+                cli_lease: Rc::default(),
+            }),
         }
     }
 
+    fn rotate_lease(&self) {
+        let old = std::mem::take(&mut self.state.borrow_mut().cli_lease);
+        old.cancel();
+    }
+
+    fn cancel_lease(&self) {
+        let lease = self.state.borrow().cli_lease.clone();
+        lease.cancel();
+    }
+
+    fn admitted(&self) -> bool {
+        let state = self.state.borrow();
+        state.config.enabled && state.integrations.is_some()
+    }
+
     fn executor(&self) -> Option<Rc<dyn ManagedRemoteExecutor>> {
-        self.installation.borrow().executor().cloned()
+        self.state.borrow().installation.executor().cloned()
     }
 
     fn link(&self) -> Option<Rc<WebSocketLink>> {
-        self.installation.borrow().link().cloned()
+        self.state.borrow().installation.link().cloned()
     }
 
     fn remote_availability(&self) -> Option<ExecutorAvailability> {
-        self.installation
-            .borrow()
-            .executor()
-            .map(|executor| executor.availability())
+        self.executor().map(|executor| executor.availability())
     }
 }
 
@@ -339,8 +358,9 @@ impl ExecutorManager {
     }
 
     fn revoke_cli_authorizations(&self) {
-        for entry in self.remotes.borrow().values() {
-            entry.cli_lease.replace(Rc::default()).cancel();
+        let entries: Vec<_> = self.remotes.borrow().values().cloned().collect();
+        for entry in entries {
+            entry.rotate_lease();
         }
     }
 
@@ -356,10 +376,11 @@ impl ExecutorManager {
             return self.local.is_ready();
         }
         self.entry(executor_id).is_some_and(|entry| {
-            entry.config.borrow().enabled
-                && entry.preparation.borrow().is_none()
-                && entry.integrations.borrow().is_some()
-                && entry.remote_availability() == Some(ExecutorAvailability::Ready)
+            let published = {
+                let state = entry.state.borrow();
+                state.config.enabled && state.preparation.is_none() && state.integrations.is_some()
+            };
+            published && entry.remote_availability() == Some(ExecutorAvailability::Ready)
         })
     }
 
@@ -451,16 +472,15 @@ impl ExecutorManager {
         if self.disposed.get() || self.quiescing.get() {
             return false;
         }
-        let update = |slot: &RefCell<Option<ExecutorInfo>>| {
-            let mut info = slot.borrow_mut();
+        let update = |info: &mut Option<ExecutorInfo>| {
             let info = info.as_mut().filter(|info| info.instance_id == instance)?;
             Some(std::mem::replace(&mut info.services.script_evaluation, ready) != ready)
         };
         let changed = if executor_id == LOCAL_EXECUTOR_ID {
-            update(&self.local.info)
+            update(&mut self.local.state.borrow_mut().info)
         } else {
             self.entry(executor_id)
-                .and_then(|entry| update(&entry.info))
+                .and_then(|entry| update(&mut entry.state.borrow_mut().info))
         };
         if changed == Some(true) {
             self.changed();
@@ -497,13 +517,20 @@ impl ExecutorManager {
         let supports_scripts = |info: &ExecutorInfo| info.services.script_evaluation;
         if executor_id == LOCAL_EXECUTOR_ID {
             self.local
-                .info
+                .state
                 .borrow()
+                .info
                 .as_ref()
                 .is_some_and(supports_scripts)
         } else {
-            self.entry(executor_id)
-                .is_some_and(|entry| entry.info.borrow().as_ref().is_some_and(supports_scripts))
+            self.entry(executor_id).is_some_and(|entry| {
+                entry
+                    .state
+                    .borrow()
+                    .info
+                    .as_ref()
+                    .is_some_and(supports_scripts)
+            })
         }
     }
 
@@ -547,15 +574,17 @@ impl ExecutorManager {
         self.require_executor(executor_id)?;
         let id = if executor_id == LOCAL_EXECUTOR_ID {
             self.local
-                .info
+                .state
                 .borrow()
+                .info
                 .as_ref()
                 .map(|info| info.instance_id.clone())
         } else {
             self.entry(executor_id).and_then(|entry| {
                 entry
-                    .info
+                    .state
                     .borrow()
+                    .info
                     .as_ref()
                     .map(|info| info.instance_id.clone())
             })
@@ -584,13 +613,14 @@ impl ExecutorManager {
         if executor_id == LOCAL_EXECUTOR_ID {
             return self
                 .local
-                .integrations
+                .state
                 .borrow()
+                .integrations
                 .clone()
                 .ok_or_else(unavailable);
         }
         self.entry(executor_id)
-            .and_then(|entry| entry.integrations.borrow().clone())
+            .and_then(|entry| entry.state.borrow().integrations.clone())
             .ok_or_else(unavailable)
     }
 
@@ -644,7 +674,8 @@ impl ExecutorManager {
 
     pub fn list(&self) -> Vec<ExecutorSnapshot> {
         let availability = self.snapshot_availability(LOCAL_EXECUTOR_ID);
-        let info = self.local.info.borrow();
+        let local_state = self.local.state.borrow();
+        let info = &local_state.info;
         let local_info = info
             .as_ref()
             .filter(|_| availability != ExecutorSnapshotAvailability::Offline);
@@ -662,17 +693,13 @@ impl ExecutorManager {
             bulk: None,
             last_error: match availability {
                 ExecutorSnapshotAvailability::Ready => None,
-                ExecutorSnapshotAvailability::Reconnecting => self.local.error.borrow().clone(),
-                ExecutorSnapshotAvailability::Offline => Some(
-                    self.local
-                        .error
-                        .borrow()
-                        .clone()
-                        .unwrap_or_else(|| ExecutorError {
-                            code: AgentIntegrationErrorCode::UNAVAILABLE.as_str().into(),
-                            message: "Local executor is unavailable".into(),
-                        }),
-                ),
+                ExecutorSnapshotAvailability::Reconnecting => local_state.error.clone(),
+                ExecutorSnapshotAvailability::Offline => {
+                    Some(local_state.error.clone().unwrap_or_else(|| ExecutorError {
+                        code: AgentIntegrationErrorCode::UNAVAILABLE.as_str().into(),
+                        message: "Local executor is unavailable".into(),
+                    }))
+                }
             },
             executor_services: ExecutorServices {
                 files: local_info.is_some(),
@@ -684,10 +711,21 @@ impl ExecutorManager {
                 script_evaluation: local_info.is_some_and(|info| info.services.script_evaluation),
             },
         };
+        drop(local_state);
+        let entries: Vec<_> = self.remotes.borrow().values().cloned().collect();
         std::iter::once(local)
-            .chain(self.remotes.borrow().values().map(|entry| {
-                let config = entry.config.borrow();
-                let info = entry.info.borrow();
+            .chain(entries.into_iter().map(|entry| {
+                let availability = self.snapshot_availability(&entry.id);
+                let bulk = entry
+                    .executor()
+                    .map(|executor| executor.bulk_status())
+                    .unwrap_or(ExecutorBulkStatus {
+                        availability: ExecutorBulkAvailability::Offline,
+                        last_error: None,
+                    });
+                let state = entry.state.borrow();
+                let config = &state.config;
+                let info = &state.info;
                 let services = info.as_ref().map(|info| &info.services);
                 ExecutorSnapshot {
                     id: entry.id.clone(),
@@ -704,17 +742,11 @@ impl ExecutorManager {
                             ExecutorDirection::ControllerConnects
                         }
                     }),
-                    availability: self.snapshot_availability(&entry.id),
+                    availability,
                     project_base_path: info.as_ref().map(|info| info.project_base_path.clone()),
                     instance_id: info.as_ref().map(|info| info.instance_id.clone()),
-                    last_error: entry.error.borrow().clone(),
-                    bulk: Some(entry.installation.borrow().executor().map_or(
-                        ExecutorBulkStatus {
-                            availability: ExecutorBulkAvailability::Offline,
-                            last_error: None,
-                        },
-                        |executor| executor.bulk_status(),
-                    )),
+                    last_error: state.error.clone(),
+                    bulk: Some(bulk),
                     executor_services: ExecutorServices {
                         files: services.is_some_and(|s| s.files),
                         git: services.is_some_and(|s| s.git),
@@ -734,7 +766,8 @@ impl ExecutorManager {
             return None;
         }
         let entry = self.entry(executor_id)?;
-        let config = entry.config.borrow();
+        let state = entry.state.borrow();
+        let config = &state.config;
         if !config.enabled
             || !matches!(
                 config.connection,
@@ -743,6 +776,7 @@ impl ExecutorManager {
         {
             return None;
         }
+        drop(state);
         entry.link().filter(|link| link.accepts_socket())
     }
 
@@ -940,8 +974,9 @@ impl ExecutorManager {
             return Ok(());
         }
         self.cli_dispatcher.borrow_mut().take();
-        for entry in self.remotes.borrow().values() {
-            entry.cli_lease.borrow().cancel();
+        let entries: Vec<_> = self.remotes.borrow().values().cloned().collect();
+        for entry in entries {
+            entry.cancel_lease();
         }
         let manager = self.clone();
         tokio::task::spawn_local(async move {
@@ -981,7 +1016,7 @@ impl ExecutorManager {
         self.quiescing.set(true);
         let remotes: Vec<_> = self.remotes.borrow().values().cloned().collect();
         for entry in remotes {
-            entry.cli_lease.borrow().cancel();
+            entry.cancel_lease();
             let link = entry.link();
             if let Some(link) = link {
                 link.quiesce();
@@ -1000,8 +1035,7 @@ impl ExecutorManager {
             return self.local.holds_calls();
         }
         self.entry(executor_id).is_some_and(|entry| {
-            entry.config.borrow().enabled
-                && entry.integrations.borrow().is_some()
+            entry.admitted()
                 && matches!(
                     entry.remote_availability(),
                     Some(ExecutorAvailability::Reconnecting | ExecutorAvailability::Ready)
@@ -1033,9 +1067,13 @@ impl ExecutorManager {
 
     fn known_integrations(&self, executor_id: &str) -> Option<Integrations> {
         if executor_id == LOCAL_EXECUTOR_ID {
-            return self.local.integrations.borrow().clone();
+            return self.local.state.borrow().integrations.clone();
         }
-        self.entry(executor_id)?.known_integrations.borrow().clone()
+        self.entry(executor_id)?
+            .state
+            .borrow()
+            .known_integrations
+            .clone()
     }
 
     fn is_changing(&self, id: &str) -> bool {
@@ -1140,7 +1178,7 @@ async fn load_integrations(
         if integrations.contains_key(id) {
             return Err(format!("Duplicate agent integration ID: {id}").into());
         }
-        integration.validate_contract(id, AGENT_INTEGRATION_API_VERSION)?;
+        integration.validate_contract(id)?;
         if garcon_js::trim(&integration.descriptor.label).is_empty() {
             return Err(format!("Agent integration {id} has an empty label").into());
         }

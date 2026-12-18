@@ -26,9 +26,9 @@ use garcon_contract::{
 };
 use garcon_interface::{
     domain_error::DomainError,
-    execution_v5::{
-        AgentExecutionContextV5, AgentExecutionHandle, AgentExecutionSubmission,
-        AgentResumeRequestV5, AgentStartRequestV5, WorkflowInputJson,
+    execution::{
+        AgentExecutionContext, AgentExecutionHandle, AgentExecutionResumeRequest,
+        AgentExecutionStartRequest, AgentExecutionSubmission, WorkflowInputJson,
     },
     integration::AgentIntegration,
     producer::AgentRunFailureDetail,
@@ -289,7 +289,7 @@ impl RegisteredTurnRunner {
             if let Some(on_context) = &on_context { on_context(ContextPreparationPhase::StartingAgent)?; }
             let call = sending(&options, deadline);
             let context = self.context(chat, &entry, &options, &selection, &run_id, &integration, lease, call.clone(), submission).await?;
-            let request = AgentStartRequestV5 { context, prompt: outbound_prompt, attachments, carried_context: carryover.context };
+            let request = AgentExecutionStartRequest { context, prompt: outbound_prompt, attachments, carried_context: carryover.context };
             Self::wait_for_dispatch_admission(&options).await?;
             Self::assert_workflow_selection(&options, &integration, &request.context.model)?;
             self.options.endpoints.resolve_endpoint_reference(&selection)?;
@@ -398,7 +398,7 @@ impl RegisteredTurnRunner {
                     submission,
                 )
                 .await?;
-            let request = AgentResumeRequestV5 {
+            let request = AgentExecutionResumeRequest {
                 context,
                 agent_session_id,
                 native_session: entry.native_session,
@@ -584,7 +584,7 @@ impl RegisteredTurnRunner {
         lease: Rc<ProducerLease>,
         call: ExecutorCallOptions,
         submission: Option<Box<AgentExecutionSubmission>>,
-    ) -> ExecutionOperationResult<AgentExecutionContextV5> {
+    ) -> ExecutionOperationResult<AgentExecutionContext> {
         let configuration = execution_configuration(
             &self.options.directory,
             &self.options.endpoints,
@@ -622,7 +622,7 @@ impl RegisteredTurnRunner {
                     point,
                 )?;
         }
-        Ok(AgentExecutionContextV5 {
+        Ok(AgentExecutionContext {
             chat_id: chat.into(),
             project_path: entry.project_path.clone(),
             model: selection.model.clone(),

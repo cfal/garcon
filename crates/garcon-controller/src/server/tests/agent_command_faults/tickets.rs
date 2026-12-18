@@ -24,7 +24,6 @@ use garcon_contract::{
     },
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_ledger::sqlite_operations::LedgerResult;
 use garcon_stores::{
     fault_points::TICKETS_BEFORE_COMMIT,
     tickets::{
@@ -57,10 +56,7 @@ async fn held_ticket_commit_leaves_other_requests_live_and_publishes_after_disco
             options.auth_disabled = true;
             let workspace = PathBuf::from(&options.workspace_dir);
             seed_ticket_chat(&workspace).await;
-            let controller =
-                Controller::start_with_test_hooks(options, None, ControllerTestHooks::default())
-                    .await
-                    .unwrap();
+            let controller = Controller::start_for_test(options).await.unwrap();
             let mut commit = test_fault::hold(
                 TICKETS_BEFORE_COMMIT,
                 &realpath(&workspace).await.unwrap().join("tickets.sqlite"),
@@ -140,7 +136,7 @@ async fn shutdown_keeps_the_workspace_lease_under_an_admitted_private_cli_ticket
             let workspace = PathBuf::from(&options.workspace_dir);
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
             let controller =
-                Controller::start_with_test_hooks(options, None, ControllerTestHooks::default())
+                Controller::start_for_test(options)
                     .await
                     .unwrap();
             let mut commit = test_fault::hold(
@@ -226,7 +222,7 @@ impl AgentCommandNotices for View {
         self.0.probe_existing_pinned(key)
     }
 
-    fn existing_current_view(&self, chat: &str) -> LedgerResult<Option<TranscriptViewId>> {
+    fn existing_current_view(&self, chat: &str) -> ExecutorResult<Option<TranscriptViewId>> {
         self.0.existing_current_view(chat)
     }
 
@@ -235,7 +231,7 @@ impl AgentCommandNotices for View {
         _: &str,
         _: &TranscriptViewId,
         _: AgentCommandNotice,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         panic!("the ticket controller appends ticket notices directly to the ledger")
     }
 }
@@ -255,7 +251,7 @@ impl AgentCommandControl for Delivery {
         _: &str,
         _: ServerControlInput,
         _: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         panic!("ticket commands queue results on the source chat")
     }
 
@@ -264,7 +260,7 @@ impl AgentCommandControl for Delivery {
         chat: &str,
         input: ServerControlInput,
         signal: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         self.lock
             .run_exclusive(&format!("chat:{chat}"), || async {}, None)
             .await?;

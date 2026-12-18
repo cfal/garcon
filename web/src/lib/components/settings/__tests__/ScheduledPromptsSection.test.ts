@@ -261,3 +261,23 @@ describe('ScheduledPromptsSection', () => {
 		expect(onOpenChat).toHaveBeenCalledWith('chat-created');
 	});
 });
+
+it('limits workflow-created tasks to confirmed pause and removal while ordinary tasks stay editable', async () => {
+	const target = { type: 'existing-chat', chatId: '123', busyBehavior: 'skip' } as const;
+	const ordinary = prompt('ordinary', 'Ordinary', target);
+	const restricted = prompt('workflow', 'Workflow', target);
+	const paused = { ...prompt('paused', 'Already paused', target), enabled: false };
+	render(ScheduledPromptsSectionTestHost, {
+		executors: [localExecutor], chats: [], prompts: [ordinary, restricted, paused],
+		workflowPromptIds: [restricted.id, paused.id],
+	});
+	const rows = screen.getAllByRole('article').map(row => within(row));
+	expect(rows[0].getByRole('button', { name: /Edit/ })).toHaveProperty('disabled', false);
+	expect(rows[1].getByRole('button', { name: /Edit/ })).toHaveProperty('disabled', true);
+	expect(rows[2].getByRole('switch')).toHaveProperty('disabled', true);
+	await fireEvent.click(rows[1].getByRole('switch'));
+	const dialog = await screen.findByRole('dialog', { name: 'Workflow-created prompt' });
+	expect(within(dialog).getByText(/cannot edit it or resume it after pausing/)).toBeTruthy();
+	expect(within(dialog).getByRole('button', { name: 'Pause permanently' })).toBeTruthy();
+	expect(within(dialog).getByRole('button', { name: 'Remove prompt' })).toBeTruthy();
+});

@@ -9,7 +9,7 @@ use garcon_js::trim;
 use serde_json::{Map, Value};
 
 use crate::plan_schedule_result::plan_or_schedule_result;
-use crate::report_text::{prefers_report_content, raw_output_text};
+use crate::report_text::{block_text, prefers_report_content, raw_output_text};
 use crate::tool_use_converter::{
     AntigravityToolCall, PlanTitle, antigravity_mcp_arguments, antigravity_tool_name,
     antigravity_tool_result_text, reports_plan_or_schedule,
@@ -20,6 +20,7 @@ pub(crate) struct TrackedCall {
     pub call: AntigravityToolCall,
     pub raw_output: Option<Rc<Opaque>>,
     pub content: Option<Rc<Vec<Value>>>,
+    result_from_content: bool,
     pub content_is_newer: bool,
     pub report_content_is_newer: bool,
 }
@@ -65,7 +66,7 @@ fn is_structured_output(raw: Option<&Value>) -> bool {
 fn join_block_text<'a>(blocks: impl IntoIterator<Item = &'a Value>) -> String {
     blocks
         .into_iter()
-        .filter_map(|block| block.get("content")?.get("text")?.as_str())
+        .map(block_text)
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
@@ -177,9 +178,7 @@ fn agent_work_result(call: &TrackedCall, status: &str) -> Opaque {
     let keep_text = primary == Primary::Metadata || (primary == Primary::Output && distinct);
     let items: Vec<_> = blocks
         .into_iter()
-        .filter(|block| {
-            keep_text || block["type"] != "content" || block["content"]["type"] != "text"
-        })
+        .filter(|block| keep_text || tool_result_text_part(block).is_none())
         .cloned()
         .collect();
     if !items.is_empty() {
@@ -192,6 +191,12 @@ fn agent_work_result(call: &TrackedCall, status: &str) -> Opaque {
         result.insert("raw".to_owned(), Value::from(block_text));
     }
     Value::Object(result).into()
+}
+
+fn output_field(raw: Option<&Value>) -> &str {
+    raw.and_then(|value| value.get("output"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 pub(crate) fn tool_call_result(
@@ -216,22 +221,12 @@ pub(crate) fn tool_call_result(
             None,
         );
     }
-    let output = terminal
-        .get("rawOutput")
-        .and_then(|output| output.get("output"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let fallback;
-    let text = if trim(output).is_empty() {
-        let blocks = if terminal.get("content").is_some_and(Value::is_array) {
-            call.blocks()
-        } else {
-            &[][..]
-        };
-        fallback = join_block_text(blocks);
-        fallback.as_str()
+    let joined;
+    let text = if call.result_from_content {
+        joined = join_block_text(call.blocks());
+        joined.as_str()
     } else {
-        output
+        output_field(call.output())
     };
     let text = antigravity_tool_result_text(name.unwrap_or_default(), text);
     let exit_code = if name == Some("run_command") {
@@ -322,12 +317,19 @@ pub(crate) fn merge_call(
     let (input, raw_input) = merge_arguments(previous, &call, name.as_deref());
     let raw_output = update
         .and_then(|update| update.get("rawOutput"))
-        .filter(|raw| !raw.is_null())
-        .map(|raw| Rc::new(raw.clone().into()))
-        .or_else(|| previous.and_then(|previous| previous.raw_output.clone()));
+        .filter(|raw| !raw.is_null());
     let content = update
         .and_then(|update| update.get("content"))
-        .and_then(Value::as_array)
+        .and_then(Value::as_array);
+    let result_from_content = match (raw_output, content) {
+        (None, None) => previous.is_some_and(|call| call.result_from_content),
+        (_, None) => false,
+        (raw, Some(_)) => trim(output_field(raw)).is_empty(),
+    };
+    let raw_output = raw_output
+        .map(|raw| Rc::new(raw.clone().into()))
+        .or_else(|| previous.and_then(|previous| previous.raw_output.clone()));
+    let content = content
         .map(|content| {
             Rc::new(
                 content
@@ -368,6 +370,7 @@ pub(crate) fn merge_call(
         call,
         raw_output,
         content,
+        result_from_content,
         content_is_newer,
         report_content_is_newer,
     }

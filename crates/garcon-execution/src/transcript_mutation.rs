@@ -6,6 +6,7 @@ use garcon_chats::{
     store::{ChatRegistry, ChatRegistryPatch, RegistryError, ResolvedChat},
 };
 use garcon_contract::chat_clear::ClearChatResponse;
+use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::{
     clear::{
         ClearChatEntry, PromoteClearedView, TranscriptClearExecution, TranscriptClearRegistry,
@@ -14,7 +15,6 @@ use garcon_ledger::{
         NativeHistoryIntegration, ReloadChatEntry, TranscriptReloadIntegrations,
         TranscriptReloadRegistry,
     },
-    sqlite_operations::LedgerResult,
     view_mutation::{ReleaseTranscriptSnapshot, TranscriptMutationExecution},
 };
 
@@ -32,7 +32,7 @@ impl TranscriptMutationRegistry {
         Self(registry)
     }
 
-    fn clear_boundary(&self, chat_id: &str) -> LedgerResult<Option<ResolvedChat>> {
+    fn clear_boundary(&self, chat_id: &str) -> ExecutorResult<Option<ResolvedChat>> {
         self.0
             .update_chat(
                 chat_id,
@@ -44,7 +44,7 @@ impl TranscriptMutationRegistry {
             .map_err(registry_error)
     }
 
-    fn flush(&self) -> LocalBoxFuture<'_, LedgerResult<()>> {
+    fn flush(&self) -> LocalBoxFuture<'_, ExecutorResult<()>> {
         Box::pin(async { self.0.flush().await.map_err(registry_error) })
     }
 }
@@ -59,11 +59,11 @@ impl TranscriptClearRegistry for TranscriptMutationRegistry {
         })
     }
 
-    fn clear_pending_preamble_boundary(&self, chat_id: &str) -> LedgerResult<()> {
+    fn clear_pending_preamble_boundary(&self, chat_id: &str) -> ExecutorResult<()> {
         self.clear_boundary(chat_id).map(|_| ())
     }
 
-    fn flush(&self) -> LocalBoxFuture<'_, LedgerResult<()>> {
+    fn flush(&self) -> LocalBoxFuture<'_, ExecutorResult<()>> {
         Self::flush(self)
     }
 }
@@ -76,13 +76,13 @@ impl TranscriptReloadRegistry for TranscriptMutationRegistry {
     fn clear_pending_preamble_boundary(
         &self,
         chat_id: &str,
-    ) -> LedgerResult<Option<ReloadChatEntry>> {
+    ) -> ExecutorResult<Option<ReloadChatEntry>> {
         Ok(self
             .clear_boundary(chat_id)?
             .map(|updated| reload_entry(updated.entry)))
     }
 
-    fn flush(&self) -> LocalBoxFuture<'_, LedgerResult<()>> {
+    fn flush(&self) -> LocalBoxFuture<'_, ExecutorResult<()>> {
         Self::flush(self)
     }
 }
@@ -117,7 +117,7 @@ impl TranscriptReloadIntegrations for ReloadIntegrations {
         &self,
         agent_id: &str,
         executor_id: Option<&str>,
-    ) -> LedgerResult<NativeHistoryIntegration> {
+    ) -> ExecutorResult<NativeHistoryIntegration> {
         let integration = self.0.require(agent_id, executor_id)?;
         Ok(NativeHistoryIntegration {
             agent_id: integration.descriptor.id.clone(),
@@ -139,7 +139,7 @@ impl TranscriptMutationExecution for TranscriptMutationCoordinator {
     fn reserve_transcript_snapshot(
         &self,
         chat_id: &str,
-    ) -> LedgerResult<ReleaseTranscriptSnapshot> {
+    ) -> ExecutorResult<ReleaseTranscriptSnapshot> {
         let reservation = self.0.reserve_transcript_snapshot(chat_id)?;
         let coordinator = self.0.clone();
         Ok(Box::new(move || {
@@ -150,7 +150,7 @@ impl TranscriptMutationExecution for TranscriptMutationCoordinator {
     fn has_pending_turn_input<'a>(
         &'a self,
         chat_id: &'a str,
-    ) -> LocalBoxFuture<'a, LedgerResult<bool>> {
+    ) -> LocalBoxFuture<'a, ExecutorResult<bool>> {
         Box::pin(async move {
             Ok(has_pending_turn_input(
                 &self.0.read_chat_execution_control(chat_id).await?,
@@ -164,7 +164,7 @@ impl TranscriptClearExecution for TranscriptMutationCoordinator {
         &'a self,
         chat_id: &'a str,
         promote: PromoteClearedView<'a>,
-    ) -> LocalBoxFuture<'a, LedgerResult<ClearChatResponse>> {
+    ) -> LocalBoxFuture<'a, ExecutorResult<ClearChatResponse>> {
         self.0.with_chat_execution_control(chat_id, move |control| {
             Box::pin(ready(promote(has_pending_turn_input(&control))))
         })

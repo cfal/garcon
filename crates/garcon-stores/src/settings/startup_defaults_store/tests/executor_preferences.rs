@@ -19,17 +19,17 @@ async fn executor_specific_paths_and_recents_survive_restart_without_contaminati
     })).await;
     let expected_remote = json!({(EXECUTOR):{"recentPaths":["/remote "],"pinnedPaths":[]}});
     assert_eq!(
-        store.path_settings()["recentProjectPaths"],
+        store.snapshot().paths["recentProjectPaths"],
         json!(["/local "])
     );
-    assert_eq!(store.path_settings()["byExecutor"], expected_remote);
+    assert_eq!(store.snapshot().paths["byExecutor"], expected_remote);
     assert_eq!(store.snapshot().recent_agent_settings.len(), 2);
     let restarted = open(root.path()).await;
     assert_eq!(
-        restarted.path_settings()["recentProjectPaths"],
+        restarted.snapshot().paths["recentProjectPaths"],
         json!(["/local "])
     );
-    assert_eq!(restarted.path_settings()["byExecutor"], expected_remote);
+    assert_eq!(restarted.snapshot().paths["byExecutor"], expected_remote);
     assert_eq!(
         restarted
             .snapshot()
@@ -40,9 +40,9 @@ async fn executor_specific_paths_and_recents_survive_restart_without_contaminati
         [Some(EXECUTOR), None]
     );
     restarted.forget_executor(EXECUTOR).await.unwrap();
-    assert_eq!(restarted.path_settings()["byExecutor"], json!({}));
+    assert_eq!(restarted.snapshot().paths["byExecutor"], json!({}));
     assert_eq!(
-        restarted.path_settings()["recentProjectPaths"],
+        restarted.snapshot().paths["recentProjectPaths"],
         json!(["/local "])
     );
     assert_eq!(restarted.snapshot().recent_agent_settings.len(), 1);
@@ -170,7 +170,7 @@ async fn executor_path_patches_preserve_concurrent_recents_and_other_executors_t
         (EXECUTOR):{"defaultPath":"/remote/default","recentPaths":["/remote/new","/remote/old"],"pinnedPaths":["/remote/pin"]},
         (OTHER):{"recentPaths":[],"pinnedPaths":["/other/pin"]},
     });
-    assert_eq!(store.path_settings()["byExecutor"], expected);
+    assert_eq!(store.snapshot().paths["byExecutor"], expected);
     let invalid = json!({"byExecutor":{(EXECUTOR):{"recentPaths":[]}}});
     let err = store
         .set_path_settings(invalid.as_object().unwrap())
@@ -178,7 +178,7 @@ async fn executor_path_patches_preserve_concurrent_recents_and_other_executors_t
         .unwrap_err();
     assert_eq!(err.to_string(), "Invalid executor project preferences");
     assert_eq!(
-        open(root.path()).await.path_settings()["byExecutor"],
+        open(root.path()).await.snapshot().paths["byExecutor"],
         expected
     );
 }

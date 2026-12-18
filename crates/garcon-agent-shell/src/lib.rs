@@ -28,7 +28,7 @@ use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::{AgentConfigurationValidation, AgentSessionConfiguration},
     host::{AgentEnvironmentReader, AgentHost},
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_history::{
         AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream,
         AgentNativeSessionAccess, AgentNativeSessionReleaseRequest,
@@ -45,30 +45,34 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     catalog::{SHELL_FAMILIES, ShellCatalog, is_notes_mode, require_shell_async},
     execution::ShellExecution,
-    native_store::ShellNativeStore,
+    native_store::{ShellNativeStore, StoreIo},
 };
 
 const ID: &str = "shell";
 
 pub struct ShellIntegration;
 
-impl AgentIntegrationClass for ShellIntegration {
+impl AgentIntegrationDefinition for ShellIntegration {
     fn integration_id(&self) -> &str {
         ID
     }
 
-    fn api_version(&self) -> u64 {
-        AGENT_INTEGRATION_API_VERSION
-    }
-
     fn create(&self, host: AgentHost) -> AgentIntegration {
         let clock: Rc<dyn Clock> = Rc::new(SystemClock);
+        let store =
+            ShellNativeStore::new(host.agent_id.clone(), host.storage.clone(), clock.clone());
+        Self::create_with_store(host, store, clock)
+    }
+}
+
+impl ShellIntegration {
+    fn create_with_store<I: StoreIo>(
+        host: AgentHost,
+        store: ShellNativeStore<I>,
+        clock: Rc<dyn Clock>,
+    ) -> AgentIntegration {
         let new_id: Rc<dyn Fn() -> String> = Rc::new(|| uuid::Uuid::new_v4().to_string());
-        let store = Rc::new(ShellNativeStore::new(
-            host.agent_id,
-            host.storage,
-            clock.clone(),
-        ));
+        let store = Rc::new(store);
         let runtime = Rc::new(ShellExecution::new(
             host.scope.clone(),
             host.logger,
@@ -241,12 +245,12 @@ impl AgentConfigurationValidation for ShellConfigurationValidation {
     }
 }
 
-struct ShellNativeAccess {
-    runtime: Rc<ShellExecution>,
-    store: Rc<ShellNativeStore>,
+struct ShellNativeAccess<I> {
+    runtime: Rc<ShellExecution<I>>,
+    store: Rc<ShellNativeStore<I>>,
 }
 
-impl AgentHistoryImport for ShellNativeAccess {
+impl<I: StoreIo> AgentHistoryImport for ShellNativeAccess<I> {
     fn load(
         &self,
         request: AgentHistoryImportRequest,
@@ -266,7 +270,7 @@ impl AgentHistoryImport for ShellNativeAccess {
 }
 
 #[async_trait(?Send)]
-impl AgentNativeSessionAccess for ShellNativeAccess {
+impl<I: StoreIo> AgentNativeSessionAccess for ShellNativeAccess<I> {
     async fn resolve_native_session(
         &self,
         request: AgentHistoryImportRequest,

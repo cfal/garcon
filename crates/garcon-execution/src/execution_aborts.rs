@@ -5,7 +5,7 @@ use std::{
 };
 
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
-use garcon_interface::{execution_v5::AgentExecutionHandle, resources::ExecutorCallOptions};
+use garcon_interface::{execution::AgentExecutionHandle, resources::ExecutorCallOptions};
 use indexmap::IndexMap;
 use tokio_util::sync::CancellationToken;
 

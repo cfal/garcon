@@ -23,8 +23,7 @@ use garcon_execution::{
     types::ExecutionOperationResult,
 };
 use garcon_interface::{
-    execution::AgentExecutionAdmission,
-    execution_v5::{AgentExecutionHandle, AgentResumeRequestV5},
+    execution::{AgentExecutionAdmission, AgentExecutionHandle, AgentExecutionResumeRequest},
     integration::AgentIntegration,
     producer::{
         AgentEstablishedSession, AgentProducerEvent, AgentProducerNotification,
@@ -62,7 +61,7 @@ const SESSION: &str = "synthetic-current-session";
 
 struct CompactionProbe {
     compaction: Rc<dyn AgentCompaction>,
-    requests: RefCell<Vec<AgentResumeRequestV5>>,
+    requests: RefCell<Vec<AgentExecutionResumeRequest>>,
 }
 
 impl CompactionProbe {
@@ -80,7 +79,7 @@ impl CompactionProbe {
 impl AgentCompaction for CompactionProbe {
     async fn compact(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.requests.borrow_mut().push(request.clone());

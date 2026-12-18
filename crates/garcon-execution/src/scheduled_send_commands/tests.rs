@@ -4,10 +4,10 @@ use futures::future::LocalBoxFuture;
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::queue_state::{QueueEntryKind, QueuePause, QueuePauseKind};
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::OptionalNullable;
 use garcon_ledger::{
     contracts::{TranscriptView, TranscriptViewStatus, transcript_view_id},
-    sqlite_operations::LedgerResult,
     store::TranscriptReadSignal,
     view_reader::TranscriptViewAdoption,
 };
@@ -63,7 +63,7 @@ impl TranscriptViewAdoption for View {
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
         _: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+    ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
         let chat = key.chat_id();
         Box::pin(async move {
             assert_eq!(chat, CHAT);

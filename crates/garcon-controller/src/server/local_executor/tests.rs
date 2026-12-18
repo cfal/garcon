@@ -18,7 +18,10 @@ use tokio::{
 use super::{EXECUTOR_FILE_NAME, SUPERVISION, SupervisionTimings};
 use crate::{
     config::ServerConfig,
-    server::{Controller, ControllerTestHooks, TEST_SHUTDOWN_TIMEOUT, tests::config},
+    server::{
+        Controller, ControllerOptions, LocalExecutorStart,
+        tests::{config, for_test},
+    },
     workspace_lease::acquire_controller_lease,
 };
 
@@ -66,16 +69,15 @@ fn fast(timings: impl FnOnce(&mut SupervisionTimings)) -> SupervisionTimings {
 struct Spawned(UnboundedReceiver<u32>);
 
 impl Spawned {
-    fn hooks(timings: Option<SupervisionTimings>, hold_reap: bool) -> (Self, ControllerTestHooks) {
+    fn managed(config: ServerConfig, timings: SupervisionTimings) -> (Self, ControllerOptions) {
         let (sender, receiver) = unbounded_channel();
-        let hooks = ControllerTestHooks {
-            local_hold_reap: hold_reap,
-            local_timings: timings,
-            local_spawned: Some(sender),
-            shutdown_timeout: Some(TEST_SHUTDOWN_TIMEOUT),
-            ..Default::default()
+        let mut options = for_test(ControllerOptions::new(config));
+        let LocalExecutorStart::Managed(local) = &mut options.local else {
+            panic!("expected managed Local")
         };
-        (Self(receiver), hooks)
+        local.timings = timings;
+        local.on_spawned = Some(sender);
+        (Self(receiver), options)
     }
 
     async fn next(&mut self) -> u32 {
@@ -138,11 +140,9 @@ async fn shutdown_reaps_the_worker_before_it_releases_the_workspace_lease() {
             let config = managed_config(root.path());
             let leased = Leased::of(&config);
             let project = config.project_base_path.clone();
-            let (mut spawned, hooks) = Spawned::hooks(None, false);
-            let closed = hooks.closed.clone();
-            let controller = Controller::start_managed_with_test_hooks(config, hooks)
-                .await
-                .unwrap();
+            let (mut spawned, options) = Spawned::managed(config, SUPERVISION);
+            let closed = options.resources.shutdown_phases.clone().unwrap();
+            let controller = Controller::start_with(options).await.unwrap();
             let pid = spawned.next().await;
             let manager = controller.chats().execution.runtime.manager.clone();
             assert!(manager.is_ready(LOCAL_EXECUTOR_ID));
@@ -223,8 +223,12 @@ async fn an_unconfirmed_worker_exit_keeps_the_workspace_lease() {
                 timings.kill_grace = Duration::from_millis(100);
             });
             let leased = Leased::of(&config);
-            let (mut spawned, hooks) = Spawned::hooks(Some(timings), true);
-            let controller = Controller::start_managed_with_test_hooks(config, hooks)
+            let (mut spawned, mut options) = Spawned::managed(config, timings);
+            let LocalExecutorStart::Managed(local) = &mut options.local else {
+                unreachable!()
+            };
+            local.reaper = super::WorkerReaper(|_| Box::pin(std::future::pending()));
+            let controller = Controller::start_with(options)
                 .await
                 .unwrap();
             let pid = spawned.next().await;
@@ -256,19 +260,16 @@ async fn a_failed_listener_bind_reaps_the_worker_before_the_lease_is_released() 
                 .unwrap();
             config.port = occupied.local_addr().unwrap().port();
             let leased = Leased::of(&config);
-            let (mut spawned, hooks) = Spawned::hooks(None, false);
-            let closed = hooks.closed.clone();
-            let error = Controller::start_managed_with_test_hooks(config, hooks)
-                .await
-                .err()
-                .unwrap();
+            let (mut spawned, options) = Spawned::managed(config, SUPERVISION);
+            let closed = options.resources.shutdown_phases.clone().unwrap();
+            let error = Controller::start_with(options).await.err().unwrap();
             assert!(error.to_string().contains("in use"), "{error}");
             let pid = spawned.next().await;
             assert!(!process_exists(pid));
             assert!(closed.borrow().contains(&"local executor"));
             leased.assert_free().await;
-            let (_spawned, hooks) = Spawned::hooks(None, false);
-            Controller::start_managed_with_test_hooks(managed_config(root.path()), hooks)
+            let (_spawned, options) = Spawned::managed(managed_config(root.path()), SUPERVISION);
+            Controller::start_with(options)
                 .await
                 .unwrap()
                 .shutdown()
@@ -305,11 +306,8 @@ async fn startup_fails_and_reaps_a_worker_that_exits_or_never_connects() {
                 config.workspace_dir = root.path().join("workspace").to_str().unwrap().into();
                 config.executor_binary = Some(shim(root.path(), "worker", body));
                 let leased = Leased::of(&config);
-                let (mut spawned, hooks) = Spawned::hooks(Some(timings), false);
-                let error = Controller::start_managed_with_test_hooks(config, hooks)
-                    .await
-                    .err()
-                    .unwrap();
+                let (mut spawned, options) = Spawned::managed(config, timings);
+                let error = Controller::start_with(options).await.err().unwrap();
                 assert_eq!(error.to_string(), message, "{body}");
                 assert!(!process_exists(spawned.next().await), "{body}");
                 leased.assert_free().await;
@@ -346,8 +344,8 @@ async fn startup_fails_without_a_spawn_for_a_directory_or_a_non_executable_binar
                 let mut config = managed_config(root.path());
                 config.executor_binary = Some(binary.to_str().unwrap().into());
                 let leased = Leased::of(&config);
-                let (mut spawned, hooks) = Spawned::hooks(None, false);
-                let error = Controller::start_managed_with_test_hooks(config, hooks)
+                let (mut spawned, options) = Spawned::managed(config, SUPERVISION);
+                let error = Controller::start_with(options)
                     .await
                     .err()
                     .unwrap();
@@ -368,12 +366,8 @@ async fn an_unversioned_workspace_fails_before_any_worker_starts() {
             let leased = Leased::of(&config);
             std::fs::create_dir_all(&leased.workspace).unwrap();
             std::fs::write(leased.workspace.join("stray.json"), "{}").unwrap();
-            let (mut spawned, hooks) = Spawned::hooks(None, false);
-            assert!(
-                Controller::start_managed_with_test_hooks(config, hooks)
-                    .await
-                    .is_err()
-            );
+            let (mut spawned, options) = Spawned::managed(config, SUPERVISION);
+            assert!(Controller::start_with(options).await.is_err());
             assert!(spawned.0.try_recv().is_err());
             assert!(!leased.workspace.join("agent-data").exists());
             leased.assert_free().await;
@@ -388,10 +382,8 @@ async fn a_zero_delay_respawn_after_a_healthy_exit_keeps_the_replacement() {
             let root = tempfile::tempdir().unwrap();
             let config = managed_config(root.path());
             let timings = fast(|timings| timings.healthy_after = Duration::ZERO);
-            let (mut spawned, hooks) = Spawned::hooks(Some(timings), false);
-            let controller = Controller::start_managed_with_test_hooks(config, hooks)
-                .await
-                .unwrap();
+            let (mut spawned, options) = Spawned::managed(config, timings);
+            let controller = Controller::start_with(options).await.unwrap();
             let manager = controller.chats().execution.runtime.manager.clone();
             let transitions = Rc::new(std::cell::RefCell::new(Vec::new()));
             let _observed = manager.on_availability_changed(Rc::new({
@@ -449,10 +441,8 @@ async fn an_exit_settles_local_before_a_replacement_and_shutdown_ends_the_backof
                 timings.respawn_delays = [Duration::from_secs(60); 4];
                 timings.healthy_after = Duration::from_secs(60);
             });
-            let (mut spawned, hooks) = Spawned::hooks(Some(timings), false);
-            let controller = Controller::start_managed_with_test_hooks(config, hooks)
-                .await
-                .unwrap();
+            let (mut spawned, options) = Spawned::managed(config, timings);
+            let controller = Controller::start_with(options).await.unwrap();
             let manager = controller.chats().execution.runtime.manager.clone();
             kill(spawned.next().await);
             until(|| {
@@ -496,8 +486,8 @@ async fn consecutive_crashes_open_the_circuit_breaker() {
                 ),
             ));
             let timings = fast(|timings| timings.healthy_after = Duration::from_secs(60));
-            let (mut spawned, hooks) = Spawned::hooks(Some(timings), false);
-            let controller = Controller::start_managed_with_test_hooks(config, hooks)
+            let (mut spawned, options) = Spawned::managed(config, timings);
+            let controller = Controller::start_with(options)
                 .await
                 .unwrap();
             let manager = controller.chats().execution.runtime.manager.clone();
@@ -531,11 +521,8 @@ async fn the_link_secret_reaches_the_worker_only_through_stdin() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (mut spawned, hooks) = Spawned::hooks(None, false);
-            let controller =
-                Controller::start_managed_with_test_hooks(managed_config(root.path()), hooks)
-                    .await
-                    .unwrap();
+            let (mut spawned, options) = Spawned::managed(managed_config(root.path()), SUPERVISION);
+            let controller = Controller::start_with(options).await.unwrap();
             let pid = spawned.next().await;
             let secret = controller
                 .resources

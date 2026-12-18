@@ -84,7 +84,9 @@ In **Settings > Server > Executors**, select the terminal icon beside the remote
 | Custom | Allow, deny or inherit each rule from CLI defaults. Scope starts at **This executor only**. |
 | Full | Allows every ordinary CLI operation on **All executors**, including Local. |
 
-In **Custom**, **Start and resume** and **Answer provider permissions** are separate rules. Select **All executors** only when the worker needs other targets. Even **Full** requires a separate [executor management grant](/security/#cli-grants) to reveal connection credentials or assign providers.
+In **Custom**, **Start and resume** lets a worker start a turn on an in-scope chat through `resume-async` with the chat's saved `manualBypass` or `bypassPermissions` mode, even if **Answer provider permissions** and **Control running chats** are denied. Both resume commands also need **Chat metadata** and **Transcripts, search and exports**. **Control running chats** is required for steering and reading receipts. See [resuming through a gateway](/cli/#resuming-through-an-executor-gateway).
+
+Select **All executors** only when the worker needs other targets. Even **Full** requires a separate [executor management grant](/security/#cli-grants) to reveal connection credentials or assign providers.
 
 See [permission boundaries](/permissions/#keep-boundaries-explicit) and [CLI targeting](/cli/#runtime-and-execution-target).
 

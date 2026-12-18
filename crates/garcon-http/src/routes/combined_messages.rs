@@ -1,4 +1,4 @@
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
 use garcon_chats::{
     chat_message_reader::{CaptureResendRead, TranscriptAnchorPageReader},
@@ -24,10 +24,12 @@ use crate::{
     route_error::RouteError,
 };
 
+use super::transcript_history_error::HistoryResponseError;
 use super::{
     chat_messages::transcript_json_response,
     transcript_history_error::{stale_transcript_view, transcript_history_error},
 };
+use garcon_ledger::view_reader::TranscriptHistoryReadError;
 
 #[cfg(test)]
 mod tests;
@@ -77,17 +79,17 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
         .transpose()?;
         let page = deps.reader.anchor_page(&input, &signal).await?;
         if signal.is_cancelled() {
-            return Ok(response(StatusCode::from_u16(499)?, None));
+            return Ok(response(garcon_base::http_error::status_code(499), None));
         }
         if !deps.registry.has_chat(chat_id) {
-            return missing();
+            return missing().map_err(HistoryResponseError::Render);
         }
         if input
             .transcript_view_id
             .as_deref()
             .is_some_and(|view| view != page.transcript_view_id.as_str())
         {
-            return stale_transcript_view();
+            return stale_transcript_view().map_err(HistoryResponseError::Render);
         }
         let resend_candidates = if let Some(read_resend) =
             read_resend.filter(|_| deps.processing.phase(chat_id).is_none())
@@ -112,6 +114,7 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
             resend_candidates,
         })
         .await
+        .map_err(HistoryResponseError::Render)
     };
     let error = match work.await {
         Ok(reply) => return Ok(reply),
@@ -126,8 +129,17 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
     route_failure(error, chat_id, &signal)
 }
 
-fn route_failure(error: Box<dyn Error>, chat_id: &str, signal: &CancellationToken) -> RouteResult {
-    if LedgerError::is_bulk_operation_abandoned(error.as_ref()) {
+fn route_failure(
+    error: HistoryResponseError,
+    chat_id: &str,
+    signal: &CancellationToken,
+) -> RouteResult {
+    if matches!(
+        &error,
+        HistoryResponseError::Read(TranscriptHistoryReadError::Ledger(
+            LedgerError::BulkOperationAbandoned { .. }
+        ))
+    ) {
         return RouteError::envelope(
             StatusCode::SERVICE_UNAVAILABLE,
             ErrorCode::TRANSCRIPT_READ_INTERRUPTED.as_str(),

@@ -4,9 +4,9 @@ use async_trait::async_trait;
 use garcon_base::subscription::Subscription;
 use garcon_contract::chat_types::parse_chat_message;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
-use garcon_interface::execution::AgentRunningSession;
-use garcon_interface::execution_v5::{
-    AgentExecutionKind, AgentResumeRequestV5, AgentStartRequestV5,
+use garcon_interface::execution::{
+    AgentExecutionKind, AgentExecutionResumeRequest, AgentExecutionStartRequest,
+    AgentRunningSession,
 };
 use garcon_interface::producer::{AgentProducedRow, AgentProducerBindRequest, AgentRunOutcome};
 use garcon_interface::resources::{
@@ -71,17 +71,17 @@ struct Execution {
 }
 
 #[async_trait(?Send)]
-impl AgentExecutionV5 for Execution {
+impl AgentExecution for Execution {
     async fn start(
         &self,
-        _: AgentStartRequestV5,
+        _: AgentExecutionStartRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         panic!("the relay takes a captured native launch");
     }
     async fn resume(
         &self,
-        _: AgentResumeRequestV5,
+        _: AgentExecutionResumeRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         panic!("the relay takes a captured native launch");

@@ -111,8 +111,8 @@ async fn assert_failed_start_drains_metadata(
     expected: &str,
 ) {
     let (arm, armed) = oneshot::channel();
-    let resources = ControllerResources::default();
-    let outer_cleanup = resources.test.closed.clone();
+    let mut resources = ControllerResources::default();
+    let outer_cleanup = resources.shutdown_phases.get_or_insert_default().clone();
     let mut startup = tokio::task::spawn_local(Controller::start_with_resources(
         config(root),
         async move |workspace| {

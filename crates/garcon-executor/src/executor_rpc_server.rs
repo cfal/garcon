@@ -6,10 +6,10 @@ use std::rc::{Rc, Weak};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
-use garcon_interface::execution_runtime::{ExecutionRuntimeApi, ExecutorInfo};
-use garcon_interface::execution_v5::{
-    AgentExecutionHandle, AgentResumeRequestV5, AgentStartRequestV5,
+use garcon_interface::execution::{
+    AgentExecutionHandle, AgentExecutionResumeRequest, AgentExecutionStartRequest,
 };
+use garcon_interface::execution_runtime::{ExecutionRuntimeApi, ExecutorInfo};
 use garcon_interface::files::{ExecutionFileEntry, ExecutionFileTarget};
 use garcon_interface::integration::AgentIntegration;
 use garcon_interface::producer::{AgentPermissionRespondRequest, AgentProducerBindRequest};
@@ -21,6 +21,7 @@ use garcon_js::{
 use garcon_link::file_protocol::{decode_file_text, invalid_file_data, validate_file_rpc_request};
 use garcon_link::message_session::SessionError;
 use garcon_link::rpc::{ExecutorRpc, ObserveUndeliveredReply, RpcResult};
+use garcon_link::rpc_admission::RpcAdmissionBudgets;
 use garcon_link::rpc_lane::RpcLane;
 use garcon_link::rpc_protocol::{
     ExecutorDescription, ExecutorRpcRequest, IntegrationManifest, RpcContinuity, RpcMethod,
@@ -53,6 +54,13 @@ impl BulkSession {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct WorkerRpcTasks {
+    pub(crate) handlers: TaskTracker,
+    pub(crate) admission: Rc<RpcAdmissionBudgets>,
+    pub(crate) history_readers: RefCell<HashMap<String, TaskTracker>>,
+}
+
 pub(crate) struct ExecutorRpcServer {
     api: Rc<ExecutorApi>,
     primary: Weak<ExecutorRpc>,
@@ -62,7 +70,7 @@ pub(crate) struct ExecutorRpcServer {
     browser: BrowserRpcServer,
     git: GitRpcServer,
     bulk_sessions: RefCell<HashMap<String, Rc<BulkSession>>>,
-    handlers: TaskTracker,
+    tasks: Rc<WorkerRpcTasks>,
     disposed: Cell<bool>,
     unsubscribe: RefCell<Vec<Subscription>>,
 }
@@ -72,7 +80,7 @@ impl ExecutorRpcServer {
         api: Rc<ExecutorApi>,
         primary: &Rc<ExecutorRpc>,
         relay: Rc<ProducerRelay>,
-        handlers: TaskTracker,
+        tasks: Rc<WorkerRpcTasks>,
     ) -> Rc<Self> {
         let producer_session: ProducerRelaySession = Rc::new({
             let primary = Rc::downgrade(primary);
@@ -95,7 +103,7 @@ impl ExecutorRpcServer {
             primary: Rc::downgrade(primary),
             relay,
             producer_session,
-            handlers,
+            tasks,
             disposed: Cell::new(false),
             unsubscribe: RefCell::default(),
         });
@@ -160,7 +168,7 @@ impl ExecutorRpcServer {
                 ));
             }
             let session = Rc::new(BulkSession {
-                history: Rc::new(HistoryRpcServer::default()),
+                history: Rc::new(HistoryRpcServer::new(self.tasks.clone())),
                 frames: BrowserFrameRoute::new(endpoint),
             });
             self.bulk_sessions
@@ -220,7 +228,7 @@ impl ExecutorRpcServer {
         bulk: Option<&Rc<BulkSession>>,
         observe: ObserveUndeliveredReply,
     ) -> RpcResult {
-        if self.handlers.is_closed() {
+        if self.tasks.handlers.is_closed() {
             return Err(not_dispatched("Worker is shutting down"));
         }
         if signal.is_cancelled()
@@ -230,7 +238,7 @@ impl ExecutorRpcServer {
                 "Worker session retired or request cancelled",
             ));
         }
-        let _admitted = self.handlers.token();
+        let _admitted = self.tasks.handlers.token();
         let method = call.method;
         let request = &call.request;
         match method {
@@ -580,7 +588,8 @@ impl ExecutorRpcServer {
                 }))
             }
             RpcMethod::ExecutionStart => {
-                let request: AgentStartRequestV5 = decode_opaque(request).map_err(invalid)?;
+                let request: AgentExecutionStartRequest =
+                    decode_opaque(request).map_err(invalid)?;
                 let producer_binding = request.context.producer_binding.clone();
                 let run_id = request.context.run_id.clone();
                 reply(
@@ -600,7 +609,8 @@ impl ExecutorRpcServer {
                 )
             }
             RpcMethod::ExecutionResume | RpcMethod::CompactionCompact => {
-                let request: AgentResumeRequestV5 = decode_opaque(request).map_err(invalid)?;
+                let request: AgentExecutionResumeRequest =
+                    decode_opaque(request).map_err(invalid)?;
                 let producer_binding = request.context.producer_binding.clone();
                 let run_id = request.context.run_id.clone();
                 let launch = LaunchRequest {

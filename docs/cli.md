@@ -50,7 +50,7 @@ Common options and environment variables:
 - `GARCON_CURSOR_BINARY`: Cursor Agent CLI override.
 - `CURSOR_API_KEY`: Cursor Agent API key for native sessions.
 - `GARCON_ANTIGRAVITY_BINARY`: Antigravity CLI (`agy`) override; defaults to `agy` on `PATH`.
-- `GARCON_ANTIGRAVITY_AUTH_METHOD`: Antigravity sign-in method: `oauth-personal`, `oauth-business`, `gemini-api-key`, or `agent-platform`. Defaults to `gemini-api-key` when `GEMINI_API_KEY` is set, otherwise `oauth-personal`.
+- `GARCON_ANTIGRAVITY_AUTH_METHOD`: Antigravity sign-in method: `oauth-personal`, `gemini-api-key`, or `agent-platform`. Defaults to `gemini-api-key` when `GEMINI_API_KEY` is set, otherwise `oauth-personal`. `oauth-business` is no longer supported; use `oauth-personal` for enterprise accounts.
 - `GEMINI_API_KEY`: Gemini API key for Antigravity sessions. See [Antigravity](antigravity.md).
 - `GARCON_PI_BINARY` / `PI_BINARY`: Pi executable on this executor. Chat, single queries, and model discovery all use the same override or `pi` on the service's `PATH`. The reference CLI is Pi 1.6.0; Garcon does not install the Pi SDK.
 - `PI_CODING_AGENT_DIR`: Pi's configuration and data directory on this executor (default: `~/.pi/agent`).
@@ -649,7 +649,7 @@ garcon-cli \
   "Implement the validation and run its focused tests."
 ```
 
-Every accepted start or resume prints an exact handle before waiting:
+In plain text, start and resume print the accepted handle before waiting.
 
 ```text
 chat id: 1785337200123456
@@ -682,9 +682,17 @@ Synchronous `start --json` and `resume --json` buffer one versioned document
 until the turn settles. They reuse the matching async acceptance fields and add
 `turnReceipt`; `resume` also reports its title-update outcome. Failed,
 interrupted, and output-unavailable receipts are still printed before the CLI
-returns the same nonzero exit status as plain output. Automation that needs the
-handle immediately should use `start-async --json` or `resume-async --json`,
-then pass the returned chat and turn IDs to `wait --json`.
+returns the same nonzero exit status as plain output.
+
+If polling fails after acceptance on the same controller, synchronous
+`start`, `resume` and prompted `fork` report the accepted `chatId` and
+`turnId` on stderr. JSON stdout stays empty. Interruptions and controller restarts have separate diagnostics.
+Execution may continue. Inspect that exact turn in Garcon or use
+`wait <chat-id> --turn <turn-id> --json` with receipt access before resubmitting.
+
+For an immediate handle use `start-async --json` or `resume-async --json`
+and then `wait --json`. Check the [resume permission rules](#asynchronous-delivery-and-steering)
+first. Switching to asynchronous resume can enable inherited bypass.
 
 New chats created through the CLI receive the `cli` tag. Add repeatable tags with `--tag review --tag delegated`. `--title` sets the chat title.
 
@@ -1232,12 +1240,29 @@ delegation parent, lineage, server instance, and workspace. Garcon bounds
 run/steer race retries and reports ambiguity rather than risking duplicate
 delivery.
 
-On a remote executor's CLI gateway, `resume-async` requires the `Execution`
-grant to start a new turn (inheriting the chat's saved permission mode,
-including saved bypass modes) and the `Control` grant to steer an active turn
-with `--allow-steer`. Synchronous `resume` still requires explicit
-`--permissions` selection before starting a new turn on a chat saved with a
-bypass mode.
+Through an executor gateway, both resume commands first read a one-message
+snapshot. The chat must be in scope and the caller needs **Chat metadata**
+and **Transcripts**. Both then try Run, which requires **Execution** (Start
+and resume), even when the chat is busy.
+
+- `resume-async` inherits the saved permission mode, including `manualBypass`
+  and `bypassPermissions`. An idle chat can start without **Control** (Control
+  running chats) or authority to answer provider permissions.
+- `--allow-steer` changes only busy delivery. Only a definite Run rejection
+  with HTTP 409 `SESSION_BUSY` permits a Steer attempt, which also requires
+  Control. Control alone cannot steer through this command. A denial ends
+  delivery. If the turn ends before Steer, the CLI can retry the original Run.
+- Synchronous same-agent `resume` never steers. On an idle chat saved with
+  either bypass mode, select a supported mode explicitly with `--permissions`
+  or Run returns HTTP 422 `EXPLICIT_BYPASS_REQUIRED`. A fresh forwarded Run
+  on a busy chat returns HTTP 409 `SESSION_BUSY` first. An explicit mode uses
+  the owning executor's catalog and the chat's current ownership epoch.
+- Reading a receipt requires Control, independently of admission. This also
+  applies to synchronous `start` and prompted `fork`. A receipt denial does
+  not cancel an accepted turn.
+
+See the [forwarded operations and grant checks](./executor/cli.md#forwarding-allowlist)
+for individual requests and additional grants such as Maintenance for tags.
 
 Codex's asynchronous questions are conversational messages, not pending
 permissions. In the browser, each inline question can be answered independently

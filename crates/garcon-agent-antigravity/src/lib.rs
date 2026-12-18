@@ -5,6 +5,7 @@ pub mod auth;
 pub mod config;
 mod model_effort;
 pub mod models;
+mod native;
 mod plan_schedule_result;
 mod report_text;
 pub mod run_single_query;
@@ -41,7 +42,7 @@ use garcon_contract::{
 };
 use garcon_interface::{
     host::AgentHost,
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_history::{
         AgentHistoryImportRequest, AgentNativeSessionAccess, AgentNativeSessionReleaseRequest,
     },
@@ -66,29 +67,41 @@ use crate::{
 
 pub(crate) fn antigravity_descriptor() -> AgentDescriptor {
     AgentDescriptor {
-        id: ANTIGRAVITY_AGENT_ID.into(), label: "Antigravity".into(), icon: None,
-        supported_permission_modes: PERMISSION_MODE_VALUES.to_vec(), supported_thinking_modes: ANTIGRAVITY_THINKING_MODES.to_vec(),
-        supports_images: true, supports_project_path_update: false,
-        requires_native_path_for_project_path_update: false, supported_endpoint_protocols: vec![],
+        id: ANTIGRAVITY_AGENT_ID.into(),
+        label: "Antigravity".into(),
+        icon: None,
+        supported_permission_modes: PERMISSION_MODE_VALUES.to_vec(),
+        supported_thinking_modes: ANTIGRAVITY_THINKING_MODES.to_vec(),
+        supports_images: true,
+        supports_project_path_update: false,
+        requires_native_path_for_project_path_update: false,
+        supported_endpoint_protocols: vec![],
         configuration: [
             ("GARCON_ANTIGRAVITY_BINARY", "Antigravity CLI (agy) binary."),
-            ("GARCON_ANTIGRAVITY_AUTH_METHOD", "Antigravity ACP auth method: oauth-personal, oauth-business, gemini-api-key, or agent-platform."),
-            ("GEMINI_API_KEY", "Gemini API key; selects the gemini-api-key auth method unless one is configured."),
-        ].into_iter().map(|(key, description)| AgentConfigurationDescriptor {
-            key: key.into(), source: AgentConfigurationSource::Environment, description: description.into(),
-        }).collect(),
+            (
+                "GARCON_ANTIGRAVITY_AUTH_METHOD",
+                "Antigravity ACP auth method: oauth-personal, gemini-api-key, or agent-platform.",
+            ),
+            (
+                "GEMINI_API_KEY",
+                "Gemini API key; selects the gemini-api-key auth method unless one is configured.",
+            ),
+        ]
+        .into_iter()
+        .map(|(key, description)| AgentConfigurationDescriptor {
+            key: key.into(),
+            source: AgentConfigurationSource::Environment,
+            description: description.into(),
+        })
+        .collect(),
     }
 }
 
 pub struct AntigravityAgentIntegration;
 
-impl AgentIntegrationClass for AntigravityAgentIntegration {
+impl AgentIntegrationDefinition for AntigravityAgentIntegration {
     fn integration_id(&self) -> &str {
         ANTIGRAVITY_AGENT_ID
-    }
-
-    fn api_version(&self) -> u64 {
-        AGENT_INTEGRATION_API_VERSION
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {
@@ -161,6 +174,11 @@ impl AgentIntegrationClass for AntigravityAgentIntegration {
                 }
             })),
         });
+        let sessions = Rc::new(NativeSessions {
+            codec: native_sessions,
+            runtime: runtime.clone(),
+            config: config.clone(),
+        });
         AgentIntegration {
             descriptor: antigravity_descriptor(),
             literal_execution: None,
@@ -175,21 +193,18 @@ impl AgentIntegrationClass for AntigravityAgentIntegration {
             auth: Some(account.auth.clone()),
             commands: None,
             compaction: None,
-            forking: None,
+            forking: Some(sessions.clone()),
             steering: Some(create_agent_steering(
                 producer,
-                Rc::new(Steering(runtime.clone())),
+                Rc::new(Steering(runtime)),
                 new_id,
             )),
             endpoints: None,
             single_query: Some(Rc::new(AntigravitySingleQuery(config))),
-            native_history_import: None,
+            native_history_import: Some(sessions.clone()),
             native_availability: None,
             native_activity: None,
-            native_sessions: Some(Rc::new(NativeSessions {
-                codec: native_sessions,
-                runtime,
-            })),
+            native_sessions: Some(sessions),
             configuration_validation: None,
             session_configuration: Some(execution),
             project_path_updates: None,
@@ -215,6 +230,7 @@ impl RuntimeSteering for Steering {
 struct NativeSessions {
     codec: Rc<PathNativeSessionCodec>,
     runtime: AcpAgentRuntime,
+    config: AntigravityConfig,
 }
 
 impl NativeSessions {

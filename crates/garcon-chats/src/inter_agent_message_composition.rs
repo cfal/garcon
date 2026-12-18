@@ -1,9 +1,9 @@
+use garcon_interface::resources::ExecutorResult;
 use std::{cell::OnceCell, collections::BTreeMap, rc::Rc};
 
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::{chat_id::ChatId, transcript_notice_details::InterAgentMessageResult};
 use garcon_interface::diagnostics::diagnostic_error_code;
-use garcon_ledger::sqlite_operations::LedgerResult;
 use tokio_util::sync::CancellationToken;
 
 use crate::diagnostics::chat_error_input;
@@ -31,7 +31,7 @@ impl InterAgentMessageComposition {
         signal: &CancellationToken,
         check: Rc<dyn Fn() -> bool>,
         guards: &BTreeMap<ChatId, WorkflowMessageCheck>,
-    ) -> LedgerResult<Vec<InterAgentMessageResult>> {
+    ) -> ExecutorResult<Vec<InterAgentMessageResult>> {
         self.send_checked(
             CheckedMessage {
                 origin: CheckedMessageOrigin::Workflow { run_id, guards },
@@ -50,14 +50,14 @@ impl InterAgentMessageComposition {
         request: CheckedMessage<'_>,
         signal: &CancellationToken,
         check: Rc<dyn Fn() -> bool>,
-    ) -> LedgerResult<Vec<InterAgentMessageResult>> {
+    ) -> ExecutorResult<Vec<InterAgentMessageResult>> {
         self.controller
             .get()
             .ok_or("Inter-agent message controller is not initialized")?
             .send_checked(request, signal, check)
             .await
     }
-    pub fn request(&self, input: InterAgentMessageRequest) -> LedgerResult<()> {
+    pub fn request(&self, input: InterAgentMessageRequest) -> ExecutorResult<()> {
         self.controller
             .get()
             .ok_or("Inter-agent message controller is not initialized")?
@@ -77,7 +77,10 @@ impl InterAgentMessageComposition {
         }
     }
 
-    pub fn initialize(&self, mut options: InterAgentMessageControllerOptions) -> LedgerResult<()> {
+    pub fn initialize(
+        &self,
+        mut options: InterAgentMessageControllerOptions,
+    ) -> ExecutorResult<()> {
         options.on_disposition = Some(Rc::new(|source, result| {
             let result = serde_json::to_value(result).unwrap_or_default();
             create_logger("inter-agent-messages").debug(&format!(

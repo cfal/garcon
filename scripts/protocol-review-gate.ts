@@ -36,7 +36,7 @@ export const rustWireFiles = new Set([
     'transcript_notice_details', 'transcript_seed', 'usage', 'user_message_presentation',
   ].map(module => `rust/garcon-contract/src/${module}.rs`),
   ...[
-    'browser', 'cli_updates', 'errors', 'execution', 'execution_runtime', 'execution_v5', 'files', 'git',
+    'browser', 'cli_updates', 'errors', 'execution', 'execution_runtime', 'files', 'git',
     'host', 'integration', 'native_fork', 'native_history', 'producer', 'resources', 'services',
     'terminals', 'transcript', 'usage_history',
   ].map(module => `rust/garcon-interface/src/${module}.rs`),

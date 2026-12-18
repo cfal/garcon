@@ -18,12 +18,10 @@ use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     execution::{
+        AgentExecution, AgentExecutionContext, AgentExecutionHandle, AgentExecutionKind,
+        AgentExecutionResumeRequest, AgentExecutionStartRequest,
         AgentPrepareProjectPathUpdateRequest, AgentPreparedProjectPathUpdate,
         AgentProjectPathUpdates, AgentRunningSession,
-    },
-    execution_v5::{
-        AgentExecutionContextV5, AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5,
-        AgentResumeRequestV5, AgentStartRequestV5,
     },
     host::{AgentApiProviderReader, AgentHost},
     integration::AgentIntegration,
@@ -191,17 +189,17 @@ impl Provider {
 }
 
 #[async_trait(?Send)]
-impl AgentExecutionV5 for Provider {
+impl AgentExecution for Provider {
     async fn start(
         &self,
-        _: AgentStartRequestV5,
+        _: AgentExecutionStartRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.launch(options).await
     }
     async fn resume(
         &self,
-        _: AgentResumeRequestV5,
+        _: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.launch(options).await
@@ -243,7 +241,7 @@ impl AgentExecutionV5 for Provider {
 impl AgentCompaction for Provider {
     async fn compact(
         &self,
-        _: AgentResumeRequestV5,
+        _: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.launch(options).await
@@ -425,7 +423,7 @@ pub(crate) async fn context(
     integration: &AgentIntegration,
     project: &str,
     run: &str,
-) -> AgentExecutionContextV5 {
+) -> AgentExecutionContext {
     context_for_chat(integration, project, CHAT, run).await
 }
 
@@ -434,7 +432,7 @@ pub(crate) async fn context_for_chat(
     project: &str,
     chat_id: &str,
     run: &str,
-) -> AgentExecutionContextV5 {
+) -> AgentExecutionContext {
     integration.producers.install_fixture_consumer();
     let context = unbound_context(integration, project, chat_id, run);
     integration
@@ -456,13 +454,13 @@ pub(crate) fn unbound_context(
     project: &str,
     chat_id: &str,
     run: &str,
-) -> AgentExecutionContextV5 {
+) -> AgentExecutionContext {
     let producer_binding = AgentResourceRef {
         scope: integration.producers.scope().unwrap(),
         kind: AgentProducerBindingKind::Producer,
         id: format!("binding-{run}"),
     };
-    AgentExecutionContextV5 {
+    AgentExecutionContext {
         chat_id: chat_id.into(),
         project_path: project.into(),
         model: "fixture".into(),
@@ -476,8 +474,8 @@ pub(crate) fn unbound_context(
     }
 }
 
-pub(crate) fn resume(context: AgentExecutionContextV5) -> AgentResumeRequestV5 {
-    AgentResumeRequestV5 {
+pub(crate) fn resume(context: AgentExecutionContext) -> AgentExecutionResumeRequest {
+    AgentExecutionResumeRequest {
         context,
         agent_session_id: session().agent_session_id,
         native_session: None,
@@ -486,8 +484,8 @@ pub(crate) fn resume(context: AgentExecutionContextV5) -> AgentResumeRequestV5 {
     }
 }
 
-pub(crate) fn start(context: AgentExecutionContextV5) -> AgentStartRequestV5 {
-    AgentStartRequestV5 {
+pub(crate) fn start(context: AgentExecutionContext) -> AgentExecutionStartRequest {
+    AgentExecutionStartRequest {
         context,
         prompt: "Synthetic input".into(),
         attachments: vec![],

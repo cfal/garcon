@@ -219,6 +219,7 @@ async fn fixture(
             native_seed_receipt: None,
             settings,
         },
+        at_user_input: false,
         provider_meta: Some(json!({"lineNumber":2,"withinSourceOrdinal":0}).into()),
     };
     (evidence, options, request)
@@ -624,6 +625,22 @@ async fn verifies_the_semantic_digest_of_the_materialized_prefix() {
             assert!(!target.exists());
         }
     }
+}
+
+#[tokio::test]
+async fn rejects_an_uncorrelated_prompt_before_resolving_native_history() {
+    let root = tempfile::tempdir().unwrap();
+    let (evidence, options, mut request) = fixture(root.path()).await;
+    evidence.resolve_stored.set(true);
+    request.source.native_session = None;
+    request.at_user_input = true;
+    request.provider_meta = Some(json!({}).into());
+    let fork = create_jsonl_native_forking(options);
+    let error = fork.fork(request, None).await.unwrap_err();
+    let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
+    assert_eq!(error.details, missing_native_point().details);
+    assert!(error.retryable);
+    assert!(evidence.resolutions.borrow().is_empty());
 }
 
 #[tokio::test]

@@ -448,7 +448,6 @@
 	});
 
 	function handlePageHide() {
-		readReceiptOutbox.flushNow();
 		terminals.authChanged(false);
 		terminalIdentity.destroy();
 	}

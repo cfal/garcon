@@ -6,7 +6,7 @@ use crate::{
     contracts::{LedgerRow, TranscriptView},
     directories::LedgerFormat,
     ledger_v4::{corrupt_storage, current_session_ordinal, lookup_row},
-    sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
+    sqlite_operations::{StorageError, bind_ordinal, read_stored_row},
 };
 
 pub(crate) const SESSION_INDEX_SQL: &str = "
@@ -24,7 +24,7 @@ pub(crate) const CURRENT_SESSION_QUERY_SQL: &str = "
 pub(crate) fn find_current_session(
     database: LedgerDatabase<'_>,
     view: &TranscriptView,
-) -> LedgerResult<Option<LedgerRow>> {
+) -> Result<Option<LedgerRow>, StorageError> {
     let db = database.db;
     let row = if database.format == LedgerFormat::V4 {
         lookup_row(database, view.view_id.as_str(), |seq| {
@@ -34,22 +34,24 @@ pub(crate) fn find_current_session(
         find_legacy_session(database, view)?
     };
     if row.as_ref().is_some_and(|row| row.kind != "session") {
-        return Err(corrupt_storage("Transcript session lookup names a non-session row").into());
+        return Err(corrupt_storage(
+            "Transcript session lookup names a non-session row",
+        ));
     }
     row.as_ref()
         .map(decode_stored_ledger_row)
         .transpose()
-        .map_err(as_error)
+        .map_err(StorageError::Undecodable)
 }
 
 fn find_legacy_session(
     database: LedgerDatabase<'_>,
     view: &TranscriptView,
-) -> LedgerResult<Option<crate::codec::StoredLedgerRow>> {
+) -> Result<Option<crate::codec::StoredLedgerRow>, StorageError> {
     database
         .db
         .prepare_cached(CURRENT_SESSION_QUERY_SQL)
-        .map_err(as_error)?
+        .map_err(StorageError::sqlite)?
         .query_row(
             params![
                 view.view_id.as_str(),
@@ -58,5 +60,5 @@ fn find_legacy_session(
             read_stored_row,
         )
         .optional()
-        .map_err(as_error)
+        .map_err(StorageError::sqlite)
 }

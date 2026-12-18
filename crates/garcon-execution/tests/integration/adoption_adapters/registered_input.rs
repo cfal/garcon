@@ -16,13 +16,13 @@ use garcon_execution::{
     registered_input::{InputPreambleSelection, RegisteredInputTranscript},
     types::{ExecutionOperationResult, UserInputAdmissionOptions, UserInputCommandType},
 };
+use garcon_interface::resources::ExecutorResult;
 use garcon_interface::{
     diagnostics::error_metadata, domain_error::as_domain_error, services::AgentLiteralExecution,
 };
 use garcon_ledger::{
     contracts::{LedgerRowData, TranscriptView, transcript_view_id},
     service::TranscriptLedgerService,
-    sqlite_operations::LedgerResult,
     store::{InitializeViewInput, LedgerPin, TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
 };
@@ -50,7 +50,7 @@ impl TranscriptViewAdoption for Adoption {
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
         _: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+    ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
         Box::pin(async {
             self.1.borrow_mut().push("adopt");
             let pin = self

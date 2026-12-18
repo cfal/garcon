@@ -32,8 +32,7 @@ pub(crate) enum LocalExecutorStart {
 pub(crate) struct LocalExecutorOptions {
     pub(crate) timings: SupervisionTimings,
     pub(crate) on_spawned: Option<UnboundedSender<u32>>,
-    #[cfg(test)]
-    pub(crate) hold_reap: bool,
+    pub(super) reaper: super::local_executor::WorkerReaper,
 }
 
 impl Default for LocalExecutorOptions {
@@ -41,8 +40,7 @@ impl Default for LocalExecutorOptions {
         Self {
             timings: SUPERVISION,
             on_spawned: None,
-            #[cfg(test)]
-            hold_reap: false,
+            reaper: Default::default(),
         }
     }
 }

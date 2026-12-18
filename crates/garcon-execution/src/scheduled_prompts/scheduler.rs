@@ -29,11 +29,11 @@ use garcon_contract::{
         ReorderScheduledPromptsRequest, ScheduleForChatFirstRun, ScheduleForChatRequest,
         ScheduledPrompt, ScheduledPromptDefinitionInput, ScheduledPromptExecutionSelection,
         ScheduledPromptRunLogEntry, ScheduledPromptRunOutcome, ScheduledPromptSchedule,
-        ScheduledPromptScheduleInput, ScheduledPromptTarget, ScheduledPromptsInvalidationReason,
-        ScheduledPromptsSnapshot, SetScheduledPromptEnabledRequest, has_leading_slash_command,
-        is_minute_aligned_iso, is_scheduled_prompt_interval_minutes,
-        normalize_scheduled_prompt_definition_input, scheduled_prompt_fits_rendered_limit,
-        scheduled_prompt_selection_matches,
+        ScheduledPromptScheduleInput, ScheduledPromptTarget, ScheduledPromptsDetails,
+        ScheduledPromptsInvalidationReason, ScheduledPromptsSnapshot, ScheduledPromptsSummary,
+        SetScheduledPromptEnabledRequest, has_leading_slash_command, is_minute_aligned_iso,
+        is_scheduled_prompt_interval_minutes, normalize_scheduled_prompt_definition_input,
+        scheduled_prompt_fits_rendered_limit, scheduled_prompt_selection_matches,
     },
 };
 use garcon_interface::{domain_error::as_domain_error, resources::ExecutorResult};
@@ -317,6 +317,35 @@ impl ScheduledPromptScheduler {
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
         self.read_after_reconciliation_checked(check, || self.snapshot())
             .await
+    }
+
+    pub async fn summary_after_reconciliation_checked(
+        self: &Rc<Self>,
+        check: impl Fn() -> ExecutorResult<()>,
+    ) -> ExecutorResult<ScheduledPromptsSummary> {
+        Ok(self
+            .read_after_reconciliation_checked(check, || self.deps.store.summary())
+            .await??)
+    }
+
+    pub async fn details_after_reconciliation_checked(
+        self: &Rc<Self>,
+        check: impl Fn() -> ExecutorResult<()>,
+    ) -> ExecutorResult<ScheduledPromptsDetails> {
+        self.read_after_reconciliation_checked(check, || {
+            let snapshot = self.snapshot();
+            let workflow_prompt_ids = snapshot
+                .prompts
+                .iter()
+                .filter(|prompt| self.deps.store.has_workflow_prompt(&prompt.id))
+                .map(|prompt| prompt.id.clone())
+                .collect();
+            ScheduledPromptsDetails {
+                snapshot,
+                workflow_prompt_ids,
+            }
+        })
+        .await
     }
 
     pub async fn chat_index_after_reconciliation_checked(

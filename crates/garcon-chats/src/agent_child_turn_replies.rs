@@ -1,3 +1,4 @@
+use garcon_interface::resources::ExecutorResult;
 use std::{future::Future, rc::Rc};
 
 use futures::future::LocalBoxFuture;
@@ -14,7 +15,6 @@ use garcon_contract::{
     },
     garcon_command_results::AgentCommandOutcomeNoticeDetail,
 };
-use garcon_ledger::sqlite_operations::LedgerResult;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent_command_replies::{
@@ -39,7 +39,7 @@ pub trait ChildTurnTerminals {
         chat_id: &str,
         turn_id: &str,
         signal: CancellationToken,
-    ) -> LocalBoxFuture<'static, LedgerResult<Option<ChildTurnReceipt>>>;
+    ) -> LocalBoxFuture<'static, ExecutorResult<Option<ChildTurnReceipt>>>;
 }
 
 #[derive(Clone)]
@@ -65,7 +65,7 @@ impl AgentChildTurnReplies {
     pub fn launch_child<F, Fut>(&self, source: AgentCommandSource, admit: F)
     where
         F: FnOnce(ReplyAttempt) -> Fut + 'static,
-        Fut: Future<Output = LedgerResult<Option<ChildAdmission>>> + 'static,
+        Fut: Future<Output = ExecutorResult<Option<ChildAdmission>>> + 'static,
     {
         let child = self.clone();
         let address = ReplySource::Request(source.clone());
@@ -163,7 +163,7 @@ impl AgentChildTurnReplies {
             chat_id.clone(),
         );
         Some(Box::pin(async move {
-            let terminal: LedgerResult<AgentChildOutcomeNoticeDetail> = async {
+            let terminal: ExecutorResult<AgentChildOutcomeNoticeDetail> = async {
                 let outcome = terminal_outcome(pending.await?, chat_id);
                 let base = match &mut detail {
                     AgentChildOutcomeNoticeDetail::AgentStartOutcome(base)

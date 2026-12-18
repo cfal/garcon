@@ -3,6 +3,7 @@ use garcon_contract::{
     garcon_command_rejection::{GarconCommandRejection, parse_garcon_command_rejection},
     settings::AgentCommandsFeatureSettings,
 };
+use garcon_interface::resources::ExecutorResult;
 
 use super::*;
 
@@ -19,7 +20,7 @@ impl AgentCommandControl for RejectionControl {
         _: &str,
         _: ServerControlInput,
         _: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         panic!("parse rejections use the queue control path")
     }
 
@@ -28,7 +29,7 @@ impl AgentCommandControl for RejectionControl {
         chat_id: &str,
         input: ServerControlInput,
         signal: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         self.lock
             .run_exclusive(&format!("chat:{chat_id}"), || async {}, Some(signal))
             .await?;

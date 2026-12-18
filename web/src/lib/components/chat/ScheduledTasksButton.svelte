@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { TRAY_ACTION_BUTTON_CLASS } from '$lib/chat/composer/composer-status-bar';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import Plus from '@lucide/svelte/icons/plus';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -10,13 +10,12 @@
 	import { getAppShell, getChatSessions, getMinuteClock, getScheduledPrompts } from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
 	import { recurringCadenceLabel, scheduledInstantLabel, scheduledPromptTitle } from '$lib/scheduling/schedule-labels';
-	import type { ScheduledPrompt } from '$shared/scheduled-prompts';
 
-	let { chatId, tasks, draft, isMobile, compact = false, enabledCount }: {
+	let { chatId, totalCount, draft, isMobile, compact = false, enabledCount }: {
 		compact?: boolean;
-		enabledCount?: number;
+		enabledCount: number;
 		chatId: string;
-		tasks: readonly ScheduledPrompt[];
+		totalCount: number;
 		draft: boolean;
 		isMobile: boolean;
 	} = $props();
@@ -34,11 +33,16 @@
 	let query = $state('');
 	let selectedId = $state<string | null>(null);
 	let restoreFocus = false;
+	let awaitingSearch = false;
 	let generation = 0;
 	const open = $derived(owner?.chatId === chatId && owner.mobile === isMobile);
-	const enabled = $derived(enabledCount ?? tasks.filter((task) => task.enabled).length);
+	const tasks = $derived(open ? prompts.promptsByChatId.get(chatId) ?? [] : []);
+	const waitingForTasks = $derived(!prompts.hasLoaded || (prompts.detailsStale && !tasks.length));
+	$effect(() => {
+		if (open && !draft) return untrack(() => prompts.watchDetails());
+	});
 	const counts = $derived(m.chat_scheduled_tasks_counts({
-		enabled, paused: tasks.length - enabled, total: tasks.length,
+		enabled: enabledCount, paused: totalCount - enabledCount, total: totalCount,
 	}));
 	const rows = $derived(open ? tasks.map((task) => ({
 		task, title: task.name ?? scheduledPromptTitle(task.prompt),
@@ -55,6 +59,12 @@
 		if (owner && !open) close();
 	});
 	$effect(() => {
+		if (open && input && awaitingSearch) {
+			awaitingSearch = false;
+			input.focus({ preventScroll: true });
+		}
+	});
+	$effect(() => {
 		if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
 	});
 
@@ -66,6 +76,7 @@
 
 	function changeOpen(next: boolean) {
 		generation++;
+		awaitingSearch = false;
 		restoreFocus = !next && open;
 		owner = next ? { chatId, mobile: isMobile } : null;
 		query = '';
@@ -87,7 +98,7 @@
 	}
 
 	async function choose(taskId: string | null) {
-		if (!open || draft || !prompts.hasLoaded || !trigger) return;
+		if (!open || draft || !prompts.hasLoaded || prompts.detailsStale || !trigger) return;
 		const origin = trigger;
 		const source = chatId;
 		const mobile = isMobile;
@@ -96,7 +107,7 @@
 		const token = generation;
 		await tick();
 		if (generation !== token || source !== chatId || mobile !== isMobile) return;
-		if (origin !== trigger || !origin.isConnected || !sessions.hasChat(source) || sessions.isDraft(source)) {
+		if (prompts.detailsStale || origin !== trigger || !origin.isConnected || !sessions.hasChat(source) || sessions.isDraft(source)) {
 			returnFocus();
 			return;
 		}
@@ -109,7 +120,8 @@
 			returnFocus();
 			return;
 		}
-		appShell.openScheduledPromptEditor({ kind: 'edit', initialPrompt: task }, returnFocus);
+		const kind = prompts.isWorkflowPrompt(task.id) ? 'workflow-prompt' : 'edit';
+		appShell.openScheduledPromptEditor({ kind, initialPrompt: task }, returnFocus);
 	}
 
 	function keydown(event: KeyboardEvent) {
@@ -126,7 +138,10 @@
 	}
 
 	function focusSearch(event: Event) {
-		if (!input) return;
+		if (!input) {
+			awaitingSearch = waitingForTasks && !draft;
+			return;
+		}
 		event.preventDefault();
 		input.focus({ preventScroll: true });
 	}
@@ -148,7 +163,7 @@
 				</Button>
 			</div>
 		{/if}
-		{#if !prompts.hasLoaded}
+		{#if waitingForTasks}
 			{#if !prompts.error}<p role="status" class="p-2 text-sm">{m.scheduled_prompts_loading()}</p>{/if}
 		{:else if !tasks.length}
 			<p role="status" class="p-2 text-sm text-muted-foreground">{m.chat_scheduled_tasks_none()}</p>
@@ -176,6 +191,7 @@
 							type="button"
 							role="option"
 							id={uid + '-' + task.id}
+							disabled={prompts.detailsStale}
 							aria-selected={selected?.task.id === task.id}
 							tabindex="-1"
 							onclick={() => choose(task.id)}
@@ -186,6 +202,9 @@
 							<span class="block text-xs text-muted-foreground">
 								{cadence} · {task.enabled ? scheduledInstantLabel(task.schedule.nextRunAt, clock.currentTime) : m.scheduled_prompts_paused()}
 							</span>
+							{#if prompts.isWorkflowPrompt(task.id)}
+								<span class="block text-xs text-muted-foreground">{m.scheduled_prompts_workflow_restriction()}</span>
+							{/if}
 						</button>
 						{#snippet failed()}<p class="text-sm text-destructive">{m.scheduled_prompts_row_error()}</p>{/snippet}
 					</svelte:boundary>
@@ -194,7 +213,7 @@
 			{#if !matches.length}<p role="status" class="p-2 text-sm">{m.chat_scheduled_tasks_no_matches()}</p>{/if}
 		{/if}
 	{/if}
-	<Button class="shrink-0" disabled={draft || !prompts.hasLoaded} onclick={() => choose(null)}>
+	<Button class="shrink-0" disabled={draft || !prompts.hasLoaded || prompts.detailsStale} onclick={() => choose(null)}>
 		<Plus class="size-4" />{m.chat_scheduled_tasks_create()}
 	</Button>
 {/snippet}
@@ -208,9 +227,9 @@
 		aria-label={m.chat_scheduled_tasks()}
 		aria-describedby={uid + '-count'}
 		title={counts}
-		class="{TRAY_ACTION_BUTTON_CLASS} {compact || !enabled ? 'w-[32px]' : 'px-1.5'} shrink-0 gap-1 tabular-nums"
+		class="{TRAY_ACTION_BUTTON_CLASS} {compact || !enabledCount ? 'w-[32px]' : 'px-1.5'} shrink-0 gap-1 tabular-nums"
 	>
-		<CalendarClock class="size-3.5" />{#if enabled > 0 && !compact}<span>{enabled}</span>{/if}
+		<CalendarClock class="size-3.5" />{#if enabledCount > 0 && !compact}<span>{enabledCount}</span>{/if}
 	</Trigger>
 	{#if isMobile}
 		<Dialog.Content

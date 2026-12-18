@@ -7,7 +7,6 @@ use garcon_contract::{
 };
 use garcon_interface::{
     execution::*,
-    execution_v5::*,
     services::*,
     transcript::{AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
@@ -42,8 +41,8 @@ struct ConfigureSession {
 #[test]
 fn execution_dtos_round_trip_bun_json() {
     let lines = fixtures();
-    round_trip::<AgentStartRequestV5>(&lines[0]);
-    round_trip::<AgentResumeRequestV5>(&lines[1]);
+    round_trip::<AgentExecutionStartRequest>(&lines[0]);
+    round_trip::<AgentExecutionResumeRequest>(&lines[1]);
     round_trip::<AgentExecutionHandle>(&lines[2]);
     round_trip::<Vec<AgentRunningSession>>(&lines[3]);
 }
@@ -114,12 +113,12 @@ fn start_with_workflow_input(workflow_input: serde_json::Value) -> String {
 fn workflow_input_json_rides_the_fresh_start_submission_and_is_omitted_when_absent() {
     let record = r#"{"note":"$(touch pwned) `id`; ' \" \\","count":2,"nested":{"ok":true}}"#;
     let wire = start_with_workflow_input(record.into());
-    round_trip::<AgentStartRequestV5>(&wire);
-    let start = from_str::<AgentStartRequestV5>(&wire).unwrap();
+    round_trip::<AgentExecutionStartRequest>(&wire);
+    let start = from_str::<AgentExecutionStartRequest>(&wire).unwrap();
     let submission = start.context.submission.unwrap();
     assert_eq!(submission.workflow_input_json.unwrap().as_str(), record);
 
-    let ordinary = from_str::<AgentStartRequestV5>(&fixtures()[0]).unwrap();
+    let ordinary = from_str::<AgentExecutionStartRequest>(&fixtures()[0]).unwrap();
     assert_eq!(
         ordinary.context.submission.unwrap().workflow_input_json,
         None
@@ -186,9 +185,10 @@ fn decoding_refuses_an_invalid_or_oversized_workflow_input_with_its_diagnosis() 
         ("{".into(), "Workflow input JSON is not well-formed"),
         (serde_json::json!({ "text": "x" }), "invalid type"),
     ] {
-        let error = from_str::<AgentStartRequestV5>(&start_with_workflow_input(workflow_input))
-            .unwrap_err()
-            .to_string();
+        let error =
+            from_str::<AgentExecutionStartRequest>(&start_with_workflow_input(workflow_input))
+                .unwrap_err()
+                .to_string();
         assert!(error.contains(diagnosis), "{error}");
     }
 }

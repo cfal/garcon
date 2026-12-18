@@ -15,7 +15,7 @@ test('every curated wire source names an existing module', () => {
 });
 
 test('guards Rust integration contracts without guarding crate glue or test support', () => {
-  for (const module of ['cli_updates', 'errors', 'execution', 'execution_runtime', 'execution_v5',
+  for (const module of ['cli_updates', 'errors', 'execution', 'execution_runtime',
     'files', 'git', 'host', 'integration', 'native_fork', 'native_history', 'producer', 'resources',
     'services', 'terminals', 'transcript', 'usage_history']) {
     const file = `rust/garcon-interface/src/${module}.rs`;

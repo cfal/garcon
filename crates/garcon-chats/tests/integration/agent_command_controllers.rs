@@ -65,6 +65,7 @@ use garcon_contract::{
     },
     start_selection::{ResolvedModelSelection, ResolvedStartSelection, StartSelectionError},
 };
+use garcon_interface::resources::ExecutorResult;
 use garcon_interface::{
     domain_error::DomainError,
     producer::{AgentProducedRow, AgentProducerEvent},
@@ -77,7 +78,6 @@ use garcon_ledger::{
         TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService,
         TranscriptLedgerServiceOptions,
     },
-    sqlite_operations::LedgerResult,
     store::{
         InitializeViewInput, LedgerKey, LedgerPin, TranscriptLedgerStore,
         TranscriptLedgerStoreOptions, WritablePinError,
@@ -216,7 +216,7 @@ impl AgentCommandNotices for Fixture {
         Box::pin(std::future::ready(Ok(None)))
     }
 
-    fn existing_current_view(&self, _: &str) -> LedgerResult<Option<TranscriptViewId>> {
+    fn existing_current_view(&self, _: &str) -> ExecutorResult<Option<TranscriptViewId>> {
         Ok(Some(transcript_view_id(if self.next_view.get() {
             NEXT_VIEW
         } else {
@@ -228,7 +228,7 @@ impl AgentCommandNotices for Fixture {
         chat: &str,
         view: &TranscriptViewId,
         notice: AgentCommandNotice,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         if chat == TARGET && self.target_receipt_failure.get() {
             return Err("Synthetic target receipt failure".into());
         }
@@ -244,7 +244,7 @@ impl AgentCommandControl for Fixture {
         _: &str,
         input: ServerControlInput,
         _: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         self.control.borrow_mut().push(input);
         Ok(ServerControlDisposition::Delivered)
     }
@@ -253,7 +253,7 @@ impl AgentCommandControl for Fixture {
         _: &str,
         _: ServerControlInput,
         _: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         panic!("unexpected queue")
     }
 }
@@ -265,7 +265,7 @@ impl InterAgentMessageAdoption for Fixture {
         chat: &str,
         _: Option<&garcon_ledger::store::LedgerKey>,
         _: &CancellationToken,
-    ) -> LedgerResult<TranscriptViewId> {
+    ) -> ExecutorResult<TranscriptViewId> {
         self.message_adoptions.update(|count| count + 1);
         if chat == TARGET && self.target_adoption_failure.get() {
             return Err("Synthetic target adoption failure".into());
@@ -286,7 +286,7 @@ impl InterAgentMessageExecution for Fixture {
         input: ServerControlInput,
         signal: &CancellationToken,
         deadline: f64,
-    ) -> LedgerResult<InterAgentControlOffer> {
+    ) -> ExecutorResult<InterAgentControlOffer> {
         assert!(deadline.is_finite());
         self.message_deadline.set(Some(deadline));
         self.control.borrow_mut().push(input);
@@ -324,7 +324,7 @@ impl InterAgentMessageExecution for Fixture {
         chat: &str,
         input: ServerControlInput,
         _: &CancellationToken,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         self.message_queued_targets.borrow_mut().push(chat.into());
         self.control.borrow_mut().push(input);
         Ok(())
@@ -949,7 +949,7 @@ impl AgentCommandScheduler for Fixture {
 }
 
 impl AgentTicketCommands for Fixture {
-    fn request(&self, _: AgentCommandSource, _: GarconTicketCommand) -> LedgerResult<()> {
+    fn request(&self, _: AgentCommandSource, _: GarconTicketCommand) -> ExecutorResult<()> {
         panic!("unexpected ticket command")
     }
     fn discard_source(&self, _: &str) {}
@@ -1073,7 +1073,7 @@ impl ChatIdDiscoveryExecution for Fixture {
         content: String,
         _: CancellationToken,
         on_control_run: Rc<dyn Fn(String)>,
-    ) -> LedgerResult<LocalBoxFuture<'static, LedgerResult<()>>> {
+    ) -> ExecutorResult<LocalBoxFuture<'static, ExecutorResult<()>>> {
         assert_eq!(request.chat_id, id(SOURCE));
         assert_eq!(
             content,
@@ -1203,7 +1203,7 @@ impl ChildTurnTerminals for Fixture {
         _: &str,
         _: &str,
         _: CancellationToken,
-    ) -> LocalBoxFuture<'static, LedgerResult<Option<ChildTurnReceipt>>> {
+    ) -> LocalBoxFuture<'static, ExecutorResult<Option<ChildTurnReceipt>>> {
         panic!("unexpected terminal observation")
     }
 }
@@ -1214,7 +1214,7 @@ impl AgentStartSelection for Fixture {
         &self,
         agent_id: &str,
         executor_id: &str,
-    ) -> LedgerResult<ModelCatalogResponse> {
+    ) -> ExecutorResult<ModelCatalogResponse> {
         assert_eq!((agent_id, executor_id), ("codex", EXECUTOR));
         Ok(ModelCatalogResponse {
             catalog: AgentCatalog {
@@ -1317,7 +1317,7 @@ impl AgentStopCommands for Fixture {
         &self,
         input: AgentStopRequest<'_>,
         _: &CancellationToken,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         assert_eq!(input.chat_id, TARGET);
         self.stop_remove.set(input.remove);
         Ok(())
@@ -1601,7 +1601,7 @@ impl AgentStopCommands for StopProbe {
         &self,
         input: AgentStopRequest<'_>,
         signal: &CancellationToken,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         let locked = [
             chat_lock_is_held(&self.lock, input.source_chat_id).await,
             chat_lock_is_held(&self.lock, input.chat_id).await,

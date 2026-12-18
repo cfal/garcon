@@ -2,6 +2,7 @@ use std::{cell::Cell, error::Error, future::Future, rc::Rc};
 
 use futures::future::LocalBoxFuture;
 use garcon_base::{errors::NamedError, event_loop::EventLoopSteps};
+use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::{
     chat_view::{
         CHAT_MESSAGES_MAX_LIMIT, TranscriptAppend, TranscriptMessage, TranscriptPage,
@@ -16,7 +17,7 @@ use garcon_contract::{
 };
 use garcon_interface::domain_error::DomainError;
 pub use garcon_interface::domain_error::TranscriptHistoryUnavailableError;
-use garcon_js::{Number, is_safe_integer};
+use garcon_js::Number;
 use serde::Serialize;
 
 use crate::{
@@ -32,6 +33,8 @@ use crate::{
     },
 };
 
+mod history_error;
+pub use history_error::{HistoryReadResult, TranscriptHistoryReadError};
 mod shutdown;
 use shutdown::ReadShutdown;
 
@@ -145,10 +148,10 @@ impl TranscriptViewReader {
         key: &LedgerKey,
         view: &TranscriptViewId,
         signal: Option<TranscriptReadSignal<'_>>,
-    ) -> LedgerResult<LedgerPin> {
+    ) -> HistoryReadResult<LedgerPin> {
         let chat_id = key.chat_id();
         let pin = self.probe_existing_pinned(key).await?;
-        check_signal(signal)?;
+        check_signal(signal).map_err(TranscriptHistoryReadError::Cancelled)?;
         let current = self.store.existing_current_view(chat_id)?;
         match (pin, current) {
             (Some(pin), Some(current)) => {
@@ -165,49 +168,42 @@ impl TranscriptViewReader {
     pub async fn page(
         &self,
         chat_id: &str,
-        limit: Number,
-        before_ordinal: Option<Number>,
+        limit: u64,
+        before_ordinal: Option<u64>,
         expected_view_id: Option<&str>,
         signal: Option<TranscriptReadSignal<'_>>,
-    ) -> LedgerResult<TranscriptPage> {
-        let limit = limit.0;
-        let before = before_ordinal.map(|ordinal| ordinal.0);
-        if !is_safe_integer(limit) || !(1.0..=1000.0).contains(&limit) {
+    ) -> HistoryReadResult<TranscriptPage> {
+        if !(1..=1000).contains(&limit) {
             return Err(type_error(
                 "Transcript page limit must be between 1 and 1000",
             ));
         }
-        if before.is_some_and(|ordinal| !is_safe_integer(ordinal) || ordinal < 1.0) {
+        if before_ordinal.is_some_and(|ordinal| JsSafeU64::new(ordinal).is_none() || ordinal == 0) {
             return Err(type_error(
                 "Transcript page cursor must be a positive integer",
             ));
         }
-        let result = async {
-            let key = self.capture_chat_key(chat_id)?;
-            let view = self.adoption.ensure(&key, signal).await?;
-            if let Some(expected) = expected_view_id.filter(|expected| !expected.is_empty()) {
-                assert_expected_view(chat_id, expected, &view.view_id)?;
-            }
-            let pin = self.pin_current_view(&key, &view.view_id, signal).await?;
-            check_signal(signal)?;
-            self.store.read_pinned_transcript_page(
-                &key,
-                &pin,
-                &view.view_id,
-                limit as u64,
-                before.map(|ordinal| ordinal as u64),
-            )
+        let key = self.capture_chat_key(chat_id)?;
+        let view = self
+            .adoption
+            .ensure(&key, signal)
+            .await
+            .map_err(TranscriptHistoryReadError::from_adoption)?;
+        if let Some(expected) = expected_view_id.filter(|expected| !expected.is_empty()) {
+            assert_expected_view(chat_id, expected, &view.view_id)?;
         }
-        .await;
-        result.map_err(translate_read_fence)
+        let pin = self.pin_current_view(&key, &view.view_id, signal).await?;
+        check_signal(signal).map_err(TranscriptHistoryReadError::Cancelled)?;
+        self.store
+            .read_pinned_transcript_page(&key, &pin, &view.view_id, limit, before_ordinal)
     }
 
     pub async fn replay(
         &self,
         chat_id: &str,
         view_id: &TranscriptViewId,
-        after_ordinal: Number,
-        through_ordinal: Option<Number>,
+        after_ordinal: u64,
+        through_ordinal: Option<u64>,
         signal: Option<TranscriptReadSignal<'_>>,
     ) -> LedgerResult<TranscriptReplayResult> {
         let result = async {
@@ -215,27 +211,25 @@ impl TranscriptViewReader {
             let key = self.capture_chat_key(chat_id)?;
             let view = self.adoption.ensure(&key, signal).await?;
             assert_expected_view(chat_id, view_id.as_str(), &view.view_id)?;
-            let after = after_ordinal.0;
-            if !is_safe_integer(after) || after < 0.0 {
+            let after = after_ordinal;
+            if JsSafeU64::new(after).is_none() {
                 return Err(invalid_replay(
                     "Transcript replay cursor must be a non-negative safe integer",
                 ));
             }
             let _pin = self.pin_current_view(&key, view_id, signal).await?;
             let high = self.store.high_watermark(chat_id)?.ordinal;
-            let through = through_ordinal.map_or(high as f64, |ordinal| ordinal.0);
-            if !is_safe_integer(through) || through < after {
+            let through = through_ordinal.unwrap_or(high);
+            if JsSafeU64::new(through).is_none() || through < after {
                 return Err(invalid_replay(
                     "Transcript replay watermark must not precede its cursor",
                 ));
             }
-            if through > high as f64 {
+            if through > high {
                 return Err(invalid_replay(
                     "Transcript replay watermark is ahead of the current view",
                 ));
             }
-            let after = after as u64;
-            let through = through as u64;
             let rows = self.store.replay_rows(
                 chat_id,
                 view_id,
@@ -270,96 +264,101 @@ impl TranscriptViewReader {
         &self,
         request: &TranscriptAnchorRequest,
         caller: Option<TranscriptReadSignal<'_>>,
-    ) -> LedgerResult<TranscriptAnchorRead> {
+    ) -> HistoryReadResult<TranscriptAnchorRead> {
         let read = self.shutdown.begin(caller);
         let abort_reason = || read.reason(caller);
         let signal = TranscriptReadSignal::with_reason(read.token(), &abort_reason);
-        let result = async {
-            let chat_id = &request.chat_id;
-            signal.check()?;
-            let key = self.capture_chat_key(chat_id)?;
-            let view = self.adoption.ensure(&key, Some(signal)).await?;
-            let _pin = self
-                .pin_current_view(&key, &view.view_id, Some(signal))
-                .await?;
-            let assert_current = || -> LedgerResult<()> {
-                signal.check()?;
-                let current = self.store.existing_current_view(chat_id)?.ok_or_else(|| {
-                    LedgerError::ViewNotInitialized {
-                        chat_id: chat_id.clone(),
-                    }
-                })?;
-                assert_expected_view(chat_id, view.view_id.as_str(), &current.view_id)
-            };
-            assert_current()?;
-            if let Some(expected) = request.transcript_view_id.as_deref() {
-                assert_expected_view(chat_id, expected, &view.view_id)?;
-            }
-            let head = self.store.high_watermark(chat_id)?;
-            assert_expected_view(chat_id, view.view_id.as_str(), &head.view_id)?;
-            let watermark = request.watermark_ordinal.unwrap_or(head.ordinal);
-            let backward = request.direction == TranscriptAnchorDirection::Backward;
-            let cursor = request
-                .cursor_ordinal
-                .unwrap_or(if backward { watermark + 1 } else { 0 });
-            if watermark > head.ordinal || cursor > head.ordinal + u64::from(backward) {
-                return Err(DomainError::new(
-                    ErrorCode::TRANSCRIPT_CURSOR_AHEAD,
-                    "Transcript cursor is ahead of the current view",
-                    409,
-                    false,
-                )
-                .into());
-            }
-            let AnchorScanResult {
-                rows,
-                start_ordinal,
-                end_ordinal,
-                anchors_remaining,
-                page_status,
-            } = self
-                .store
-                .anchor_page(
-                    chat_id,
-                    &view.view_id,
-                    AnchorScanInput {
-                        direction: request.direction,
-                        cursor_ordinal: cursor,
-                        watermark_ordinal: watermark,
-                        anchors_remaining: request.anchors_remaining,
-                    },
-                    Some(signal),
-                )
-                .await?;
-            assert_current()?;
-            let mut steps = EventLoopSteps::new("anchor-window-projection");
-            let mut messages = Vec::new();
-            for row in rows {
-                if let Some(message) = ledger_row_to_message(chat_id, &row) {
-                    messages.push(TranscriptMessage {
-                        ordinal: Number(row.ordinal as f64),
-                        message,
-                    });
+        let chat_id = &request.chat_id;
+        signal
+            .check()
+            .map_err(TranscriptHistoryReadError::Cancelled)?;
+        let key = self.capture_chat_key(chat_id)?;
+        let view = self
+            .adoption
+            .ensure(&key, Some(signal))
+            .await
+            .map_err(TranscriptHistoryReadError::from_adoption)?;
+        let _pin = self
+            .pin_current_view(&key, &view.view_id, Some(signal))
+            .await?;
+        let assert_current = || -> HistoryReadResult<()> {
+            signal
+                .check()
+                .map_err(TranscriptHistoryReadError::Cancelled)?;
+            let current = self.store.existing_current_view(chat_id)?.ok_or_else(|| {
+                LedgerError::ViewNotInitialized {
+                    chat_id: chat_id.clone(),
                 }
-                if steps.due() {
-                    steps.next().await;
-                    assert_current()?;
-                }
-            }
-            Ok(TranscriptAnchorRead {
-                start_ordinal,
-                end_ordinal,
-                anchors_remaining,
-                page_status,
-                direction: request.direction,
-                transcript_view_id: view.view_id,
-                watermark_ordinal: watermark,
-                last_ordinal: head.ordinal,
-                messages,
-            })
+            })?;
+            assert_expected_view(chat_id, view.view_id.as_str(), &current.view_id)
+                .map_err(Into::into)
+        };
+        assert_current()?;
+        if let Some(expected) = request.transcript_view_id.as_deref() {
+            assert_expected_view(chat_id, expected, &view.view_id)?;
         }
-        .await;
-        result.map_err(translate_read_fence)
+        let head = self.store.read_watermark(chat_id)?;
+        assert_expected_view(chat_id, view.view_id.as_str(), &head.view_id)?;
+        let watermark = request.watermark_ordinal.unwrap_or(head.ordinal);
+        let backward = request.direction == TranscriptAnchorDirection::Backward;
+        let cursor = request
+            .cursor_ordinal
+            .unwrap_or(if backward { watermark + 1 } else { 0 });
+        if watermark > head.ordinal || cursor > head.ordinal + u64::from(backward) {
+            return Err(DomainError::new(
+                ErrorCode::TRANSCRIPT_CURSOR_AHEAD,
+                "Transcript cursor is ahead of the current view",
+                409,
+                false,
+            )
+            .into());
+        }
+        let AnchorScanResult {
+            rows,
+            start_ordinal,
+            end_ordinal,
+            anchors_remaining,
+            page_status,
+        } = self
+            .store
+            .anchor_page(
+                chat_id,
+                &view.view_id,
+                AnchorScanInput {
+                    direction: request.direction,
+                    cursor_ordinal: cursor,
+                    watermark_ordinal: watermark,
+                    anchors_remaining: request.anchors_remaining,
+                },
+                Some(signal),
+            )
+            .await?;
+        assert_current()?;
+        let mut steps = EventLoopSteps::new("anchor-window-projection");
+        let mut messages = Vec::new();
+        for row in rows {
+            if let Some(message) = ledger_row_to_message(chat_id, &row) {
+                messages.push(TranscriptMessage {
+                    ordinal: Number(row.ordinal as f64),
+                    message,
+                });
+            }
+            if steps.due() {
+                steps.next().await;
+                assert_current()?;
+            }
+        }
+        Ok(TranscriptAnchorRead {
+            start_ordinal,
+            end_ordinal,
+            anchors_remaining,
+            page_status,
+            direction: request.direction,
+            transcript_view_id: view.view_id,
+            watermark_ordinal: watermark,
+            last_ordinal: head.ordinal,
+            messages,
+        })
     }
 
     pub async fn with_stored_snapshot<T, Work>(
@@ -501,7 +500,7 @@ impl TranscriptLedgerStore {
         expected_view_id: &TranscriptViewId,
         limit: u64,
         before: Option<u64>,
-    ) -> LedgerResult<TranscriptPage> {
+    ) -> HistoryReadResult<TranscriptPage> {
         let chat_id = key.chat_id();
         let current = self.current_view_for_pin(key, pin)?.ok_or_else(|| {
             LedgerError::ViewNotInitialized {
@@ -509,7 +508,7 @@ impl TranscriptLedgerStore {
             }
         })?;
         assert_expected_view(chat_id, expected_view_id.as_str(), &current.view_id)?;
-        let high = self.high_watermark(chat_id)?.ordinal;
+        let high = self.read_watermark(chat_id)?.ordinal;
         let before = before.map_or(high + 1, |ordinal| ordinal.min(high + 1));
         let raw = self.page(chat_id, expected_view_id, limit, Some(before))?;
         let messages = ledger_rows_to_transcript_messages(chat_id, &raw.rows);
@@ -534,10 +533,7 @@ impl Drop for SnapshotSlot<'_> {
 }
 
 fn translate_read_fence(error: Box<dyn Error>) -> Box<dyn Error> {
-    if !matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })) {
-        return error;
-    }
-    fenced_history_unavailable(error)
+    TranscriptHistoryReadError::from_adoption(error).into()
 }
 
 fn fenced_history_unavailable(fenced: Box<dyn Error>) -> Box<dyn Error> {
@@ -548,14 +544,13 @@ fn assert_expected_view(
     chat_id: &str,
     expected: &str,
     actual: &TranscriptViewId,
-) -> LedgerResult<()> {
+) -> Result<(), LedgerError> {
     if expected != actual.as_str() {
         return Err(LedgerError::StaleView {
             chat_id: chat_id.into(),
             requested_view_id: expected.into(),
             current_view_id: actual.to_string(),
-        }
-        .into());
+        });
     }
     Ok(())
 }
@@ -568,8 +563,12 @@ fn invalid_replay(message: &str) -> Box<dyn Error> {
     LedgerError::InvalidReplayRequest(message.into()).into()
 }
 
-fn type_error(message: &str) -> Box<dyn Error> {
-    named_error("TypeError", message)
+fn type_error(message: &str) -> TranscriptHistoryReadError {
+    TranscriptHistoryReadError::Invalid(NamedError {
+        name: "TypeError".into(),
+        message: message.into(),
+        code: None,
+    })
 }
 
 fn named_error(name: &str, message: &str) -> Box<dyn Error> {

@@ -8,6 +8,7 @@ import type { GitMutationCoordinator } from '$lib/git/surface/git-mutations.svel
 import {
 	disposeClosedSurface,
 	prepareSurfaceClose,
+	type CloseLease,
 	surfaceCloseMutation,
 	type SurfaceCloseGuardRequest,
 } from './workspace-surface-lifecycle.js';
@@ -119,10 +120,11 @@ export class WorkspaceWindowDestructionService {
 		let removedDescriptors = descriptorsForSurfaces(initial, affectedSurfaceIds);
 		let releasedTerminalIds: string[] = [];
 		let removalPlanned = false;
-		let releaseClose: (() => void) | null = null;
+		let lease: CloseLease | null = null;
 		try {
-			releaseClose = await prepareSurfaceClose(this.deps, removedDescriptors);
-			if (!releaseClose) return false;
+			lease = await prepareSurfaceClose(this.deps, removedDescriptors);
+			if (!lease) return false;
+			const { canPublish } = lease;
 			const plan: WorkspaceMutationPlan = (latest) => {
 				removalPlanned = false;
 				const latestWindows = collectWindowNodes(latest.desktopRoot);
@@ -137,6 +139,7 @@ export class WorkspaceWindowDestructionService {
 					return [];
 				}
 				removedDescriptors = descriptorsForSurfaces(latest, latestAffectedSurfaceIds);
+				if (!canPublish()) return [];
 				removalPlanned = true;
 				return 'windowIds' in target
 					? target.windowIds.map((windowId) => ({ type: 'close-window', windowId }))
@@ -160,7 +163,7 @@ export class WorkspaceWindowDestructionService {
 			}
 			return true;
 		} finally {
-			releaseClose?.();
+			lease?.release();
 			for (const windowId of reservedWindowIds) this.deps.windowReservations.delete(windowId);
 			for (const surfaceId of affectedSurfaceIds) this.deps.surfaceReservations.delete(surfaceId);
 			for (const terminalId of releasedTerminalIds) {

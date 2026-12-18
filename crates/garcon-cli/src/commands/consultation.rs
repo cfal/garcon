@@ -30,7 +30,7 @@ use crate::{
             resolve_handoff_selection, resolve_model_selection, resolve_start_selection,
             validate_explicit_modes,
         },
-        receipt_poller::{ReceiptPollerDependencies, poll_turn_receipt},
+        receipt_poller::{ReceiptPollerDependencies, poll_accepted_turn},
     },
     errors::{CliError, CliErrorPhase, CliExitCode},
     output::{CliOutput, terminal_receipt::write_terminal_result},
@@ -355,15 +355,8 @@ pub async fn settle_consultation(
     on_accepted(&accepted.accepted)?;
     let title_update =
         settle_requested_title(title, &accepted.accepted.chat_id, client, signal).await;
-    let turn_receipt = poll_turn_receipt(
-        client,
-        accepted.accepted.chat_id.as_str(),
-        &accepted.accepted.turn_id,
-        &accepted.accepted.client_request_id,
-        signal,
-        dependencies.poller,
-    )
-    .await?;
+    let turn_receipt =
+        poll_accepted_turn(client, &accepted.accepted, signal, dependencies.poller).await?;
     Ok(ConsultationResult {
         accepted,
         title_update,

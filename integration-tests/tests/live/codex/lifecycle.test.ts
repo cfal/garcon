@@ -92,14 +92,38 @@ describe('live Codex lifecycle', () => {
         secondPrompt,
         { afterIndex: queueCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
-      expectFinished((await fixture.client.waitForTurnTerminal(
-        parentChatId,
-        undefined,
-        {
-          afterIndex: fixture.client.events().lastIndexOf(secondInput) + 1,
-          timeoutMs: LIVE_TURN_TIMEOUT_MS,
-        },
-      )).type);
+      const inputIndex = fixture.client.events().lastIndexOf(secondInput);
+      expect(inputIndex).toBeGreaterThanOrEqual(queueCursor);
+      const inputRow = secondInput.messages.find((entry) =>
+        entry.message.type === 'user-message' && entry.message.content === secondPrompt);
+      if (!inputRow) throw new Error('Missing committed second input');
+      const terminal = await fixture.client.waitForTurnTerminal(parentChatId, secondInput.turnId, {
+        afterIndex: inputIndex + 1,
+        timeoutMs: LIVE_TURN_TIMEOUT_MS,
+      });
+      expectFinished(terminal.type);
+      const terminalIndex = fixture.client.events().lastIndexOf(terminal);
+      expect(terminalIndex).toBeGreaterThan(inputIndex);
+      const secondReply = fixture.client.events().slice(inputIndex, terminalIndex)
+        .flatMap((event) => event.type === 'chat-messages'
+          && event.chatId === parentChatId
+          && event.transcriptViewId === secondInput.transcriptViewId
+          && (!event.turnId || !terminal.turnId || event.turnId === terminal.turnId)
+          ? event.messages : [])
+        .find((entry) => entry.ordinal > inputRow.ordinal
+          && entry.message.type === 'assistant-message'
+          && entry.message.content.includes(secondMarker));
+      if (!secondReply) throw new Error('Missing visible second reply before settlement');
+
+      const expectSecondReply = async (stage: string) => {
+        const page = await fixture.client.getMessages(parentChatId);
+        const sameView = page.transcriptViewId === secondInput.transcriptViewId;
+        const present = page.messages.some((entry) => entry.ordinal === secondReply.ordinal
+          && entry.message.type === 'assistant-message'
+          && entry.message.content.includes(secondMarker));
+        expect({ stage, sameView, present }).toEqual({ stage, sameView: true, present: true });
+      };
+      await expectSecondReply('before fork');
 
       const child = await fixture.client.forkRunChat(childRequest);
       const grandchildChatId = fixture.newChatId();
@@ -178,7 +202,9 @@ describe('live Codex lifecycle', () => {
         grandchildChatId,
       ]);
 
+      await expectSecondReply('before restart');
       await fixture.restartGarcon();
+      await expectSecondReply('after restart');
       const resumedMarker = liveMarker('CODEX_GRANDCHILD_RESUMED');
       const resumedPrompt = exactReplyPrompt(resumedMarker);
       const resumedCursor = fixture.client.markEvents();

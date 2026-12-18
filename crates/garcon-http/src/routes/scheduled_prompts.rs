@@ -20,14 +20,14 @@ use garcon_execution::scheduled_prompts::scheduler::{
 use garcon_interface::domain_error::DomainError;
 use garcon_js::Clock;
 use garcon_stores::scheduled_prompts::store::scheduled_prompt_refusal;
-use http::{Method, StatusCode};
+use http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route_types::{Route, RouteResult},
+    http_route_types::{Route, RouteMetadata, RouteResult},
     json_codec::{ByteLimit, decode_json_body, read_bounded_body},
     json_route::{json_response, read_json_request},
     listener::HttpRequest,
@@ -118,6 +118,60 @@ enum ScheduledPromptRoute {
     ScheduleIn,
 }
 
+#[derive(Clone, Copy)]
+enum BrowserScheduleRead {
+    Summary,
+    Details,
+}
+
+fn browser_schedule_read(
+    scheduler: Rc<ScheduledPromptScheduler>,
+    read: BrowserScheduleRead,
+) -> Route {
+    Route::new(
+        RouteMetadata {
+            no_store: true,
+            response_headers: HeaderMap::from_iter([(
+                CACHE_CONTROL,
+                HeaderValue::from_static("no-store"),
+            )]),
+            ..Default::default()
+        },
+        move |_, _, context| {
+            let scheduler = Rc::clone(&scheduler);
+            async move {
+                if context.browser_principal().is_none() {
+                    return RouteError::envelope(
+                        StatusCode::FORBIDDEN,
+                        ErrorCode::CLI_ACCESS_DENIED.as_str(),
+                        "This schedule view requires browser access.",
+                        false,
+                    )
+                    .into_response();
+                }
+                let reading = Rc::clone(&scheduler);
+                scheduler
+                    .spawn_tracked(async move {
+                        let check = || Ok(context.assert_current()?);
+                        match read {
+                            BrowserScheduleRead::Summary => reading
+                                .summary_after_reconciliation_checked(check)
+                                .await
+                                .and_then(|view| Ok(json_response(StatusCode::OK, &view)?)),
+                            BrowserScheduleRead::Details => reading
+                                .details_after_reconciliation_checked(check)
+                                .await
+                                .and_then(|view| Ok(json_response(StatusCode::OK, &view)?)),
+                        }
+                        .or_else(|error| route_failure(error).into_response())
+                    })
+                    .await?
+            }
+        },
+    )
+    .workspace_mutation()
+}
+
 pub fn create_scheduled_prompt_routes(
     scheduled_prompts: &Rc<ScheduledPromptScheduler>,
     authority: Option<TriggerAuthority>,
@@ -145,6 +199,19 @@ pub fn create_scheduled_prompt_routes(
     };
     let base = "/api/v1/scheduled-prompts";
     let mut routes = RouteMap::from([(base.into(), [(Method::GET, get)].into())]);
+    for (path, read) in [
+        (
+            "/api/v1/scheduled-prompts/summary",
+            BrowserScheduleRead::Summary,
+        ),
+        (
+            "/api/v1/scheduled-prompts/details",
+            BrowserScheduleRead::Details,
+        ),
+    ] {
+        let route = browser_schedule_read(Rc::clone(scheduled_prompts), read);
+        routes.insert(path.into(), [(Method::GET, route)].into());
+    }
     for (path, method, action) in [
         (base, Method::POST, ScheduledPromptRoute::Create),
         (base, Method::PUT, ScheduledPromptRoute::Update),

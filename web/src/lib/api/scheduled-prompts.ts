@@ -8,6 +8,10 @@ import {
 import {
 	normalizeCreateScheduledPromptResponse,
 	normalizeScheduledPromptsSnapshot,
+	normalizeScheduledPromptsDetails,
+	normalizeScheduledPromptsSummary,
+	type ScheduledPromptsDetails,
+	type ScheduledPromptsSummary,
 	type CreateScheduledPromptRequest,
 	type CreateScheduledPromptResponse,
 	type ReorderScheduledPromptsRequest,
@@ -43,8 +47,16 @@ function normalizeMutation(value: unknown): ScheduledPromptsMutationResponse {
 	return { success: true, snapshot: normalizeSnapshot(raw.snapshot) };
 }
 
-export async function getScheduledPrompts(): Promise<ScheduledPromptsSnapshot> {
-	return normalizeSnapshot(await apiGet<unknown>('/api/v1/scheduled-prompts'));
+export async function getScheduledPromptsSummary(): Promise<ScheduledPromptsSummary> {
+	const summary = normalizeScheduledPromptsSummary(await apiGet<unknown>('/api/v1/scheduled-prompts/summary'));
+	if (!summary) throw new Error('Invalid scheduled prompts summary');
+	return summary;
+}
+
+export async function getScheduledPrompts(): Promise<ScheduledPromptsDetails> {
+	const details = normalizeScheduledPromptsDetails(await apiGet<unknown>('/api/v1/scheduled-prompts/details'));
+	if (!details) throw new Error('Invalid scheduled prompts details');
+	return details;
 }
 
 export async function createScheduledPrompt(

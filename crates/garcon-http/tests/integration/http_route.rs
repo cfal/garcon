@@ -1221,7 +1221,7 @@ fn json_response_preserves_status_content_type_and_json_bytes() {
 
 async fn edge_routes(web_build_dir: PathBuf, config: &Path) -> compose_routes::RouteMap<Route> {
     use garcon_js::{Clock, SystemClock};
-    use garcon_stores::auth::passwords::BunPasswords;
+    use garcon_stores::auth::passwords::DefaultPasswords;
     use garcon_stores::auth::service::AuthService;
     use garcon_stores::auth::store::AuthAccountStore;
     use garcon_stores::auth::token::AuthTokens;
@@ -1233,7 +1233,7 @@ async fn edge_routes(web_build_dir: PathBuf, config: &Path) -> compose_routes::R
     let service = Rc::new(AuthService::new(
         store,
         AuthTokens::new("30d".into(), clock.clone()),
-        Rc::new(BunPasswords),
+        Rc::new(DefaultPasswords),
         clock,
     ));
     let auth = routes::auth::AuthRoutes::new(service, false, false).unwrap();
@@ -1498,6 +1498,8 @@ async fn native_routes_cover_the_original_inventory() {
                 "POST /api/v1/browser/tabs/navigate",
                 "PUT /api/v1/browser/policy",
                 "GET /api/v1/scheduled-prompts",
+                "GET /api/v1/scheduled-prompts/details",
+                "GET /api/v1/scheduled-prompts/summary",
                 "POST /api/v1/scheduled-prompts",
                 "PUT /api/v1/scheduled-prompts",
                 "DELETE /api/v1/scheduled-prompts",

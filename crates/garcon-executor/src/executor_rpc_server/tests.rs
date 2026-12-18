@@ -46,10 +46,10 @@ async fn dispatches_every_declared_method() {
                 api.clone(),
                 &endpoint,
                 ProducerRelay::new(ProducerRelayOptions::default()),
-                TaskTracker::new(),
+                Rc::default(),
             );
             let bulk = Rc::new(BulkSession {
-                history: Rc::new(HistoryRpcServer::default()),
+                history: Rc::new(HistoryRpcServer::new(server.tasks.clone())),
                 frames: BrowserFrameRoute::new(&endpoint),
             });
             let git = GIT_METHODS.iter().map(|method| RpcMethod::Git(*method));

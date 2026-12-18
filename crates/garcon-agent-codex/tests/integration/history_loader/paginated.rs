@@ -20,7 +20,7 @@ use garcon_contract::{
 };
 use garcon_interface::{
     errors::AgentIntegrationError,
-    integration::{AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_fork::{AgentNativeForkOutcome, AgentNativeForkRequest},
     native_history::{AgentHistoryImportRequest, AgentHistoryStream},
     native_message_source::get_native_message_revision_source,
@@ -324,6 +324,7 @@ async fn a_lost_paginated_reader_does_not_fence_a_same_thread_fork() {
                         endpoint: None,
                         signal: CancellationToken::new(),
                         source,
+                        at_user_input: false,
                         provider_meta: None,
                     },
                     None,

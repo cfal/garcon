@@ -11,7 +11,7 @@ use garcon_contract::{
     script_permissions::ScriptPermissions,
     start_selection::ResolvedModelSelection,
 };
-use garcon_interface::{execution_v5::WorkflowInputJson, integration::AgentIntegration};
+use garcon_interface::{execution::WorkflowInputJson, integration::AgentIntegration};
 use serde::{Deserialize, Serialize};
 
 use crate::{

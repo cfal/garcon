@@ -13,9 +13,8 @@ use garcon_contract::{
     },
     transcript_notice_details::{ChatIdDiscoveryFailureReason, TranscriptNoticeDetail},
 };
-use garcon_ledger::{
-    contracts::TranscriptViewId, sqlite_operations::LedgerResult, store::LedgerKey,
-};
+use garcon_interface::resources::ExecutorResult;
+use garcon_ledger::{contracts::TranscriptViewId, store::LedgerKey};
 use indexmap::IndexMap;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -38,7 +37,7 @@ pub trait ChatIdDiscoveryExecution {
         content: String,
         signal: CancellationToken,
         on_control_run: Rc<dyn Fn(String)>,
-    ) -> LedgerResult<LocalBoxFuture<'static, LedgerResult<()>>>;
+    ) -> ExecutorResult<LocalBoxFuture<'static, ExecutorResult<()>>>;
 }
 
 pub(crate) type OnChatIdDiscoveryError = dyn Fn(&dyn Error, &str);

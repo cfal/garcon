@@ -116,7 +116,7 @@ pub(crate) struct Fixture {
     pub from_worker: Wire,
     pub from_controller: Wire,
     pub setup_errors: Rc<RefCell<Vec<String>>>,
-    worker: WorkerFixture,
+    pub(crate) worker: WorkerFixture,
     secret: String,
     listener_address: String,
     restart_listener: Option<RestartListener>,

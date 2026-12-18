@@ -24,10 +24,10 @@ use garcon_contract::{
     preambles::{Preamble, normalize_preamble_definition_input},
 };
 use garcon_interface::domain_error::as_domain_error;
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::ManualClock;
 use garcon_ledger::{
-    contracts::AppendInputRequest, input_submission::input_detail, sqlite_operations::LedgerResult,
-    store::InitializeViewInput,
+    contracts::AppendInputRequest, input_submission::input_detail, store::InitializeViewInput,
 };
 use tokio::{
     sync::oneshot,
@@ -65,7 +65,7 @@ impl TranscriptViewAdoption for Adoption {
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
         _: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+    ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
         Box::pin(async {
             let pin = self
                 .0

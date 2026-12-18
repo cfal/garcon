@@ -1008,6 +1008,7 @@ fn descending_error(db: &Connection) -> Option<String> {
     match read_raw_page(v4(db, &decoder), &view_id(), 1000, None) {
         Ok(_) => None,
         Err(error) => {
+            let error: Box<dyn std::error::Error> = error.into();
             assert!(undecodable(error.as_ref()), "{error}");
             Some(error.to_string())
         }

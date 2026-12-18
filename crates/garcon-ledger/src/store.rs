@@ -40,7 +40,7 @@ use crate::{
     raw_page::read_raw_page,
     session_query::find_current_session,
     sqlite_operations::{
-        LedgerResult, as_error, bind_ordinal, run_transaction, with_warm_writer_io,
+        LedgerResult, StorageError, as_error, bind_ordinal, run_transaction, with_warm_writer_io,
     },
     staging_views::{
         StagingViews, encode_drafts, encoded_payload_bytes, insert_encoded_rows, materialize_rows,
@@ -66,7 +66,7 @@ mod storage_gate_support;
 #[cfg(any(test, feature = "test-support"))]
 mod test_fixtures;
 pub(crate) use activity::run_outcome_before;
-pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
+pub use anchors::{AnchorReadError, TranscriptReadSignal, TranscriptWatermark};
 pub use bulk::{ManagedStagedView, SeedError, StageViewInput};
 pub use cleanup::StartupCleanupError;
 #[cfg(any(test, feature = "test-support"))]
@@ -108,6 +108,8 @@ pub struct InitializeViewInput<'a> {
     pub content_start_ordinal: u64,
     pub rows: &'a [LedgerRowDraft],
 }
+
+pub type LedgerOperationError = StoreAccessError<StorageError>;
 
 pub struct TranscriptLedgerStore {
     state: RefCell<StoreState>,
@@ -246,8 +248,8 @@ impl TranscriptLedgerStore {
         chat_id: &str,
         view_id: &TranscriptViewId,
         detail: &LedgerUserInputDetail,
-    ) -> LedgerResult<bool> {
-        self.read(chat_id, |entry| {
+    ) -> Result<bool, LedgerOperationError> {
+        self.read_classified(chat_id, |entry| {
             assert_current(entry, view_id)?;
             Ok(matching_input_submission(entry.database(), view_id, detail)?.is_some())
         })
@@ -307,6 +309,7 @@ impl TranscriptLedgerStore {
                             &input,
                             request.excluded_ordinals,
                         )
+                        .map_err(Box::<dyn std::error::Error>::from)
                     }
                 })
             })?;
@@ -449,8 +452,8 @@ impl TranscriptLedgerStore {
         .map_err(Into::into)
     }
 
-    pub fn resend_candidates(&self, chat_id: &str) -> LedgerResult<Vec<LedgerRow>> {
-        self.read(chat_id, |entry| {
+    pub fn resend_candidates(&self, chat_id: &str) -> Result<Vec<LedgerRow>, LedgerOperationError> {
+        self.read_classified(chat_id, |entry| {
             let current = require_current(entry)?;
             read_resend_candidates(entry, &current.view_id, None)
         })
@@ -460,8 +463,8 @@ impl TranscriptLedgerStore {
         &self,
         chat_id: &str,
         mark: &TranscriptWatermark,
-    ) -> LedgerResult<Vec<LedgerRow>> {
-        self.read(chat_id, |entry| {
+    ) -> Result<Vec<LedgerRow>, LedgerOperationError> {
+        self.read_classified(chat_id, |entry| {
             if require_current(entry)?.view_id != mark.view_id {
                 return Ok(Vec::new());
             }
@@ -469,8 +472,11 @@ impl TranscriptLedgerStore {
         })
     }
 
-    pub fn current_session(&self, chat_id: &str) -> LedgerResult<Option<LedgerRow>> {
-        self.read(chat_id, |entry| {
+    pub fn current_session(
+        &self,
+        chat_id: &str,
+    ) -> Result<Option<LedgerRow>, LedgerOperationError> {
+        self.read_classified(chat_id, |entry| {
             let view = require_current(entry)?;
             find_current_session(entry.database(), view)
         })
@@ -501,8 +507,8 @@ impl TranscriptLedgerStore {
         chat_id: &str,
         view_id: &TranscriptViewId,
         client_message_id: &str,
-    ) -> LedgerResult<Option<LedgerRow>> {
-        self.read(chat_id, |entry| {
+    ) -> Result<Option<LedgerRow>, LedgerOperationError> {
+        self.read_classified(chat_id, |entry| {
             assert_current(entry, view_id)?;
             read_submission(entry.database(), view_id, client_message_id)
         })
@@ -514,14 +520,15 @@ impl TranscriptLedgerStore {
         view_id: &TranscriptViewId,
         limit: u64,
         before: Option<u64>,
-    ) -> LedgerResult<TranscriptPage> {
-        read_pages::validate_page_limit(limit)?;
+    ) -> Result<TranscriptPage, LedgerOperationError> {
+        read_pages::validate_page_limit(limit)
+            .map_err(|error| StoreAccessError::Work(StorageError::Codec(error)))?;
         if before.is_some_and(|value| value < 1 || JsSafeU64::new(value).is_none()) {
-            return Err(type_error(
-                "Transcript page cursor must be a positive integer",
-            ));
+            return Err(StoreAccessError::Work(StorageError::Codec(
+                LedgerCodecError::Type("Transcript page cursor must be a positive integer".into()),
+            )));
         }
-        self.read(chat_id, |entry| {
+        self.read_classified(chat_id, |entry| {
             assert_current(entry, view_id)?;
             read_raw_page(entry.database(), view_id, limit, before)
         })
@@ -573,22 +580,28 @@ impl TranscriptLedgerStore {
         chat_id: &str,
         work: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<T>,
     ) -> LedgerResult<T> {
+        self.read_classified(chat_id, work).map_err(Into::into)
+    }
+
+    fn read_classified<T, E: FenceClass>(
+        &self,
+        chat_id: &str,
+        work: impl FnOnce(&mut ConnectionEntry) -> Result<T, E>,
+    ) -> Result<T, StoreAccessError<E>> {
         self.require_open()?;
         let StoreState {
             connections,
             fences,
         } = &mut *self.state.borrow_mut();
-        fences
-            .read(
-                chat_id,
-                || connections.available(chat_id),
-                |entry| {
-                    #[cfg(feature = "test-support")]
-                    crate::storage_gate::sqlite_entered();
-                    work(entry)
-                },
-            )
-            .map_err(Into::into)
+        fences.read(
+            chat_id,
+            || connections.available(chat_id),
+            |entry| {
+                #[cfg(feature = "test-support")]
+                crate::storage_gate::sqlite_entered();
+                work(entry)
+            },
+        )
     }
 
     pub(crate) fn write<T>(
@@ -706,27 +719,26 @@ fn require_writable_ledger(entry: &ConnectionEntry) -> Result<(), LedgerError> {
     Ok(())
 }
 
-pub(crate) fn require_current(entry: &ConnectionEntry) -> LedgerResult<&TranscriptView> {
-    entry.current.as_ref().ok_or_else(|| {
-        LedgerError::ViewNotInitialized {
+pub(crate) fn require_current(entry: &ConnectionEntry) -> Result<&TranscriptView, LedgerError> {
+    entry
+        .current
+        .as_ref()
+        .ok_or_else(|| LedgerError::ViewNotInitialized {
             chat_id: entry.chat_id.clone(),
-        }
-        .into()
-    })
+        })
 }
 
 pub(crate) fn assert_current<'a>(
     entry: &'a ConnectionEntry,
     expected: &TranscriptViewId,
-) -> LedgerResult<&'a TranscriptView> {
+) -> Result<&'a TranscriptView, LedgerError> {
     let current = require_current(entry)?;
     if current.view_id != *expected {
         return Err(LedgerError::StaleView {
             chat_id: entry.chat_id.clone(),
             requested_view_id: expected.to_string(),
             current_view_id: current.view_id.to_string(),
-        }
-        .into());
+        });
     }
     Ok(current)
 }

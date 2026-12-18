@@ -48,6 +48,7 @@ fn fork_request() -> AgentNativeForkRequest {
             native_seed_receipt: None,
             settings,
         },
+        at_user_input: false,
         provider_meta: None,
     }
 }
