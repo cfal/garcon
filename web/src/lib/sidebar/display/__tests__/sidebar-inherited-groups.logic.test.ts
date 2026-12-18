@@ -41,9 +41,13 @@ describe('inherited delegated grouping', () => {
 		});
 	});
 
-	it.each([false, true])(
-		'keeps a differing field for all siblings, even when hidden (search=%s)',
-		(search) => {
+	it.each([
+		{ match: undefined, headers: ['ready-for-review', 'caught-up'], depth: 6 },
+		{ match: 'same', headers: [], depth: 5 },
+		{ match: 'different', headers: ['ready-for-review'], depth: 6 },
+	])(
+		'compares listed siblings with their parent when searching for $match',
+		({ match, headers, depth }) => {
 			const model = buildSidebarRowModel(
 				projectionInput(
 					[
@@ -51,15 +55,84 @@ describe('inherited delegated grouping', () => {
 						delegated('same', 'parent'),
 						delegated('different', 'parent', { isUnread: true }),
 					],
-					{ groupingFields, matchingChatIds: search ? new Set(['same']) : undefined },
+					{ groupingFields, matchingChatIds: match ? new Set([match]) : undefined },
 				),
 			);
 			const parentIndex = model.rows.findIndex((row) => row.key === 'chat:parent');
-			const headers = model.rows.slice(parentIndex + 1).filter((row) => row.type !== 'chat');
+			const children = model.rows.slice(parentIndex + 1);
 			expect(
-				headers.map((row) => (row.type === 'section-header' ? row.section : row.type)),
-			).toEqual(search ? ['caught-up'] : ['ready-for-review', 'caught-up']);
-			expect(model.rows.find((row) => row.key === 'chat:same')?.depth).toBe(6);
+				children.filter((row) => row.type === 'section-header').map((row) => row.section),
+			).toEqual(headers);
+			expect(children.at(-1)?.depth).toBe(depth);
+		},
+	);
+
+	it('omits all four inherited fields when a different branch is hidden', () => {
+		const working = { isProcessing: true, lastActivityAt: '2026-02-01T11:00:00Z' };
+		const input = projectionInput(
+			[
+				chat('parent', working),
+				delegated('same', 'parent', working),
+				delegated('different', 'parent', { executorId: 'remote', projectPath: '/other' }),
+			],
+			{ groupingFields, hideIdleDelegatedChats: true },
+		);
+		const listed = buildSidebarRowModel(input);
+		expect(listed.rows.slice(4)).toMatchObject([
+			{ key: 'chat:parent', depth: 4 },
+			{ key: 'chat:same', depth: 5, executorGrouped: true, section: 'active' },
+		]);
+		const search = buildSidebarRowModel({ ...input, matchingChatIds: new Set(['different']) });
+		expect(search.rows.slice(5)).toMatchObject([
+			{ type: 'executor-header', executorId: 'remote' },
+			{ type: 'project-header', projectPath: '/other' },
+			{ type: 'section-header', section: 'inactive' },
+			{ type: 'section-header', section: 'caught-up' },
+			{ key: 'chat:different', depth: 9 },
+		]);
+	});
+
+	it.each(['inactive', 'archived'] as const)(
+		'ignores a hidden %s delegate and restores grouping when it is selected',
+		(section) => {
+			const recent = { lastActivityAt: '2026-02-01T11:00:00Z' };
+			const input = projectionInput(
+				[
+					chat('parent', recent),
+					delegated('working', 'parent', { ...recent, isProcessing: true }),
+					delegated('idle', 'parent', { isArchived: section === 'archived' }),
+				],
+				{
+					groupingFields: [{ field: 'activity', enabled: true }],
+					hideIdleDelegatedChats: true,
+					separateArchivedBranches: false,
+				},
+			);
+			const listed = buildSidebarRowModel(input);
+			expect(listed.rows).toMatchObject([
+				{ section: 'active', count: 2 },
+				{ key: 'chat:parent', depth: 1 },
+				{ key: 'chat:working', depth: 2, section: 'active' },
+			]);
+			const selected = buildSidebarRowModel({ ...input, selectedChatId: 'idle' });
+			expect(selected.rows.slice(2)).toMatchObject([
+				{ type: 'section-header', section: 'active' },
+				{ key: 'chat:working', depth: 3 },
+				{ type: 'section-header', section },
+				{ key: 'chat:idle', depth: 3 },
+			]);
+			const working = listed.rows[2];
+			if (working.type !== 'chat') throw new Error('Expected the working delegate');
+			expect(selected.rows[3]).toMatchObject({ reorderScopeKey: working.reorderScopeKey });
+			const collapsedProjectKeys = new Set([selected.rows[2].key]);
+			expect(
+				buildSidebarRowModel({ ...input, selectedChatId: 'idle', collapsedProjectKeys })
+					.visibleChatIds,
+			).toEqual(['parent', 'idle']);
+			expect(buildSidebarRowModel({ ...input, collapsedProjectKeys }).visibleChatIds).toEqual([
+				'parent',
+				'working',
+			]);
 		},
 	);
 
