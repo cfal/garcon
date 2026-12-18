@@ -447,6 +447,58 @@ describe('ConversationFeed', () => {
 		expect(viewport?.textContent?.trim()).toBe('');
 	});
 
+	it('delays the initial loading overlay across fetch and positioning without moving the viewport', async () => {
+		vi.useFakeTimers();
+		try {
+			const transcript = new ActiveTranscriptState();
+			const epoch = transcript.beginSnapshotLoad();
+			const { container, rerender } = render(ConversationFeedTestHost, { transcript });
+			const viewport = screen.getByRole('region', { name: 'Chat messages' });
+			const overlay = () => container.querySelector('[data-chat-initial-loading-indicator]');
+			expect(viewport.getAttribute('aria-busy')).toBe('true');
+			await vi.advanceTimersByTimeAsync(149);
+			expect(overlay()).toBeNull();
+			await vi.advanceTimersByTimeAsync(1);
+			const indicator = overlay();
+			expect(indicator?.textContent).toContain('Loading messages...');
+			expect(indicator?.getAttribute('role')).toBe('status');
+			expect(viewport.contains(indicator)).toBe(false);
+			await rerender({ isPreparingInitialScroll: true });
+			transcript.abortSnapshotLoad(epoch);
+			await tick();
+			expect(overlay()).toBe(indicator);
+			await rerender({ isPreparingInitialScroll: false });
+			expect(overlay()).toBeNull();
+			expect(viewport.getAttribute('aria-busy')).toBe('false');
+		} finally {
+			cleanup();
+			vi.useRealTimers();
+		}
+	});
+
+	it('restarts the delay on chat switches and cancels fast or hidden loads', async () => {
+		vi.useFakeTimers();
+		try {
+			const { rerender } = render(ConversationFeedTestHost, { isPreparingInitialScroll: true });
+			await vi.advanceTimersByTimeAsync(100);
+			await rerender({ chatContext: { chatId: 'chat-2', projectPath: '/workspace' } });
+			await vi.advanceTimersByTimeAsync(100);
+			expect(screen.queryByText('Loading messages...')).toBeNull();
+			await rerender({ isPreparingInitialScroll: false });
+			await vi.advanceTimersByTimeAsync(150);
+			expect(screen.queryByText('Loading messages...')).toBeNull();
+			await rerender({ isPreparingInitialScroll: true, isVisible: false });
+			await vi.advanceTimersByTimeAsync(150);
+			expect(screen.queryByText('Loading messages...')).toBeNull();
+			await rerender({ isVisible: true });
+			await vi.advanceTimersByTimeAsync(150);
+			expect(screen.getByText('Loading messages...')).toBeTruthy();
+		} finally {
+			cleanup();
+			vi.useRealTimers();
+		}
+	});
+
 	it('keeps feed content and scrollbar invisible while preparing the initial position', async () => {
 		const { container, rerender } = render(ConversationFeedTestHost, {
 			transcriptScenario: 'row-ids',

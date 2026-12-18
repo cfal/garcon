@@ -84,10 +84,17 @@ async function openTranscript({ page, integration }: ChromiumFixture, chatId: st
     await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`, { waitUntil: 'domcontentloaded' });
     const tray = page.locator('[data-composer-status-bar]:visible');
     const feed = page.locator('[data-chat-scroll-viewport]:visible');
-    await expect(tray.locator('[data-tray-loading="messages"]')).toBeVisible();
+    const indicator = page.locator('[data-chat-initial-loading-indicator]');
+    await expect(indicator).toBeVisible();
+    const path = tray.locator('[data-composer-project-path]');
+    await expect(path).toBeVisible();
+    const loadingPath = await path.boundingBox();
     const loadingTop = await tray.evaluate(el => el.getBoundingClientRect().top);
     history.resolve();
-    await expect(tray.locator('[data-tray-loading="git"]')).toBeVisible();
+    await expect(indicator).toHaveCount(0);
+    await expect(tray).toHaveAttribute('aria-busy', 'true');
+    await expect(tray.locator('[data-git-summary-button]')).toHaveCount(0);
+    expect(await path.boundingBox()).toEqual(loadingPath);
     await expect(feed).toHaveAttribute('data-chat-pinned-to-bottom', 'true');
     await expect.poll(() => feed.evaluate(el => el.scrollHeight > 2 * el.clientHeight
       && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1)).toBe(true);
@@ -102,6 +109,7 @@ async function openTranscript({ page, integration }: ChromiumFixture, chatId: st
     const check = await observeReadingPosition(feed, pinned, loadingTop);
     git.resolve();
     await expect(tray.locator('[data-git-summary-button] button')).toBeVisible();
+    expect((await path.boundingBox())?.x).toBe(loadingPath?.x);
     await check('Git discovery');
     return { feed, tray, check };
   } finally {

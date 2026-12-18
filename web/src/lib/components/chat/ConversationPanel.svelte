@@ -487,8 +487,6 @@
 				}
 			: undefined}
 		{ownsComposer}
-		loadingMessages={isPreparingInitialScroll ||
-			(panel.transcript.isLoadingMessages && panel.transcript.displayMessageCount === 0)}
 		items={statusBar}
 		projectPath={chat.projectPath}
 		onProjectPath={canUpdateProjectPath && actions

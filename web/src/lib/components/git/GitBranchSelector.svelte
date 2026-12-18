@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
@@ -21,6 +22,7 @@
 	type DropdownAlign = 'start' | 'end';
 
 	interface Props {
+		refreshIcon?: Snippet<[string]>;
 		currentBranch: string;
 		refs: GitRefOption[];
 		sort: GitRefSort;
@@ -50,6 +52,7 @@
 
 	let {
 		currentBranch,
+		refreshIcon,
 		refs,
 		sort,
 		remoteStatus = null,
@@ -279,6 +282,7 @@
 		bind:ref={triggerRef}
 		hidden={folded}
 		data-composer-control="branch"
+		aria-busy={refreshIcon ? true : undefined}
 		type="button"
 		aria-haspopup="listbox"
 		aria-expanded={isOpen}
@@ -287,7 +291,11 @@
 		class={resolvedTriggerClass}
 		title={currentBranchLabel}
 	>
-		<GitBranch class={resolvedIconClass} />
+		{#if refreshIcon}
+			{@render refreshIcon(resolvedIconClass)}
+		{:else}
+			<GitBranch class={resolvedIconClass} />
+		{/if}
 		<span class={resolvedLabelClass}>{currentBranchLabel}</span>
 		{#if remoteStatus?.hasRemote}
 			<div class="flex items-center gap-0.5 text-xs">

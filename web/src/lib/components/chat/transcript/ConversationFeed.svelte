@@ -17,6 +17,7 @@
 		CHAT_MAX_WIDTH_FEED_CONTENT_CLASS,
 		CHAT_MAX_WIDTH_FEED_VIEWPORT_CLASS,
 	} from '$lib/chat/conversation/chat-max-width.js';
+	import { delayedLoading } from '../delayed-loading.svelte.js';
 	import Loader2 from '@lucide/svelte/icons/loader-2';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
@@ -199,6 +200,10 @@
 			chatState.displayMessageCount === 0 && 'py-3 sm:py-4',
 			isPreparingInitialScroll && 'invisible',
 		),
+	);
+	const waitingForMessages = $derived(chatState.isLoadingMessages && chatState.displayMessageCount === 0);
+	const showInitialLoading = delayedLoading(() =>
+		isVisible && (waitingForMessages || isPreparingInitialScroll) ? chatContext.chatId : null,
 	);
 	const showEarlierLoadingStatus = $derived(
 		!isPreparingInitialScroll &&
@@ -544,15 +549,21 @@
 	class={feedScrollAreaClass}
 	data-chat-scrollbar-auto-hide={localSettings.autoHideChatScrollbar}
 >
-	{#if showEarlierLoadingStatus}
+	{#if showInitialLoading() || showEarlierLoadingStatus}
 		<div
-			class="pointer-events-none absolute left-1/2 top-2 z-10 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-none"
+			class={cn(
+				'pointer-events-none absolute left-1/2 z-10 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-none',
+				showEarlierLoadingStatus ? 'top-2' : 'top-1/2 -translate-y-1/2',
+			)}
 			role={announcementsEnabled ? 'status' : undefined}
 			aria-live={announcementsEnabled ? 'polite' : 'off'}
-			data-chat-earlier-loading-indicator
+			data-chat-initial-loading-indicator={showEarlierLoadingStatus ? undefined : ''}
+			data-chat-earlier-loading-indicator={showEarlierLoadingStatus ? '' : undefined}
 		>
-			<Loader2 class="size-3.5 animate-spin" aria-hidden="true" />
-			<span class="sr-only">{m.chat_transcript_loading_earlier()}</span>
+			<Loader2 class={cn('size-3.5', !localSettings.reduceMotion && 'motion-safe:animate-spin')} aria-hidden="true" />
+			<span class="sr-only">
+				{showEarlierLoadingStatus ? m.chat_transcript_loading_earlier() : m.chat_chat_loading_chat_messages()}
+			</span>
 		</div>
 	{/if}
 	<ScrollAreaPrimitive.Viewport
@@ -573,7 +584,7 @@
 		{@attach virtualController.viewport}
 	>
 		<div class={feedContentClass} data-chat-feed-content>
-			{#if !chatState.isLoadingMessages || chatState.displayMessageCount > 0}
+			{#if !waitingForMessages}
 				{@render feedContent()}
 			{/if}
 		</div>

@@ -3,9 +3,9 @@ import { fitComposerStatusBar } from '../composer-status-bar-layout';
 
 const idle = { path: true, branch: true, tasks: true, agents: true, commit: true, stop: false };
 const processing = { ...idle, path: false, branch: false, stop: true };
-const measure = (width: number, visible = idle, loading = false) =>
+const measure = (width: number, visible = idle) =>
 	fitComposerStatusBar({
-		width, visible, loading, processing: visible.stop, rem: 16,
+		width, visible, processing: visible.stop, rem: 16,
 		labelWidths: { tasks: 5, agents: 5, commit: 207, stop: 37 },
 	});
 
@@ -25,7 +25,7 @@ describe('quick tray layout', () => {
 	it('waits for actual dimensions before showing variable-width labels', () => {
 		expect(measure(0).full.size).toBe(0);
 		const unmeasured = fitComposerStatusBar({
-			width: 400, visible: processing, processing: true, loading: false, rem: 16,
+			width: 400, visible: processing, processing: true, rem: 16,
 			labelWidths: { tasks: 5, agents: 5, commit: 0, stop: 0 },
 		});
 		expect([...unmeasured.full]).toEqual(['tasks', 'agents']);
@@ -33,7 +33,7 @@ describe('quick tray layout', () => {
 
 	it('reserves no extra width for empty counts at larger font sizes', () => {
 		const layout = fitComposerStatusBar({
-			width: 245, visible: idle, processing: false, loading: false, rem: 24,
+			width: 245, visible: idle, processing: false, rem: 24,
 			labelWidths: { tasks: 0, agents: 0, commit: 52, stop: 0 },
 		});
 		expect([...layout.full]).toEqual(['commit']);
@@ -46,19 +46,17 @@ describe('quick tray layout', () => {
 		expect(measure(406).full.has('commit')).toBe(true);
 	});
 
-	it('preserves Stop, tasks and status while loading', () => {
-		expect(measure(264, processing, true).folded.size).toBe(0);
-		expect([...measure(263.99, processing, true).folded]).toEqual(['commit', 'agents']);
-		expect(measure(175.99, processing, true).hideLoader).toBe(true);
-		expect(measure(176, processing, true).hideLoader).toBe(false);
-		expect(measure(143.99, processing, true).hideStatus).toBe(true);
-		expect(measure(144, processing, true).hideStatus).toBe(false);
+	it('preserves Stop and tasks before showing processing status', () => {
+		expect(measure(240, processing).folded.size).toBe(0);
+		expect([...measure(239.99, processing).folded]).toEqual(['commit', 'agents']);
+		expect(measure(143.99, processing).hideStatus).toBe(true);
+		expect(measure(144, processing).hideStatus).toBe(false);
 	});
 
 	it('keeps compact actions inside the available width even with a single foldable action', () => {
 		for (const visible of [processing, { ...processing, agents: false }, { ...processing, commit: false }]) {
 			for (const width of [96, 98, 103.484375, 104.5, 111.99, 112, 120, 136, 160, 175]) {
-				const { folded, full, actionGap } = measure(width, visible, true);
+				const { folded, full, actionGap } = measure(width, visible);
 				expect(folded.has('tasks') || folded.has('stop')).toBe(false);
 				expect(folded.size).not.toBe(1);
 				expect(full.size).toBe(0);

@@ -68,6 +68,7 @@ describe('ComposerStatusBar', () => {
 	afterAll(() => restoreObserver());
 	afterEach(() => {
 		cleanup();
+		vi.useRealTimers();
 	});
 
 	it.each(Array.from({ length: 8 }, (_, mask) => mask))(
@@ -117,35 +118,27 @@ describe('ComposerStatusBar', () => {
 		expect(group?.classList.contains('empty:hidden')).toBe(true);
 	});
 
-	it('limits the discovery indicator to pending initial lookups and prioritizes messages', async () => {
-		const props = {
+	it('keeps Git discovery out of the layout while the folder is available', async () => {
+		const { rerender } = renderBar({
 			items: { projectPath: true, gitBranch: false, commit: false, discoverGit: true },
 			summary: null,
 			isRefreshing: true,
-			reduceMotion: true,
-		};
-		const { container, rerender } = renderBar(props);
-		const indicator = () => container.querySelector('[data-tray-loading]');
-		expect(indicator()?.getAttribute('data-tray-loading')).toBe('git');
-		const spins = () =>
-			indicator()?.querySelector('svg')?.classList.contains('motion-safe:animate-spin');
-		expect(spins()).toBe(false);
-		await rerender({ ...props, reduceMotion: false });
-		expect(spins()).toBe(true);
-		await rerender({ ...props, lastError: 'Unavailable' });
-		expect(indicator()).toBeNull();
-		await rerender({ ...props, loadingMessages: true, ownsComposer: false });
-		expect(indicator()?.getAttribute('data-tray-loading')).toBe('messages');
-		expect(screen.getByRole('status').parentElement?.className).not.toContain('-mb-');
-	});
-
-	it('keeps the loading announcement when only the processing spinner fits', async () => {
-		const { container } = renderBar({
-			loadingMessages: true,
-			processing: { isVisible: true, status: null, onAbort: vi.fn() },
+			ownsComposer: false,
 		});
 		const row = screen.getByRole('status');
-		const loader = container.querySelector('[data-tray-loading]')!;
+		expect(row.parentElement?.className).not.toContain('-mb-');
+		expect(row.getAttribute('aria-busy')).toBe('true');
+		expect(screen.getByText('Loading Git status...').classList).toContain('sr-only');
+		const path = screen.getByRole('button', { name: 'Change project path: /project' });
+		expect([...row.querySelectorAll('svg')].every((icon) => path.contains(icon))).toBe(true);
+		await rerender({ lastError: 'Unavailable' });
+		expect(row.getAttribute('aria-busy')).toBe('false');
+		expect(screen.queryByText('Loading Git status...')).toBeNull();
+	});
+
+	it('keeps the processing announcement when the spinner no longer fits', async () => {
+		renderBar({ processing: { isVisible: true, status: null, onAbort: vi.fn() } });
+		const row = screen.getByRole('status');
 		ResizeObserverHarness.emit(row, 103.99);
 		await tick();
 		const spinner = row.querySelector('[data-slot="loading-status-spinner"]')!;
@@ -156,21 +149,13 @@ describe('ComposerStatusBar', () => {
 		expect(spinner.parentElement?.classList).not.toContain('sr-only');
 		expect(row.textContent).toContain('Thinking...');
 
-		ResizeObserverHarness.emit(row, 135.99);
-		await tick();
-		expect(loader.classList).toContain('sr-only');
-		expect(loader.textContent).toContain('Loading messages...');
-		ResizeObserverHarness.emit(row, 136);
-		await tick();
-		expect(loader.classList).not.toContain('sr-only');
-
 		const ruler = row.querySelector('[inert] > span')!;
 		ResizeObserverHarness.emit(ruler, 24);
 		await tick();
-		expect(loader.classList).toContain('sr-only');
+		expect(spinner.parentElement?.classList).toContain('sr-only');
 		ResizeObserverHarness.emit(ruler, 0);
 		await tick();
-		expect(loader.classList).toContain('sr-only');
+		expect(spinner.parentElement?.classList).toContain('sr-only');
 	});
 
 	it('returns focus to Commit when it leaves an open overflow menu', async () => {
@@ -277,16 +262,46 @@ describe('ComposerStatusBar', () => {
 		expect(container.querySelector('.animate-spin')).toBeTruthy();
 	});
 
-	it('does not render a visible loading indicator while refreshing a ready summary', () => {
-		const { container } = renderBar({ isRefreshing: true });
-
-		expect(screen.getByText('main')).toBeTruthy();
-		expect(screen.getByText('main').parentElement?.getAttribute('data-slot')).toBe(
-			'chat-git-branch',
-		);
+	it('swaps only the Git icons on a slow refresh and preserves the cached controls', async () => {
+		vi.useFakeTimers();
+		const { container, rerender } = renderBar({ branchSelector: branchControls(), isRefreshing: true });
+		const branch = screen.getByRole('button', { name: /current ref main/i });
+		const commit = screen.getByRole('button', { name: 'Commit +3 / -1' });
+		const refresh = '[data-git-refresh]';
 		expect(screen.getByRole('status').getAttribute('aria-busy')).toBe('true');
-		expect(container.querySelector('.animate-spin')).toBeNull();
-		expect(screen.queryByText('Loading...')).toBeNull();
+		await vi.advanceTimersByTimeAsync(149);
+		expect(container.querySelector(refresh)).toBeNull();
+
+		await vi.advanceTimersByTimeAsync(1);
+		expect(branch.querySelector(refresh)?.classList).toContain('motion-safe:animate-spin');
+		expect(commit.querySelector(refresh)?.classList).toContain('size-3.5');
+		expect(screen.getByRole('button', { name: /current ref main/i })).toBe(branch);
+		expect(screen.getByRole('button', { name: 'Commit +3 / -1' })).toBe(commit);
+		expect(container.querySelector('[data-composer-project-path]')?.querySelector(refresh)).toBeNull();
+
+		await rerender({ reduceMotion: true });
+		expect(branch.querySelector(refresh)?.classList).not.toContain('motion-safe:animate-spin');
+		await rerender({ isRefreshing: false });
+		expect(container.querySelector(refresh)).toBeNull();
+		expect(screen.getByRole('status').getAttribute('aria-busy')).toBe('false');
+	});
+
+	it('resets the refresh delay on chat switches and defers to errors and processing', async () => {
+		vi.useFakeTimers();
+		const { container, rerender } = renderBar({ identity: 'one', isRefreshing: true });
+		await vi.advanceTimersByTimeAsync(100);
+		await rerender({ identity: 'two' });
+		await vi.advanceTimersByTimeAsync(100);
+		expect(container.querySelector('[data-git-refresh]')).toBeNull();
+		await vi.advanceTimersByTimeAsync(50);
+		expect(container.querySelector('[data-slot="chat-git-branch"] [data-git-refresh]')).toBeTruthy();
+
+		await rerender({ lastError: 'Unavailable' });
+		expect(container.querySelector('[data-git-refresh]')).toBeNull();
+		await rerender({ lastError: null, processing: { isVisible: true, status: null, onAbort: vi.fn() } });
+		await vi.advanceTimersByTimeAsync(200);
+		expect(container.querySelector('[data-git-refresh]')).toBeNull();
+		expect(container.querySelector('[data-slot="loading-status-spinner"]')).toBeTruthy();
 	});
 
 	it('uses the dirty summary as the Commit label without separate counts', async () => {
