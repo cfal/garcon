@@ -31,7 +31,9 @@ use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
     chat_types::{ChatMessage, UserMessage},
     file_mention_context::strip_resolved_file_mention_context,
-    transcript_seed::retarget_native_seed_receipt,
+    transcript_seed::{
+        NativeSeedPlacement, NativeSeedReceipt, matching_prefix_units, retarget_native_seed_receipt,
+    },
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
@@ -44,7 +46,7 @@ use garcon_interface::{
     producer::AgentEstablishedSession,
     resources::{AgentInstanceCallOptions, ExecutorResult},
 };
-use garcon_js::{json::Opaque, trim};
+use garcon_js::{json::Opaque, trim, utf16};
 use serde_json::{Map, Value, json};
 use tokio::process::Command;
 use tokio::sync::{Notify, watch};
@@ -167,6 +169,7 @@ fn timestamp_at(sequence: u64) -> ExecutorResult<String> {
 struct Replay {
     converter: AntigravityAcpEventConverter,
     context: AcpSessionUpdateContext,
+    seed_receipt: Option<NativeSeedReceipt>,
     rows: VecDeque<NativeSourced<ChatMessage>>,
     sequence: u64,
 }
@@ -236,13 +239,22 @@ impl Replay {
     }
 
     fn push_user_message(&mut self, text: &str) {
-        let content = strip_resolved_file_mention_context(text);
-        if trim(content).is_empty() {
+        if trim(text).is_empty() {
+            return;
+        }
+        let prefix_len = self
+            .seed_receipt
+            .take()
+            .and_then(|receipt| matching_prefix_units(&receipt, text))
+            .map_or(0, |units| utf16::slice(text, 0, Some(units)).len());
+        let (prefix, prompt) = text.split_at(prefix_len);
+        let content = strip_resolved_file_mention_context(prompt);
+        if prefix.is_empty() && trim(content).is_empty() {
             return;
         }
         let message = UserMessage {
             timestamp: self.context.timestamp.clone(),
-            content: content.to_owned(),
+            content: format!("{prefix}{content}"),
             images: None,
             metadata: None,
             presentation: None,
@@ -328,6 +340,10 @@ impl NativeSessions {
         converter.begin_turn(&session_id);
         let replay = Rc::new(RefCell::new(Replay {
             converter,
+            seed_receipt: request.chat.native_seed_receipt.filter(|receipt| {
+                receipt.placement == NativeSeedPlacement::UserPrefix
+                    && receipt.agent_session_id == session_id
+            }),
             context: AcpSessionUpdateContext {
                 chat_id: request.chat.chat_id,
                 session_id: session_id.clone(),

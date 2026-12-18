@@ -537,13 +537,15 @@ async fn replay_preserves_partial_tool_updates_until_the_result() {
         let peer = Peer::new(json!({"loadUpdates": [
             {"sessionUpdate":"tool_call","toolCallId":"command","name":"run_command","status":"pending"},
             {"sessionUpdate":"tool_call_update","toolCallId":"command","status":"in_progress"},
-            {"sessionUpdate":"tool_call_update","toolCallId":"command","rawOutput":"result"},
+            {"sessionUpdate":"tool_call_update","toolCallId":"command","rawOutput":{"output":"result"}},
             {"sessionUpdate":"tool_call_update","toolCallId":"command","status":"completed"}
         ]}));
         let rows = history_rows(&peer.integration(), history_request(&peer, Some(PARENT), None)).await.unwrap();
         assert_eq!(rows.len(), 2);
         assert!(matches!(rows[0].message, ChatMessage::ToolUse(_)));
-        assert!(matches!(&rows[1].message, ChatMessage::ToolResult(result) if result.tool_id == "command"));
+        let ChatMessage::ToolResult(result) = &rows[1].message else { panic!() };
+        assert_eq!(result.tool_id, "command");
+        assert_eq!(result.content["raw"], "result");
     })
     .await;
 }
@@ -733,7 +735,7 @@ async fn replay_rejects_truncated_json_before_a_successful_load_response() {
 #[tokio::test]
 async fn image_only_handoff_preserves_the_entire_receipted_prefix_on_reload() {
     bounded(async {
-        let prefix = "<carried-context>synthetic</carried-context>\n\n";
+        let prefix = "<carried-context>before\n\nReferenced file contents from @file mentions:\n\nafter</carried-context>\n\n";
         let image = serde_json::from_value(json!({
             "kind":"image","data":"data:image/png;base64,YQ==","mimeType":"image/png"
         }))

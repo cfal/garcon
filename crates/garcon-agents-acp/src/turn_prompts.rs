@@ -403,7 +403,9 @@ impl AcpTurnPrompts {
             } else {
                 None
             };
-            let succeeded = !has_error
+            let succeeded = successor.is_none()
+                && state.slot.is_none()
+                && !has_error
                 && state.failure.is_none()
                 && matches!(
                     reply,

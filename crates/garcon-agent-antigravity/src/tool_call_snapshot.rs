@@ -216,14 +216,19 @@ pub(crate) fn tool_call_result(
             None,
         );
     }
-    let output = terminal
-        .get("rawOutput")
+    let terminal_content = terminal.get("content").is_some_and(Value::is_array);
+    let raw_output = if terminal_content {
+        terminal.get("rawOutput")
+    } else {
+        call.output()
+    };
+    let output = raw_output
         .and_then(|output| output.get("output"))
         .and_then(Value::as_str)
         .unwrap_or_default();
     let fallback;
     let text = if trim(output).is_empty() {
-        let blocks = if terminal.get("content").is_some_and(Value::is_array) {
+        let blocks = if terminal_content || !terminal.contains_key("rawOutput") {
             call.blocks()
         } else {
             &[][..]

@@ -131,17 +131,21 @@ async fn only_a_clean_end_turn_confirms_a_prompt_boundary() {
                 assert_eq!(script.succeeded.take(), [reason == "end_turn"]);
             }
 
-            let script = Rc::new(Script::default());
-            let turn = script.turn();
-            let drained = turn.run(|reply| script.capture(reply, None));
-            let decision = turn.steer(|sent, reply| script.capture(reply, Some(sent)), 1000.0);
-            script.mark_sent(1);
-            script.failure.replace(Some("in-band failure".into()));
-            script.reply(0, Ok(json!({"stopReason":"end_turn"})));
-            script.reply(1, Ok(json!({"stopReason":"end_turn"})));
-            let _ = decision.await;
-            assert!(drained.await.is_err());
-            assert_eq!(script.succeeded.take(), [false, false]);
+            for failed in [false, true] {
+                let script = Rc::new(Script::default());
+                let turn = script.turn();
+                let drained = turn.run(|reply| script.capture(reply, None));
+                let decision = turn.steer(|sent, reply| script.capture(reply, Some(sent)), 1000.0);
+                script.mark_sent(1);
+                if failed {
+                    script.failure.replace(Some("in-band failure".into()));
+                }
+                script.reply(0, Ok(json!({"stopReason":"end_turn"})));
+                script.reply(1, Ok(json!({"stopReason":"end_turn"})));
+                let _ = decision.await;
+                assert_eq!(drained.await.is_err(), failed);
+                assert_eq!(script.succeeded.take(), [false, !failed]);
+            }
         })
         .await;
 }

@@ -9,6 +9,7 @@ import { withTimeout } from '../../support/deferred.js';
 import { geminiFunctionCall, geminiText } from '../../support/fake-gemini-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { expectFinished, LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   ANTIGRAVITY_BINARY,
   scriptedAntigravityStartRequest,
@@ -129,7 +130,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       const terminal = await client.waitForTurnTerminal(chatId, started.turnId, {
         afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
       });
-      const transcript = (await client.getMessages(chatId)).messages;
+      const { messages: transcript, transcriptViewId } = await client.getMessages(chatId);
       if (outcome === 'original error' || outcome === 'steer error') {
         expect(terminal.type).toBe('agent-run-failed');
         const output = transcript.flatMap(({ message }) => message.type === 'assistant-message' || message.type === 'error'
@@ -141,8 +142,26 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       } else {
         expectFinished(terminal.type);
         const answers = assistantContents(transcript);
-        if (outcome === 'original success') expect(answers).toEqual(['Original answer.', reply]);
-        else expect(answers.join('')).toBe('Original answer.' + reply);
+        if (outcome === 'original success') {
+          expect(answers).toEqual(['Original answer.', reply]);
+          const original = transcript.find(entry => entry.message.type === 'assistant-message')!;
+          const point = {
+            sourceChatId: chatId,
+            chatId: fixture.newChatId(),
+            transcriptViewId,
+            upToOrdinal: original.ordinal,
+          };
+          expect(await rejectionOf(client.forkChat(point))).toMatchObject({
+            status: 409,
+            body: { errorCode: 'TRANSCRIPT_NOT_YET_PERSISTED' },
+          });
+          await client.forkChat({ ...point, allowHandoffFork: true });
+          const child = await client.getMessages(point.chatId);
+          expect(userContents(child.messages)).toEqual(['Answer first.', steer]);
+          expect(assistantContents(child.messages)).toEqual(['Original answer.']);
+        } else {
+          expect(answers.join('')).toBe('Original answer.' + reply);
+        }
       }
       expect(userContents(transcript)).toEqual(['Answer first.', steer]);
       const requests = model.requestsSince(requestCursor);
