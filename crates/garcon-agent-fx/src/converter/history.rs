@@ -4,20 +4,20 @@ use serde_json::{Map, Value};
 
 use super::EventNormalizer;
 
-pub struct FxHistoryReplay {
+pub(crate) struct FxHistoryReplay {
     session_id: String,
     normalizer: EventNormalizer,
 }
 
 impl FxHistoryReplay {
-    pub fn new(session_id: &str) -> Self {
+    pub(crate) fn new(session_id: &str) -> Self {
         Self {
             session_id: session_id.to_owned(),
             normalizer: EventNormalizer::new(true),
         }
     }
 
-    pub fn push(
+    pub(crate) fn push(
         &mut self,
         params: &Map<String, Value>,
         timestamp: &str,
@@ -28,11 +28,14 @@ impl FxHistoryReplay {
         self.normalizer.push(params, timestamp)
     }
 
-    pub fn finish(&mut self, timestamp: &str) -> Vec<ChatMessage> {
-        self.normalizer.flush(timestamp)
+    pub(crate) fn finish(&mut self, timestamp: &str) -> ExecutorResult<Vec<ChatMessage>> {
+        if self.normalizer.continuation {
+            return Err("fx history ended before the next part of a user message".into());
+        }
+        Ok(self.normalizer.flush(timestamp))
     }
 
-    pub fn expect_continuation(&mut self) {
+    pub(crate) fn expect_continuation(&mut self) {
         self.normalizer.continuation = true;
     }
 }

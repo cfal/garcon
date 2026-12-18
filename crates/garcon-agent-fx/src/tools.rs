@@ -1,38 +1,34 @@
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
 use garcon_agents_common::shared::normalize_util::normalize_tool_input;
 use garcon_contract::{
     chat_message_coercion::{
         AskUserQuestionOption, AskUserQuestionPrompt, as_optional_number, as_optional_string_array,
     },
-    chat_types::{
-        ChatMessage, FxMonitorAction, FxShellAction, FxSubagentAction, ToolUseChatMessage,
-    },
+    chat_types::{FxMonitorAction, FxShellAction, FxSubagentAction, ToolUseChatMessage},
 };
-use garcon_interface::{
-    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
-    resources::ExecutorResult,
-};
+use garcon_interface::{errors::AgentIntegrationErrorCode as Code, resources::ExecutorResult};
 use garcon_js::{Number, OptionalNullable};
 use serde_json::{Map, Value};
+
+use crate::config::integration_error;
 
 static EMPTY_INPUT: LazyLock<Map<String, Value>> = LazyLock::new(Map::new);
 
 fn invalid(message: impl Into<String>) -> Box<dyn std::error::Error> {
-    Box::new(AgentIntegrationError::new(
-        AgentIntegrationErrorCode::PROVIDER_FAILURE,
-        message,
-        false,
-        None,
-    ))
+    integration_error(Code::PROVIDER_FAILURE, message)
 }
 
 fn text(input: &Map<String, Value>, key: &str) -> Option<String> {
     input.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
-fn required_text(tool: &str, input: &Map<String, Value>, key: &str) -> ExecutorResult<String> {
-    text(input, key).ok_or_else(|| invalid(format!("fx {tool} input requires string `{key}`")))
+fn display_text(input: &Map<String, Value>, key: &str) -> Option<String> {
+    match input.get(key) {
+        None | Some(Value::Null) => Some(String::new()),
+        Some(Value::String(text)) => Some(text.clone()),
+        _ => None,
+    }
 }
 
 fn number(input: &Map<String, Value>, key: &str) -> Option<Number> {
@@ -58,27 +54,16 @@ fn numbers(input: &Map<String, Value>, key: &str) -> Option<Vec<Number>> {
     )
 }
 
-fn raw_input(update: &Map<String, Value>) -> ExecutorResult<&Map<String, Value>> {
-    match update.get("rawInput") {
-        None | Some(Value::Null) => Ok(&EMPTY_INPUT),
-        Some(Value::Object(input)) => Ok(input),
-        _ => Err(invalid("fx tool rawInput must be an object")),
-    }
-}
-
-fn known_input(update: &Map<String, Value>) -> ExecutorResult<&Map<String, Value>> {
-    let input = raw_input(update)?;
-    let Some(request) = input.get("request") else {
-        return Ok(input);
+fn known_input(update: &Map<String, Value>) -> Option<&Map<String, Value>> {
+    let input = match update.get("rawInput") {
+        None | Some(Value::Null) => return Some(&EMPTY_INPUT),
+        Some(value) => value.as_object()?,
     };
-    if input.len() != 1 {
-        return Err(invalid(
-            "fx request-wrapped tool input cannot have sibling fields",
-        ));
+    match input.get("request") {
+        None => Some(input),
+        Some(request) if input.len() == 1 => request.as_object(),
+        Some(_) => None,
     }
-    request
-        .as_object()
-        .ok_or_else(|| invalid("fx tool request must be an object"))
 }
 
 fn tool_metadata(update: &Map<String, Value>) -> ExecutorResult<Option<&Map<String, Value>>> {
@@ -103,56 +88,48 @@ fn tool_metadata(update: &Map<String, Value>) -> ExecutorResult<Option<&Map<Stri
 }
 
 fn shell(
-    timestamp: &str,
-    id: &str,
+    timestamp: String,
+    tool_id: String,
     input: &Map<String, Value>,
-) -> ExecutorResult<ToolUseChatMessage> {
-    let timestamp = timestamp.to_owned();
-    let tool_id = id.to_owned();
-    match required_text("shell", input, "action")?.as_str() {
-        "run" => Ok(ToolUseChatMessage::Bash {
+) -> Option<ToolUseChatMessage> {
+    match input.get("action")?.as_str()? {
+        "run" => Some(ToolUseChatMessage::Bash {
             timestamp,
             tool_id,
-            command: required_text("shell", input, "command")?,
+            command: display_text(input, "command")?,
             description: None,
         }),
-        "interact" => Ok(ToolUseChatMessage::FxShell {
+        "interact" => Some(ToolUseChatMessage::FxShell {
             timestamp,
             tool_id,
             action: FxShellAction::Interact,
-            session_id: required_text("shell", input, "session_id")?,
+            session_id: display_text(input, "session_id")?,
             chars: text(input, "chars"),
             yield_time_ms: number(input, "yield_time_ms"),
             force: None,
         }),
-        "stop" => Ok(ToolUseChatMessage::FxShell {
+        "stop" => Some(ToolUseChatMessage::FxShell {
             timestamp,
             tool_id,
             action: FxShellAction::Stop,
-            session_id: required_text("shell", input, "session_id")?,
+            session_id: display_text(input, "session_id")?,
             chars: None,
             yield_time_ms: None,
             force: boolean(input, "force"),
         }),
-        _ => Err(invalid("fx shell action must be run, interact, or stop")),
+        _ => None,
     }
 }
 
 fn monitor(
-    timestamp: &str,
-    id: &str,
+    timestamp: String,
+    tool_id: String,
     input: &Map<String, Value>,
-) -> ExecutorResult<ToolUseChatMessage> {
-    let action = match required_text("monitor", input, "action")?.as_str() {
-        "start" => FxMonitorAction::Start,
-        "list" => FxMonitorAction::List,
-        "stop" => FxMonitorAction::Stop,
-        _ => return Err(invalid("fx monitor action must be start, list, or stop")),
-    };
-    Ok(ToolUseChatMessage::FxMonitor {
-        timestamp: timestamp.to_owned(),
-        tool_id: id.to_owned(),
-        action,
+) -> Option<ToolUseChatMessage> {
+    Some(ToolUseChatMessage::FxMonitor {
+        timestamp,
+        tool_id,
+        action: FxMonitorAction::parse(input.get("action")?.as_str()?)?,
         command: text(input, "command"),
         label: text(input, "label"),
         id: text(input, "id"),
@@ -160,28 +137,14 @@ fn monitor(
 }
 
 fn subagent(
-    timestamp: &str,
-    id: &str,
+    timestamp: String,
+    tool_id: String,
     input: &Map<String, Value>,
-) -> ExecutorResult<ToolUseChatMessage> {
-    let action = match required_text("subagent", input, "action")?.as_str() {
-        "message" => FxSubagentAction::Message,
-        "wait" => FxSubagentAction::Wait,
-        "status" => FxSubagentAction::Status,
-        "stop" => FxSubagentAction::Stop,
-        "close" => FxSubagentAction::Close,
-        "approve" => FxSubagentAction::Approve,
-        "deny" => FxSubagentAction::Deny,
-        _ => {
-            return Err(invalid(
-                "fx subagent action must be message, wait, status, stop, close, approve, or deny",
-            ));
-        }
-    };
-    Ok(ToolUseChatMessage::FxSubagent {
-        timestamp: timestamp.to_owned(),
-        tool_id: id.to_owned(),
-        action,
+) -> Option<ToolUseChatMessage> {
+    Some(ToolUseChatMessage::FxSubagent {
+        timestamp,
+        tool_id,
+        action: FxSubagentAction::parse(input.get("action")?.as_str()?)?,
         agent: text(input, "agent"),
         agents: strings(input, "agents"),
         message: text(input, "message"),
@@ -193,81 +156,51 @@ fn subagent(
     })
 }
 
-fn questions(
-    timestamp: &str,
-    id: &str,
-    input: &Map<String, Value>,
-) -> ExecutorResult<ToolUseChatMessage> {
-    let entries = input
-        .get("questions")
-        .and_then(Value::as_array)
-        .ok_or_else(|| invalid("fx ask_user_question input requires a questions array"))?;
-    let questions = entries
-        .iter()
-        .enumerate()
-        .map(|(question_index, value)| {
-            let raw = value
-                .as_object()
-                .ok_or_else(|| invalid("fx question must be an object"))?;
-            let prompt = required_text("ask_user_question", raw, "question")?;
-            let id = format!("question-{}", question_index + 1);
-            let options = raw
-                .get("options")
-                .and_then(Value::as_array)
-                .ok_or_else(|| invalid("fx question requires an options array"))?
-                .iter()
-                .enumerate()
-                .map(|(option_index, value)| {
-                    let raw = value
-                        .as_object()
-                        .ok_or_else(|| invalid("fx question option must be an object"))?;
-                    Ok(AskUserQuestionOption {
-                        id: format!("{id}-option-{}", option_index + 1),
-                        label: required_text("ask_user_question", raw, "label")?,
-                        description: text(raw, "description"),
-                        preview: None,
-                    })
-                })
-                .collect::<ExecutorResult<Vec<_>>>()?;
-            Ok(AskUserQuestionPrompt {
-                id,
-                prompt,
-                options,
-                header: None,
-                allow_multiple: Some(false),
-                allow_free_text: Some(true),
-                allow_notes: None,
-                is_secret: None,
-            })
-        })
-        .collect::<ExecutorResult<Vec<_>>>()?;
-    Ok(ToolUseChatMessage::AskUserQuestion {
-        timestamp: timestamp.to_owned(),
-        tool_id: id.to_owned(),
-        title: None,
-        questions,
-    })
+fn question_array(value: &Value) -> Option<Cow<'_, [Value]>> {
+    match value {
+        Value::Array(entries) => Some(Cow::Borrowed(entries)),
+        Value::String(text) => Some(Cow::Owned(garcon_js::json::from_str(text).ok()?)),
+        _ => None,
+    }
 }
 
-fn vision(
-    timestamp: &str,
-    id: &str,
-    input: &Map<String, Value>,
-) -> ExecutorResult<ToolUseChatMessage> {
-    Ok(ToolUseChatMessage::FxVision {
-        timestamp: timestamp.to_owned(),
-        tool_id: id.to_owned(),
-        image_ids: numbers(input, "image_ids"),
-        paths: strings(input, "paths"),
-        focus: required_text("vision", input, "focus")?,
-    })
+fn questions(input: &Map<String, Value>) -> Option<Vec<AskUserQuestionPrompt>> {
+    let entries = question_array(input.get("questions")?)?;
+    let mut questions = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.iter().enumerate() {
+        let question = entry.as_object()?;
+        let prompt = text(question, "question")?;
+        let id = format!("question-{}", index + 1);
+        let choices = question_array(question.get("options")?)?;
+        let mut options = Vec::with_capacity(choices.len());
+        for (index, choice) in choices.iter().enumerate() {
+            let choice = choice.as_object()?;
+            options.push(AskUserQuestionOption {
+                id: format!("{id}-option-{}", index + 1),
+                label: text(choice, "label")?,
+                description: text(choice, "description"),
+                preview: None,
+            });
+        }
+        questions.push(AskUserQuestionPrompt {
+            id,
+            prompt,
+            options,
+            header: None,
+            allow_multiple: Some(false),
+            allow_free_text: Some(true),
+            allow_notes: None,
+            is_secret: None,
+        });
+    }
+    Some(questions)
 }
 
 pub(crate) fn fx_tool_use(
     id: &str,
     update: &Map<String, Value>,
     timestamp: &str,
-) -> ExecutorResult<Option<ChatMessage>> {
+) -> ExecutorResult<Option<ToolUseChatMessage>> {
     let metadata = tool_metadata(update)?;
     if metadata
         .and_then(|metadata| metadata.get("internal"))
@@ -280,54 +213,49 @@ pub(crate) fn fx_tool_use(
         let mcp = mcp
             .as_object()
             .ok_or_else(|| invalid("fx MCP identity must be an object"))?;
-        let server = required_text("MCP", mcp, "server")?;
-        let tool = required_text("MCP", mcp, "tool")?;
-        return Ok(Some(ChatMessage::ToolUse(ToolUseChatMessage::Mcp {
+        let server =
+            text(mcp, "server").ok_or_else(|| invalid("fx MCP input requires string `server`"))?;
+        let tool =
+            text(mcp, "tool").ok_or_else(|| invalid("fx MCP input requires string `tool`"))?;
+        return Ok(Some(ToolUseChatMessage::Mcp {
             timestamp: timestamp.to_owned(),
             tool_id: id.to_owned(),
             server,
             tool,
             input: normalize_tool_input(update.get("rawInput")),
-        })));
+        }));
     }
     let name = update
         .get("name")
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
         .ok_or_else(|| invalid("fx tool call requires a native name"))?;
-    if !matches!(
-        name,
-        "shell"
-            | "read_file"
-            | "glob_files"
-            | "grep_files"
-            | "edit_file"
-            | "write_file"
-            | "web_fetch"
-            | "web_search"
-            | "ask_user_question"
-            | "monitor"
-            | "subagent"
-            | "vision"
-            | "install_skill"
-    ) {
-        return Ok(Some(ChatMessage::ToolUse(ToolUseChatMessage::External {
+    let tool = known_input(update)
+        .and_then(|input| builtin_tool(name, id, input, timestamp))
+        .unwrap_or_else(|| ToolUseChatMessage::External {
             timestamp: timestamp.to_owned(),
             tool_id: id.to_owned(),
             name: name.to_owned(),
             input: normalize_tool_input(update.get("rawInput")),
             namespace: OptionalNullable::some("fx".to_owned()),
-        })));
-    }
-    let input = known_input(update)?;
+        });
+    Ok(Some(tool))
+}
+
+fn builtin_tool(
+    name: &str,
+    id: &str,
+    input: &Map<String, Value>,
+    timestamp: &str,
+) -> Option<ToolUseChatMessage> {
     let timestamp = timestamp.to_owned();
     let tool_id = id.to_owned();
     let tool = match name {
-        "shell" => shell(&timestamp, id, input)?,
+        "shell" => shell(timestamp, tool_id, input)?,
         "read_file" => ToolUseChatMessage::Read {
             timestamp,
             tool_id,
-            file_path: required_text(name, input, "path")?,
+            file_path: display_text(input, "path")?,
             offset: number(input, "start_line"),
             limit: number(input, "line_count"),
             end_line: None,
@@ -335,19 +263,19 @@ pub(crate) fn fx_tool_use(
         "glob_files" => ToolUseChatMessage::Glob {
             timestamp,
             tool_id,
-            pattern: Some(required_text(name, input, "pattern")?),
+            pattern: Some(display_text(input, "pattern")?),
             path: text(input, "path"),
         },
         "grep_files" => ToolUseChatMessage::Grep {
             timestamp,
             tool_id,
-            pattern: Some(required_text(name, input, "pattern")?),
+            pattern: Some(display_text(input, "pattern")?),
             path: text(input, "path"),
         },
         "edit_file" => ToolUseChatMessage::Edit {
             timestamp,
             tool_id,
-            file_path: Some(required_text(name, input, "path")?),
+            file_path: Some(display_text(input, "path")?),
             old_string: text(input, "old_string"),
             new_string: text(input, "new_string"),
             changes: None,
@@ -355,38 +283,50 @@ pub(crate) fn fx_tool_use(
         "write_file" => ToolUseChatMessage::Write {
             timestamp,
             tool_id,
-            file_path: required_text(name, input, "path")?,
+            file_path: display_text(input, "path")?,
             content: text(input, "content"),
         },
         "web_fetch" => ToolUseChatMessage::WebFetch {
             timestamp,
             tool_id,
-            url: required_text(name, input, "url")?,
+            url: display_text(input, "url")?,
             prompt: None,
         },
         "web_search" => ToolUseChatMessage::WebSearch {
             timestamp,
             tool_id,
-            query: required_text(name, input, "query")?,
+            query: display_text(input, "query")?,
         },
-        "ask_user_question" => questions(&timestamp, id, input)?,
-        "monitor" => monitor(&timestamp, id, input)?,
-        "subagent" => subagent(&timestamp, id, input)?,
-        "vision" => vision(&timestamp, id, input)?,
+        "ask_user_question" => ToolUseChatMessage::AskUserQuestion {
+            timestamp,
+            tool_id,
+            title: None,
+            questions: questions(input)?,
+        },
+        "monitor" => monitor(timestamp, tool_id, input)?,
+        "subagent" => subagent(timestamp, tool_id, input)?,
+        "vision" => ToolUseChatMessage::FxVision {
+            timestamp,
+            tool_id,
+            image_ids: numbers(input, "image_ids"),
+            paths: strings(input, "paths"),
+            focus: display_text(input, "focus")?,
+        },
         "install_skill" => ToolUseChatMessage::FxInstallSkill {
             timestamp,
             tool_id,
-            source: required_text(name, input, "source")?,
+            source: display_text(input, "source")?,
             skill: text(input, "skill"),
         },
-        _ => return Err(invalid("fx known-tool inventory is incomplete")),
+        _ => return None,
     };
-    Ok(Some(ChatMessage::ToolUse(tool)))
+    Some(tool)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use garcon_contract::chat_types::ChatMessage;
     use serde_json::json;
 
     const TS: &str = "2026-12-11T00:00:00.000Z";
@@ -396,7 +336,7 @@ mod tests {
     }
 
     fn convert_update(update: Value) -> ExecutorResult<Option<ChatMessage>> {
-        fx_tool_use("call-1", update.as_object().unwrap(), TS)
+        Ok(fx_tool_use("call-1", update.as_object().unwrap(), TS)?.map(ChatMessage::ToolUse))
     }
 
     fn tool(name: &str, input: Value) -> ToolUseChatMessage {
@@ -471,6 +411,24 @@ mod tests {
             )),
             json!({"timestamp":TS,"toolId":"call-1","query":"synthetic query","type":"web-search-tool-use"})
         );
+    }
+
+    #[test]
+    fn accepts_question_arrays_encoded_as_text_at_either_level() {
+        let options = json!([{"label":"Yes"},{"label":"No"}]);
+        let questions = json!([{"question":"Continue?", "options": options}]);
+        let expected = json!(tool("ask_user_question", json!({"questions": questions})));
+        let nested = json!([{"question":"Continue?", "options": options.to_string()}]);
+        for value in [
+            questions.to_string().into(),
+            nested.clone(),
+            nested.to_string().into(),
+        ] {
+            assert_eq!(
+                json!(tool("ask_user_question", json!({"questions": value}))),
+                expected
+            );
+        }
     }
 
     #[test]
@@ -596,20 +554,45 @@ mod tests {
     }
 
     #[test]
-    fn rejects_malformed_known_calls_instead_of_using_raw_name_fallbacks() {
+    fn preserves_incomplete_tool_arguments_without_losing_the_call() {
+        assert!(convert_update(json!({"rawInput":{}})).is_err());
         for update in [
-            json!({"rawInput":{}}),
             json!({"name":"shell","rawInput":null}),
             json!({"name":"shell","rawInput":[]}),
             json!({"name":"shell","rawInput":{"action":"unknown"}}),
             json!({"name":"shell","rawInput":{"request":{"action":"run","command":"true"},"command":"false"}}),
             json!({"name":"monitor","rawInput":{"action":"watch"}}),
             json!({"name":"subagent","rawInput":{"action":"spawn"}}),
-            json!({"name":"vision","rawInput":{"image_ids":[1],"paths":["a.png"]}}),
+            json!({"name":"read_file","rawInput":{"path": 42}}),
             json!({"name":"ask_user_question","rawInput":{"questions":{}}}),
-            json!({"name":"install_skill","rawInput":{}}),
         ] {
-            assert!(convert_update(update.clone()).is_err(), "{update}");
+            assert!(
+                matches!(
+                    convert_update(update.clone()).unwrap(),
+                    Some(ChatMessage::ToolUse(ToolUseChatMessage::External { name, .. })) if name == update["name"]
+                ),
+                "{update}"
+            );
+        }
+        for (name, field) in [
+            ("web_search", "query"),
+            ("web_fetch", "url"),
+            ("read_file", "filePath"),
+            ("write_file", "filePath"),
+            ("vision", "focus"),
+            ("install_skill", "source"),
+        ] {
+            assert_eq!(json!(tool(name, json!({})))[field], "", "{name}");
+        }
+        assert!(matches!(
+            convert_update(json!({"name":"web_search"})).unwrap(),
+            Some(ChatMessage::ToolUse(ToolUseChatMessage::WebSearch { query, .. })) if query.is_empty()
+        ));
+        for name in ["shell", "monitor", "subagent", "ask_user_question"] {
+            assert!(matches!(
+                tool(name, json!({})),
+                ToolUseChatMessage::External { .. }
+            ));
         }
         assert!(
             convert_update(json!({"name":"custom","rawInput":{},"_meta":{"fx":{"toolCall":{"mcp":{"server":"docs"}}}}}))

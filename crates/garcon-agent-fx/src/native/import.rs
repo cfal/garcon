@@ -139,7 +139,7 @@ impl FxReplay {
                     return Ok(None);
                 }
                 self.finished = true;
-                let rows = imported_rows(self.replay.finish(&self.timestamp));
+                let rows = imported_rows(self.replay.finish(&self.timestamp)?);
                 self.close_spool().await?;
                 return Ok((!rows.is_empty()).then_some(rows));
             }

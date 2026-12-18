@@ -344,7 +344,7 @@ pub enum FxMonitorAction {
 }
 
 impl FxMonitorAction {
-    fn parse(value: &str) -> Option<Self> {
+    pub fn parse(value: &str) -> Option<Self> {
         match value {
             "start" => Some(Self::Start),
             "list" => Some(Self::List),
@@ -367,7 +367,7 @@ pub enum FxSubagentAction {
 }
 
 impl FxSubagentAction {
-    fn parse(value: &str) -> Option<Self> {
+    pub fn parse(value: &str) -> Option<Self> {
         match value {
             "message" => Some(Self::Message),
             "wait" => Some(Self::Wait),

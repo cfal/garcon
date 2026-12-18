@@ -11,6 +11,7 @@ use garcon_contract::chat_types::{
     TranscriptNoticeMessage, UserMessage,
 };
 use garcon_contract::file_mention_context::strip_resolved_file_mention_context;
+use garcon_contract::tool_result_content::plain_tool_result_text_part;
 use garcon_contract::tool_result_message::{ToolResultMessage, tool_result_text_part};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::Opaque;
@@ -21,7 +22,7 @@ use serde_json::{Map, Value};
 use crate::tools::fx_tool_use;
 
 mod history;
-pub use history::FxHistoryReplay;
+pub(crate) use history::FxHistoryReplay;
 
 #[cfg(test)]
 mod tests;
@@ -30,6 +31,19 @@ struct UserChunks {
     id: String,
     text: String,
     images: Vec<ChatImage>,
+}
+
+impl UserChunks {
+    fn append_text(&mut self, chunk: &str) {
+        let missing_image = chunk
+            .strip_prefix("Image #")
+            .and_then(|part| part.strip_suffix(" unavailable"))
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()));
+        if missing_image && !self.text.is_empty() && !self.text.ends_with('\n') {
+            self.text.push('\n');
+        }
+        self.text.push_str(chunk);
+    }
 }
 
 struct AssistantChunks {
@@ -90,27 +104,53 @@ fn late_report_text(update: &Map<String, Value>) -> String {
         .join("\n")
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToolPhase {
+    Active,
+    PendingResult,
+    Emitted,
+    Ignored,
+}
+
 struct ToolState {
+    questions: Option<Vec<(String, String)>>,
     snapshot: Map<String, Value>,
     content: Vec<Value>,
-    hidden: bool,
-    terminal: bool,
-    result_emitted: bool,
-    ambiguous_reuse: bool,
+    phase: ToolPhase,
     last_terminal: Option<Map<String, Value>>,
 }
 
+fn question_answers(questions: &[(String, String)], text: &str) -> Option<Map<String, Value>> {
+    let Value::Array(entries) = garcon_js::json::parse(text).ok()? else {
+        return None;
+    };
+    if questions.is_empty() || entries.len() != questions.len() {
+        return None;
+    }
+    let mut answers = Map::new();
+    for ((id, prompt), entry) in questions.iter().zip(entries) {
+        if entry.get("question")?.as_str()? != trim(prompt) {
+            return None;
+        }
+        let answer = entry.get("answer")?.as_str()?;
+        answers.insert(id.clone(), Value::String(answer.to_owned()));
+    }
+    Some(answers)
+}
+
 impl ToolState {
-    fn new(snapshot: Map<String, Value>, hidden: bool) -> Self {
+    fn new(snapshot: Map<String, Value>, phase: ToolPhase) -> Self {
         Self {
+            questions: None,
             snapshot,
             content: Vec::new(),
-            hidden,
-            terminal: false,
-            result_emitted: false,
-            ambiguous_reuse: false,
+            phase,
             last_terminal: None,
         }
+    }
+
+    fn is_terminal(&self) -> bool {
+        matches!(self.phase, ToolPhase::PendingResult | ToolPhase::Emitted)
     }
 
     fn is_subagent(&self) -> bool {
@@ -118,11 +158,11 @@ impl ToolState {
     }
 
     fn awaits_subagent_result(&self) -> bool {
-        self.terminal && !self.result_emitted && !self.hidden && self.is_subagent()
+        self.phase == ToolPhase::PendingResult && self.is_subagent()
     }
 
-    fn is_trivial(&self) -> bool {
-        self.hidden || self.ambiguous_reuse || self.result_emitted
+    fn can_evict(&self) -> bool {
+        matches!(self.phase, ToolPhase::Ignored | ToolPhase::Emitted)
     }
 
     fn result(&self, timestamp: &str, id: &str) -> ChatMessage {
@@ -147,30 +187,51 @@ impl ToolState {
             special.insert("commandResult".to_owned(), value.clone());
         }
         if !self.content.is_empty() {
-            special.insert("items".to_owned(), Value::Array(self.content.clone()));
+            if special.is_empty()
+                && let Some(parts) = self
+                    .content
+                    .iter()
+                    .map(|item| plain_tool_result_text_part(item).map(|part| part.text))
+                    .collect::<Option<Vec<_>>>()
+            {
+                special.insert("raw".to_owned(), Value::String(parts.join("\n")));
+            } else {
+                special.insert("items".to_owned(), Value::Array(self.content.clone()));
+            }
         }
-        let value = if !special.is_empty() {
-            Value::Object(special)
-        } else if status != "completed" {
-            Value::Object(Map::from_iter([(
-                "status".to_owned(),
-                Value::String(status.to_owned()),
-            )]))
-        } else {
-            Value::Object(Map::new())
-        };
-        let primary_text_items = (!self.content.is_empty()).then(|| {
-            self.content
-                .iter()
-                .enumerate()
-                .filter_map(|(index, block)| tool_result_text_part(block).map(|_| index))
-                .collect::<Vec<_>>()
-        });
+        let mut is_error = status != "completed";
+        if let Some(questions) = &self.questions {
+            let answers = special
+                .get("raw")
+                .and_then(Value::as_str)
+                .filter(|_| !is_error)
+                .and_then(|text| question_answers(questions, text))
+                .unwrap_or_default();
+            is_error = answers.is_empty();
+            special.insert(
+                "toolUseResult".to_owned(),
+                serde_json::json!({"answers": answers}),
+            );
+        }
+        let primary_text_items = special
+            .contains_key("items")
+            .then(|| {
+                self.content
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, block)| tool_result_text_part(block).map(|_| index))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|indices| !indices.is_empty());
+        if special.is_empty() && status != "completed" {
+            special.insert("status".to_owned(), Value::String(status.to_owned()));
+        }
+        let value = Value::Object(special);
         ChatMessage::ToolResult(ToolResultMessage::new(
             timestamp.to_owned(),
             id.to_owned(),
             normalize_tool_result_content(Some(&Opaque::from_ref(&value))),
-            status != "completed",
+            is_error,
             primary_text_items,
         ))
     }
@@ -213,25 +274,22 @@ impl EventNormalizer {
     }
 
     fn flush_deferred_results(&mut self, timestamp: &str, rows: &mut Vec<ChatMessage>) {
-        let ids = self
-            .tools
-            .iter()
-            .filter(|(_, tool)| tool.awaits_subagent_result())
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
-        for id in ids {
-            let Some(tool) = self.tools.get_mut(&id) else {
-                continue;
-            };
-            rows.push(tool.result(timestamp, &id));
-            tool.result_emitted = true;
+        for (id, tool) in &mut self.tools {
+            if tool.awaits_subagent_result() {
+                rows.push(tool.result(timestamp, id));
+                tool.phase = ToolPhase::Emitted;
+            }
         }
+    }
+
+    fn flush_into(&mut self, timestamp: &str, rows: &mut Vec<ChatMessage>) {
+        self.flush_deferred_results(timestamp, rows);
+        self.take_pending(timestamp, rows);
     }
 
     fn flush(&mut self, timestamp: &str) -> Vec<ChatMessage> {
         let mut rows = Vec::new();
-        self.flush_deferred_results(timestamp, &mut rows);
-        self.take_pending(timestamp, &mut rows);
+        self.flush_into(timestamp, &mut rows);
         rows
     }
 
@@ -305,29 +363,19 @@ impl EventNormalizer {
             .filter(|id| !id.is_empty())
             .ok_or("fx user message chunk has no messageId")?;
         let joins = matches!(&self.pending, Some(PendingMessage::User(user)) if user.id == id);
-        if !joins {
-            if self.continuation {
-                if !matches!(self.pending, Some(PendingMessage::User(_))) {
-                    return Err("fx history continuation has no preceding user message".into());
-                }
-            } else {
-                self.flush_deferred_results(timestamp, rows);
-                self.replace_pending(
-                    PendingMessage::User(UserChunks {
-                        id: id.to_owned(),
-                        text: String::new(),
-                        images: Vec::new(),
-                    }),
-                    timestamp,
-                    rows,
-                );
-            }
+        if !joins && !self.continuation {
+            self.flush_into(timestamp, rows);
+            self.pending = Some(PendingMessage::User(UserChunks {
+                id: id.to_owned(),
+                text: String::new(),
+                images: Vec::new(),
+            }));
         }
         self.continuation = false;
         let Some(PendingMessage::User(user)) = &mut self.pending else {
             return Err("fx history continuation did not resume a user message".into());
         };
-        user.id = id.to_owned();
+        id.clone_into(&mut user.id);
         match update.get("content") {
             Some(Value::Object(content))
                 if content.get("type").and_then(Value::as_str) == Some("image") =>
@@ -357,24 +405,19 @@ impl EventNormalizer {
                     mime_type: None,
                 });
             }
-            content => user
-                .text
-                .push_str(&acp_content_text(content.unwrap_or(&Value::Null))),
+            content => user.append_text(&acp_content_text(content.unwrap_or(&Value::Null))),
         }
         Ok(())
     }
 
-    fn merged_snapshot(&self, id: &str, update: &Map<String, Value>) -> Map<String, Value> {
-        let mut merged = self
-            .tools
-            .get(id)
-            .map_or_else(Map::new, |tool| tool.snapshot.clone());
+    fn merge_snapshot(snapshot: &mut Map<String, Value>, update: &Map<String, Value>) {
         for (key, value) in update {
-            if key != "content" {
-                merged.insert(key.clone(), value.clone());
+            if key == "content" || value.is_null() || (key == "name" && value.as_str() == Some(""))
+            {
+                continue;
             }
+            snapshot.insert(key.clone(), value.clone());
         }
-        merged
     }
 
     fn make_room_for_tool(&mut self) -> ExecutorResult<()> {
@@ -384,7 +427,7 @@ impl EventNormalizer {
         let index = self
             .tools
             .iter()
-            .position(|(_, tool)| tool.is_trivial())
+            .position(|(_, tool)| tool.can_evict())
             .ok_or_else(|| {
                 format!(
                     "fx session has more than {MAX_TOOL_ENTRIES_PER_SESSION} unresolved tool calls"
@@ -409,6 +452,57 @@ impl EventNormalizer {
         tool.content.extend(content.iter().cloned());
     }
 
+    fn start_tool(
+        &mut self,
+        id: &str,
+        update: &Map<String, Value>,
+        timestamp: &str,
+        rows: &mut Vec<ChatMessage>,
+    ) -> ExecutorResult<()> {
+        let mut ambiguous_reuse = false;
+        if let Some(previous) = self.tools.get_mut(id) {
+            if !previous.is_terminal() {
+                Self::merge_snapshot(&mut previous.snapshot, update);
+                return Ok(());
+            }
+            ambiguous_reuse = previous.is_subagent();
+            self.flush_deferred_results(timestamp, rows);
+            self.tools.shift_remove(id);
+        }
+        self.make_room_for_tool()?;
+        let mut snapshot = Map::new();
+        Self::merge_snapshot(&mut snapshot, update);
+        let converted = fx_tool_use(id, &snapshot, timestamp);
+        let mut tool = ToolState::new(snapshot, ToolPhase::Ignored);
+        if let Ok(Some(message)) = &converted {
+            if !ambiguous_reuse {
+                tool.phase = ToolPhase::Active;
+            }
+            if let ToolUseChatMessage::AskUserQuestion { questions, .. } = message {
+                tool.questions = Some(
+                    questions
+                        .iter()
+                        .map(|q| (q.id.clone(), q.prompt.clone()))
+                        .collect(),
+                );
+            }
+        }
+        self.tools.insert(id.to_owned(), tool);
+        if let Some(message) = converted? {
+            self.flush_into(timestamp, rows);
+            rows.push(ChatMessage::ToolUse(message));
+        }
+        if ambiguous_reuse {
+            rows.push(ChatMessage::Error(ErrorMessage {
+                timestamp: timestamp.to_owned(),
+                content: format!(
+                    "Vercel fx reused subagent tool call ID `{id}` after it completed; later updates for this ID cannot be attributed safely."
+                ),
+            }));
+        }
+        Ok(())
+    }
+
     fn tool_update(
         &mut self,
         update: &Map<String, Value>,
@@ -420,107 +514,58 @@ impl EventNormalizer {
             .get("toolCallId")
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
-            .map(str::to_owned)
         else {
             return Ok(());
         };
-        let new_occurrence = start && self.tools.get(&id).is_some_and(|tool| tool.terminal);
-        let ambiguous_subagent_reuse =
-            new_occurrence && self.tools.get(&id).is_some_and(ToolState::is_subagent);
-        if new_occurrence {
-            self.flush_deferred_results(timestamp, rows);
-            self.tools.shift_remove(&id);
+        if start {
+            self.start_tool(id, update, timestamp, rows)?;
         }
-        let unknown = !self.tools.contains_key(&id);
-        let snapshot = self.merged_snapshot(&id, update);
-        if unknown {
-            if !start {
-                return Ok(());
-            }
-            self.make_room_for_tool()?;
-            let converted = match fx_tool_use(&id, &snapshot, timestamp) {
-                Ok(converted) => converted,
-                Err(error) => {
-                    self.tools
-                        .insert(id.clone(), ToolState::new(snapshot, true));
-                    return Err(error);
-                }
-            };
-            let hidden = converted.is_none();
-            let mut state = ToolState::new(snapshot.clone(), hidden);
-            state.ambiguous_reuse = ambiguous_subagent_reuse;
-            self.tools.insert(id.clone(), state);
-            if !hidden && start {
-                self.flush_deferred_results(timestamp, rows);
-                self.take_pending(timestamp, rows);
-                if let Some(tool) = converted {
-                    rows.push(tool);
-                }
-            }
-            if ambiguous_subagent_reuse {
-                rows.push(ChatMessage::Error(ErrorMessage {
-                    timestamp: timestamp.to_owned(),
-                    content: format!(
-                        "Vercel fx reused subagent tool call ID `{id}` after it completed; later updates for this ID cannot be attributed safely."
-                    ),
-                }));
-            }
-        } else if let Some(tool) = self.tools.get_mut(&id) {
-            tool.snapshot = snapshot;
-        }
-        let hidden = self.tools.get(&id).is_some_and(|tool| tool.hidden);
-        if hidden {
+        let Some(tool) = self.tools.get_mut(id) else {
             return Ok(());
+        };
+        if !start {
+            Self::merge_snapshot(&mut tool.snapshot, update);
         }
-        if self.tools.get(&id).is_some_and(|tool| tool.ambiguous_reuse) {
+        if tool.phase == ToolPhase::Ignored {
             return Ok(());
         }
         let status = update.get("status").and_then(Value::as_str);
         let terminal = status.is_some_and(is_acp_terminal_tool_status);
-        let subagent = self.tools.get(&id).is_some_and(ToolState::is_subagent);
-        let subagent_report = subagent && self.tools.get(&id).is_some_and(|tool| tool.terminal);
-        if subagent_report
-            && self
-                .tools
-                .get(&id)
-                .and_then(|tool| tool.last_terminal.as_ref())
-                == Some(update)
-        {
+        let subagent = tool.is_subagent();
+        let subagent_report = subagent && tool.is_terminal();
+        if subagent_report && tool.last_terminal.as_ref() == Some(update) {
             return Ok(());
         }
-        if self.tools.get(&id).is_some_and(|tool| tool.result_emitted) {
+        if tool.phase == ToolPhase::Emitted {
             if subagent && matches!(status, None | Some("completed")) {
                 let content = late_report_text(update);
                 if !trim(&content).is_empty() {
-                    self.flush_deferred_results(timestamp, rows);
-                    self.take_pending(timestamp, rows);
+                    tool.last_terminal = Some(update.clone());
+                    self.flush_into(timestamp, rows);
                     rows.push(ChatMessage::Notice(TranscriptNoticeMessage {
                         timestamp: timestamp.to_owned(),
                         content,
                         detail: None,
                         title: Some(format!("Late fx subagent report for call {id}")),
                     }));
-                    if let Some(tool) = self.tools.get_mut(&id) {
-                        tool.last_terminal = Some(update.clone());
-                    }
                 }
             }
             return Ok(());
         }
         if !subagent_report {
-            self.flush_deferred_results(timestamp, rows);
-            self.take_pending(timestamp, rows);
+            self.flush_into(timestamp, rows);
         }
-        let Some(tool) = self.tools.get_mut(&id) else {
+        let Some(tool) = self.tools.get_mut(id) else {
             return Ok(());
         };
         Self::merge_content(tool, update, terminal, subagent_report);
         if terminal {
             tool.last_terminal = Some(update.clone());
-            tool.terminal = true;
-            if !subagent {
-                rows.push(tool.result(timestamp, &id));
-                tool.result_emitted = true;
+            if subagent {
+                tool.phase = ToolPhase::PendingResult;
+            } else {
+                rows.push(tool.result(timestamp, id));
+                tool.phase = ToolPhase::Emitted;
             }
         }
         Ok(())
@@ -548,11 +593,7 @@ impl EventNormalizer {
             "user_message_chunk" if self.include_users => {
                 self.append_user(update, timestamp, &mut rows)?
             }
-            "user_message_chunk" => {
-                self.continuation = false;
-                self.flush_deferred_results(timestamp, &mut rows);
-                self.take_pending(timestamp, &mut rows);
-            }
+            "user_message_chunk" => self.flush_into(timestamp, &mut rows),
             "agent_message" | "agent_message_chunk" | "agent_thought" | "agent_thought_chunk" => {
                 self.append_text(
                     kind,
@@ -564,7 +605,7 @@ impl EventNormalizer {
             }
             "tool_call" => self.tool_update(update, timestamp, true, &mut rows)?,
             "tool_call_update" => self.tool_update(update, timestamp, false, &mut rows)?,
-            _ => self.continuation = false,
+            _ => {}
         }
         Ok(rows)
     }
@@ -575,20 +616,18 @@ impl EventNormalizer {
         timestamp: &str,
     ) -> Option<ToolUseChatMessage> {
         let id = raw.get("toolCallId")?.as_str()?;
-        let snapshot = self.merged_snapshot(id, raw);
-        let converted = match fx_tool_use(id, &snapshot, timestamp).ok().flatten() {
-            Some(ChatMessage::ToolUse(tool)) => Some(tool),
-            _ => None,
+        let mut standalone = Map::new();
+        let snapshot = match self.tools.get_mut(id) {
+            Some(tool) => &mut tool.snapshot,
+            None => &mut standalone,
         };
-        if let Some(tool) = self.tools.get_mut(id) {
-            tool.snapshot = snapshot;
-        }
-        converted
+        Self::merge_snapshot(snapshot, raw);
+        fx_tool_use(id, snapshot, timestamp).ok().flatten()
     }
 }
 
 #[derive(Default)]
-pub struct FxAcpEventConverter {
+pub(crate) struct FxAcpEventConverter {
     sessions: RefCell<IndexMap<String, EventNormalizer>>,
 }
 
@@ -666,13 +705,4 @@ impl AcpEventConverter for FxAcpEventConverter {
     fn release_session(&self, session_id: &str) {
         self.sessions.borrow_mut().shift_remove(session_id);
     }
-}
-
-pub fn is_history_newest_end(params: &Map<String, Value>) -> bool {
-    params
-        .get("_meta")
-        .and_then(|meta| meta.get("fx"))
-        .and_then(|fx| fx.get("historyNewestEnd"))
-        .and_then(Value::as_bool)
-        == Some(true)
 }

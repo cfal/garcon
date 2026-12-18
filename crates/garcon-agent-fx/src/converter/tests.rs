@@ -1,13 +1,12 @@
-use garcon_agents_acp::event_converter::{AcpEventConverter, AcpSessionUpdateContext};
-use garcon_contract::chat_types::ChatMessage;
+use garcon_agents_acp::event_converter::{
+    AcpEventConverter, AcpRuntimeBoundary, AcpSessionUpdateContext,
+};
+use garcon_contract::chat_types::{ChatMessage, ToolUseChatMessage};
 use garcon_contract::file_mention_context::FILE_CONTEXT_SEPARATOR;
 use garcon_contract::tool_result_message::tool_result_text_part;
 use serde_json::{Map, Value, json};
 
-use super::{
-    EventNormalizer, FxAcpEventConverter, FxHistoryReplay, MAX_TOOL_ENTRIES_PER_SESSION,
-    is_history_newest_end,
-};
+use super::{EventNormalizer, FxAcpEventConverter, FxHistoryReplay, MAX_TOOL_ENTRIES_PER_SESSION};
 
 const SESSION: &str = "synthetic-fx-session";
 const T1: &str = "2026-01-02T03:04:05.006Z";
@@ -146,7 +145,7 @@ fn push_replay(replay: &mut FxHistoryReplay, updates: &[Map<String, Value>]) -> 
     for update in updates {
         rows.extend(replay.push(update, T1).unwrap());
     }
-    rows.extend(replay.finish(T2));
+    rows.extend(replay.finish(T2).unwrap());
     rows
 }
 
@@ -155,10 +154,7 @@ fn live_user_and_steering_echoes_never_duplicate_inputs() {
     let converter = FxAcpEventConverter::default();
     converter.begin_turn(SESSION);
     let mut steering = text("user_message_chunk", "live-steer", "steer");
-    steering.insert(
-        "_meta".to_owned(),
-        json!({"fx": {"steering": {"requestId": 42}}}),
-    );
+    steering["update"]["_meta"] = json!({"fx": {"steering": {"requestId": 42}}});
     assert!(live_push(&converter, &text("agent_message_chunk", "a1", "before"), T1).is_empty());
     let rows = live_push(&converter, &steering, T1);
     assert_eq!(kinds(&rows), ["assistant"]);
@@ -170,6 +166,24 @@ fn live_user_and_steering_echoes_never_duplicate_inputs() {
         panic!("assistant expected");
     };
     assert_eq!(answer.content, "after");
+}
+
+#[test]
+fn steering_flushes_deferred_results_and_separates_reasoning() {
+    let converter = FxAcpEventConverter::default();
+    converter.begin_turn(SESSION);
+    let start = tool_start("subagent-1", "subagent");
+    assert_eq!(kinds(&live_push(&converter, &start, T1)), ["tool-use"]);
+    let done = tool_patch("subagent-1", Some("completed"), Some("sent"));
+    assert!(live_push(&converter, &done, T1).is_empty());
+    let before = text("agent_thought_chunk", "a1", "first thought");
+    assert!(live_push(&converter, &before, T1).is_empty());
+    let rows = converter.flush_pending(&context(T1), &AcpRuntimeBoundary::SteeringDelivery);
+    assert_eq!(kinds(&rows), ["tool-result", "thinking"]);
+    assert_eq!(result_texts(&rows[0]), ["sent"]);
+    let after = text("agent_thought_chunk", "a1", "next thought");
+    assert!(live_push(&converter, &after, T2).is_empty());
+    assert_eq!(kinds(&live_finish(&converter)), ["thinking"]);
 }
 
 #[test]
@@ -188,7 +202,7 @@ fn replay_combines_user_text_and_images_and_strips_resolved_file_context() {
             .unwrap()
             .is_empty()
     );
-    let rows = replay.finish(T2);
+    let rows = replay.finish(T2).unwrap();
     assert_eq!(kinds(&rows), ["user"]);
     let ChatMessage::User(user) = &rows[0] else {
         panic!("user expected");
@@ -199,6 +213,23 @@ fn replay_combines_user_text_and_images_and_strips_resolved_file_context() {
     assert_eq!(images.len(), 1);
     assert_eq!(images[0].data, "data:image/png;base64,c3ludGhldGlj");
     assert_eq!(images[0].name, "image-1");
+}
+
+#[test]
+fn missing_image_notices_stay_separate_from_the_replayed_prompt() {
+    let updates = [
+        text("user_message_chunk", "u1", "Read this"),
+        text("user_message_chunk", "u1", "Image #1 unavailable"),
+        text("user_message_chunk", "u1", "Image #2 unavailable"),
+    ];
+    let rows = push_replay(&mut FxHistoryReplay::new(SESSION), &updates);
+    let [ChatMessage::User(user)] = rows.as_slice() else {
+        panic!("expected a single replayed user message")
+    };
+    assert_eq!(
+        user.content,
+        "Read this\nImage #1 unavailable\nImage #2 unavailable"
+    );
 }
 
 #[test]
@@ -226,7 +257,7 @@ fn replay_joins_a_renamed_message_only_through_the_explicit_continuation_hook() 
             .unwrap()
             .is_empty()
     );
-    let rows = joined.finish(T2);
+    let rows = joined.finish(T2).unwrap();
     assert_eq!(kinds(&rows), ["user"]);
     let ChatMessage::User(user) = &rows[0] else {
         panic!("user expected");
@@ -569,6 +600,111 @@ fn only_explicitly_internal_calls_are_hidden_and_unknown_calls_remain_visible() 
 }
 
 #[test]
+fn question_results_require_a_complete_matching_answer_batch_live_and_on_reload() {
+    let mut call = tool_start("question", "ask_user_question");
+    call["update"]["rawInput"] = json!({"questions": [
+        {"question":" Choose? ", "options":[{"label":"Text"},{"label":"Table"}]},
+        {"question":"Notes?", "options":[]}
+    ]});
+    for (output, answered) in [
+        (
+            r#"[{"question":"Choose?","answer":"Text"},{"question":"Notes?","answer":"Short"}]"#,
+            true,
+        ),
+        ("(user cancelled the question)", false),
+        (
+            "(ask_user_question is only available in the interactive shell; ask the user freeform instead)",
+            false,
+        ),
+        ("(ask_user_question: invalid arguments)", false),
+        (r#"[{"question":"Choose?","answer":"Text"}]"#, false),
+        (r#"[{"question":"Choose?","answer":"Te"#, false),
+        (
+            r#"[{"question":"Other?","answer":"Text"},{"question":"Notes?","answer":"Short"}]"#,
+            false,
+        ),
+    ] {
+        let result = tool_patch("question", Some("completed"), Some(output));
+        let converter = FxAcpEventConverter::default();
+        converter.begin_turn(SESSION);
+        let mut live = live_push(&converter, &call, T1);
+        live.extend(live_push(&converter, &result, T1));
+        let replay = push_replay(&mut FxHistoryReplay::new(SESSION), &[call.clone(), result]);
+        for rows in [live, replay] {
+            let [
+                ChatMessage::ToolUse(ToolUseChatMessage::AskUserQuestion { .. }),
+                ChatMessage::ToolResult(result),
+            ] = rows.as_slice()
+            else {
+                panic!("expected a question paired with its result")
+            };
+            assert_eq!(result.is_error, !answered);
+            let content = result.content.as_value();
+            assert_eq!(content["raw"], output);
+            let expected = if answered {
+                json!({"question-1":"Text", "question-2":"Short"})
+            } else {
+                json!({})
+            };
+            assert_eq!(content["toolUseResult"]["answers"], expected);
+        }
+    }
+}
+
+#[test]
+fn provider_search_and_trimmed_tool_calls_keep_their_results_live_and_on_reload() {
+    for (name, expected) in [
+        ("web_search", "web-search-tool-use"),
+        ("shell", "external-tool-use"),
+    ] {
+        let mut call = tool_start("call", name);
+        call["update"]["rawInput"] = json!({});
+        let result = tool_patch("call", Some("completed"), Some("synthetic result"));
+        let converter = FxAcpEventConverter::default();
+        converter.begin_turn(SESSION);
+        let mut live = live_push(&converter, &call, T1);
+        live.extend(live_push(&converter, &result, T1));
+        let replay = push_replay(&mut FxHistoryReplay::new(SESSION), &[call, result]);
+        for rows in [live, replay] {
+            assert_eq!(kinds(&rows), ["tool-use", "tool-result"]);
+            assert!(
+                matches!(&rows[0], ChatMessage::ToolUse(tool) if tool.message_type() == expected)
+            );
+            assert_eq!(result_texts(&rows[1]), ["synthetic result"]);
+        }
+    }
+}
+
+#[test]
+fn sparse_tool_and_permission_updates_preserve_the_original_subagent_call() {
+    let mut converter = EventNormalizer::new(false);
+    converter.push(&tool_start("call", "subagent"), T1).unwrap();
+    let patch = params(json!({
+        "sessionUpdate": "tool_call_update", "toolCallId": "call",
+        "name": "", "rawInput": null, "rawOutput": "original", "_meta": null,
+    }));
+    converter.push(&patch, T1).unwrap();
+    let permission = json!({
+        "toolCallId": "call", "name": null, "rawInput": null, "rawOutput": null,
+    });
+    assert!(matches!(
+        converter.permission_tool(permission.as_object().unwrap(), T1),
+        Some(ToolUseChatMessage::FxSubagent { agent: Some(agent), .. }) if agent == "synthetic-agent"
+    ));
+    assert_eq!(converter.tools["call"].snapshot["rawOutput"], "original");
+    assert_eq!(
+        converter.tools["call"].snapshot["_meta"]["fx"]["toolCall"]["internal"],
+        false
+    );
+    assert!(
+        converter
+            .push(&tool_patch("call", Some("completed"), Some("sent")), T2)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn subagent_terminal_reports_stitch_into_one_result_before_buffered_assistant_text() {
     let converter = FxAcpEventConverter::default();
     converter.begin_turn(SESSION);
@@ -618,7 +754,7 @@ fn subagent_terminal_reports_stitch_into_one_result_before_buffered_assistant_te
         kinds(&rows),
         ["tool-use", "tool-result", "assistant", "assistant"]
     );
-    assert_eq!(result_texts(&rows[1]), ["sent", "child report"]);
+    assert_eq!(result_texts(&rows[1]), ["sent\nchild report"]);
     assert!(
         matches!(&rows[2], ChatMessage::Assistant(answer) if answer.content == "parent answer")
     );
@@ -634,7 +770,7 @@ fn content_only_subagent_output_after_the_terminal_is_also_stitched() {
     ];
     let rows = push_replay(&mut FxHistoryReplay::new(SESSION), &updates);
     assert_eq!(kinds(&rows), ["tool-use", "tool-result"]);
-    assert_eq!(result_texts(&rows[1]), ["sent", "late child output"]);
+    assert_eq!(result_texts(&rows[1]), ["sent\nlate child output"]);
 }
 
 #[test]
@@ -805,6 +941,30 @@ fn reused_subagent_ids_fail_closed_instead_of_attributing_late_updates() {
 }
 
 #[test]
+fn tool_result_references_only_existing_text_blocks() {
+    let image = json!({"type": "content", "content": {
+        "type": "image", "data": "YWJj", "mimeType": "image/png"
+    }});
+    let text = json!({"type": "content", "content": {"type": "text", "text": "description"}});
+    for (items, expected) in [
+        (json!([image]), None),
+        (json!([image, text]), Some(vec![1])),
+    ] {
+        let mut result = tool_patch("call", Some("completed"), None);
+        result["update"]["content"] = items.clone();
+        let updates = [tool_start("call", "read_file"), result];
+        let rows = push_replay(&mut FxHistoryReplay::new(SESSION), &updates);
+        let ChatMessage::ToolResult(result) = &rows[1] else {
+            panic!("expected tool result")
+        };
+        assert_eq!(result.content.as_value()["items"], items);
+        assert_eq!(result.primary_text_items, expected);
+        let wire = serde_json::to_value(result).unwrap();
+        assert_eq!(wire.get("primaryTextItems").is_some(), expected.is_some());
+    }
+}
+
+#[test]
 fn tool_state_crosses_a_page_boundary_without_a_text_continuation() {
     let mut replay = FxHistoryReplay::new(SESSION);
     let rows = replay
@@ -824,8 +984,22 @@ fn tool_state_crosses_a_page_boundary_without_a_text_continuation() {
         )
         .unwrap();
     assert_eq!(kinds(&rows), ["tool-result"]);
-    assert_eq!(result_texts(&rows[0]), ["paged result"]);
-    assert!(replay.finish(T2).is_empty());
+    let ChatMessage::ToolResult(result) = &rows[0] else {
+        panic!("expected tool result")
+    };
+    assert_eq!(result.content.as_value(), &json!({"raw": "paged result"}));
+    assert_eq!(result.primary_text_items, None);
+    assert!(replay.finish(T2).unwrap().is_empty());
+}
+
+#[test]
+fn history_cannot_finish_while_waiting_for_a_continuation() {
+    let mut replay = FxHistoryReplay::new(SESSION);
+    replay
+        .push(&text("user_message_chunk", "m1", "first part"), T1)
+        .unwrap();
+    replay.expect_continuation();
+    assert!(replay.finish(T2).is_err());
 }
 
 #[test]
@@ -839,18 +1013,4 @@ fn assistant_chunks_join_by_identity_not_adjacent_text() {
     assert_eq!(kinds(&rows), ["assistant", "assistant"]);
     assert!(matches!(&rows[0], ChatMessage::Assistant(answer) if answer.content == "same-joined"));
     assert!(matches!(&rows[1], ChatMessage::Assistant(answer) if answer.content == "same-joined"));
-}
-
-#[test]
-fn newest_end_requires_the_exact_fx_marker() {
-    let marker = params(json!({"sessionUpdate": "session_info_update"}));
-    assert!(!is_history_newest_end(&marker));
-    let mut marker = marker;
-    marker.insert(
-        "_meta".to_owned(),
-        json!({"fx": {"historyNewestEnd": true}}),
-    );
-    assert!(is_history_newest_end(&marker));
-    marker["_meta"]["fx"]["historyNewestEnd"] = Value::from("true");
-    assert!(!is_history_newest_end(&marker));
 }

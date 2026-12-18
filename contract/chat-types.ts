@@ -619,7 +619,8 @@ export class PiToolSearchToolUseMessage {
   ) {}
 }
 
-export type FxShellAction = 'interact' | 'stop';
+const FX_SHELL_ACTIONS = ['interact', 'stop'] as const;
+export type FxShellAction = (typeof FX_SHELL_ACTIONS)[number];
 
 export class FxShellToolUseMessage {
   readonly type = 'fx-shell-tool-use' as const;
@@ -634,7 +635,8 @@ export class FxShellToolUseMessage {
   ) {}
 }
 
-export type FxMonitorAction = 'start' | 'list' | 'stop';
+const FX_MONITOR_ACTIONS = ['start', 'list', 'stop'] as const;
+export type FxMonitorAction = (typeof FX_MONITOR_ACTIONS)[number];
 
 export class FxMonitorToolUseMessage {
   readonly type = 'fx-monitor-tool-use' as const;
@@ -648,7 +650,8 @@ export class FxMonitorToolUseMessage {
   ) {}
 }
 
-export type FxSubagentAction = 'message' | 'wait' | 'status' | 'stop' | 'close' | 'approve' | 'deny';
+const FX_SUBAGENT_ACTIONS = ['message', 'wait', 'status', 'stop', 'close', 'approve', 'deny'] as const;
+export type FxSubagentAction = (typeof FX_SUBAGENT_ACTIONS)[number];
 
 export class FxSubagentToolUseMessage {
   readonly type = 'fx-subagent-tool-use' as const;
@@ -906,12 +909,8 @@ export type ChatMessage =
 
 const CODEX_SUBAGENT_ACTION_SET = new Set<string>(CODEX_SUBAGENT_ACTIONS);
 const CODEX_SUBAGENT_STATUS_SET = new Set<string>(CODEX_SUBAGENT_STATUSES);
-const FX_SHELL_ACTION_SET = new Set<string>(['interact', 'stop']);
-const FX_MONITOR_ACTION_SET = new Set<string>(['start', 'list', 'stop']);
-const FX_SUBAGENT_ACTION_SET = new Set<string>(['message', 'wait', 'status', 'stop', 'close', 'approve', 'deny']);
-
-function asFxAction<T extends string>(value: unknown, actions: ReadonlySet<string>): T | undefined {
-  return typeof value === 'string' && actions.has(value) ? value as T : undefined;
+function asFxAction<T extends string>(value: unknown, actions: readonly T[]): T | undefined {
+  return actions.find(action => action === value);
 }
 
 function asOptionalNumbers(value: unknown): number[] | undefined {
@@ -1217,7 +1216,7 @@ const TOOL_USE_MESSAGE_PARSERS = {
       asOptionalBoolean(data.persistent), asOptionalStringArray(data.allowedDomains)),
 
   'fx-shell-tool-use': (data) => {
-    const action = asFxAction<FxShellAction>(data.action, FX_SHELL_ACTION_SET);
+    const action = asFxAction(data.action, FX_SHELL_ACTIONS);
     const sessionId = asOptionalString(data.sessionId);
     if (action === undefined || sessionId === undefined) return null;
     return new FxShellToolUseMessage(
@@ -1226,7 +1225,7 @@ const TOOL_USE_MESSAGE_PARSERS = {
   },
 
   'fx-monitor-tool-use': (data) => {
-    const action = asFxAction<FxMonitorAction>(data.action, FX_MONITOR_ACTION_SET);
+    const action = asFxAction(data.action, FX_MONITOR_ACTIONS);
     if (action === undefined) return null;
     return new FxMonitorToolUseMessage(
       str(data.timestamp), str(data.toolId), action,
@@ -1234,7 +1233,7 @@ const TOOL_USE_MESSAGE_PARSERS = {
   },
 
   'fx-subagent-tool-use': (data) => {
-    const action = asFxAction<FxSubagentAction>(data.action, FX_SUBAGENT_ACTION_SET);
+    const action = asFxAction(data.action, FX_SUBAGENT_ACTIONS);
     if (action === undefined) return null;
     return new FxSubagentToolUseMessage(
       str(data.timestamp), str(data.toolId), action,
