@@ -180,12 +180,17 @@ Stop and delete accept only the child ID and return only `{chat_id}`.
   The receipt contains `{turn_id, delivery}` with delivery set to `started`
   or `steered`. Admission alone does not establish completion.
 - `watch_turns(turns, *, ref?, archive?)` takes 1–16 distinct direct-child
-  turn receipts and returns `{watch_id}`. Collection runs outside the block.
-  Omit `ref` if unused. An empty string is invalid. The later aggregate
-  contains `{watch_id, turns}` plus `ref` only when supplied. Each entry
-  follows the `get_turn` shape in request order with up to 480 bytes of
-  text. Keep the IDs for recovery if delivery fails or the controller
-  restarts. A watch waits up to one hour.
+  turn receipts and returns `{watch_id}`. The receipt confirms registration
+  only. Collection runs outside the block. End the turn when independent
+  work runs out and never sleep or poll to wait. Omit `ref` if unused. An
+  empty string is invalid. The later aggregate contains `{watch_id, turns}`
+  plus `ref` only when supplied. Each entry follows the `get_turn` shape in
+  request order with up to 480 bytes of text. Keep the IDs for recovery if
+  delivery fails or the controller restarts. A watch waits up to one hour.
+  Only the still-active, eligible originating run is steered once with the
+  rendered aggregate. Otherwise, or after definitive non-delivery, Garcon
+  queues one guarded follow-up. An uncertain submission is not retried
+  automatically.
   With `archive` enabled (default False), the watch also requires
   `retire_child`. Only the latest settled turn of an idle child qualifies.
   Check each `archive_status` separately for `archived`, `skipped` or

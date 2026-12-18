@@ -221,30 +221,33 @@ impl ChildReplies {
                 move || disclosure() && scope.is_current(&origin)
             },
         );
-        let guard = match refresh {
-            Some(render) => guard.with_reply_refresh(move || {
-                let ((_, _, _, content), current) = render()?;
-                Some((content, current))
-            }),
-            None => guard,
+        let input = ServerControlInput {
+            content,
+            transcript_view_id: origin.view_id.to_string(),
+            created_at: at,
+            receipt: None,
         };
-        let delivered = self
-            .coordinator
-            .queue_script_control_input(
-                chat,
-                ServerControlInput {
-                    content,
-                    transcript_view_id: origin.view_id.to_string(),
-                    created_at: at,
-                    receipt: None,
-                },
-                guard,
-                ControlInputSignal {
-                    token: &signal,
-                    reason: &|| LockAborted.into(),
-                },
-            )
-            .await;
+        let reason = || LockAborted.into();
+        let input_signal = ControlInputSignal {
+            token: &signal,
+            reason: &reason,
+        };
+        let delivered = match refresh {
+            Some(render) => {
+                let guard = guard.with_reply_refresh(move || {
+                    let ((_, _, _, content), current) = render()?;
+                    Some((content, current))
+                });
+                self.coordinator
+                    .deliver_script_control_input(chat, &origin.run_id, input, guard, input_signal)
+                    .await
+            }
+            None => {
+                self.coordinator
+                    .queue_script_control_input(chat, input, guard, input_signal)
+                    .await
+            }
+        };
         if delivered.is_err() {
             suppress(ScriptFollowUpSuppression::Unavailable);
         }

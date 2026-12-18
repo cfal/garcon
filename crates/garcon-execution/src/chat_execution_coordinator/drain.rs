@@ -409,29 +409,36 @@ impl ChatExecutionCoordinator {
         self.check_server_control(chat_id, signal)?;
         let control = self.controls.read(chat_id).await?;
         signal.check()?;
-        if let Some(target) = self
-            .steer_input
-            .capture_script_target(
-                chat_id,
-                run_id,
-                garcon_base::interactive_deadline::interactive_deadline(),
-            )
-            .await
+        guard.check()?;
+        if control.pause.is_none()
+            && control.control_entries.is_empty()
+            && let Some(target) = self
+                .steer_input
+                .capture_script_target(
+                    chat_id,
+                    run_id,
+                    garcon_base::interactive_deadline::interactive_deadline(),
+                )
+                .await
         {
-            guard.check()?;
+            let control = self.controls.read(chat_id).await?;
             signal.check()?;
+            guard.check()?;
             if control.pause.is_none()
                 && control.control_entries.is_empty()
                 && target.provider_target.is_some()
             {
+                let mut steer_guard = guard.clone();
+                let refreshed = steer_guard.refresh_reply()?;
+                let content = refreshed.as_deref().unwrap_or(&input.content);
                 match self
                     .steer_input
                     .deliver_script_control(
                         chat_id,
-                        &input.content,
+                        content,
                         &input.transcript_view_id,
                         &target,
-                        &guard,
+                        &steer_guard,
                     )
                     .await
                 {
