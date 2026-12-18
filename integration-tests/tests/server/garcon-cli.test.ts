@@ -1493,6 +1493,145 @@ describe('garcon-cli', () => {
       expect(after.sessions.find((chat) => chat.id === chatId)?.tags).not.toContain('cli');
     }, { namedWorkspace: WORKSPACE });
   });
+
+  test('resume and resume-async apply explicit bypass only to synchronous resume across bypass modes', async () => {
+    await withCliFixture('garcon-cli-bypass-modes', async (fixture) => {
+      const agent = fixture.directAgents.openAi;
+      for (const permissionMode of ['bypassPermissions', 'manualBypass'] as const) {
+        const chatId = fixture.newChatId();
+        const initialPrompt = `bypass-initial-${permissionMode}`;
+        const initialCursor = fixture.client.markEvents();
+        const initial = await fixture.client.startChat({
+          ...fixture.client.directStartRequest({
+            chatId,
+            projectPath: fixture.executionDirs.project,
+            agent,
+            content: initialPrompt,
+          }),
+          permissionMode,
+        });
+        if (!initial.turnId) throw new Error('Direct start did not return a turn identity.');
+        await fixture.client.waitForTurnTerminal(chatId, initial.turnId, {
+          afterIndex: initialCursor,
+          timeoutMs: 30_000,
+        });
+        await fixture.client.waitForProcessing(chatId, false, {
+          afterIndex: initialCursor,
+          timeoutMs: 30_000,
+        });
+
+        const requestsBeforeSync = fixture.fakeProviders.openAi.requests().length;
+        const syncIdle = await runCli(controlArguments(fixture, [
+          'resume', chatId, `sync-idle-${permissionMode}`,
+        ]));
+        expect(syncIdle, syncIdle.stderr).toMatchObject({ exitCode: 2, stdout: '' });
+        expect(syncIdle.stderr).toContain('HTTP 422, EXPLICIT_BYPASS_REQUIRED');
+        expect((await fixture.client.getExecutionControl(chatId)).queue.entries).toEqual([]);
+        expect(fixture.fakeProviders.openAi.requests()).toHaveLength(requestsBeforeSync);
+
+        const asyncPrompt = `async-idle-${permissionMode}`;
+        const asyncCursor = fixture.client.markEvents();
+        const asyncIdle = await runCli(controlArguments(fixture, [
+          'resume-async', chatId, asyncPrompt,
+        ]));
+        expect(asyncIdle.exitCode, asyncIdle.stderr).toBe(0);
+        expect(asyncIdle.stderr).toBe('');
+        const asyncTurnId = asyncIdle.stdout.match(/^turn id: (.+)$/m)?.[1];
+        expect(asyncIdle.stdout).toBe(`chat id: ${chatId}\ndelivery: new-turn\nturn id: ${asyncTurnId}\n`);
+        if (!asyncTurnId) throw new Error('resume-async did not return a turn identity.');
+        await fixture.client.waitForTurnTerminal(chatId, asyncTurnId, {
+          afterIndex: asyncCursor,
+          timeoutMs: 30_000,
+        });
+        await fixture.client.waitForProcessing(chatId, false, {
+          afterIndex: asyncCursor,
+          timeoutMs: 30_000,
+        });
+
+        const steerIdlePrompt = `async-steer-idle-${permissionMode}`;
+        const steerIdleCursor = fixture.client.markEvents();
+        const steerIdle = await runCli(controlArguments(fixture, [
+          'resume-async', chatId, '--allow-steer', steerIdlePrompt,
+        ]));
+        expect(steerIdle.exitCode, steerIdle.stderr).toBe(0);
+        expect(steerIdle.stderr).toBe('');
+        const steerIdleTurnId = steerIdle.stdout.match(/^turn id: (.+)$/m)?.[1];
+        expect(steerIdle.stdout).toBe(`chat id: ${chatId}\ndelivery: new-turn\nturn id: ${steerIdleTurnId}\n`);
+        if (!steerIdleTurnId) throw new Error('resume-async --allow-steer did not return a turn identity.');
+        await fixture.client.waitForTurnTerminal(chatId, steerIdleTurnId, {
+          afterIndex: steerIdleCursor,
+          timeoutMs: 30_000,
+        });
+        await fixture.client.waitForProcessing(chatId, false, {
+          afterIndex: steerIdleCursor,
+          timeoutMs: 30_000,
+        });
+
+        const explicitPrompt = `sync-explicit-${permissionMode}`;
+        const explicitCursor = fixture.client.markEvents();
+        const syncExplicit = await runCli(controlArguments(fixture, [
+          'resume', chatId, '--agent', agent.agentId, '--permissions', permissionMode, explicitPrompt,
+        ]));
+        expect(syncExplicit.exitCode, syncExplicit.stderr).toBe(0);
+        expect(syncExplicit.stderr).toBe('');
+        expect(syncExplicit.stdout).toMatch(
+          new RegExp(`^chat id: ${chatId}\\nturn id: [^\\n]+\\necho:${explicitPrompt}\\n$`),
+        );
+        await fixture.client.waitForProcessing(chatId, false, {
+          afterIndex: explicitCursor,
+          timeoutMs: 30_000,
+        });
+
+        const busyPrompt = `busy-active-${permissionMode}`;
+        const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: busyPrompt });
+        const busyCursor = fixture.client.markEvents();
+        const busyStart = await runCli(controlArguments(fixture, [
+          'resume-async', chatId, busyPrompt,
+        ]));
+        expect(busyStart.exitCode, busyStart.stderr).toBe(0);
+        const busyTurnId = busyStart.stdout.match(/^turn id: (.+)$/m)?.[1];
+        if (!busyTurnId) throw new Error('Active resume-async did not return a turn identity.');
+        try {
+          await held.received;
+          const syncBusy = await runCli(controlArguments(fixture, [
+            'resume', chatId, `sync-busy-${permissionMode}`,
+          ]));
+          if (fixture.client.executorId !== 'local') {
+            expect(syncBusy, syncBusy.stderr).toMatchObject({ exitCode: 3, stdout: '' });
+            expect(syncBusy.stderr).toContain('HTTP 409, SESSION_BUSY');
+            expect(syncBusy.stderr).not.toContain('EXPLICIT_BYPASS_REQUIRED');
+          } else {
+            expect(syncBusy, syncBusy.stderr).toMatchObject({ exitCode: 2, stdout: '' });
+            expect(syncBusy.stderr).toContain('HTTP 422, EXPLICIT_BYPASS_REQUIRED');
+          }
+          const asyncBusy = await runCli(controlArguments(fixture, [
+            'resume-async', chatId, `async-busy-${permissionMode}`,
+          ]));
+          expect(asyncBusy, asyncBusy.stderr).toMatchObject({ exitCode: 3, stdout: '' });
+          expect(asyncBusy.stderr).toContain('HTTP 409, SESSION_BUSY');
+        } finally {
+          held.releaseEcho();
+        }
+        await fixture.client.waitForTurnTerminal(chatId, busyTurnId, {
+          afterIndex: busyCursor,
+          timeoutMs: 30_000,
+        });
+        await fixture.client.waitForProcessing(chatId, false, {
+          afterIndex: busyCursor,
+          timeoutMs: 30_000,
+        });
+
+        const transcript = await fixture.client.getMessages(chatId);
+        expect(userContents(transcript.messages)).toEqual([
+          initialPrompt,
+          asyncPrompt,
+          steerIdlePrompt,
+          explicitPrompt,
+          busyPrompt,
+        ]);
+      }
+    }, { namedWorkspace: WORKSPACE });
+  }, 120_000);
 });
 
 function messageText(content: unknown): string {

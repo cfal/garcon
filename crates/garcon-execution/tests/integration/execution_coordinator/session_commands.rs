@@ -355,6 +355,103 @@ async fn forwarded_direct_run_reports_owned_execution_before_inherited_bypass_de
 }
 
 #[tokio::test]
+async fn forwarded_cli_run_inherits_saved_bypass_modes_without_strict_fallback_policy() {
+    LocalSet::new()
+        .run_until(async {
+            let allow: AssertAuthority = Rc::new(|| Ok(()));
+            for mode in [
+                PermissionMode::BypassPermissions,
+                PermissionMode::ManualBypass,
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let (queue, ports) = fixture("receipt");
+                let commands = commands(root.path(), queue.clone()).await;
+                commands
+                    .support
+                    .chats
+                    .update_chat_flushed(
+                        CHAT,
+                        ChatRegistryPatch {
+                            permission_mode: Some(mode),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let strict: AgentRunCommandRequest = serde_json::from_value(json!({
+                    "chatId": CHAT, "transcriptViewId": "view-1", "command": "strict prompt",
+                    "clientRequestId": "strict-request", "clientMessageId": "strict-message",
+                    "permissionFallbackPolicy": "require-explicit-bypass",
+                }))
+                .unwrap();
+                let strict_err = commands
+                    .support
+                    .with_chat_mutation_locks(std::slice::from_ref(&strict.chat_id), {
+                        let commands = commands.clone();
+                        let allow = allow.clone();
+                        let strict = strict.clone();
+                        move |deadline| async move {
+                            commands
+                                .submit_cli_run_locked(strict, deadline, &allow)
+                                .await
+                        }
+                    })
+                    .await
+                    .unwrap_err();
+                let strict_err = strict_err.downcast_ref::<CommandValidationError>().unwrap();
+                assert_eq!(
+                    (strict_err.status, strict_err.code, strict_err.retryable),
+                    (422, ErrorCode::EXPLICIT_BYPASS_REQUIRED, false)
+                );
+                assert!(ports.effects.borrow().is_empty());
+
+                let inherit: AgentRunCommandRequest = serde_json::from_value(json!({
+                    "chatId": CHAT, "transcriptViewId": "view-1", "command": "inherit prompt",
+                    "clientRequestId": "inherit-request", "clientMessageId": "inherit-message",
+                }))
+                .unwrap();
+                let accepted = commands
+                    .support
+                    .with_chat_mutation_locks(std::slice::from_ref(&inherit.chat_id), {
+                        let commands = commands.clone();
+                        let allow = allow.clone();
+                        let inherit = inherit.clone();
+                        move |deadline| async move {
+                            commands
+                                .submit_cli_run_locked(inherit, deadline, &allow)
+                                .await
+                        }
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(accepted.accepted.status, CommandStatus::Accepted);
+                ports.launched.notified().await;
+                queue
+                    .on_agent_turn_terminal(
+                        CHAT,
+                        Some(&turn("turn-command")),
+                        AgentTurnSettlementOutcome::Finished,
+                    )
+                    .await
+                    .unwrap();
+                ports.released.notify_one();
+                queue.wait_for_dispatches().await.unwrap();
+                assert_eq!(
+                    ports
+                        .effects
+                        .borrow()
+                        .iter()
+                        .filter(|effect| effect[0] == "run")
+                        .count(),
+                    1
+                );
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn lock_held_http_admission_retains_the_original_scheduled_retry_policy() {
     LocalSet::new()
         .run_until(async {
