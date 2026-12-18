@@ -848,7 +848,16 @@ read -r close || exit 3
 }
 
 #[tokio::test]
-async fn a_real_cli_gets_matching_permitted_answers_and_cannot_reuse_a_cancelled_decision() {
+async fn both_bypass_modes_approve_tools_once_and_keep_questions_interactive() {
+    for mode in [
+        PermissionMode::ManualBypass,
+        PermissionMode::BypassPermissions,
+    ] {
+        check_bypass_permissions(mode).await;
+    }
+}
+
+async fn check_bypass_permissions(mode: PermissionMode) {
     use garcon_contract::chat_command_contracts::{
         PermissionDecisionPayload, PermissionDecisionResponse,
     };
@@ -881,7 +890,7 @@ read -r close || exit 1
 "#);
         let runtime = ClaudeCli::new(Rc::new(move || script.as_os_str().to_owned()), Rc::new(SilentLogger));
         let mut options = options(directory.path());
-        options.permission_mode = PermissionMode::ManualBypass;
+        options.permission_mode = mode;
         let clock = Rc::new(ManualClock::new(1234));
         let session = Rc::new(ClaudeRunningSession::with_clock(options.clone(), clock.clone()));
         runtime.register_session(session.clone());

@@ -1,6 +1,6 @@
 ---
 title: "Permissions and questions"
-description: "Select supported agent permission modes, answer tool approvals and structured questions, and understand what bypass does not guarantee."
+description: "Choose an agent permission mode, understand how Claude Code bypass modes work, and respond to tool requests and structured questions."
 ---
 
 Provider tool approvals, Garcon Script operations and executor CLI access have separate controls. Garcon displays the modes and decisions that integration supports; there is no universal approval policy shared by every agent.
@@ -9,7 +9,9 @@ Provider tool approvals, Garcon Script operations and executor CLI access have s
 
 Select the permission mode when creating a chat or using its supported configuration controls. Use the live menu as the authority: an option available for Claude Code may not exist for Amp or Shell.
 
-Planning and read-only workflows are useful when investigating unfamiliar code. Editing modes permit a different set of actions; bypass modes grant broad execution authority. A bypass selection does not guarantee that a provider will never ask a safety question. Claude Code can still require confirmation for an ambiguous destructive command.
+Planning and read-only workflows are useful when investigating unfamiliar code. Editing modes permit a different set of actions. Bypass modes grant broad execution authority.
+
+For Claude Code, **Bypass Permissions** starts Claude in its native bypass mode. **Manual Bypass** starts Claude in its default mode. In both modes, Garcon automatically approves each tool request Claude sends for approval. You still answer `AskUserQuestion` prompts. Neither mode overrides a denial from Claude Code.
 
 From the CLI, discover exact values before selecting one:
 

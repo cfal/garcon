@@ -1,8 +1,7 @@
 use std::rc::{Rc, Weak};
 
-use garcon_agents_common::execution::{
-    permission_modes::is_manual_bypass_mode,
-    runtime_events::{AgentRuntimeEvent, RuntimePermissionResponse},
+use garcon_agents_common::execution::runtime_events::{
+    AgentRuntimeEvent, RuntimePermissionResponse,
 };
 use garcon_contract::chat_command_contracts::{
     PermissionDecisionPayload, PermissionDecisionResponse,
@@ -286,7 +285,7 @@ impl ClaudeCli {
             })
             .unwrap_or(&empty);
         let tool_use_id = request["tool_use_id"].as_str();
-        if is_manual_bypass_mode(Some(session.current_permission_mode()))
+        if session.current_permission_mode().is_bypass()
             && !is_claude_ask_user_question_tool(Some(name))
         {
             let response = build_claude_permission_approval_response(
