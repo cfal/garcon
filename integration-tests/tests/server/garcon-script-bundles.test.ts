@@ -3,12 +3,17 @@ import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withTimeout } from '../../support/deferred.js';
 import {
-  completeScript, prepareScriptWorkspace, resultFromModelInput, waitForApproval,
+  allowWorkspaceReads, completeScript, prepareScriptWorkspace, resultFromModelInput, waitForApproval,
 } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 type Turn = { chat_id: string; turn_id: string };
 const prepareControllerWorkspace = prepareScriptWorkspace({ retire_child: 'allow', send_message: 'deny' });
+const prepareCaptainWorkspace = prepareScriptWorkspace({
+  list_chats: 'allow', search_transcripts: 'allow', read_chat: 'allow', read_chat_details: 'allow',
+  chat_status: 'allow', discover_agents: 'allow', export_chat: 'allow', manage_chats: 'allow',
+  retire_child: 'allow', send_message: 'deny', start_chat: 'allow',
+});
 
 async function bundled(fixture: IntegrationFixture, titles: string[]) {
   const { client, fakeProviders: { openAi } } = fixture;
@@ -42,6 +47,13 @@ async function bundled(fixture: IntegrationFixture, titles: string[]) {
         expect(lastUserText).toContain('consult(batch, task, *, roles=');
         expect(lastUserText).toContain('review_diff(batch, task, *, archive=');
         expect(lastUserText).toContain('read_answer(child_id, accepted_turn, *, offset=..., max_pages=...)');
+      }
+      if (titles.includes('Garcon: Captain')) {
+        expect(lastUserText).toContain('find_chats(filter=..., *, limit=..., offset=..., max_pages=...)');
+        expect(lastUserText).toContain('search_chats(query, *, filter=..., sort=..., limit=..., offset=..., snippet_limit=..., verify=..., before=..., after=..., include=...)');
+        expect(lastUserText).toContain('inspect_chat(target_id, *, limit=..., include=...)');
+        expect(lastUserText).toContain('read_turn(target_id, turn_id, *, offset=..., max_pages=...)');
+        expect(lastUserText).toContain('export_transcript(target_id, *, output_format=..., exclude=..., cursor=..., max_pages=...)');
       }
       expect(lastUserText).not.toContain('message_manager(body)');
     }
@@ -382,4 +394,126 @@ test('Bundled Amp supports multi-target lists, full batches and rejects sixteen 
     batchAggregate.releaseText('Full batch acknowledged.');
     await client.waitForTurnTerminal(parent, undefined, { afterIndex: batchCursor });
   }, { prepareControllerWorkspace });
+}, 120_000);
+
+test('Bundled Captain discovers, searches, verifies, inspects, reads turns and exports chats', async () => {
+  await withIntegrationFixture('bundled-captain', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+    await allowWorkspaceReads(fixture);
+    const source = fixture.newChatId();
+    const seedHold = openAi.holdNext({ matchesLastUserText: text => text.endsWith('Synthetic captainmarker source') });
+    const seeded = await client.startDirectChat({
+      chatId: source,
+      content: 'Synthetic captainmarker source',
+      projectPath: fixture.executionDirs.project,
+      agent: fixture.directAgents.openAi,
+    });
+    await withTimeout(seedHold.received, 15_000, () => 'Missing source request');
+    seedHold.releaseText('Synthetic captain reply');
+    await client.waitForTurnTerminal(source, seeded.turnId);
+    await client.waitForChatSearch(
+      { query: 'captainmarker', sort: 'relevance' },
+      ({ results }) => results.some(hit => hit.chatId === source),
+    );
+    const { run } = await bundled(fixture, ['Garcon: Captain']);
+    expect(await run('return find_chats(filter=[1])')).toMatchObject({
+      status: 'ok', value: { error: expect.any(String) }, effects: [],
+    });
+    const listing = await run(`return find_chats(filter="id:${source}", limit=5)`);
+    expect(listing).toMatchObject({
+      status: 'ok',
+      effects: [],
+      value: {
+        items: [{ chat_id: source, agent_id: 'direct-openai-compatible' }],
+        page: { offset: 0, limit: 5, total: 1, has_more: false },
+        pages_read: 1,
+        deduped: 0,
+        truncated: false,
+      },
+    });
+    const search = await run('return search_chats("captainmarker", verify=1, before=1, after=1)');
+    expect(search).toMatchObject({ status: 'ok', effects: [] });
+    const searchValue = search.value as {
+      results: { chat_id: string; transcript_view_id: string; snippets: { ordinal: number }[] }[];
+      verified: { chat_id: string; transcript_view_id: string; ordinal: number; window: { chat_id: string; transcript_view_id: string; messages: unknown[]; truncated: boolean } }[];
+      coverage_warnings: string[];
+    };
+    expect(Array.isArray(searchValue.coverage_warnings)).toBeTrue();
+    const hit = searchValue.results.find(result => result.chat_id === source);
+    expect(hit).toBeDefined();
+    expect(hit!.snippets.length).toBeGreaterThan(0);
+    expect(searchValue.verified).toHaveLength(1);
+    expect(searchValue.verified[0]).toMatchObject({
+      chat_id: hit!.chat_id,
+      transcript_view_id: hit!.transcript_view_id,
+      ordinal: hit!.snippets[0]!.ordinal,
+      window: { chat_id: source, transcript_view_id: hit!.transcript_view_id, truncated: false },
+    });
+    expect(searchValue.verified[0]!.window.messages.length).toBeGreaterThan(0);
+
+    expect(await run(`return inspect_chat("${source}", limit=5, include=["tools"])`)).toMatchObject({
+      status: 'ok',
+      effects: [],
+      value: {
+        status: { chat_id: source, phase: 'idle', queue_count: 0, queue_paused: false },
+        window: { chat_id: source, truncated: false, messages: expect.any(Array) },
+      },
+    });
+    const childHold = openAi.holdNext({ matchesLastUserText: text => text.endsWith('Synthetic captain child task') });
+    const childLaunch = await run('return start_chat("Synthetic captain child task", ref="captain-child")');
+    expect(childLaunch).toMatchObject({ status: 'ok', effects: [{ kind: 'start_chat', status: 'accepted' }] });
+    const child = childLaunch.value as Turn;
+    await withTimeout(childHold.received, 15_000, () => 'Missing captain child request');
+    const longChildReply = 'Synthetic captain child reply. '.repeat(200).trimEnd();
+    childHold.releaseText(longChildReply);
+    await client.waitForTurnTerminal(child.chat_id, child.turn_id);
+    const firstTurnPage = await run(`return read_turn("${child.chat_id}", "${child.turn_id}", max_pages=1)`);
+    expect(firstTurnPage).toMatchObject({
+      status: 'ok',
+      effects: [],
+      value: { chat_id: child.chat_id, turn_id: child.turn_id, status: 'completed', best_effort: false },
+    });
+    const firstTurnPageValue = firstTurnPage.value as { text: string; next_offset: number };
+    expect(firstTurnPageValue.next_offset).toBeGreaterThan(0);
+    const restTurn = await run(`return read_turn("${child.chat_id}", "${child.turn_id}", offset=${firstTurnPageValue.next_offset})`);
+    expect(restTurn).toMatchObject({
+      status: 'ok',
+      effects: [],
+      value: { chat_id: child.chat_id, turn_id: child.turn_id, status: 'completed', best_effort: false },
+    });
+    const restTurnValue = restTurn.value as { text: string; next_offset?: number };
+    expect(firstTurnPageValue.text + restTurnValue.text).toBe(longChildReply);
+    expect(restTurnValue.next_offset).toBeUndefined();
+    const pagedListing = await run('return find_chats(limit=1, max_pages=3)');
+    expect(pagedListing).toMatchObject({ status: 'ok', effects: [] });
+    const pagedListingValue = pagedListing.value as { items: unknown[]; pages_read: number; truncated: boolean };
+    expect(pagedListingValue.pages_read).toBeGreaterThan(1);
+    expect(pagedListingValue.pages_read).toBeLessThanOrEqual(3);
+    expect(pagedListingValue.items.length).toBeGreaterThan(1);
+    const exported = await run(`return export_transcript("${source}", output_format="markdown")`);
+    expect(exported).toMatchObject({ status: 'ok', effects: [] });
+    const document = exported.value as { chat_id: string; document: string; total_bytes: number; next_cursor?: string };
+    expect(document.chat_id).toBe(source);
+    expect(document.document).toContain('Synthetic captainmarker');
+    expect(document.document).toContain('Synthetic captain reply');
+    expect(Buffer.byteLength(document.document)).toBe(document.total_bytes);
+    expect(document.next_cursor).toBeUndefined();
+
+    expect(await run(`return rename_chat("Synthetic captain renamed", chat_id="${source}")`)).toMatchObject({
+      status: 'ok', value: { chat_id: source, success: true },
+    });
+    expect(await run(`return set_chat_tags(["captain", "synthetic"], chat_id="${source}")`)).toMatchObject({
+      status: 'ok', value: { chat_id: source, success: true },
+    });
+    const renamed = await run(`return find_chats(filter="tag:captain id:${source}", limit=5)`);
+    expect(renamed).toMatchObject({
+      status: 'ok',
+      effects: [],
+      value: {
+        items: [{ chat_id: source, title: 'Synthetic captain renamed' }],
+        page: { total: 1, has_more: false },
+      },
+    });
+  }, { prepareControllerWorkspace: prepareCaptainWorkspace });
 }, 120_000);

@@ -26,7 +26,7 @@ use tokio::fs;
 use crate::{
     catalog_timestamp::CatalogTimestamp,
     revisioned_catalog::{
-        CatalogPolicy, RevisionedCatalog, map_catalog_write_error, reordered_by_id,
+        CatalogPolicy, MAX_REVISION, RevisionedCatalog, map_catalog_write_error, reordered_by_id,
         serialize_pretty_json_bytes,
     },
 };
@@ -292,9 +292,11 @@ impl CatalogPolicy for PreamblePolicy {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BundledPreambleInstallResult {
-    pub installed: usize,
-    pub deferred: usize,
+pub(super) struct BundledPreambleInstallResult {
+    pub(super) installed: usize,
+    pub(super) deferred: usize,
+    pub(super) deferred_retirements: usize,
+    pub(super) revision_exhausted: bool,
 }
 
 pub struct PreambleStore {
@@ -451,7 +453,7 @@ impl PreambleStore {
             })?);
         }
 
-        let (revision, missing, install) = self.catalog.with_state(|file| {
+        let (revision, retire, missing, install) = self.catalog.with_state(|file| {
             let known: HashSet<_> = file
                 .preambles
                 .iter()
@@ -459,13 +461,45 @@ impl PreambleStore {
                 .chain(file.retired_preamble_ids.iter().map(String::as_str))
                 .collect();
             normalized.retain(|preamble| !known.contains(preamble.id.as_str()));
-            let slots = (PREAMBLE_MAX_COUNT - file.preambles.len())
-                .min(PREAMBLE_ID_LIFETIME_MAX_COUNT - file.lifetime_id_count());
-            (file.revision, normalized.len(), normalized.len().min(slots))
+            let retire = file
+                .preambles
+                .iter()
+                .filter(|entry| super::bundled::retired_stock(entry))
+                .count();
+            let active_after = file.preambles.len().saturating_sub(retire);
+            let slots = PREAMBLE_MAX_COUNT
+                .saturating_sub(active_after)
+                .min(PREAMBLE_ID_LIFETIME_MAX_COUNT.saturating_sub(file.lifetime_id_count()));
+            let missing = normalized.len();
+            let install = missing.min(slots);
+            (file.revision, retire, missing, install)
         });
+        if revision == MAX_REVISION {
+            return Ok(BundledPreambleInstallResult {
+                installed: 0,
+                deferred: missing,
+                deferred_retirements: retire,
+                revision_exhausted: missing > 0 || retire > 0,
+            });
+        }
         normalized.truncate(install);
-        if install > 0 {
+        if install > 0 || retire > 0 {
             self.mutate(revision, retain, move |file| {
+                if retire > 0 {
+                    let mut kept = Vec::with_capacity(file.preambles.len());
+                    let mut retired = Vec::new();
+                    for entry in file.preambles.drain(..) {
+                        if super::bundled::retired_stock(&entry) {
+                            if !file.retired_preamble_ids.contains(&entry.id) {
+                                retired.push(entry.id);
+                            }
+                        } else {
+                            kept.push(entry);
+                        }
+                    }
+                    file.preambles = kept;
+                    file.retired_preamble_ids.extend(retired);
+                }
                 file.preambles.extend(normalized);
                 Ok(())
             })
@@ -474,6 +508,8 @@ impl PreambleStore {
         Ok(BundledPreambleInstallResult {
             installed: install,
             deferred: missing - install,
+            deferred_retirements: 0,
+            revision_exhausted: false,
         })
     }
 

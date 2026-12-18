@@ -6979,8 +6979,8 @@
         },
         "files": {
           "config/api-providers.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
             "value": {
               "apiProviders": [],
               "legacyProviderIds": [],
@@ -6988,8 +6988,8 @@
             }
           },
           "config/auth-sessions.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
             "value": {
               "sessions": [
                 {
@@ -7002,8 +7002,8 @@
             }
           },
           "config/auth.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
             "value": {
               "credentialRevision": 1,
               "jwtSecret": "{{jwtSecret}}",
@@ -7013,8 +7013,8 @@
             }
           },
           "config/notifications.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
             "value": {
               "telegram": {
                 "botFirstName": "",
@@ -7032,8 +7032,8 @@
             }
           },
           "workspace/api-provider-assignments.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
             "value": {
               "assignments": {},
               "revision": 0,
@@ -7041,8 +7041,8 @@
             }
           },
           "workspace/chat-boards.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
             "value": {
               "boards": [
                 {
@@ -7061,8 +7061,8 @@
             }
           },
           "workspace/chat-canvases/other-canvas.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
             "value": {
               "content": {
                 "connections": [],
@@ -7076,16 +7076,16 @@
             }
           },
           "workspace/chat-metadata.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
             "value": {
               "chats": {},
               "version": 1
             }
           },
           "workspace/chats.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
             "value": {
               "sessions": {
                 "{{scheduled-prompts-before-writes.body.prompts[0].target.chatId}}": {
@@ -7119,8 +7119,8 @@
             }
           },
           "workspace/preambles.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
             "value": {
               "preambles": [
                 {
@@ -7145,16 +7145,15 @@
                 "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
                 "3462ad70-c497-4009-b11a-79474dfb292a",
                 "d5597052-6f66-4564-b9fa-bd8660725c47",
-                "9b0a6bc3-92fc-4472-9cb9-8481590111f3",
-                "5eb1abe3-188b-407f-aa9d-4ca4ed065c66"
+                "9b0a6bc3-92fc-4472-9cb9-8481590111f3"
               ],
               "revision": 9007199254740991,
               "version": 2
             }
           },
           "workspace/project-settings.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
             "value": {
               "archivedChatIds": [],
               "chatFolders": [],
@@ -7197,6 +7196,7 @@
           "workspace/pull-request-reviews.sqlite": {
             "kind": "sqlite",
             "mode": "0600",
+            "userVersion": 0,
             "schema": [
               {
                 "name": "review_meta",
@@ -7440,25 +7440,24 @@
               }
             ],
             "tables": {
-              "pr_connections": [],
-              "pr_workflow_claims": [],
-              "pr_workflow_posts": [],
-              "pr_workflow_triggers": [],
               "review_meta": [
                 [
                   1,
                   0
                 ]
               ],
-              "review_pulls": [],
               "review_repositories": [],
+              "pr_connections": [],
+              "pr_workflow_triggers": [],
+              "pr_workflow_claims": [],
+              "pr_workflow_posts": [],
+              "review_pulls": [],
               "review_runs": []
-            },
-            "userVersion": 0
+            }
           },
           "workspace/scheduled-prompts.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
             "value": {
               "prompts": [
                 {
@@ -7525,8 +7524,8 @@
             }
           },
           "workspace/snippets.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
             "value": {
               "revision": 9007199254740991,
               "snippets": [
@@ -7545,6 +7544,7 @@
           "workspace/tickets.sqlite": {
             "kind": "sqlite",
             "mode": "0600",
+            "userVersion": 1,
             "schema": [
               {
                 "name": "ticket_meta",
@@ -7668,11 +7668,6 @@
               }
             ],
             "tables": {
-              "sqlite_sequence": [],
-              "ticket_activity": [],
-              "ticket_comments": [],
-              "ticket_labels": [],
-              "ticket_links": [],
               "ticket_meta": [
                 [
                   1,
@@ -7680,14 +7675,19 @@
                   0
                 ]
               ],
-              "ticket_operations": [],
-              "tickets": []
-            },
-            "userVersion": 1
+              "tickets": [],
+              "sqlite_sequence": [],
+              "ticket_labels": [],
+              "ticket_links": [],
+              "ticket_comments": [],
+              "ticket_activity": [],
+              "ticket_operations": []
+            }
           },
           "workspace/workflow-journal.sqlite": {
             "kind": "sqlite",
             "mode": "0600",
+            "userVersion": 3,
             "schema": [
               {
                 "name": "workflow_meta",
@@ -7913,16 +7913,6 @@
               }
             ],
             "tables": {
-              "sqlite_sequence": [],
-              "workflow_attempt_signal_usage": [],
-              "workflow_attempts": [],
-              "workflow_budgets": [],
-              "workflow_bundles": [],
-              "workflow_checkpoints": [],
-              "workflow_definitions": [],
-              "workflow_deliveries": [],
-              "workflow_events": [],
-              "workflow_intakes": [],
               "workflow_meta": [
                 [
                   1,
@@ -7930,21 +7920,30 @@
                   0
                 ]
               ],
-              "workflow_operations": [],
-              "workflow_pending_timers": [],
-              "workflow_receipts": [],
+              "workflow_bundles": [],
+              "workflow_definitions": [],
+              "sqlite_sequence": [],
               "workflow_revisions": [],
-              "workflow_run_targets": [],
+              "workflow_receipts": [],
               "workflow_runs": [],
-              "workflow_signals": [],
+              "workflow_run_targets": [],
+              "workflow_budgets": [],
+              "workflow_operations": [],
+              "workflow_attempts": [],
+              "workflow_checkpoints": [],
+              "workflow_events": [],
+              "workflow_intakes": [],
               "workflow_subscriptions": [],
-              "workflow_triggered_starts": []
-            },
-            "userVersion": 3
+              "workflow_signals": [],
+              "workflow_deliveries": [],
+              "workflow_triggered_starts": [],
+              "workflow_pending_timers": [],
+              "workflow_attempt_signal_usage": []
+            }
           },
           "workspace/workspace-version.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
             "value": {
               "version": 10
             }

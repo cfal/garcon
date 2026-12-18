@@ -16,7 +16,12 @@ pub async fn initialize_preamble_store(
     let installation = store
         .install_bundled(&bundled::definitions()?, clock.now_ms(), retain)
         .await?;
-    if installation.deferred > 0 {
+    if installation.revision_exhausted {
+        create_logger("preambles").warn(&format!(
+            "Skipped {} bundled preamble installation(s) and {} stock retirement(s) because the preamble catalog revision limit is exhausted",
+            installation.deferred, installation.deferred_retirements
+        ));
+    } else if installation.deferred > 0 {
         create_logger("preambles").warn(&format!(
             "{} bundled preamble(s) could not be installed because the catalog is full",
             installation.deferred
@@ -37,7 +42,12 @@ pub async fn install_opt_in_script_preambles(
     let installation = store
         .install_bundled(&bundled::script_definitions()?, clock.now_ms(), retain)
         .await?;
-    if installation.deferred != 0 {
+    if installation.revision_exhausted {
+        create_logger("preambles").warn(&format!(
+            "Skipped {} Script preamble installation(s) and {} stock retirement(s) because the preamble catalog revision limit is exhausted",
+            installation.deferred, installation.deferred_retirements
+        ));
+    } else if installation.deferred != 0 {
         create_logger("preambles")
             .warn("Some Script preambles could not be installed because the catalog is full");
     }

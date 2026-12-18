@@ -68,7 +68,7 @@ fn reads_the_expected_bundled_definitions() {
     use sha2::{Digest, Sha256};
     assert_eq!(
         format!("{:x}", Sha256::digest(include_bytes!("../bundled.json"))),
-        "f58fdcdabd1c63b5396f82910ed0986b5c239945ce96f9180240afe3a1e54c3a"
+        "067fbed4a6107fbd817288791540c1d1597f8dbe326caa94a90a444d364089ad"
     );
 }
 
@@ -104,6 +104,332 @@ async fn installs_bundled_preambles_into_a_fresh_workspace_and_leaves_them_uncha
         .await;
 }
 
+const CLI_CAPTAIN_ID: &str = "5eb1abe3-188b-407f-aa9d-4ca4ed065c66";
+const CLI_CAPTAIN_CONTENT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/cli-captain-content.txt"
+));
+const CLI_CAPTAIN_EDDE_CONTENT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/cli-captain-edde-content.txt"
+));
+
+fn cli_captain() -> Preamble {
+    let mut entry = preamble(CLI_CAPTAIN_ID);
+    entry.definition = PreambleDefinition {
+        enabled: false,
+        title: "Garcon: Captain".into(),
+        snippet_short_name: None,
+        script: None,
+        content: CLI_CAPTAIN_CONTENT.into(),
+        scope: PreambleScope::Global,
+        agent_ids: Vec::new(),
+        tag_filter: PreambleTagFilter {
+            mode: PreambleTagMatchMode::Any,
+            tags: Vec::new(),
+        },
+    };
+    entry
+}
+
+#[tokio::test]
+async fn retires_untouched_stock_cli_captain_on_startup() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("preambles.json");
+            fs::write(
+                &path,
+                serde_json::to_vec(
+                    &json!({"version":2,"revision":7,"preambles":[cli_captain()],"retiredPreambleIds":[]}),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+            let workspace = root.path().to_str().unwrap();
+            let store = initialize_preamble_store(workspace, &ManualClock::new(0), None)
+                .await
+                .unwrap();
+            let snapshot = store.snapshot();
+            assert_eq!(snapshot.revision, 8);
+            let bundles = bundled::definitions().unwrap();
+            assert_eq!(snapshot.preambles.len(), bundles.len());
+            assert!(
+                snapshot
+                    .preambles
+                    .iter()
+                    .all(|entry| entry.id != CLI_CAPTAIN_ID)
+            );
+            let disk = json::parse(&fs::read_to_string(&path).await.unwrap()).unwrap();
+            assert_eq!(disk["retiredPreambleIds"], json!([CLI_CAPTAIN_ID]));
+            let restarted = initialize_preamble_store(workspace, &ManualClock::new(1000), None)
+                .await
+                .unwrap();
+            assert_eq!(restarted.snapshot(), snapshot);
+            assert_eq!(
+                json::parse(&fs::read_to_string(&path).await.unwrap()).unwrap(),
+                disk
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn preserves_edited_stock_cli_captain_on_startup() {
+    LocalSet::new()
+        .run_until(async {
+            let mut variants = Vec::new();
+            let mut renamed = cli_captain();
+            renamed.definition.title = "My control room".into();
+            variants.push(("renamed", renamed));
+
+            let mut enabled = cli_captain();
+            enabled.definition.enabled = true;
+            variants.push(("enabled", enabled));
+
+            let mut aliased = cli_captain();
+            aliased.definition.snippet_short_name = Some("captain".into());
+            variants.push(("aliased", aliased));
+
+            let mut scoped_entry = cli_captain();
+            scoped_entry.definition.scope = scoped("/repo", None, false, "Content").scope;
+            variants.push(("scoped", scoped_entry));
+
+            let mut agent_scoped = cli_captain();
+            agent_scoped.definition.agent_ids =
+                vec![garcon_contract::agents::AgentId::new("codex")];
+            variants.push(("agent-scoped", agent_scoped));
+
+            let mut tagged = cli_captain();
+            tagged.definition.tag_filter.tags = vec!["review".into()];
+            variants.push(("tagged", tagged));
+
+            let mut all_tags = cli_captain();
+            all_tags.definition.tag_filter.mode = PreambleTagMatchMode::All;
+            variants.push(("all-tags", all_tags));
+
+            let mut edited = cli_captain();
+            edited.definition.content = format!("{CLI_CAPTAIN_CONTENT} Edited.");
+            variants.push(("edited", edited));
+
+            for (name, variant) in variants {
+                let root = tempfile::tempdir().unwrap();
+                let path = root.path().join("preambles.json");
+                fs::write(
+                    &path,
+                    serde_json::to_vec(
+                        &json!({"version":2,"revision":5,"preambles":[variant],"retiredPreambleIds":[]}),
+                    )
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+                let workspace = root.path().to_str().unwrap();
+                let store = initialize_preamble_store(workspace, &ManualClock::new(0), None)
+                    .await
+                    .unwrap();
+                let snapshot = store.snapshot();
+                assert_eq!(snapshot.revision, 6, "{name}");
+                assert_eq!(snapshot.preambles[0], variant, "{name}");
+                assert_eq!(
+                    snapshot
+                        .preambles
+                        .iter()
+                        .filter(|entry| entry.id == CLI_CAPTAIN_ID)
+                        .count(),
+                    1,
+                    "{name}"
+                );
+                let disk =
+                    json::parse(&fs::read_to_string(&path).await.unwrap()).unwrap();
+                assert_eq!(disk["retiredPreambleIds"], json!([]), "{name}");
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retiring_stock_cli_captain_frees_a_full_catalog_slot() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("preambles.json");
+            let mut entries: Vec<_> = (0..PREAMBLE_MAX_COUNT - 1)
+                .map(|index| preamble(&format!("00000000-0000-4000-8000-{index:012}")))
+                .collect();
+            entries.push(cli_captain());
+            fs::write(
+                &path,
+                serde_json::to_vec(
+                    &json!({"version":2,"revision":9,"preambles":entries,"retiredPreambleIds":[]}),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+            let store = PreambleStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            let bundles = bundled::definitions().unwrap();
+            let install = store
+                .install_bundled(&bundles, date_parse(EPOCH).unwrap(), None)
+                .await
+                .unwrap();
+            assert_eq!(
+                (
+                    install.installed,
+                    install.deferred,
+                    install.deferred_retirements,
+                    install.revision_exhausted
+                ),
+                (1, bundles.len() - 1, 0, false)
+            );
+            let snapshot = store.snapshot();
+            assert_eq!(snapshot.revision, 10);
+            assert_eq!(snapshot.preambles.len(), PREAMBLE_MAX_COUNT);
+            assert!(
+                snapshot
+                    .preambles
+                    .iter()
+                    .all(|entry| entry.id != CLI_CAPTAIN_ID)
+            );
+            assert_eq!(snapshot.preambles.last().unwrap().id, bundles[0].id);
+            let disk = json::parse(&fs::read_to_string(&path).await.unwrap()).unwrap();
+            assert_eq!(disk["retiredPreambleIds"], json!([CLI_CAPTAIN_ID]));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retires_an_earlier_untouched_stock_cli_captain_revision() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("preambles.json");
+            let mut earlier = cli_captain();
+            earlier.definition.content = CLI_CAPTAIN_EDDE_CONTENT.into();
+            fs::write(
+                &path,
+                serde_json::to_vec(
+                    &json!({"version":2,"revision":3,"preambles":[earlier],"retiredPreambleIds":[]}),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+            let store = initialize_preamble_store(
+                root.path().to_str().unwrap(),
+                &ManualClock::new(0),
+                None,
+            )
+            .await
+            .unwrap();
+            let snapshot = store.snapshot();
+            assert_eq!(snapshot.revision, 4);
+            assert!(
+                snapshot
+                    .preambles
+                    .iter()
+                    .all(|entry| entry.id != CLI_CAPTAIN_ID)
+            );
+            let disk = json::parse(&fs::read_to_string(&path).await.unwrap()).unwrap();
+            assert_eq!(disk["retiredPreambleIds"], json!([CLI_CAPTAIN_ID]));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn exhausted_revisions_defer_stock_retirement_and_install_without_mutating() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("preambles.json");
+            let original = serde_json::to_vec(&json!({
+                "version":2,"revision":MAX_REVISION,
+                "preambles":[cli_captain()],"retiredPreambleIds":[]
+            }))
+            .unwrap();
+            fs::write(&path, &original).await.unwrap();
+            let workspace = root.path().to_str().unwrap();
+            let store = PreambleStore::open(workspace).await.unwrap();
+            let bundles = bundled::definitions().unwrap();
+            let result = store
+                .install_bundled(&bundles, date_parse(EPOCH).unwrap(), None)
+                .await
+                .unwrap();
+            assert_eq!(
+                result,
+                BundledPreambleInstallResult {
+                    installed: 0,
+                    deferred: bundles.len(),
+                    deferred_retirements: 1,
+                    revision_exhausted: true
+                }
+            );
+            assert_eq!(store.snapshot().revision, MAX_REVISION);
+            assert_eq!(store.snapshot().preambles, vec![cli_captain()]);
+            assert_eq!(fs::read(&path).await.unwrap(), original);
+
+            let restarted = initialize_preamble_store(workspace, &ManualClock::new(0), None)
+                .await
+                .unwrap();
+            assert_eq!(restarted.snapshot().revision, MAX_REVISION);
+            assert_eq!(restarted.snapshot().preambles, vec![cli_captain()]);
+            assert_eq!(fs::read(&path).await.unwrap(), original);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retiring_stock_cli_captain_respects_the_lifetime_id_limit() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("preambles.json");
+            let retired: Vec<_> = (1..PREAMBLE_ID_LIFETIME_MAX_COUNT)
+                .map(|index| format!("00000000-0000-4000-8000-{index:012}"))
+                .collect();
+            fs::write(
+                &path,
+                serde_json::to_vec(&json!({
+                    "version":2,"revision":5,
+                    "preambles":[cli_captain()],"retiredPreambleIds":retired
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+            let store = PreambleStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            assert_eq!(store.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
+            let bundles = bundled::definitions().unwrap();
+            let result = store
+                .install_bundled(&bundles, date_parse(EPOCH).unwrap(), None)
+                .await
+                .unwrap();
+            assert_eq!(
+                result,
+                BundledPreambleInstallResult {
+                    installed: 0,
+                    deferred: bundles.len(),
+                    deferred_retirements: 0,
+                    revision_exhausted: false
+                }
+            );
+            let snapshot = store.snapshot();
+            assert_eq!(snapshot.revision, 6);
+            assert!(snapshot.preambles.is_empty());
+            assert_eq!(store.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
+            let disk = json::parse(&fs::read_to_string(&path).await.unwrap()).unwrap();
+            let retired_ids = disk["retiredPreambleIds"].as_array().unwrap();
+            assert_eq!(retired_ids.len(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
+            assert_eq!(retired_ids.last().unwrap(), &json!(CLI_CAPTAIN_ID));
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn script_opt_in_adds_manual_preambles_once_and_respects_retirement() {
     use crate::preambles::setup::install_opt_in_script_preambles;
@@ -124,18 +450,25 @@ async fn script_opt_in_adds_manual_preambles_once_and_respects_retirement() {
                 .await
                 .unwrap();
             let enabled = store.snapshot();
-            assert_eq!(enabled.preambles.len(), disabled.preambles.len() + 3);
+            assert_eq!(enabled.preambles.len(), disabled.preambles.len() + 4);
             assert_eq!(
                 &enabled.preambles[..disabled.preambles.len()],
                 disabled.preambles.as_slice()
             );
-            let [marker, manager, amp] = &enabled.preambles[disabled.preambles.len()..] else {
+            let [marker, manager, amp, captain] = &enabled.preambles[disabled.preambles.len()..]
+            else {
                 panic!("missing opt-in preambles")
             };
             assert_eq!(marker.id, bundled::SCRIPT_PREAMBLE_ID);
             assert!(marker.definition.script.is_none());
             assert!(!marker.definition.enabled);
-            for (entry, name) in [(manager, "Garcon Manager"), (amp, "Garcon Amp")] {
+            assert_eq!(captain.id, "8d6b8e31-42c6-48e5-9f31-2f3e60b7a8c4");
+            assert_eq!(captain.definition.title, "Garcon: Captain");
+            for (entry, name) in [
+                (manager, "Garcon Manager"),
+                (amp, "Garcon Amp"),
+                (captain, "Garcon Captain"),
+            ] {
                 let definition = &entry.definition;
                 assert!(!definition.enabled);
                 assert_eq!(definition.scope, PreambleScope::Global);
@@ -163,7 +496,7 @@ async fn script_opt_in_adds_manual_preambles_once_and_respects_retirement() {
                 .await
                 .unwrap();
             assert_eq!(restarted.snapshot(), edited);
-            for entry in [marker, manager] {
+            for entry in [marker, manager, captain] {
                 restarted
                     .remove(
                         entry.id.clone(),
@@ -282,8 +615,13 @@ async fn defers_bundled_entries_in_source_order_when_the_active_catalog_is_full(
             let now = date_parse(EPOCH).unwrap();
             let install = store.install_bundled(&bundles, now, None).await.unwrap();
             assert_eq!(
-                (install.installed, install.deferred),
-                (1, bundles.len() - 1)
+                (
+                    install.installed,
+                    install.deferred,
+                    install.deferred_retirements,
+                    install.revision_exhausted
+                ),
+                (1, bundles.len() - 1, 0, false)
             );
             assert_eq!(store.snapshot().revision, 10);
             assert_eq!(store.snapshot().preambles.last().unwrap().id, bundles[0].id);
@@ -292,7 +630,15 @@ async fn defers_bundled_entries_in_source_order_when_the_active_catalog_is_full(
                 entries.as_slice()
             );
             let full = store.install_bundled(&bundles, now, None).await.unwrap();
-            assert_eq!((full.installed, full.deferred), (0, bundles.len() - 1));
+            assert_eq!(
+                (
+                    full.installed,
+                    full.deferred,
+                    full.deferred_retirements,
+                    full.revision_exhausted
+                ),
+                (0, bundles.len() - 1, 0, false)
+            );
             assert_eq!(
                 code(
                     store
@@ -364,9 +710,9 @@ async fn bun_and_rust_read_each_others_catalog_writes() {
             let before = store.snapshot();
             assert_eq!(
                 format!("{:x}", Sha256::digest(serde_json::to_vec(&before).unwrap())),
-                "4e11e2b6dc31082220dcb1f8067947087d298601fc7d0a467ca4b12e17823958"
+                "c41c23ad39aaab9a2680f911296486edf0571210542e5f04f35fa5fa2aa4663e"
             );
-            assert_eq!(store.lifetime_id_count(), 7);
+            assert_eq!(store.lifetime_id_count(), 6);
             assert_eq!(
                 store.get_by_snippet_short_name("interop").unwrap().id,
                 LOCAL
@@ -392,9 +738,9 @@ async fn bun_and_rust_read_each_others_catalog_writes() {
                     "{:x}",
                     Sha256::digest(serde_json::to_vec(&reopened.snapshot()).unwrap())
                 ),
-                "435e20a434cda9900d4919fdab4ab95fcf956166b76b835c0f060fec808f1b30"
+                "c9aaca3360b1f7963eeeba481fa8940aa8046c8962e176ce555843b41f6df142"
             );
-            assert_eq!(reopened.lifetime_id_count(), 8);
+            assert_eq!(reopened.lifetime_id_count(), 7);
             let disk = fs::read_to_string(&path).await.unwrap();
             assert!(disk.ends_with("}\n"));
             assert_eq!(

@@ -29,7 +29,6 @@ const BUNDLED_PREAMBLES = [
   { id: '3462ad70-c497-4009-b11a-79474dfb292a', title: 'Garcon: Delegated agents' },
   { id: 'd5597052-6f66-4564-b9fa-bd8660725c47', title: 'Garcon: Scheduled prompts' },
   { id: '9b0a6bc3-92fc-4472-9cb9-8481590111f3', title: 'Garcon: Tickets' },
-  { id: '5eb1abe3-188b-407f-aa9d-4ca4ed065c66', title: 'Garcon: Captain' },
 ] as const;
 
 async function createPreamble(
@@ -177,6 +176,48 @@ describe('preambles', () => {
         .toEqual([['Garcon: Chat identity']]);
     });
   });
+
+  test('retires the untouched stock CLI Captain preamble on startup', async () => {
+    const stockContent = await readFile(new URL(
+      '../../../crates/garcon-stores/tests/fixtures/cli-captain-content.txt',
+      import.meta.url,
+    ), 'utf8');
+    await withIntegrationFixture('bundled-retired-cli-captain', async (fixture) => {
+      const snapshot = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
+      expect(snapshot.revision).toBe(7);
+      expect(snapshot.preambles.map(({ id, title, enabled }) => ({ id, title, enabled })))
+        .toEqual(BUNDLED_PREAMBLES.map(({ id, title }) => ({ id, title, enabled: false })));
+      const path = join(fixture.dirs.workspace, 'preambles.json');
+      const installedFile = await readFile(path, 'utf8');
+      expect(JSON.parse(installedFile)).toMatchObject({
+        revision: 7,
+        retiredPreambleIds: ['5eb1abe3-188b-407f-aa9d-4ca4ed065c66'],
+      });
+      await fixture.restartGarcon();
+      expect(await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles')).toEqual(snapshot);
+      expect(await readFile(path, 'utf8')).toBe(installedFile);
+    }, {
+      prepareControllerWorkspace: async ({ workspace }) => {
+        await seedCurrentWorkspace(workspace);
+        await writeFile(join(workspace, 'preambles.json'), `${JSON.stringify({
+          version: 2,
+          revision: 6,
+          preambles: [{
+            id: '5eb1abe3-188b-407f-aa9d-4ca4ed065c66',
+            enabled: false,
+            title: 'Garcon: Captain',
+            content: stockContent,
+            scope: { type: 'global' },
+            agentIds: [],
+            tagFilter: { mode: 'any', tags: [] },
+            createdAt: '2026-09-01T00:00:00.000Z',
+            updatedAt: '2026-09-01T00:00:00.000Z',
+          }],
+          retiredPreambleIds: [],
+        }, null, 2)}\n`);
+      },
+    });
+  }, 60_000);
 
   test('backfills partial workspaces without restoring deletions or replacing edits', async () => {
     const custom: Preamble = {

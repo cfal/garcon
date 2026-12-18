@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 const MANAGER: &str =
     include_str!("../../../garcon-stores/src/preambles/bundled/garcon-manager.py");
 const AMP: &str = include_str!("../../../garcon-stores/src/preambles/bundled/garcon-amp.py");
+const CAPTAIN: &str =
+    include_str!("../../../garcon-stores/src/preambles/bundled/garcon-captain.py");
 const TEAM: &str = "11111111-1111-4111-8111-111111111111";
 const PANEL: &str = "22222222-2222-4222-8222-222222222222";
 const CHILD: &str = "1700000000000001";
@@ -1417,4 +1419,1380 @@ fn manager_read_agent_turn_collects_pages_and_validates_options() {
         let (result, _) = done_value(&script);
         assert!(result["error"].is_string(), "{source}");
     }
+}
+
+fn chat_summary(id: &str, title: &str) -> Value {
+    json!({"chatId":id,"executorId":"local","title":title,"agentId":"codex"})
+}
+
+#[test]
+fn captain_rejects_invalid_options_before_host_calls() {
+    let mut cases: Vec<String> = vec![
+        "return find_chats(filter=[1])".into(),
+        "return find_chats(filter={'n': 1})".into(),
+        "return find_chats(filter={1: 2})".into(),
+        "return find_chats(filter=(1,))".into(),
+        "return find_chats(filter='x' * 4097)".into(),
+        "return find_chats(limit=0)".into(),
+        "return find_chats(limit=101)".into(),
+        "return find_chats(limit=True)".into(),
+        "return find_chats(limit='50')".into(),
+        "return find_chats(limit=[1])".into(),
+        "return find_chats(limit={'n': 1})".into(),
+        "return find_chats(offset=-1)".into(),
+        "return find_chats(offset=1.5)".into(),
+        "return find_chats(offset=[1])".into(),
+        "return find_chats(offset={'n': 1})".into(),
+        "return find_chats(max_pages=0)".into(),
+        "return find_chats(max_pages=17)".into(),
+        "return find_chats(max_pages=[1])".into(),
+        "return find_chats(max_pages={'n': 1})".into(),
+        "return search_chats('')".into(),
+        "return search_chats('   ')".into(),
+        "return search_chats([1])".into(),
+        "return search_chats({'n': 1})".into(),
+        "return search_chats({1: 2})".into(),
+        "return search_chats((1,))".into(),
+        "return search_chats('x' * 16385)".into(),
+        "return search_chats('a' * 4097)".into(),
+        "return search_chats('needle', filter=[1])".into(),
+        "return search_chats('needle', filter={'n': 1})".into(),
+        "return search_chats('needle', filter={1: 2})".into(),
+        "return search_chats('needle', filter=(1,))".into(),
+        "return search_chats('needle', filter='x' * 4097)".into(),
+        "return search_chats('needle', sort='unknown')".into(),
+        "return search_chats('needle', sort=[1])".into(),
+        "return search_chats('needle', sort={'n': 1})".into(),
+        "return search_chats('needle', limit=0)".into(),
+        "return search_chats('needle', limit=101)".into(),
+        "return search_chats('needle', limit=[1])".into(),
+        "return search_chats('needle', offset=-1)".into(),
+        "return search_chats('needle', offset=10000)".into(),
+        "return search_chats('needle', offset={'n': 1})".into(),
+        "return search_chats('needle', snippet_limit=0)".into(),
+        "return search_chats('needle', snippet_limit=4)".into(),
+        "return search_chats('needle', snippet_limit=[1])".into(),
+        "return search_chats('needle', verify=-1)".into(),
+        "return search_chats('needle', verify=6)".into(),
+        "return search_chats('needle', verify={'n': 1})".into(),
+        "return search_chats('needle', before=101)".into(),
+        "return search_chats('needle', after=-1)".into(),
+        "return search_chats('needle', before=[1])".into(),
+        "return search_chats('needle', after=[1])".into(),
+        "return search_chats('needle', include='reasoning')".into(),
+        "return search_chats('needle', include=[1])".into(),
+        "return search_chats('needle', include={'n': 1})".into(),
+        "return search_chats('needle', include=['reasoning', 'reasoning'])".into(),
+        "return search_chats('needle', include=['unknown'])".into(),
+        "return inspect_chat('123')".into(),
+        "return inspect_chat('9007199254740992')".into(),
+        "return inspect_chat('0000000000000001')".into(),
+        "return inspect_chat([1])".into(),
+        "return inspect_chat({'n': 1})".into(),
+        "return inspect_chat({1: 2})".into(),
+        "return inspect_chat((1,))".into(),
+        "return inspect_chat('1700000000000001', limit=0)".into(),
+        "return inspect_chat('1700000000000001', limit=101)".into(),
+        "return inspect_chat('1700000000000001', limit=[1])".into(),
+        "return inspect_chat('1700000000000001', include=[1])".into(),
+        "return inspect_chat('1700000000000001', include={'n': 1})".into(),
+        "return inspect_chat('1700000000000001', include={1: 2})".into(),
+        "return inspect_chat('1700000000000001', include=(1,))".into(),
+        "return read_turn('123', 'turn')".into(),
+        "return read_turn([1], 'turn')".into(),
+        "return read_turn('1700000000000001', ' ')".into(),
+        "return read_turn('1700000000000001', 'a b')".into(),
+        "return read_turn('1700000000000001', 'a\\nb')".into(),
+        "return read_turn('1700000000000001', 'x' * 257)".into(),
+        "return read_turn('1700000000000001', [1])".into(),
+        "return read_turn('1700000000000001', {'n': 1})".into(),
+        "return read_turn('1700000000000001', {1: 2})".into(),
+        "return read_turn('1700000000000001', (1,))".into(),
+        "return read_turn('1700000000000001', 'turn', offset=-1)".into(),
+        "return read_turn('1700000000000001', 'turn', offset=4294967296)".into(),
+        "return read_turn('1700000000000001', 'turn', offset=[1])".into(),
+        "return read_turn('1700000000000001', 'turn', max_pages=0)".into(),
+        "return read_turn('1700000000000001', 'turn', max_pages=17)".into(),
+        "return read_turn('1700000000000001', 'turn', max_pages={'n': 1})".into(),
+        "return export_transcript('123')".into(),
+        "return export_transcript({'n': 1})".into(),
+        "return export_transcript({1: 2})".into(),
+        "return export_transcript((1,))".into(),
+        "return export_transcript('1700000000000001', output_format='html')".into(),
+        "return export_transcript('1700000000000001', output_format=[1])".into(),
+        "return export_transcript('1700000000000001', exclude=['tools'])".into(),
+        "return export_transcript('1700000000000001', exclude=['reasoning', 'reasoning'])".into(),
+        "return export_transcript('1700000000000001', exclude=[1])".into(),
+        "return export_transcript('1700000000000001', exclude={'n': 1})".into(),
+        "return export_transcript('1700000000000001', cursor='short')".into(),
+        "return export_transcript('1700000000000001', cursor='A' * 96)".into(),
+        "return export_transcript('1700000000000001', cursor='0' * 96)".into(),
+        "return export_transcript('1700000000000001', cursor=[1])".into(),
+        "return export_transcript('1700000000000001', max_pages=0)".into(),
+        "return export_transcript('1700000000000001', max_pages=17)".into(),
+        "return export_transcript('1700000000000001', max_pages=[1])".into(),
+    ];
+    cases.push(format!("return search_chats('{}')", "a".repeat(16385)));
+    for source in cases {
+        let script = request(&source, vec![selected(CAPTAIN, TEAM, "default")]);
+        let (result, _) = done_value(&script);
+        assert!(result["error"].is_string(), "{source}: {result}");
+    }
+}
+
+#[test]
+fn captain_find_chats_paginates_deduplicates_and_exposes_truncation() {
+    let other = "1700000000000002";
+    let third = "1700000000000003";
+    let mut script = request(
+        "return find_chats(filter='tag:review', limit=2, offset=0, max_pages=4)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut script,
+        json!({"kind":"list_chats","filter":"tag:review","limit":2,"offset":0}),
+        json!({
+            "kind":"list_chats",
+            "items":[chat_summary(CHILD, "First"), chat_summary(other, "Second")],
+            "page":{"offset":0,"limit":2,"total":4,"hasMore":true,"nextOffset":2}
+        }),
+    );
+    record(
+        &mut script,
+        json!({"kind":"list_chats","filter":"tag:review","limit":2,"offset":2}),
+        json!({
+            "kind":"list_chats",
+            "items":[chat_summary(other, "Second"), chat_summary(third, "Third")],
+            "page":{"offset":2,"limit":2,"total":4,"hasMore":false}
+        }),
+    );
+    let (result, _) = done_value(&script);
+    assert_eq!(
+        result,
+        json!({
+            "items":[
+                {"chat_id":CHILD,"executor_id":"local","title":"First","agent_id":"codex"},
+                {"chat_id":other,"executor_id":"local","title":"Second","agent_id":"codex"},
+                {"chat_id":third,"executor_id":"local","title":"Third","agent_id":"codex"}
+            ],
+            "page":{"offset":2,"limit":2,"total":4,"has_more":false},
+            "pages_read":2,
+            "deduped":1,
+            "truncated":false
+        })
+    );
+
+    let mut truncated = request(
+        "return find_chats(limit=1, max_pages=1)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut truncated,
+        json!({"kind":"list_chats","limit":1,"offset":0}),
+        json!({
+            "kind":"list_chats",
+            "items":[chat_summary(CHILD, "First")],
+            "page":{"offset":0,"limit":1,"total":2,"hasMore":true,"nextOffset":1}
+        }),
+    );
+    let (result, _) = done_value(&truncated);
+    assert_eq!(
+        result,
+        json!({
+            "items":[{"chat_id":CHILD,"executor_id":"local","title":"First","agent_id":"codex"}],
+            "page":{"offset":0,"limit":1,"total":2,"has_more":true,"next_offset":1},
+            "pages_read":1,
+            "deduped":0,
+            "truncated":true,
+            "next_offset":1
+        })
+    );
+
+    let large = "x".repeat(55000);
+    let mut budgeted = request(
+        "return find_chats()",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut budgeted,
+        json!({"kind":"list_chats","limit":50,"offset":0}),
+        json!({
+            "kind":"list_chats",
+            "items":[chat_summary(CHILD, &large)],
+            "page":{"offset":0,"limit":50,"total":2,"hasMore":true,"nextOffset":1}
+        }),
+    );
+    let (result, _) = done_value(&budgeted);
+    assert_eq!(script.answers.len(), 2);
+    assert_eq!(budgeted.answers.len(), 1);
+    assert_eq!(result["truncated"], true);
+    assert_eq!(result["next_offset"], 1);
+    assert_eq!(result["pages_read"], 1);
+    assert_eq!(result["items"].as_array().unwrap().len(), 1);
+    assert_eq!(result["items"][0]["title"], large);
+}
+
+#[test]
+fn captain_search_chats_reports_coverage_and_verifies_hits() {
+    let mut script = request(
+        "return search_chats('needle', filter='title:x', sort='activity', limit=5, snippet_limit=2, verify=1, before=2, after=1, include=['reasoning'])",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut script,
+        json!({
+            "kind":"search_transcripts","query":"needle","filter":"title:x",
+            "sort":"activity","offset":0,"limit":5,"snippetLimit":2
+        }),
+        json!({
+            "kind":"search_transcripts","query":"needle","mode":"page","snippetLimit":2,
+            "results":[{
+                "chatId":CHILD,"transcriptViewId":"view-1","score":2,
+                "matchedMessageCount":1,"snippets":[{
+                    "ordinal":4,"role":"assistant","timestamp":null,"text":"Synthetic needle"
+                }]
+            }],
+            "page":{"offset":0,"limit":5,"total":2,"hasMore":false,"nextOffset":null},
+            "index":{
+                "indexedChatCount":1,"pendingChatCount":2,"failedChatCount":0,
+                "unindexedChatCount":1,"unsupportedChatCount":1,"resultsTruncated":true,
+                "failedChats":[],"failedChatsOmittedCount":0
+            },
+            "removedStaleResultCount":1
+        }),
+    );
+    record(
+        &mut script,
+        json!({
+            "kind":"read_chat","chatId":CHILD,"ordinal":4,"before":2,"after":1,
+            "includedCategories":["reasoning"],"transcriptViewId":"view-1"
+        }),
+        json!({
+            "kind":"read_chat","chatId":CHILD,"transcriptViewId":"view-1","truncated":false,
+            "messages":[
+                {"ordinal":3,"message":{"type":"assistant-message","timestamp":"2030-01-01T00:00:00Z","content":"Before"}},
+                {"ordinal":4,"message":{"type":"assistant-message","timestamp":"2030-01-01T00:00:00Z","content":"Synthetic verified"}},
+                {"ordinal":5,"message":{"type":"assistant-message","timestamp":"2030-01-01T00:00:00Z","content":"After"}}
+            ]
+        }),
+    );
+    let (result, _) = done_value(&script);
+    let window = json!({
+        "chat_id":CHILD,"transcript_view_id":"view-1","truncated":false,
+        "messages":[
+            {"ordinal":3,"message":{"type":"assistant-message","timestamp":"2030-01-01T00:00:00Z","content":"Before"}},
+            {"ordinal":4,"message":{"type":"assistant-message","timestamp":"2030-01-01T00:00:00Z","content":"Synthetic verified"}},
+            {"ordinal":5,"message":{"type":"assistant-message","timestamp":"2030-01-01T00:00:00Z","content":"After"}}
+        ]
+    });
+    assert_eq!(
+        result,
+        json!({
+            "query":"needle",
+            "results":[{
+                "chat_id":CHILD,"transcript_view_id":"view-1","score":2,
+                "matched_message_count":1,
+                "snippets":[{"ordinal":4,"role":"assistant","text":"Synthetic needle"}]
+            }],
+            "page":{"offset":0,"limit":5,"total":2,"has_more":false},
+            "index":{
+                "indexed_chat_count":1,"pending_chat_count":2,"failed_chat_count":0,
+                "unindexed_chat_count":1,"unsupported_chat_count":1,"results_truncated":true,
+                "failed_chats":[],"failed_chats_omitted_count":0
+            },
+            "removed_stale_result_count":1,
+            "coverage_warnings":[
+                "pending_chat_count=2",
+                "unindexed_chat_count=1",
+                "unsupported_chat_count=1",
+                "results_truncated=true",
+                "removed_stale_result_count=1"
+            ],
+            "verified":[{
+                "chat_id":CHILD,"transcript_view_id":"view-1","ordinal":4,"window":window
+            }],
+            "unverified":[]
+        })
+    );
+}
+
+#[test]
+fn captain_inspects_reads_turns_and_exports_with_view_fences() {
+    let mut inspected = request(
+        "return inspect_chat('1700000000000001', limit=5, include=['tools'])",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut inspected,
+        json!({"kind":"chat_status","chat_id":CHILD}),
+        json!({
+            "kind":"chat_status","chat_id":CHILD,"executor_id":"local","agent_id":"codex",
+            "phase":"idle","queue_count":0,"queue_paused":false
+        }),
+    );
+    record(
+        &mut inspected,
+        json!({
+            "kind":"read_chat","chatId":CHILD,"before":0,"after":0,"limit":5,
+            "includedCategories":["tool-calls","tool-results"]
+        }),
+        json!({
+            "kind":"read_chat","chatId":CHILD,"transcriptViewId":"view-5","truncated":false,
+            "messages":[{"ordinal":1,"message":{"type":"assistant-message","timestamp":"2030-01-01T00:00:00Z","content":"Synthetic window"}}]
+        }),
+    );
+    let (result, _) = done_value(&inspected);
+    assert_eq!(
+        result,
+        json!({
+            "status":{
+                "chat_id":CHILD,"executor_id":"local","agent_id":"codex",
+                "phase":"idle","queue_count":0,"queue_paused":false
+            },
+            "window":{
+                "chat_id":CHILD,"transcript_view_id":"view-5","truncated":false,
+                "messages":[{"ordinal":1,"message":{"type":"assistant-message","timestamp":"2030-01-01T00:00:00Z","content":"Synthetic window"}}]
+            }
+        })
+    );
+
+    let mut turn = request(
+        "return read_turn('1700000000000001', 'turn-1', offset=5, max_pages=2)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut turn,
+        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"turn-1","offset":5,"limit_bytes":4096}),
+        json!({
+            "kind":"get_turn","chat_id":CHILD,"turn_id":"turn-1","text":"ok",
+            "next_offset":7,"status":"completed","best_effort":false
+        }),
+    );
+    record(
+        &mut turn,
+        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"turn-1","offset":7,"limit_bytes":4096}),
+        json!({
+            "kind":"get_turn","chat_id":CHILD,"turn_id":"turn-1","text":"done",
+            "status":"completed","best_effort":false
+        }),
+    );
+    let (result, _) = done_value(&turn);
+    assert_eq!(
+        result,
+        json!({
+            "chat_id":CHILD,"turn_id":"turn-1","status":"completed",
+            "best_effort":false,"text":"okdone"
+        })
+    );
+
+    let cursor = format!("{:016x}{:016x}{}", 1, 1, "a".repeat(64));
+    let mut exported = request(
+        "return export_transcript('1700000000000001', output_format='xml', exclude=['reasoning'], max_pages=2)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut exported,
+        json!({
+            "kind":"export_chat","chat_id":CHILD,"format":"xml",
+            "exclude":["reasoning"],"limit_bytes":4096
+        }),
+        json!({
+            "kind":"export_chat","chat_id":CHILD,"document":"<a>",
+            "total_bytes":6,"next_cursor":cursor
+        }),
+    );
+    record(
+        &mut exported,
+        json!({
+            "kind":"export_chat","chat_id":CHILD,"format":"xml",
+            "exclude":["reasoning"],"cursor":cursor,"limit_bytes":4096
+        }),
+        json!({
+            "kind":"export_chat","chat_id":CHILD,"document":"</a>",
+            "total_bytes":6
+        }),
+    );
+    let (result, _) = done_value(&exported);
+    assert_eq!(
+        result,
+        json!({"chat_id":CHILD,"document":"<a></a>","total_bytes":6})
+    );
+}
+
+#[test]
+fn captain_search_verification_skips_matches_without_snippets() {
+    let mut script = request(
+        "return search_chats('needle', verify=1)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut script,
+        json!({
+            "kind":"search_transcripts","query":"needle","sort":"relevance",
+            "offset":0,"limit":20,"snippetLimit":3
+        }),
+        json!({
+            "kind":"search_transcripts","query":"needle","mode":"page","snippetLimit":3,
+            "results":[
+                {
+                    "chatId":"1700000000000002","transcriptViewId":"view-2","score":3,
+                    "matchedMessageCount":0,"snippets":[]
+                },
+                {
+                    "chatId":CHILD,"transcriptViewId":"view-1","score":2,
+                    "matchedMessageCount":1,"snippets":[{
+                        "ordinal":4,"role":"user","timestamp":null,"text":"Synthetic needle"
+                    }]
+                }
+            ],
+            "page":{"offset":0,"limit":20,"total":2,"hasMore":false,"nextOffset":null},
+            "index":{
+                "indexedChatCount":2,"pendingChatCount":0,"failedChatCount":0,
+                "unindexedChatCount":0,"unsupportedChatCount":0,"resultsTruncated":false,
+                "failedChats":[],"failedChatsOmittedCount":0
+            },
+            "removedStaleResultCount":0
+        }),
+    );
+    record(
+        &mut script,
+        json!({
+            "kind":"read_chat","chatId":CHILD,"ordinal":4,"before":5,"after":5,
+            "includedCategories":[],"transcriptViewId":"view-1"
+        }),
+        json!({
+            "kind":"read_chat","chatId":CHILD,"transcriptViewId":"view-1","truncated":false,
+            "messages":[{"ordinal":4,"message":{"type":"user-message","timestamp":"2030-01-01T00:00:00Z","content":"Synthetic verified"}}]
+        }),
+    );
+    let (result, _) = done_value(&script);
+    assert_eq!(result["verified"].as_array().unwrap().len(), 1);
+    assert_eq!(result["verified"][0]["chat_id"], CHILD);
+    assert!(result.get("verification_stopped").is_none());
+}
+
+#[test]
+fn captain_export_transcript_bounds_pages_and_escaped_accumulation() {
+    let cursor = format!("{:016x}{:016x}{}", 4096, 1, "b".repeat(64));
+    let mut script = request(
+        "return export_transcript('1700000000000001', max_pages=16)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    let page = "\u{0}".repeat(4096);
+    record(
+        &mut script,
+        json!({"kind":"export_chat","chat_id":CHILD,"format":"markdown","limit_bytes":4096}),
+        json!({
+            "kind":"export_chat","chat_id":CHILD,"document":page,
+            "total_bytes":8192,"next_cursor":cursor
+        }),
+    );
+    record(
+        &mut script,
+        json!({
+            "kind":"export_chat","chat_id":CHILD,"format":"markdown",
+            "cursor":cursor,"limit_bytes":4096
+        }),
+        json!({
+            "kind":"export_chat","chat_id":CHILD,"document":page,
+            "total_bytes":8192,"next_cursor":cursor
+        }),
+    );
+    let (result, _) = done_value(&script);
+    assert_eq!(script.answers.len(), 2);
+    assert_eq!(result["next_cursor"], cursor);
+    assert_eq!(result["total_bytes"], 8192);
+    assert_eq!(result["document"].as_str().unwrap().len(), 8192);
+
+    let mut limited = request(
+        "return export_transcript('1700000000000001', max_pages=1)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut limited,
+        json!({"kind":"export_chat","chat_id":CHILD,"format":"markdown","limit_bytes":4096}),
+        json!({
+            "kind":"export_chat","chat_id":CHILD,"document":"doc",
+            "total_bytes":8,"next_cursor":cursor
+        }),
+    );
+    let (result, _) = done_value(&limited);
+    assert_eq!(
+        result,
+        json!({"chat_id":CHILD,"document":"doc","total_bytes":8,"next_cursor":cursor})
+    );
+}
+
+fn nested_opaque(level: usize) -> Value {
+    if level == 0 {
+        json!({"ratio": 0.5, "huge": 1.0e20})
+    } else {
+        json!({"n": nested_opaque(level - 1)})
+    }
+}
+
+#[test]
+fn captain_projects_deep_and_float_opaque_windows_shallowly() {
+    let mut script = request(
+        "return search_chats('needle', verify=1, include=['tools', 'permissions'])",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut script,
+        json!({
+            "kind":"search_transcripts","query":"needle","sort":"relevance",
+            "offset":0,"limit":20,"snippetLimit":3
+        }),
+        json!({
+            "kind":"search_transcripts","query":"needle","mode":"page","snippetLimit":3,
+            "results":[{
+                "chatId":CHILD,"transcriptViewId":"view-1","score":2,
+                "matchedMessageCount":1,"snippets":[{
+                    "ordinal":2,"role":"tool","timestamp":null,"text":"Synthetic needle"
+                }]
+            }],
+            "page":{"offset":0,"limit":20,"total":1,"hasMore":false,"nextOffset":null},
+            "index":{
+                "indexedChatCount":1,"pendingChatCount":0,"failedChatCount":0,
+                "unindexedChatCount":0,"unsupportedChatCount":0,"resultsTruncated":false,
+                "failedChats":[],"failedChatsOmittedCount":0
+            },
+            "removedStaleResultCount":0
+        }),
+    );
+    let deep = nested_opaque(27);
+    record(
+        &mut script,
+        json!({
+            "kind":"read_chat","chatId":CHILD,"ordinal":2,"before":5,"after":5,
+            "includedCategories":["tool-calls","tool-results","permissions"],"transcriptViewId":"view-1"
+        }),
+        json!({
+            "kind":"read_chat","chatId":CHILD,"transcriptViewId":"view-1","truncated":false,
+            "messages":[
+                {"ordinal":1,"message":{"type":"user-message","timestamp":"2030-01-01T00:00:00Z","content":"Synthetic query"}},
+                {"ordinal":2,"message":{"type":"unknown-tool-use","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1","rawName":"synthetic_deep","input":deep}},
+                {"ordinal":3,"message":{"type":"tool-result","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1","content":{"ratio":0.5,"huge":1.0e20},"isError":false}}
+            ]
+        }),
+    );
+    let (result, _) = done_value(&script);
+    assert_eq!(result["verified"].as_array().unwrap().len(), 1);
+    assert_eq!(result["unverified"], json!([]));
+    assert_eq!(
+        result["verified"][0]["window"]["messages"],
+        json!([
+            {"ordinal":1,"message":{"type":"user-message","timestamp":"2030-01-01T00:00:00Z","content":"Synthetic query"}},
+            {"ordinal":2,"message":{"type":"unknown-tool-use","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1","rawName":"synthetic_deep","details_omitted":true}},
+            {"ordinal":3,"message":{"type":"tool-result","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1","isError":false,"details_omitted":true}}
+        ])
+    );
+
+    let mut inspected = request(
+        "return inspect_chat('1700000000000001', limit=5, include=['tools'])",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut inspected,
+        json!({"kind":"chat_status","chat_id":CHILD}),
+        json!({
+            "kind":"chat_status","chat_id":CHILD,"executor_id":"local","agent_id":"codex",
+            "phase":"idle","queue_count":0,"queue_paused":false
+        }),
+    );
+    record(
+        &mut inspected,
+        json!({
+            "kind":"read_chat","chatId":CHILD,"before":0,"after":0,"limit":5,
+            "includedCategories":["tool-calls","tool-results"]
+        }),
+        json!({
+            "kind":"read_chat","chatId":CHILD,"transcriptViewId":"view-1","truncated":false,
+            "messages":[
+                {"ordinal":2,"message":{"type":"unknown-tool-use","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1","rawName":"synthetic_deep","input":nested_opaque(27)}},
+                {"ordinal":3,"message":{"type":"tool-result","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1","content":{"ratio":0.5,"huge":1.0e20},"isError":false}}
+            ]
+        }),
+    );
+    let (result, _) = done_value(&inspected);
+    assert_eq!(
+        result["window"],
+        json!({
+            "chat_id":CHILD,"transcript_view_id":"view-1","truncated":false,
+            "messages":[
+                {"ordinal":2,"message":{"type":"unknown-tool-use","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1","rawName":"synthetic_deep","details_omitted":true}},
+                {"ordinal":3,"message":{"type":"tool-result","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1","isError":false,"details_omitted":true}}
+            ]
+        })
+    );
+}
+
+#[test]
+fn captain_search_verification_skips_tool_only_hits_and_uses_other_snippets() {
+    let mut script = request(
+        "return search_chats('needle', verify=1)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut script,
+        json!({
+            "kind":"search_transcripts","query":"needle","sort":"relevance",
+            "offset":0,"limit":20,"snippetLimit":3
+        }),
+        json!({
+            "kind":"search_transcripts","query":"needle","mode":"page","snippetLimit":3,
+            "results":[{
+                "chatId":CHILD,"transcriptViewId":"view-1","score":2,
+                "matchedMessageCount":1,"snippets":[{
+                    "ordinal":2,"role":"tool","timestamp":null,"text":"Synthetic tool needle"
+                }]
+            }],
+            "page":{"offset":0,"limit":20,"total":1,"hasMore":false,"nextOffset":null},
+            "index":{
+                "indexedChatCount":1,"pendingChatCount":1,"failedChatCount":0,
+                "unindexedChatCount":0,"unsupportedChatCount":0,"resultsTruncated":false,
+                "failedChats":[],"failedChatsOmittedCount":0
+            },
+            "removedStaleResultCount":0
+        }),
+    );
+    let (result, _) = done_value(&script);
+    assert_eq!(script.answers.len(), 1);
+    assert_eq!(result["results"].as_array().unwrap().len(), 1);
+    assert_eq!(result["coverage_warnings"], json!(["pending_chat_count=1"]));
+    assert_eq!(result["verified"], json!([]));
+    assert_eq!(
+        result["unverified"],
+        json!([{
+            "chat_id":CHILD,"ordinal":2,"transcript_view_id":"view-1",
+            "role":"tool","reason":"requires include=['tools', 'permissions']"
+        }])
+    );
+    assert!(result.get("verification_stopped").is_none());
+
+    let mut mixed = request(
+        "return search_chats('needle', verify=1)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut mixed,
+        json!({
+            "kind":"search_transcripts","query":"needle","sort":"relevance",
+            "offset":0,"limit":20,"snippetLimit":3
+        }),
+        json!({
+            "kind":"search_transcripts","query":"needle","mode":"page","snippetLimit":3,
+            "results":[{
+                "chatId":CHILD,"transcriptViewId":"view-1","score":2,
+                "matchedMessageCount":1,"snippets":[
+                    {"ordinal":2,"role":"tool","timestamp":null,"text":"Synthetic tool needle"},
+                    {"ordinal":5,"role":"user","timestamp":null,"text":"Synthetic user needle"}
+                ]
+            }],
+            "page":{"offset":0,"limit":20,"total":1,"hasMore":false,"nextOffset":null},
+            "index":{
+                "indexedChatCount":1,"pendingChatCount":0,"failedChatCount":0,
+                "unindexedChatCount":0,"unsupportedChatCount":0,"resultsTruncated":false,
+                "failedChats":[],"failedChatsOmittedCount":0
+            },
+            "removedStaleResultCount":0
+        }),
+    );
+    record(
+        &mut mixed,
+        json!({
+            "kind":"read_chat","chatId":CHILD,"ordinal":5,"before":5,"after":5,
+            "includedCategories":[],"transcriptViewId":"view-1"
+        }),
+        json!({
+            "kind":"read_chat","chatId":CHILD,"transcriptViewId":"view-1","truncated":false,
+            "messages":[{"ordinal":5,"message":{"type":"user-message","timestamp":"2030-01-01T00:00:00Z","content":"Synthetic user needle"}}]
+        }),
+    );
+    let (result, _) = done_value(&mixed);
+    assert_eq!(result["verified"].as_array().unwrap().len(), 1);
+    assert_eq!(result["verified"][0]["ordinal"], 5);
+    assert_eq!(result["unverified"], json!([]));
+}
+
+#[test]
+fn captain_find_chats_budgets_answer_history_and_mid_page_overflow() {
+    let mut script = request(
+        "return find_chats(limit=40, max_pages=10)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    let ids: Vec<String> = (0..40)
+        .map(|index| format!("17000000000{index:05}"))
+        .collect();
+    let title = "x".repeat(1000);
+    for page_index in 0..5u64 {
+        let offset = page_index * 40;
+        let items: Vec<Value> = ids.iter().map(|id| chat_summary(id, &title)).collect();
+        record(
+            &mut script,
+            json!({"kind":"list_chats","limit":40,"offset":offset}),
+            json!({
+                "kind":"list_chats","items":items,
+                "page":{
+                    "offset":offset,"limit":40,"total":400,
+                    "hasMore":true,"nextOffset":offset + 40
+                }
+            }),
+        );
+    }
+    let (result, _) = done_value(&script);
+    assert_eq!(script.answers.len(), 5);
+    assert_eq!(result["pages_read"], 5);
+    assert_eq!(result["items"].as_array().unwrap().len(), 40);
+    assert_eq!(result["deduped"], 160);
+    assert_eq!(result["truncated"], true);
+    assert_eq!(result["next_offset"], 200);
+
+    let title = "x".repeat(4096);
+    let mut overflow = request(
+        "return find_chats(limit=9, max_pages=4)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    let ids: Vec<String> = (0..16)
+        .map(|index| format!("17000000000{index:05}"))
+        .collect();
+    let first_page: Vec<Value> = ids[..9].iter().map(|id| chat_summary(id, &title)).collect();
+    record(
+        &mut overflow,
+        json!({"kind":"list_chats","limit":9,"offset":0}),
+        json!({
+            "kind":"list_chats","items":first_page,
+            "page":{"offset":0,"limit":9,"total":100,"hasMore":true,"nextOffset":9}
+        }),
+    );
+    let mut second_page = vec![chat_summary(&ids[0], &title), chat_summary(&ids[1], &title)];
+    for id in &ids[9..16] {
+        second_page.push(chat_summary(id, &title));
+    }
+    record(
+        &mut overflow,
+        json!({"kind":"list_chats","limit":9,"offset":9}),
+        json!({
+            "kind":"list_chats","items":second_page,
+            "page":{"offset":9,"limit":9,"total":100,"hasMore":true,"nextOffset":18}
+        }),
+    );
+    let (result, _) = done_value(&overflow);
+    assert_eq!(overflow.answers.len(), 2);
+    assert_eq!(result["pages_read"], 2);
+    assert_eq!(result["items"].as_array().unwrap().len(), 15);
+    assert_eq!(result["deduped"], 2);
+    assert_eq!(result["truncated"], true);
+    assert_eq!(result["next_offset"], 17);
+}
+
+#[test]
+fn captain_search_chats_handles_realistic_multi_hit_pages_and_post_read_limits() {
+    let mut script = request(
+        "return search_chats('needle', limit=5, snippet_limit=1, verify=2)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    let snippet_text = format!("Snippet {}", "x".repeat(500));
+    let results: Vec<Value> = (1..=5)
+        .map(|index| {
+            json!({
+                "chatId":format!("170000000000000{index}"),
+                "transcriptViewId":format!("view-{index}"),
+                "score":6 - index,
+                "matchedMessageCount":1,
+                "snippets":[{
+                    "ordinal":index,"role":"user","timestamp":null,"text":snippet_text
+                }]
+            })
+        })
+        .collect();
+    record(
+        &mut script,
+        json!({
+            "kind":"search_transcripts","query":"needle","sort":"relevance",
+            "offset":0,"limit":5,"snippetLimit":1
+        }),
+        json!({
+            "kind":"search_transcripts","query":"needle","mode":"page","snippetLimit":1,
+            "results":results,
+            "page":{"offset":0,"limit":5,"total":5,"hasMore":false,"nextOffset":null},
+            "index":{
+                "indexedChatCount":5,"pendingChatCount":0,"failedChatCount":0,
+                "unindexedChatCount":0,"unsupportedChatCount":0,"resultsTruncated":false,
+                "failedChats":[],"failedChatsOmittedCount":0
+            },
+            "removedStaleResultCount":0
+        }),
+    );
+    for index in 1..=2u64 {
+        record(
+            &mut script,
+            json!({
+                "kind":"read_chat","chatId":format!("170000000000000{index}"),
+                "ordinal":index,"before":5,"after":5,
+                "includedCategories":[],"transcriptViewId":format!("view-{index}")
+            }),
+            json!({
+                "kind":"read_chat","chatId":format!("170000000000000{index}"),
+                "transcriptViewId":format!("view-{index}"),"truncated":false,
+                "messages":[{"ordinal":index,"message":{
+                    "type":"user-message","timestamp":"2030-01-01T00:00:00Z",
+                    "content":format!("Verified hit {index}")
+                }}]
+            }),
+        );
+    }
+    let (result, _) = done_value(&script);
+    assert_eq!(result["results"].as_array().unwrap().len(), 5);
+    assert_eq!(result["verified"].as_array().unwrap().len(), 2);
+    assert_eq!(result["unverified"], json!([]));
+
+    let mut post_read = request(
+        "return search_chats('needle', verify=1)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    let small = format!("Snippet {}", "x".repeat(500));
+    let many: Vec<Value> = (1..=20)
+        .map(|index| {
+            json!({
+                "chatId":format!("1700000000000{index:03}"),
+                "transcriptViewId":format!("view-{index}"),
+                "score":21 - index,
+                "matchedMessageCount":1,
+                "snippets":[
+                    {"ordinal":1,"role":"user","timestamp":null,"text":small},
+                    {"ordinal":2,"role":"user","timestamp":null,"text":small},
+                    {"ordinal":3,"role":"user","timestamp":null,"text":small}
+                ]
+            })
+        })
+        .collect();
+    record(
+        &mut post_read,
+        json!({
+            "kind":"search_transcripts","query":"needle","sort":"relevance",
+            "offset":0,"limit":20,"snippetLimit":3
+        }),
+        json!({
+            "kind":"search_transcripts","query":"needle","mode":"page","snippetLimit":3,
+            "results":many,
+            "page":{"offset":0,"limit":20,"total":20,"hasMore":false,"nextOffset":null},
+            "index":{
+                "indexedChatCount":20,"pendingChatCount":0,"failedChatCount":0,
+                "unindexedChatCount":0,"unsupportedChatCount":0,"resultsTruncated":false,
+                "failedChats":[],"failedChatsOmittedCount":0
+            },
+            "removedStaleResultCount":0
+        }),
+    );
+    let long_text = "z".repeat(8000);
+    record(
+        &mut post_read,
+        json!({
+            "kind":"read_chat","chatId":"1700000000000001","ordinal":1,
+            "before":5,"after":5,"includedCategories":[],"transcriptViewId":"view-1"
+        }),
+        json!({
+            "kind":"read_chat","chatId":"1700000000000001","transcriptViewId":"view-1",
+            "truncated":false,
+            "messages":[
+                {"ordinal":1,"message":{"type":"user-message","timestamp":"2030-01-01T00:00:00Z","content":long_text}},
+                {"ordinal":2,"message":{"type":"user-message","timestamp":"2030-01-01T00:00:00Z","content":long_text}},
+                {"ordinal":3,"message":{"type":"user-message","timestamp":"2030-01-01T00:00:00Z","content":long_text}}
+            ]
+        }),
+    );
+    let (result, _) = done_value(&post_read);
+    assert_eq!(result["verified"].as_array().unwrap().len(), 1);
+    assert_eq!(result["verified"][0]["window"]["truncated"], true);
+    assert!(
+        result["verified"][0]["window"]["messages"]
+            .as_array()
+            .unwrap()
+            .len()
+            < 3
+    );
+    assert!(result.get("verification_stopped").is_none());
+    assert!(serde_json::to_vec(&result).unwrap().len() <= 64 * 1024);
+}
+
+#[test]
+fn captain_string_options_trap_fractional_floats_before_host_calls() {
+    for source in [
+        "return find_chats(filter=1.5)",
+        "return find_chats(filter=0.5)",
+        "return search_chats('needle', filter=1.5)",
+        "return search_chats('needle', include=1.5)",
+        "return inspect_chat('1700000000000001', include=1.5)",
+        "return read_turn('1700000000000001', 1.5)",
+        "return export_transcript('1700000000000001', cursor=1.5)",
+    ] {
+        let script = request(source, vec![selected(CAPTAIN, TEAM, "default")]);
+        let reply = evaluate(&script);
+        assert!(
+            matches!(
+                reply,
+                ScriptStepReply::Failed {
+                    code: ScriptErrorCode::Runtime,
+                    ..
+                }
+            ),
+            "{source}: {reply:?}"
+        );
+    }
+}
+
+fn captain_search_page(results: Value, limit: u64, snippet_limit: u64) -> Value {
+    let total = results.as_array().unwrap().len();
+    json!({
+        "kind":"search_transcripts","query":"needle","mode":"page","snippetLimit":snippet_limit,
+        "results":results,
+        "page":{"offset":0,"limit":limit,"total":total,"hasMore":false,"nextOffset":null},
+        "index":{
+            "indexedChatCount":total,"pendingChatCount":0,"failedChatCount":0,
+            "unindexedChatCount":0,"unsupportedChatCount":0,"resultsTruncated":false,
+            "failedChats":[],"failedChatsOmittedCount":0
+        },
+        "removedStaleResultCount":0
+    })
+}
+
+fn captain_large_search_results(text: &str) -> Value {
+    let results: Vec<Value> = (1..=20u64)
+        .map(|index| {
+            let first = if index == 1 { 10u64 } else { 1u64 };
+            json!({
+                "chatId":format!("1700000000000{index:03}"),
+                "transcriptViewId":format!("view-{index}"),
+                "score":21 - index,
+                "matchedMessageCount":1,
+                "snippets":[
+                    {"ordinal":first,"role":"user","timestamp":null,"text":text},
+                    {"ordinal":first + 1,"role":"user","timestamp":null,"text":text},
+                    {"ordinal":first + 2,"role":"user","timestamp":null,"text":text}
+                ]
+            })
+        })
+        .collect();
+    Value::Array(results)
+}
+
+#[test]
+fn captain_search_verification_keeps_anchor_when_context_exceeds_budget() {
+    let small = format!("Snippet {}", "x".repeat(500));
+    let mut script = request(
+        "return search_chats('needle', verify=1, before=5, after=0)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut script,
+        json!({
+            "kind":"search_transcripts","query":"needle","sort":"relevance",
+            "offset":0,"limit":20,"snippetLimit":3
+        }),
+        captain_search_page(captain_large_search_results(&small), 20, 3),
+    );
+    let before_text = "b".repeat(8000);
+    record(
+        &mut script,
+        json!({
+            "kind":"read_chat","chatId":"1700000000000001","ordinal":10,
+            "before":5,"after":0,"includedCategories":[],"transcriptViewId":"view-1"
+        }),
+        json!({
+            "kind":"read_chat","chatId":"1700000000000001","transcriptViewId":"view-1",
+            "truncated":false,
+            "messages":[
+                {"ordinal":7,"message":{"type":"user-message","timestamp":"2030-01-01T00:00:00Z","content":before_text}},
+                {"ordinal":8,"message":{"type":"user-message","timestamp":"2030-01-01T00:00:00Z","content":before_text}},
+                {"ordinal":9,"message":{"type":"user-message","timestamp":"2030-01-01T00:00:00Z","content":before_text}},
+                {"ordinal":10,"message":{"type":"user-message","timestamp":"2030-01-01T00:00:00Z","content":"Synthetic anchor"}}
+            ]
+        }),
+    );
+    let (result, _) = done_value(&script);
+    assert_eq!(result["verified"].as_array().unwrap().len(), 1);
+    let window = &result["verified"][0]["window"];
+    assert_eq!(window["truncated"], true);
+    let ordinals: Vec<u64> = window["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["ordinal"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ordinals, vec![8, 9, 10]);
+    assert!(result.get("verification_stopped").is_none());
+}
+
+#[test]
+fn captain_search_verification_stops_when_anchor_exceeds_budget() {
+    let small = format!("Snippet {}", "x".repeat(500));
+    let mut script = request(
+        "return search_chats('needle', verify=1, before=5, after=0)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut script,
+        json!({
+            "kind":"search_transcripts","query":"needle","sort":"relevance",
+            "offset":0,"limit":20,"snippetLimit":3
+        }),
+        captain_search_page(captain_large_search_results(&small), 20, 3),
+    );
+    let huge = "h".repeat(30000);
+    record(
+        &mut script,
+        json!({
+            "kind":"read_chat","chatId":"1700000000000001","ordinal":10,
+            "before":5,"after":0,"includedCategories":[],"transcriptViewId":"view-1"
+        }),
+        json!({
+            "kind":"read_chat","chatId":"1700000000000001","transcriptViewId":"view-1",
+            "truncated":false,
+            "messages":[
+                {"ordinal":10,"message":{"type":"user-message","timestamp":"2030-01-01T00:00:00Z","content":huge}}
+            ]
+        }),
+    );
+    let (result, _) = done_value(&script);
+    assert_eq!(result["verified"], json!([]));
+    assert_eq!(result["unverified"], json!([]));
+    assert_eq!(result["verification_stopped"], true);
+    assert_eq!(script.answers.len(), 2);
+}
+
+#[test]
+fn captain_inspect_chat_keeps_newest_tail_rows_when_trimmed() {
+    let content = "t".repeat(16000);
+    let mut script = request(
+        "return inspect_chat('1700000000000001', limit=4)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut script,
+        json!({"kind":"chat_status","chat_id":CHILD}),
+        json!({
+            "kind":"chat_status","chat_id":CHILD,"executor_id":"local","agent_id":"codex",
+            "phase":"idle","queue_count":0,"queue_paused":false
+        }),
+    );
+    let messages: Vec<Value> = (1..=4)
+        .map(|ordinal| {
+            json!({
+                "ordinal":ordinal,
+                "message":{
+                    "type":"assistant-message","timestamp":"2030-01-01T00:00:00Z",
+                    "content":content
+                }
+            })
+        })
+        .collect();
+    record(
+        &mut script,
+        json!({"kind":"read_chat","chatId":CHILD,"before":0,"after":0,"limit":4}),
+        json!({
+            "kind":"read_chat","chatId":CHILD,"transcriptViewId":"view-1",
+            "truncated":false,"messages":messages
+        }),
+    );
+    let (result, _) = done_value(&script);
+    let window = &result["window"];
+    assert_eq!(window["truncated"], true);
+    let ordinals: Vec<u64> = window["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["ordinal"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ordinals, vec![2, 3, 4]);
+}
+
+#[test]
+fn captain_search_chats_budgets_unverified_entries() {
+    let text = format!("{}..", "\u{1f600}".repeat(494));
+    let results: Vec<Value> = (1..=27u64)
+        .map(|index| {
+            json!({
+                "chatId":format!("1700000000000{index:03}"),
+                "transcriptViewId":format!("view-{index}"),
+                "score":28 - index,
+                "matchedMessageCount":1,
+                "snippets":[{
+                    "ordinal":index,"role":"tool","timestamp":null,"text":text
+                }]
+            })
+        })
+        .collect();
+    let mut script = request(
+        "return search_chats('needle', limit=30, snippet_limit=1, verify=5)",
+        vec![selected(CAPTAIN, TEAM, "default")],
+    );
+    record(
+        &mut script,
+        json!({
+            "kind":"search_transcripts","query":"needle","sort":"relevance",
+            "offset":0,"limit":30,"snippetLimit":1
+        }),
+        captain_search_page(Value::Array(results), 30, 1),
+    );
+    let (result, _) = done_value(&script);
+    assert_eq!(script.answers.len(), 1);
+    assert_eq!(result["verified"], json!([]));
+    assert_eq!(result["verification_stopped"], true);
+    let unverified = result["unverified"].as_array().unwrap();
+    assert!(unverified.len() < 5);
+    assert!(!unverified.is_empty());
+    assert!(serde_json::to_vec(&result).unwrap().len() <= 64 * 1024);
+}
+
+fn captain_single_hit(role: &str, ordinal: u64, text: &str) -> Value {
+    json!({
+        "chatId":CHILD,"transcriptViewId":"view-1","score":2,
+        "matchedMessageCount":1,
+        "snippets":[{
+            "ordinal":ordinal,"role":role,"timestamp":null,"text":text
+        }]
+    })
+}
+
+fn captain_single_search_request(source: &str) -> garcon_contract::script::ScriptStepRequest {
+    request(source, vec![selected(CAPTAIN, TEAM, "default")])
+}
+
+fn captain_record_search(script: &mut garcon_contract::script::ScriptStepRequest, hit: Value) {
+    record(
+        script,
+        json!({
+            "kind":"search_transcripts","query":"needle","sort":"relevance",
+            "offset":0,"limit":20,"snippetLimit":3
+        }),
+        captain_search_page(Value::Array(vec![hit]), 20, 3),
+    );
+}
+
+#[test]
+fn captain_search_verification_requires_role_specific_include_categories() {
+    let mut tool_calls = captain_single_search_request(
+        "return search_chats('needle', verify=1, include=['tool-calls'])",
+    );
+    captain_record_search(
+        &mut tool_calls,
+        captain_single_hit("tool", 2, "Synthetic tool needle"),
+    );
+    let (result, _) = done_value(&tool_calls);
+    assert_eq!(tool_calls.answers.len(), 1);
+    assert_eq!(result["results"].as_array().unwrap().len(), 1);
+    assert_eq!(result["verified"], json!([]));
+    assert_eq!(result["unverified"][0]["role"], "tool");
+    assert_eq!(
+        result["unverified"][0]["reason"],
+        "requires include=['tools', 'permissions']"
+    );
+
+    let mut tools_only =
+        captain_single_search_request("return search_chats('needle', verify=1, include=['tools'])");
+    captain_record_search(
+        &mut tools_only,
+        captain_single_hit("tool", 3, "Synthetic tool needle"),
+    );
+    let (result, _) = done_value(&tools_only);
+    assert_eq!(tools_only.answers.len(), 1);
+    assert_eq!(result["verified"], json!([]));
+    assert_eq!(result["unverified"][0]["role"], "tool");
+    assert_eq!(
+        result["unverified"][0]["reason"],
+        "requires include=['tools', 'permissions']"
+    );
+
+    let mut assistant_skip =
+        captain_single_search_request("return search_chats('needle', verify=1)");
+    captain_record_search(
+        &mut assistant_skip,
+        captain_single_hit("assistant", 4, "Synthetic thinking needle"),
+    );
+    let (result, _) = done_value(&assistant_skip);
+    assert_eq!(assistant_skip.answers.len(), 1);
+    assert_eq!(result["verified"], json!([]));
+    assert_eq!(result["unverified"][0]["role"], "assistant");
+    assert_eq!(
+        result["unverified"][0]["reason"],
+        "requires include=['reasoning']"
+    );
+
+    let mut assistant_ok = captain_single_search_request(
+        "return search_chats('needle', verify=1, include=['reasoning'])",
+    );
+    captain_record_search(
+        &mut assistant_ok,
+        captain_single_hit("assistant", 4, "Synthetic thinking needle"),
+    );
+    record(
+        &mut assistant_ok,
+        json!({
+            "kind":"read_chat","chatId":CHILD,"ordinal":4,"before":5,"after":5,
+            "includedCategories":["reasoning"],"transcriptViewId":"view-1"
+        }),
+        json!({
+            "kind":"read_chat","chatId":CHILD,"transcriptViewId":"view-1","truncated":false,
+            "messages":[{
+                "ordinal":4,"message":{
+                    "type":"thinking","timestamp":"2030-01-01T00:00:00Z",
+                    "content":"Synthetic reasoning verified"
+                }
+            }]
+        }),
+    );
+    let (result, _) = done_value(&assistant_ok);
+    assert_eq!(assistant_ok.answers.len(), 2);
+    assert_eq!(result["verified"].as_array().unwrap().len(), 1);
+    assert_eq!(result["unverified"], json!([]));
+    assert_eq!(
+        result["verified"][0]["window"]["messages"],
+        json!([{
+            "ordinal":4,"message":{
+                "type":"thinking","timestamp":"2030-01-01T00:00:00Z",
+                "content":"Synthetic reasoning verified"
+            }
+        }])
+    );
+
+    let mut system_skip = captain_single_search_request("return search_chats('needle', verify=1)");
+    captain_record_search(
+        &mut system_skip,
+        captain_single_hit("system", 6, "Synthetic switch needle"),
+    );
+    let (result, _) = done_value(&system_skip);
+    assert_eq!(system_skip.answers.len(), 1);
+    assert_eq!(result["verified"], json!([]));
+    assert_eq!(result["unverified"][0]["role"], "system");
+    assert_eq!(
+        result["unverified"][0]["reason"],
+        "requires include=['handoffs']"
+    );
+
+    let mut system_ok = captain_single_search_request(
+        "return search_chats('needle', verify=1, include=['handoffs'])",
+    );
+    captain_record_search(
+        &mut system_ok,
+        captain_single_hit("system", 6, "Synthetic switch needle"),
+    );
+    record(
+        &mut system_ok,
+        json!({
+            "kind":"read_chat","chatId":CHILD,"ordinal":6,"before":5,"after":5,
+            "includedCategories":["handoffs"],"transcriptViewId":"view-1"
+        }),
+        json!({
+            "kind":"read_chat","chatId":CHILD,"transcriptViewId":"view-1","truncated":false,
+            "messages":[{
+                "ordinal":6,"message":{
+                    "type":"agent-switch","timestamp":"2030-01-01T00:00:00Z",
+                    "fromAgentId":"claude","toAgentId":"codex"
+                }
+            }]
+        }),
+    );
+    let (result, _) = done_value(&system_ok);
+    assert_eq!(system_ok.answers.len(), 2);
+    assert_eq!(result["verified"].as_array().unwrap().len(), 1);
+    assert_eq!(result["unverified"], json!([]));
+    assert_eq!(
+        result["verified"][0]["window"]["messages"],
+        json!([{
+            "ordinal":6,"message":{
+                "type":"agent-switch","timestamp":"2030-01-01T00:00:00Z",
+                "details_omitted":true
+            }
+        }])
+    );
+
+    let mut explicit_tools = captain_single_search_request(
+        "return search_chats('needle', verify=1, include=['tool-calls', 'tool-results', 'permissions'])",
+    );
+    captain_record_search(
+        &mut explicit_tools,
+        captain_single_hit("tool", 7, "Synthetic tool needle"),
+    );
+    record(
+        &mut explicit_tools,
+        json!({
+            "kind":"read_chat","chatId":CHILD,"ordinal":7,"before":5,"after":5,
+            "includedCategories":["tool-calls","tool-results","permissions"],
+            "transcriptViewId":"view-1"
+        }),
+        json!({
+            "kind":"read_chat","chatId":CHILD,"transcriptViewId":"view-1","truncated":false,
+            "messages":[{
+                "ordinal":7,"message":{
+                    "type":"tool-result","timestamp":"2030-01-01T00:00:00Z",
+                    "toolId":"tool-1","content":"Synthetic tool result","isError":false
+                }
+            }]
+        }),
+    );
+    let (result, _) = done_value(&explicit_tools);
+    assert_eq!(explicit_tools.answers.len(), 2);
+    assert_eq!(result["verified"].as_array().unwrap().len(), 1);
+    assert_eq!(result["unverified"], json!([]));
+}
+
+#[test]
+fn captain_search_verification_reserves_raw_answer_history_budget() {
+    let mut script = captain_single_search_request(
+        "return search_chats('needle', verify=5, before=0, after=0, include=['tools', 'permissions'])",
+    );
+    let results: Vec<Value> = (1..=5u64)
+        .map(|index| {
+            json!({
+                "chatId":format!("170000000000000{index}"),
+                "transcriptViewId":format!("view-{index}"),
+                "score":6 - index,
+                "matchedMessageCount":1,
+                "snippets":[{
+                    "ordinal":1,"role":"tool","timestamp":null,"text":"Synthetic tool needle"
+                }]
+            })
+        })
+        .collect();
+    record(
+        &mut script,
+        json!({
+            "kind":"search_transcripts","query":"needle","sort":"relevance",
+            "offset":0,"limit":20,"snippetLimit":3
+        }),
+        captain_search_page(Value::Array(results), 20, 3),
+    );
+    let opaque = "o".repeat(58000);
+    for index in 1..=3u64 {
+        record(
+            &mut script,
+            json!({
+                "kind":"read_chat","chatId":format!("170000000000000{index}"),
+                "ordinal":1,"before":0,"after":0,
+                "includedCategories":["tool-calls","tool-results","permissions"],
+                "transcriptViewId":format!("view-{index}")
+            }),
+            json!({
+                "kind":"read_chat","chatId":format!("170000000000000{index}"),
+                "transcriptViewId":format!("view-{index}"),"truncated":false,
+                "messages":[{
+                    "ordinal":1,"message":{
+                        "type":"tool-result","timestamp":"2030-01-01T00:00:00Z",
+                        "toolId":"tool-1","content":opaque,"isError":false
+                    }
+                }]
+            }),
+        );
+    }
+    let (result, _) = done_value(&script);
+    assert_eq!(script.answers.len(), 4);
+    assert_eq!(result["results"].as_array().unwrap().len(), 5);
+    assert_eq!(result["verified"].as_array().unwrap().len(), 3);
+    assert_eq!(result["unverified"], json!([]));
+    assert_eq!(result["verification_stopped"], true);
+    assert_eq!(
+        result["verified"][0]["window"]["messages"][0]["message"]["details_omitted"],
+        true
+    );
 }

@@ -69,10 +69,10 @@ fn bundled_entries_are_unique_disabled_global_and_within_the_shared_budget() {
                 "Garcon: Delegated agents",
                 "Garcon: Scheduled prompts",
                 "Garcon: Tickets",
-                "Garcon: Captain",
                 "Garcon: Script (overlap)",
                 "Garcon: Manager",
                 "Garcon: Amp",
+                "Garcon: Captain",
             ])
     );
     assert_eq!(
@@ -121,11 +121,11 @@ fn bundled_script_guidance_fits_individual_and_combined_utf16_limits() {
         .filter(|entry| {
             matches!(
                 entry.definition.title.as_str(),
-                "Garcon: Manager" | "Garcon: Amp"
+                "Garcon: Manager" | "Garcon: Amp" | "Garcon: Captain"
             )
         })
         .collect();
-    assert_eq!(scripts.len(), 2);
+    assert_eq!(scripts.len(), 3);
     let mut combined = 0;
     for entry in scripts {
         let library = entry.definition.script.as_ref().unwrap().library();
@@ -138,6 +138,36 @@ fn bundled_script_guidance_fits_individual_and_combined_utf16_limits() {
         }
     }
     assert!(combined <= PREAMBLE_COMBINED_MAX_LENGTH);
+}
+
+#[test]
+fn bundled_script_selected_code_fits_the_combined_selected_limit() {
+    use garcon_contract::script_library::{MAX_LIBRARY_BYTES, MAX_SELECTED_BYTES};
+    let entries = script_definitions().unwrap();
+    let scripts: Vec<_> = entries
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry.definition.title.as_str(),
+                "Garcon: Manager" | "Garcon: Amp" | "Garcon: Captain"
+            )
+        })
+        .collect();
+    assert_eq!(scripts.len(), 3);
+    let mut combined = 0;
+    for entry in scripts {
+        let selected = entry
+            .definition
+            .script
+            .as_ref()
+            .unwrap()
+            .library()
+            .select(&entry.id, "default")
+            .unwrap();
+        assert!(selected.source.len() <= MAX_LIBRARY_BYTES);
+        combined += selected.source.len();
+    }
+    assert!(combined <= MAX_SELECTED_BYTES);
 }
 
 #[test]

@@ -443,6 +443,60 @@ fn bundled_amp_uses_a_private_specialist() -> Result<(), String> {
 }
 
 #[test]
+fn bundled_captain_exposes_control_room_helpers() -> Result<(), String> {
+    let library = parse_library(include_str!(
+        "../../../garcon-stores/src/preambles/bundled/garcon-captain.py"
+    ))?;
+    assert_eq!(library.name, "Garcon Captain");
+    assert_eq!(library.version.as_deref(), Some("1.0"));
+    assert_eq!(library.groups.len(), 1);
+    let captain = library.select("captain", "default")?;
+    assert_eq!(
+        captain.exports,
+        [
+            "find_chats",
+            "search_chats",
+            "inspect_chat",
+            "read_turn",
+            "export_transcript",
+        ]
+    );
+    assert_eq!(
+        library.groups["default"].signatures,
+        [
+            "find_chats(filter=..., *, limit=..., offset=..., max_pages=...)",
+            "search_chats(query, *, filter=..., sort=..., limit=..., offset=..., snippet_limit=..., verify=..., before=..., after=..., include=...)",
+            "inspect_chat(target_id, *, limit=..., include=...)",
+            "read_turn(target_id, turn_id, *, offset=..., max_pages=...)",
+            "export_transcript(target_id, *, output_format=..., exclude=..., cursor=..., max_pages=...)",
+        ]
+    );
+    assert!(!library.groups["default"].requires_persist);
+    assert!(
+        library.groups["default"]
+            .guidance
+            .contains(CAPTAIN_GUIDANCE_PREFIX)
+    );
+    for included in [
+        "def find_chats(",
+        "def search_chats(",
+        "def inspect_chat(",
+        "def read_turn(",
+        "def export_transcript(",
+        "def coverage_warnings(",
+        "coverage_warnings",
+        "verification_stopped",
+    ] {
+        assert!(captain.source.contains(included), "{included}");
+    }
+    assert!(!captain.source.contains("preamble("));
+    Ok(())
+}
+
+const CAPTAIN_GUIDANCE_PREFIX: &str =
+    "You have Garcon Captain, the user's control room for Garcon chats.";
+
+#[test]
 fn validates_nested_code_even_outside_the_export_graph() {
     for inner in [
         "def nested(): pass",
