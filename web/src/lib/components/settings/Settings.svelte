@@ -5,9 +5,13 @@
 	import { tick, untrack } from 'svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
-	import { searchSettings, settingsSearchEntries } from './settings-search';
-	import { getAppShell, getRemoteSettings, getExecutors } from '$lib/context';
-	import { isServerSettingsTab } from '$lib/stores/app-shell.svelte';
+	import {
+		searchSettings,
+		settingsSearchEntries,
+		type SettingsSearchEntry,
+	} from './settings-search';
+	import { getAppShell, getLocalSettings, getRemoteSettings, getExecutors } from '$lib/context';
+	import { isServerSettingsTab, type PermissionSettingsTarget } from '$lib/stores/app-shell.svelte';
 	import Network from '@lucide/svelte/icons/network';
 	import KeyRound from '@lucide/svelte/icons/key-round';
 	import LockKeyhole from '@lucide/svelte/icons/lock-keyhole';
@@ -33,13 +37,15 @@
 	import MousePointer from '@lucide/svelte/icons/mouse-pointer';
 	import KeyboardShortcutsSection from './KeyboardShortcutsSection.svelte';
 	import Globe from '@lucide/svelte/icons/globe';
+	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import BrowserPolicySettingsSection from './BrowserPolicySettingsSection.svelte';
+	import PermissionsSettingsSection from './PermissionsSettingsSection.svelte';
 
 	const appShell = getAppShell();
 	const remoteSettings = getRemoteSettings();
 	const executors = getExecutors();
 	let searchQuery = $state('');
-	const searchEntries = $derived(settingsSearchEntries());
+	const searchEntries = $derived(settingsSearchEntries(executors.executors));
 	const searchResults = $derived(searchSettings(searchEntries, searchQuery));
 	let scrollContainer = $state<HTMLDivElement | null>(null);
 	const tabGroups = $derived([
@@ -64,6 +70,7 @@
 				{ value: 'notifications', label: m.settings_tab_notifications(), icon: Bell },
 				{ value: 'github', label: m.settings_tab_github(), icon: GitPullRequest },
 				{ value: 'executors', label: m.settings_tab_executors(), icon: Network },
+				{ value: 'permissions', label: m.settings_permissions_nav_tab(), icon: ShieldCheck },
 				{ value: 'browser', label: m.settings_tab_browser(), icon: Globe },
 			],
 		},
@@ -84,32 +91,81 @@
 		});
 	});
 
-	function handleOpenChange(open: boolean) {
-		if (!open) {
-			searchQuery = '';
-			appShell.closeSettings();
-		}
+	let discardCancelButton = $state<HTMLButtonElement | null>(null);
+
+	const localSettings = getLocalSettings();
+	let snippetTriggerDraft = $state(localSettings.snippetTrigger);
+	let snippetTriggerError = $state<string | null>(null);
+
+	$effect(() => {
+		const stored = localSettings.snippetTrigger;
+		untrack(() => {
+			if (stored !== snippetTriggerDraft && snippetTriggerError === null) {
+				snippetTriggerDraft = stored;
+			}
+		});
+	});
+
+	let navigationToken = 0;
+
+	function searchResultKey(result: SettingsSearchEntry): string {
+		const target = result.permissionTarget;
+		return `${result.tab}:${result.label}:${target?.section ?? ''}:${target?.executorId ?? ''}:${target?.ruleKey ?? ''}`;
 	}
 
-	async function openSearchResult(tab: string): Promise<void> {
-		handleTabChange(tab);
+	function navigateToTab(
+		value: string,
+		target?: PermissionSettingsTarget,
+	): {
+		token: number;
+		hasFocusTarget: boolean;
+	} {
+		searchQuery = '';
+		const token = ++navigationToken;
+		if (target) appShell.openSettings(value, target);
+		else appShell.setSettingsTab(value);
+		const hasFocusTarget = untrack(
+			() => appShell.settingsTab === 'permissions' && appShell.permissionTarget !== null,
+		);
+		if (!hasFocusTarget) {
+			requestAnimationFrame(() => {
+				if (token !== navigationToken) return;
+				scrollContainer?.scrollTo({ top: 0 });
+			});
+		}
+		return { token, hasFocusTarget };
+	}
+
+	async function performOpenSearchResult(result: SettingsSearchEntry): Promise<void> {
+		const { token, hasFocusTarget } = navigateToTab(result.tab, result.permissionTarget);
+		if (hasFocusTarget) return;
 		await tick();
+		if (token !== navigationToken) return;
 		scrollContainer
 			?.closest('[role="dialog"]')
-			?.querySelector<HTMLElement>(`[data-settings-tab="${tab}"]`)
+			?.querySelector<HTMLElement>(`[data-settings-tab="${result.tab}"]`)
 			?.focus();
 	}
 
-	function handleTabChange(value: string) {
-		searchQuery = '';
-		appShell.setSettingsTab(value);
-		requestAnimationFrame(() => {
-			scrollContainer?.scrollTo({ top: 0 });
+	function openSearchResult(result: SettingsSearchEntry): void {
+		if (result.tab === 'permissions' && appShell.settingsTab === 'permissions') {
+			void performOpenSearchResult(result);
+			return;
+		}
+		appShell.requestSettingsExit(() => {
+			void performOpenSearchResult(result);
+		});
+	}
+
+	function handleTabChange(value: string): void {
+		if (value === appShell.settingsTab) return;
+		appShell.requestSettingsExit(() => {
+			navigateToTab(value);
 		});
 	}
 </script>
 
-<Dialog.Root open={appShell.showSettings} onOpenChange={handleOpenChange}>
+<Dialog.Root open={appShell.showSettings} requestClose={() => appShell.closeSettings()}>
 	<Dialog.Content
 		preventBodyPointerEvents={false}
 		class="safe-viewport-dialog h-[85dvh] max-h-[50rem] max-w-[calc(100%-1rem)] sm:max-w-5xl flex flex-col gap-0 p-0 overflow-hidden"
@@ -128,8 +184,7 @@
 		</Dialog.Header>
 
 		<Tabs.Root
-			value={appShell.settingsTab}
-			onValueChange={handleTabChange}
+			bind:value={() => appShell.settingsTab, (value) => handleTabChange(value)}
 			orientation="vertical"
 			class="min-h-0 flex-1 flex-row gap-0"
 		>
@@ -174,11 +229,11 @@
 								? m.settings_search_result_count({ count: searchResults.length })
 								: m.settings_search_empty()}
 						</p>
-						{#each searchResults as result (`${result.tab}:${result.label}`)}
+						{#each searchResults as result (searchResultKey(result))}
 							<Button
 								variant="ghost"
 								class="h-auto w-full justify-start whitespace-normal text-left"
-								onclick={() => openSearchResult(result.tab)}
+								onclick={() => openSearchResult(result)}
 							>
 								<span
 									><span class="block">{result.label}</span><span
@@ -203,7 +258,7 @@
 					<Tabs.Content value="behavior" class="mt-0 space-y-6">
 						{#if appShell.settingsTab === 'behavior'}
 							<p class="text-sm text-muted-foreground">{m.settings_scope_local_description()}</p>
-							<BehaviorSettingsSection />
+							<BehaviorSettingsSection bind:snippetTriggerDraft bind:snippetTriggerError />
 						{/if}
 					</Tabs.Content>
 
@@ -264,6 +319,12 @@
 						{/if}
 					</Tabs.Content>
 
+					<Tabs.Content value="permissions" class="mt-0 space-y-6">
+						{#if appShell.settingsTab === 'permissions'}
+							<PermissionsSettingsSection />
+						{/if}
+					</Tabs.Content>
+
 					<Tabs.Content value="browser" class="mt-0 space-y-6">
 						{#if appShell.settingsTab === 'browser'}
 							<BrowserPolicySettingsSection />
@@ -274,3 +335,49 @@
 		</Tabs.Root>
 	</Dialog.Content>
 </Dialog.Root>
+
+{#if appShell.pendingSettingsDiscard}
+	{@const pending = appShell.pendingSettingsDiscard}
+	{#key pending.id}
+		<Dialog.Root
+			open
+			onOpenChange={(open) => {
+				if (!open) appShell.cancelSettingsDiscard(pending.id);
+			}}
+		>
+			<Dialog.Content
+				class="sm:max-w-md"
+				showCloseButton={false}
+				onOpenAutoFocus={(event) => {
+					event.preventDefault();
+					discardCancelButton?.focus();
+				}}
+			>
+				<Dialog.Header class="min-w-0">
+					<Dialog.Title>{m.settings_permissions_section_discard_title()}</Dialog.Title>
+					<Dialog.Description>
+						{m.settings_permissions_section_discard_description()}
+					</Dialog.Description>
+				</Dialog.Header>
+				<Dialog.Footer>
+					<Button
+						bind:ref={discardCancelButton}
+						variant="ghost"
+						onclick={() => appShell.cancelSettingsDiscard(pending.id)}
+					>
+						{m.common_cancel()}
+					</Button>
+					<Button
+						variant="destructive"
+						onclick={(event) => {
+							if (!event.currentTarget.isConnected || event.detail > 1) return;
+							appShell.confirmSettingsDiscard(pending.id);
+						}}
+					>
+						{m.settings_permissions_section_discard_confirm()}
+					</Button>
+				</Dialog.Footer>
+			</Dialog.Content>
+		</Dialog.Root>
+	{/key}
+{/if}

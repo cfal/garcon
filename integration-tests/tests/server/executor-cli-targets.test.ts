@@ -7,6 +7,7 @@ import { cliConfigDir, withCliFixture, runCli, setExecutorCliPolicy } from '../.
 import type { WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
+import { workspacePolicyRequest } from '../../support/garcon-script.js';
 import { invokeCliProbe } from '../../support/ipc-cli-probe.js';
 import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 
@@ -115,10 +116,9 @@ for (const executionBackend of remoteBackendsForTrace()) {
         const workspaceRoute = '/api/v1/script-permissions/workspace';
         const beforePolicy = await fixture.client.get<WorkspaceScriptPolicySnapshot>(workspaceRoute);
         expect(beforePolicy.scriptsEnabled).toBe(false);
-        const { masterEnabled: _masterEnabled, scriptPolicyConfigured, ...workspacePolicy } = beforePolicy;
-        expect(scriptPolicyConfigured).toBe(false);
+        expect(beforePolicy.scriptPolicyConfigured).toBe(false);
         const savedPolicy = await fixture.client.put<WorkspaceScriptPolicySnapshot>(workspaceRoute, {
-          ...workspacePolicy, cliDefaults: { rules: { chat_metadata: 'allow' }, scope: 'this-executor' },
+          ...workspacePolicyRequest(beforePolicy), cliDefaults: { rules: { chat_metadata: 'allow' }, scope: 'this-executor' },
         });
         expect(savedPolicy.scriptPolicyConfigured).toBe(false);
         for (const workspaceRead of ['deny', 'allow'] as const) {

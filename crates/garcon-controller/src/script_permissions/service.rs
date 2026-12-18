@@ -8,11 +8,13 @@ use garcon_chats::store::{
 use garcon_contract::{
     chat_id::ChatId,
     error_codes::ErrorCode,
+    executors::LOCAL_EXECUTOR_ID,
     script_permissions::{
         ChatScriptPolicySnapshot, DecideScriptApprovalRequest, ExecutorScriptLimits,
         ExecutorScriptPolicySnapshot, RevokeScriptGrantRequest, ScriptActivityPhase,
         ScriptTurnProfile, SetChatScriptPermissionsRequest, SetExecutorScriptPermissionsRequest,
-        SetWorkspaceScriptPermissionsRequest, WorkspaceScriptPolicySnapshot, resolve_script_policy,
+        SetScriptPermissionProfileRequest, SetWorkspaceScriptPermissionsRequest,
+        WorkspaceScriptPolicyEditor, WorkspaceScriptPolicySnapshot, resolve_script_policy,
     },
 };
 use garcon_http::{
@@ -214,6 +216,10 @@ impl ScriptPermissionService {
             .settings
             .script_policy()
             .ok_or_else(unavailable)?;
+        let policy_revision = self
+            .authority
+            .chat_policy_revision(&self.editor_epoch, &chat)
+            .ok_or_else(unavailable)?;
         let view = self.authority.transcripts.existing_current_view(chat_id)?;
         let origin = ScriptOrigin {
             chat_id: chat_id.clone(),
@@ -264,7 +270,7 @@ impl ScriptPermissionService {
             chat_id: chat_id.clone(),
             transcript_view_id: view.map(|_| origin.transcript_view_id),
             agent_ownership_epoch: chat.agent_ownership_epoch,
-            policy_revision: format!("{}:{}", self.editor_epoch, chat.revision),
+            policy_revision,
             script_permissions: chat.script_permissions,
             effective: policy.effective,
             approval,
@@ -283,6 +289,35 @@ impl Authority {
                 chat_missing()
             }
         })
+    }
+
+    fn chat_policy_revision(
+        &self,
+        editor_epoch: &str,
+        chat: &ScriptChatAuthority,
+    ) -> Option<String> {
+        let workspace_generation = self.settings.script_authority_generation()?;
+        let executor_generation = self.chat_editor_executor_generation(&chat.executor_id);
+        Some(format!(
+            "{editor_epoch}:{workspace_generation}:{executor_generation}:{}",
+            chat.revision
+        ))
+    }
+
+    fn chat_editor_executor_generation(&self, executor_id: &str) -> String {
+        if executor_id == LOCAL_EXECUTOR_ID {
+            return String::new();
+        }
+        self.executors.config.require(executor_id).map_or_else(
+            |_| String::new(),
+            |config| {
+                if config.enabled {
+                    config.script_policy_revision
+                } else {
+                    format!("disabled-{}", config.script_policy_revision)
+                }
+            },
+        )
     }
 
     fn current(&self, origin: &ScriptOrigin) -> Option<CurrentScriptPolicy> {
@@ -339,19 +374,34 @@ impl Authority {
 
 #[async_trait(?Send)]
 impl ScriptPermissionRoutes for ScriptPermissionService {
-    fn workspace(&self) -> ExecutorResult<WorkspaceScriptPolicySnapshot> {
+    fn workspace(&self) -> ExecutorResult<WorkspaceScriptPolicyEditor> {
         Ok(self
             .authority
             .settings
-            .script_policy()
+            .script_policy_editor()
             .ok_or_else(unavailable)?)
     }
 
     async fn set_workspace(
         &self,
         request: SetWorkspaceScriptPermissionsRequest,
-    ) -> ExecutorResult<WorkspaceScriptPolicySnapshot> {
-        Ok(self.authority.settings.set_script_policy(request).await?)
+    ) -> ExecutorResult<WorkspaceScriptPolicyEditor> {
+        Ok(self
+            .authority
+            .settings
+            .set_script_policy_editor(request)
+            .await?)
+    }
+
+    async fn set_profile(
+        &self,
+        request: SetScriptPermissionProfileRequest,
+    ) -> ExecutorResult<WorkspaceScriptPolicyEditor> {
+        Ok(self
+            .authority
+            .settings
+            .set_script_permission_profile(request)
+            .await?)
     }
 
     fn executor(&self, id: &str) -> ExecutorResult<ExecutorScriptPolicySnapshot> {

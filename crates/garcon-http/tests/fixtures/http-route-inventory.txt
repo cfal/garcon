@@ -297,4 +297,5 @@ PUT /api/v1/scheduled-prompts/enabled
 PUT /api/v1/scheduled-prompts/reorder
 PUT /api/v1/script-permissions/executors/:executorId
 PUT /api/v1/script-permissions/workspace
+PUT /api/v1/script-permissions/workspace/profile
 PUT /api/v1/snippets

@@ -1579,6 +1579,7 @@ async fn native_routes_cover_the_original_inventory() {
                 "PUT /api/v1/script-permissions/executors/:executorId",
                 "GET /api/v1/script-permissions/workspace",
                 "PUT /api/v1/script-permissions/workspace",
+                "PUT /api/v1/script-permissions/workspace/profile",
                 "POST /api/v1/workflows/capture",
                 "POST /api/v1/workflows/simulate",
                 "POST /api/v1/workflows/validate",

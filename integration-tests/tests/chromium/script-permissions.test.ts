@@ -2,6 +2,7 @@ import { test } from 'bun:test';
 import { join } from 'node:path';
 import { expect } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { workspacePolicyRequest } from '../../support/garcon-script.js';
 import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { startOpenAiAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
@@ -37,12 +38,13 @@ test('script permissions preview without saving and persist only on their owning
 
     await expect(toolbar.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
     await expect(script).toHaveCount(0);
-    const { masterEnabled, scriptPolicyConfigured, ...policy } =
-      await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
-    expect(masterEnabled).toBe(true);
-    expect(scriptPolicyConfigured).toBe(false);
-    expect(policy.scriptsEnabled).toBe(false);
-    const enabled = await client.put<WorkspaceScriptPolicySnapshot>(workspacePolicyPath, { ...policy, scriptsEnabled: true });
+    const snapshot = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
+    expect(snapshot.masterEnabled).toBe(true);
+    expect(snapshot.scriptPolicyConfigured).toBe(false);
+    expect(snapshot.scriptsEnabled).toBe(false);
+    const enabled = await client.put<WorkspaceScriptPolicySnapshot>(workspacePolicyPath, {
+      ...workspacePolicyRequest(snapshot), scriptsEnabled: true,
+    });
     expect(enabled).toMatchObject({ scriptPolicyConfigured: true, scriptsEnabled: true });
 
     phase('matching the default permission button with a monochrome script icon');
@@ -61,9 +63,16 @@ test('script permissions preview without saving and persist only on their owning
     await expect(mode).toHaveValue('global');
     await expect(dialog.getByRole('combobox')).toHaveCount(1);
     await mode.selectOption('custom');
-    await expect.poll(() => dialog.getByRole('combobox').count()).toBeGreaterThan(1);
+    await expect(dialog.getByRole('combobox')).toHaveCount(1);
+    await dialog.getByText('This chat (3)', { exact: true }).click();
+    const thisChat = dialog.getByRole('group', { name: "Get this chat's ID", exact: true });
+    await expect(thisChat.getByRole('radio', { name: 'Global (Allow)', exact: true })).toBeChecked();
+    await expect(thisChat.getByRole('radio', { name: 'Ask', exact: true })).toHaveCount(0);
+    await thisChat.getByRole('radio', { name: 'Deny', exact: true }).check();
+    await expect(thisChat.getByRole('radio', { name: 'Deny', exact: true })).toBeChecked();
     await mode.selectOption('off');
     await expect(dialog.getByRole('combobox')).toHaveCount(1);
+    await expect(dialog.getByRole('radio')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).press('Escape');
     await expect(dialog).toHaveCount(0);
     await expect(script).toBeFocused();
@@ -136,7 +145,7 @@ test('script permissions preview without saving and persist only on their owning
   });
 }, 120_000);
 
-test('migrating the default rules keeps legacy approvals reachable with Python off', async () => {
+test('first script setup migrates legacy categories while keeping legacy approvals reachable with Python off', async () => {
   await withChromiumFixture('legacy-approval', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     const { client, directAgents, executionDirs, fakeProviders } = integration;
     const chatId = integration.newChatId();
@@ -144,6 +153,12 @@ test('migrating the default rules keeps legacy approvals reachable with Python o
       chatId, content: 'Synthetic command migration', projectPath: executionDirs.project, agent: directAgents.openAi,
     });
     await client.waitForTurnTerminal(chatId, started.turnId);
+    const before = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
+    expect(before).toMatchObject({
+      scriptPolicyConfigured: false,
+      scriptsEnabled: false,
+      localScriptLimits: { allowWorkspaceReads: false },
+    });
     await page.setViewportSize({ width: 1680, height: 900 });
     await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
     await page.getByRole('button', { name: 'More actions', exact: true }).click();
@@ -151,28 +166,78 @@ test('migrating the default rules keeps legacy approvals reachable with Python o
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
     await settings.getByRole('tab', { name: 'General', exact: true }).click();
     const general = settings.getByRole('tabpanel', { name: 'General', exact: true });
-    phase('applying unchanged rules without enabling Python');
-    const legacySchedule = general.locator('#schedule-enabled');
-    await expect(legacySchedule).toBeVisible();
-    await expect(legacySchedule).toBeChecked();
-    const before = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
-    expect(before).toMatchObject({ scriptPolicyConfigured: false, scriptsEnabled: false });
-    const summary = general.getByText('Script defaults', { exact: true });
-    await summary.click();
-    const scripts = general.getByRole('switch', { name: 'Enable scripts', exact: true });
+    await expect(general.getByText('Script defaults', { exact: true })).toHaveCount(0);
+    await expect(general.locator('#schedule-enabled')).toHaveCount(0);
+
+    phase('showing first setup and transitional controls under Permissions');
+    await settings.getByRole('tab', { name: 'Permissions', exact: true }).click();
+    const permissions = settings.getByRole('tabpanel', { name: 'Permissions', exact: true });
+    const master = permissions.getByRole('switch', { name: 'Allow agent commands', exact: true });
+    const scripts = permissions.getByRole('switch', { name: 'Allow garcon-script', exact: true });
+    await expect(master).toBeChecked();
     await expect(scripts).not.toBeChecked();
-    const [applied] = await Promise.all([
+    const categories = permissions.getByRole('group', { name: 'Agent command categories', exact: true });
+    await expect(categories).toBeVisible();
+    await expect(categories.getByRole('switch')).toHaveCount(6);
+    const legacySchedule = categories.getByRole('switch', { name: 'Enable scheduling', exact: true });
+    await expect(legacySchedule).toBeChecked();
+
+    phase('cancelling the first-apply warning without changing configuration');
+    await scripts.click();
+    const scriptWarning = permissions.getByText(
+      'Enabling scripts completes script setup and permanently replaces the legacy agent command category switches, even when scripts stay off.',
+      { exact: true },
+    );
+    await expect(scriptWarning).toBeVisible();
+    await expect(scripts).not.toBeChecked();
+    await permissions.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(scriptWarning).toHaveCount(0);
+    await expect(scripts).not.toBeChecked();
+    await expect(scripts).toBeFocused();
+    expect((await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath)).policyRevision).toBe(before.policyRevision);
+
+    phase('completing setup through Local workspace reads with scripts off');
+    const localReads = permissions.getByRole('switch', { name: 'Script workspace reads for Local', exact: true });
+    await expect(localReads).not.toBeChecked();
+    await localReads.click();
+    const localConfirm = permissions.getByRole('group', { name: 'Confirm Local workspace reads change', exact: true });
+    await expect(localConfirm).toBeVisible();
+    await expect(localConfirm).toContainText(
+      'Changing Local workspace reads completes script setup and permanently replaces the legacy agent command category switches, even when scripts stay off.',
+    );
+    await expect(localConfirm).toContainText(
+      'Allows agent scripts on Local to read workspace chats and, when rules allow, manage chats, add rows to other chats and change schedules. This can disclose other chats to the worker account and its model provider.',
+    );
+    await localConfirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(localConfirm).toHaveCount(0);
+    await expect(localReads).not.toBeChecked();
+    expect((await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath)).scriptPolicyConfigured).toBe(false);
+    await localReads.click();
+    await expect(localConfirm).toBeVisible();
+    const [configured] = await Promise.all([
       page.waitForResponse(response => response.request().method() === 'PUT'
         && new URL(response.url()).pathname === workspacePolicyPath),
-      general.getByRole('button', { name: 'Apply command rules', exact: true }).click(),
+      localConfirm.getByRole('button', { name: 'Confirm and apply', exact: true }).click(),
     ]);
-    expect(applied.status()).toBe(200);
-    await expect(general.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    expect(configured.status()).toBe(200);
+    expect(configured.request().postDataJSON()).toEqual({
+      policyRevision: before.policyRevision,
+      scriptsEnabled: false,
+      scriptDefaults: before.scriptDefaults,
+      localScriptLimits: { allowWorkspaceReads: true },
+      cliDefaults: before.cliDefaults,
+      configureScriptPolicy: true,
+    });
+    await expect(localConfirm).toHaveCount(0);
+    await expect(localReads).toBeChecked();
+    await expect(categories).toHaveCount(0);
     await expect(scripts).not.toBeChecked();
-    await summary.click();
-    await expect(legacySchedule).toHaveCount(0);
     const policy = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
-    expect(policy).toMatchObject({ scriptPolicyConfigured: true, scriptsEnabled: false });
+    expect(policy).toMatchObject({
+      scriptPolicyConfigured: true,
+      scriptsEnabled: false,
+      localScriptLimits: { allowWorkspaceReads: true },
+    });
     expect(policy.scriptDefaults).toEqual(before.scriptDefaults);
     expect(policy.policyRevision).not.toBe(before.policyRevision);
     await page.keyboard.press('Escape');
@@ -220,13 +285,13 @@ test('a live script approval stays in its chat feed and a revoked session grant 
   await withChromiumFixture('script-approval-feed', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     const { client, directAgents, executionDirs, fakeProviders } = integration;
     const policyPath = '/api/v1/script-permissions/workspace';
-    const { masterEnabled, scriptPolicyConfigured, ...policy } = await client.get<WorkspaceScriptPolicySnapshot>(policyPath);
-    expect(masterEnabled).toBe(true);
-    expect(scriptPolicyConfigured).toBe(false);
+    const snapshot = await client.get<WorkspaceScriptPolicySnapshot>(policyPath);
+    expect(snapshot.masterEnabled).toBe(true);
+    expect(snapshot.scriptPolicyConfigured).toBe(false);
     await client.put(policyPath, {
-      ...policy,
+      ...workspacePolicyRequest(snapshot),
       scriptsEnabled: true,
-      scriptDefaults: { ...policy.scriptDefaults, read_chat: 'ask' },
+      scriptDefaults: { ...snapshot.scriptDefaults, read_chat: 'ask' },
       localScriptLimits: { allowWorkspaceReads: true },
     });
 
@@ -478,13 +543,13 @@ test('a paged script orphan loads its request without moving the viewport', asyn
 test('a real script approval stays visible and actionable when script tool calls are hidden', async () => {
   await withChromiumFixture('hidden-script-approval', async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
     const { client, directAgents, executionDirs, fakeProviders } = integration;
-    const { masterEnabled, scriptPolicyConfigured, ...policy } = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
-    expect(masterEnabled).toBe(true);
-    expect(scriptPolicyConfigured).toBe(false);
+    const snapshot = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
+    expect(snapshot.masterEnabled).toBe(true);
+    expect(snapshot.scriptPolicyConfigured).toBe(false);
     await client.put(workspacePolicyPath, {
-      ...policy,
+      ...workspacePolicyRequest(snapshot),
       scriptsEnabled: true,
-      scriptDefaults: { ...policy.scriptDefaults, read_chat: 'ask' },
+      scriptDefaults: { ...snapshot.scriptDefaults, read_chat: 'ask' },
       localScriptLimits: { allowWorkspaceReads: true },
     });
     const source = integration.newChatId();
@@ -562,3 +627,215 @@ test('a real script approval stays visible and actionable when script tool calls
     assertNoBrowserErrors();
   }, undefined, { executionBackend: 'local' });
 }, 120_000);
+
+test('workspace permission profiles create, apply and keep applied copies independent', async () => {
+  await withChromiumFixture('permission-profiles', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    const { client } = integration;
+    const before = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
+    expect(before).toMatchObject({ scriptPolicyConfigured: false, scriptsEnabled: false, profiles: [] });
+    expect(before.builtInProfiles.map(({ id }) => id)).toEqual(['read-only', 'user', 'delegator', 'admin']);
+    const readOnly = before.builtInProfiles.find(({ id }) => id === 'read-only');
+    if (!readOnly) throw new Error('Missing Read-only built-in profile');
+
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await page.goto(integration.garcon.baseUrl);
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+    await settings.getByRole('tab', { name: 'Permissions', exact: true }).click();
+    const permissions = settings.getByRole('tabpanel', { name: 'Permissions', exact: true });
+    const master = permissions.getByRole('switch', { name: 'Allow agent commands', exact: true });
+    await expect(master).toBeVisible();
+    await expect(master).toBeChecked();
+    const profiles = permissions.getByRole('group', { name: 'Profiles', exact: true });
+    const readOnlyButton = profiles.getByRole('button', { name: 'Read-only', exact: true });
+    await expect(readOnlyButton).toBeVisible();
+
+    phase('previewing a built-in profile and cancelling the explicit apply');
+    const userButton = profiles.getByRole('button', { name: 'User', exact: true });
+    await userButton.focus();
+    await page.keyboard.press('Enter');
+    await expect(permissions.getByRole('heading', { name: 'User', exact: true })).toBeVisible();
+    await readOnlyButton.focus();
+    await page.keyboard.press('Enter');
+    await expect(permissions.getByRole('heading', { name: 'Read-only', exact: true })).toBeVisible();
+    await expect(permissions.locator('[data-profile-rule="list_chats"]')).toContainText('List chats');
+    await permissions.getByRole('button', { name: 'Set as workspace default', exact: true }).click();
+    let dialog = page.getByRole('dialog', { name: 'Set workspace default', exact: true });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Use Read-only as the workspace default for script permissions.');
+    await expect(dialog).toContainText(
+      'Applying this profile completes script setup and permanently replaces the legacy agent command category switches, even when scripts stay off.',
+    );
+    await expect(dialog.getByRole('heading', { name: 'Additions', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Restrictions', exact: true })).toBeVisible();
+    await expect(dialog).toContainText('Read chat moves from Deny to Ask');
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath)).toMatchObject({
+      policyRevision: before.policyRevision,
+      scriptPolicyConfigured: false,
+      scriptDefaults: before.scriptDefaults,
+    });
+
+    phase('applying the profile with an explicit save');
+    await permissions.getByRole('button', { name: 'Set as workspace default', exact: true }).click();
+    dialog = page.getByRole('dialog', { name: 'Set workspace default', exact: true });
+    const [applied] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'PUT'
+        && new URL(response.url()).pathname === workspacePolicyPath),
+      dialog.getByRole('button', { name: 'Save workspace default', exact: true }).click(),
+    ]);
+    expect(applied.status()).toBe(200);
+    expect(applied.request().postDataJSON()).toEqual({
+      policyRevision: before.policyRevision,
+      scriptsEnabled: before.scriptsEnabled,
+      scriptDefaults: readOnly.rules,
+      localScriptLimits: before.localScriptLimits,
+      cliDefaults: before.cliDefaults,
+      configureScriptPolicy: true,
+    });
+    await expect(dialog).toHaveCount(0);
+    const afterApply = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
+    expect(afterApply).toMatchObject({ scriptPolicyConfigured: true, scriptsEnabled: false, profiles: [] });
+    expect(afterApply.scriptDefaults).toEqual(readOnly.rules);
+    expect(afterApply.localScriptLimits).toEqual(before.localScriptLimits);
+    await expect(permissions.getByText('Read-only (applied copy)', { exact: true })).toBeVisible();
+
+    phase('creating a custom profile from the displayed rules with the keyboard');
+    await permissions.getByRole('button', { name: 'Duplicate', exact: true }).click();
+    await expect(permissions.getByRole('heading', { name: 'New profile', exact: true })).toBeVisible();
+    const profileName = permissions.getByRole('textbox', { name: 'Profile name', exact: true });
+    await expect(profileName).toHaveValue('Read-only copy');
+    await profileName.fill('Support');
+    await permissions.getByRole('searchbox', { name: 'Search rules', exact: true }).fill('read chat');
+    const readChat = permissions.locator('[data-rule="read_chat"]');
+    await expect(readChat).toBeVisible();
+    const allow = readChat.getByRole('radio', { name: 'Allow', exact: true });
+    await allow.focus();
+    await page.keyboard.press('Space');
+    await expect(allow).toBeChecked();
+    await expect(permissions.getByText('Unsaved changes', { exact: true })).toBeVisible();
+    const [created] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'PUT'
+        && new URL(response.url()).pathname === `${workspacePolicyPath}/profile`),
+      permissions.getByRole('button', { name: 'Save profile', exact: true }).click(),
+    ]);
+    expect(created.status()).toBe(200);
+    const createBody = created.request().postDataJSON();
+    expect(Object.keys(createBody).sort()).toEqual(['change', 'policyRevision']);
+    expect(createBody.policyRevision).toBe(afterApply.policyRevision);
+    expect(createBody.change.kind).toBe('create');
+    expect(createBody.change.profile.name).toBe('Support');
+    expect(createBody.change.profile.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    const supportId = createBody.change.profile.id as string;
+    const supportRules = { ...readOnly.rules, read_chat: 'allow' as const };
+    expect(createBody.change.profile.rules).toEqual(supportRules);
+    await expect(permissions.getByRole('heading', { name: 'Support', exact: true })).toBeVisible();
+    const afterCreate = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
+    expect(afterCreate.scriptDefaults).toEqual(readOnly.rules);
+    expect(afterCreate.profiles).toEqual([{ id: supportId, name: 'Support', rules: supportRules }]);
+
+    phase('applying the custom profile to the workspace default');
+    await permissions.getByRole('button', { name: 'Set as workspace default', exact: true }).click();
+    dialog = page.getByRole('dialog', { name: 'Set workspace default', exact: true });
+    await expect(dialog).toContainText('Use Support as the workspace default for script permissions.');
+    await expect(dialog.getByRole('heading', { name: 'Additions', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Restrictions', exact: true })).toHaveCount(0);
+    await expect(dialog).toContainText('Read chat moves from Ask to Allow');
+    await expect(dialog).not.toContainText('Applying this profile completes script setup');
+    const [appliedSupport] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'PUT'
+        && new URL(response.url()).pathname === workspacePolicyPath),
+      dialog.getByRole('button', { name: 'Save workspace default', exact: true }).click(),
+    ]);
+    expect(appliedSupport.status()).toBe(200);
+    expect(appliedSupport.request().postDataJSON()).toEqual({
+      policyRevision: afterCreate.policyRevision,
+      scriptsEnabled: afterCreate.scriptsEnabled,
+      scriptDefaults: supportRules,
+      localScriptLimits: afterCreate.localScriptLimits,
+      cliDefaults: afterCreate.cliDefaults,
+      configureScriptPolicy: true,
+    });
+    await expect(dialog).toHaveCount(0);
+    const afterApplySupport = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
+    expect(afterApplySupport.scriptDefaults).toEqual(supportRules);
+    await expect(permissions.getByText('Support (applied copy)', { exact: true })).toBeVisible();
+
+    phase('editing and deleting the profile leaves the applied copy unchanged');
+    await permissions.getByRole('button', { name: 'Edit rules', exact: true }).click();
+    await expect(permissions.getByRole('heading', { name: 'Edit profile', exact: true })).toBeVisible();
+    await expect(permissions.getByRole('textbox', { name: 'Profile name', exact: true })).toHaveValue('Support');
+    await permissions.getByRole('searchbox', { name: 'Search rules', exact: true }).fill('read chat');
+    const editReadChat = permissions.locator('[data-rule="read_chat"]');
+    await expect(editReadChat).toBeVisible();
+    await editReadChat.getByRole('radio', { name: 'Ask', exact: true }).check();
+    const [updated] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'PUT'
+        && new URL(response.url()).pathname === `${workspacePolicyPath}/profile`),
+      permissions.getByRole('button', { name: 'Save profile', exact: true }).click(),
+    ]);
+    expect(updated.status()).toBe(200);
+    expect(updated.request().postDataJSON()).toMatchObject({
+      policyRevision: afterApplySupport.policyRevision,
+      change: { kind: 'update', profile: { id: supportId, name: 'Support', rules: readOnly.rules } },
+    });
+    const afterEdit = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
+    expect(afterEdit.scriptDefaults).toEqual(supportRules);
+    expect(afterEdit.profiles).toEqual([{ id: supportId, name: 'Support', rules: readOnly.rules }]);
+    await expect(permissions.locator('[data-permissions-section="scripts"]').getByText('Custom', { exact: true })).toBeVisible();
+    await permissions.getByRole('button', { name: 'Delete', exact: true }).click();
+    dialog = page.getByRole('dialog', { name: 'Delete profile', exact: true });
+    await expect(dialog).toContainText('Delete Support? Applied workspace defaults and chats keep their current rules.');
+    const [deleted] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'PUT'
+        && new URL(response.url()).pathname === `${workspacePolicyPath}/profile`),
+      dialog.getByRole('button', { name: 'Delete profile', exact: true }).click(),
+    ]);
+    expect(deleted.status()).toBe(200);
+    expect(deleted.request().postDataJSON()).toMatchObject({
+      policyRevision: afterEdit.policyRevision,
+      change: { kind: 'delete', id: supportId },
+    });
+    await expect(dialog).toHaveCount(0);
+    const afterDelete = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
+    expect(afterDelete.scriptDefaults).toEqual(supportRules);
+    expect(afterDelete.profiles).toEqual([]);
+
+    phase('reloading at compact width keeps the applied copy and touch targets');
+    await page.setViewportSize({ width: 390, height: 740 });
+    await page.reload();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+    const compact = page.getByRole('dialog', { name: 'Settings', exact: true });
+    await compact.getByRole('tab', { name: 'Permissions', exact: true }).click();
+    const compactScripts = compact.locator('[data-permissions-section="scripts"]');
+    await expect(compactScripts.getByRole('switch', { name: 'Allow agent commands', exact: true })).toBeVisible();
+    await expect(compactScripts.getByText('Custom', { exact: true })).toBeVisible();
+    expect(await compact.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    const compactProfiles = compact.getByRole('group', { name: 'Profiles', exact: true });
+    const profileButtons = compactProfiles.getByRole('button');
+    const profileButtonCount = await profileButtons.count();
+    expect(profileButtonCount).toBeGreaterThanOrEqual(5);
+    for (let index = 0; index < profileButtonCount; index += 1) {
+      const box = await profileButtons.nth(index).boundingBox();
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    }
+    await compact.getByRole('button', { name: 'New profile', exact: true }).click();
+    await expect(compact.getByRole('heading', { name: 'New profile', exact: true })).toBeVisible();
+    await compact.getByRole('searchbox', { name: 'Search rules', exact: true }).fill('read chat');
+    const compactReadChat = compact.locator('[data-rule="read_chat"]');
+    await expect(compactReadChat).toBeVisible();
+    const labels = compactReadChat.locator('label');
+    const labelCount = await labels.count();
+    expect(labelCount).toBeGreaterThanOrEqual(3);
+    for (let index = 0; index < labelCount; index += 1) {
+      const box = await labels.nth(index).boundingBox();
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    }
+    expect(await compact.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    assertNoBrowserErrors();
+  }, undefined, { executionBackend: 'local' });
+}, 180_000);

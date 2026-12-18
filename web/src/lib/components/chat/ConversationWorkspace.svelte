@@ -6,6 +6,12 @@
 	import ChatScriptPermissionsDialog from '$lib/components/permissions/ChatScriptPermissionsDialog.svelte';
 	import { scriptPermissionModeLabel } from '$lib/components/permissions/script-permission-editor';
 	import { usesScriptPolicy, type ScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
+	import {
+		getScriptPermissionDenialNavigation,
+		hasScriptPermissionDenialNavigation,
+		sameScriptPolicyTarget,
+		type ScriptPermissionRuleScope,
+	} from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
 	import QueuedInputEditorDialog from './queue/QueuedInputEditorDialog.svelte';
 	import FreshSessionDialog from './FreshSessionDialog.svelte';
 	import HandoffForkDialog from './HandoffForkDialog.svelte';
@@ -136,6 +142,9 @@
 	const chatDrafts = getChatDrafts();
 	const conversationPanels = getConversationPanels();
 	const conversationLifecycles = getConversationLifecycles();
+	const scriptPermissionDenialNavigation = hasScriptPermissionDenialNavigation()
+		? getScriptPermissionDenialNavigation()
+		: undefined;
 
 	const transcriptCache = getInitialTranscriptCache();
 	const chatState = new CurrentConversationPanelTranscript({
@@ -660,6 +669,23 @@
 		scriptDialog?.target.agentOwnershipEpoch === scriptPolicyTarget?.agentOwnershipEpoch
 			? scriptDialog : undefined,
 	);
+
+	const scriptRuleScope = $derived.by((): ScriptPermissionRuleScope | undefined => {
+		const target = scriptPolicyTarget;
+		if (!target || !target.transcriptViewId) return undefined;
+		return { target, ownershipBoundaryOrdinal: chatState.rowIndex.lastOwnershipBoundary };
+	});
+
+	$effect(() => {
+		const navigation = scriptPermissionDenialNavigation;
+		const scope = scriptRuleScope;
+		if (!navigation || !scope) return;
+		return navigation.registerRuleOpener(scope, (origin) => {
+			if (sameScriptPolicyTarget(scriptPolicyTarget, scope.target)) {
+				scriptDialog = { target: scope.target, origin };
+			}
+		});
+	});
 
 	$effect(() => {
 		if (scriptDialog && !activeScriptDialog) scriptDialog = undefined;

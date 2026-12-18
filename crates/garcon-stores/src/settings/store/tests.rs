@@ -138,6 +138,75 @@ async fn a_polled_catalog_request_keeps_its_place_ahead_of_a_later_settings_save
         .await;
 }
 
+#[tokio::test]
+async fn held_script_policy_write_refuses_editor_reads_until_durable_release() {
+    use garcon_contract::script_permissions::{
+        CliDefaults, CliPermissionKey, CliPermissionValue, SetWorkspaceScriptPermissionsRequest,
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let writer = Rc::new(PausedWriter::default());
+            let store = SettingsStore::open_with_writer(
+                root.path().to_str().unwrap(),
+                Default::default(),
+                writer.clone(),
+            )
+            .await
+            .unwrap();
+            let initial = store.script_policy_editor().unwrap();
+            assert!(initial.policy.cli_defaults.rules.is_empty());
+            let request = SetWorkspaceScriptPermissionsRequest {
+                policy_revision: initial.policy.policy_revision.clone(),
+                configure_script_policy: false,
+                scripts_enabled: initial.policy.scripts_enabled,
+                script_defaults: initial.policy.script_defaults.clone(),
+                local_script_limits: initial.policy.local_script_limits,
+                cli_defaults: CliDefaults {
+                    rules: [(CliPermissionKey::Execution, CliPermissionValue::Allow)].into(),
+                    ..Default::default()
+                },
+            };
+            writer.pause.set(true);
+            let reply = tokio::task::spawn_local({
+                let store = store.clone();
+                async move { store.set_script_policy_editor(request).await }
+            });
+            writer.started.notified().await;
+            assert!(store.script_policy_editor().is_none());
+            assert_eq!(store.script_policy().unwrap(), initial.policy);
+            reply.abort();
+            assert!(reply.await.unwrap_err().is_cancelled());
+            assert!(store.script_policy_editor().is_none());
+            writer.pause.set(false);
+            writer.proceed.notify_one();
+            store.drain_catalog_mutations().await;
+            let confirmed = store.script_policy_editor().unwrap();
+            assert_eq!(confirmed.policy.policy_revision, "1");
+            assert_eq!(
+                confirmed
+                    .policy
+                    .cli_defaults
+                    .rules
+                    .get(&CliPermissionKey::Execution),
+                Some(&CliPermissionValue::Allow)
+            );
+            assert_eq!(confirmed.policy.cli_defaults.rules.len(), 1);
+            assert_eq!(
+                confirmed.policy.script_policy_configured,
+                initial.policy.script_policy_configured
+            );
+            let reopened = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
+            let persisted = reopened.script_policy_editor().unwrap();
+            assert_eq!(persisted.policy.policy_revision, "1");
+            assert_eq!(persisted.policy.cli_defaults, confirmed.policy.cli_defaults);
+        })
+        .await;
+}
+
 #[derive(Default)]
 struct FaultWriter {
     failure: Cell<Option<bool>>,
@@ -219,6 +288,84 @@ async fn uncertain_script_cutover_does_not_reenable_legacy_or_publish_script_aut
                     .script_policy_configured
             );
             assert!(!confirmed.uses_legacy_categories());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn uncertain_profile_write_waits_for_durability_without_rotating_authority() {
+    use garcon_contract::script_permissions::{
+        ScriptPermissionKey, ScriptPermissionProfile, ScriptPermissionProfileChange,
+        SetScriptPermissionProfileRequest,
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let writer = Rc::new(FaultWriter::default());
+            let store = SettingsStore::open_with_writer(
+                root.path().to_str().unwrap(),
+                Default::default(),
+                writer.clone(),
+            )
+            .await
+            .unwrap();
+            let generation = store.script_authority_generation().unwrap();
+            let notifications = Rc::new(RefCell::new(Vec::new()));
+            let stop = store.on_change({
+                let notifications = Rc::clone(&notifications);
+                Rc::new(move |change| {
+                    notifications.borrow_mut().push(change.clone());
+                    Ok(())
+                })
+            });
+            let mut rules = serde_json::Map::new();
+            for key in ScriptPermissionKey::ALL {
+                rules.insert(
+                    serde_json::to_value(key)
+                        .unwrap()
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
+                    json!("allow"),
+                );
+            }
+            let profile: ScriptPermissionProfile = serde_json::from_value(json!({
+                "id": "00000000-0000-4000-8000-000000000001",
+                "name": "Support",
+                "rules": rules,
+            }))
+            .unwrap();
+            let request = SetScriptPermissionProfileRequest {
+                policy_revision: "0".into(),
+                change: ScriptPermissionProfileChange::Create(profile),
+            };
+            writer.failure.set(Some(true));
+            assert!(store.set_script_permission_profile(request).await.is_err());
+            assert!(store.script_policy_editor().is_none());
+            assert!(store.script_policy().is_none());
+            assert!(store.script_authority_generation().is_none());
+            assert!(notifications.borrow().is_empty());
+            writer.failure.set(None);
+            store.confirm_durability().await.unwrap();
+            let confirmed = store.script_policy_editor().unwrap();
+            assert_eq!(confirmed.profiles.len(), 1);
+            assert_eq!(confirmed.profiles[0].name, "Support");
+            assert_eq!(confirmed.policy.policy_revision, "1");
+            assert_eq!(store.script_authority_generation().unwrap(), generation);
+            assert_eq!(&*notifications.borrow(), &[SettingsChange::RemoteSettings]);
+            let persisted: serde_json::Value = garcon_js::json::from_slice(
+                &std::fs::read(root.path().join("project-settings.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                persisted["scriptPermissionProfiles"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            drop(stop);
         })
         .await;
 }

@@ -4,7 +4,10 @@ import {
 	CLI_PERMISSION_KEYS,
 	SCRIPT_PERMISSION_KEYS,
 	type ExecutorScriptPolicySnapshot,
+	type ScriptPermissionProfile,
+	type ScriptProfileRules,
 	type SetExecutorScriptPermissionsRequest,
+	type SetScriptPermissionProfileRequest,
 	type SetWorkspaceScriptPermissionsRequest,
 	type WorkspaceScriptPolicySnapshot,
 } from '$shared/script-permissions';
@@ -17,6 +20,7 @@ import {
 	revokeScriptGrant,
 	setChatScriptPermissions,
 	setExecutorScriptPermissions,
+	setScriptPermissionProfile,
 	setWorkspaceScriptPermissions,
 } from '../script-permissions.js';
 
@@ -39,6 +43,24 @@ const row = {
 	activities: [],
 };
 
+const completeRules = Object.fromEntries(
+	SCRIPT_PERMISSION_KEYS.map((key) => [key, 'allow']),
+) as ScriptProfileRules;
+const builtInProfiles: ScriptPermissionProfile[] = [
+	{ id: 'read-only', name: 'Read-only', rules: completeRules },
+	{ id: 'user', name: 'User', rules: completeRules },
+	{ id: 'delegator', name: 'Delegator', rules: completeRules },
+	{ id: 'admin', name: 'Admin', rules: completeRules },
+];
+const customProfile: ScriptPermissionProfile = {
+	id: '00000000-0000-4000-8000-000000000010',
+	name: 'Support',
+	rules: completeRules,
+};
+const resolvedScriptDefaults = {
+	...completeRules,
+	schedule: 'ask',
+} satisfies WorkspaceScriptPolicySnapshot['resolvedScriptDefaults'];
 const workspace = {
 	masterEnabled: true,
 	scriptPolicyConfigured: false,
@@ -47,6 +69,9 @@ const workspace = {
 	localScriptLimits: { allowWorkspaceReads: false },
 	cliDefaults: { scope: 'this-executor', rules: { transcripts: 'deny' } },
 	policyRevision: 'workspace-1',
+	builtInProfiles,
+	profiles: [customProfile],
+	resolvedScriptDefaults,
 } satisfies WorkspaceScriptPolicySnapshot;
 const workspaceWrite = {
 	policyRevision: workspace.policyRevision,
@@ -56,6 +81,10 @@ const workspaceWrite = {
 	localScriptLimits: workspace.localScriptLimits,
 	cliDefaults: workspace.cliDefaults,
 } satisfies SetWorkspaceScriptPermissionsRequest;
+const profileWrite = {
+	policyRevision: workspace.policyRevision,
+	change: { kind: 'create', profile: customProfile },
+} satisfies SetScriptPermissionProfileRequest;
 
 const executorId = '00000000-0000-4000-8000-000000000001';
 const executor = {
@@ -146,6 +175,56 @@ it('refuses inconsistent workspace snapshots on both reads and writes', async ()
 	vi.mocked(apiPut).mockResolvedValueOnce(malformed);
 	await expect(getWorkspaceScriptPolicy(signal)).rejects.toThrow('Invalid workspace script permission snapshot');
 	await expect(setWorkspaceScriptPermissions(workspaceWrite, signal)).rejects.toThrow('Invalid workspace script permission snapshot');
+});
+
+it('sends a revision-checked profile change to the workspace profile endpoint', async () => {
+	const { signal } = new AbortController();
+	const saved = {
+		...workspace,
+		profiles: [
+			...workspace.profiles,
+			{ ...customProfile, id: '00000000-0000-4000-8000-000000000011', name: 'Reviewer' },
+		],
+		policyRevision: 'workspace-2',
+	};
+	vi.mocked(apiPut).mockResolvedValueOnce(saved);
+	const url = '/api/v1/script-permissions/workspace/profile';
+	await expect(setScriptPermissionProfile(profileWrite, signal)).resolves.toEqual(saved);
+	expect(apiPut).toHaveBeenCalledExactlyOnceWith(url, profileWrite, { signal });
+});
+
+it('round-trips update and delete profile changes with their captured revision', async () => {
+	const { signal } = new AbortController();
+	const update = {
+		policyRevision: 'workspace-2',
+		change: { kind: 'update', profile: { ...customProfile, name: 'Updated Support' } },
+	} satisfies SetScriptPermissionProfileRequest;
+	const remove = {
+		policyRevision: 'workspace-3',
+		change: { kind: 'delete', id: customProfile.id },
+	} satisfies SetScriptPermissionProfileRequest;
+	const removed = { ...workspace, profiles: [], policyRevision: 'workspace-3' };
+	vi.mocked(apiPut).mockResolvedValueOnce(workspace).mockResolvedValueOnce(removed);
+	const url = '/api/v1/script-permissions/workspace/profile';
+	await expect(setScriptPermissionProfile(update, signal)).resolves.toEqual(workspace);
+	await expect(setScriptPermissionProfile(remove, signal)).resolves.toEqual(removed);
+	expect(vi.mocked(apiPut).mock.calls).toEqual([
+		[url, update, { signal }],
+		[url, remove, { signal }],
+	]);
+});
+
+it('rejects malformed refreshed workspace snapshots after profile changes', async () => {
+	const { signal } = new AbortController();
+	for (const response of [
+		{ ...workspace, builtInProfiles: undefined },
+		{ ...workspace, profiles: [{ ...customProfile, name: 'Admin' }] },
+		{ ...workspace, resolvedScriptDefaults: { ...workspace.resolvedScriptDefaults, schedule: 'deny' } },
+	]) {
+		vi.mocked(apiPut).mockResolvedValueOnce(response);
+		await expect(setScriptPermissionProfile(profileWrite, signal))
+			.rejects.toThrow('Invalid workspace script permission snapshot');
+	}
 });
 
 it('round-trips a revision-checked policy at the exact remote executor URL', async () => {

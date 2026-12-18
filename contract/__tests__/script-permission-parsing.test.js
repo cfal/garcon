@@ -4,13 +4,41 @@ import {
 	parseExecutorScriptPolicySnapshot,
 	parseWorkspaceScriptPolicySnapshot,
 	parseScriptDefaults,
+	parseScriptPermissionProfile,
 	parseScriptPermissions,
+	parseScriptProfileRules,
 	SCRIPT_PERMISSION_BUILT_INS,
 } from '../script-permission-parsing.ts';
 import {
 	CLI_PERMISSION_KEYS,
 	SCRIPT_PERMISSION_KEYS,
 } from '../script-permissions.ts';
+
+function completeRules(choice = 'allow') {
+	return Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [key, choice]));
+}
+
+const builtInProfiles = [
+	{ id: 'read-only', name: 'Read-only', rules: completeRules() },
+	{ id: 'user', name: 'User', rules: completeRules() },
+	{ id: 'delegator', name: 'Delegator', rules: completeRules() },
+	{ id: 'admin', name: 'Admin', rules: completeRules() },
+];
+const customProfileId = '3502b645-222b-49d2-ac39-1c91f9fb1174';
+const customProfile = { id: customProfileId, name: 'Support', rules: completeRules() };
+const resolvedScriptDefaults = { ...completeRules(), delete_chat: 'ask' };
+const workspace = {
+	masterEnabled: true,
+	scriptPolicyConfigured: true,
+	scriptsEnabled: false,
+	scriptDefaults: { delete_chat: 'ask' },
+	localScriptLimits: { allowWorkspaceReads: false },
+	cliDefaults: { rules: { chat_metadata: 'allow' }, scope: 'this-executor' },
+	policyRevision: 'revision-2',
+	builtInProfiles,
+	profiles: [customProfile],
+	resolvedScriptDefaults,
+};
 
 test('interactive script rules default to deny and accept explicit approval', () => {
 	const keys = [
@@ -77,15 +105,6 @@ test('preserves exact controller identity, rule constraints, and resolved operat
 });
 
 test('decodes CAS settings snapshots without accepting legacy or extra grant fields', () => {
-	const workspace = {
-		masterEnabled: true,
-		scriptPolicyConfigured: true,
-		scriptsEnabled: false,
-		scriptDefaults: { delete_chat: 'ask' },
-		localScriptLimits: { allowWorkspaceReads: false },
-		cliDefaults: { rules: { chat_metadata: 'allow' }, scope: 'this-executor' },
-		policyRevision: 'revision-2',
-	};
 	const executor = {
 		executorId: '3502b645-222b-49d2-ac39-1c91f9fb1174',
 		scriptLimits: { allowWorkspaceReads: false },
@@ -122,6 +141,152 @@ test('decodes CAS settings snapshots without accepting legacy or extra grant fie
 	})).toBeNull();
 	expect(parseExecutorScriptPolicySnapshot({
 		...executor, effectiveCliPermissions: { ...executor.effectiveCliPermissions, rules: {} },
+	})).toBeNull();
+});
+
+test('round-trips complete profile catalogs while preserving sparse installed defaults', () => {
+	const parsed = parseWorkspaceScriptPolicySnapshot({
+		masterEnabled: true,
+		scriptPolicyConfigured: true,
+		scriptsEnabled: false,
+		scriptDefaults: { delete_chat: 'ask' },
+		localScriptLimits: { allowWorkspaceReads: false },
+		cliDefaults: { rules: { chat_metadata: 'allow' }, scope: 'this-executor' },
+		policyRevision: 'revision-2',
+		builtInProfiles,
+		profiles: [customProfile],
+		resolvedScriptDefaults,
+	});
+	expect(parsed).toEqual({
+		masterEnabled: true,
+		scriptPolicyConfigured: true,
+		scriptsEnabled: false,
+		scriptDefaults: { delete_chat: 'ask' },
+		localScriptLimits: { allowWorkspaceReads: false },
+		cliDefaults: { rules: { chat_metadata: 'allow' }, scope: 'this-executor' },
+		policyRevision: 'revision-2',
+		builtInProfiles,
+		profiles: [customProfile],
+		resolvedScriptDefaults,
+	});
+	expect(parsed.scriptDefaults).toEqual({ delete_chat: 'ask' });
+	expect(parseScriptProfileRules(completeRules())).toEqual(completeRules());
+	expect(parseScriptPermissionProfile(customProfile)).toEqual(customProfile);
+	expect(parseScriptPermissionProfile(builtInProfiles[0])).toEqual(builtInProfiles[0]);
+});
+
+test('requires profile fields on workspace snapshots', () => {
+	for (const field of ['builtInProfiles', 'profiles', 'resolvedScriptDefaults']) {
+		const missing = { ...workspace, [field]: undefined };
+		expect(parseWorkspaceScriptPolicySnapshot(missing)).toBeNull();
+	}
+	for (const field of ['builtInProfiles', 'profiles', 'resolvedScriptDefaults']) {
+		const missing = { ...workspace };
+		delete missing[field];
+		expect(parseWorkspaceScriptPolicySnapshot(missing)).toBeNull();
+	}
+	expect(parseWorkspaceScriptPolicySnapshot({ ...workspace, extra: true })).toBeNull();
+});
+
+test('requires the four canonical built-in profiles in table order', () => {
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace, builtInProfiles: builtInProfiles.slice(0, 3),
+	})).toBeNull();
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace, builtInProfiles: [...builtInProfiles, { ...customProfile, id: 'support' }],
+	})).toBeNull();
+	const swapped = [...builtInProfiles];
+	[swapped[0], swapped[1]] = [swapped[1], swapped[0]];
+	expect(parseWorkspaceScriptPolicySnapshot({ ...workspace, builtInProfiles: swapped })).toBeNull();
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace,
+		builtInProfiles: builtInProfiles.map((profile, index) => index === 0 ? { ...profile, name: 'Read only' } : profile),
+	})).toBeNull();
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace,
+		builtInProfiles: builtInProfiles.map((profile, index) => index === 0 ? { ...profile, id: 'reader' } : profile),
+	})).toBeNull();
+	expect(parseScriptPermissionProfile({ ...builtInProfiles[0], name: 'Read only' })).toBeNull();
+});
+
+test('requires complete profile rules and resolved defaults with supported Ask', () => {
+	const { chat_id: _chat, ...missingRule } = completeRules();
+	const invalidRules = [
+		missingRule,
+		{ ...completeRules(), imaginary: 'allow' },
+		{ ...completeRules(), read_chat: 'global' },
+		{ ...completeRules(), chat_id: 'ask' },
+		{ ...completeRules(), read_chat: 'bypass' },
+	];
+	for (const rules of invalidRules) {
+		expect(parseScriptProfileRules(rules)).toBeNull();
+		expect(parseWorkspaceScriptPolicySnapshot({
+			...workspace, profiles: [{ ...customProfile, rules }],
+		})).toBeNull();
+		expect(parseWorkspaceScriptPolicySnapshot({
+			...workspace, resolvedScriptDefaults: rules,
+		})).toBeNull();
+	}
+	expect(parseScriptProfileRules(null)).toBeNull();
+	expect(parseScriptProfileRules([])).toBeNull();
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace, profiles: [{ ...customProfile, rules: { ...completeRules(), chat_id: 'ask' } }],
+	})).toBeNull();
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace, resolvedScriptDefaults: { ...resolvedScriptDefaults, delete_chat: 'allow' },
+	})).toBeNull();
+	expect(parseScriptProfileRules({ ...completeRules(), read_chat: 'ask' })).toEqual({
+		...completeRules(), read_chat: 'ask',
+	});
+});
+
+test('rejects invalid profile IDs, names, duplicates, and catalog bounds', () => {
+	const invalidProfiles = [
+		[{ ...customProfile, id: 'Support' }],
+		[{ ...customProfile, id: customProfileId.toUpperCase() }],
+		[{ ...customProfile, id: 'read-only' }],
+		[{ ...customProfile, name: '' }],
+		[{ ...customProfile, name: '   ' }],
+		[{ ...customProfile, name: ' Support' }],
+		[{ ...customProfile, name: 'Support ' }],
+		[{ ...customProfile, name: 'Sup\nport' }],
+		[{ ...customProfile, name: 'Sup\u0085port' }],
+		[{ ...customProfile, name: 'x'.repeat(65) }],
+		[{ ...customProfile, name: 'é'.repeat(33) }],
+		[{ ...customProfile, name: 'ADMIN' }],
+		[{ ...customProfile, name: 'read-only' }],
+		[
+			{ ...customProfile, name: 'One' },
+			{ ...customProfile, id: '00000000-0000-4000-8000-000000000001', name: 'ONE' },
+		],
+		[{ ...customProfile, name: 'One' }, { ...customProfile, name: 'Two' }],
+		[{ ...customProfile, extra: true }],
+		[{ id: customProfileId, name: 'Support' }],
+		[{ ...customProfile, name: 'Support', rules: { ...completeRules(), chat_id: 'ask' } }],
+	];
+	for (const profiles of invalidProfiles) {
+		expect(parseWorkspaceScriptPolicySnapshot({ ...workspace, profiles })).toBeNull();
+	}
+	expect(parseScriptPermissionProfile({ ...customProfile, id: 'read-only' })).toBeNull();
+	expect(parseScriptPermissionProfile({ ...customProfile, name: 'Admin' })).toBeNull();
+	expect(parseScriptPermissionProfile({ ...customProfile, id: customProfileId.toUpperCase() })).toBeNull();
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace, profiles: [{ ...customProfile, name: 'x'.repeat(64) }],
+	})).not.toBeNull();
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace, profiles: [{ ...customProfile, name: 'é'.repeat(32) }],
+	})).not.toBeNull();
+	const catalog = Array.from({ length: 32 }, (_, index) => ({
+		id: `00000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`,
+		name: `Profile ${index}`,
+		rules: completeRules(),
+	}));
+	expect(parseWorkspaceScriptPolicySnapshot({ ...workspace, profiles: catalog })).not.toBeNull();
+	expect(parseWorkspaceScriptPolicySnapshot({
+		...workspace,
+		profiles: [...catalog, {
+			id: '00000000-0000-4000-8000-000000000020', name: 'Profile 32', rules: completeRules(),
+		}],
 	})).toBeNull();
 });
 

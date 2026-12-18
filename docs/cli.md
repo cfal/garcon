@@ -167,11 +167,16 @@ for a `ws:` controller URL, and rejects that flag with a `wss:` controller URL.
 
 One controller and one executor may run simultaneously under the same config root. Each role holds its own lease; two controllers or two workers cannot share the same role's storage. Controller workspace data and worker data stay separate, so switching roles does not overwrite either. Worker credentials and provider data live under `<config-dir>/executor`; this directory is reserved for executor storage, not a controller workspace. Use separate roots for independent workers. Existing default worker storage is unchanged. Replace an old `--workspace-dir /root/executor` with `--config-dir /root`, not `--config-dir /root/executor`. For a custom data directory, move its contents under the new root's `executor` directory while the worker is stopped.
 
-Configure **CLI permissions** for the executor on the controller. New workers
-are Off. Global uses workspace CLI defaults, Full grants ordinary workspace
-operations on all executors, and Custom selects groups and target scope.
-Then an ordinary shell on that worker can use the same root, without a runtime
-UUID:
+Configure CLI permissions for the executor on the controller in **Settings >
+Permissions**. The **Executor permissions** table edits each remote host's
+script limits, CLI mode, and management switch. The **Remote CLI defaults**
+section supplies the rules and target scope for Global and inherited Custom
+rules. New workers are Off. Global follows those defaults. Full grants ordinary
+workspace operations on all executors. Custom selects groups and target scope
+and defaults to this executor only. Off disables CLI operations and executor
+management. Local uses the controller's private operator CLI and has no remote
+policy or management switch. Then an ordinary shell on that worker can use the
+same root, without a runtime UUID:
 
 ```bash
 GARCON_CONFIG_DIR="$HOME/.garcon" garcon-cli list agents
@@ -179,11 +184,11 @@ GARCON_CONFIG_DIR="$HOME/.garcon" garcon-cli list agents
 garcon-cli --config-dir "$HOME/.garcon" --runtime executor list agents
 ```
 
-**Allow executor management via CLI** is separate and defaults off. Off mode
-also disables management. Management trusts the worker OS account with executor
-configuration, connection credentials, and assignment of existing provider
-profiles to Local or other executors. It does not allow changing CLI or script
-grants.
+**Allow executor management via CLI** is a separate switch and defaults off.
+Full mode leaves management separate. Off mode disables management. Management
+trusts the worker OS account with executor configuration, connection
+credentials, and assignment of existing provider profiles to Local or other
+executors. It cannot change CLI or script grants.
 Disabling either grant cancels the old CLI authorization lease without stopping
 the worker or its running agents. Provider credentials already disclosed to a
 worker cannot be recalled by revoking an assignment.
@@ -287,8 +292,8 @@ to subsequent execution on the target; removing it does not recall disclosed key
 
 Remote callers need ordinary workspace CLI access for redacted executor listing,
 and the separate management grant for administrative operations and the global
-provider assignment list. Change CLI grants and management in Settings >
-Executors > CLI permissions. The legacy grant flags only apply on the private
+provider assignment list. Change CLI grants and management in **Settings >
+Permissions**. The legacy grant flags only apply on the private
 controller listener before an explicit policy is saved. A caller may rename its
 own executor, but must use the controller or another authorized executor to change its connection,
 disable it, or delete it. New workers cannot bootstrap their own grants.

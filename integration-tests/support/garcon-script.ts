@@ -2,7 +2,8 @@ import { expect } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
-  ChatScriptPolicySnapshot, ExecutorScriptPolicySnapshot, ScriptDefaults, WorkspaceScriptPolicySnapshot,
+  ChatScriptPolicySnapshot, ExecutorScriptPolicySnapshot, ScriptDefaults, SetWorkspaceScriptPermissionsRequest,
+  WorkspaceScriptPolicySnapshot,
 } from '../../contract/script-permissions.js';
 import { seedCurrentWorkspace } from './current-workspace.js';
 import { withTimeout } from './deferred.js';
@@ -20,12 +21,17 @@ export function prepareScriptWorkspace(scriptDefaults: ScriptDefaults = {}, { al
   };
 }
 
+export function workspacePolicyRequest(snapshot: WorkspaceScriptPolicySnapshot): SetWorkspaceScriptPermissionsRequest {
+  const { policyRevision, scriptsEnabled, scriptDefaults, localScriptLimits, cliDefaults } = snapshot;
+  return { policyRevision, scriptsEnabled, scriptDefaults, localScriptLimits, cliDefaults };
+}
+
 export async function allowWorkspaceReads({ client }: IntegrationFixture) {
   const scriptLimits = { allowWorkspaceReads: true };
   if (client.executorId === 'local') {
     const route = '/api/v1/script-permissions/workspace';
-    const { policyRevision, scriptsEnabled, scriptDefaults, cliDefaults } = await client.get<WorkspaceScriptPolicySnapshot>(route);
-    await client.put(route, { policyRevision, scriptsEnabled, scriptDefaults, cliDefaults, localScriptLimits: scriptLimits });
+    const snapshot = await client.get<WorkspaceScriptPolicySnapshot>(route);
+    await client.put(route, { ...workspacePolicyRequest(snapshot), localScriptLimits: scriptLimits });
   } else {
     const route = `/api/v1/script-permissions/executors/${client.executorId}`;
     const { policyRevision, cliPermissions, allowExecutorManagement } = await client.get<ExecutorScriptPolicySnapshot>(route);

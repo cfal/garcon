@@ -9,6 +9,7 @@ import type { TicketActivity, TicketPage, TicketSequencePage } from '../../../co
 import { withTimeout } from '../../support/deferred.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import { claudeText } from '../../support/fake-claude-model.js';
+import { workspacePolicyRequest } from '../../support/garcon-script.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
@@ -38,8 +39,8 @@ test('a managed producer delivers each distinct live signal to both subscribers'
   try {
     await withIntegrationFixture('workflow-live-fan-out', async fixture => {
       const path = '/api/v1/script-permissions/workspace';
-      const { masterEnabled, scriptPolicyConfigured, ...policy } = await fixture.client.get<WorkspaceScriptPolicySnapshot>(path);
-      await fixture.client.put(path, { ...policy, scriptsEnabled: true });
+      const policy = await fixture.client.get<WorkspaceScriptPolicySnapshot>(path);
+      await fixture.client.put(path, { ...workspacePolicyRequest(policy), scriptsEnabled: true });
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const entry = 'main.py';
       const intent: WorkflowPreviewRequest = {
@@ -311,9 +312,9 @@ test.each([
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
       const policyPath = '/api/v1/script-permissions/workspace';
-      const { masterEnabled, scriptPolicyConfigured, ...policy } = await fixture.client.get<WorkspaceScriptPolicySnapshot>(policyPath);
-      expect(masterEnabled).toBe(true);
-      expect(scriptPolicyConfigured).toBe(false);
+      const policy = await fixture.client.get<WorkspaceScriptPolicySnapshot>(policyPath);
+      expect(policy.masterEnabled).toBe(true);
+      expect(policy.scriptPolicyConfigured).toBe(false);
       expect(policy.scriptsEnabled).toBe(false);
       if (valid) {
         const disabled = await post<WorkflowPreviewResponse>('/preview', intent);
@@ -324,7 +325,7 @@ test.each([
         }))).toMatchObject({ status: 409, body: { errorCode: 'WORKFLOW_CONFLICT' } });
         expect(env.model.requests()).toHaveLength(0);
       }
-      const enabled = await fixture.client.put<WorkspaceScriptPolicySnapshot>(policyPath, { ...policy, scriptsEnabled: true });
+      const enabled = await fixture.client.put<WorkspaceScriptPolicySnapshot>(policyPath, { ...workspacePolicyRequest(policy), scriptsEnabled: true });
       expect(enabled.scriptsEnabled).toBe(true);
       const preview = await post<WorkflowPreviewResponse>('/preview', intent);
       expect(preview.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
@@ -374,10 +375,10 @@ test.each([17, 64, 65])('a producer applies the live block bound to %i emissions
     await withIntegrationFixture(`workflow-signal-bound-${count}`, async fixture => {
       const { client } = fixture;
       const policyPath = '/api/v1/script-permissions/workspace';
-      const { masterEnabled, scriptPolicyConfigured, ...policy } = await client.get<WorkspaceScriptPolicySnapshot>(policyPath);
-      expect(masterEnabled).toBe(true);
-      expect(scriptPolicyConfigured).toBe(false);
-      await client.put(policyPath, { ...policy, scriptsEnabled: true });
+      const policy = await client.get<WorkspaceScriptPolicySnapshot>(policyPath);
+      expect(policy.masterEnabled).toBe(true);
+      expect(policy.scriptPolicyConfigured).toBe(false);
+      await client.put(policyPath, { ...workspacePolicyRequest(policy), scriptsEnabled: true });
       const data = `research = agent(name="research", prompt="Return findings.", signals={"finding": {"claim": "text"}})
 async def run(wf, inputs):
     return {"findings": await wf.collect_signals(research, "finding", {})}
@@ -428,8 +429,8 @@ test('a manual item joins an open intake once, before the held producer settles'
   try {
     await withIntegrationFixture('workflow-manual-intake', async fixture => {
       const path = '/api/v1/script-permissions/workspace';
-      const { masterEnabled, scriptPolicyConfigured, ...policy } = await fixture.client.get<WorkspaceScriptPolicySnapshot>(path);
-      await fixture.client.put(path, { ...policy, scriptsEnabled: true });
+      const policy = await fixture.client.get<WorkspaceScriptPolicySnapshot>(path);
+      await fixture.client.put(path, { ...workspacePolicyRequest(policy), scriptsEnabled: true });
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const entry = 'main.py';
       const intent: WorkflowPreviewRequest = {
