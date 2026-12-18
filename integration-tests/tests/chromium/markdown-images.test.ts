@@ -320,6 +320,7 @@ test('opens remote thumbnails in the image viewer with mouse, keyboard, and mobi
       await expectDecodedImage(expandedImage);
       expect(await expandedImage.getAttribute('src')).not.toBe(thumbnailSource);
       await browserExpect(dialog.getByRole('button', { name: 'Fit to window (0)', exact: true })).toBeVisible();
+      await browserExpect(expandedImage).toBeVisible();
       const beforeZoom = await expandedImage.boundingBox();
       await dialog.getByRole('button', { name: 'Zoom in (+)', exact: true }).click();
       await browserExpect.poll(async () => (await expandedImage.boundingBox())!.width).toBeGreaterThan(beforeZoom!.width);
@@ -337,6 +338,7 @@ test('opens remote thumbnails in the image viewer with mouse, keyboard, and mobi
           }
           return true;
         })).toBe(true);
+        await browserExpect(expandedImage).toBeVisible();
       }
       await page.keyboard.press('Escape');
       await browserExpect(dialog).toHaveCount(0);

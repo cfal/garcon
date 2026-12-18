@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import ImageViewer from '../ImageViewer.svelte';
 import {
 	installResizeObserverHarness,
@@ -14,9 +14,7 @@ describe('ImageViewer', () => {
 		vi.unstubAllGlobals();
 	});
 
-	it('fits the canvas to the fractional viewport without rounding up into overflow', async ({
-		onTestFinished,
-	}) => {
+	function renderImage() {
 		onTestFinished(installResizeObserverHarness());
 		const session = new FileSession(
 			{
@@ -31,6 +29,7 @@ describe('ImageViewer', () => {
 		const image = screen.getByRole('img');
 		const viewport = image.closest('.overflow-auto') as HTMLDivElement;
 		const canvas = viewport.firstElementChild as HTMLDivElement;
+		const stage = image.parentElement as HTMLDivElement;
 		Object.defineProperties(image, {
 			naturalWidth: { value: 1400 },
 			naturalHeight: { value: 900 },
@@ -39,14 +38,67 @@ describe('ImageViewer', () => {
 			clientWidth: { value: 601 },
 			clientHeight: { value: 407 },
 		});
+
+		async function measureViewport(width: number, height: number) {
+			ResizeObserverHarness.emit(viewport, width, height);
+			await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+			await tick();
+		}
+
+		return { session, image, stage, canvas, measureViewport };
+	}
+
+	it('fits the canvas to the fractional viewport without rounding up into overflow', async () => {
+		const { session, image, canvas, stage, measureViewport } = renderImage();
 		await fireEvent.load(image);
-		ResizeObserverHarness.emit(viewport, 600.75, 406.75);
-		await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-		await tick();
+		expect(stage.style.width).toBe('0px');
+		await measureViewport(600.75, 406.75);
 
 		expect(canvas.style.width).toBe('600.75px');
 		expect(canvas.style.height).toBe('406.75px');
 		expect(session.image.scale).toBeCloseTo((600.75 - 32) / 1400, 6);
+	});
+
+	it('keeps a loaded image visible when zoomed before the first measurement', async () => {
+		const { session, image, stage, measureViewport } = renderImage();
+		await fireEvent.load(image);
+		await fireEvent.click(screen.getByRole('button', { name: /Zoom in/ }));
+		await measureViewport(600.75, 406.75);
+
+		expect(session.image.mode).toBe('manual');
+		expect(stage.style.width).toBe('1750px');
+	});
+
+	it('honors Fit to window requested before the first measurement', async () => {
+		const { session, image, measureViewport } = renderImage();
+		await fireEvent.load(image);
+		await fireEvent.click(screen.getByRole('button', { name: /Zoom in/ }));
+		await fireEvent.click(screen.getByRole('button', { name: /Fit to window/ }));
+		await measureViewport(600.75, 406.75);
+
+		expect(session.image.mode).toBe('fit');
+		expect(session.image.scale).toBeCloseTo((600.75 - 32) / 1400, 6);
+	});
+
+	it('remembers image dimensions when another view zooms the session while hidden', async () => {
+		const { session, image, stage, measureViewport } = renderImage();
+		await measureViewport(0, 0);
+		await fireEvent.load(image);
+		session.image.mode = 'manual';
+		session.image.scale = 2;
+		await measureViewport(600.75, 406.75);
+
+		expect(stage.style.width).toBe('2800px');
+	});
+
+	it('preserves overflow at minimum zoom when the viewport is measured before load', async () => {
+		const { session, image, canvas, measureViewport } = renderImage();
+		await measureViewport(300, 200);
+		await fireEvent.load(image);
+
+		expect(session.image.scale).toBe(0.25);
+		expect(canvas.style.width).toBe('382px');
+		expect(canvas.style.height).toBe('257px');
 	});
 
 	it('keeps manual zoom state on the file session across presentation remounts', async () => {

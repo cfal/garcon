@@ -32,8 +32,12 @@
 	let savedViewportFrame: number | null = null;
 	let scrollReleaseFrame: number | null = null;
 	let correctingScroll = false;
-	const stageWidth = $derived(naturalSize.width * session.image.scale);
-	const stageHeight = $derived(naturalSize.height * session.image.scale);
+	const hasViewport = $derived(viewportSize.width > 0 && viewportSize.height > 0);
+	const stageScale = $derived(
+		session.image.mode === 'fit' && !hasViewport ? 0 : session.image.scale,
+	);
+	const stageWidth = $derived(naturalSize.width * stageScale);
+	const stageHeight = $derived(naturalSize.height * stageScale);
 	const canvasWidth = $derived(Math.max(viewportSize.width, stageWidth + VIEWPORT_PADDING * 2));
 	const canvasHeight = $derived(Math.max(viewportSize.height, stageHeight + VIEWPORT_PADDING * 2));
 	const stageLeft = $derived((canvasWidth - stageWidth) / 2);
@@ -43,18 +47,6 @@
 		if (zoomFrame !== null) cancelAnimationFrame(zoomFrame);
 		zoomFrame = null;
 		pendingZoomAnchor = null;
-	}
-
-	function updateNaturalSize(): boolean {
-		if (!imageElement || imageElement.naturalWidth <= 0 || imageElement.naturalHeight <= 0) {
-			return false;
-		}
-		const width = imageElement.naturalWidth;
-		const height = imageElement.naturalHeight;
-		if (naturalSize.width !== width || naturalSize.height !== height) {
-			naturalSize = { width, height };
-		}
-		return true;
 	}
 
 	function scheduleScrollRelease(): void {
@@ -82,19 +74,18 @@
 
 	function fitToWindow(): void {
 		const viewport = viewportElement;
-		if (!viewport || !viewportSize.width || !viewportSize.height || !updateNaturalSize()) return;
 		cancelPendingManualZoom();
-		const scale = calculateFitScale({
+		session.image.mode = 'fit';
+		session.image.scrollLeft = 0;
+		session.image.scrollTop = 0;
+		if (!viewport || !hasViewport || !naturalSize.width || !naturalSize.height) return;
+		session.image.scale = calculateFitScale({
 			viewport: viewportSize,
 			content: naturalSize,
 			padding: VIEWPORT_PADDING,
 			minScale: ZOOM_MIN,
 			maxScale: ZOOM_MAX,
 		});
-		session.image.mode = 'fit';
-		session.image.scale = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, scale));
-		session.image.scrollLeft = 0;
-		session.image.scrollTop = 0;
 		correctingScroll = true;
 		viewport.scrollLeft = 0;
 		viewport.scrollTop = 0;
@@ -141,8 +132,10 @@
 	}
 
 	function handleImageLoad(): void {
+		if (!imageElement) return;
+		naturalSize = { width: imageElement.naturalWidth, height: imageElement.naturalHeight };
 		if (session.image.mode === 'fit') fitToWindow();
-		else if (updateNaturalSize()) scheduleSavedViewportRestore();
+		else scheduleSavedViewportRestore();
 	}
 
 	function handleWheel(event: WheelEvent): void {
