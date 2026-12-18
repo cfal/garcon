@@ -3,7 +3,7 @@ import { access, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, wr
 import { existsSync } from 'node:fs';
 import * as filesystem from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { delimiter, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../support/tcp-link-proxy.js';
@@ -398,6 +398,12 @@ describe('integration support contracts', () => {
     } finally {
       create.mockRestore();
     }
+  });
+
+  test('inherited fixture paths cannot start the pinned OpenCode service outside its supervisor', () => {
+    const pinned = dirname(OPENCODE_BINARY);
+    const PATH = ['/fixture/bin', pinned, '/usr/bin', pinned].join(delimiter);
+    expect(isolatedEnvironment('/synthetic', { PATH }).PATH).toBe(['/fixture/bin', '/usr/bin'].join(delimiter));
   });
 
   test('browser fixtures enable phase diagnostics and retain them across process log rollover', () => {

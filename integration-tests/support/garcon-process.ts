@@ -1,10 +1,11 @@
 import { mkdir } from 'node:fs/promises';
 import { createConnection } from 'node:net';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { BoundedLog } from './bounded-log.js';
 import { Deferred, withTimeout } from './deferred.js';
 import { fixtureAuthToken, prepareFixtureAuth } from './fixture-auth.js';
 import { linuxUptimeTicks } from './fixture-strays.js';
+import { PINNED_AGENT_BIN_DIR } from './pinned-agent-binaries.js';
 import { managedLocalWorkers } from './process-probes.js';
 import { recordSuiteLaunch } from './suite-launch-evidence.js';
 import { requireRustTestBinary } from './rust-test-binary.js';
@@ -87,12 +88,13 @@ export function isolatedEnvironment(
     XDG_CONFIG_HOME: `${homeDir}/.config`,
     XDG_DATA_HOME: `${homeDir}/.local/share`,
     TMPDIR: join(homeDir, 'tmp'),
-    PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
     NO_COLOR: '1',
     ...(process.env.LANG ? { LANG: process.env.LANG } : {}),
     ...(process.env.LC_ALL ? { LC_ALL: process.env.LC_ALL } : {}),
     ...(process.env.TZ ? { TZ: process.env.TZ } : {}),
     ...overrides,
+    PATH: overrides.PATH?.split(delimiter).filter(entry => entry !== PINNED_AGENT_BIN_DIR).join(delimiter)
+      ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
   };
 }
 
