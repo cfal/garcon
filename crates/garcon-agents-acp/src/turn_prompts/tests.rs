@@ -445,542 +445,500 @@ fn recorded_acp_turn_prompt_scripts_match() {
 }
 
 async fn delivery_events(steps: Value) -> Value {
-    let steps = steps.as_array().cloned().unwrap_or_default();
-    timeout(
-        Duration::from_secs(1),
-        script_steps(Script::delivery(), &steps),
-    )
-    .await
-    .expect("the delivery script settles")
+    let steps = steps.as_array().unwrap();
+    LocalSet::new()
+        .run_until(timeout(
+            Duration::from_secs(1),
+            script_steps(Script::delivery(), steps),
+        ))
+        .await
+        .expect("the delivery script settles")
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_delivery_echo_confirms_once_and_a_marked_reply_adds_no_boundary() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 42],
-                ["sent", 1],
-                ["echo", 42],
-                ["snapshot"],
-                ["reply", 0, "end_turn"],
-                ["reply", 1, "end_turn", "absorbed"],
-                ["snapshot"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "echo", "consumed": true},
-                    {"event": "decision", "result": {"kind": "accepted"}},
-                    {"event": "snapshot", "closed": false, "awaitingLateReply": false},
-                    {"event": "boundary", "failure": null},
-                    {"event": "drained"},
-                    {"event": "snapshot", "closed": true, "awaitingLateReply": false},
-                ])
-            );
-        })
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 42],
+        ["sent", 1],
+        ["echo", 42],
+        ["snapshot"],
+        ["reply", 0, "end_turn"],
+        ["reply", 1, "end_turn", "absorbed"],
+        ["snapshot"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "echo", "consumed": true},
+            {"event": "decision", "result": {"kind": "accepted"}},
+            {"event": "snapshot", "closed": false, "awaitingLateReply": false},
+            {"event": "boundary", "failure": null},
+            {"event": "drained"},
+            {"event": "snapshot", "closed": true, "awaitingLateReply": false},
+        ])
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_or_contradictory_reply_after_echo_fails_the_run_without_a_second_boundary() {
+    for (reply, failure) in [
+        (json!(["plain-error", 1, "Disconnected"]), "Disconnected"),
+        (json!(["rpc-error", 1, -32603, "Failed"]), "Failed"),
+        (json!(["reply", 1, "cancelled", "dropped"]), CONTRADICTORY),
+    ] {
+        let events = delivery_events(json!([
+            ["run"],
+            ["steer", 1000],
+            ["id", 1, 42],
+            ["sent", 1],
+            ["echo", 42],
+            ["reply", 0, "end_turn"],
+            reply,
+        ]))
         .await;
+        assert_eq!(
+            events,
+            json!([
+                {"event": "echo", "consumed": true},
+                {"event": "decision", "result": {"kind": "accepted"}},
+                {"event": "boundary", "failure": null},
+                {"event": "drained", "error": failure},
+            ])
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_echo_for_a_settled_steer_is_consumed_and_a_foreign_one_is_not() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 42],
-                ["reply", 0, "end_turn"],
-                ["reply", 1, "end_turn", "absorbed"],
-                ["echo", 42],
-                ["echo", 43],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "boundary", "failure": null},
-                    {"event": "decision", "result": {"kind": "accepted"}},
-                    {"event": "drained"},
-                    {"event": "echo", "consumed": true},
-                    {"event": "echo", "consumed": false},
-                ])
-            );
-        })
-        .await;
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 42],
+        ["reply", 0, "end_turn"],
+        ["reply", 1, "end_turn", "absorbed"],
+        ["echo", 42],
+        ["echo", 43],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "boundary", "failure": null},
+            {"event": "decision", "result": {"kind": "accepted"}},
+            {"event": "drained"},
+            {"event": "echo", "consumed": true},
+            {"event": "echo", "consumed": false},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn two_delivered_steers_are_each_confirmed_by_their_own_wire_request() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 10],
-                ["sent", 1],
-                ["steer", 1000],
-                ["id", 2, 11],
-                ["sent", 2],
-                ["snapshot"],
-                ["echo", 11],
-                ["echo", 10],
-                ["reply", 0, "end_turn"],
-                ["reply", 1, "end_turn", "absorbed"],
-                ["reply", 2, "end_turn", "absorbed"],
-                ["snapshot"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "snapshot", "closed": false, "awaitingLateReply": false},
-                    {"event": "echo", "consumed": true},
-                    {"event": "decision", "result": {"kind": "accepted"}},
-                    {"event": "echo", "consumed": true},
-                    {"event": "decision", "result": {"kind": "accepted"}},
-                    {"event": "boundary", "failure": null},
-                    {"event": "drained"},
-                    {"event": "snapshot", "closed": true, "awaitingLateReply": false},
-                ])
-            );
-        })
-        .await;
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 10],
+        ["sent", 1],
+        ["steer", 1000],
+        ["id", 2, 11],
+        ["sent", 2],
+        ["snapshot"],
+        ["echo", 11],
+        ["echo", 10],
+        ["reply", 0, "end_turn"],
+        ["reply", 1, "end_turn", "absorbed"],
+        ["reply", 2, "end_turn", "absorbed"],
+        ["snapshot"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "snapshot", "closed": false, "awaitingLateReply": false},
+            {"event": "echo", "consumed": true},
+            {"event": "decision", "result": {"kind": "accepted"}},
+            {"event": "echo", "consumed": true},
+            {"event": "decision", "result": {"kind": "accepted"}},
+            {"event": "boundary", "failure": null},
+            {"event": "drained"},
+            {"event": "snapshot", "closed": true, "awaitingLateReply": false},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_absorbed_terminal_reply_confirms_a_steer_that_was_never_echoed() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 7],
-                ["sent", 1],
-                ["reply", 0, "end_turn"],
-                ["reply", 1, "end_turn", "absorbed"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "boundary", "failure": null},
-                    {"event": "decision", "result": {"kind": "accepted"}},
-                    {"event": "drained"},
-                ])
-            );
-        })
-        .await;
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 7],
+        ["sent", 1],
+        ["reply", 0, "end_turn"],
+        ["reply", 1, "end_turn", "absorbed"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "boundary", "failure": null},
+            {"event": "decision", "result": {"kind": "accepted"}},
+            {"event": "drained"},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_delivery_timeout_is_unknown_until_a_late_echo_restores_steering() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 12],
-                ["id", 1, 5],
-                ["sent", 1],
-                ["tick", 11],
-                ["snapshot"],
-                ["tick", 1],
-                ["snapshot"],
-                ["echo", 5],
-                ["snapshot"],
-                ["reply", 0, "cancelled"],
-                ["reply", 1, "cancelled", "absorbed"],
-                ["snapshot"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "snapshot", "closed": false, "awaitingLateReply": false},
-                    {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "The agent did not confirm the steering input within 12ms"}},
-                    {"event": "snapshot", "closed": false, "awaitingLateReply": true},
-                    {"event": "steerable"},
-                    {"event": "echo", "consumed": true},
-                    {"event": "snapshot", "closed": false, "awaitingLateReply": false},
-                    {"event": "boundary", "failure": null},
-                    {"event": "drained"},
-                    {"event": "snapshot", "closed": true, "awaitingLateReply": false},
-                ])
-            );
-        })
-        .await;
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 12],
+        ["id", 1, 5],
+        ["sent", 1],
+        ["tick", 11],
+        ["snapshot"],
+        ["tick", 1],
+        ["snapshot"],
+        ["echo", 5],
+        ["snapshot"],
+        ["reply", 0, "cancelled"],
+        ["reply", 1, "cancelled", "absorbed"],
+        ["snapshot"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "snapshot", "closed": false, "awaitingLateReply": false},
+            {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "The agent did not confirm the steering input within 12ms"}},
+            {"event": "snapshot", "closed": false, "awaitingLateReply": true},
+            {"event": "steerable"},
+            {"event": "echo", "consumed": true},
+            {"event": "snapshot", "closed": false, "awaitingLateReply": false},
+            {"event": "boundary", "failure": null},
+            {"event": "drained"},
+            {"event": "snapshot", "closed": true, "awaitingLateReply": false},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_refused_steer_is_rejected_without_a_boundary_or_the_turn_failure() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 3],
-                ["sent", 1],
-                ["failure", "Model overloaded"],
-                ["rpc-error", 1, -32600, "Steering queue is full"],
-                ["snapshot"],
-                ["reply", 0, "end_turn"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "decision", "result": {"kind": "rejected", "reason": "provider-rejected", "message": "Steering queue is full"}},
-                    {"event": "snapshot", "closed": false, "awaitingLateReply": false},
-                    {"event": "boundary", "failure": "Model overloaded"},
-                    {"event": "drained", "error": "Model overloaded"},
-                ])
-            );
-        })
-        .await;
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 3],
+        ["sent", 1],
+        ["failure", "Model overloaded"],
+        ["rpc-error", 1, -32600, "Steering queue is full"],
+        ["snapshot"],
+        ["reply", 0, "end_turn"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "decision", "result": {"kind": "rejected", "reason": "provider-rejected", "message": "Steering queue is full"}},
+            {"event": "snapshot", "closed": false, "awaitingLateReply": false},
+            {"event": "boundary", "failure": "Model overloaded"},
+            {"event": "drained", "error": "Model overloaded"},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_cancelled_turn_reports_its_queued_steer_as_not_delivered() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 9],
-                ["sent", 1],
-                ["reply", 0, "cancelled"],
-                ["reply", 1, "cancelled", "dropped"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "boundary", "failure": null},
-                    {"event": "decision", "result": {"kind": "failed", "outcome": "not-sent", "message": "The turn ended before the agent took the steering input"}},
-                    {"event": "drained"},
-                ])
-            );
-        })
-        .await;
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 9],
+        ["sent", 1],
+        ["reply", 0, "cancelled"],
+        ["reply", 1, "cancelled", "dropped"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "boundary", "failure": null},
+            {"event": "decision", "result": {"kind": "failed", "outcome": "not-sent", "message": "The turn ended before the agent took the steering input"}},
+            {"event": "drained"},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_unmarked_cancelled_late_steer_is_not_delivered() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 9],
-                ["sent", 1],
-                ["reply", 0, "cancelled"],
-                ["reply", 1, "cancelled"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "boundary", "failure": null},
-                    {"event": "decision", "result": {"kind": "failed", "outcome": "not-sent", "message": "The turn ended before the agent took the steering input"}},
-                    {"event": "drained"},
-                ])
-            );
-        })
-        .await;
+async fn cancellation_of_an_unmarked_late_prompt_does_not_prove_non_delivery() {
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 9],
+        ["sent", 1],
+        ["reply", 0, "end_turn"],
+        ["reply", 1, "cancelled"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "boundary", "failure": null},
+            {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": UNCONFIRMED}},
+            {"event": "drained"},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn marked_delivery_outcomes_do_not_fail_the_original_turn() {
-    LocalSet::new()
-        .run_until(async {
-            let absorbed = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 9],
-                ["sent", 1],
-                ["reply", 0, "end_turn"],
-                ["reply", 1, "refusal", "absorbed"],
-            ]))
-            .await;
-            assert_eq!(
-                absorbed,
-                json!([
-                    {"event": "boundary", "failure": null},
-                    {"event": "decision", "result": {"kind": "accepted"}},
-                    {"event": "drained"},
-                ])
-            );
-            let dropped = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 9],
-                ["sent", 1],
-                ["reply", 0, "end_turn"],
-                ["reply", 1, "refusal", "dropped"],
-            ]))
-            .await;
-            assert_eq!(
-                dropped,
-                json!([
-                    {"event": "boundary", "failure": null},
-                    {"event": "decision", "result": {"kind": "failed", "outcome": "not-sent", "message": "The turn ended before the agent took the steering input"}},
-                    {"event": "drained"},
-                ])
-            );
-        })
-        .await;
+    let absorbed = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 9],
+        ["sent", 1],
+        ["reply", 0, "end_turn"],
+        ["reply", 1, "refusal", "absorbed"],
+    ]))
+    .await;
+    assert_eq!(
+        absorbed,
+        json!([
+            {"event": "boundary", "failure": null},
+            {"event": "decision", "result": {"kind": "accepted"}},
+            {"event": "drained"},
+        ])
+    );
+    let dropped = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 9],
+        ["sent", 1],
+        ["reply", 0, "end_turn"],
+        ["reply", 1, "refusal", "dropped"],
+    ]))
+    .await;
+    assert_eq!(
+        dropped,
+        json!([
+            {"event": "boundary", "failure": null},
+            {"event": "decision", "result": {"kind": "failed", "outcome": "not-sent", "message": "The turn ended before the agent took the steering input"}},
+            {"event": "drained"},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_late_unmarked_error_fails_the_run_once() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 9],
-                ["sent", 1],
-                ["reply", 0, "end_turn"],
-                ["plain-error", 1, "Late native failure"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "boundary", "failure": null},
-                    {"event": "boundary", "failure": "Late native failure"},
-                    {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Late native failure"}},
-                    {"event": "drained", "error": "Late native failure"},
-                ])
-            );
-        })
-        .await;
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 9],
+        ["sent", 1],
+        ["reply", 0, "end_turn"],
+        ["plain-error", 1, "Late native failure"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "boundary", "failure": null},
+            {"event": "boundary", "failure": "Late native failure"},
+            {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Late native failure"}},
+            {"event": "drained", "error": "Late native failure"},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_late_unmarked_terminal_refusal_fails_the_run_once() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 9],
-                ["sent", 1],
-                ["reply", 0, "end_turn"],
-                ["reply", 1, "refusal"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "boundary", "failure": null},
-                    {"event": "boundary", "failure": "Terminal refusal"},
-                    {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Terminal refusal"}},
-                    {"event": "drained", "error": "Terminal refusal"},
-                ])
-            );
-        })
-        .await;
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 9],
+        ["sent", 1],
+        ["reply", 0, "end_turn"],
+        ["reply", 1, "refusal"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "boundary", "failure": null},
+            {"event": "boundary", "failure": "Terminal refusal"},
+            {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Terminal refusal"}},
+            {"event": "drained", "error": "Terminal refusal"},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_late_boundary_exception_fails_the_run_without_a_second_boundary() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 9],
-                ["sent", 1],
-                ["reply", 0, "end_turn"],
-                ["boundary-error", "Synthetic sink failure"],
-                ["reply", 1, "end_turn"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "boundary", "failure": null},
-                    {"event": "boundary", "failure": null},
-                    {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Synthetic sink failure"}},
-                    {"event": "drained", "error": "Synthetic sink failure"},
-                ])
-            );
-        })
-        .await;
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 9],
+        ["sent", 1],
+        ["reply", 0, "end_turn"],
+        ["boundary-error", "Synthetic sink failure"],
+        ["reply", 1, "end_turn"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "boundary", "failure": null},
+            {"event": "boundary", "failure": null},
+            {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Synthetic sink failure"}},
+            {"event": "drained", "error": "Synthetic sink failure"},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_steer_that_started_an_ordinary_native_turn_is_accounted_without_absorption() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 4],
-                ["sent", 1],
-                ["reply", 0, "end_turn"],
-                ["snapshot"],
-                ["reply", 1, "end_turn"],
-                ["snapshot"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "boundary", "failure": null},
-                    {"event": "snapshot", "closed": false, "awaitingLateReply": false},
-                    {"event": "boundary", "failure": null},
-                    {"event": "decision", "result": {"kind": "accepted"}},
-                    {"event": "drained"},
-                    {"event": "snapshot", "closed": true, "awaitingLateReply": false},
-                ])
-            );
-        })
-        .await;
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 4],
+        ["sent", 1],
+        ["reply", 0, "end_turn"],
+        ["snapshot"],
+        ["reply", 1, "end_turn"],
+        ["snapshot"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "boundary", "failure": null},
+            {"event": "snapshot", "closed": false, "awaitingLateReply": false},
+            {"event": "boundary", "failure": null},
+            {"event": "decision", "result": {"kind": "accepted"}},
+            {"event": "drained"},
+            {"event": "snapshot", "closed": true, "awaitingLateReply": false},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_unmarked_reply_while_the_turn_still_runs_is_unknown() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 4],
-                ["sent", 1],
-                ["reply", 1, "end_turn"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "The agent gave conflicting evidence about the steering input"}},
-                ])
-            );
-        })
-        .await;
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 4],
+        ["sent", 1],
+        ["reply", 1, "end_turn"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "The agent gave conflicting evidence about the steering input"}},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_unclassified_rpc_failure_after_a_write_is_unknown_while_the_turn_runs() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 12],
-                ["sent", 1],
-                ["rpc-error", 1, -32603, "Model unavailable"],
-                ["reply", 0, "end_turn"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Model unavailable"}},
-                    {"event": "boundary", "failure": null},
-                    {"event": "drained"},
-                ])
-            );
-        })
-        .await;
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 12],
+        ["sent", 1],
+        ["rpc-error", 1, -32603, "Model unavailable"],
+        ["reply", 0, "end_turn"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Model unavailable"}},
+            {"event": "boundary", "failure": null},
+            {"event": "drained"},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_steer_whose_turn_failed_after_the_write_is_unknown() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 12],
-                ["sent", 1],
-                ["rpc-error", 0, -32603, "Model unavailable"],
-                ["rpc-error", 1, -32603, "Model unavailable"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "boundary", "failure": "Model unavailable"},
-                    {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Model unavailable"}},
-                    {"event": "drained", "error": "Model unavailable"},
-                ])
-            );
-        })
-        .await;
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 12],
+        ["sent", 1],
+        ["rpc-error", 0, -32603, "Model unavailable"],
+        ["rpc-error", 1, -32603, "Model unavailable"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "boundary", "failure": "Model unavailable"},
+            {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Model unavailable"}},
+            {"event": "drained", "error": "Model unavailable"},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_steer_that_never_left_or_was_refused_mid_turn_is_not_delivered() {
-    LocalSet::new()
-        .run_until(async {
-            let unwritten = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 8],
-                ["plain-error", 1, "ACP transport stdin is unavailable"],
-                ["reply", 0, "end_turn"],
-            ]))
-            .await;
-            assert_eq!(
-                unwritten,
-                json!([
-                    {"event": "decision", "result": {"kind": "failed", "outcome": "not-sent", "message": "ACP transport stdin is unavailable"}},
-                    {"event": "boundary", "failure": null},
-                    {"event": "drained"},
-                ])
-            );
-            let refused = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 8],
-                ["sent", 1],
-                ["rpc-error", 1, -32602, "Session is not active"],
-                ["reply", 0, "end_turn"],
-            ]))
-            .await;
-            assert_eq!(
-                refused,
-                json!([
-                    {"event": "decision", "result": {"kind": "failed", "outcome": "not-sent", "message": "Session is not active"}},
-                    {"event": "boundary", "failure": null},
-                    {"event": "drained"},
-                ])
-            );
-        })
-        .await;
+    let unwritten = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 8],
+        ["plain-error", 1, "ACP transport stdin is unavailable"],
+        ["reply", 0, "end_turn"],
+    ]))
+    .await;
+    assert_eq!(
+        unwritten,
+        json!([
+            {"event": "decision", "result": {"kind": "failed", "outcome": "not-sent", "message": "ACP transport stdin is unavailable"}},
+            {"event": "boundary", "failure": null},
+            {"event": "drained"},
+        ])
+    );
+    let refused = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 8],
+        ["sent", 1],
+        ["rpc-error", 1, -32602, "Session is not active"],
+        ["reply", 0, "end_turn"],
+    ]))
+    .await;
+    assert_eq!(
+        refused,
+        json!([
+            {"event": "decision", "result": {"kind": "failed", "outcome": "not-sent", "message": "Session is not active"}},
+            {"event": "boundary", "failure": null},
+            {"event": "drained"},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn retiring_the_transport_settles_a_written_steer_as_unknown() {
-    LocalSet::new()
-        .run_until(async {
-            let events = delivery_events(json!([
-                ["run"],
-                ["steer", 1000],
-                ["id", 1, 6],
-                ["sent", 1],
-                ["reject", 0, "ACP transport closed"],
-                ["reject", 1, "ACP transport closed"],
-                ["snapshot"],
-            ]))
-            .await;
-            assert_eq!(
-                events,
-                json!([
-                    {"event": "boundary", "failure": "ACP transport closed"},
-                    {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "ACP transport closed"}},
-                    {"event": "drained", "error": "ACP transport closed"},
-                    {"event": "snapshot", "closed": true, "awaitingLateReply": false},
-                ])
-            );
-        })
-        .await;
+    let events = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 6],
+        ["sent", 1],
+        ["reject", 0, "ACP transport closed"],
+        ["reject", 1, "ACP transport closed"],
+        ["snapshot"],
+    ]))
+    .await;
+    assert_eq!(
+        events,
+        json!([
+            {"event": "boundary", "failure": "ACP transport closed"},
+            {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "ACP transport closed"}},
+            {"event": "drained", "error": "ACP transport closed"},
+            {"event": "snapshot", "closed": true, "awaitingLateReply": false},
+        ])
+    );
 }
 
 #[tokio::test(start_paused = true)]

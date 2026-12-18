@@ -20,7 +20,7 @@ use tokio::time::timeout;
 
 use super::*;
 use crate::errors::AcpRpcError;
-use crate::event_converter::AcpSessionUpdateContext;
+use crate::event_converter::{AcpRuntimeBoundary, AcpSessionUpdateContext};
 use crate::policy::{AcpSteerDelivery, AcpSteerRefusal, AcpTurnSteering};
 use crate::protocol::{AcpJsonRpcId, AcpSessionPromptResult};
 use crate::testing::{Deferred, FakeAcpControl, FakeAcpProcess};
@@ -59,6 +59,17 @@ impl AcpEventConverter for Converter {
                 .entry(context.session_id.clone())
                 .or_default()
                 .push_str(text);
+        }
+        Vec::new()
+    }
+
+    fn flush_pending(
+        &self,
+        context: &AcpSessionUpdateContext,
+        boundary: &AcpRuntimeBoundary,
+    ) -> Vec<ChatMessage> {
+        if *boundary == AcpRuntimeBoundary::SteeringDelivery {
+            return self.end_turn(&context.session_id, context);
         }
         Vec::new()
     }
@@ -365,6 +376,14 @@ async fn delivery_steering_ignores_foreign_echoes_and_publishes_one_terminal() {
         assert!(futures::poll!(steering.as_mut()).is_pending());
         let steer = peer_request(&peer, 4).await;
         assert_eq!(steer["params"]["_meta"], json!({"synthetic": {"steer": true}}));
+        peer.write_stdout_line(&json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": "native-1",
+                "update": {"sessionUpdate": "agent_message_chunk", "content": "Before steering"}
+            }
+        }));
         for session_id in ["other-session", "native-1"] {
             peer.write_stdout_line(&json!({
                 "jsonrpc": "2.0",
@@ -382,6 +401,11 @@ async fn delivery_steering_ignores_foreign_echoes_and_publishes_one_terminal() {
             }
         }
         assert!(matches!(steering.await.unwrap(), AgentSteerResult::Accepted));
+        let Ok(AgentRuntimeEvent::Rows { rows }) = received.try_recv() else {
+            panic!("expected buffered output at the matching steering echo")
+        };
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(&rows[0].message, ChatMessage::Assistant(answer) if answer.content == "Before steering"));
         assert!(received.try_recv().is_err(), "the steering echo became a row");
 
         peer.write_stdout_line(&json!({
@@ -397,6 +421,7 @@ async fn delivery_steering_ignores_foreign_echoes_and_publishes_one_terminal() {
             panic!("expected the original answer")
         };
         assert_eq!(rows.len(), 1);
+        assert!(matches!(&rows[0].message, ChatMessage::Assistant(answer) if answer.content == "Synthetic answer"));
         assert!(received.try_recv().is_err(), "the run ended before its steer");
         respond_to_prompt(
             &peer,

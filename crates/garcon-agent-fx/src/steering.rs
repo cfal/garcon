@@ -20,8 +20,9 @@ impl AcpTurnSteering for FxSteering {
         params.insert("_meta".to_owned(), json!({"fx": {"steer": true}}));
     }
 
-    fn echoed_request(&self, update: &Map<String, Value>) -> Option<AcpJsonRpcId> {
-        if update.get("update")?.get("sessionUpdate")?.as_str()? != "user_message_chunk" {
+    fn echoed_request(&self, params: &Map<String, Value>) -> Option<AcpJsonRpcId> {
+        let update = params.get("update")?;
+        if update.get("sessionUpdate")?.as_str()? != "user_message_chunk" {
             return None;
         }
         AcpJsonRpcId::of(
@@ -106,9 +107,9 @@ mod tests {
                 "sessionId": "native-1",
                 "update": {
                     "sessionUpdate": "user_message_chunk",
-                    "content": {"type": "text", "text": "Synthetic steering"}
-                },
-                "_meta": {"fx": {"steering": steering_meta}}
+                    "content": {"type": "text", "text": "Synthetic steering"},
+                    "_meta": {"fx": {"steering": steering_meta}}
+                }
             });
             update
                 .as_object()
@@ -132,13 +133,19 @@ mod tests {
             json!({"_meta": {"fx": {"historyNewestEnd": true}}}),
             json!({"_meta": {"fx": {"steering": {"other": 1}}}}),
             json!({
-                "update": {"sessionUpdate": "agent_message_chunk"},
+                "update": {"sessionUpdate": "user_message_chunk"},
                 "_meta": {"fx": {"steering": {"requestId": 42}}}
             }),
             json!({
-                "update": {"sessionUpdate": "tool_call"},
-                "_meta": {"fx": {"steering": {"requestId": 42}}}
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "_meta": {"fx": {"steering": {"requestId": 42}}}
+                }
             }),
+            json!({"update": {
+                "sessionUpdate": "tool_call",
+                "_meta": {"fx": {"steering": {"requestId": 42}}}
+            }}),
         ] {
             assert_eq!(
                 update

@@ -543,6 +543,7 @@ impl AcpAgentRuntime {
         session.borrow_mut().last_activity_at = self.0.clock.now_ms();
         let prompts = turn.borrow().prompts.clone();
         if prompts.observe_delivery(params) {
+            self.flush_before_runtime_row(session, turn, AcpRuntimeBoundary::SteeringDelivery);
             return;
         }
         let context = self.session_update_context(session);

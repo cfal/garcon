@@ -241,7 +241,9 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
             return Vec::new();
         };
         let id = match boundary {
-            AcpRuntimeBoundary::Stderr => return emit_deferred(session, &context.timestamp, None),
+            AcpRuntimeBoundary::Stderr | AcpRuntimeBoundary::SteeringDelivery => {
+                return emit_deferred(session, &context.timestamp, None);
+            }
             AcpRuntimeBoundary::PermissionRequest { tool_call_id }
             | AcpRuntimeBoundary::PermissionSettlement { tool_call_id } => tool_call_id,
         };
