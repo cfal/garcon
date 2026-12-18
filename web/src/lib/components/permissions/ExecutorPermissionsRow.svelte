@@ -68,7 +68,6 @@
 	const scopeOptions = cliScopeOptions();
 
 	let draft = $state.raw<RowDraft | null>(null);
-	let reviewedRevision = $state<string | null>(null);
 	let expanded = $state(false);
 	let epoch = $state(0);
 	let confirmation = $state.raw<CliAccessWidening | null>(null);
@@ -112,15 +111,7 @@
 	const baselineGroups = $derived(
 		cliPermissionGroups(
 			'custom',
-			sparseCliRules(
-				draft
-					? draft.base.cliPermissions.mode === 'custom'
-						? draft.base.cliPermissions.rules
-						: undefined
-					: snapshot?.cliPermissions.mode === 'custom'
-						? snapshot.cliPermissions.rules
-						: undefined,
-			),
+			draft ? createDraft(draft.base).rules : savedCustomRules,
 			workspace.cliDefaults,
 		),
 	);
@@ -128,13 +119,10 @@
 		`${row.executorId}:${draft?.base.policyRevision ?? snapshot?.policyRevision ?? 'none'}:${epoch}`,
 	);
 	const dirty = $derived(draft !== null && !sameDraft(draft));
-	const reviewNeeded = $derived(
-		row.conflict !== null ||
-			(draft !== null &&
-				dirty &&
-				snapshot !== null &&
-				snapshot.policyRevision !== reviewedRevision),
+	const baseChanged = $derived(
+		draft !== null && snapshot !== null && snapshot.policyRevision !== draft.base.policyRevision,
 	);
+	const reviewNeeded = $derived(row.conflict !== null || (dirty && baseChanged));
 	const reviewPolicy = $derived(row.conflict?.current ?? snapshot);
 	type Decisions = Partial<Record<CliPermissionKey | 'mode', string>>;
 	let review = $derived({ draft, policy: reviewPolicy, decisions: {} as Decisions });
@@ -218,6 +206,10 @@
 		};
 	});
 
+	$effect.pre(() => {
+		if (baseChanged && !dirty && !reviewNeeded) draft = null;
+	});
+
 	$effect(() => {
 		onDirtyChange(dirty);
 	});
@@ -273,7 +265,6 @@
 		if (!base) return null;
 		const created = createDraft(base);
 		draft = created;
-		reviewedRevision = base.policyRevision;
 		return created;
 	}
 
@@ -348,7 +339,6 @@
 	function cancelDraft(): void {
 		if (row.saving || submitting) return;
 		draft = null;
-		reviewedRevision = null;
 		confirmation = null;
 		actionError = null;
 		epoch += 1;
@@ -435,12 +425,9 @@
 
 	function acceptReview(): void {
 		if (!canAcceptReview) return;
-		const nextBase = row.conflict?.current ?? snapshot;
-		if (!nextBase) return;
 		const rebased = merge?.merged;
 		if (row.conflict && !session.acceptReview(row.executorId)) return;
 		if (rebased) draft = rebased;
-		reviewedRevision = nextBase.policyRevision;
 		confirmation = null;
 		actionError = null;
 		epoch += 1;
@@ -533,7 +520,6 @@
 		submitting = false;
 		if (outcome.kind === 'saved') {
 			draft = null;
-			reviewedRevision = null;
 			confirmation = null;
 			epoch += 1;
 			void tick().then(() => toggleButton?.focus());
