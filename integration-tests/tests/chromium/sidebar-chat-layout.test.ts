@@ -7,6 +7,7 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { createSidebarDelegationFixture } from '../../support/sidebar-delegation-fixture.js';
 import { parseChatListResponse } from '../../../contract/chat-list.js';
+import { chatIdFromTimestamp } from '../../../contract/chat-id.js';
 
 async function openSidebar(page: Page): Promise<void> {
   const mobile = page.viewportSize()!.width <= 768;
@@ -229,6 +230,39 @@ test('chats align with the innermost chevron and inherited groups only indent de
         await mkdir(artifacts, { recursive: true });
         await page.screenshot({ path: join(artifacts, `sidebar-inherited-${mixed ? 'mixed' : 'same'}-${width}.png`) });
       }
+    }
+    assertNoBrowserErrors();
+  });
+}, 120_000);
+
+test('hidden inactive delegates do not add a redundant activity header', async () => {
+  await withChromiumFixture('sidebar-listed-delegates', async ({ page, integration, assertNoBrowserErrors }) => {
+    const { a, a1, b, b1 } = await createSidebarDelegationFixture(integration);
+    const snapshot = await integration.client.listChats();
+    const oldTime = Date.now() - 7 * 86_400_000;
+    const old = chatIdFromTimestamp(oldTime, 0);
+    const timestamp = new Date(oldTime).toISOString();
+    const child = snapshot.sessions.find(chat => chat.id === a1)!;
+    const sessions = [
+      ...snapshot.sessions.map(chat => ({ ...chat, isUnread: chat.parentChatId !== null })),
+      { ...child, id: old, parentChatId: b, title: 'Old task', isUnread: false,
+        activity: { createdAt: timestamp, lastActivityAt: timestamp, lastReadAt: timestamp } },
+    ];
+    const response = parseChatListResponse({ ...snapshot, sessions, total: sessions.length });
+    await page.route('**/api/v1/chats', route => route.fulfill({ json: response }));
+    await page.addInitScript(seedLocalSettings, {
+      sidebarNestDelegatedChats: true, sidebarSortMode: 'manual', sidebarHideIdleDelegatedChats: true,
+      sidebarIdleDelegateVisibility: 'unread', sidebarGroupingFields: [{ field: 'activity', enabled: true }],
+    });
+    await page.goto(`${integration.garcon.baseUrl}/chat/${a}`);
+    const row = (id: string) => page.locator(`[data-sidebar-virtual-row="${id}"]`);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await openSidebar(page);
+      await browserExpect(row(old)).toHaveCount(0);
+      await browserExpect(page.locator('[data-sidebar-section-header]')).toHaveCount(1);
+      await browserExpect(row(a1)).toHaveAttribute('data-sidebar-row-depth', '2');
+      await browserExpect(row(b1)).toHaveAttribute('data-sidebar-row-depth', '2');
     }
     assertNoBrowserErrors();
   });
