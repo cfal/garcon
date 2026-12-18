@@ -185,6 +185,7 @@ impl OpenCodeDecisionController {
             self.options.run_automatic_decision(
                 client,
                 route,
+                source.session_id(),
                 permission.request_id,
                 OpenCodeAutomaticDecision::ManualBypass,
             );
@@ -317,7 +318,25 @@ impl OpenCodeDecisionController {
         });
         let reply = permission_reply(decision.allow, decision.always_allow == Some(true));
         let client = (self.options.get_client)().await?;
+        if pending.answer.get() != AnswerState::Answering
+            || !self
+                .pending
+                .borrow()
+                .get(&pending.decision.occurrence_id)
+                .is_some_and(|current| Rc::ptr_eq(&pending, current))
+        {
+            return Err(not_pending().into());
+        }
         let mut body = Map::from_iter([
+            (
+                "sessionID".into(),
+                json!(
+                    pending
+                        .native_session_id
+                        .as_ref()
+                        .unwrap_or(&pending.decision.session_id)
+                ),
+            ),
             (
                 "requestID".to_owned(),
                 Value::from(pending.decision.original_request_id.clone()),

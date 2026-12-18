@@ -17,7 +17,8 @@ use garcon_js::OptionalNullable;
 use super::{request_control::OpenCodeTimeoutError, sdk_result::OpenCodeSdkResultError};
 use crate::errors::error_of;
 
-const DESTINATION_PROJECT_MISMATCH: &str = "Destination directory belongs to another project";
+pub(super) const DESTINATION_PROJECT_MISMATCH: &str =
+    "Destination directory belongs to another project";
 const SESSION_NOT_FOUND_PREFIX: &str = "Session not found:";
 
 #[async_trait(?Send)]

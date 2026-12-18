@@ -1182,7 +1182,7 @@ async fn routes_an_open_code_question_and_retains_its_capability_after_a_failed_
                 &Value::Object(parameters(client, OpenCodeRequest::QuestionReply, 1)),
                 &json!({
                     "requestID": "provider-question-request",
-                    "answers": [["Careful"], ["Unit", "Integration"]],
+                    "sessionID":"session-1","answer":{"q0":"Careful","q1":["Unit","Integration"]},
                 }),
             );
             assert_eq!(called(&[client], OpenCodeRequest::QuestionReject), 0);
@@ -1558,7 +1558,7 @@ async fn routes_a_task_child_question_through_its_exact_parent_operation() {
                     OpenCodeRequest::QuestionReply,
                     0,
                 )),
-                &json!({"requestID": "provider-child-question", "answers": [["Alpha"]]}),
+                &json!({"requestID": "provider-child-question", "sessionID":"session-child","answer":{"q0":"Alpha"}}),
             );
 
             finish(&mut fixture, &events).await;

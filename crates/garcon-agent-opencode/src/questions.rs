@@ -312,6 +312,7 @@ impl OpenCodeQuestionControllerOptions {
         self: &Rc<Self>,
         client: Rc<dyn OpenCodeClient>,
         route: &Route,
+        source_session: &str,
         request_id: String,
         decision: OpenCodeAutomaticDecision,
     ) {
@@ -332,6 +333,7 @@ impl OpenCodeQuestionControllerOptions {
             ),
         };
         let mut body = Map::from_iter([("requestID".to_owned(), Value::String(request_id))]);
+        body.insert("sessionID".into(), json!(source_session));
         if matches!(decision, OpenCodeAutomaticDecision::ManualBypass) {
             body.insert("reply".to_owned(), Value::from("once"));
         }
@@ -385,6 +387,7 @@ pub(crate) enum OpenCodeAutomaticDecision {
 }
 
 struct PendingOpenCodeQuestion {
+    source_session: String,
     decision: PendingOpenCodeDecision,
     questions: Vec<AskUserQuestionPrompt>,
 }
@@ -448,6 +451,7 @@ impl OpenCodeQuestionController {
                 self.options.run_automatic_decision(
                     client,
                     route,
+                    source.session_id(),
                     id.to_owned(),
                     OpenCodeAutomaticDecision::RejectQuestion,
                 );
@@ -459,6 +463,7 @@ impl OpenCodeQuestionController {
         };
         let id = (self.options.new_id)();
         let pending = Rc::new(PendingOpenCodeQuestion {
+            source_session: source.session_id().into(),
             decision: PendingOpenCodeDecision::new(route, id.clone(), request.request_id),
             questions: questions.clone(),
         });
@@ -527,9 +532,37 @@ impl OpenCodeQuestionController {
             "requestID".to_owned(),
             Value::from(request.original_request_id.clone()),
         )]);
+        if !self
+            .pending
+            .borrow()
+            .get(&request.occurrence_id)
+            .is_some_and(|current| Rc::ptr_eq(&pending, current))
+        {
+            return Err(error(
+                "Error",
+                "OpenCode question occurrence is no longer pending",
+            ));
+        }
+        body.insert("sessionID".into(), json!(pending.source_session));
+        if !decision.allow && decision.response.is_none() {
+            body.insert(
+                "message".into(),
+                json!("Garcon could not accept another question"),
+            );
+        }
         let (operation, label, failure) = match response {
             OpenCodeQuestionDecision::Reply { answers } => {
-                body.insert("answers".to_owned(), json!(answers));
+                let answer = Map::from_iter(pending.questions.iter().zip(answers).enumerate().map(
+                    |(i, (question, values))| {
+                        let value = if question.allow_multiple == Some(true) {
+                            json!(values)
+                        } else {
+                            json!(values.first())
+                        };
+                        (format!("q{i}"), value)
+                    },
+                ));
+                body.insert("answer".to_owned(), Value::Object(answer));
                 (
                     OpenCodeRequest::QuestionReply,
                     "OpenCode question reply",

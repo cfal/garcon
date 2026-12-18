@@ -195,12 +195,13 @@ fn parameters(value: Value) -> Map<String, Value> {
 }
 
 #[test]
-fn matches_the_original_sdk_request_bytes() {
+fn matches_the_v2_api_request_bytes() {
     use OpenCodeRequest as Op;
     use garcon_cases::{CaseError, replay, round_tripped, text};
 
     const BASE_URL: &str = "http://127.0.0.1:9911";
     const OPERATIONS: &[OpenCodeRequest] = &[
+        Op::Plugins,
         Op::ConfigProviders,
         Op::ProviderList,
         Op::SessionCreate,
@@ -218,7 +219,9 @@ fn matches_the_original_sdk_request_bytes() {
         Op::PermissionReply,
         Op::QuestionReply,
         Op::QuestionReject,
-        Op::ShowToast,
+        Op::SessionModel,
+        Op::SessionActive,
+        Op::SessionInbox,
     ];
     replay(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/sdk-wire"),
@@ -252,15 +255,19 @@ async fn transport_sends_scoped_prompt_with_encoded_path_and_ordered_body() {
     let (client, received) = serve_once(
         "200 OK",
         Some("application/json"),
-        r#"{"info":{"id":"assistant"}}"#,
+        r#"{"data":{"id":"msg_input","sessionID":"session/a?#%"}}"#,
     )
     .await;
+    let _submission = client
+        .feed
+        .register("session/a?#%", "msg_input", "prt_input", false, None)
+        .unwrap();
     let response = client
-        .request(
+        .exchange(
             OpenCodeRequest::SessionPrompt,
             parameters(json!({
                 "sessionID": "session/a?#%",
-                "parts": [{"type":"text","text":"sample"}],
+                "id":"msg_input", "parts": [{"type":"text","text":"sample"}],
                 "ignored": "not a request field",
                 "variant": "high",
                 "directory": "/repo a",
@@ -273,24 +280,20 @@ async fn transport_sends_scoped_prompt_with_encoded_path_and_ordered_body() {
     let (headers, body) = request.split_once("\r\n\r\n").expect("request framing");
     assert_eq!(
         headers.lines().next(),
-        Some("POST /session/session%2Fa%3F%23%25/message?directory=%2Frepo%20a HTTP/1.1")
+        Some("POST /session/session%2Fa%3F%23%25/prompt HTTP/1.1")
     );
     assert!(
         headers
             .to_ascii_lowercase()
             .contains("content-type: application/json")
     );
-    assert_eq!(
-        body,
-        r#"{"parts":[{"type":"text","text":"sample"}],"variant":"high"}"#
-    );
-    assert_eq!(response["data"]["info"]["id"], "assistant");
+    assert_eq!(body, r#"{"id":"msg_input","text":"sample"}"#);
+    assert_eq!(response["data"]["id"], "msg_input");
     assert_eq!(response["response"]["status"], 200);
 }
 
 #[tokio::test]
-async fn transport_preserves_an_error_body_and_omits_body_and_content_type_for_fork_without_anchor()
-{
+async fn transport_preserves_an_error_body_and_sends_empty_fork_body_at_the_tip() {
     let (client, received) = serve_once(
         "404 Not Found",
         Some("application/json"),
@@ -307,8 +310,12 @@ async fn transport_preserves_an_error_body_and_omits_body_and_content_type_for_f
         .expect("SDK reports the refused response");
     let request = received.await.expect("observed request");
     assert!(request.starts_with("POST /session/source/fork HTTP/1.1\r\n"));
-    assert!(!request.to_ascii_lowercase().contains("content-type:"));
-    assert!(request.ends_with("\r\n\r\n"));
+    assert!(
+        request
+            .to_ascii_lowercase()
+            .contains("content-type: application/json")
+    );
+    assert!(request.ends_with("\r\n\r\n{}"));
     assert_eq!(response["error"]["name"], "NotFoundError");
     assert_eq!(response["error"]["data"]["message"], "session missing");
     assert_eq!(response["response"]["status"], 404);
@@ -333,7 +340,7 @@ async fn transport_rejects_exact_html_content_type_before_decoding() {
         received
             .await
             .expect("observed request")
-            .starts_with("GET /config/providers HTTP/1.1\r\n")
+            .starts_with("GET /plugin HTTP/1.1\r\n")
     );
 }
 
@@ -343,7 +350,7 @@ async fn global_stream_requires_a_subscription_and_preserves_heartbeats() {
         ": comment\n\n",
         "data: {\"id\":\"evt_first\",\"type\":\"server.connected\",\"data\":{\"stream\":\"sub\"}}\n\n",
         ": heartbeat\n\n",
-        "id: wire-id\ndata: {\"type\":\"session.status\",\ndata: \"id\":\"payload-id\",\"data\":{}}\n\n",
+        "id: wire-id\ndata: {\"type\":\"session.status\",\ndata: \"id\":\"payload-id\",\"data\":{\"sessionID\":\"foreign\"}}\n\n",
         "data: {\"type\":\"incomplete\"}",
     );
     let (client, received) = serve_once("200 OK", Some("text/event-stream"), body).await;
@@ -359,14 +366,7 @@ async fn global_stream_requires_a_subscription_and_preserves_heartbeats() {
         events.next().await.unwrap().unwrap().kind,
         "server.heartbeat"
     );
-    let event = events
-        .next()
-        .await
-        .expect("routed event")
-        .expect("session status");
     assert_eq!(connected.get(), 1);
-    assert_eq!(event.kind, "session.status");
-    assert_eq!(event.id.as_deref(), Some("payload-id"));
     assert_eq!(
         events
             .next()
@@ -405,7 +405,7 @@ async fn valid_global_event_before_connected_fails_the_stream() {
             .expect("event error")
             .expect_err("event before connected")
             .to_string(),
-        "OpenCode event stream emitted session.status before server.connected"
+        "Invalid OpenCode server.connected sequence"
     );
     received.await.expect("observed request");
 }
@@ -433,4 +433,24 @@ async fn sdk_preserves_false_blank_line_at_a_crlf_chunk_boundary() {
         r#"{"type":"server.connected"}}"#
     );
     assert!(events.next().await.is_none());
+}
+
+#[test]
+fn permits_only_the_registered_fork_notice_before_the_first_prompt() {
+    let source = json!({"fork":{"sessionID":"ses_parent"}});
+    let notice = json!({"type":"synthetic","id":"msg_fork_notice_ses_child","sessionID":"ses_child","delivery":"steer"});
+    let pending = json!([notice]);
+    assert!(admissible_inbox("ses_child", &source, &pending));
+    assert!(!admissible_inbox("ses_other", &source, &pending));
+    assert!(!admissible_inbox("ses_child", &json!({}), &pending));
+    assert!(!admissible_inbox(
+        "ses_child",
+        &source,
+        &json!([notice,{"type":"user"}])
+    ));
+    assert!(!admissible_inbox(
+        "ses_child",
+        &source,
+        &json!([{"type":"synthetic","id":"msg_recovery"}])
+    ));
 }

@@ -92,6 +92,8 @@ impl OpenCodeRuntime {
                     }
                 };
                 assert_current()?;
+                self.listener.start(scope.directory.clone()).await?;
+                assert_current()?;
                 let control = OpenCodeRequestControl {
                     signal: Some(request.signal),
                     timeout: request
@@ -126,6 +128,7 @@ impl OpenCodeRuntime {
                         json!([{"type": "text", "text": request.prompt}]),
                     );
                     params.insert("tools".to_owned(), json!({"*": false}));
+                    params.insert("permission".into(),json!([{"permission":"*","pattern":"*","action":"deny"}]));
                     if let Some(model) = model {
                         params.insert(
                             "model".to_owned(),

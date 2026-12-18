@@ -513,15 +513,18 @@ fn task_child_session_id(event: &SseEvent) -> Option<String> {
         return None;
     }
     let part = event.property("part");
-    if part["type"].as_str() != Some("tool") || part["tool"].as_str() != Some("task") {
+    if part["type"].as_str() != Some("tool")
+        || !matches!(part["tool"].as_str(), Some("task" | "subagent"))
+    {
         return None;
     }
     let metadata = &part["state"]["metadata"];
     if !metadata.is_object() {
         return None;
     }
-    metadata["sessionId"]
+    metadata["sessionID"]
         .as_str()
+        .or_else(|| metadata["sessionId"].as_str())
         .filter(|session_id| !session_id.is_empty())
         .map(str::to_owned)
 }

@@ -26,6 +26,7 @@ pub mod runtime_types;
 pub mod sdk_client;
 pub mod sdk_result;
 pub mod server_instance;
+mod session_feed;
 pub mod sse_events;
 pub mod steering;
 pub mod thinking_variant;
