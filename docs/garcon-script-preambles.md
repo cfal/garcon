@@ -167,8 +167,11 @@ requires the user's selection or a standing instruction and remains subject to
 approval.
 
 The calls start in sequence and work can overlap. The receipt lists roles
-and accepted turns in the same order. Match the single later aggregate by
-`watch_id`. Check each status, `best_effort` and, if requested, `archive_status`.
+and accepted turns in the same order and only confirms launch. Continue only
+independent work on stable targets. End the current turn once independent work
+runs out. The callback can arrive during work or start a new turn. Never sleep
+or poll to keep the turn open. Match the one ordered aggregate by `watch_id`.
+Check each status, `best_effort` and, if requested, `archive_status`.
 For a longer answer, start with `read_answer(child_id, accepted_turn)`, which
 fetches up to `max_pages=8` 4,096-byte pages in one block and omits
 `next_offset` when complete. If `next_offset` remains, pass it as `offset` on

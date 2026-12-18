@@ -114,6 +114,24 @@ fn bundled_entries_are_unique_disabled_global_and_within_the_shared_budget() {
 }
 
 #[test]
+fn bundled_amp_guidance_ends_the_turn_for_the_ordered_aggregate_callback() {
+    let entries = script_definitions().unwrap();
+    let amp = entries
+        .iter()
+        .find(|entry| entry.definition.title == "Garcon: Amp")
+        .unwrap();
+    let library = amp.definition.script.as_ref().unwrap().library();
+    let guidance = super::super::scripts::guidance(&library.groups["default"]);
+    let guidance = guidance.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(guidance.contains("The receipt only confirms launch"));
+    assert!(guidance.contains("Continue only independent work on stable targets"));
+    assert!(guidance.contains("End the current turn once independent work runs out"));
+    assert!(guidance.contains("The callback can arrive during work or start a new turn"));
+    assert!(guidance.contains("Never sleep or poll to keep the turn open"));
+    assert!(guidance.contains("Match the one ordered aggregate by watch_id"));
+}
+
+#[test]
 fn bundled_script_guidance_fits_individual_and_combined_utf16_limits() {
     let entries = script_definitions().unwrap();
     let scripts: Vec<_> = entries
