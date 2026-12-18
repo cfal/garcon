@@ -263,6 +263,16 @@ export class WorkflowWorkspace {
 		this.runs = next;
 	}
 
+	captureDraftClose(draftId: string) {
+		const draft = this.draft(draftId);
+		if (!draft) return null;
+		const snapshot = JSON.stringify(draft.record());
+		return {
+			displayName: draft.displayName,
+			isCurrent: () => this.draft(draftId) === draft && JSON.stringify(draft.record()) === snapshot,
+		};
+	}
+
 	needsCloseConfirmation(surface: WorkflowSurfaceDescriptor): boolean {
 		if (surface.type !== 'workflow-editor') return false;
 		const draft = this.draft(surface.draftId);

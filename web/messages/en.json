@@ -3508,6 +3508,8 @@
 	"workflow_cause_signal": "{source} emitted {signal} {key}",
 	"workflow_close_draft_confirm": "Discard draft",
 	"workflow_close_draft_description": "This draft could not be saved in this browser. Closing the editor may lose your changes.",
+	"workflow_close_editor_title": "Discard “{name}”?",
+	"workflow_close_editor_position": "Editor {position} of {total}",
 	"workflow_close_draft_title": "Discard workflow draft?",
 	"workflow_decide_submit": "Record decision",
 	"workflow_decide_title": "Decision",

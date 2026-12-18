@@ -1,3 +1,7 @@
+import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
+import type { WorkflowCaptureResponse } from '$shared/workflow-capture';
+import { workflowWorkspaceHarness } from '$lib/workflows/__tests__/workflow-workspace-harness';
+import CloseGuardHost from './CloseGuardHost.svelte';
 import { tick } from 'svelte';
 import { render } from '@testing-library/svelte';
 import WorkspaceFocusObserver from './WorkspaceFocusObserver.svelte';
@@ -18,6 +22,7 @@ import {
 	fileSurfaceId,
 	portableSingletonDescriptor,
 	terminalSurfaceId,
+	workflowEditorSurface,
 	type WorkspaceLayoutMutation,
 	type WorkspaceWindowId,
 } from '../surface-types';
@@ -262,6 +267,7 @@ function createHarness(
 		files,
 		workflows: options.workflows ?? {
 			needsCloseConfirmation: () => false,
+			captureDraftClose: () => null,
 			disposeSurface: () => {},
 			draft: () => null,
 			run: () => null,
@@ -4267,6 +4273,274 @@ describe('generic terminal creation', () => {
 			'Terminal unavailable',
 		);
 		expect(terminals.create).toHaveBeenCalledOnce();
+	});
+});
+
+describe('live workflow draft close guards', () => {
+	async function setup(
+		windowId: WorkspaceWindowId = 'window-files',
+		canvas?: Pick<CanvasController, 'prepareClose'>,
+	) {
+		const { workspace: workflows, deps } = workflowWorkspaceHarness();
+		workflows.setOwner('owner');
+		const harness = createHarness({ workflows, canvas });
+		const first = workflows.createDraft();
+		const second = workflows.createDraft();
+		for (const draft of [first, second]) {
+			await harness.coordinator.openWorkflowSurface(workflowEditorSurface(draft.id), windowId);
+		}
+		const save = deps.draftStorage.write;
+		const write = vi.spyOn(deps.draftStorage, 'write').mockImplementation((draft, expected) =>
+			draft.draftId === first.id || draft.draftId === second.id ? 'failed' : save(draft, expected),
+		);
+		first.setTitle('Alpha');
+		second.setTitle('Beta');
+		return { ...harness, workflows, deps, first, second, write };
+	}
+
+	it.each(['tabs', 'windows', 'window'])(
+		'guards a manifest captured during the second prompt when closing %s',
+		async (kind) => {
+			const windowId = kind === 'tabs' ? 'window-main' : 'window-files';
+			const { workflows, deps, coordinator, layout, second, write } = await setup(windowId);
+			const capture = deferred<WorkflowCaptureResponse>();
+			deps.manifest = {
+				documents: () => [],
+				resolveRoot: async () => '/project',
+				capture: () => capture.promise,
+			};
+			const third = workflows.createManifestDraft({
+				executorId: 'local',
+				projectPath: '/project',
+				entry: 'workflow.py',
+				helpers: [],
+			});
+			const editor = workflowEditorSurface(third.id);
+			await coordinator.openWorkflowSurface(editor, windowId);
+			third.persistNow();
+			write.mockReturnValue('failed');
+			expect(workflows.needsCloseConfirmation(editor)).toBe(false);
+			const { revision } = layout;
+			const closing =
+				kind === 'tabs'
+					? coordinator.closeOtherTabs(windowId, CANONICAL_CHAT_SURFACE_ID)
+					: kind === 'window'
+						? coordinator.closeWindow(windowId)
+						: coordinator.closeOtherWindows('window-main');
+			coordinator.resolveCloseGuard(true);
+			await vi.waitFor(() =>
+				expect(coordinator.closeGuardRequest?.surfaceId).toBe(workflowEditorSurface(second.id).id),
+			);
+			capture.resolve({
+				executorId: 'local',
+				rootPath: '/project',
+				bundleDigest: 'sha256:synthetic',
+				bundle: {
+					semanticsVersion: WORKFLOW_SEMANTICS,
+					entry: 'workflow.py',
+					files: { 'workflow.py': 'captured' },
+				},
+				files: [{ path: 'workflow.py', revision: 'revision', origin: 'file' }],
+			});
+			await vi.waitFor(() => expect(third.persistFailed).toBe(true));
+			coordinator.resolveCloseGuard(true);
+			await vi.waitFor(() => expect(coordinator.closeGuardRequest?.surfaceId).toBe(editor.id));
+			coordinator.resolveCloseGuard(false);
+			expect(await closing).toBe(false);
+			expect(layout.revision).toBe(revision);
+			expect(workflows.draft(third.id)).toBe(third);
+			workflows.destroy();
+		},
+	);
+
+	it.each(['saved', 'removed'])('skips a second draft that was %s', async (change) => {
+		const { coordinator, workflows, second, write } = await setup();
+		const closing = coordinator.closeWindow('window-files');
+		if (change === 'saved') write.mockRestore();
+		else workflows.disposeSurface(workflowEditorSurface(second.id));
+		coordinator.resolveCloseGuard(true);
+		expect(await closing).toBe(true);
+		expect(coordinator.closeGuardRequest).toBeNull();
+		workflows.destroy();
+	});
+
+	it.each(['decline', 'throw'])('releases the canvas and reservations on %s', async (outcome) => {
+		const admission = deferred<(() => void) | null>();
+		const release = vi.fn();
+		const { coordinator, workflows, first, layout } = await setup('window-files', {
+			prepareClose: () => admission.promise,
+		});
+		await coordinator.openSingletonAsTab('chat-canvas', 'window-files');
+		const check = vi.spyOn(workflows, 'needsCloseConfirmation');
+		const dispose = vi.spyOn(workflows, 'disposeSurface');
+		const { revision } = layout;
+		const closing = coordinator.closeWindow('window-files');
+		expect(check).not.toHaveBeenCalled();
+		if (outcome === 'throw') {
+			check.mockImplementationOnce(() => {
+				throw new Error('save failed');
+			});
+		}
+		admission.resolve(release);
+		if (outcome === 'throw') await expect(closing).rejects.toThrow('save failed');
+		else {
+			await vi.waitFor(() => expect(coordinator.closeGuardRequest).not.toBeNull());
+			coordinator.resolveCloseGuard(false);
+			expect(await closing).toBe(false);
+		}
+		expect(check).toHaveBeenCalledOnce();
+		expect(release).toHaveBeenCalledOnce();
+		expect(dispose).not.toHaveBeenCalled();
+		expect(layout.revision).toBe(revision);
+		expect(coordinator.isSurfaceCloseBlocked(workflowEditorSurface(first.id).id)).toBe(false);
+		expect(coordinator.isWindowCloseBlocked('window-files')).toBe(false);
+		workflows.destroy();
+	});
+
+	it('rejects approval for a replaced session with identical draft content', async () => {
+		const { coordinator, workflows, first, layout } = await setup();
+		const { revision } = layout;
+		const closing = coordinator.closeWindow('window-files');
+		coordinator.resolveCloseGuard(true);
+		await vi.waitFor(() => expect(coordinator.closeGuardRequest).not.toBeNull());
+		workflows.disposeSurface(workflowEditorSurface(first.id));
+		const replacement = workflows.openDraft(first.id);
+		replacement?.setTitle('Alpha');
+		expect(replacement?.record()).toEqual(first.record());
+		coordinator.resolveCloseGuard(true);
+		expect(await closing).toBe(false);
+		expect(layout.revision).toBe(revision);
+		expect(workflows.draft(first.id)).toBe(replacement);
+		workflows.destroy();
+	});
+
+	it('distinguishes untitled editors by position', async () => {
+		const { coordinator, workflows, first, second } = await setup();
+		first.setTitle(' ');
+		second.setTitle(' ');
+		const closing = coordinator.closeWindow('window-files');
+		expect(coordinator.closeGuardRequest?.title).toContain('Untitled workflow');
+		expect(coordinator.closeGuardRequest?.positionLabel).toBe('Editor 1 of 2');
+		coordinator.resolveCloseGuard(true);
+		await vi.waitFor(() =>
+			expect(coordinator.closeGuardRequest?.positionLabel).toBe('Editor 2 of 2'),
+		);
+		expect(coordinator.closeGuardRequest?.title).toContain('Untitled workflow');
+		coordinator.resolveCloseGuard(false);
+		expect(await closing).toBe(false);
+		workflows.destroy();
+	});
+
+	it('rejects a changed approval at publication after file preparation', async () => {
+		const { coordinator, workflows, first, files, layout } = await setup();
+		await coordinator.placeFileSession('file', { type: 'window', windowId: 'window-files' });
+		const release = vi.fn();
+		files.prepareDestructiveViews.mockImplementationOnce(async () => {
+			first.setTitle('Changed');
+			return release;
+		});
+		const { revision } = layout;
+		const closing = coordinator.closeWindow('window-files');
+		coordinator.resolveCloseGuard(true);
+		await vi.waitFor(() => expect(coordinator.closeGuardRequest).not.toBeNull());
+		coordinator.resolveCloseGuard(true);
+		expect(await closing).toBe(false);
+		expect(layout.revision).toBe(revision);
+		expect(workflows.draft(first.id)).toBe(first);
+		expect(release).toHaveBeenCalledOnce();
+		workflows.destroy();
+	});
+
+	it('bounds duplicate long names separately from the editor position', async () => {
+		const { coordinator, transientLayers, workflows, first, second } = await setup();
+		const name = 'X'.repeat(160);
+		first.setTitle(name);
+		second.setTitle(name);
+		const ui = render(CloseGuardHost, { coordinator, transientLayers });
+		const closing = coordinator.closeWindow('window-files');
+		for (const position of [1, 2]) {
+			const label = `Editor ${position} of 2`;
+			const dialog = await ui.findByRole('dialog', { name: `Discard “${name}”? ${label}` });
+			const title = ui.getByText(`Discard “${name}”?`);
+			expect(title.classList.contains('[overflow-wrap:anywhere]')).toBe(true);
+			expect(title.classList.contains('max-h-24')).toBe(true);
+			expect(title.classList.contains('overflow-y-auto')).toBe(true);
+			expect(title.nextElementSibling?.textContent).toBe(label);
+			expect(dialog.scrollLeft).toBe(0);
+			ui.getByRole('button', { name: position === 1 ? 'Discard draft' : 'Cancel' }).click();
+		}
+		expect(await closing).toBe(false);
+		ui.unmount();
+		workflows.destroy();
+	});
+
+	it('names each discard, refocuses Cancel and ignores stale activation', async () => {
+		const { coordinator, transientLayers, workflows } = await setup();
+		const ui = render(CloseGuardHost, { coordinator, transientLayers });
+		const closing = coordinator.closeWindow('window-files');
+		const first = await ui.findByRole('dialog', { name: /Alpha.*1 of 2/ });
+		const discard = ui.getByRole('button', { name: 'Discard draft' });
+		await vi.waitFor(() =>
+			expect(document.activeElement).toBe(ui.getByRole('button', { name: 'Cancel' })),
+		);
+		discard.focus();
+		discard.click();
+		const second = await ui.findByRole('dialog', { name: /Beta.*2 of 2/ });
+		expect(second).not.toBe(first);
+		const cancel = ui.getByRole('button', { name: 'Cancel' });
+		await vi.waitFor(() => expect(document.activeElement).toBe(cancel));
+		discard.click();
+		ui.getByRole('button', { name: 'Discard draft' }).dispatchEvent(
+			new MouseEvent('click', { bubbles: true, detail: 2 }),
+		);
+		await tick();
+		expect(coordinator.closeGuardRequest?.title).toContain('Beta');
+		cancel.click();
+		expect(await closing).toBe(false);
+		ui.unmount();
+		workflows.destroy();
+	});
+});
+
+describe.each(['tabs', 'windows'])('closing other %s with workflow drafts', (kind) => {
+	it.each([false, true])('respects the second discard decision (%s)', async (accepted) => {
+		const drafts = ['first', 'saved', 'second'].map(workflowEditorSurface);
+		const disposeSurface = vi.fn();
+		const { coordinator, layout } = createHarness({
+			workflows: {
+				needsCloseConfirmation: (surface) => surface.id !== drafts[1].id,
+				captureDraftClose: (displayName) => ({ displayName, isCurrent: () => true }),
+				disposeSurface,
+				draft: () => null,
+				run: () => null,
+			},
+		});
+		const windowId = kind === 'tabs' ? 'window-main' : 'window-files';
+		for (const draft of drafts) await coordinator.openWorkflowSurface(draft, windowId);
+		const { snapshot, revision } = layout;
+		const closing =
+			kind === 'tabs'
+				? coordinator.closeOtherTabs('window-main', CANONICAL_CHAT_SURFACE_ID)
+				: coordinator.closeOtherWindows('window-main');
+		expect(coordinator.closeGuardRequest?.surfaceId).toBe(drafts[0].id);
+		coordinator.resolveCloseGuard(true);
+		await vi.waitFor(() => expect(coordinator.closeGuardRequest?.surfaceId).toBe(drafts[2].id));
+		expect(disposeSurface).not.toHaveBeenCalled();
+		expect(layout.revision).toBe(revision);
+		coordinator.resolveCloseGuard(accepted);
+		expect(await closing).toBe(accepted);
+		if (!accepted) {
+			expect(layout.snapshot).toBe(snapshot);
+			expect(layout.revision).toBe(revision);
+			expect(disposeSurface).not.toHaveBeenCalled();
+			return;
+		}
+		expect(layout.revision).toBe(revision + 1);
+		expect(disposeSurface).toHaveBeenCalledTimes(drafts.length);
+		for (const draft of drafts) {
+			expect(disposeSurface).toHaveBeenCalledWith(draft);
+			expect(layout.surface(draft.id)).toBeNull();
+		}
 	});
 });
 
