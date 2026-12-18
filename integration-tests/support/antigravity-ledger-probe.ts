@@ -2,7 +2,6 @@ import { once } from 'node:events';
 import { appendFileSync, existsSync, readFileSync, readSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import type { IntegrationDirectories, IntegrationFixture, IntegrationFixtureOptions } from './integration-fixture.js';
 import { completeJsonLines } from './json-lines.js';
@@ -18,13 +17,6 @@ interface Observation {
   method: 'source-start' | 'initialize' | 'session/new' | 'session/resume' | 'session/load' | 'session/fork' | 'session/prompt' | 'prompt-writing' | 'cancel-suppressed';
   source: string;
   texts: string[];
-  rows: StoredProbeRow[];
-}
-
-export interface AcpFrame {
-  kind: 'update' | 'reply';
-  update?: string;
-  stopReason?: string;
   rows: StoredProbeRow[];
 }
 
@@ -99,13 +91,6 @@ export async function antigravityObservation(
   }
 }
 
-export async function antigravityAcpFrames(
-  fixture: Pick<IntegrationFixture, 'executionDirs'>,
-): Promise<(AcpFrame & { source: string })[]> {
-  const log = await readFile(join(fixture.executionDirs.home, 'agy-ledger-frames.jsonl'), 'utf8');
-  return completeJsonLines<AcpFrame & { source: string }>(log);
-}
-
 export const HELD_PROMPT_BYTES = 32_000;
 
 function committedRows(address: string): StoredProbeRow[] {
@@ -159,45 +144,14 @@ async function relayInput(source: string): Promise<void> {
   }
 }
 
-async function observeOutput(source: string): Promise<void> {
-  const home = process.env.HOME!;
-  const address = readFileSync(join(home, 'agy-ledger-address'), 'utf8');
-  const frames = join(home, 'agy-ledger-frames.jsonl');
-  for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-    if (!line) continue;
-    const { method, params, result } = JSON.parse(line) as {
-      method?: string;
-      params?: { update?: { sessionUpdate?: string } };
-      result?: { stopReason?: string };
-    };
-    const update = params?.update;
-    const frame: AcpFrame | null = method === 'session/update'
-      ? { kind: 'update', update: update?.sessionUpdate, rows: committedRows(address) }
-      : result?.stopReason
-        ? { kind: 'reply', stopReason: result.stopReason, rows: committedRows(address) }
-        : null;
-    if (frame) appendFileSync(frames, `${JSON.stringify({ source, ...frame })}\n`);
-    await forward(line);
-  }
-}
-
-async function probe(source: string, mode: string | undefined): Promise<void> {
-  if (mode === 'source-start') {
-    const home = process.env.HOME!;
-    const address = readFileSync(join(home, 'agy-ledger-address'), 'utf8');
-    const observation: Observation = { method: mode, source, texts: [], rows: committedRows(address) };
-    appendFileSync(join(home, 'agy-ledger-observations.jsonl'), `${JSON.stringify(observation)}\n`);
-    return;
-  }
-  if (mode === 'output') await observeOutput(source);
-  else await relayInput(source);
-}
-
 async function supervise(args: string[]): Promise<number> {
   const source = String(process.pid);
+  const home = process.env.HOME!;
+  const address = readFileSync(join(home, 'agy-ledger-address'), 'utf8');
+  const observation: Observation = { method: 'source-start', source, texts: [], rows: committedRows(address) };
+  appendFileSync(join(home, 'agy-ledger-observations.jsonl'), `${JSON.stringify(observation)}\n`);
   const relay = [process.execPath, fileURLToPath(import.meta.url), source];
-  await probe(source, 'source-start');
-  return superviseProbePipeline(relay, [process.env.SCRIPTED_AGY!, ...args], [...relay, 'output']);
+  return superviseProbePipeline(relay, [process.env.SCRIPTED_AGY!, ...args], ['cat']);
 }
 
 async function rejectStart(): Promise<never> {
@@ -222,5 +176,5 @@ async function rejectStart(): Promise<never> {
 if (import.meta.main) {
   if (process.argv[2] === 'supervise') process.exitCode = await supervise(process.argv.slice(3));
   else if (process.argv[2] === 'reject-start') await rejectStart();
-  else await probe(process.argv[2]!, process.argv[3]);
+  else await relayInput(process.argv[2]!);
 }

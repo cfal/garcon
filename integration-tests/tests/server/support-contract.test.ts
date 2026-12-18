@@ -9,7 +9,6 @@ import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../support/tcp-link-proxy.js';
 import { ProtocolError } from 'puppeteer-core';
 import {
-  antigravityAcpFrames,
   antigravityObservation,
   antigravityObservations,
 } from '../../support/antigravity-ledger-probe.js';
@@ -1001,25 +1000,6 @@ describe('integration support contracts', () => {
       await writeFile(path, `${initialize}\n{"method":"session/prompt",\n`);
       expect(await throwingRejectionOf(antigravityObservation(fixture, 'session/prompt', 5_000)))
         .toThrow(SyntaxError);
-    } finally {
-      await rm(home, { recursive: true, force: true });
-    }
-  });
-
-  test('reads only newline-terminated Antigravity ACP frames while the probe appends', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'garcon-agy-probe-'));
-    try {
-      const fixture = {
-        executionDirs: { root: home, config: home, workspace: home, project: home, home },
-      } satisfies Pick<IntegrationFixture, 'executionDirs'>;
-      const path = join(home, 'agy-ledger-frames.jsonl');
-      const update = JSON.stringify({ source: 'synthetic-source', kind: 'update', update: 'agent_message_chunk', rows: [] });
-      const reply = JSON.stringify({ source: 'synthetic-source', kind: 'reply', stopReason: 'end_turn', rows: [] });
-      const torn = reply.slice(0, reply.indexOf('end_turn') + 'end_'.length);
-      await writeFile(path, `${update}\n${torn}`);
-      expect(await antigravityAcpFrames(fixture)).toEqual([JSON.parse(update)]);
-      await writeFile(path, `${update}\n${reply}\n`);
-      expect(await antigravityAcpFrames(fixture)).toEqual([JSON.parse(update), JSON.parse(reply)]);
     } finally {
       await rm(home, { recursive: true, force: true });
     }
