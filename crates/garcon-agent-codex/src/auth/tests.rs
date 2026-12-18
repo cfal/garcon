@@ -362,6 +362,30 @@ async fn restart_is_refused_until_the_previous_probe_drains() {
         .await;
 }
 
+#[test]
+fn shutdown_drains_a_cancelled_account_label_read() {
+    tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap()
+        .block_on(async {
+            let fixture = ProbeFixture::new(Duration::from_secs(5));
+            let resolver = &fixture.resolver;
+            let (release, held) = tokio::sync::oneshot::channel::<()>();
+            let blocker = tokio::task::spawn_blocking(move || held.blocking_recv());
+            let read = read_auth_label(&resolver.config, &resolver.pending);
+            assert!(read.now_or_never().is_none());
+
+            let mut stopping = pin!(resolver.stop());
+            assert!(futures::poll!(&mut stopping).is_pending());
+            assert!(resolver.start().is_err());
+            release.send(()).unwrap();
+            blocker.await.unwrap().unwrap();
+            stopping.await;
+            resolver.start().unwrap();
+        });
+}
+
 #[tokio::test]
 async fn cancellation_only_aborts_the_waiter_and_preserves_the_cache() {
     tokio::task::LocalSet::new()

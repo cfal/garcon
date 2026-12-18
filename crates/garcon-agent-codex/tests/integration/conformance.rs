@@ -369,6 +369,7 @@ async fn reports_a_stalled_authentication_probe_as_a_retryable_single_query_time
 async fn shutdown_reaps_an_invalidated_probe_after_its_waiter_aborts() {
     use std::{path::Path, time::Duration};
 
+    use futures::FutureExt;
     use garcon_cases::{child_test::run_passing_child_test, fixtures::write_executable};
     use garcon_test_doubles::TestEnvironment;
     use tokio::{process::Command, time::timeout};
@@ -434,7 +435,19 @@ exec /bin/sleep 20
                 .login_status(None)
                 .await
                 .unwrap();
-            timeout(Duration::from_secs(3), integration.lifecycle.stop())
+            let mut stopping = std::pin::pin!(integration.lifecycle.stop());
+            assert!(futures::poll!(&mut stopping).is_pending());
+            for _ in 0..2 {
+                assert!(
+                    integration
+                        .lifecycle
+                        .start()
+                        .now_or_never()
+                        .unwrap()
+                        .is_err()
+                );
+            }
+            timeout(Duration::from_secs(3), stopping)
                 .await
                 .unwrap()
                 .unwrap();
