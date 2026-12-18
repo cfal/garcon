@@ -7,7 +7,6 @@
 	import { retainComposerToolbarFocus } from './composer-toolbar-focus';
 	import Square from '@lucide/svelte/icons/square';
 	import LoadingStatus from '../LoadingStatus.svelte';
-	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -36,7 +35,6 @@
 		};
 		reduceMotion?: boolean;
 		ownsComposer?: boolean;
-		loadingMessages?: boolean;
 		identity?: string;
 		taskCount?: number | null;
 		scheduledTasks?: Snippet<[compact: boolean]>;
@@ -60,7 +58,6 @@
 		processing,
 		reduceMotion = false,
 		ownsComposer = true,
-		loadingMessages = false,
 		identity,
 		taskCount = null,
 		scheduledTasks,
@@ -86,13 +83,7 @@
 	);
 	const projectPathLabel = $derived(`${m.sidebar_project_path_menu_item()}: ${projectPath}`);
 
-	const loading = $derived.by(() => {
-		if (loadingMessages) return { kind: 'messages', label: m.chat_chat_loading_chat_messages() };
-		if (items.discoverGit && isRefreshing && !lastError) {
-			return { kind: 'git', label: m.git_quick_status_loading() };
-		}
-		return null;
-	});
+	const discoveringGit = $derived(items.discoverGit && isRefreshing && !lastError);
 	const gitBusy = $derived((items.gitBranch || items.commit) && isRefreshing);
 	const stop = $derived(
 		processing?.isVisible && processing.status?.can_interrupt !== false
@@ -118,8 +109,8 @@
 		commit: items.commit && (!processing || processing.isVisible),
 		stop: !!stop,
 	});
-	const { folded, full, actionGap, hideLoader, hideStatus } = $derived(fitComposerStatusBar({
-		width, rem, visible, processing: !!processing?.isVisible, loading: !!loading,
+	const { folded, full, actionGap, hideStatus } = $derived(fitComposerStatusBar({
+		width, rem, visible, processing: !!processing?.isVisible,
 		labelWidths: {
 			tasks: taskCount ? labels.tasks : 0,
 			agents: agentCounts?.running ? labels.agents : 0,
@@ -172,21 +163,15 @@
 	{reduceMotion}
 	processing={Boolean(processing)}
 	{announcementsEnabled}
-	busy={loading !== null || gitBusy}
+	busy={discoveringGit || gitBusy}
 >
 	<div aria-hidden="true" inert class="invisible absolute h-0 w-0 overflow-hidden whitespace-nowrap text-xs tabular-nums">
 		<span class="block w-4" bind:contentRect={null, measureRem}></span>
 		<span class="block w-max" bind:offsetWidth={labels.tasks}>{taskCount || ''}</span>
 		<span class="block w-max" bind:offsetWidth={labels.agents}>{agentCounts?.running || ''}</span>
 	</div>
-	{#if loading}
-		<span class={hideLoader ? 'sr-only' : 'shrink-0 text-muted-foreground'} data-tray-loading={loading.kind}>
-			<LoaderCircle
-				class={cn('size-4', !reduceMotion && 'motion-safe:animate-spin')}
-				aria-hidden="true"
-			/>
-			<span class="sr-only">{loading.label}</span>
-		</span>
+	{#if discoveringGit}
+		<span class="sr-only">{m.git_quick_status_loading()}</span>
 	{/if}
 	{#if processing}
 		<LoadingStatus
