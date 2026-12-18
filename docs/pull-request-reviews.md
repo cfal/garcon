@@ -211,14 +211,39 @@ Handover checks the live checkout and account, preserves the connection ID
 and historical records, and prevents
 legacy starts and posting for that connection. It does not enable a workflow.
 
-Automatic workflow runs require a separate, previewed grant for one published
+Automatic workflow runs require a separate, previewed grant for one saved
 revision, checkout, approving principal and finite budget. Only open,
 eligible pull requests on the verified repository can supply the approved
 input fields. The first successful scan establishes a future-only baseline.
 A later head or eligibility change can consume one firing, but a repeat scan
 cannot claim that same pull request and head again. A paused or changed grant
-does not admit new runs. Completed runs and charged claims remain recorded;
-an unsettled claim is reconciled using its original receipt, not launched again.
+does not admit new runs. Completed runs and charged claims remain recorded.
+An unsettled claim is reconciled using its original receipt and is not
+launched again.
+
+A trigger stays pinned to its approved saved revision. In the trigger dialog
+for the selected connection, a trigger not on the latest save shows
+**Uses earlier save** or **Uses a different save** with **Review & update**.
+Review shows the old and new source diff, input mapping changes, executor,
+budget, cadence, remaining firings, permissions and posting consequences, then
+reopens the latest saved bundle and requires a fresh preview. The review notes
+that a replacement starts a fresh firing allowance and that accepted runs and
+comments stay on their original record. Cancel leaves the original pin
+untouched. If the latest save changes during review, the proposed replacement
+is cleared and refreshed before approval. A different pull request workflow
+definition requires an explicit **Review replacement**. A **Checking save**
+or **Save unavailable** state does not block pause or stop, and
+**Check save again** retries the lookup.
+
+An enabled trigger cannot be replaced in place. Pause it with its trigger ID
+and expected generation, refetch the paused generation, then preview and
+enable the replacement with the captured expected generation only after fresh
+approval. Canceling after an explicit pause leaves the trigger paused. A lost
+reply is reconciled before retry. Replacement keeps existing claims on their
+original trigger identity, does not post to GitHub without the separate
+posting confirmation and does not resume an old grant automatically. The
+dialog represents enabled, paused, unknown and stale trigger state
+accurately, and an unavailable lookup is never shown as up to date.
 
 An unattended workflow saves its result in Garcon unless GitHub posting was
 separately approved for the pinned GitHub account. The native poster checks

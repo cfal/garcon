@@ -62,6 +62,7 @@
 		onTileWorkingChats?: (chatIds: readonly string[]) => Promise<number>;
 		onNewChat?: () => void;
 		onNewProjectChat?: (project: NewChatProjectTarget) => void;
+		onShowWorkflows?: () => void;
 	}
 
 	let {
@@ -93,6 +94,7 @@
 		onTileWorkingChats,
 		onNewChat = () => {},
 		onNewProjectChat = () => {},
+		onShowWorkflows = () => {},
 	}: SidebarHostProps = $props();
 	let displayOpen = $state(false);
 	let displayReturnFocus = $state<(() => void) | undefined>();
@@ -354,6 +356,7 @@
 	onShowScheduledPrompts={() => {}}
 	onShowPreambles={() => {}}
 	onShowSnippets={() => {}}
+	{onShowWorkflows}
 	onShowUsage={() => {}}
 	onShowSettings={() => {}}
 	newWindowEdges={workspaceSplitAdmissions()}

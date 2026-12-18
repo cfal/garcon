@@ -68,6 +68,7 @@ async function openControlsMenu(
 		onShowScheduledPrompts: vi.fn(),
 		onShowPreambles: vi.fn(),
 		onShowSnippets: vi.fn(),
+		onShowWorkflows: vi.fn(),
 		onShowUsage: vi.fn(),
 		onShowSettings: vi.fn(),
 		...overrides,
@@ -91,6 +92,7 @@ describe('sidebar search interactions', () => {
 			onShowScheduledPrompts: vi.fn(),
 			onShowPreambles: vi.fn(),
 			onShowSnippets: vi.fn(),
+			onShowWorkflows: vi.fn(),
 			onShowUsage: vi.fn(),
 			onShowSettings: vi.fn(),
 		});
@@ -670,6 +672,7 @@ describe('sidebar search interactions', () => {
 			onShowScheduledPrompts: vi.fn(),
 			onShowPreambles: vi.fn(),
 			onShowSnippets: vi.fn(),
+			onShowWorkflows: vi.fn(),
 			onShowUsage: vi.fn(),
 			onShowSettings: vi.fn(),
 		});
@@ -690,6 +693,7 @@ describe('sidebar search interactions', () => {
 			onShowScheduledPrompts: vi.fn(),
 			onShowPreambles: vi.fn(),
 			onShowSnippets: vi.fn(),
+			onShowWorkflows: vi.fn(),
 			onShowUsage: vi.fn(),
 			onShowSettings: vi.fn(),
 		});
@@ -807,6 +811,7 @@ describe('sidebar search interactions', () => {
 			onShowScheduledPrompts: vi.fn(),
 			onShowPreambles: vi.fn(),
 			onShowSnippets: vi.fn(),
+			onShowWorkflows: vi.fn(),
 			onShowUsage: vi.fn(),
 			onShowSettings: vi.fn(),
 		});

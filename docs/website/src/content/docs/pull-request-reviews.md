@@ -15,7 +15,9 @@ Connecting for browsing leaves reviews disabled. For a chat reviewer, choose the
 
 To transfer an existing review connection, disable automatic reviews and automatic posting first. Wait for queued and running reviews to finish and resolve outstanding posts. Verify the GitHub login on the selected executor before confirming the handover in the browser.
 
-Handover preserves history and stops legacy launches and posting for that connection. Preview and approve a [published workflow revision](/workflows/#start-real-work) separately. Results stay in Garcon unless you authorize GitHub posting.
+Handover preserves history and stops legacy launches and posting for that connection. Preview and approve a [saved workflow version](/workflows/#start-real-work) separately. Results stay in Garcon unless you authorize GitHub posting.
+
+A trigger stays pinned to its approved save. When the trigger is not on the latest save, the dialog shows **Uses earlier save** or **Uses a different save** with **Review & update**. Replacing an enabled trigger requires pausing it first. Review shows source changes, input mapping changes, target, limits and posting consequences and requires a fresh preview. A replacement starts a fresh firing allowance. Accepted runs and comments stay on their original record. A different workflow requires **Review replacement**.
 
 ## Scan and review
 

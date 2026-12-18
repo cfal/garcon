@@ -1,11 +1,13 @@
 use super::*;
-use garcon_base::reference_retention::ReferenceWrites;
+use garcon_base::reference_retention::{ReferenceLease, ReferenceWrites};
 use garcon_contract::{js_safe_u64::JsSafeU64, workflows::WorkflowPreviewResponse};
 use garcon_stores::scheduled_prompts::store::WorkflowScheduleGrant;
 use tokio_util::sync::CancellationToken;
 
 const THIRD: &str = "2030-01-01T11:00:00.000Z";
 const PROVIDER: &str = "synthetic-provider";
+
+mod updates;
 
 #[derive(Default)]
 struct WorkflowDispatch {
@@ -57,6 +59,14 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
             budget: config.budget.clone(),
             diagnostics: vec![],
         })
+    }
+
+    async fn retain_update_head(
+        &self,
+        _: &WorkflowScheduleConfig,
+        _: &CancellationToken,
+    ) -> ExecutorResult<ReferenceLease> {
+        Ok(ReferenceLease::new(|| {}))
     }
 
     async fn start(

@@ -56,6 +56,25 @@ Unknown mutation outcomes must be inspected before retrying; the CLI never
 automatically resubmits. In-band `<garcon-schedule>` remains current-chat creation
 only, while the CLI manages schedules across the workspace.
 
+## Workflow Schedules
+
+Published workflow schedules share the same collection and revision checks. A
+browser operator can move one to a newer save of the same workflow through
+`POST /api/v1/scheduled-prompts/workflows/update-preview` and
+`PUT /api/v1/scheduled-prompts/workflows`. Preview accepts
+`{ id, expectedRevision, expectedWorkflowRevision, config }`. Update accepts
+the same fields plus `configDigest`. Both routes are browser-only and are not
+forwarded through the executor CLI gateway. The schedule ID, definition, name,
+enabled state, cadence, end, outstanding anchor and remaining firing allowance
+stay locked. Inputs, budget and execution target may change and require fresh
+preview and approval against the selected save and current authority. The
+schedule and its matching grant persist together without deleting or recreating
+the schedule. A pending or in-flight firing, shutdown or changed slot, quota,
+generation, grant or reviewed save refuses the update. CLI create and update
+cannot write a published workflow target. See the
+[workflow engine guide](workflow-engine.md#saved-workflow-schedules) for review
+and recovery behavior.
+
 ## Literal Chat Targets
 
 Existing-chat schedules for Shell, including Notes, capture the saved agent,

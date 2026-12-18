@@ -4,13 +4,16 @@ import { realpath } from 'node:fs/promises';
 import { sep } from 'node:path';
 import { expect, type Locator, type Page, type Request, type Route } from 'playwright/test';
 import type {
-  WorkflowDefinition, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowPublishRequest,
-  WorkflowRunResponse, WorkflowRunsResponse, WorkflowStartRequest,
+  WorkflowDefinition, WorkflowDefinitionResponse, WorkflowLaunchSource, WorkflowPreviewRequest,
+  WorkflowPreviewResponse, WorkflowPublishRequest, WorkflowRunResponse, WorkflowRunsResponse,
+  WorkflowStartRequest,
 } from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
-import { dismissWorkflowSetup, expectServedWebBuild, runSurface } from '../../support/workflow-browser.js';
+import {
+  dismissWorkflowSetup, expectServedWebBuild, openWorkflowLibrary, runSurface,
+} from '../../support/workflow-browser.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 
 const BASE = '/api/v1/workflows';
@@ -42,24 +45,54 @@ async function setup(page: Page, fixture: IntegrationFixture): Promise<WorkflowD
   return definition;
 }
 
-async function openLaunch(page: Page, definitionId: string): Promise<Locator> {
-  await page.locator('[data-workflow-sidebar]').getByRole('button', { name: 'Published workflows', exact: true }).click();
-  const picker = page.getByRole('dialog', { name: 'Published workflows', exact: true });
-  await picker.locator(`[data-workflow-definition="${definitionId}"]`).click();
-  await picker.locator('[data-workflow-revision="1"]').check();
-  await picker.locator('[data-workflow-start-published]').click();
-  return page.getByRole('dialog', { name: `Start ${NAME} revision 1`, exact: true });
+async function openSavedLaunch(page: Page, definitionId: string, earlier = false): Promise<Locator> {
+  const library = await openWorkflowLibrary(page);
+  await expect(library.getByRole('button', { name: 'New', exact: true })).toBeVisible();
+  await expect(library.getByRole('button', { name: 'From files', exact: true })).toBeVisible();
+  await expect(library.getByRole('button', { name: 'Import', exact: true })).toBeVisible();
+  await expect(library.getByRole('button', { name: /publish/i })).toHaveCount(0);
+  await expect(page.locator('[data-workflow-definitions]')).toHaveCount(0);
+  await library.locator(`[data-workflow-library-definition="${definitionId}"]`).click();
+  const details = page.locator('[data-workflow-definition-details]');
+  await expect(details).toBeVisible();
+  await expect(details.locator('[data-workflow-latest-save]')).toBeChecked();
+  await expect(details.getByRole('button', { name: 'Run latest save', exact: true })).toBeEnabled();
+  if (earlier) {
+    await details.getByRole('button', { name: 'History', exact: true }).click();
+    await details.locator('[data-workflow-history]').locator('[data-workflow-revision="1"]').check();
+    await expect(details.locator('[data-workflow-selected-earlier]')).toBeVisible();
+    await expect(details.getByRole('button', { name: 'Run this earlier save', exact: true })).toBeEnabled();
+  }
+  await expect(details).not.toContainText(/\bRevision\s+\d+/);
+  await expect(details).not.toContainText(/\bPublish(?:ed)?\b/);
+  await details.locator('[data-workflow-start-saved]').click();
+  await expect(details).toHaveCount(0);
+  const title = earlier ? `Run an earlier save of ${NAME}` : `Run ${NAME}`;
+  const launch = page.getByRole('dialog', { name: title, exact: true });
+  await expect(launch).toBeVisible();
+  await expect(launch.locator('[data-workflow-launch-context]'))
+    .toHaveAttribute('data-workflow-launch-context', earlier ? 'earlier' : 'saved');
+  return launch;
 }
 
-async function preview(page: Page, launch: Locator, folder: string, effectiveFolder: string): Promise<WorkflowPreviewResponse> {
+async function preview(
+  page: Page,
+  launch: Locator,
+  folder: string,
+  effectiveFolder: string,
+  source: WorkflowLaunchSource,
+): Promise<WorkflowPreviewResponse> {
   await launch.getByLabel('Folder', { exact: true }).fill(folder);
   await launch.getByRole('combobox', { name: /^Agent\b/ }).selectOption('shell');
+  const start = launch.locator('[data-workflow-start]');
+  await expect(start).toBeDisabled();
   const [response] = await Promise.all([
     page.waitForResponse(response => isPost(response.request(), '/preview')),
     launch.locator('[data-workflow-preview]').click(),
   ]);
   const request: WorkflowPreviewRequest = response.request().postDataJSON();
   expect(request.target.projectPath).toBe(folder);
+  expect(request.source).toEqual(source);
   expect(response.ok()).toBe(true);
   const body: WorkflowPreviewResponse = await response.json();
   expect(body.actions).toEqual([expect.objectContaining({ actionId: 'declared_command', projectPath: effectiveFolder })]);
@@ -67,6 +100,7 @@ async function preview(page: Page, launch: Locator, folder: string, effectiveFol
   if (body.requiresBypassConfirmation) {
     await launch.getByRole('checkbox', { name: /allow every bypass-permission action/i }).check();
   }
+  await expect(start).toBeEnabled();
   return body;
 }
 
@@ -76,17 +110,19 @@ interface ForwardedStart {
   response: WorkflowRunResponse;
 }
 
-test('published Start replays the original request after its committed reply is lost and the folder spelling changes', async () => {
+test('saved Start replays the original request after its committed reply is lost, the folder spelling changes and the head advances', async () => {
   const attempts: WorkflowStartRequest[] = [];
   let first: ForwardedStart | undefined;
   let retry: { request: WorkflowStartRequest; status: number } | undefined;
   await withChromiumFixture('workflow-start-retry', async ({ page, integration, withExpectedConsoleErrors }, phase) => {
     const definition = await setup(page, integration);
+    const pinnedSource: WorkflowLaunchSource = { published: { definitionId: definition.definitionId, revision: 1 } };
     const canonical = await realpath(integration.executionDirs.project);
     const equivalent = canonical + sep;
     expect(await realpath(equivalent)).toBe(canonical);
-    const launch = await openLaunch(page, definition.definitionId);
-    const originalPreview = await preview(page, launch, canonical, canonical);
+    const launch = await openSavedLaunch(page, definition.definitionId);
+    const originalPreview = await preview(page, launch, canonical, canonical, pinnedSource);
+    expect(originalPreview.bundleDigest).toBe(definition.bundleDigest);
     expect((await runs(integration)).runs).toHaveLength(0);
 
     phase('forwarding Start to the real controller and dropping only its reply');
@@ -116,25 +152,38 @@ test('published Start replays the original request after its committed reply is 
       expect(first.status).toBe(200);
       await expect(launch.locator('[data-workflow-start-uncertain]')).toBeVisible();
       await expect(launch.locator('[data-workflow-start]')).toBeEnabled();
+      await expect(launch.locator('[data-workflow-start]')).toHaveText('Retry start');
     });
     await page.unroute(endpoint, dropAck);
     if (!first) throw new Error('No committed Start was observed');
     const runId = first.response.run.runId;
     expect(first.request).toMatchObject({
       requestId: expect.any(String), previewDigest: originalPreview.previewDigest,
-      source: { published: { definitionId: definition.definitionId, revision: 1 } },
+      source: pinnedSource,
       target: { projectPath: canonical },
     });
     const before = await waitForRunDetail(integration, runId, detail => detail.run.status !== 'running');
     expect(before).toMatchObject({ run: { runId, status: 'completed', isDraftTest: false }, result: RESULT });
     expect((await runs(integration)).runs.map(run => run.runId)).toEqual([runId]);
 
-    phase('reopening after reload and repeating preview with the equivalent folder');
+    phase('advancing the saved workflow head while the start receipt remains pending');
+    const newerSource = SOURCE.replace(RESULT, 'newer save completion');
+    const newer = await integration.client.post<WorkflowDefinition>(`${BASE}/definitions/publish`, {
+      requestId: crypto.randomUUID(), definitionId: definition.definitionId,
+      expectedRevision: definition.revision, name: NAME,
+      bundle: { entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS, files: { 'main.py': newerSource } },
+    } satisfies WorkflowPublishRequest);
+    expect(newer.revision).toBe(2);
+    expect(newer.bundleDigest).not.toBe(definition.bundleDigest);
+
+    phase('reopening the exact pinned earlier save after reload and repeating preview with the equivalent folder');
     await page.reload();
-    const reopened = await openLaunch(page, definition.definitionId);
+    await dismissWorkflowSetup(page);
+    const reopened = await openSavedLaunch(page, definition.definitionId, true);
     await expect(reopened.locator('[data-workflow-start-uncertain]')).toBeVisible();
-    const alternatePreview = await preview(page, reopened, equivalent, canonical);
+    const alternatePreview = await preview(page, reopened, equivalent, canonical, pinnedSource);
     expect(alternatePreview.previewDigest).toBe(originalPreview.previewDigest);
+    expect(alternatePreview.bundleDigest).toBe(definition.bundleDigest);
     await expect(reopened.getByLabel('Folder', { exact: true })).toHaveValue(equivalent);
     const start = reopened.locator('[data-workflow-start]');
     await expect(start).toBeEnabled();
@@ -149,7 +198,7 @@ test('published Start replays the original request after its committed reply is 
     ]);
     retry = { request: ack.request().postDataJSON(), status: ack.status() };
     expect(retry.request.requestId).toBe(first.request.requestId);
-    expect(retry.request, 'recovery must resend the original body despite the new folder spelling').toEqual(first.request);
+    expect(retry.request, 'recovery must resend the original body despite the new folder spelling and newer save').toEqual(first.request);
     expect(startLabel).toBe('Retry start');
     expect(recovery).toBe('retry');
     expect(ack.ok()).toBe(true);
@@ -160,17 +209,21 @@ test('published Start replays the original request after its committed reply is 
       .toHaveAttribute('data-workflow-run-status', 'completed');
     expect(attempts).toEqual([first.request, first.request]);
     expect((await runs(integration)).runs.map(run => run.runId)).toEqual([runId]);
+    const head = await integration.client.get<WorkflowDefinitionResponse>(
+      `${BASE}/definitions/detail?id=${definition.definitionId}`);
+    expect(head.definition).toEqual(newer);
   }, async () => ({ first, retry, attempts }), { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
 }, 180_000);
 
-test('published Start sends no request when the browser cannot write its recovery receipt', async () => {
+test('saved Start sends no request when the browser cannot write its recovery receipt', async () => {
   const attempts: WorkflowStartRequest[] = [];
   const replies: number[] = [];
   await withChromiumFixture('workflow-start-receipt-refused', async ({ page, integration }, phase) => {
     const definition = await setup(page, integration);
-    const launch = await openLaunch(page, definition.definitionId);
+    const launch = await openSavedLaunch(page, definition.definitionId);
     const folder = await realpath(integration.executionDirs.project);
-    await preview(page, launch, folder, folder);
+    await preview(page, launch, folder, folder,
+      { published: { definitionId: definition.definitionId, revision: 1 } });
     expect((await runs(integration)).runs).toHaveLength(0);
 
     phase('denying only workflow receipt writes and observing Start traffic');

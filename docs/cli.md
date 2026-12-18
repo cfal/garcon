@@ -472,7 +472,7 @@ unknown. Client-side history limits do not reduce the wire payload. No run-now,
 reorder, attachments, snippet expansion, or durable history is provided. In-band
 `<garcon-schedule>` remains a separate current-chat creation interface over the
 same scheduler; CLI management does not add an action wrapper to prompt text.
-Published workflow schedules appear in list and history, but only the authenticated browser can preview, enroll or re-enable their execution consent. CLI create and update cannot write a published workflow target. Successful workflow schedule history entries use `started-workflow` and `workflowRunId`, not `chatId`.
+Published workflow schedules appear in list and history, but only the authenticated browser can preview, enroll, update or re-enable their execution consent. CLI create and update cannot write a published workflow target. The browser-only `POST /api/v1/scheduled-prompts/workflows/update-preview` and `PUT /api/v1/scheduled-prompts/workflows` routes move a schedule to a newer save with fresh preview and approval. Successful workflow schedule history entries use `started-workflow` and `workflowRunId`, not `chatId`.
 
 ## Tickets
 

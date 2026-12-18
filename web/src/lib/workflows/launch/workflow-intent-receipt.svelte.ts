@@ -101,8 +101,12 @@ export class WorkflowIntentReceipt<Intent> {
 	}
 
 	settle(receipt: WorkflowIntentReceiptSnapshot<Intent>, error?: unknown): void {
-		if (this.#inFlight === receipt.requestId) this.#inFlight = null;
 		if (error === undefined || isDefiniteWorkflowRejection(error)) this.#forget(receipt.requestId);
+		this.retainForRetry(receipt);
+	}
+
+	retainForRetry(receipt: WorkflowIntentReceiptSnapshot<Intent>): void {
+		if (this.#inFlight === receipt.requestId) this.#inFlight = null;
 		this.refresh();
 	}
 

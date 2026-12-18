@@ -1144,3 +1144,84 @@ async fn reads_published_revisions_and_replayed_runs_by_key() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn schedule_update_head_retention_rejects_a_save_superseded_by_identical_content() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            for (request_id, revision, expected) in
+                [("publish-a", 1, None), ("publish-b", 2, Some(1))]
+            {
+                service
+                    .publish(
+                        &browser(),
+                        intent(WorkflowPublishRequest {
+                            request_id: request_id.into(),
+                            definition_id: "definition-a".into(),
+                            expected_revision: expected,
+                            name: "Synthetic".into(),
+                            bundle: revision_bundle(revision),
+                        }),
+                    )
+                    .await
+                    .unwrap();
+            }
+            let identical = revision_bundle(2);
+            let identical_digest = identical.digest();
+            service
+                .publish(
+                    &browser(),
+                    intent(WorkflowPublishRequest {
+                        request_id: "publish-c".into(),
+                        definition_id: "definition-a".into(),
+                        expected_revision: Some(2),
+                        name: "Synthetic".into(),
+                        bundle: identical,
+                    }),
+                )
+                .await
+                .unwrap();
+            let signal = CancellationToken::new();
+            let head = service
+                .retain_definition_head("definition-a".into(), 3, &signal)
+                .await
+                .unwrap();
+            let error = match service
+                .retain_definition_head("definition-a".into(), 2, &signal)
+                .await
+            {
+                Ok(_) => panic!("a superseded save must not retain the definition head"),
+                Err(error) => error,
+            };
+            assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);
+            let preview = service
+                .preview_triggered(
+                    TriggeredWorkflowPreview {
+                        definition_id: "definition-a".into(),
+                        revision: 2,
+                        target: target(),
+                        inputs: inputs("synthetic"),
+                        budget: WorkflowBudget { max_launches: 1 },
+                    },
+                    &signal,
+                )
+                .await
+                .unwrap();
+            assert_eq!(preview.bundle_digest, identical_digest);
+            let cancelled = CancellationToken::new();
+            cancelled.cancel();
+            let error = match service
+                .retain_definition_head("definition-a".into(), 3, &cancelled)
+                .await
+            {
+                Ok(_) => panic!("a cancelled admission must not retain the definition head"),
+                Err(error) => error,
+            };
+            assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);
+            drop(head);
+            harness.close().await;
+        })
+        .await;
+}

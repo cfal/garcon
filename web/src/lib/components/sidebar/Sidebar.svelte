@@ -2,7 +2,7 @@
 	import type { SidebarRowActions } from './sidebar-row-actions.js';
 	import type { NewChatProjectTarget } from '$lib/chat/new-chat/new-chat-seed';
 	import { typographyScale } from '$lib/theme/typography.js';
-	import { tick, untrack, type Snippet } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import SidebarContent from './SidebarContent.svelte';
 	import SidebarSearchDock from './search/SidebarSearchDock.svelte';
 	import SidebarSelectionBar from './SidebarSelectionBar.svelte';
@@ -67,10 +67,10 @@
 		onShowScheduledPrompts: () => void;
 		onShowPreambles: () => void;
 		onShowSnippets: () => void;
+		onShowWorkflows: () => void;
 		onShowUsage: () => void;
 		onShowSettings: () => void;
 		newWindowEdges: WorkspaceSplitAdmissions;
-		footer?: Snippet;
 	}
 
 	let {
@@ -104,10 +104,10 @@
 		onShowScheduledPrompts,
 		onShowPreambles,
 		onShowSnippets,
+		onShowWorkflows,
 		onShowUsage,
 		onShowSettings,
 		newWindowEdges,
-		footer,
 	}: SidebarProps = $props();
 	const appShell = getAppShell();
 	const notifications = getNotifications();
@@ -422,6 +422,7 @@
 			{onShowScheduledPrompts}
 			{onShowPreambles}
 			{onShowSnippets}
+			{onShowWorkflows}
 			{onShowUsage}
 			{onShowSettings}
 		/>
@@ -461,10 +462,6 @@
 			{newWindowEdges}
 		/>
 	</div>
-
-	{#if footer}
-		<div class="order-3 flex-shrink-0">{@render footer()}</div>
-	{/if}
 
 	{#if selection.isActive}
 		<SidebarSelectionBar

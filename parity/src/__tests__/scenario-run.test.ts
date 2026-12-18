@@ -172,6 +172,22 @@ describe('a scenario run against the stand-in controller', () => {
     expect(recorded(golden, 'login').body.value).toMatchObject({ errorCode: 'AUTH_CHANGE_FORBIDDEN' });
   });
 
+  test('a scenario option enables automatic workflow evaluation before and after restart', async () => {
+    const live: Scenario = {
+      name: 'probe-workflow-live',
+      description: 'Exercises the workflow live option of a scenario.',
+      server: { account: 'none', workflowLive: 'automatic' },
+      steps: [
+        { name: 'before', http: { method: 'GET', path: '/api/v1/workflow-live' } },
+        { name: 'restart', restart: true },
+        { name: 'after', http: { method: 'GET', path: '/api/v1/workflow-live' } },
+      ],
+    };
+    const golden = mergeRuns(live, await runScenario(repoRoot, probe, live), await runScenario(repoRoot, probe, live));
+    expect(recorded(golden, 'before').body.value).toEqual({ live: '1', automatic: '1' });
+    expect(recorded(golden, 'after').body.value).toEqual({ live: '1', automatic: '1' });
+  });
+
   test('reports a missing supplier as a mismatch and refuses to record it', async () => {
     const broken: Scenario = {
       ...scenario,

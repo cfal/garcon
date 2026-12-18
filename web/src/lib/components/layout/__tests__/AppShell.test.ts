@@ -459,6 +459,66 @@ describe('AppShell responsive workspace binding', () => {
 		expect(chatNavigation.gotoChat).not.toHaveBeenCalled();
 	});
 
+	it('opens the Workflows library from the sidebar action', async () => {
+		const workspace = installContext();
+		const openSingletonAsTab = vi.fn<WorkspaceCoordinator['openSingletonAsTab']>(
+			async () => undefined,
+		);
+		Object.assign(workspace, { openSingletonAsTab });
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Show Workflows' }));
+
+		await waitFor(() =>
+			expect(openSingletonAsTab).toHaveBeenCalledExactlyOnceWith(
+				'workflows',
+				workspace.currentWindowId,
+			),
+		);
+	});
+
+	it('reports a failed Workflows library navigation', async () => {
+		const workspace = installContext();
+		const openSingletonAsTab = vi.fn<WorkspaceCoordinator['openSingletonAsTab']>(async () => {
+			throw new Error('Library unavailable');
+		});
+		Object.assign(workspace, { openSingletonAsTab });
+		const notifications = testContext.current!.notifications as {
+			error: ReturnType<typeof vi.fn>;
+		};
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Show Workflows' }));
+
+		await waitFor(() =>
+			expect(notifications.error).toHaveBeenCalledExactlyOnceWith('Library unavailable'),
+		);
+	});
+
+	it('closes the mobile drawer when opening the Workflows library', async () => {
+		const workspace = installContext();
+		const openSingletonAsTab = vi.fn<WorkspaceCoordinator['openSingletonAsTab']>(
+			async () => undefined,
+		);
+		Object.assign(workspace, { openSingletonAsTab });
+		const appShell = testContext.current!.appShell as AppShellStore;
+		appShell.sidebarOpen = true;
+		setViewportWidth(390, false);
+		render(AppShell);
+		await waitFor(() => expect(workspace.enterCalls).toBe(1));
+		await screen.findByRole('dialog', { name: 'Chats' });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Show Workflows' }));
+
+		await waitFor(() =>
+			expect(openSingletonAsTab).toHaveBeenCalledExactlyOnceWith(
+				'workflows',
+				workspace.currentWindowId,
+			),
+		);
+		await waitFor(() => expect(appShell.sidebarOpen).toBe(false));
+	});
+
 	it('provides one shared draft store for the shell lifetime', () => {
 		installContext();
 		const view = render(AppShell);
