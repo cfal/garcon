@@ -12,8 +12,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
-    execution::{AgentExecutionAdmission, AgentRunningSession},
-    execution_v5::{AgentExecutionContextV5, AgentStartRequestV5},
+    execution::{
+        AgentExecutionAdmission, AgentExecutionContext, AgentExecutionStartRequest,
+        AgentRunningSession,
+    },
     integration::AgentIntegration,
     producer::{AgentProducerBindRequest, AgentProducerNotification},
     resources::{
@@ -27,7 +29,6 @@ const CANCELLED_ADMISSION_REASON: &str = "The conformance admission was cancelle
 #[derive(Clone, Copy)]
 pub struct AgentIntegrationConformanceOptions<'a> {
     pub integration_id: &'a str,
-    pub api_version: u64,
     pub integration: &'a AgentIntegration,
 }
 
@@ -36,7 +37,7 @@ pub fn validate_agent_integration(
 ) -> ExecutorResult<()> {
     options
         .integration
-        .validate_contract(options.integration_id, options.api_version)
+        .validate_contract(options.integration_id)
 }
 
 pub async fn run_agent_integration_conformance(
@@ -154,8 +155,8 @@ async fn assert_cancelled_admission_refused(
     });
     admission.signal.cancel();
     let descriptor = &integration.descriptor;
-    let request = AgentStartRequestV5 {
-        context: AgentExecutionContextV5 {
+    let request = AgentExecutionStartRequest {
+        context: AgentExecutionContext {
             chat_id: CANCELLED_ADMISSION_CHAT.to_owned(),
             project_path: String::new(),
             model: String::new(),

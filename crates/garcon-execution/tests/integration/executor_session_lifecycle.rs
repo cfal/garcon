@@ -25,7 +25,7 @@ use garcon_execution::{
     types::{ExecutionOperationResult, LocalExecutionFuture},
 };
 use garcon_interface::{
-    execution_v5::{AgentExecutionHandle, AgentExecutionKind},
+    execution::{AgentExecutionHandle, AgentExecutionKind},
     integration::AgentIntegration,
     producer::{AgentProducedRow, AgentProducerEvent, AgentRunFailureDetail},
     resources::{AgentResourceRef, AgentResourceScope},

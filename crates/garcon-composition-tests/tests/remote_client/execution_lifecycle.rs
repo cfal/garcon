@@ -21,8 +21,7 @@ use garcon_contract::{
 use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
     errors::AgentIntegrationErrorCode,
-    execution::AgentRunningSession,
-    execution_v5::{AgentExecutionContextV5, AgentExecutionV5},
+    execution::{AgentExecution, AgentExecutionContext, AgentRunningSession},
     producer::{
         AgentEstablishedSession, AgentProducerBindRequest, AgentProducerEvent,
         AgentProducerNotificationEvent, AgentProducers, AgentRunOutcome,
@@ -97,7 +96,7 @@ impl AgentRuntimeExecution for Native {
 }
 
 async fn verify(
-    execution: &dyn AgentExecutionV5,
+    execution: &dyn AgentExecution,
     producers: &dyn AgentProducers,
     native: &Native,
     project: &str,
@@ -119,7 +118,7 @@ async fn verify(
         )
         .await
         .unwrap();
-    let mut ctx = AgentExecutionContextV5 {
+    let mut ctx = AgentExecutionContext {
         chat_id: chat.chat_id,
         project_path: chat.project_path,
         model: chat.model,

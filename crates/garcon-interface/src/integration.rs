@@ -10,9 +10,9 @@ use garcon_js::is_safe_integer;
 use crate::{
     cli_updates::AgentCliUpdates,
     execution::{
-        AgentConfigurationValidation, AgentProjectPathUpdates, AgentSessionConfigurationUpdates,
+        AgentConfigurationValidation, AgentExecution, AgentProjectPathUpdates,
+        AgentSessionConfigurationUpdates,
     },
-    execution_v5::AgentExecutionV5,
     host::AgentHost,
     native_fork::AgentNativeFork,
     native_history::{AgentHistoryImport, AgentNativeActivityProbe, AgentNativeSessionAccess},
@@ -30,7 +30,7 @@ pub struct AgentIntegration {
     pub descriptor: AgentDescriptor,
     pub literal_execution: Option<AgentLiteralExecution>,
     pub attachments: Option<AgentAttachments>,
-    pub execution: Rc<dyn AgentExecutionV5>,
+    pub execution: Rc<dyn AgentExecution>,
     pub producers: Rc<dyn AgentProducers>,
     pub permissions: Rc<dyn AgentPermissions>,
     pub catalog: Rc<dyn AgentCatalog>,
@@ -55,15 +55,10 @@ pub struct AgentIntegration {
     pub cli_updates: Option<Rc<dyn AgentCliUpdates>>,
 }
 
-pub const AGENT_INTEGRATION_API_VERSION: u64 = 5;
-
 impl AgentIntegration {
-    pub fn validate_contract(&self, integration_id: &str, api_version: u64) -> ExecutorResult<()> {
+    pub fn validate_contract(&self, integration_id: &str) -> ExecutorResult<()> {
         let descriptor = &self.descriptor;
         let agent_id = &descriptor.id;
-        if api_version != AGENT_INTEGRATION_API_VERSION {
-            return Err(format!("Unsupported agent integration API version: {api_version}").into());
-        }
         if integration_id != agent_id {
             return Err(
                 format!("Agent integration ID mismatch: {integration_id} != {agent_id}").into(),
@@ -125,8 +120,7 @@ fn unique_descriptor_values<T: Eq + Hash>(
     Ok(())
 }
 
-pub trait AgentIntegrationClass {
+pub trait AgentIntegrationDefinition {
     fn integration_id(&self) -> &str;
-    fn api_version(&self) -> u64;
     fn create(&self, host: AgentHost) -> AgentIntegration;
 }

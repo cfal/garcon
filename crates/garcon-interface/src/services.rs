@@ -17,8 +17,9 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-use crate::execution::AgentExecutionAdmission;
-use crate::execution_v5::{AgentExecutionHandle, AgentResumeRequestV5};
+use crate::execution::{
+    AgentExecutionAdmission, AgentExecutionHandle, AgentExecutionResumeRequest,
+};
 use crate::resources::{
     AgentProducerBinding, AgentResourceRef, ExecutorCallOptions, ExecutorResult,
 };
@@ -261,13 +262,13 @@ pub enum AgentSteerResult {
 pub trait AgentCompaction {
     async fn compact(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle>;
 
     async fn compact_with_admission(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
         _admission: Option<Rc<dyn AgentExecutionAdmission>>,
     ) -> ExecutorResult<AgentExecutionHandle> {

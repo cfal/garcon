@@ -33,10 +33,9 @@ use garcon_contract::{
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
-    execution::AgentExecutionAdmission,
-    execution_v5::{AgentExecutionHandle, AgentResumeRequestV5},
+    execution::{AgentExecutionAdmission, AgentExecutionHandle, AgentExecutionResumeRequest},
     host::AgentHost,
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_history::{
         AgentHistoryImportRequest, AgentNativeSessionAccess, AgentNativeSessionReleaseRequest,
     },
@@ -68,12 +67,9 @@ use crate::{
 
 pub struct OpenCodeAgentIntegration;
 
-impl AgentIntegrationClass for OpenCodeAgentIntegration {
+impl AgentIntegrationDefinition for OpenCodeAgentIntegration {
     fn integration_id(&self) -> &str {
         "opencode"
-    }
-    fn api_version(&self) -> u64 {
-        AGENT_INTEGRATION_API_VERSION
     }
     fn create(&self, host: AgentHost) -> AgentIntegration {
         create_integration(host)
@@ -306,7 +302,7 @@ struct Compaction {
 impl AgentCompaction for Compaction {
     async fn compact(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.compact_with_admission(request, options, None).await
@@ -314,7 +310,7 @@ impl AgentCompaction for Compaction {
 
     async fn compact_with_admission(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
         admission: Option<Rc<dyn AgentExecutionAdmission>>,
     ) -> ExecutorResult<AgentExecutionHandle> {
@@ -456,7 +452,7 @@ mod tests {
         AgentIntegrationConformanceOptions, run_agent_integration_conformance,
     };
     use garcon_interface::{
-        execution_v5::AgentExecutionContextV5,
+        execution::AgentExecutionContext,
         resources::{AgentProducerBindingKind, create_agent_resource_ref},
     };
     use garcon_test_doubles::conformance_host;
@@ -484,17 +480,17 @@ mod tests {
     #[tokio::test]
     async fn compaction_preserves_the_local_caller_reason_before_dispatch() {
         let root = tempfile::tempdir().unwrap();
-        let class = OpenCodeAgentIntegration;
+        let definition = OpenCodeAgentIntegration;
         let integration =
-            class.create(conformance_host(class.integration_id(), root.path()).unwrap());
+            definition.create(conformance_host(definition.integration_id(), root.path()).unwrap());
         let signal = CancellationToken::new();
         signal.cancel();
         let error = integration
             .compaction
             .unwrap()
             .compact_with_admission(
-                AgentResumeRequestV5 {
-                    context: AgentExecutionContextV5 {
+                AgentExecutionResumeRequest {
+                    context: AgentExecutionContext {
                         chat_id: "chat".into(),
                         project_path: "/project".into(),
                         model: "fixture".into(),
@@ -531,9 +527,9 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let class = OpenCodeAgentIntegration;
-                let integration =
-                    class.create(conformance_host(class.integration_id(), root.path()).unwrap());
+                let definition = OpenCodeAgentIntegration;
+                let integration = definition
+                    .create(conformance_host(definition.integration_id(), root.path()).unwrap());
                 assert!(integration.native_sessions.is_some());
                 assert!(integration.native_history_import.is_some());
                 assert!(integration.native_activity.is_some());
@@ -543,8 +539,7 @@ mod tests {
                 assert!(integration.single_query.is_some());
                 assert!(integration.endpoints.is_none());
                 run_agent_integration_conformance(AgentIntegrationConformanceOptions {
-                    integration_id: class.integration_id(),
-                    api_version: class.api_version(),
+                    integration_id: definition.integration_id(),
                     integration: &integration,
                 })
                 .await
@@ -556,9 +551,9 @@ mod tests {
     #[tokio::test]
     async fn resolves_a_path_only_legacy_session_without_starting_opencode() {
         let root = tempfile::tempdir().unwrap();
-        let class = OpenCodeAgentIntegration;
+        let definition = OpenCodeAgentIntegration;
         let integration =
-            class.create(conformance_host(class.integration_id(), root.path()).unwrap());
+            definition.create(conformance_host(definition.integration_id(), root.path()).unwrap());
         let evidence = integration.native_sessions.as_ref().unwrap();
         let request = AgentHistoryImportRequest {
             chat: AgentChatReference {

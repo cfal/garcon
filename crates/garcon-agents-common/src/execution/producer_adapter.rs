@@ -19,10 +19,10 @@ use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
     },
-    execution::{AgentExecutionAdmission, AgentRunningSession},
-    execution_v5::{
-        AgentExecutionContextV5, AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5,
-        AgentResumeRequestV5, AgentStartRequestV5,
+    execution::{
+        AgentExecution, AgentExecutionAdmission, AgentExecutionContext, AgentExecutionHandle,
+        AgentExecutionKind, AgentExecutionResumeRequest, AgentExecutionStartRequest,
+        AgentRunningSession,
     },
     producer::{
         AgentEstablishedSession, AgentPermissionRespondRequest, AgentPermissionResponseCapability,
@@ -267,7 +267,7 @@ impl AgentProducerAdapter {
 
     pub async fn run_existing<R, F>(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         operation: impl FnOnce(AgentRuntimeResumeRequest, AgentRuntimePublisher) -> F,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<(AgentExecutionHandle, R)>
@@ -280,7 +280,7 @@ impl AgentProducerAdapter {
 
     pub async fn run_existing_with_admission<R, F>(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         operation: impl FnOnce(AgentRuntimeResumeRequest, AgentRuntimePublisher) -> F,
         options: Option<ExecutorCallOptions>,
         admission: Option<Rc<dyn AgentExecutionAdmission>>,
@@ -300,11 +300,11 @@ impl AgentProducerAdapter {
 
     fn prepare_resume(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<&ExecutorCallOptions>,
         admission: Option<Rc<dyn AgentExecutionAdmission>>,
     ) -> ExecutorResult<(PreparedResume, AgentRuntimeResumeRequest)> {
-        let AgentResumeRequestV5 {
+        let AgentExecutionResumeRequest {
             context,
             agent_session_id,
             native_session,
@@ -445,10 +445,10 @@ impl AgentPermissions for AgentProducerAdapter {
 }
 
 #[async_trait(?Send)]
-impl AgentExecutionV5 for AgentProducerAdapter {
+impl AgentExecution for AgentProducerAdapter {
     async fn start(
         &self,
-        request: AgentStartRequestV5,
+        request: AgentExecutionStartRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.start_with_admission(request, options, None).await
@@ -456,11 +456,11 @@ impl AgentExecutionV5 for AgentProducerAdapter {
 
     async fn start_with_admission(
         &self,
-        request: AgentStartRequestV5,
+        request: AgentExecutionStartRequest,
         options: Option<ExecutorCallOptions>,
         admission: Option<Rc<dyn AgentExecutionAdmission>>,
     ) -> ExecutorResult<AgentExecutionHandle> {
-        let AgentStartRequestV5 {
+        let AgentExecutionStartRequest {
             context,
             prompt,
             attachments,
@@ -512,7 +512,7 @@ impl AgentExecutionV5 for AgentProducerAdapter {
 
     async fn resume(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.resume_with_admission(request, options, None).await
@@ -520,7 +520,7 @@ impl AgentExecutionV5 for AgentProducerAdapter {
 
     async fn resume_with_admission(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
         admission: Option<Rc<dyn AgentExecutionAdmission>>,
     ) -> ExecutorResult<AgentExecutionHandle> {
@@ -595,7 +595,7 @@ impl State {
 
     fn prepare(
         self: &Rc<Self>,
-        context: AgentExecutionContextV5,
+        context: AgentExecutionContext,
         options: Option<&ExecutorCallOptions>,
         caller_admission: Option<Rc<dyn AgentExecutionAdmission>>,
     ) -> ExecutorResult<Prepared> {

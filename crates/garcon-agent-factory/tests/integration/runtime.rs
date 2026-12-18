@@ -30,7 +30,7 @@ use garcon_contract::{
 use garcon_interface::{
     diagnostics::{error_metadata, has_node_error_code},
     execution::AgentExecutionAdmission,
-    integration::AgentIntegrationClass,
+    integration::AgentIntegrationDefinition,
     producer::AgentFinalResponse,
     resources::ExecutorResult,
 };

@@ -17,8 +17,8 @@ use garcon_contract::script::{
     SCRIPT_VERSION, ScriptCall, ScriptProfile, ScriptStepReply, ScriptStepRequest,
 };
 #[cfg(unix)]
-use garcon_interface::execution_v5::{
-    AgentExecutionContextV5, AgentExecutionSubmission, AgentStartRequestV5, WorkflowInputJson,
+use garcon_interface::execution::{
+    AgentExecutionContext, AgentExecutionStartRequest, AgentExecutionSubmission, WorkflowInputJson,
 };
 #[cfg(unix)]
 use garcon_interface::producer::AgentProducerBindRequest;
@@ -297,8 +297,8 @@ async fn launch_shell_turn(
     )
     .await
     .unwrap();
-    let start = AgentStartRequestV5 {
-        context: AgentExecutionContextV5 {
+    let start = AgentExecutionStartRequest {
+        context: AgentExecutionContext {
             chat_id,
             project_path: projects.to_str().unwrap().into(),
             model: turn.model.into(),

@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use garcon_contract::{chat_types::CommandOutputChannel, command_output::CommandWorkingDirectory};
-use garcon_interface::{execution_v5::WorkflowInputJson, resources::ExecutorResult};
+use garcon_interface::{execution::WorkflowInputJson, resources::ExecutorResult};
 use indexmap::IndexMap;
 use tokio_util::sync::CancellationToken;
 

@@ -5,7 +5,7 @@ use garcon_stores::api_providers::endpoint_resolver::ModelSelectionInput;
 use crate::session_types::CompactSessionOptions;
 
 use super::{
-    AgentResumeRequestV5, DispatchingRun, DomainError, ErrorCode, ExecutionOperationResult,
+    AgentExecutionResumeRequest, DispatchingRun, DomainError, ErrorCode, ExecutionOperationResult,
     RegisteredTurnRunner, RunAgentTurnOptions, TurnCommandType, admission_signal,
     require_chat_for_launch, sending, validate_endpoint,
 };
@@ -70,7 +70,7 @@ impl RegisteredTurnRunner {
                 chat, &entry, &run_options, &selection, &run_id,
                 &integration, lease, call.clone(), None,
             ).await?;
-            let request = AgentResumeRequestV5 {
+            let request = AgentExecutionResumeRequest {
                 context,
                 agent_session_id,
                 native_session: entry.native_session,

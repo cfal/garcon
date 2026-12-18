@@ -2,9 +2,9 @@ use async_trait::async_trait;
 use futures::{stream, stream::LocalBoxStream};
 use garcon_base::subscription::Subscription;
 use garcon_contract::chat_types::parse_chat_message;
-use garcon_interface::execution::AgentRunningSession;
-use garcon_interface::execution_v5::{
-    AgentExecutionHandle, AgentResumeRequestV5, AgentStartRequestV5,
+use garcon_interface::execution::{
+    AgentExecutionHandle, AgentExecutionResumeRequest, AgentExecutionStartRequest,
+    AgentRunningSession,
 };
 use garcon_interface::native_history::AgentHistoryStream;
 use garcon_interface::producer::{AgentProducerBindRequest, AgentProducerNotification};
@@ -37,10 +37,10 @@ struct Execution {
 }
 
 #[async_trait(?Send)]
-impl AgentExecutionV5 for Execution {
+impl AgentExecution for Execution {
     async fn start(
         &self,
-        _: AgentStartRequestV5,
+        _: AgentExecutionStartRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         panic!("history must not start execution");
@@ -48,7 +48,7 @@ impl AgentExecutionV5 for Execution {
 
     async fn resume(
         &self,
-        _: AgentResumeRequestV5,
+        _: AgentExecutionResumeRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         panic!("history must not resume execution");
@@ -270,7 +270,7 @@ async fn history_reads_scope_after_admission_and_reuses_the_open_table() {
 fn manifest_propagates_the_scope_failure_before_reading_settings() {
     use garcon_agent_direct::DirectOpenAiCompatibleIntegration;
     use garcon_contract::agent_integration::{AgentSettingDescriptor, AgentSettingsEnvelope};
-    use garcon_interface::{integration::AgentIntegrationClass, services::AgentSettings};
+    use garcon_interface::{integration::AgentIntegrationDefinition, services::AgentSettings};
     use garcon_link::rpc_protocol::IntegrationManifest;
     use garcon_runtime::agents::integration_host::{
         IntegrationHostFactory, IntegrationHostFactoryOptions,
@@ -314,14 +314,14 @@ fn manifest_propagates_the_scope_failure_before_reading_settings() {
         read_environment: Some(Rc::new(|_| None)),
         logger_factory: None,
     });
-    let class = DirectOpenAiCompatibleIntegration;
-    let host = factory.for_agent(class.integration_id()).unwrap();
+    let definition = DirectOpenAiCompatibleIntegration;
+    let host = factory.for_agent(definition.integration_id()).unwrap();
     let probe = Rc::new(ScopeProbe {
         scope: host.scope.clone(),
         reads: Cell::new(0),
         unavailable: Cell::new(true),
     });
-    let mut integration = class.create(host);
+    let mut integration = definition.create(host);
     integration.producers = probe.clone();
     integration.settings = Rc::new(SettingsAfterScope);
 

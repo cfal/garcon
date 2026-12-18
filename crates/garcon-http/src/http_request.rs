@@ -106,7 +106,7 @@ mod tests {
     use bytes::Bytes;
     use garcon_js::ManualClock;
     use garcon_stores::auth::{
-        passwords::BunPasswords, store::AuthAccountStore, token::AuthTokens,
+        passwords::DefaultPasswords, store::AuthAccountStore, token::AuthTokens,
     };
     use http::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
     use http::{Method, StatusCode};
@@ -128,7 +128,7 @@ mod tests {
         HttpAuthentication::new(Rc::new(AuthService::new(
             store,
             AuthTokens::new("30d".into(), clock.clone()),
-            Rc::new(BunPasswords),
+            Rc::new(DefaultPasswords),
             clock,
         )))
     }

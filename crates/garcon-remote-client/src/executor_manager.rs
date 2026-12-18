@@ -42,7 +42,7 @@ use garcon_interface::{
         ExecutorAvailability, ExecutorInfo, ResolveFileMentionsRequest,
     },
     host::{AgentResolveCredentialRequest, AgentResolvedCredential},
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration},
+    integration::AgentIntegration,
     resources::{ExecutorCallOptions, ExecutorResult},
 };
 use garcon_link::{socket_admission::ExecutorSocketAdmission, websocket_link::WebSocketLink};
@@ -1178,7 +1178,7 @@ async fn load_integrations(
         if integrations.contains_key(id) {
             return Err(format!("Duplicate agent integration ID: {id}").into());
         }
-        integration.validate_contract(id, AGENT_INTEGRATION_API_VERSION)?;
+        integration.validate_contract(id)?;
         if garcon_js::trim(&integration.descriptor.label).is_empty() {
             return Err(format!("Agent integration {id} has an empty label").into());
         }

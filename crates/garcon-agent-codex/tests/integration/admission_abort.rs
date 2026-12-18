@@ -4,12 +4,12 @@ use async_trait::async_trait;
 use garcon_agent_codex::CodexAgentIntegration;
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome},
-    execution_v5::AgentStartRequestV5,
+    execution::AgentExecutionStartRequest,
     host::{
         AgentApiProviderReader, AgentEnvironmentReader, AgentResolveCredentialRequest,
         AgentResolvedCredential,
     },
-    integration::AgentIntegrationClass,
+    integration::AgentIntegrationDefinition,
     producer::AgentProducerBindRequest,
     resources::{ExecutorCallOptions, ExecutorResult},
 };
@@ -84,7 +84,7 @@ async fn rejection(reason: &str, boundary: Boundary) -> Box<dyn std::error::Erro
         }
     };
     let integration = CodexAgentIntegration.create(host);
-    let request: AgentStartRequestV5 = serde_json::from_value(json!({
+    let request: AgentExecutionStartRequest = serde_json::from_value(json!({
         "chatId":"chat","projectPath":root.path(),"model":"gpt-6-sol","permissionMode":"default",
         "thinkingMode":"none","settings": {"ownerId":"codex","schemaVersion":1,"values":{}},
         "endpoint":endpoint,"runId":"run", "producerBinding": {

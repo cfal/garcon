@@ -3,7 +3,7 @@ use std::{path::Path, rc::Rc};
 use garcon_agent_cursor::CursorAgentIntegration;
 use garcon_interface::{
     host::AgentEnvironmentReader,
-    integration::{AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_history::AgentHistoryImportRequest,
     resources::ExecutorResult,
     transcript::AgentChatReference,
@@ -31,7 +31,6 @@ fn composes_the_provider_facets_without_reading_environment_during_construction(
     let root = tempfile::tempdir().unwrap();
     let integration = create(root.path());
     assert_eq!(CursorAgentIntegration.integration_id(), "cursor");
-    assert_eq!(CursorAgentIntegration.api_version(), 5);
     assert_eq!(integration.descriptor.id, "cursor");
     assert!(integration.descriptor.supports_project_path_update);
     assert!(integration.project_path_updates.is_some());

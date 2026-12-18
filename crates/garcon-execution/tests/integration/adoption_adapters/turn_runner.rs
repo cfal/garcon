@@ -47,8 +47,7 @@ use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
     },
-    execution::AgentExecutionAdmission,
-    execution_v5::{AgentExecutionContextV5, AgentExecutionKind},
+    execution::{AgentExecutionAdmission, AgentExecutionContext, AgentExecutionKind},
     producer::{
         AgentEstablishedSession, AgentLaunchOutcome, AgentProducedRow, AgentProducerControlEvent,
         AgentProducerEvent, AgentProducerNotificationEvent, AgentRunFailureDetail, AgentRunOutcome,
@@ -181,7 +180,7 @@ impl Peer {
     fn launch(
         &self,
         action: &str,
-        context: AgentExecutionContextV5,
+        context: AgentExecutionContext,
         prompt: &str,
         session: Option<&str>,
         options: Option<ExecutorCallOptions>,
@@ -223,10 +222,10 @@ impl Peer {
 }
 
 #[async_trait(?Send)]
-impl AgentExecutionV5 for Peer {
+impl AgentExecution for Peer {
     async fn start(
         &self,
-        request: AgentStartRequestV5,
+        request: AgentExecutionStartRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         if self.scenario.starts_with("seed-") {
@@ -282,7 +281,7 @@ impl AgentExecutionV5 for Peer {
     }
     async fn resume(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         let hold =
@@ -337,7 +336,7 @@ impl AgentExecutionV5 for Peer {
 impl AgentCompaction for Peer {
     async fn compact(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         self.effects

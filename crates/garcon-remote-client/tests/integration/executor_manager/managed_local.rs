@@ -29,8 +29,8 @@ use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
     },
+    execution::{AgentExecutionContext, AgentExecutionStartRequest},
     execution_runtime::ExecutorAvailability,
-    execution_v5::{AgentExecutionContextV5, AgentStartRequestV5},
     files::ExecutionFileTarget,
     host::AgentResolvedCredential,
     producer::AgentProducerBindRequest,
@@ -1194,9 +1194,9 @@ async fn credential_resolution_cancellation_is_driven_by_the_worker() {
         .await;
 }
 
-fn start_request(binding: &AgentProducerBinding) -> AgentStartRequestV5 {
-    AgentStartRequestV5 {
-        context: AgentExecutionContextV5 {
+fn start_request(binding: &AgentProducerBinding) -> AgentExecutionStartRequest {
+    AgentExecutionStartRequest {
+        context: AgentExecutionContext {
             chat_id: "1783725900000000".into(),
             project_path: PROJECT.into(),
             model: "fixture".into(),

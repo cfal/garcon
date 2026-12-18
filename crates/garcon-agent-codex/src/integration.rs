@@ -50,9 +50,9 @@ use garcon_contract::{
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
-    execution_v5::{AgentExecutionHandle, AgentResumeRequestV5},
+    execution::{AgentExecutionHandle, AgentExecutionResumeRequest},
     host::AgentHost,
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_fork::AgentNativeForkRequest,
     producer::AgentEstablishedSession,
     resources::{ExecutorCallOptions, ExecutorResult},
@@ -99,13 +99,9 @@ use crate::{
 
 pub struct CodexAgentIntegration;
 
-impl AgentIntegrationClass for CodexAgentIntegration {
+impl AgentIntegrationDefinition for CodexAgentIntegration {
     fn integration_id(&self) -> &str {
         "codex"
-    }
-
-    fn api_version(&self) -> u64 {
-        AGENT_INTEGRATION_API_VERSION
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {
@@ -366,7 +362,7 @@ struct CodexCompaction {
 impl AgentCompaction for CodexCompaction {
     async fn compact(
         &self,
-        request: AgentResumeRequestV5,
+        request: AgentExecutionResumeRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         let (handle, ()) = self

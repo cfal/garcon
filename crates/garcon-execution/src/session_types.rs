@@ -17,8 +17,7 @@ use garcon_contract::{
     ws_requests::AgentCommandImage,
 };
 use garcon_interface::{
-    execution::AgentExecutionAdmission,
-    execution_v5::{AgentExecutionSubmission, WorkflowInputJson},
+    execution::{AgentExecutionAdmission, AgentExecutionSubmission, WorkflowInputJson},
     transcript::AgentNativeSessionRef,
 };
 use garcon_js::{Number, OptionalNullable, json::Opaque};

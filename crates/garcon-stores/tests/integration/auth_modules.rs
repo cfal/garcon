@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::rc::Rc;
 
-use garcon_stores::auth::passwords::{BunPasswords, Passwords};
+use garcon_stores::auth::passwords::{DefaultPasswords, Passwords};
 use garcon_stores::auth::sessions::{
     AUTH_SESSION_LIMIT, AuthBrowserSession, InvalidSessionFile, parse_stored_sessions,
 };
@@ -101,7 +101,7 @@ async fn original_and_rust_share_auth_and_session_files_passwords_and_tokens() {
         .await
         .unwrap();
     let snapshot = store.snapshot().await.unwrap();
-    let passwords = BunPasswords;
+    let passwords = DefaultPasswords;
     let account = snapshot.account.as_ref().unwrap();
     assert!(
         passwords

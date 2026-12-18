@@ -34,7 +34,7 @@ use garcon_contract::{
 };
 use garcon_interface::{
     host::AgentHost,
-    integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
+    integration::{AgentIntegration, AgentIntegrationDefinition},
     native_history::{
         AgentHistoryImportRequest, AgentNativeSessionAccess, AgentNativeSessionReleaseRequest,
     },
@@ -63,13 +63,9 @@ use crate::{
 
 pub struct CursorAgentIntegration;
 
-impl AgentIntegrationClass for CursorAgentIntegration {
+impl AgentIntegrationDefinition for CursorAgentIntegration {
     fn integration_id(&self) -> &str {
         CURSOR_AGENT_ID
-    }
-
-    fn api_version(&self) -> u64 {
-        AGENT_INTEGRATION_API_VERSION
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {

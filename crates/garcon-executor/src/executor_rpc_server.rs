@@ -6,10 +6,10 @@ use std::rc::{Rc, Weak};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
-use garcon_interface::execution_runtime::{ExecutionRuntimeApi, ExecutorInfo};
-use garcon_interface::execution_v5::{
-    AgentExecutionHandle, AgentResumeRequestV5, AgentStartRequestV5,
+use garcon_interface::execution::{
+    AgentExecutionHandle, AgentExecutionResumeRequest, AgentExecutionStartRequest,
 };
+use garcon_interface::execution_runtime::{ExecutionRuntimeApi, ExecutorInfo};
 use garcon_interface::files::{ExecutionFileEntry, ExecutionFileTarget};
 use garcon_interface::integration::AgentIntegration;
 use garcon_interface::producer::{AgentPermissionRespondRequest, AgentProducerBindRequest};
@@ -580,7 +580,8 @@ impl ExecutorRpcServer {
                 }))
             }
             RpcMethod::ExecutionStart => {
-                let request: AgentStartRequestV5 = decode_opaque(request).map_err(invalid)?;
+                let request: AgentExecutionStartRequest =
+                    decode_opaque(request).map_err(invalid)?;
                 let producer_binding = request.context.producer_binding.clone();
                 let run_id = request.context.run_id.clone();
                 reply(
@@ -600,7 +601,8 @@ impl ExecutorRpcServer {
                 )
             }
             RpcMethod::ExecutionResume | RpcMethod::CompactionCompact => {
-                let request: AgentResumeRequestV5 = decode_opaque(request).map_err(invalid)?;
+                let request: AgentExecutionResumeRequest =
+                    decode_opaque(request).map_err(invalid)?;
                 let producer_binding = request.context.producer_binding.clone();
                 let run_id = request.context.run_id.clone();
                 let launch = LaunchRequest {

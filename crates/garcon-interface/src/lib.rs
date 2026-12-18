@@ -6,7 +6,6 @@ pub mod domain_error;
 pub mod errors;
 pub mod execution;
 pub mod execution_runtime;
-pub mod execution_v5;
 pub mod files;
 pub mod git;
 pub mod host;
