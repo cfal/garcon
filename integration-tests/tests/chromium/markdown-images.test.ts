@@ -362,6 +362,7 @@ test('opens remote thumbnails in the image viewer with mouse, keyboard, and mobi
     await thumbnail.click();
     const mobileImage = page.getByRole('img', { name: 'capture.png', exact: true });
     await expectDecodedImage(mobileImage);
+    await browserExpect(mobileImage).toBeVisible();
     await browserExpect(page.getByRole('button', { name: 'Fit to window (0)', exact: true })).toBeVisible();
     await page.screenshot({ path: join(artifactDirectory, 'markdown-image-viewer-mobile.png') });
     assertNoBrowserErrors();
