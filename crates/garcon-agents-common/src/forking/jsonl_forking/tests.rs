@@ -219,6 +219,7 @@ async fn fixture(
             native_seed_receipt: None,
             settings,
         },
+        at_user_input: false,
         provider_meta: Some(json!({"lineNumber":2,"withinSourceOrdinal":0}).into()),
     };
     (evidence, options, request)

@@ -59,6 +59,13 @@ impl AgentNativeFork for CodexForking {
                     .map(|endpoint| endpoint.endpoint_id.as_str()),
             )?;
         }
+        if request
+            .provider_meta
+            .as_ref()
+            .is_some_and(|meta| meta.as_object().is_some_and(Map::is_empty))
+        {
+            return Err(missing_native_point().into());
+        }
         let resolved = self
             .native_evidence
             .resolve_native_session(AgentHistoryImportRequest {
@@ -69,6 +76,9 @@ impl AgentNativeFork for CodexForking {
         check_aborted(&request.signal)?;
         request.source.native_session = match resolved {
             Ok(session) => session,
+            Err(error) if request.at_user_input && is_empty_source(error.as_ref()) => {
+                return Err(missing_native_point().into());
+            }
             Err(error) if request.provider_meta.is_none() && is_empty_source(error.as_ref()) => {
                 return Ok(AgentNativeForkOutcome::Unmaterialized);
             }
@@ -81,6 +91,9 @@ impl AgentNativeFork for CodexForking {
             return self.journal.fork(request, options).await;
         }
 
+        if request.at_user_input {
+            return Err(missing_native_point().into());
+        }
         let last_turn_id = request
             .provider_meta
             .as_ref()

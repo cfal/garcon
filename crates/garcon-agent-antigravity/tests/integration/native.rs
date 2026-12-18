@@ -133,6 +133,7 @@ fn fork_request(
         endpoint: None,
         signal: CancellationToken::new(),
         source: chat(peer, Some(PARENT), receipt),
+        at_user_input: false,
         provider_meta: meta.map(Opaque::from_value),
     }
 }

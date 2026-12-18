@@ -201,6 +201,7 @@ async fn cancelled_native_forks_discard_their_late_materialized_session() {
                 endpoint: None,
                 signal: signal.clone(),
                 source,
+                at_user_input: false,
                 provider_meta: None,
             },
             None,

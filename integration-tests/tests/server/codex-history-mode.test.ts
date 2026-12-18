@@ -191,6 +191,11 @@ describe('Codex history modes', () => {
         modelProvider: 'openai',
       }]);
       expect(await readFile(sourceNativePath, 'utf8')).toBe(sourceBefore);
+
+      await writeFile(sourceNativePath, '');
+      const handoff = await forkAtPrompt(fixture, sourceChatId, messages.transcriptViewId, messages.messages[0]!.ordinal);
+      const child = await fixture.client.getMessages(handoff.chat.id);
+      expect(child.messages.map(row => row.message)).toEqual([messages.messages[0]!.message]);
     }, {
       serverEnvironment,
       async prepareWorkspace(directories) {

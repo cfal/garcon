@@ -27,6 +27,7 @@ pub struct AgentNativeForkRequest {
     #[serde(skip)]
     pub signal: CancellationToken,
     pub source: AgentChatReference,
+    pub at_user_input: bool,
     #[serde(deserialize_with = "deserialize_provider_meta")]
     pub provider_meta: Option<Opaque>,
 }

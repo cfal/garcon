@@ -76,6 +76,7 @@ pub struct ForkSessionRequest<'a> {
 
 pub struct ForkSessionPoint<'a> {
     pub ordinal: u64,
+    pub at_user_input: bool,
     pub provider_meta: Option<&'a Opaque>,
 }
 
@@ -487,9 +488,9 @@ impl ForkChatService {
         {
             let point = up_to_ordinal.map(|ordinal| ForkSessionPoint {
                 ordinal,
-                provider_meta: anchor
-                    .filter(|row| matches!(row.data, LedgerRowData::ProviderRow { .. }))
-                    .and_then(|row| row.provider_meta.as_ref()),
+                at_user_input: anchor
+                    .is_some_and(|row| matches!(row.data, LedgerRowData::UserInput { .. })),
+                provider_meta: anchor.and_then(|row| row.provider_meta.as_ref()),
             });
             let request = ForkSessionRequest {
                 source,
