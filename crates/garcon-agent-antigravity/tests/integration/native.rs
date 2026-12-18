@@ -558,21 +558,27 @@ async fn replay_uses_the_latest_command_output_with_combined_or_split_completion
     bounded(async {
         let text = json!({"type":"text","text":"Operation refused"});
         let mut updates = Vec::new();
-        for block in [text.clone(), json!({"type":"content","content":text})] {
+        let mut expected = Vec::new();
+        for (content, message) in [
+            (json!([text]), "Operation refused"),
+            (json!([{"type":"content","content":text}]), "Operation refused"),
+            (json!([{"type":"text","text":"In progress"}, text]), "In progress\nOperation refused"),
+        ] {
             for (split, null_output) in [(false, false), (true, false), (true, true)] {
                 let id = format!("command-{}", updates.len());
                 updates.push(json!({"sessionUpdate":"tool_call","toolCallId":id,"name":"run_command","status":"pending"}));
                 updates.push(json!({"sessionUpdate":"tool_call_update","toolCallId":id,"rawOutput":{"output":"In progress"}}));
                 let mut terminal = json!({"sessionUpdate":"tool_call_update","toolCallId":id,"status":"failed"});
                 if split {
-                    updates.push(json!({"sessionUpdate":"tool_call_update","toolCallId":id,"content":[block]}));
+                    updates.push(json!({"sessionUpdate":"tool_call_update","toolCallId":id,"content":content}));
                 } else {
-                    terminal["content"] = json!([block]);
+                    terminal["content"] = content.clone();
                 }
                 if null_output {
                     terminal["rawOutput"] = Value::Null;
                 }
                 updates.push(terminal);
+                expected.push(message);
             }
         }
         let peer = Peer::new(json!({"loadUpdates": updates}));
@@ -581,7 +587,7 @@ async fn replay_uses_the_latest_command_output_with_combined_or_split_completion
             ChatMessage::ToolResult(result) => Some(&result.content["raw"]),
             _ => None,
         }).collect::<Vec<_>>();
-        assert_eq!(outputs, vec![&json!("Operation refused"); 6]);
+        assert_eq!(outputs, expected);
     })
     .await;
 }
