@@ -6,7 +6,7 @@ use garcon_agents_common::shared::{
 };
 use garcon_contract::chat_message_coercion::{
     AskUserQuestionOption, AskUserQuestionPrompt, as_allowed_prompts, as_optional_changes,
-    as_record,
+    as_record, as_string_array,
 };
 use garcon_contract::chat_types::ToolUseChatMessage as Message;
 use garcon_js::{OptionalNullable, json::Opaque};
@@ -15,6 +15,11 @@ use serde_json::{Map, Value};
 pub(crate) const OPENCODE_BUILTIN_TOOL_IDS: &[&str] = &[
     "invalid",
     "question",
+    "shell",
+    "subagent",
+    "patch",
+    "wait",
+    "cancel",
     "bash",
     "read",
     "glob",
@@ -134,6 +139,12 @@ fn known_tool(ts: &str, tool_id: &str, key: &str, input: &Map<String, Value>) ->
             tool_id,
             command: string("command")?,
             description: string("description"),
+        },
+        "wait" => Message::OpenCodeWait { timestamp, tool_id },
+        "cancel" => Message::OpenCodeCancel {
+            timestamp,
+            tool_id,
+            ids: as_string_array(prop("ids"))?,
         },
         "read" => Message::Read {
             timestamp,

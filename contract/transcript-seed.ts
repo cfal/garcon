@@ -667,6 +667,8 @@ function extractToolDetail(message: ToolUseChatMessage): string {
     case 'todo-write-tool-use': return summarizeTodos(message.todos);
     case 'ask-user-question-tool-use':
       return message.title || message.questions.map((prompt) => prompt.prompt).join('; ');
+    case 'opencode-wait-tool-use': return 'Background work';
+    case 'opencode-cancel-tool-use': return message.ids.join(', ');
     case 'wait-tool-use': return message.executionId;
     case 'external-tool-use': return message.name;
     case 'mcp-tool-use': return message.server ? `${message.server}/${message.tool}` : message.tool;

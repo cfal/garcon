@@ -857,3 +857,22 @@ fn model_catalog_cases_match() {
         },
     );
 }
+
+#[test]
+fn background_controls_preserve_the_complete_job_list_without_an_execution_id() {
+    for (tool, input) in [
+        ("wait", serde_json::json!({})),
+        ("cancel", serde_json::json!({"ids":["job-a","job-b"]})),
+    ] {
+        let part = serde_json::json!({"tool":tool,"callID":"jobs","state":{"input":input}});
+        let message = convert_open_code_tool_use("ts", &part);
+        let wire = serde_json::to_value(&message).unwrap();
+        assert_eq!(wire["type"], format!("opencode-{tool}-tool-use"));
+        assert_eq!(wire["ids"], input["ids"]);
+        assert!(wire.get("executionId").is_none());
+        assert_eq!(
+            garcon_contract::chat_types::parse_tool_use_message(&wire),
+            Some(message)
+        );
+    }
+}

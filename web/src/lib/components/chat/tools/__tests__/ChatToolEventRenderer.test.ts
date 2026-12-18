@@ -16,6 +16,8 @@ import {
 	CodexSubagentToolUseMessage,
 	EditToolUseMessage,
 	ExecToolUseMessage,
+	OpenCodeWaitToolUseMessage,
+	OpenCodeCancelToolUseMessage,
 	WaitToolUseMessage,
 	ExitPlanModeToolUseMessage,
 	ExternalToolUseMessage,
@@ -712,6 +714,19 @@ describe('ChatToolEventRenderer', () => {
 		expect(screen.queryByText('WriteStdin')).toBeNull();
 		expect(screen.queryByText('123')).toBeNull();
 		expect(container.childElementCount).toBe(0);
+	});
+
+	it('renders OpenCode background work and all cancellation targets', () => {
+		const wait = render(ChatToolEventRenderer, {
+			toolMessage: new OpenCodeWaitToolUseMessage('', 'wait'),
+			mode: 'input',
+		});
+		expect(wait.container.textContent).toContain('Background work');
+		const cancel = render(ChatToolEventRenderer, {
+			toolMessage: new OpenCodeCancelToolUseMessage('', 'cancel', ['job-a', 'job-b']),
+			mode: 'input',
+		});
+		expect(cancel.container.textContent).toContain('job-a, job-b');
 	});
 
 	it('suppresses Wait rows and paired results entirely', () => {

@@ -221,3 +221,42 @@ fn rejects_dispatch_after_foreign_delivery_during_preparation() {
     );
     assert!(feed.check_dispatch("ses_test", "msg_in").is_err());
 }
+
+#[test]
+fn only_confirmed_child_cancellation_ends_the_wait_for_a_report() {
+    for (output, cancelled) in [
+        ("Cancelled ses_child.", true),
+        ("ses_child had already finished.", false),
+        ("Cancelled ses_other.", false),
+    ] {
+        let feed = Rc::new(SessionFeed::default());
+        let mut turn = begin(&feed);
+        let assistant = "msg_answer";
+        feed.0
+            .borrow_mut()
+            .get_mut("ses_test")
+            .unwrap()
+            .reports
+            .insert("ses_child".into());
+        send(
+            &feed,
+            6,
+            "tool.input.started",
+            json!({"assistantMessageID":assistant,"id":"call","name":"cancel"}),
+        );
+        send(
+            &feed,
+            7,
+            "tool.called",
+            json!({"assistantMessageID":assistant,"id":"call","input":{"ids":["ses_child"]}}),
+        );
+        send(
+            &feed,
+            8,
+            "tool.success",
+            json!({"assistantMessageID":assistant,"id":"call","content":[{"type":"text","text":output}]}),
+        );
+        send(&feed, 9, "execution.succeeded", json!({}));
+        assert_eq!(matches!(turn.terminal.try_recv(), Ok(Ok(_))), cancelled);
+    }
+}

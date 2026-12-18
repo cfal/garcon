@@ -490,7 +490,20 @@ impl Execution {
                         for key in ["content", "metadata", "error"] {
                             state[key] = data[key].clone();
                         }
-                        return Ok(part(tool_part(assistant, &tool)?));
+                        let value = tool_part(assistant, &tool)?;
+                        if tool["name"] == "cancel"
+                            && let Some(output) = value["state"]["output"].as_str()
+                            && let Some(ids) = tool["state"]["input"]["ids"].as_array()
+                        {
+                            for child in output.lines().filter_map(|line| {
+                                line.strip_prefix("Cancelled ")?.strip_suffix('.')
+                            }) {
+                                if ids.iter().any(|id| id == child) && self.reports.remove(child) {
+                                    self.descendants.retain(|_, (_, root)| root != child);
+                                }
+                            }
+                        }
+                        return Ok(part(value));
                     }
                     "session.retry.scheduled" => {
                         return Ok(Some(envelope(

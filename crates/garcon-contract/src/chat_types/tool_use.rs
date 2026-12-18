@@ -88,6 +88,10 @@ tool_messages! {
         "code" => code: String [required],
         "language" => language: String [required],
     }
+    OpenCodeWait("opencode-wait-tool-use") {}
+    OpenCodeCancel("opencode-cancel-tool-use") {
+        "ids" => ids: Vec<String> [required],
+    }
     Wait("wait-tool-use") {
         "executionId" => execution_id: String [required],
         "yieldTimeMs" => yield_time_ms: Option<Number> [optional],
@@ -520,6 +524,18 @@ pub fn parse_tool_use_message(value: &Value) -> Option<ToolUseChatMessage> {
             code: optional("code")?,
             language: optional("language")?,
         },
+        "opencode-wait-tool-use" => ToolUseChatMessage::OpenCodeWait { timestamp, tool_id },
+        "opencode-cancel-tool-use" => {
+            let ids = as_string_array(get("ids"))?;
+            if ids.len() != get("ids").as_array()?.len() {
+                return None;
+            }
+            ToolUseChatMessage::OpenCodeCancel {
+                timestamp,
+                tool_id,
+                ids,
+            }
+        }
         "wait-tool-use" => ToolUseChatMessage::Wait {
             timestamp,
             tool_id,

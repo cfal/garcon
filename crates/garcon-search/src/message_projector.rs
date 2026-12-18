@@ -118,6 +118,8 @@ fn tool_text(message: &ToolUseChatMessage, budget: &mut ExtractionBudget) -> Str
             ])
         }
         Exec { language, code, .. } => budget.join([language, code]),
+        OpenCodeWait { .. } => budget.join(["Background work"]),
+        OpenCodeCancel { ids, .. } => budget.join(ids),
         Wait {
             execution_id,
             yield_time_ms,
