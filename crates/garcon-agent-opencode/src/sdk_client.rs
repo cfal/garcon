@@ -78,15 +78,6 @@ impl OpenCodeSdkClient {
         }
         Ok(headers)
     }
-
-    #[cfg(test)]
-    pub fn new(base_url: &str) -> Self {
-        Self {
-            feed: Rc::default(),
-            base_url: base_url.trim_end_matches('/').to_owned(),
-            service: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

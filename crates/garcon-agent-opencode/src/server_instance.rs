@@ -67,70 +67,99 @@ fn client_instance(
 }
 
 #[cfg(test)]
-#[tokio::test]
-async fn disconnect_preserves_the_shared_service() {
-    use crate::instance_lifecycle::close_open_code_instance;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
-    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    let directory = tempfile::tempdir().unwrap();
-    let registration = directory.path().join("service.json");
-    let fixture = serde_json::json!({
-        "id": "generation",
-        "pid": 123,
-        "version": PORTED_OPENCODE_SDK_VERSION,
-        "url": url,
-        "password": "test"
-    });
-    tokio::fs::write(&registration, fixture.to_string())
-        .await
-        .unwrap();
-    let signal = AbortSignal::new();
-    let (connected, ()) = tokio::join!(
-        ManagedService::attach(
-            registration.clone(),
-            &url,
-            PORTED_OPENCODE_SDK_VERSION,
-            &signal
-        ),
-        async {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            while !request.ends_with(b"\r\n\r\n") {
-                assert_ne!(socket.read_buf(&mut request).await.unwrap(), 0);
-            }
-            let headers = String::from_utf8(request).unwrap();
-            assert!(headers.starts_with("GET /api/info "));
-            assert!(headers.contains("Basic b3BlbmNvZGU6dGVzdA=="));
-            let body = serde_json::json!({ "pid": 123, "version": PORTED_OPENCODE_SDK_VERSION })
-                .to_string();
-            socket
-                .write_all(
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        body.len(),
-                        body
+mod tests {
+    use super::*;
+
+    async fn attach(
+        listener: &tokio::net::TcpListener,
+        registration: &std::path::Path,
+    ) -> (ManagedService, serde_json::Value) {
+        use crate::instance_lifecycle::close_open_code_instance;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let fixture = serde_json::json!({
+            "id": "generation",
+            "pid": 123,
+            "version": PORTED_OPENCODE_SDK_VERSION,
+            "url": url,
+            "password": "test"
+        });
+        tokio::fs::write(registration, fixture.to_string())
+            .await
+            .unwrap();
+        let signal = AbortSignal::new();
+        let (connected, ()) = tokio::join!(
+            ManagedService::attach(
+                registration.to_owned(),
+                &url,
+                PORTED_OPENCODE_SDK_VERSION,
+                &signal
+            ),
+            async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    assert_ne!(socket.read_buf(&mut request).await.unwrap(), 0);
+                }
+                let headers = String::from_utf8(request).unwrap();
+                assert!(headers.starts_with("GET /api/info "));
+                assert!(headers.contains("Basic b3BlbmNvZGU6dGVzdA=="));
+                let body =
+                    serde_json::json!({ "pid": 123, "version": PORTED_OPENCODE_SDK_VERSION })
+                        .to_string();
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        )
+                        .as_bytes(),
                     )
-                    .as_bytes(),
-                )
-                .await
-                .unwrap();
-        }
-    );
-    let instance = client_instance(
-        connected.unwrap(),
-        ProviderProxyPolicy::Inherit,
-        TaskTracker::new(),
-    );
-    close_open_code_instance(&instance);
-    assert_eq!(
-        tokio::fs::read_to_string(&registration).await.unwrap(),
-        fixture.to_string()
-    );
-    let (connected, accepted) = tokio::join!(
-        tokio::net::TcpStream::connect(("127.0.0.1", listener.local_addr().unwrap().port())),
-        listener.accept()
-    );
-    connected.unwrap();
-    accepted.unwrap();
+                    .await
+                    .unwrap();
+            }
+        );
+        (connected.unwrap(), fixture)
+    }
+
+    #[tokio::test]
+    async fn registration_rotation_retires_the_connection_even_if_restored() {
+        let listener = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let registration = directory.path().join("service.json");
+        let (service, fixture) = attach(&listener, &registration).await;
+        let mut rotated = fixture.clone();
+        rotated["password"] = serde_json::json!("replacement");
+        tokio::fs::write(&registration, rotated.to_string())
+            .await
+            .unwrap();
+        assert!(service.check_registration().await.is_err());
+        assert!(service.disconnected.is_cancelled());
+        tokio::fs::write(&registration, fixture.to_string())
+            .await
+            .unwrap();
+        assert!(service.check_registration().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn disconnect_preserves_the_shared_service() {
+        let listener = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let registration = directory.path().join("service.json");
+        let (service, fixture) = attach(&listener, &registration).await;
+        assert!(!service.disconnected.is_cancelled());
+        let instance = client_instance(service, ProviderProxyPolicy::Inherit, TaskTracker::new());
+        close_open_code_instance(&instance);
+        assert_eq!(
+            tokio::fs::read_to_string(&registration).await.unwrap(),
+            fixture.to_string()
+        );
+        let (connected, accepted) = tokio::join!(
+            tokio::net::TcpStream::connect(("127.0.0.1", listener.local_addr().unwrap().port())),
+            listener.accept()
+        );
+        connected.unwrap();
+        accepted.unwrap();
+    }
 }
