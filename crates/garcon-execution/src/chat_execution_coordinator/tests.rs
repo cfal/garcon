@@ -1,5 +1,17 @@
 use super::*;
 
+use crate::{
+    chat_execution_control_repository::{
+        ChatExecutionControlRepository, InMemoryChatExecutionControlRepository,
+    },
+    control_input_delivery::ControlInputSignal,
+    control_state::{ScriptControlCheck, StoredChatExecutionControlState},
+    types::{ServerControlDisposition, ServerControlInput},
+};
+use garcon_chats::script_invocations::ScriptDisclosureGuard;
+use garcon_contract::queue_state::{QueuePause, QueuePauseKind};
+use tokio_util::sync::CancellationToken;
+
 #[derive(Default)]
 struct DispatchLog(RefCell<Vec<String>>, Cell<bool>);
 
@@ -13,13 +25,36 @@ impl garcon_base::log::Logger for DispatchLog {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScriptSteerReply {
+    Accepted,
+    Unknown,
+    NotSteerable,
+}
+
 struct DispatchPorts {
     log: Rc<DispatchLog>,
+    steerable: Cell<bool>,
+    steer_reply: Cell<ScriptSteerReply>,
+    before_prepare: RefCell<Option<Box<dyn Fn()>>>,
+    during_capture: RefCell<Option<Box<dyn Fn()>>>,
+}
+
+impl DispatchPorts {
+    fn new(log: Rc<DispatchLog>) -> Self {
+        Self {
+            log,
+            steerable: Cell::new(true),
+            steer_reply: Cell::new(ScriptSteerReply::Accepted),
+            before_prepare: RefCell::new(None),
+            during_capture: RefCell::new(None),
+        }
+    }
 }
 
 impl ChatExecutionCoordinatorHost for DispatchPorts {
     fn chat_exists(&self, _: &str) -> bool {
-        unreachable!()
+        true
     }
     fn can_dispatch(&self, _: &str) -> bool {
         unreachable!()
@@ -49,6 +84,12 @@ impl AgentTurnRunnerPort for DispatchPorts {
             services::AgentSteerTargetKind,
         };
         self.log.0.borrow_mut().push("capture".into());
+        if let Some(during_capture) = self.during_capture.borrow_mut().take() {
+            during_capture();
+        }
+        if !self.steerable.get() {
+            return Ok(None);
+        }
         Ok(Some(AgentResourceRef {
             scope: AgentResourceScope {
                 executor_id: "executor".into(),
@@ -68,18 +109,34 @@ impl AgentTurnRunnerPort for DispatchPorts {
         prepare: PrepareSteerDelivery<'_>,
         _: Option<f64>,
     ) -> ExecutionOperationResult<garcon_interface::services::AgentSteerResult> {
+        use garcon_interface::services::{
+            AgentSteerFailureOutcome, AgentSteerRejectionReason, AgentSteerResult,
+        };
         assert_eq!(target.unwrap().id, "active-target");
         assert_eq!(options.transcript_view_id, "target-view");
+        if let Some(before_prepare) = self.before_prepare.borrow_mut().take() {
+            before_prepare();
+        }
         self.log.0.borrow_mut().push("prepare".into());
         prepare().await?;
         self.log.0.borrow_mut().push(format!("steer {content}"));
-        Ok(garcon_interface::services::AgentSteerResult::Accepted)
+        Ok(match self.steer_reply.get() {
+            ScriptSteerReply::Accepted => AgentSteerResult::Accepted,
+            ScriptSteerReply::Unknown => AgentSteerResult::Failed {
+                outcome: AgentSteerFailureOutcome::Unknown,
+                message: "Synthetic lost acknowledgement".into(),
+            },
+            ScriptSteerReply::NotSteerable => AgentSteerResult::Rejected {
+                reason: AgentSteerRejectionReason::TurnNotSteerable,
+                message: "Synthetic not steerable".into(),
+            },
+        })
     }
     async fn abort_session(&self, _: &str) -> ExecutionOperationResult<bool> {
         unreachable!()
     }
     fn is_chat_running(&self, _: &str) -> bool {
-        unreachable!()
+        true
     }
 }
 
@@ -182,10 +239,18 @@ fn dispatch_fixture_with_controls(
     new_id: impl Fn() -> String + 'static,
     controls: Rc<dyn crate::chat_execution_control_repository::ChatExecutionControlRepository>,
 ) -> Rc<ChatExecutionCoordinator> {
+    dispatch_fixture_with_ports(log, new_id, controls).0
+}
+
+fn dispatch_fixture_with_ports(
+    log: Rc<DispatchLog>,
+    new_id: impl Fn() -> String + 'static,
+    controls: Rc<dyn crate::chat_execution_control_repository::ChatExecutionControlRepository>,
+) -> (Rc<ChatExecutionCoordinator>, Rc<DispatchPorts>) {
     use garcon_base::detached_failures::DetachedFailures;
 
-    let ports = Rc::new(DispatchPorts { log: log.clone() });
-    ChatExecutionCoordinator::new(
+    let ports = Rc::new(DispatchPorts::new(log.clone()));
+    let coordinator = ChatExecutionCoordinator::new(
         ChatExecutionCoordinatorDeps {
             turn_runner: ports.clone(),
             input_transcript: ports.clone(),
@@ -195,15 +260,164 @@ fn dispatch_fixture_with_controls(
                 host: ports.clone(),
                 working_directory_settlement: None,
                 project_admission: ports.clone(),
-                attachment_admission: ports,
+                attachment_admission: ports.clone(),
                 selection_admission_lock: Rc::new(KeyedLock::new()),
-                detached_failures: Rc::new(DetachedFailures::new(log.clone())),
+                detached_failures: Rc::new(DetachedFailures::new(log)),
             },
         },
         Rc::new(garcon_js::clock::ManualClock::new(0)),
         new_id,
         || 0.0,
-    )
+    );
+    (coordinator, ports)
+}
+
+struct ScriptDelivery {
+    coordinator: Rc<ChatExecutionCoordinator>,
+    ports: Rc<DispatchPorts>,
+    controls: Rc<InMemoryChatExecutionControlRepository>,
+    log: Rc<DispatchLog>,
+    chat: ChatId,
+    token: CancellationToken,
+    authorized: Rc<Cell<bool>>,
+}
+
+impl ScriptDelivery {
+    fn new() -> Self {
+        let log = Rc::new(DispatchLog::default());
+        let controls = Rc::new(InMemoryChatExecutionControlRepository::new(
+            "fixture".into(),
+        ));
+        let (coordinator, ports) =
+            dispatch_fixture_with_ports(log.clone(), || "reservation".into(), controls.clone());
+        let chat = ChatId::parse_str("1700000000000001").unwrap();
+        coordinator
+            .ownership
+            .reserve_direct(
+                &chat,
+                &TurnIdentity {
+                    turn_id: Some("active-turn".into()),
+                    client_request_id: Some("original".into()),
+                },
+            )
+            .unwrap();
+        Self {
+            coordinator,
+            ports,
+            controls,
+            log,
+            chat,
+            token: CancellationToken::new(),
+            authorized: Rc::new(Cell::new(true)),
+        }
+    }
+
+    async fn deliver(
+        &self,
+        run_id: &str,
+        content: &str,
+        guard: ScriptControlCheck,
+    ) -> ExecutionOperationResult<ServerControlDisposition> {
+        self.coordinator
+            .deliver_script_control_input(
+                &self.chat,
+                run_id,
+                ServerControlInput {
+                    content: content.into(),
+                    transcript_view_id: "target-view".into(),
+                    created_at: "2026-07-01T00:00:00.000Z".into(),
+                    receipt: None,
+                },
+                guard,
+                ControlInputSignal {
+                    token: &self.token,
+                    reason: &|| garcon_base::keyed_lock::LockAborted.into(),
+                },
+            )
+            .await
+    }
+
+    fn guard(&self, member: &Rc<Cell<bool>>) -> ScriptControlCheck {
+        let log = self.log.clone();
+        let member = member.clone();
+        let authorized = self.authorized.clone();
+        ScriptControlCheck::for_reply(Default::default(), false, Rc::default(), move || {
+            authorized.get()
+        })
+        .with_reply_refresh(move || {
+            log.0.borrow_mut().push("refresh".into());
+            let current = member.get();
+            let visible: ScriptDisclosureGuard = if current {
+                let member = member.clone();
+                Rc::new(move || member.get())
+            } else {
+                Rc::new(|| true)
+            };
+            let content = if current {
+                "member text"
+            } else {
+                "redacted aggregate"
+            };
+            Some((content.into(), visible))
+        })
+    }
+
+    fn active_guard(&self) -> ScriptControlCheck {
+        self.guard(&Rc::new(Cell::new(true)))
+    }
+
+    async fn control(&self) -> StoredChatExecutionControlState {
+        self.coordinator
+            .controls
+            .read(self.chat.as_str())
+            .await
+            .unwrap()
+    }
+
+    async fn assert_queued(&self, content: &str, count: usize) {
+        let control = self.control().await;
+        assert_eq!(control.control_entries.len(), count);
+        assert_eq!(
+            control
+                .control_entries
+                .last()
+                .unwrap()
+                .input
+                .content
+                .as_str(),
+            content
+        );
+    }
+
+    fn events(&self) -> Vec<String> {
+        self.log.0.borrow().clone()
+    }
+
+    fn assert_events(&self, expected: &[&str]) {
+        assert_eq!(
+            self.events().iter().map(String::as_str).collect::<Vec<_>>(),
+            expected
+        );
+    }
+
+    fn pause(&self) {
+        pause_queue(&self.controls, &self.chat);
+    }
+}
+
+fn pause_queue(controls: &InMemoryChatExecutionControlRepository, chat: &ChatId) {
+    let mut state = controls.load(chat.as_str());
+    state.pause = Some(QueuePause {
+        id: "pause".into(),
+        kind: QueuePauseKind::Manual {
+            paused_at: "2026-07-01T00:00:00.000Z".into(),
+        },
+    });
+    assert!(controls.save(chat.as_str(), &state).is_ok());
+}
+
+async fn run_local(future: impl std::future::Future<Output = ()>) {
+    tokio::task::LocalSet::new().run_until(future).await;
 }
 
 #[tokio::test]
@@ -697,4 +911,225 @@ async fn script_steer_revoked_after_admission_cleans_up_without_provider_dispatc
             "cleanup"
         ]
     );
+}
+
+#[tokio::test]
+async fn script_delivery_steers_active_origin_run_with_fresh_rendered_content() {
+    run_local(async {
+        let fixture = ScriptDelivery::new();
+        let result = fixture
+            .deliver("active-turn", "stale aggregate", fixture.active_guard())
+            .await
+            .unwrap();
+        assert_eq!(result, ServerControlDisposition::Delivered);
+        fixture.assert_events(&["capture", "refresh", "prepare", "steer member text"]);
+        assert!(fixture.control().await.control_entries.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn script_delivery_redacts_revoked_watch_members_before_steering() {
+    run_local(async {
+        let fixture = ScriptDelivery::new();
+        let member = Rc::new(Cell::new(false));
+        let result = fixture
+            .deliver("active-turn", "member text", fixture.guard(&member))
+            .await
+            .unwrap();
+        assert_eq!(result, ServerControlDisposition::Delivered);
+        fixture.assert_events(&["capture", "refresh", "prepare", "steer redacted aggregate"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn script_delivery_rechecks_members_at_provider_prep_and_preserves_refresh_for_queue() {
+    run_local(async {
+        let fixture = ScriptDelivery::new();
+        let member = Rc::new(Cell::new(true));
+        let guard = fixture.guard(&member);
+        fixture.ports.before_prepare.replace(Some(Box::new({
+            let member = member.clone();
+            move || member.set(false)
+        })));
+        let result = fixture
+            .deliver("active-turn", "initial aggregate", guard)
+            .await
+            .unwrap();
+        assert_eq!(result, ServerControlDisposition::Queued);
+        fixture.assert_events(&["capture", "refresh", "prepare"]);
+        let control = fixture.control().await;
+        let [entry] = &control.control_entries[..] else {
+            panic!("expected one queued reply");
+        };
+        assert_eq!(entry.input.content.as_str(), "initial aggregate");
+        let Some(mut queued_guard) = entry.script_guard.clone() else {
+            panic!("queued reply keeps its guard");
+        };
+        assert_eq!(
+            queued_guard.refresh_reply().unwrap().as_deref(),
+            Some("redacted aggregate")
+        );
+        fixture.assert_events(&["capture", "refresh", "prepare", "refresh"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn script_delivery_never_queues_ambiguous_steer_outcome() {
+    run_local(async {
+        let fixture = ScriptDelivery::new();
+        fixture.ports.steer_reply.set(ScriptSteerReply::Unknown);
+        let error = fixture
+            .deliver("active-turn", "stale aggregate", fixture.active_guard())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            crate::execution_errors::execution_domain_error(error.as_ref()).map(|error| error.code),
+            Some(ErrorCode::STEER_OUTCOME_UNKNOWN)
+        );
+        fixture.assert_events(&["capture", "refresh", "prepare", "steer member text"]);
+        assert!(fixture.control().await.control_entries.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn script_delivery_queues_once_after_definitive_steer_rejection() {
+    run_local(async {
+        let fixture = ScriptDelivery::new();
+        fixture
+            .ports
+            .steer_reply
+            .set(ScriptSteerReply::NotSteerable);
+        let result = fixture
+            .deliver("active-turn", "queued aggregate", fixture.active_guard())
+            .await
+            .unwrap();
+        assert_eq!(result, ServerControlDisposition::Queued);
+        fixture.assert_events(&["capture", "refresh", "prepare", "steer member text"]);
+        fixture.assert_queued("queued aggregate", 1).await;
+    })
+    .await;
+}
+
+#[derive(Clone, Copy, Debug)]
+enum QueueScenario {
+    Paused,
+    OlderControls,
+    Unsteerable,
+    DifferentRun,
+}
+
+#[tokio::test]
+async fn script_delivery_queues_once_when_paused_older_controls_or_unsteerable() {
+    run_local(async {
+        for scenario in [
+            QueueScenario::Paused,
+            QueueScenario::OlderControls,
+            QueueScenario::Unsteerable,
+            QueueScenario::DifferentRun,
+        ] {
+            let fixture = ScriptDelivery::new();
+            match scenario {
+                QueueScenario::Paused => fixture.pause(),
+                QueueScenario::OlderControls => {
+                    fixture
+                        .coordinator
+                        .controls
+                        .enqueue_control(
+                            fixture.chat.as_str(),
+                            &crate::control_state::StoredControlInput {
+                                content: "older".into(),
+                                transcript_view_id: "target-view".into(),
+                                created_at: "2026-07-01T00:00:00.000Z".into(),
+                                receipt: None,
+                            },
+                        )
+                        .await
+                        .unwrap();
+                }
+                QueueScenario::Unsteerable => fixture.ports.steerable.set(false),
+                QueueScenario::DifferentRun => {}
+            }
+            let run_id = match scenario {
+                QueueScenario::DifferentRun => "other-turn",
+                _ => "active-turn",
+            };
+            let result = fixture
+                .deliver(run_id, "queued aggregate", fixture.active_guard())
+                .await
+                .unwrap();
+            assert_eq!(result, ServerControlDisposition::Queued, "{scenario:?}");
+            let expected = if matches!(scenario, QueueScenario::OlderControls) {
+                2
+            } else {
+                1
+            };
+            fixture.assert_queued("queued aggregate", expected).await;
+            let events = fixture.events();
+            let captures = events.iter().filter(|event| *event == "capture").count();
+            let expected_captures = if matches!(scenario, QueueScenario::Unsteerable) {
+                1
+            } else {
+                0
+            };
+            assert_eq!(captures, expected_captures, "{scenario:?}: {events:?}");
+            assert!(
+                !events.iter().any(|event| event == "refresh"
+                    || event == "prepare"
+                    || event.starts_with("steer ")),
+                "{scenario:?}: {events:?}"
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn script_delivery_rechecks_control_state_after_target_capture() {
+    run_local(async {
+        let fixture = ScriptDelivery::new();
+        let controls = fixture.controls.clone();
+        let chat = fixture.chat.clone();
+        fixture
+            .ports
+            .during_capture
+            .replace(Some(Box::new(move || pause_queue(&controls, &chat))));
+        let result = fixture
+            .deliver("active-turn", "queued aggregate", fixture.active_guard())
+            .await
+            .unwrap();
+        assert_eq!(result, ServerControlDisposition::Queued);
+        fixture.assert_events(&["capture"]);
+        fixture.assert_queued("queued aggregate", 1).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn script_delivery_stops_without_steer_or_queue_when_cancelled_or_revoked_during_capture() {
+    run_local(async {
+        for revoke_origin in [false, true] {
+            let fixture = ScriptDelivery::new();
+            let token = fixture.token.clone();
+            let authorized = fixture.authorized.clone();
+            fixture.ports.during_capture.replace(Some(Box::new(move || {
+                if revoke_origin {
+                    authorized.set(false);
+                } else {
+                    token.cancel();
+                }
+            })));
+            let error = fixture
+                .deliver("active-turn", "queued aggregate", fixture.active_guard())
+                .await
+                .unwrap_err();
+            assert!(error.is::<garcon_base::keyed_lock::LockAborted>());
+            fixture.assert_events(&["capture"]);
+            assert!(fixture.control().await.control_entries.is_empty());
+        }
+    })
+    .await;
 }
