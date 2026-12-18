@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
+import type { ChatExecutionControlUpdatedMessage } from '../../../contract/ws-events.js';
 import { antigravitySteerProbeEnvironment, waitForSteerProbeMarker, writeAntigravitySteerProbe } from '../../support/antigravity-steer-probe.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
@@ -164,7 +164,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
     const prompt = marker('APPROVAL_PROMPT');
     const steer = marker('APPROVAL_STEER');
     const steeredReply = marker('APPROVAL_STEERED_REPLY');
-    const command = 'while [ ! -f steer-delivered ]; do sleep 0.05; done; echo ran';
+    const command = 'sleep 1; echo ran';
     const requestCursor = model.markRequests();
     const held = model.scriptHeldTurn([geminiFunctionCall('approval-command', 'run_command', {
       CommandLine: command,
@@ -201,28 +201,22 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
         .map((entry) => [entry.content, entry.kind]);
       const usersWhilePending = userContents((await fixture.client.getMessages(chatId)).messages);
       const beforeApproval = fixture.client.markEvents();
-      try {
-        await fixture.client.sendPermissionDecision({
-          clientRequestId: crypto.randomUUID(),
-          chatId,
-          permissionOccurrenceId: permission.message.permissionOccurrenceId,
-          allow: true,
-          alwaysAllow: false,
-        });
-        await fixture.client.waitForEvent(
-          (event): event is ChatMessagesMessage => event.type === 'chat-messages'
-            && event.chatId === chatId
-            && event.messages.some(({ message }) => message.type === 'user-message' && message.content === steer),
-          'steer committed', { afterIndex: beforeApproval, timeoutMs: LIVE_TURN_TIMEOUT_MS },
-        );
-      } finally {
-        await writeFile(join(fixture.executionDirs.project, 'steer-delivered'), '');
-      }
+      await fixture.client.sendPermissionDecision({
+        clientRequestId: crypto.randomUUID(),
+        chatId,
+        permissionOccurrenceId: permission.message.permissionOccurrenceId,
+        allow: true,
+        alwaysAllow: false,
+      });
+      await fixture.client.waitForEvent(
+        (event): event is ChatExecutionControlUpdatedMessage => event.type === 'chat-execution-control-updated'
+          && event.chatId === chatId && event.control.queue.entries.length === 0,
+        'pending steer consumed', { afterIndex: beforeApproval, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+      );
       expectFinished((await fixture.client.waitForTurnTerminal(chatId, started.turnId, {
         afterIndex: cursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       })).type);
-      expect((await fixture.client.getExecutionControl(chatId)).queue.entries).toEqual([]);
 
       expect(queued).toMatchObject({ delivery: 'queued' });
       expect(queueWhilePending).toEqual([[steer, 'steer']]);
