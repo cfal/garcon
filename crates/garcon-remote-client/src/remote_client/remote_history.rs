@@ -154,6 +154,7 @@ impl Reader {
                 RpcMethod::HistoryNext,
                 request,
                 RpcCallOptions {
+                    timeout: RpcTimeout::None,
                     signal: Some(self.signal.clone()),
                     ..Default::default()
                 },

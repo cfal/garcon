@@ -22,6 +22,7 @@ impl TransportInner {
             on_reply,
             settle,
             timer,
+            ..
         } = pending;
         if let Some(timer) = timer {
             timer.abort();

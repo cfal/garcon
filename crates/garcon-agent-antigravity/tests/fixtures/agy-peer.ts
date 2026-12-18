@@ -104,6 +104,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         });
         if (scenario.paceReplay) await waitForContinue();
       }
+      if (scenario.truncatedUpdate) process.stdout.write('{"method":"session/update","params":\n');
       send(reply(id, {}));
       break;
     }

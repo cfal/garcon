@@ -76,6 +76,7 @@ pub enum AcpOutputDuringWrite {
 
 #[derive(Default)]
 pub struct AcpRequestOptions {
+    pub reject_invalid_json: bool,
     pub on_sent: Option<SentCallback>,
     pub on_reply: Option<ReplyCallback>,
     pub output_during_write: Option<AcpOutputDuringWrite>,
@@ -106,6 +107,7 @@ struct HeldOutput {
 type Settled = Result<Value, Rc<dyn Error>>;
 
 struct PendingRequest {
+    reject_invalid_json: bool,
     on_reply: Option<ReplyCallback>,
     settle: oneshot::Sender<Settled>,
     timer: Option<JoinHandle<()>>,
@@ -338,6 +340,7 @@ impl AcpTransport {
         self.0.state.borrow_mut().pending.push((
             id.clone(),
             PendingRequest {
+                reject_invalid_json: options.reject_invalid_json,
                 on_reply: options.on_reply,
                 settle,
                 timer,

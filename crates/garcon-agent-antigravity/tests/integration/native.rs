@@ -226,6 +226,8 @@ async fn history_import_replays_updates_and_strips_only_resolved_file_context() 
                 {"sessionUpdate": "agent_message_chunk", "messageId": "step-1", "content": {"type": "text", "text": "Answer."}},
                 {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "Second"}},
                 {"sessionUpdate": "agent_message_chunk", "messageId": "step-3", "content": {"type": "text", "text": "Reply."}},
+                {"sessionUpdate": "user_message_chunk", "content": {"type": "image", "mimeType": "image/png", "data":"AA=="}},
+                {"sessionUpdate": "agent_message_chunk", "messageId": "step-5", "content": {"type": "text", "text": "Image reply."}},
             ],
         }));
         let integration = peer.integration();
@@ -239,7 +241,7 @@ async fn history_import_replays_updates_and_strips_only_resolved_file_context() 
         .await
         .unwrap();
 
-        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.len(), 5);
         assert!(matches!(&rows[0].message, ChatMessage::User(user) if user.content == format!("{prefix}Ask")));
         assert!(rows[0].provider_meta.is_none());
         assert!(matches!(&rows[1].message, ChatMessage::Assistant(answer) if answer.content == "Answer."));
@@ -261,6 +263,8 @@ async fn history_import_replays_updates_and_strips_only_resolved_file_context() 
                 .and_then(Value::as_str),
             Some("step-3")
         );
+        assert!(matches!(&rows[4].message, ChatMessage::Assistant(answer) if answer.content == "Image reply."));
+        assert_eq!(rows[4].provider_meta.as_ref().unwrap()["entryId"], "step-5");
         assert!(peer.methods().iter().any(|method| method == "session/load"));
         assert!(peer.methods().iter().any(|method| method == "authenticate"));
     })
@@ -287,6 +291,30 @@ async fn history_import_requires_a_selected_session() {
             AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
         );
         assert!(peer.methods().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn whole_fork_distinguishes_no_session_from_no_fork_capability() {
+    bounded(async {
+        let peer = Peer::new(json!({}));
+        let mut request = fork_request(&peer, None, None);
+        request.source.agent_session_id = None;
+        let integration = peer.integration();
+        let outcome = integration
+            .forking
+            .unwrap()
+            .fork(request, None)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, AgentNativeForkOutcome::Unmaterialized));
+        assert!(peer.methods().is_empty());
+        assert_eq!(
+            fork_error(&peer, None, None).await.code,
+            AgentIntegrationErrorCode::OPERATION_UNSUPPORTED
+        );
+        assert!(peer.fork_params().is_empty());
     })
     .await;
 }
@@ -463,6 +491,94 @@ async fn replay_streams_before_load_returns_and_rejects_a_late_malformed_chunk()
         assert!(matches!(&page[0].message, ChatMessage::User(user) if user.content == "First"));
         std::fs::write(peer.root.path().join("continue"), "").unwrap();
         assert!(rows.try_next().await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn shutdown_releases_a_paused_replay_without_waiting_for_the_next_page() {
+    bounded(async {
+        let peer = Peer::new(json!({
+            "loadUpdates": [
+                {"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"First"}}
+            ],
+            "paceReplay":true,
+        }));
+        let integration = peer.integration();
+        integration.lifecycle.start().await.unwrap();
+        let mut rows = integration.native_history_import.as_ref().unwrap().load(
+            AgentHistoryImportRequest {
+                chat: chat(&peer, Some(PARENT), None),
+                signal: CancellationToken::new(),
+            },
+            None,
+        );
+        assert!(rows.try_next().await.unwrap().is_some());
+        integration.lifecycle.stop().await.unwrap();
+        assert!(rows.try_next().await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn shutdown_interrupts_history_waiting_for_proxy_resolution() {
+    struct WaitingProxy(tokio::sync::Notify);
+    #[async_trait::async_trait(?Send)]
+    impl garcon_interface::host::AgentProxyReader for WaitingProxy {
+        async fn resolve(
+            &self,
+            _signal: CancellationToken,
+        ) -> garcon_interface::resources::ExecutorResult<
+            garcon_contract::provider_proxy::ProviderProxyPolicy,
+        > {
+            self.0.notify_one();
+            std::future::pending().await
+        }
+    }
+    bounded(async {
+        let peer = Peer::new(json!({}));
+        let mut host = conformance_host("antigravity", peer.root.path()).unwrap();
+        host.environment = environment(&peer.binary, None, None);
+        let proxy = std::rc::Rc::new(WaitingProxy(tokio::sync::Notify::new()));
+        host.proxy = proxy.clone();
+        let integration = AntigravityAgentIntegration.create(host);
+        integration.lifecycle.start().await.unwrap();
+        let load = history_rows(
+            &integration,
+            AgentHistoryImportRequest {
+                chat: chat(&peer, Some(PARENT), None),
+                signal: CancellationToken::new(),
+            },
+        );
+        let stop = async {
+            proxy.0.notified().await;
+            integration.lifecycle.stop().await.unwrap();
+        };
+        let (result, ()) = tokio::join!(load, stop);
+        assert!(result.is_err());
+        assert!(peer.methods().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn replay_rejects_truncated_json_before_a_successful_load_response() {
+    bounded(async {
+        let peer = Peer::new(json!({
+            "loadUpdates": [
+                {"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"First"}}
+            ],
+            "truncatedUpdate":true,
+        }));
+        let result = history_rows(
+            &peer.integration(),
+            AgentHistoryImportRequest {
+                chat: chat(&peer, Some(PARENT), None),
+                signal: CancellationToken::new(),
+            },
+        )
+        .await;
+        assert!(result.err().unwrap().to_string().contains("invalid JSON"));
     })
     .await;
 }

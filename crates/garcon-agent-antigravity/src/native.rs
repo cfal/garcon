@@ -49,7 +49,6 @@ use serde_json::{Map, Value, json};
 use tokio::process::Command;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
-use tokio_util::task::task_tracker::TaskTrackerToken;
 use uuid::Uuid;
 
 use crate::{
@@ -64,7 +63,6 @@ const MINIMUM_POINT_FORK_VERSION: [u64; 3] = [1, 5, 28];
 
 struct FreshAcpClient {
     client: AcpClient,
-    _admitted: Option<TaskTrackerToken>,
 }
 
 impl FreshAcpClient {
@@ -74,14 +72,15 @@ impl FreshAcpClient {
         signal: &CancellationToken,
     ) -> ExecutorResult<Self> {
         check_stopped(config, signal)?;
-        let admitted = config
-            .shutdown
-            .as_ref()
-            .map(AcpShutdown::admit)
-            .transpose()?;
-        let binary = wait_unless_aborted(config.binary_async(), Some(signal)).await?;
-        check_stopped(config, signal)?;
-        let proxy = launch_proxy(None, config.proxy.as_ref(), signal).await?;
+        let binary = wait_for_launch(config, signal, config.binary_async()).await?;
+        let proxy_signal = signal.child_token();
+        let _cancel_proxy = proxy_signal.clone().drop_guard();
+        let proxy = wait_for_launch(
+            config,
+            signal,
+            launch_proxy(None, config.proxy.as_ref(), &proxy_signal),
+        )
+        .await?;
         check_stopped(config, signal)?;
         let transport = AcpTransport::new(AcpTransportOptions::default());
         let transport = match &config.shutdown {
@@ -99,10 +98,7 @@ impl FreshAcpClient {
                 authenticate_method_id: Some(config.auth_method()?.to_owned()),
             },
         );
-        let guard = Self {
-            client,
-            _admitted: admitted,
-        };
+        let guard = Self { client };
         let spec = AcpSpawnSpec {
             proxy,
             command: binary.clone(),
@@ -110,7 +106,7 @@ impl FreshAcpClient {
             cwd: cwd.to_owned(),
             env: child_environment(config, &Default::default())?,
         };
-        let connected = wait_unless_aborted(guard.client.connect(&spec), Some(signal)).await;
+        let connected = wait_for_launch(config, signal, guard.client.connect(&spec)).await;
         check_stopped(config, signal)?;
         connected.map_err(|error| classify_launch_error(error, Some(&binary)))?;
         Ok(guard)
@@ -123,14 +119,27 @@ impl Drop for FreshAcpClient {
     }
 }
 
-fn check_stopped(config: &AntigravityConfig, signal: &CancellationToken) -> ExecutorResult<()> {
-    check_signal(Some(signal))?;
-    if config
+async fn wait_for_launch<T>(
+    config: &AntigravityConfig,
+    signal: &CancellationToken,
+    operation: impl Future<Output = ExecutorResult<T>>,
+) -> ExecutorResult<T> {
+    let lifetime = config
         .shutdown
         .as_ref()
-        .is_some_and(|shutdown| shutdown.signal().is_cancelled())
-    {
-        return Err("ACP integration is shutting down.".into());
+        .map(AcpShutdown::signal)
+        .unwrap_or_default();
+    tokio::select! {
+        biased;
+        () = lifetime.cancelled() => Err("ACP integration is shutting down.".into()),
+        result = wait_unless_aborted(operation, Some(signal)) => result,
+    }
+}
+
+fn check_stopped(config: &AntigravityConfig, signal: &CancellationToken) -> ExecutorResult<()> {
+    check_signal(Some(signal))?;
+    if let Some(shutdown) = &config.shutdown {
+        shutdown.assert_open()?;
     }
     Ok(())
 }
@@ -178,14 +187,16 @@ impl Replay {
                 let content = update
                     .get("content")
                     .ok_or("Missing Antigravity replay content")?;
+                if kind == "user_message_chunk" {
+                    self.rows
+                        .extend(self.converter.finish_prompt(&self.context));
+                }
                 match content.get("type").and_then(Value::as_str) {
                     Some("text") if content["text"].is_string() => {}
                     Some("image" | "audio" | "resource" | "resource_link") => return Ok(()),
                     _ => return Err("Invalid Antigravity replay content".into()),
                 }
                 if kind == "user_message_chunk" {
-                    self.rows
-                        .extend(self.converter.finish_prompt(&self.context));
                     let text = acp_content_text(content);
                     let content = strip_resolved_file_mention_context(&text);
                     if !trim(content).is_empty() {
@@ -325,6 +336,7 @@ impl NativeSessions {
                 session_id: &session_id,
             },
             AcpRequestOptions {
+                reject_invalid_json: true,
                 timeout_ms: Some(0.0),
                 ..Default::default()
             },
@@ -623,12 +635,7 @@ async fn discard_child(
     signal: &CancellationToken,
 ) -> ExecutorResult<()> {
     check_stopped(config, signal)?;
-    let _admitted = config
-        .shutdown
-        .as_ref()
-        .map(AcpShutdown::admit)
-        .transpose()?;
-    let binary = wait_unless_aborted(config.binary_async(), Some(signal)).await?;
+    let binary = wait_for_launch(config, signal, config.binary_async()).await?;
     check_stopped(config, signal)?;
     let env = child_environment(config, &Default::default())?;
     let mut command = Command::new(&binary);
