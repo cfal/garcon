@@ -17,7 +17,9 @@ use crate::{
 };
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
-    chat_types::{AssistantMessage, ChatMessage, TranscriptNoticeMessage, UserMessage},
+    chat_types::{
+        AssistantMessage, ChatMessage, TranscriptNoticeMessage, UserMessage, parse_chat_message,
+    },
     chat_view::TranscriptMessage,
     garcon_command_results::{
         agent_command_outcome_content, garcon_command_result_content, parse_agent_command_outcome,
@@ -368,8 +370,18 @@ async fn script_source_is_available_only_at_live_commit() {
                         assert_eq!(request.at, AT);
                         assert_eq!(request.request_ordinal, event.rows[1].ordinal);
                         assert_eq!(
+                            request.kind,
+                            garcon_contract::script_frame::ScriptKind::Ordinary
+                        );
+                        assert!(uuid::Uuid::parse_str(request.invocation_id).is_ok());
+                        assert_eq!(
                             notice_detail(&event.rows[1].data),
-                            &json!({"type":"script-request"})
+                            &json!({
+                                "type":"script-request",
+                                "invocationId": request.invocation_id,
+                                "source":{"code":"return chat_id()"},
+                                "kind":"ordinary",
+                            })
                         );
                         seen.set(seen.get() + 1);
                         Ok(())
@@ -379,17 +391,22 @@ async fn script_source_is_available_only_at_live_commit() {
             assert_eq!(calls.get(), 1);
             let drafts = import_commands([command_assistant(text)]).await;
             assert_eq!(drafts.len(), 2);
-            assert_eq!(
-                notice_detail(&drafts[1].data),
-                &json!({"type":"script-request"})
-            );
+            let imported = notice_detail(&drafts[1].data);
+            assert_eq!(imported["type"], "script-request");
+            assert_eq!(imported["source"], json!({"code":"return chat_id()"}));
+            assert_eq!(imported["kind"], "ordinary");
+            assert!(uuid::Uuid::parse_str(imported["invocationId"].as_str().unwrap()).is_ok());
             ledger.replace_with_imported(&drafts).await;
             let visible = ledger.project_after_reopen().await;
-            assert_eq!(visible.len(), 1);
+            assert_eq!(visible.len(), 2);
             assert!(
                 !serde_json::to_string(&visible)
                     .unwrap()
                     .contains("chat_id()")
+            );
+            assert_eq!(
+                serde_json::to_value(&visible[1].message).unwrap()["source"],
+                json!({"unavailable":"redacted"})
             );
             assert_eq!(calls.get(), 1);
             assert_eq!(ledger.dispatched.get(), 0);
@@ -418,18 +435,32 @@ fn managed_producers_only_stage_isolated_script_frames() {
         assert_eq!(publication.workflow_signal_rejected, rejected);
         assert!(publication.commands.is_empty());
         assert_eq!(publication.drafts.len(), 1);
-        assert_eq!(
-            notice_detail(&publication.drafts[0].data),
-            &json!({"type":"script-request"})
-        );
+        let detail = notice_detail(&publication.drafts[0].data);
+        assert_eq!(detail["type"], "script-request");
+        assert_eq!(detail["kind"], "signal");
+        assert!(uuid::Uuid::parse_str(detail["invocationId"].as_str().unwrap()).is_ok());
+        if rejected {
+            assert_eq!(
+                detail["source"],
+                json!({"unavailable":"rejected","code":"MIXED_SCRIPT_COMMANDS"})
+            );
+        } else {
+            assert_eq!(
+                detail["source"],
+                json!({"code":"emit_signal('item', 'key', {})"})
+            );
+        }
     }
 }
 
 #[test]
 fn mixed_or_incomplete_scripts_never_dispatch_nested_commands() {
-    for text in [
-        format!("<garcon-script>\n{STOP}"),
-        format!("{STOP}\n<garcon-script>return 1</garcon-script>"),
+    for (text, code) in [
+        (format!("<garcon-script>\n{STOP}"), "INVALID_SCRIPT_FRAME"),
+        (
+            format!("{STOP}\n<garcon-script>return 1</garcon-script>"),
+            "MIXED_SCRIPT_COMMANDS",
+        ),
     ] {
         let publication = canonicalize_garcon_producer_rows(vec![AgentProducedRow {
             message: command_assistant(&text),
@@ -438,34 +469,108 @@ fn mixed_or_incomplete_scripts_never_dispatch_nested_commands() {
         .unwrap();
         assert!(publication.commands.is_empty());
         assert_eq!(publication.drafts.len(), 1);
+        let detail = notice_detail(&publication.drafts[0].data);
+        assert_eq!(detail["type"], "script-request");
+        assert_eq!(detail["kind"], "ordinary");
+        assert!(uuid::Uuid::parse_str(detail["invocationId"].as_str().unwrap()).is_ok());
         assert_eq!(
-            notice_detail(&publication.drafts[0].data),
-            &json!({"type":"script-request"})
+            detail["source"],
+            json!({"unavailable":"rejected","code":code})
         );
     }
 }
 
 #[tokio::test]
 async fn imported_script_child_completion_preserves_correlation_without_the_output() {
-    let payload = json!({
-        "requestViewId": VIEW,
-        "requestOrdinal": 72,
-        "callIndex": 0,
-        "kind": "start_chat",
-        "chatId": "1796000000000001",
-        "turnId": "11111111-1111-4111-8111-111111111112",
-        "status": "completed",
-        "output": {"availability": "available", "completeness": "complete", "text": "synthetic-private-output"}
-    });
-    let result = format!("<garcon-child-result>\n{payload}\n</garcon-child-result>");
-    let drafts = import_commands([command_user(result)]).await;
-    assert_eq!(drafts.len(), 1);
-    let detail = notice_detail(&drafts[0].data);
-    assert_eq!(detail["nativeResultInput"], true);
-    assert_eq!(detail["type"], "script-outcome");
-    assert_eq!(detail["requestViewId"], VIEW);
-    assert_eq!(detail["requestOrdinal"], 72.0);
-    assert!(!detail.to_string().contains("synthetic-private-output"));
+    LocalSet::new()
+        .run_until(async {
+            let ledger = CommandLedger::new(&[]).await;
+            let payload = json!({
+                "requestViewId": VIEW,
+                "requestOrdinal": 72,
+                "callIndex": 0,
+                "kind": "start_chat",
+                "chatId": "1796000000000001",
+                "turnId": "11111111-1111-4111-8111-111111111112",
+                "status": "completed",
+                "output": {"availability": "available", "completeness": "complete", "text": "synthetic-private-output"}
+            });
+            let result = format!("<garcon-child-result>\n{payload}\n</garcon-child-result>");
+            let drafts = import_commands([command_user(result)]).await;
+            assert_eq!(drafts.len(), 1);
+            let detail = notice_detail(&drafts[0].data);
+            assert_eq!(detail["nativeResultInput"], true);
+            assert_eq!(detail["type"], "script-update");
+            assert_eq!(detail["kind"], "child");
+            assert_eq!(detail["status"], "ok");
+            assert_eq!(detail["count"].as_f64(), Some(1.0));
+            assert_eq!(detail["updateId"], "child:0");
+            assert_eq!(detail["requestViewId"], VIEW);
+            assert_eq!(detail["requestOrdinal"], 72.0);
+            assert!(detail.get("invocationId").is_none());
+            assert!(!detail.to_string().contains("synthetic-private-output"));
+            ledger.replace_with_imported(&drafts).await;
+            let public = ledger.project_after_reopen().await;
+            assert!(public.is_empty());
+            let watermark = ledger
+                .service
+                .native_activity_state(CHAT)
+                .unwrap()
+                .provider_watermark
+                .unwrap();
+            assert_eq!((watermark.ordinal, watermark.at.as_str()), (1, LATER));
+            assert_eq!(ledger.dispatched.get(), 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn imported_script_child_failure_projects_standalone_row_keyed_update_after_reopen() {
+    LocalSet::new()
+        .run_until(async {
+            let ledger = CommandLedger::new(&[]).await;
+            let payload = json!({
+                "requestViewId": VIEW,
+                "requestOrdinal": 72,
+                "callIndex": 1,
+                "kind": "start_chat",
+                "chatId": "1796000000000001",
+                "turnId": "11111111-1111-4111-8111-111111111112",
+                "status": "failed",
+                "output": {"availability": "unavailable", "reason": "no-final-response"},
+                "errorCode": "VALIDATION_FAILED"
+            });
+            let result = format!("<garcon-child-result>\n{payload}\n</garcon-child-result>");
+            let drafts = import_commands([command_user(result)]).await;
+            assert_eq!(drafts.len(), 1);
+            let detail = notice_detail(&drafts[0].data);
+            assert_eq!(detail["nativeResultInput"], true);
+            assert_eq!(detail["type"], "script-update");
+            assert_eq!(detail["status"], "error");
+            assert_eq!(detail["code"], "VALIDATION_FAILED");
+            ledger.replace_with_imported(&drafts).await;
+            let public = ledger.project_after_reopen().await;
+            assert_eq!(public.len(), 1);
+            let update = serde_json::to_value(&public[0].message).unwrap();
+            assert_eq!(update["type"], "garcon-script-update");
+            assert_eq!(update["kind"], "child");
+            assert_eq!(update["status"], "error");
+            assert_eq!(update["count"], 1);
+            assert_eq!(update["code"], "VALIDATION_FAILED");
+            assert_eq!(update["toolId"], "garcon-script:legacy:imported-view:1");
+            assert_eq!(update["updateId"], "legacy-child:imported-view:1");
+            assert_eq!(update["requestViewId"], VIEW);
+            assert_eq!(update["requestOrdinal"], 72);
+            let watermark = ledger
+                .service
+                .native_activity_state(CHAT)
+                .unwrap()
+                .provider_watermark
+                .unwrap();
+            assert_eq!((watermark.ordinal, watermark.at.as_str()), (1, LATER));
+            assert_eq!(ledger.dispatched.get(), 0);
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -488,20 +593,20 @@ async fn imported_script_results_preserve_original_correlation_without_private_d
             ])
             .await;
             assert_eq!(drafts.len(), 2);
-            assert_eq!(notice_detail(&drafts[1].data)["nativeResultInput"], true);
+            let imported = notice_detail(&drafts[1].data);
+            assert_eq!(imported["type"], "script-outcome");
+            assert_eq!(imported["nativeResultInput"], true);
+            assert_eq!(imported["requestViewId"], VIEW);
+            assert_eq!(imported["requestOrdinal"], 72.0);
+            assert_eq!(imported["status"], "ok");
+            assert_eq!(imported["returnKind"], "value");
+            assert!(imported.get("invocationId").is_none());
             ledger.replace_with_imported(&drafts).await;
             let public = ledger.project_after_reopen().await;
             assert_eq!(public.len(), 1);
-            let expected = json!({
-                "type":"script-outcome",
-                "requestViewId":VIEW,
-                "requestOrdinal":72,
-                "status":"ok",
-                "effectCount":0
-            });
             assert_eq!(
-                assert_notice(&public[0], "Script", &expected, LATER),
-                "Script completed."
+                serde_json::to_value(&public[0].message).unwrap()["type"],
+                "garcon-script-tool-use"
             );
             assert!(
                 !serde_json::to_string(&public)
@@ -515,6 +620,76 @@ async fn imported_script_results_preserve_original_correlation_without_private_d
                 .provider_watermark
                 .unwrap();
             assert_eq!((watermark.ordinal, watermark.at.as_str()), (2, LATER));
+            assert_eq!(ledger.dispatched.get(), 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn imported_watch_and_primary_echoes_stay_watermark_evidence_without_orphan_completions() {
+    LocalSet::new()
+        .run_until(async {
+            let ledger = CommandLedger::new(&[]).await;
+            let primary = json!({
+                "requestViewId": VIEW,
+                "requestOrdinal": 72,
+                "value": {"sample": "synthetic-private-value"},
+                "status": "ok",
+                "persistStatus": "unchanged",
+                "effects": []
+            });
+            let watch = json!({
+                "requestViewId": VIEW,
+                "requestOrdinal": 72,
+                "value": {
+                    "watch_id": "11111111-1111-4111-8111-111111111112",
+                    "turns": [{
+                        "chat_id": "1796000000000001",
+                        "turn_id": "11111111-1111-4111-8111-111111111113",
+                        "status": "completed",
+                        "best_effort": false
+                    }]
+                },
+                "status": "ok",
+                "persistStatus": "unchanged",
+                "effects": []
+            });
+            let frame =
+                |value: Value| format!("<garcon-script-result>\n{value}\n</garcon-script-result>");
+            let drafts = import_commands([
+                command_assistant("<garcon-script>return watch_turns([])</garcon-script>"),
+                command_user(frame(primary)),
+                command_user(frame(watch)),
+            ])
+            .await;
+            assert_eq!(drafts.len(), 3);
+            for echo in &drafts[1..] {
+                let detail = notice_detail(&echo.data);
+                assert_eq!(detail["type"], "script-outcome");
+                assert_eq!(detail["nativeResultInput"], true);
+                assert_eq!(detail["requestViewId"], VIEW);
+                assert_eq!(detail["requestOrdinal"], 72.0);
+                assert!(detail.get("invocationId").is_none());
+            }
+            ledger.replace_with_imported(&drafts).await;
+            let public = ledger.project_after_reopen().await;
+            assert_eq!(public.len(), 1);
+            assert_eq!(
+                serde_json::to_value(&public[0].message).unwrap()["type"],
+                "garcon-script-tool-use"
+            );
+            assert!(
+                !serde_json::to_string(&public)
+                    .unwrap()
+                    .contains("synthetic-private-value")
+            );
+            let watermark = ledger
+                .service
+                .native_activity_state(CHAT)
+                .unwrap()
+                .provider_watermark
+                .unwrap();
+            assert_eq!((watermark.ordinal, watermark.at.as_str()), (3, LATER));
             assert_eq!(ledger.dispatched.get(), 0);
         })
         .await;
@@ -566,6 +741,112 @@ fn assert_notice<'a>(
     assert_eq!(timestamp, at);
     assert_eq!(serde_json::to_value(detail).unwrap(), *expected);
     content
+}
+
+#[tokio::test]
+async fn reserved_script_evidence_is_rejected_by_provider_and_import_ingress() {
+    let reserved_tool_id = format!("garcon-script:{VIEW}");
+    let messages = vec![
+        parse_chat_message(&json!({
+            "type": "bash-tool-use",
+            "timestamp": AT,
+            "toolId": reserved_tool_id,
+            "command": "true",
+        }))
+        .unwrap()
+        .unwrap(),
+        parse_chat_message(&json!({
+            "type": "tool-result",
+            "timestamp": AT,
+            "toolId": reserved_tool_id,
+            "content": "result",
+            "isError": false,
+        }))
+        .unwrap()
+        .unwrap(),
+        ChatMessage::ToolResult(garcon_contract::chat_types::ToolResultMessage::new(
+            AT.into(),
+            "ordinary-tool".into(),
+            garcon_js::json::Opaque::from_value(json!({
+                "type": "garcon-script-result",
+                "requestViewId": VIEW,
+                "requestOrdinal": 2,
+                "status": "ok",
+                "returnKind": "silent",
+                "effectCount": 0,
+            })),
+            false,
+            None,
+        )),
+        parse_chat_message(&json!({
+            "type": "permission-request",
+            "timestamp": AT,
+            "permissionOccurrenceId": "occurrence",
+            "requestedTool": {
+                "type": "garcon-script-tool-use",
+                "timestamp": AT,
+                "toolId": reserved_tool_id,
+                "source": {"code": "return 1"},
+                "kind": "ordinary",
+            },
+        }))
+        .unwrap()
+        .unwrap(),
+        parse_chat_message(&json!({
+            "type": "permission-request",
+            "timestamp": AT,
+            "permissionOccurrenceId": "occurrence",
+            "requestedTool": {
+                "type": "bash-tool-use",
+                "timestamp": AT,
+                "toolId": reserved_tool_id,
+                "command": "true",
+            },
+        }))
+        .unwrap()
+        .unwrap(),
+        parse_chat_message(&json!({
+            "type": "garcon-script-update",
+            "timestamp": AT,
+            "toolId": reserved_tool_id,
+            "updateId": "child:0",
+            "kind": "child",
+            "status": "ok",
+            "count": 1,
+            "requestViewId": VIEW,
+            "requestOrdinal": 2,
+        }))
+        .unwrap()
+        .unwrap(),
+    ];
+    for message in messages {
+        assert!(
+            canonicalize_garcon_producer_rows(vec![AgentProducedRow {
+                message: message.clone(),
+                provider_meta: None,
+            }])
+            .is_err(),
+            "{message:?}"
+        );
+        let error = imported_drafts(
+            [ImportedRow {
+                message: message.clone(),
+                provider_meta: None,
+                preamble_application: None,
+            }],
+            &|| Ok(AT.into()),
+            &mut EventLoopSteps::new("test:reserved-script-import"),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("reserved Garcon Script evidence"),
+            "{message:?}: {error}"
+        );
+    }
 }
 
 fn notice_detail(data: &LedgerRowData) -> &Value {

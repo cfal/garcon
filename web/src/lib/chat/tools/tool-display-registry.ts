@@ -44,6 +44,7 @@ function asFiniteNumber(value: unknown): number | undefined {
 const DISPLAY_NAME_BY_TYPE: Record<string, string> = {
 	'bash-tool-use': 'Bash',
 	'exec-tool-use': 'Exec',
+	'garcon-script-tool-use': 'Garcon Script',
 	'wait-tool-use': 'Wait',
 	'read-tool-use': 'Read',
 	'list-tool-use': 'List',
@@ -199,6 +200,24 @@ export const TOOL_DISPLAY_REGISTRY: ToolDisplayRegistry = {
 		input: { mode: 'inline' },
 		result: {
 			hideOnSuccess: true,
+			mode: 'special',
+		},
+	},
+
+	'garcon-script-tool-use': {
+		input: {
+			mode: 'inline',
+			label: 'Garcon Script',
+			getValue: (input) => {
+				const source = input.source as { code?: unknown } | undefined;
+				return source && typeof source === 'object' && typeof source.code === 'string' ? source.code : '';
+			},
+			getLanguage: () => 'garcon-script',
+			action: 'copyValue',
+			style: 'terminal',
+			wrapText: true,
+		},
+		result: {
 			mode: 'special',
 		},
 	},

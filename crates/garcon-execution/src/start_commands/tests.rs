@@ -1,5 +1,6 @@
 use garcon_cases::{CaseError, replay, round_tripped};
 use garcon_contract::{chat_command_contracts::StartChatCommandRequest, strict_json::decode};
+use garcon_ledger::contracts::transcript_view_id;
 
 use super::*;
 
@@ -194,10 +195,14 @@ async fn snapshot_start_promotes_the_seed_and_compensates_cancelled_registration
                 }
                 delegated::check_signal(Some(&signal))
             };
-            let result = preparation.seed_and_register(&[], &DirectInputPreparationContext {
-                signal: &signal,
-                assert_admission_active: &active,
-            }).await;
+            let result = preparation.seed_and_register(
+                &[],
+                transcript_view_id("target-view").unwrap(),
+                &DirectInputPreparationContext {
+                    signal: &signal,
+                    assert_admission_active: &active,
+                },
+            ).await;
             assert!(entered.get(), "The seed must be committed before the admission check.");
             if cancelled {
                 assert!(result.unwrap_err().is::<garcon_base::keyed_lock::LockAborted>());

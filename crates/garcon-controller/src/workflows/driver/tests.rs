@@ -354,6 +354,13 @@ struct TestSignalScripts {
     calls: RefCell<Vec<ScriptStepRequest>>,
     replies: RefCell<VecDeque<ScriptStepReply>>,
     hold: RefCell<Option<oneshot::Receiver<()>>>,
+    recorded: RefCell<
+        Vec<(
+            String,
+            garcon_contract::script_result::ScriptResultStatus,
+            Option<String>,
+        )>,
+    >,
 }
 
 #[async_trait(?Send)]
@@ -467,6 +474,7 @@ impl FakeManaged {
             ManagedTurnEvent::SignalScript {
                 occurrence: ManagedSignalScript {
                     turn: turn.clone(),
+                    invocation_id: format!("00000000-0000-4000-8000-{ordinal:012}"),
                     transcript_view_id: "view-a".into(),
                     request_ordinal: ordinal,
                     executor_id: EXECUTOR.into(),
@@ -566,6 +574,19 @@ impl ManagedExecution for FakeManaged {
             .enabled
             .get()
             .then(|| Box::new(self.signal_scripts.clone()) as Box<dyn SignalScriptExecutor>)
+    }
+
+    fn record_signal_script(
+        &self,
+        occurrence: &ManagedSignalScript,
+        status: garcon_contract::script_result::ScriptResultStatus,
+        code: Option<String>,
+    ) {
+        self.signal_scripts.recorded.borrow_mut().push((
+            occurrence.invocation_id.clone(),
+            status,
+            code,
+        ));
     }
 
     fn watch(

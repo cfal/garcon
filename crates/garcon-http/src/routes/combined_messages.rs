@@ -43,9 +43,10 @@ pub struct CombinedMessageRoutes {
 
 pub fn create_combined_message_routes(deps: &Rc<CombinedMessageRoutes>) -> RouteMap<Route> {
     let deps = Rc::clone(deps);
-    let post = Route::new(Default::default(), move |request, _, _| {
+    let post = Route::new(Default::default(), move |request, _, context| {
         let deps = Rc::clone(&deps);
-        async move { combined_messages(&deps, request).await }
+        let audience = context.transcript_presentation_audience();
+        async move { combined_messages(&deps, request, audience).await }
     })
     .workspace_mutation();
     RouteMap::from([(
@@ -54,7 +55,11 @@ pub fn create_combined_message_routes(deps: &Rc<CombinedMessageRoutes>) -> Route
     )])
 }
 
-async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -> RouteResult {
+async fn combined_messages(
+    deps: &CombinedMessageRoutes,
+    request: HttpRequest,
+    audience: garcon_ledger::presentation::PresentationAudience,
+) -> RouteResult {
     let signal = request.body().cancellation().clone();
     let input: TranscriptAnchorRequest =
         read_json_request(request, ErrorCode::VALIDATION_FAILED.as_str()).await?;
@@ -77,7 +82,10 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
             && input.cursor_ordinal.is_none())
         .then(|| (deps.resend_candidates)(chat_id))
         .transpose()?;
-        let page = deps.reader.anchor_page(&input, &signal).await?;
+        let page = deps
+            .reader
+            .anchor_page_for_audience(&input, &signal, audience)
+            .await?;
         if signal.is_cancelled() {
             return Ok(response(garcon_base::http_error::status_code(499), None));
         }

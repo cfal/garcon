@@ -100,6 +100,16 @@ pub(super) fn provider_permission(
                 }
                 .into());
             }
+            if garcon_contract::chat_types::is_reserved_script_tool_use(&requested_tool) {
+                return Err(NamedError {
+                    name: "TypeError".into(),
+                    message:
+                        "Reserved Garcon Script evidence cannot be recorded as a permission request"
+                            .into(),
+                    code: None,
+                }
+                .into());
+            }
             (
                 LedgerRowData::PermissionRequested {
                     lifecycle: LedgerPermissionLifecycle::Requested {

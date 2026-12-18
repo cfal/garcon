@@ -1,3 +1,6 @@
+use serde::{Serialize, Serializer, ser::SerializeMap};
+use serde_json::Value;
+
 use crate::{
     chat_types::AssistantMessage, garcon_workflow_signal::CodeFence,
     script::SCRIPT_MAX_SOURCE_BYTES,
@@ -5,6 +8,123 @@ use crate::{
 
 const OPEN: &str = "<garcon-script>";
 const CLOSE: &str = "</garcon-script>";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScriptSource {
+    Code(String),
+    Rejected(Option<ScriptFrameError>),
+    Redacted,
+    Unavailable,
+}
+
+impl ScriptSource {
+    pub fn rejected(error: ScriptFrameError) -> Self {
+        Self::Rejected(Some(error))
+    }
+
+    pub fn redacted(&self) -> Self {
+        Self::Redacted
+    }
+}
+
+impl Serialize for ScriptSource {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Code(code) => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("code", code)?;
+                map.end()
+            }
+            Self::Rejected(code) => {
+                let mut map = serializer.serialize_map(Some(1 + usize::from(code.is_some())))?;
+                map.serialize_entry("unavailable", "rejected")?;
+                if let Some(code) = code {
+                    map.serialize_entry("code", code.code())?;
+                }
+                map.end()
+            }
+            Self::Redacted => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("unavailable", "redacted")?;
+                map.end()
+            }
+            Self::Unavailable => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("unavailable", "unavailable")?;
+                map.end()
+            }
+        }
+    }
+}
+
+pub fn parse_script_source(value: &Value) -> Option<ScriptSource> {
+    let raw = value.as_object()?;
+    if !raw.contains_key("unavailable") {
+        let code = raw.get("code")?;
+        return (raw.len() == 1
+            && code
+                .as_str()
+                .is_some_and(|code| code.len() <= SCRIPT_MAX_SOURCE_BYTES))
+        .then(|| ScriptSource::Code(code.as_str().unwrap_or_default().to_owned()));
+    }
+    let unavailable = raw.get("unavailable")?.as_str()?;
+    match unavailable {
+        "rejected" => {
+            if raw
+                .keys()
+                .any(|key| !matches!(key.as_str(), "unavailable" | "code"))
+            {
+                return None;
+            }
+            let code = match raw.get("code") {
+                None => None,
+                Some(value) => Some(parse_frame_error_code(value.as_str()?)?),
+            };
+            Some(ScriptSource::Rejected(code))
+        }
+        "redacted" if raw.len() == 1 => Some(ScriptSource::Redacted),
+        "unavailable" if raw.len() == 1 => Some(ScriptSource::Unavailable),
+        _ => None,
+    }
+}
+
+fn parse_frame_error_code(code: &str) -> Option<ScriptFrameError> {
+    match code {
+        "INVALID_SCRIPT_FRAME" => Some(ScriptFrameError::Invalid),
+        "MIXED_SCRIPT_COMMANDS" => Some(ScriptFrameError::Mixed),
+        "SCRIPT_TOO_LARGE" => Some(ScriptFrameError::TooLarge),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptKind {
+    Ordinary,
+    Signal,
+}
+
+impl ScriptKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ordinary => "ordinary",
+            Self::Signal => "signal",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "ordinary" => Some(Self::Ordinary),
+            "signal" => Some(Self::Signal),
+            _ => None,
+        }
+    }
+}
+
+impl Serialize for ScriptKind {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScriptFrameError {

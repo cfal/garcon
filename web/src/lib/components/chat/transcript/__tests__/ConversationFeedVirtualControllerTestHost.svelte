@@ -112,6 +112,7 @@
 					...tail.map((item, index): [string, number] => [item.item.id, index + 1]),
 				]),
 				rowIdByToolAnchorId: new Map(),
+				rowAliasByRowId: new Map(),
 				transcriptStartIndex: 0,
 				transcriptEndIndex: items.length,
 			};
@@ -133,6 +134,7 @@
 			indexByKey: new Map(keys.map((key, index) => [key, index])),
 			indexByRowId: new Map(items.map((item, index) => [item.item.id, index])),
 			rowIdByToolAnchorId: new Map(),
+			rowAliasByRowId: new Map(),
 			transcriptStartIndex: 0,
 			transcriptEndIndex: items.length,
 		};

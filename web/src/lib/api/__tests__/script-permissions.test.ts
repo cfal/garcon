@@ -36,6 +36,7 @@ const row = {
 	])),
 	approval: null,
 	sessionGrants: [],
+	activities: [],
 };
 
 const workspace = {

@@ -189,6 +189,7 @@ impl Fixture {
             wiring: &self.wiring,
             chat_lock: Rc::new(KeyedLock::new()),
             clock: Rc::new(ManualClock::new(300_000)),
+            activities: garcon_chats::script_activities::ScriptActivityStore::no_notify(),
         })
     }
 

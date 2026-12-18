@@ -3,6 +3,7 @@ import {
 	BashToolUseMessage,
 	CommandOutputMessage,
 	CommandResultMessage,
+	GarconScriptToolUseMessage,
 	GlobToolUseMessage,
 	ToolResultMessage,
 	TranscriptNoticeMessage,
@@ -53,6 +54,8 @@ function build(
 		protectedVirtualKeys?: readonly string[];
 		pendingPermissions?: PendingPermissionRequest[];
 		scriptApprovalId?: string;
+		rowAliases?: ReadonlyMap<string, string>;
+		domAnchorAliases?: ReadonlyMap<string, string>;
 	} = {},
 ) {
 	return buildConversationVirtualFeedModel({
@@ -65,6 +68,8 @@ function build(
 		expandedToolMemberIds: options.expandedToolMemberIds ?? new Set(),
 		protectedVirtualKeys: options.protectedVirtualKeys ?? [],
 		transcriptItems,
+		rowAliases: options.rowAliases,
+		domAnchorAliases: options.domAnchorAliases,
 		pendingPermissions: options.pendingPermissions ?? [],
 		scriptApprovalId: options.scriptApprovalId,
 	});
@@ -197,8 +202,83 @@ describe('conversation virtual feed model', () => {
 		});
 	});
 
-	it('keeps anchored permission UI between tool runs', () => {
-		const permission: PendingPermissionRequest = {
+	it('resolves hidden paired script rows and DOM anchors to the owning command group', () => {
+		const toolId = 'garcon-script:3502b645-222b-49d2-ac39-1c91f9fb1174';
+		const scriptItem = (index: number): ConversationFeedRenderItem => ({
+			kind: 'message',
+			id: `generation-1:${index}`,
+			message: new GarconScriptToolUseMessage('2026-08-03T00:00:00.000Z', toolId, { code: 'return 1' }, 'ordinary'),
+			index,
+			ordinal: index,
+		});
+		const rowAliases = new Map([
+			['generation-1:5', 'generation-1:4'],
+			['generation-1:7', 'generation-1:4'],
+		]);
+		const domAnchorAliases = new Map([['tool-result-generation-1:5', 'generation-1:4']]);
+		const collapsed = build([scriptItem(4), scriptItem(6)], {
+			combineToolUseMessages: true,
+			rowAliases,
+			domAnchorAliases,
+		});
+		expect(resolveConversationVirtualTarget(collapsed, { kind: 'row', id: 'generation-1:5' })).toEqual({
+			index: 1, innerRowId: 'generation-1:4', collapsedMemberRowId: 'generation-1:4',
+		});
+		expect(resolveConversationVirtualTarget(collapsed, { kind: 'row', id: 'generation-1:7' })).toEqual({
+			index: 1, innerRowId: 'generation-1:4', collapsedMemberRowId: 'generation-1:4',
+		});
+		expect(resolveConversationVirtualTarget(collapsed, {
+			kind: 'dom-anchor', id: 'tool-result-generation-1:5',
+		})).toEqual({
+			index: 1, innerRowId: 'tool-group:generation-1:4', collapsedMemberRowId: 'generation-1:4',
+		});
+		const expanded = build([scriptItem(4), scriptItem(6)], {
+			combineToolUseMessages: true,
+			expandedToolMemberIds: new Set(['generation-1:4']),
+			rowAliases,
+			domAnchorAliases,
+		});
+		expect(resolveConversationVirtualTarget(expanded, { kind: 'row', id: 'generation-1:5' })).toEqual({
+			index: 2, innerRowId: 'generation-1:4',
+		});
+		expect(resolveConversationVirtualTarget(expanded, {
+			kind: 'dom-anchor', id: 'tool-result-generation-1:5',
+		})).toEqual({
+			index: 2, innerRowId: 'generation-1:4',
+		});
+	});
+
+	it('honors explicit hide for paired script reveal aliases', () => {
+		const toolId = 'garcon-script:3502b645-222b-49d2-ac39-1c91f9fb1174';
+		const other: ConversationFeedRenderItem = {
+			kind: 'message',
+			id: 'generation-1:4',
+			message: new UserMessage('2026-08-03T00:00:00.000Z', 'synthetic'),
+			index: 4,
+			ordinal: 4,
+		};
+		const model = build([other], {
+			rowAliases: new Map([['generation-1:5', 'generation-1:8']]),
+			domAnchorAliases: new Map([['tool-result-generation-1:5', 'generation-1:8']]),
+		});
+		expect(resolveConversationVirtualTarget(model, { kind: 'row', id: 'generation-1:5' })).toBeUndefined();
+		expect(resolveConversationVirtualTarget(model, {
+			kind: 'dom-anchor', id: 'tool-result-generation-1:5',
+		})).toBeUndefined();
+		const hiddenScript = build([{
+			kind: 'message',
+			id: 'generation-1:9',
+			message: new GarconScriptToolUseMessage('2026-08-03T00:00:00.000Z', toolId, { code: 'return 1' }, 'ordinary'),
+			index: 9,
+			ordinal: 9,
+		}], {
+			rowAliases: new Map([['generation-1:10', 'generation-1:8']]),
+			domAnchorAliases: new Map([['tool-result-generation-1:10', 'generation-1:8']]),
+		});
+		expect(resolveConversationVirtualTarget(hiddenScript, { kind: 'row', id: 'generation-1:10' })).toBeUndefined();
+	});
+
+	it('keeps anchored permission UI between tool runs', () => {		const permission: PendingPermissionRequest = {
 			chatId: 'chat-1',
 			permissionOccurrenceId: 'permission-1',
 			requestedTool: new BashToolUseMessage('', 'tool-2', 'pwd'),

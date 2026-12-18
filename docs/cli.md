@@ -1001,6 +1001,12 @@ failures. If the anchor itself is excluded, `read` fails and names the required
 category. A supplied transcript view ID prevents a changed or forked transcript
 from returning mismatched context; rerun search when the view is stale.
 
+Garcon Script requests are `tool-calls` entries, and script outcomes and child
+or watch updates are `tool-results` entries. An excluded anchor names the
+required category, such as `--include tool-calls` or `--include tool-results`.
+`tools` includes both. CLI reads redact script source and omit the originating
+executor ID. The command is read-only and never executes stored script code.
+
 Plain read output redacts data URLs and truncates each rendered entry at 4,000
 characters. `read --json` preserves the complete normalized values in the
 bounded window and may expose sensitive tool inputs or results when those
@@ -1189,6 +1195,8 @@ Markdown is intended for human and agent reading. XML uses explicit typed elemen
 - `tools`, shorthand for both tool categories
 
 User and assistant messages, compaction summaries, and carryover-quarantine disclosures cannot be excluded. Exclusions apply to top-level entries; excluding tool calls does not remove a requested tool embedded in a retained permission entry.
+
+Garcon Script requests are `tool-calls` entries, and script outcomes and child or watch updates are `tool-results` entries. Exports use the redacted projection. A script request keeps its tool identity and kind with source replaced by `{unavailable: 'redacted'}`, and a script outcome omits the originating executor ID. Malformed, mixed or oversized requests appear as rejected placeholders with their frame error code.
 
 Export reads Garcon's authoritative ledger through the running authenticated server. Session-native references and provider-private metadata do not enter the normalized fold. Sharing remains separate: Share publishes a persisted public snapshot, while export reads the current private ledger without changing a share.
 

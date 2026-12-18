@@ -13,6 +13,7 @@
 		TranscriptNoticeMessage,
 		CliRowMessage,
 		isToolUseMessage,
+		type ScriptResultContent,
 	} from '$shared/chat-types';
 	import Markdown from '$lib/components/rich-text/Markdown.svelte';
 	import CodeBlock from '$lib/components/rich-text/CodeBlock.svelte';
@@ -26,6 +27,8 @@
 	import CollapsibleBody from '$lib/components/chat/transcript/rows/CollapsibleBody.svelte';
 	import UserMessageAttachments from '$lib/components/chat/transcript/UserMessageAttachments.svelte';
 	import TranscriptNoticeRow from '$lib/components/chat/transcript/rows/TranscriptNoticeRow.svelte';
+	import GarconScriptResultSummary from '$lib/components/chat/transcript/rows/GarconScriptResultSummary.svelte';
+	import GarconScriptUpdateRow from '$lib/components/chat/transcript/rows/GarconScriptUpdateRow.svelte';
 	import { cliPresentationSurfaceClass } from '$lib/chat/transcript/cli-presentation-style';
 	import { userMessageBodyDisclosure } from '$lib/chat/transcript/user-message-body-disclosure.js';
 	import { cn } from '$lib/utils/cn';
@@ -167,6 +170,12 @@
 
 	function toggleThinking(messageIndex: number) {
 		thinkingStates[messageIndex] = !(thinkingStates[messageIndex] ?? true);
+	}
+
+	function scriptResultVariant(status: ScriptResultContent['status']): 'neutral' | 'error' | 'warning' {
+		if (status === 'error') return 'error';
+		if (status === 'unknown') return 'warning';
+		return 'neutral';
 	}
 </script>
 
@@ -382,7 +391,17 @@
 									{/snippet}
 								</ChatEventCard>
 							{:else if isToolUseMessage(message)}
-								<ChatToolEventRenderer toolMessage={message} mode="input" autoExpandTools={false} />
+								<ChatToolEventRenderer toolMessage={message} mode="input" autoExpandTools={false} showScriptStatus={false} />
+							{:else if entry.kind === 'script-result'}
+								<ChatEventCard variant={scriptResultVariant(entry.result.status)} compact>
+									{#snippet body()}
+										<div data-garcon-script-shared-result={entry.result.status}>
+											<GarconScriptResultSummary content={entry.result} />
+										</div>
+									{/snippet}
+								</ChatEventCard>
+							{:else if entry.kind === 'script-update'}
+								<GarconScriptUpdateRow update={entry.message} />
 							{:else if message.type === 'tool-result' && entry.pairedTool}
 								<ChatToolEventRenderer toolMessage={entry.pairedTool} mode="result"
 									toolResult={{ content: message.content, isError: message.isError }} resultAnchorId={`shared-result-${entry.index}`} />

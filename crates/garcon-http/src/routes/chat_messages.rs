@@ -82,12 +82,16 @@ fn chat_messages_routes(deps: &Rc<ChatMessagesRoutes>, logger: Rc<dyn Logger>) -
     })
     .workspace_mutation();
     let deps = Rc::clone(deps);
-    let get = Route::shared(Default::default(), move |request, _| {
-        let deps = Rc::clone(&deps);
-        let logger = logger.clone();
-        async move { get_messages(&deps, &request, request.cancellation(), &*logger).await }
-    })
-    .workspace_mutation();
+    let get =
+        Route::shared(Default::default(), move |request, context| {
+            let deps = Rc::clone(&deps);
+            let logger = logger.clone();
+            let audience = context.transcript_presentation_audience();
+            async move {
+                get_messages(&deps, &request, request.cancellation(), &*logger, audience).await
+            }
+        })
+        .workspace_mutation();
     RouteMap::from([
         ("/api/v1/chats/messages".into(), [(Method::GET, get)].into()),
         (READ_CHAT_PATH.into(), [(Method::POST, read)].into()),
@@ -99,6 +103,7 @@ async fn get_messages(
     query: &impl QuerySource,
     signal: &CancellationToken,
     logger: &dyn Logger,
+    audience: garcon_ledger::presentation::PresentationAudience,
 ) -> RouteResult {
     let Some(chat_id) = query
         .query_pairs()
@@ -127,13 +132,14 @@ async fn get_messages(
         let read_resend = (deps.resend_candidates)(&chat_id)?;
         let page = deps
             .pages
-            .page(
+            .page_for_audience(
                 &chat_id,
                 args.limit,
                 args.before_ordinal,
                 args.expected_view_id.as_deref(),
                 signal,
                 args.purpose,
+                audience,
             )
             .await?;
         if args

@@ -1,6 +1,6 @@
 # Native Scenario Replay
 
-The black-box runner checks 129 scenarios (13,409 cases, including 129 final
+The black-box runner checks 130 scenarios (13,426 cases, including 130 final
 disk snapshots) against the Rust server. It starts an isolated server per
 scenario, makes HTTP and WebSocket requests, carries response IDs between
 steps, and checks persisted state after shutdown. Restart steps reuse the same

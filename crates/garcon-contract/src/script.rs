@@ -15,6 +15,7 @@ pub mod preamble;
 mod rows;
 mod schedules;
 mod value;
+pub(crate) use delegation::MAX_TURNS;
 pub use delegation::*;
 pub use discovery::*;
 pub use exports::*;

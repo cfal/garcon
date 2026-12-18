@@ -36,7 +36,7 @@ export class ScriptPolicySession {
 	error = $state<string | null>(null);
 	#read: AbortController | null = null;
 	#write: AbortController | null = null;
-	#refreshPending = false;
+	#refreshPending = $state(false);
 	#disposed = false;
 	#connected = $state(false);
 	#decidedApproval = $state<string>();
@@ -49,6 +49,10 @@ export class ScriptPolicySession {
 
 	get connected(): boolean {
 		return this.#connected;
+	}
+
+	get refreshing(): boolean {
+		return this.#isActive() && (this.loading || this.#refreshPending);
 	}
 
 	canDecide(approvalId: string): boolean {

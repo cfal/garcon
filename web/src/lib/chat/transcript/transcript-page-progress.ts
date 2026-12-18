@@ -13,6 +13,17 @@ export interface TranscriptPageState {
 	error: string | null;
 }
 
+export interface TranscriptRawFetchBudget {
+	remaining: number;
+}
+
+export function consumeTranscriptRawFetch(budget: TranscriptRawFetchBudget | undefined): boolean {
+	if (!budget) return true;
+	if (budget.remaining <= 0) return false;
+	budget.remaining -= 1;
+	return true;
+}
+
 export const idlePageState = (): TranscriptPageState => ({ status: 'idle', error: null });
 
 export const ACTIVE_TRANSCRIPT_RETENTION_LIMIT = 200;

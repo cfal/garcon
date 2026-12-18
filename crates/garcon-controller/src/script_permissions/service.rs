@@ -10,8 +10,8 @@ use garcon_contract::{
     error_codes::ErrorCode,
     script_permissions::{
         ChatScriptPolicySnapshot, DecideScriptApprovalRequest, ExecutorScriptLimits,
-        ExecutorScriptPolicySnapshot, RevokeScriptGrantRequest, ScriptTurnProfile,
-        SetChatScriptPermissionsRequest, SetExecutorScriptPermissionsRequest,
+        ExecutorScriptPolicySnapshot, RevokeScriptGrantRequest, ScriptActivityPhase,
+        ScriptTurnProfile, SetChatScriptPermissionsRequest, SetExecutorScriptPermissionsRequest,
         SetWorkspaceScriptPermissionsRequest, WorkspaceScriptPolicySnapshot, resolve_script_policy,
     },
 };
@@ -48,6 +48,7 @@ struct Authority {
 pub(crate) struct ScriptPermissionService {
     authority: Rc<Authority>,
     pub(crate) broker: Rc<ScriptApprovalBroker>,
+    activities: Rc<garcon_chats::script_activities::ScriptActivityStore>,
     chat_lock: Rc<KeyedLock>,
     editor_epoch: String,
     _subscriptions: [Subscription; 5],
@@ -62,6 +63,7 @@ pub(crate) struct ScriptPermissionServiceDeps<'a> {
     pub wiring: &'a Rc<ServerEventWiring>,
     pub chat_lock: Rc<KeyedLock>,
     pub clock: Rc<dyn Clock>,
+    pub activities: Rc<garcon_chats::script_activities::ScriptActivityStore>,
 }
 
 impl ScriptPermissionService {
@@ -75,6 +77,7 @@ impl ScriptPermissionService {
             wiring,
             chat_lock,
             clock,
+            activities,
         } = deps;
         let authority = Rc::new(Authority {
             chats,
@@ -82,7 +85,7 @@ impl ScriptPermissionService {
             executors,
             transcripts,
         });
-        let broker = Rc::new(ScriptApprovalBroker::new(
+        let broker = Rc::new(ScriptApprovalBroker::with_activities(
             Rc::new({
                 let authority = authority.clone();
                 move |origin| authority.current(origin)
@@ -96,6 +99,7 @@ impl ScriptPermissionService {
                 }
             }),
             clock,
+            activities.clone(),
         ));
         let registry_changes = authority.chats.subscribe(Rc::new({
             let broker = Rc::downgrade(&broker);
@@ -164,6 +168,7 @@ impl ScriptPermissionService {
         Rc::new(Self {
             authority,
             broker,
+            activities,
             chat_lock,
             editor_epoch: uuid::Uuid::new_v4().to_string(),
             _subscriptions: [
@@ -225,11 +230,36 @@ impl ScriptPermissionService {
             .authority
             .resolve(&origin, &chat, workspace, false)
             .ok_or_else(unavailable)?;
-        let (approval, session_grants) = if view.is_some() {
+        let (mut approval, session_grants) = if view.is_some() {
             self.broker.views(&origin, &policy.stamp)
         } else {
             (None, Vec::new())
         };
+        let mut activities = match view.as_ref() {
+            Some(view) => self.activities.snapshot(
+                chat_id.as_str(),
+                view.view_id.as_str(),
+                &origin.agent_ownership_epoch,
+            ),
+            None => Vec::new(),
+        };
+        if let Some(approval) = &mut approval {
+            let matching_waiting = approval.tool_id.as_deref().is_some_and(|tool_id| {
+                activities.iter().any(|activity| {
+                    activity.tool_id == tool_id && activity.phase == ScriptActivityPhase::Waiting
+                })
+            });
+            if !matching_waiting {
+                approval.tool_id = None;
+            }
+        }
+        let approval_tool_id = approval
+            .as_ref()
+            .and_then(|approval| approval.tool_id.as_deref());
+        activities.retain(|activity| {
+            activity.phase != ScriptActivityPhase::Waiting
+                || approval_tool_id == Some(activity.tool_id.as_str())
+        });
         Ok(ChatScriptPolicySnapshot {
             chat_id: chat_id.clone(),
             transcript_view_id: view.map(|_| origin.transcript_view_id),
@@ -239,6 +269,7 @@ impl ScriptPermissionService {
             effective: policy.effective,
             approval,
             session_grants,
+            activities,
         })
     }
 }

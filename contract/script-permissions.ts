@@ -77,11 +77,23 @@ export interface ScriptApprovalPresentation {
 	details: string[];
 }
 
+export type DenialCause = 'workspace-disabled' | 'executor-limit' | 'turn-profile' | 'rule';
+
+export type ScriptActivityPhase = 'queued' | 'running' | 'waiting';
+
+export interface ScriptActivity {
+	requestViewId: string;
+	requestOrdinal: number;
+	toolId: string;
+	phase: ScriptActivityPhase;
+}
+
 export interface PendingScriptApproval {
 	approvalId: string;
 	allowsSession: boolean;
 	expiresAt: string;
 	operation: ScriptApprovalPresentation;
+	toolId?: string;
 }
 
 export interface ScriptSessionGrant {
@@ -93,6 +105,7 @@ export interface ChatScriptPolicySnapshot extends SetChatScriptPermissionsReques
 	effective: EffectiveScriptPolicy;
 	approval: PendingScriptApproval | null;
 	sessionGrants: ScriptSessionGrant[];
+	activities: ScriptActivity[];
 }
 
 interface WorkspaceScriptPolicyFields {

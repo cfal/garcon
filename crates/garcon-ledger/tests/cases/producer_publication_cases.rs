@@ -11,7 +11,8 @@ use garcon_ledger::{
     contracts::{TranscriptViewId, transcript_view_id},
     garcon_command_publication::{
         AgentCommandSource, GarconCommandDispatch, PendingGarconCommand,
-        PendingGarconCommandRejection, canonicalize_garcon_producer_rows, dispatch_garcon_commands,
+        PendingGarconCommandRejection, canonicalize_garcon_producer_rows_with_ids,
+        dispatch_garcon_commands,
     },
 };
 use serde::Serialize;
@@ -126,8 +127,12 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
     let rows: Vec<AgentProducedRow> =
         serde_json::from_value(unknown(function, args.first())?.into_owned())
             .map_err(|error| CaseError::undeliverable(error.to_string()))?;
-    let publication = canonicalize_garcon_producer_rows(rows)
-        .map_err(|error| CaseError::new(error_metadata(error.as_ref()).name, error.to_string()))?;
+    let mut next_id = 0_u32;
+    let publication = canonicalize_garcon_producer_rows_with_ids(rows, || {
+        next_id += 1;
+        format!("00000000-0000-4000-8000-{next_id:012}")
+    })
+    .map_err(|error| CaseError::new(error_metadata(error.as_ref()).name, error.to_string()))?;
     let drafts = publication
         .drafts
         .iter()

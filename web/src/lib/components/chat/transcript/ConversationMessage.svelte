@@ -12,9 +12,16 @@
 		CompactionMessage,
 		AgentSwitchMessage,
 		ToolResultMessage,
+		GarconScriptUpdateMessage,
 		AskUserQuestionToolUseMessage,
+		parseGarconScriptResultContent,
 	} from '$shared/chat-types';
 	import type { ChatMessage, ToolUseChatMessage } from '$shared/chat-types';
+	import type { ScriptActivityState } from './script-command-status.js';
+	import type {
+		ScriptRequestLoadStatus,
+		ScriptRequestTarget,
+	} from '$lib/chat/transcript/transcript-anchor-demand.js';
 	import type { PermissionDecisionPayload } from '$shared/chat-command-contracts';
 	import type { ConversationMessageChatContext } from '$lib/chat/transcript/conversation-message-context.js';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -42,6 +49,8 @@
 	import CollapsibleBody from './rows/CollapsibleBody.svelte';
 	import UserMessageAttachments from './UserMessageAttachments.svelte';
 	import TranscriptNoticeRow from './rows/TranscriptNoticeRow.svelte';
+	import GarconScriptResultRow from './rows/GarconScriptResultRow.svelte';
+	import GarconScriptUpdateRow from './rows/GarconScriptUpdateRow.svelte';
 	import { cliPresentationSurfaceClass } from '$lib/chat/transcript/cli-presentation-style';
 	import { userMessageBodyDisclosure } from '$lib/chat/transcript/user-message-body-disclosure.js';
 	import ChatToolEventRenderer from '../tools/ChatToolEventRenderer.svelte';
@@ -85,6 +94,11 @@
 			draft: PermissionQuestionDraft,
 		) => void;
 		acquireTransientActivity?: (close: () => void) => () => void;
+		scriptUpdates?: readonly GarconScriptUpdateMessage[];
+		scriptActivityState?: ScriptActivityState;
+		scriptRequestViewId?: string | null;
+		scriptRequestOrdinal?: number;
+		onLoadScriptRequest?: (target: ScriptRequestTarget) => Promise<ScriptRequestLoadStatus>;
 	}
 
 	let {
@@ -112,6 +126,11 @@
 		permissionDraft,
 		onPermissionDraftChange,
 		acquireTransientActivity,
+		scriptUpdates,
+		scriptActivityState,
+		scriptRequestViewId,
+		scriptRequestOrdinal,
+		onLoadScriptRequest,
 	}: Props = $props();
 
 	const sessions = getChatSessions();
@@ -184,6 +203,14 @@
 	const asCliRow = $derived(message instanceof CliRowMessage ? message : null);
 	const asCompaction = $derived(message instanceof CompactionMessage ? message : null);
 	const asAgentSwitch = $derived(message instanceof AgentSwitchMessage ? message : null);
+	const asScriptUpdate = $derived(message instanceof GarconScriptUpdateMessage ? message : null);
+	const orphanScriptResult = $derived.by(() => {
+		if (!(asToolResult && !pairedToolUse)) return null;
+		return parseGarconScriptResultContent(asToolResult.content);
+	});
+	const orphanScriptUpdate = $derived(
+		asScriptUpdate && !pairedToolUse ? asScriptUpdate : null,
+	);
 	const asPermissionRequest = $derived(
 		message instanceof PermissionRequestMessage ? message : null,
 	);
@@ -405,7 +432,27 @@
 							{resolveChatReference}
 							{disclosureState}
 							{acquireTransientActivity}
+							{scriptUpdates}
+							{scriptActivityState}
+							{scriptRequestViewId}
+							{scriptRequestOrdinal}
 						/>
+					{:else if orphanScriptResult && asToolResult}
+						<GarconScriptResultRow
+							content={orphanScriptResult}
+							renderedViewId={scriptRequestViewId ?? null}
+							onLoadRequest={onLoadScriptRequest
+								? () =>
+										onLoadScriptRequest({
+											chatId: activeChatContext?.chatId ?? '',
+											transcriptViewId: orphanScriptResult.requestViewId,
+											toolId: asToolResult.toolId,
+											requestOrdinal: orphanScriptResult.requestOrdinal,
+										})
+								: undefined}
+						/>
+					{:else if orphanScriptUpdate}
+						<GarconScriptUpdateRow update={orphanScriptUpdate} />
 					{:else if asToolResult && pairedToolUse}
 						<ChatToolEventRenderer
 							toolMessage={pairedToolUse}
@@ -420,6 +467,10 @@
 							{resolveChatReference}
 							{disclosureState}
 							{acquireTransientActivity}
+							{scriptUpdates}
+							{scriptActivityState}
+							{scriptRequestViewId}
+							{scriptRequestOrdinal}
 						/>
 					{:else if asThinking}
 						<ChatEventCard variant="thinking" compact>

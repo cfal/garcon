@@ -88,7 +88,7 @@ async fn keeps_preamble_applications_visible_but_outside_conversational_folds() 
         json!([{"ordinal":1, "message":notice}, {"ordinal":2, "message":public_prompt}])
     );
     assert_eq!(
-        frozen_conversation_drafts(&rows)
+        frozen_conversation_drafts(&rows, &view)
             .into_iter()
             .map(|draft| draft.data)
             .collect::<Vec<_>>(),
@@ -234,7 +234,7 @@ async fn native_folds(root: &Path) -> serde_json::Value {
     );
     let mut rows = store.replay_rows("ledger", &view_id, 0, 2, 2).unwrap();
     rows.extend(store.replay_rows("ledger", &view_id, 69, 70, 1).unwrap());
-    let frozen = frozen_conversation_drafts(&rows)
+    let frozen = frozen_conversation_drafts(&rows, &view_id)
         .iter()
         .map(encode_ledger_draft)
         .collect::<Result<Vec<_>, _>>()

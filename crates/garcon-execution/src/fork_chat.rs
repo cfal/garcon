@@ -43,7 +43,7 @@ use garcon_ledger::{
         is_presentation_only_provider_row,
     },
     preamble_history::PreambleHistoryCollector,
-    projection::frozen_conversation_drafts,
+    projection::FrozenConversationDrafts,
     store::{
         InitializeViewInput, LedgerKey, TranscriptLedgerStore, TranscriptReadSignal,
         TranscriptWatermark,
@@ -624,12 +624,16 @@ impl ForkChatService {
             } else {
                 &rows
             };
-            let mut drafts = Vec::new();
+            let target_view_id = self.ledger.new_view_id()?;
+            let mut frozen_copy = FrozenConversationDrafts::new(target_view_id.clone());
             for batch in source_rows.chunks(64) {
                 signal.check()?;
-                drafts.extend(frozen_conversation_drafts(batch));
+                for row in batch {
+                    frozen_copy.push(row);
+                }
                 steps.next().await;
             }
+            let mut drafts = frozen_copy.into_drafts();
             let copied_rows = drafts.len();
             if let (Some(native), Some(at)) = (&native, at) {
                 drafts.push(LedgerRowDraft {
@@ -648,7 +652,7 @@ impl ForkChatService {
                 drafts.extend(native_seed);
             }
             let input = InitializeViewInput {
-                view_id: None,
+                view_id: Some(target_view_id),
                 content_start_ordinal: copied_rows as u64 + 1,
                 rows: &drafts,
             };

@@ -530,14 +530,6 @@ impl TranscriptLedgerService {
                     ProducerWrite::Registered
                 };
                 let managed = managed || publication.emit_only;
-                self.notify_provider_rows(
-                    chat_id,
-                    view_id,
-                    run.as_deref(),
-                    managed,
-                    &rows,
-                    &publication,
-                )?;
                 let notify_rows = |rows: Vec<LedgerRow>| {
                     if !rows.is_empty() {
                         self.notifications.notify(TranscriptCommitEvent::Rows {
@@ -550,11 +542,27 @@ impl TranscriptLedgerService {
                 };
                 if managed || (publication.commands.is_empty() && publication.rejections.is_empty())
                 {
-                    notify_rows(rows);
+                    notify_rows(rows.clone());
+                    self.notify_provider_rows(
+                        chat_id,
+                        view_id,
+                        run.as_deref(),
+                        managed,
+                        &rows,
+                        &publication,
+                    )?;
                     settled(disposition);
                     return Ok(());
                 }
                 notify_rows(rows.clone());
+                self.notify_provider_rows(
+                    chat_id,
+                    view_id,
+                    run.as_deref(),
+                    managed,
+                    &rows,
+                    &publication,
+                )?;
                 settled(disposition);
                 return dispatch_garcon_commands(
                     &publication,

@@ -2,6 +2,11 @@
 	import { onDestroy, untrack } from 'svelte';
 	import ScriptPolicyScope from '$lib/components/permissions/ScriptPolicyScope.svelte';
 	import type { ScriptPolicySession, LiveScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
+	import type { ScriptActivityPhase } from '$shared/script-permissions';
+	import {
+		scriptActivityStateFor,
+		scriptPolicyTargetMatchesCurrent,
+	} from './script-command-status.js';
 	import ScriptApprovalRequest from './ScriptApprovalRequest.svelte';
 	import ConversationFeedVirtualRow from './ConversationFeedVirtualRow.svelte';
 	import type { PendingPermissionRequest } from '$lib/types/chat';
@@ -49,10 +54,15 @@
 		ConversationFeedAnnouncementBatcher,
 		ConversationFeedAnnouncerState,
 	} from './conversation-feed-announcer.js';
+	import type {
+		ScriptRequestLoadStatus,
+		ScriptRequestTarget,
+	} from '$lib/chat/transcript/transcript-anchor-demand.js';
 
 	const EMPTY_PENDING_PERMISSIONS: PendingPermissionRequest[] = [];
 	const EMPTY_TOOL_MEMBER_IDS: ReadonlySet<string> = new Set();
 	const EMPTY_PROTECTED_KEYS: readonly string[] = [];
+	const EMPTY_SCRIPT_ACTIVITIES: ReadonlyMap<string, ScriptActivityPhase> = new Map();
 
 	interface Props {
 		chatContext: ConversationMessageChatContext;
@@ -121,13 +131,39 @@
 	const localSettings = getLocalSettings();
 	const remoteSettings = getRemoteSettings();
 	let scriptPolicy = $state.raw<ScriptPolicySession | null>(null);
-	const currentScriptApproval = $derived(
-		isVisible && scriptPolicyTarget &&
-		scriptPolicy?.target.chatId === scriptPolicyTarget.chatId &&
-		scriptPolicy.target.transcriptViewId === scriptPolicyTarget.transcriptViewId &&
-		scriptPolicy.target.agentOwnershipEpoch === scriptPolicyTarget.agentOwnershipEpoch
-			? scriptPolicy.snapshot?.approval ?? null : null,
+	const scriptPolicyTargetCurrent = $derived(
+		scriptPolicyTargetMatchesCurrent(
+			scriptPolicy,
+			scriptPolicyTarget,
+			isVisible,
+			chatState.activeChatId,
+			chatState.transcriptViewId,
+		),
 	);
+	const currentScriptApproval = $derived(
+		scriptPolicyTargetCurrent ? scriptPolicy?.snapshot?.approval ?? null : null,
+	);
+	const scriptActivityState = $derived(
+		scriptActivityStateFor(
+			scriptPolicy,
+			scriptPolicyTarget,
+			isVisible,
+			chatState.activeChatId,
+			chatState.transcriptViewId,
+		),
+	);
+	const scriptActivities = $derived(
+		scriptActivityState.status === 'fresh'
+			? new Map(
+					scriptActivityState.activities.map(
+						(activity) => [activity.toolId, activity.phase] as const,
+					),
+				)
+			: EMPTY_SCRIPT_ACTIVITIES,
+	);
+	async function loadScriptRequest(target: ScriptRequestTarget): Promise<ScriptRequestLoadStatus> {
+		return chatState.loadScriptRequestWindow(target);
+	}
 	const hiddenBashCommandMatcherFor = createHiddenBashCommandMatcherCache();
 	const rootModelCatalog = getModelCatalog();
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(chatContext.executorId));
@@ -278,6 +314,10 @@
 	const projectionInput: ConversationFeedProjectionInput = $derived({
 		surfaceIdentity,
 		rows: chatState.visibleRows,
+		chatId: chatState.activeChatId ?? chatContext.chatId,
+		bindingStartOrdinal: chatState.rowIndex.lastOwnershipBoundary > 0
+			? chatState.rowIndex.lastOwnershipBoundary
+			: undefined,
 		mutationClock: chatState.feedMutationClock,
 		hiddenToolTypes: localSettings.hiddenToolTypes,
 		hiddenBashCommands,
@@ -299,6 +339,7 @@
 				? projectedPendingPermissionRequests
 				: EMPTY_PENDING_PERMISSIONS,
 		scriptApprovalId: currentScriptApproval?.approvalId,
+		scriptActivities,
 	});
 	let projection = $state.raw(projectionState.reconcile(untrack(() => projectionInput)));
 	let virtualRoot: HTMLDivElement | null = $state(null);
@@ -518,6 +559,8 @@
 						{onGenerateTitleFromMessage}
 						canForkAtMessageNow={canUseForkAtMessage}
 						onToggleToolGroup={toggleToolGroup}
+						{scriptActivityState}
+						onLoadScriptRequest={loadScriptRequest}
 					>
 						{#snippet scriptApproval(approvalId)}
 							{#if scriptPolicy && currentScriptApproval?.approvalId === approvalId}

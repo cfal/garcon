@@ -6,7 +6,10 @@ use garcon_contract::{
     agent_execution::{AgentAttachment, AgentAttachmentKind},
     chat_command_contracts::{PermissionDecisionPayload, PermissionDecisionResponse},
     chat_message_coercion::ChatImage,
-    chat_types::{ChatMessage, UserMessage, parse_chat_message},
+    chat_types::{
+        ChatMessage, ToolResultMessage, UserMessage, is_reserved_script_evidence,
+        parse_chat_message,
+    },
     cli_presentation::{
         CliPresentation, CliRowFormat, coerce_durable_cli_body_disclosure,
         coerce_durable_cli_presentation, is_cli_presentation, is_cli_row_format,
@@ -15,6 +18,7 @@ use garcon_contract::{
     json::stable_json_stringify,
     preamble_prefix::{PreamblePrefixReceipt, parse_preamble_prefix_receipt},
     preambles::{PendingPreambleBoundary, normalize_pending_preamble_boundary},
+    tool_result_message::is_reserved_script_result_content,
     transcript_seed::parse_native_seed_receipt,
 };
 use garcon_interface::{
@@ -320,7 +324,7 @@ fn decode_row_data(
             UserInput { detail }
         }
         "provider-row" => ProviderRow {
-            message: parse_message(value)?,
+            message: parse_stored_provider_message(value)?,
         },
         "notice" => {
             let value = record(value, "notice payload")?;
@@ -791,6 +795,24 @@ fn parse_run_failure(value: &Value) -> Result<AgentRunFailureDetail, LedgerCodec
     })
 }
 
+fn parse_stored_provider_message(value: &Value) -> Result<ChatMessage, LedgerCodecError> {
+    let tagged_result =
+        value["type"] == "tool-result" && is_reserved_script_result_content(&value["content"]);
+    if !tagged_result {
+        let message = parse_message(value)?;
+        if !is_reserved_script_evidence(&message) {
+            return Ok(message);
+        }
+    }
+    Ok(ChatMessage::ToolResult(ToolResultMessage::new(
+        value["timestamp"].as_str().unwrap_or_default().into(),
+        "garcon-script:unavailable".into(),
+        Opaque::from_value(Value::Null),
+        false,
+        None,
+    )))
+}
+
 fn parse_message(value: &Value) -> Result<ChatMessage, LedgerCodecError> {
     record(value, "chat message")?;
     parse_chat_message(value)?.ok_or_else(|| type_error("Stored chat message is invalid"))
@@ -851,3 +873,5 @@ fn type_error(message: impl Into<String>) -> LedgerCodecError {
 fn serialized_value(value: &impl Serialize) -> Result<Value, LedgerCodecError> {
     Ok(json::from_slice(&json::to_vec(value)?)?)
 }
+#[cfg(test)]
+mod tests;

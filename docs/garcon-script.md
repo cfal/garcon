@@ -94,6 +94,9 @@ stays alive waiting for [approval](script-permissions.md).
 The controller checks the emitting chat, view,
 turn, worker and permissions before resolving any host call. A reload or
 import can display the historical request or result but cannot run it again.
+Only interactive browser history reveals the validated source; shared,
+exported, CLI and read-window views redact the source and omit the originating
+executor ID.
 
 The controller runs requests in committed order within each chat. A snippet
 can return a value, explicitly return `None`, or stay silent with a bare return, expression or fallthrough.
@@ -108,7 +111,10 @@ permission. Mutate entries
 without rebinding or deleting the root. Evaluation failure discards pending
 changes. Check the result for persistence status and receipts for effects already admitted.
 Do not automatically retry an operation with an unknown outcome.
-Child completion is a separate notification and follows the parent's receipt.
+Child and watch completions are separate transcript updates attached to the
+command, never another completion, and follow the parent's outcome. A watch
+aggregate may steer the still-active originating turn as described in the
+[API reference](garcon-script-reference.md#child-turn-results).
 
 Interactive Ask rules display one approval for the resolved operation. A
 session approval matches the approved arguments and target.

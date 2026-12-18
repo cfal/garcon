@@ -1,5 +1,13 @@
 import { isRecord } from './json.js';
-import { ToolResultMessage } from './tool-result-message.js';
+import {
+  ToolResultMessage,
+  isGarconScriptResultContent,
+  isScriptToolId,
+  parseGarconScriptResultContent,
+  type ScriptResultContent,
+  type ScriptResultStatus,
+  type ScriptReturnKind,
+} from './tool-result-message.js';
 import { parseToolScheduleRequest, type ToolScheduleRequest } from './tool-schedule.js';
 import { parseAsyncQuestionSet, type AsyncQuestionSet } from './async-user-questions.js';
 import { normalizeAskUserQuestionDecisionResponse, type AskUserQuestionDecisionResponse } from './ask-user-question-response.js';
@@ -37,7 +45,12 @@ import {
 export { parseUserMessagePresentation } from './user-message-presentation.js';
 export type { UserMessagePresentation } from './user-message-presentation.js';
 export { coerceTodoItems } from './chat-plan.js';
-export { ToolResultMessage };
+export {
+  ToolResultMessage,
+  isGarconScriptResultContent,
+  parseGarconScriptResultContent,
+};
+export type { ScriptResultContent, ScriptResultStatus, ScriptReturnKind };
 export type { AskUserQuestionOption, AskUserQuestionPrompt, ChatImage, ChatMessageMetadata } from './chat-message-coercion.js';
 export type { CursorPlanPhase, CursorPlanTodo, CursorPlanTodoStatus, PlanStep, TodoItem, TodoStatus } from './chat-plan.js';
 
@@ -112,6 +125,42 @@ export class ExecToolUseMessage {
     public toolId: string,
     public code: string,
     public language: string,
+  ) {}
+}
+
+export type ScriptKind = 'ordinary' | 'signal';
+
+export type ScriptSource =
+  | { readonly code: string }
+  | { readonly unavailable: 'rejected'; readonly code?: string }
+  | { readonly unavailable: 'redacted' | 'unavailable' };
+
+export class GarconScriptToolUseMessage {
+  readonly type = 'garcon-script-tool-use' as const;
+
+  constructor(
+    public timestamp: string,
+    public toolId: string,
+    public source: ScriptSource,
+    public kind: ScriptKind,
+  ) {}
+}
+
+export type ScriptUpdateKind = 'child' | 'watch';
+
+export class GarconScriptUpdateMessage {
+  readonly type = 'garcon-script-update' as const;
+
+  constructor(
+    public timestamp: string,
+    public toolId: string,
+    public updateId: string,
+    public kind: ScriptUpdateKind,
+    public status: ScriptResultStatus,
+    public count: number,
+    public requestViewId: string,
+    public requestOrdinal: number,
+    public code?: string,
   ) {}
 }
 
@@ -756,6 +805,7 @@ export class AgentSwitchMessage {
 }
 
 export type ToolUseChatMessage =
+  | GarconScriptToolUseMessage
   | PiToolSearchToolUseMessage
   | ClaudeToolSearchToolUseMessage
   | ClaudeMonitorToolUseMessage
@@ -817,7 +867,8 @@ export type ChatMessage =
   | PermissionCancelledMessage
   | PermissionExpiredMessage
   | CompactionMessage
-  | AgentSwitchMessage;
+  | AgentSwitchMessage
+  | GarconScriptUpdateMessage;
 
 const CODEX_SUBAGENT_ACTION_SET = new Set<string>(CODEX_SUBAGENT_ACTIONS);
 const CODEX_SUBAGENT_STATUS_SET = new Set<string>(CODEX_SUBAGENT_STATUSES);
@@ -873,10 +924,67 @@ function asCodexSubagentDetails(v: unknown): CodexSubagentDetails {
   return details;
 }
 
+const SCRIPT_FRAME_ERROR_CODES = new Set<string>([
+  'INVALID_SCRIPT_FRAME', 'MIXED_SCRIPT_COMMANDS', 'SCRIPT_TOO_LARGE',
+]);
+const SCRIPT_TOKEN = /^[!-~]{1,128}$/;
+const REQUEST_VIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const scriptTextEncoder = new TextEncoder();
+
+export function parseScriptSource(value: unknown): ScriptSource | null {
+  if (!isRecord(value)) return null;
+  const keys = Object.keys(value);
+  if (keys.length === 1 && keys[0] === 'code') {
+    if (typeof value.code !== 'string' || scriptTextEncoder.encode(value.code).length > 65536) return null;
+    return { code: value.code };
+  }
+  if (!keys.includes('unavailable') || !keys.every((key) => key === 'unavailable' || key === 'code')) return null;
+  if (value.unavailable === 'rejected') {
+    if (!Object.hasOwn(value, 'code')) return { unavailable: 'rejected' };
+    if (typeof value.code !== 'string' || !SCRIPT_FRAME_ERROR_CODES.has(value.code)) return null;
+    return { unavailable: 'rejected', code: value.code };
+  }
+  if (value.unavailable === 'redacted' && keys.length === 1) return { unavailable: 'redacted' };
+  if (value.unavailable === 'unavailable' && keys.length === 1) return { unavailable: 'unavailable' };
+  return null;
+}
+
+function parseGarconScriptUpdate(data: Record<string, unknown>): GarconScriptUpdateMessage | null {
+  const fields = new Set([
+    'type', 'timestamp', 'toolId', 'updateId', 'kind', 'status', 'count', 'code',
+    'requestViewId', 'requestOrdinal',
+  ]);
+  if (!Object.keys(data).every((key) => fields.has(key))) return null;
+  if (typeof data.timestamp !== 'string' || !isScriptToolId(data.toolId)) return null;
+  if (typeof data.updateId !== 'string' || !SCRIPT_TOKEN.test(data.updateId)) return null;
+  if (data.kind !== 'child' && data.kind !== 'watch') return null;
+  if (data.status !== 'ok' && data.status !== 'error' && data.status !== 'unknown') return null;
+  if (typeof data.count !== 'number' || !Number.isInteger(data.count) || data.count < 0 || data.count > 0xffffffff) return null;
+  let code: string | undefined;
+  if (Object.hasOwn(data, 'code')) {
+    if (typeof data.code !== 'string' || !SCRIPT_TOKEN.test(data.code)) return null;
+    code = data.code;
+  }
+  if (data.status === 'ok' && code !== undefined) return null;
+  if (typeof data.requestViewId !== 'string' || !REQUEST_VIEW_ID.test(data.requestViewId)) return null;
+  if (typeof data.requestOrdinal !== 'number' || !Number.isSafeInteger(data.requestOrdinal) || data.requestOrdinal < 1) return null;
+  return new GarconScriptUpdateMessage(
+    data.timestamp, data.toolId, data.updateId, data.kind, data.status, data.count,
+    data.requestViewId, data.requestOrdinal, code,
+  );
+}
+
 type ToolUseMessageType = ToolUseChatMessage['type'];
 type ToolUseMessageParser = (data: Record<string, unknown>) => ToolUseChatMessage | null;
 
 const TOOL_USE_MESSAGE_PARSERS = {
+  'garcon-script-tool-use': (data) => {
+    if (typeof data.timestamp !== 'string' || !isScriptToolId(data.toolId)) return null;
+    const source = parseScriptSource(data.source);
+    if (!source || (data.kind !== 'ordinary' && data.kind !== 'signal')) return null;
+    return new GarconScriptToolUseMessage(data.timestamp, data.toolId, source, data.kind);
+  },
+
   'bash-tool-use': (data) => {
     const command = asOptionalString(data.command);
     if (command === undefined) return null;
@@ -1210,7 +1318,9 @@ export function parseChatMessage(data: unknown): ChatMessage | null {
       return new ThinkingMessage(str(data.timestamp), str(data.content));
 
     case 'tool-result':
-      return ToolResultMessage.fromData(data);
+      return ToolResultMessage.parseFromData(data);
+    case 'garcon-script-update':
+      return parseGarconScriptUpdate(data);
     case 'error':
       return new ErrorMessage(str(data.timestamp), str(data.content));
     case 'transcript-notice': {

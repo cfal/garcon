@@ -67,6 +67,7 @@ const snapshot = {
 		operation,
 	},
 	sessionGrants: [{ grantId: 'grant-one', operation }],
+	activities: [],
 };
 
 test('preserves exact controller identity, rule constraints, and resolved operation presentation', () => {
@@ -125,7 +126,7 @@ test('decodes CAS settings snapshots without accepting legacy or extra grant fie
 });
 
 test('allows a confirmed absent view for saved policy only', () => {
-	const uninitialized = { ...snapshot, transcriptViewId: null, approval: null, sessionGrants: [] };
+	const uninitialized = { ...snapshot, transcriptViewId: null, approval: null, sessionGrants: [], activities: [] };
 	expect(parseChatScriptPolicySnapshot(uninitialized)).toEqual(uninitialized);
 	expect(parseChatScriptPolicySnapshot({ ...uninitialized, transcriptViewId: '' })).toBeNull();
 	expect(parseChatScriptPolicySnapshot({ ...snapshot, transcriptViewId: null })).toBeNull();
@@ -153,4 +154,51 @@ test('refuses malformed policies and approval scopes rather than exposing a part
 	}
 	expect(parseScriptPermissions({ mode: 'custom', rules: { imaginary: 'allow' } })).toBeNull();
 	expect(parseScriptPermissions({ mode: 'custom', rules: null })).toBeNull();
+});
+
+test('requires waiting script activities to correlate with a presented script approval', () => {
+	const toolId = 'garcon-script:3502b645-222b-49d2-ac39-1c91f9fb1174';
+	const waiting = {
+		requestViewId: '3502b645-222b-49d2-ac39-1c91f9fb1174',
+		requestOrdinal: 4,
+		toolId,
+		phase: 'waiting',
+	};
+	const approval = { ...snapshot.approval, toolId };
+	const snapshotWithWaiting = { ...snapshot, approval, activities: [waiting] };
+	expect(parseChatScriptPolicySnapshot(snapshotWithWaiting)).toEqual(snapshotWithWaiting);
+	expect(parseChatScriptPolicySnapshot({ ...snapshotWithWaiting, approval: null })).toBeNull();
+	expect(parseChatScriptPolicySnapshot({
+		...snapshotWithWaiting,
+		approval: { ...approval, toolId: 'garcon-script:3502b645-222b-49d2-ac39-1c91f9fb1175' },
+	})).toBeNull();
+	expect(parseChatScriptPolicySnapshot({ ...snapshotWithWaiting, activities: [waiting, waiting] })).toBeNull();
+	expect(parseChatScriptPolicySnapshot({
+		...snapshotWithWaiting,
+		activities: [{ ...waiting, phase: 'running' }],
+	})).toBeNull();
+	expect(parseChatScriptPolicySnapshot({
+		...snapshotWithWaiting,
+		activities: [{ ...waiting, phase: 'done' }],
+	})).toBeNull();
+	expect(parseChatScriptPolicySnapshot({
+		...snapshotWithWaiting,
+		activities: [{ ...waiting, requestOrdinal: 0 }],
+	})).toBeNull();
+	expect(parseChatScriptPolicySnapshot({
+		...snapshotWithWaiting,
+		activities: [{ ...waiting, toolId: 'other' }],
+	})).toBeNull();
+	expect(parseChatScriptPolicySnapshot({
+		...snapshotWithWaiting,
+		transcriptViewId: null,
+		approval: null,
+		sessionGrants: [],
+	})).toBeNull();
+	for (const extra of [{ secret: 'x' }, { toolId: null }]) {
+		expect(parseChatScriptPolicySnapshot({
+			...snapshotWithWaiting,
+			approval: { ...approval, ...extra },
+		})).toBeNull();
+	}
 });

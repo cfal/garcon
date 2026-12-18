@@ -361,6 +361,7 @@ fn compose_live(
         observer.clone(),
         chats.agent_registry().clone(),
         emit_enabled,
+        chats.script_activities.clone(),
     ));
     let registry = chats.registry();
     let driver = WorkflowDriver::new(DriverDeps {

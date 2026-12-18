@@ -890,6 +890,7 @@ impl StartPreparation {
     async fn seed_and_register(
         &self,
         rows: &[garcon_ledger::contracts::LedgerRowDraft],
+        view_id: garcon_ledger::contracts::TranscriptViewId,
         context: &DirectInputPreparationContext<'_>,
     ) -> ExecutionOperationResult<()> {
         let target = &self.target;
@@ -899,7 +900,7 @@ impl StartPreparation {
             .seed_current_view(
                 target.key(),
                 garcon_ledger::store::InitializeViewInput {
-                    view_id: None,
+                    view_id: Some(view_id),
                     content_start_ordinal: rows.len() as u64 + 1,
                     rows,
                 },
@@ -970,8 +971,9 @@ impl DirectInputPreparation for StartPreparation {
                 .into());
             }
             assert_snapshot_target_empty(&self.transcript_store, self.target.key()).await?;
+            let target_view_id = self.transcript_store.new_view_id()?;
             let rows = snapshot
-                .frozen_rows(&self.transcript_store, context.signal)
+                .frozen_rows(&self.transcript_store, &target_view_id, context.signal)
                 .await?;
             delegated::check_signal(self.signal.as_ref())?;
             (context.assert_admission_active)()?;
@@ -983,7 +985,8 @@ impl DirectInputPreparation for StartPreparation {
                 )
                 .into());
             }
-            self.seed_and_register(&rows, &context).await?;
+            self.seed_and_register(&rows, target_view_id, &context)
+                .await?;
         } else {
             assert_plain_target_absent(&self.transcript_store, self.target.key()).await?;
             if let Some(check) = &self.project_check {

@@ -6,6 +6,8 @@ import {
   CliRowMessage,
   CompactionMessage,
   ErrorMessage,
+  GarconScriptToolUseMessage,
+  GarconScriptUpdateMessage,
   PermissionResolvedMessage,
   ThinkingMessage,
   ToolResultMessage,
@@ -41,7 +43,10 @@ describe('transcript entry categories', () => {
 
     expect([
       new BashToolUseMessage(TS, 'tool-1', 'bun test'),
+      new GarconScriptToolUseMessage(TS, 'garcon-script:tool-1', { code: 'return 1' }, 'ordinary'),
       new ToolResultMessage(TS, 'tool-1', { output: 'ok' }, false),
+      new GarconScriptUpdateMessage(TS, 'garcon-script:tool-1', 'watch:0', 'watch', 'ok', 1,
+        '3502b645-222b-49d2-ac39-1c91f9fb1174', 2),
       new ThinkingMessage(TS, 'reasoning'),
       new PermissionResolvedMessage(TS, 'permission-1', true),
       new ErrorMessage(TS, 'failed'),
@@ -53,6 +58,8 @@ describe('transcript entry categories', () => {
       new AgentSwitchMessage(TS, 'claude', 'codex'),
     ].map(transcriptEntryCategoryForMessage)).toEqual([
       'tool-calls',
+      'tool-calls',
+      'tool-results',
       'tool-results',
       'reasoning',
       'permissions',

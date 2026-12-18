@@ -14,7 +14,7 @@ const PRIORITY_LADDER: &[&[&str]] = &[
         "list-tool-use",
     ],
     &["edit-tool-use", "write-tool-use", "apply-patch-tool-use"],
-    &["bash-tool-use", "exec-tool-use"],
+    &["bash-tool-use", "exec-tool-use", "garcon-script-tool-use"],
 ];
 
 pub(crate) const PROJECTION_LONG_TAIL_LEVEL: usize = PRIORITY_LADDER.len();

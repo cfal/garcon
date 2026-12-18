@@ -469,7 +469,9 @@ async fn appends_persistent_phase_history_without_affecting_context_or_the_froze
                     .unwrap()
                     .is_empty()
             );
-            assert!(frozen_conversation_drafts(&rows).is_empty());
+            assert!(
+                frozen_conversation_drafts(&rows, &transcript_view_id(VIEW).unwrap()).is_empty()
+            );
             f.pin.take();
             f.ledger.drain_managed_for_shutdown().await.unwrap();
 

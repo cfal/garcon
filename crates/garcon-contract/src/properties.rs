@@ -63,9 +63,11 @@ chat_message_types! {
     PermissionExpired => "permission-expired",
     Compaction => "compaction",
     AgentSwitch => "agent-switch",
+    GarconScriptUpdate => "garcon-script-update",
 }
 
 tool_use_types! {
+    GarconScript => "garcon-script-tool-use",
     Bash => "bash-tool-use",
     Exec => "exec-tool-use",
     Wait => "wait-tool-use",

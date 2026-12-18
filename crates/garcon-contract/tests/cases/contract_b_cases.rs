@@ -2677,18 +2677,19 @@ fn chat_title_contracts_recordings() {
     });
 }
 #[test]
-fn script_outcome_preserves_correlation_without_exposing_content() {
-    use garcon_contract::transcript_notice_details::parse_transcript_notice_detail;
+fn script_result_content_preserves_correlation_without_exposing_source() {
+    use garcon_contract::script_result::parse_script_result_content;
     let mut raw = serde_json::json!({
-        "type": "script-outcome",
+        "type": "garcon-script-result",
         "requestViewId": "00000000-0000-0000-0000-000000000001",
         "requestOrdinal": 1,
         "status": "unknown",
-        "code": "OUTCOME_UNKNOWN",
+        "returnKind": "silent",
         "effectCount": 1,
+        "code": "OUTCOME_UNKNOWN",
     });
-    let detail = parse_transcript_notice_detail(&raw).unwrap();
-    assert_eq!(serde_json::to_value(detail).unwrap(), raw);
+    let content = parse_script_result_content(&raw).unwrap();
+    assert_eq!(serde_json::to_value(content).unwrap(), raw);
     raw["value"] = serde_json::json!("private");
-    assert!(parse_transcript_notice_detail(&raw).is_none());
+    assert!(parse_script_result_content(&raw).is_none());
 }
