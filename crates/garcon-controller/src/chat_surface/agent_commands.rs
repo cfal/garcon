@@ -304,9 +304,8 @@ mod instrumentation {
     use garcon_base::panic_containment::test_fault::{self, Reached};
     use garcon_chats::agent_child_turn_replies::{ChildTurnReceipt, ChildTurnTerminals};
     use garcon_execution::command_ledger::CommandLedger;
-    use garcon_ledger::{
-        garcon_command_publication::GarconCommandDispatch, sqlite_operations::LedgerResult,
-    };
+    use garcon_interface::resources::ExecutorResult;
+    use garcon_ledger::garcon_command_publication::GarconCommandDispatch;
     use tokio_util::sync::CancellationToken;
 
     use crate::fault_points::{AGENT_COMMAND_REQUEST, AGENT_COMMAND_TURN_TERMINAL_WAIT};
@@ -327,7 +326,7 @@ mod instrumentation {
             chat_id: &str,
             turn_id: &str,
             signal: CancellationToken,
-        ) -> LocalBoxFuture<'static, LedgerResult<Option<ChildTurnReceipt>>> {
+        ) -> LocalBoxFuture<'static, ExecutorResult<Option<ChildTurnReceipt>>> {
             test_fault::reach_blocking(AGENT_COMMAND_TURN_TERMINAL_WAIT, &self.workspace);
             ChildTurnTerminals::wait_for_turn_terminal(&*self.ledger, chat_id, turn_id, signal)
         }

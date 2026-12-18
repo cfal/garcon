@@ -5,7 +5,6 @@ use garcon_contract::{
     chat_view::{TranscriptPage, TranscriptReadPurpose},
     transcript_anchor_page::{TranscriptAnchorDirection, TranscriptAnchorRequest},
 };
-use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::view_reader::TranscriptAnchorRead;
 use tokio_util::sync::CancellationToken;
 
@@ -43,7 +42,7 @@ impl TranscriptPageReader for NativeActivityReaders {
         expected_transcript_view_id: Option<&str>,
         signal: &CancellationToken,
         purpose: Option<TranscriptReadPurpose>,
-    ) -> ExecutorResult<TranscriptPage> {
+    ) -> garcon_ledger::view_reader::HistoryReadResult<TranscriptPage> {
         let page = self
             .pages
             .page(
@@ -68,7 +67,7 @@ impl TranscriptAnchorPageReader for NativeActivityReaders {
         &self,
         request: &TranscriptAnchorRequest,
         signal: &CancellationToken,
-    ) -> ExecutorResult<TranscriptAnchorRead> {
+    ) -> garcon_ledger::view_reader::HistoryReadResult<TranscriptAnchorRead> {
         let page = self.anchors.anchor_page(request, signal).await?;
         if request.purpose == Some(TranscriptReadPurpose::Activation)
             && request.direction == TranscriptAnchorDirection::Backward
@@ -101,10 +100,14 @@ mod tests {
             _: Option<&str>,
             _: &CancellationToken,
             purpose: Option<TranscriptReadPurpose>,
-        ) -> ExecutorResult<TranscriptPage> {
+        ) -> garcon_ledger::view_reader::HistoryReadResult<TranscriptPage> {
             assert!(purpose.is_none());
             if chat_id == "error" {
-                return Err("history unavailable".into());
+                return Err(
+                    garcon_ledger::view_reader::TranscriptHistoryReadError::from_adoption(
+                        "history unavailable".into(),
+                    ),
+                );
             }
             Ok(TranscriptPage {
                 transcript_view_id: "view".into(),
@@ -124,9 +127,13 @@ mod tests {
             &self,
             request: &TranscriptAnchorRequest,
             _: &CancellationToken,
-        ) -> ExecutorResult<TranscriptAnchorRead> {
+        ) -> garcon_ledger::view_reader::HistoryReadResult<TranscriptAnchorRead> {
             if request.chat_id == "error" {
-                return Err("history unavailable".into());
+                return Err(
+                    garcon_ledger::view_reader::TranscriptHistoryReadError::from_adoption(
+                        "history unavailable".into(),
+                    ),
+                );
             }
             Ok(TranscriptAnchorRead {
                 start_ordinal: 0,

@@ -240,7 +240,7 @@ async fn seed_tail(gate: &Gate<'_>, chat: &str) -> Tail {
 async fn apply_boundary(
     gate: &Gate<'_>,
     chat: &str,
-) -> garcon_ledger::sqlite_operations::LedgerResult<()> {
+) -> garcon_interface::resources::ExecutorResult<()> {
     gate.controller
         .chats()
         .execution

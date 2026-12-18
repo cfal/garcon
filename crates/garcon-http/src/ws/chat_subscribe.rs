@@ -13,7 +13,6 @@ use garcon_contract::{
     ws_requests::ChatSubscribeRequest,
 };
 use garcon_interface::domain_error::as_domain_error;
-use garcon_js::Number;
 use garcon_ledger::{
     contracts::transcript_view_id, errors::LedgerError, view_reader::TranscriptViewReader,
 };
@@ -71,10 +70,8 @@ impl ChatSubscriptions for ChatSubscribeHandler {
                 .replay(
                     chat_id,
                     &view,
-                    Number(request.after_ordinal as f64),
-                    request
-                        .through_ordinal
-                        .map(|ordinal| Number(ordinal as f64)),
+                    request.after_ordinal,
+                    request.through_ordinal,
                     None,
                 )
                 .await?;
@@ -244,6 +241,7 @@ mod tests {
         chat_types::{AssistantMessage, ChatMessage},
         chat_view::{TranscriptAppend, TranscriptMessage},
     };
+    use garcon_js::Number;
     use serde_json::Value;
 
     fn message(ordinal: u64, content: String) -> TranscriptMessage {
@@ -379,7 +377,6 @@ mod tests {
                         transcript_view_id,
                     },
                     errors::LedgerError,
-                    sqlite_operations::LedgerResult,
                     store::{InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal},
                     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
                 };
@@ -396,7 +393,10 @@ mod tests {
                         &'a self,
                         key: &'a garcon_ledger::store::LedgerKey,
                         signal: Option<TranscriptReadSignal<'a>>,
-                    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+                    ) -> LocalBoxFuture<
+                        'a,
+                        garcon_interface::resources::ExecutorResult<TranscriptView>,
+                    > {
                         let chat_id = key.chat_id();
                         Box::pin(ready((|| {
                             if let Some(signal) = signal {

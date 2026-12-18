@@ -12,7 +12,7 @@ use crate::{
     connection_entry::LedgerDatabase,
     contracts::{LedgerRow, LedgerRowData, TranscriptViewId},
     directories::LedgerFormat,
-    sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
+    sqlite_operations::{StorageError, bind_ordinal, read_stored_row},
 };
 
 const ANCHOR_SCAN_BATCH_ROWS: usize = 200;
@@ -58,12 +58,12 @@ pub(crate) struct AnchorBatchResult {
     pub stop: AnchorBatchStop,
 }
 
-pub(crate) async fn read_anchor_page_in_steps(
+pub(crate) async fn read_anchor_page_in_steps<E>(
     input: &AnchorScanInput,
-    mut read: impl FnMut(AnchorScanProgress, &dyn Fn() -> bool) -> LedgerResult<AnchorBatchResult>,
-    validate_current_read: impl FnOnce() -> LedgerResult<()>,
+    mut read: impl FnMut(AnchorScanProgress, &dyn Fn() -> bool) -> Result<AnchorBatchResult, E>,
+    validate_current_read: impl FnOnce() -> Result<(), E>,
     mut steps: EventLoopSteps,
-) -> LedgerResult<AnchorScanResult> {
+) -> Result<AnchorScanResult, E> {
     let mut rows = Vec::new();
     let mut progress = AnchorScanProgress {
         cursor_ordinal: input.cursor_ordinal,
@@ -103,7 +103,7 @@ pub(crate) fn read_anchor_batch(
     input: &AnchorScanInput,
     progress: AnchorScanProgress,
     should_yield: impl FnMut() -> bool,
-) -> LedgerResult<AnchorBatchResult> {
+) -> Result<AnchorBatchResult, StorageError> {
     let backward = input.direction == TranscriptAnchorDirection::Backward;
     let mut batch = AnchorBatch {
         input,
@@ -133,7 +133,7 @@ pub(crate) fn read_anchor_batch(
     ORDER BY ordinal {direction} LIMIT ?
   "
                 ))
-                .map_err(as_error)?;
+                .map_err(StorageError::sqlite)?;
             let selected = statement
                 .query_map(
                     params![
@@ -144,9 +144,12 @@ pub(crate) fn read_anchor_batch(
                     ],
                     read_stored_row,
                 )
-                .map_err(as_error)?;
+                .map_err(StorageError::sqlite)?;
             for stored in selected {
-                if batch.accept(stored.map_err(as_error)?)?.is_break() {
+                if batch
+                    .accept(stored.map_err(StorageError::sqlite)?)?
+                    .is_break()
+                {
                     break;
                 }
             }
@@ -199,7 +202,7 @@ impl<Yield: FnMut() -> bool> AnchorBatch<'_, Yield> {
         }
     }
 
-    fn accept(&mut self, stored: StoredLedgerRow) -> LedgerResult<ControlFlow<()>> {
+    fn accept(&mut self, stored: StoredLedgerRow) -> Result<ControlFlow<()>, StorageError> {
         let delta = if self.backward { -1.0 } else { 1.0 };
         if stored.ordinal.0 != self.progress.cursor_ordinal as f64 + delta {
             return Err(std::io::Error::other(

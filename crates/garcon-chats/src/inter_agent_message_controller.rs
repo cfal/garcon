@@ -16,10 +16,10 @@ use garcon_contract::{
     },
 };
 use garcon_interface::domain_error::as_domain_error;
+use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::{
     adoption::TranscriptAdoptionService,
     contracts::TranscriptViewId,
-    sqlite_operations::LedgerResult,
     store::{LedgerKey, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
 };
@@ -43,7 +43,7 @@ pub struct InterAgentMessageRequest {
 pub enum InterAgentControlOffer {
     Delivered,
     Queued,
-    AfterTurn(LocalBoxFuture<'static, LedgerResult<()>>),
+    AfterTurn(LocalBoxFuture<'static, ExecutorResult<()>>),
 }
 
 #[derive(Clone)]
@@ -97,13 +97,13 @@ pub trait InterAgentMessageExecution {
         input: ServerControlInput,
         signal: &CancellationToken,
         deadline: f64,
-    ) -> LedgerResult<InterAgentControlOffer>;
+    ) -> ExecutorResult<InterAgentControlOffer>;
     async fn queue_server_control_input(
         &self,
         chat_id: &str,
         input: ServerControlInput,
         signal: &CancellationToken,
-    ) -> LedgerResult<()>;
+    ) -> ExecutorResult<()>;
 
     async fn offer_checked_message(
         &self,
@@ -112,7 +112,7 @@ pub trait InterAgentMessageExecution {
         _signal: &CancellationToken,
         _deadline: f64,
         _guards: CheckedMessageGuards,
-    ) -> LedgerResult<ServerControlDisposition> {
+    ) -> ExecutorResult<ServerControlDisposition> {
         Err(LockAborted.into())
     }
 }
@@ -124,7 +124,7 @@ pub trait InterAgentMessageAdoption {
         chat_id: &str,
         key: Option<&LedgerKey>,
         signal: &CancellationToken,
-    ) -> LedgerResult<TranscriptViewId>;
+    ) -> ExecutorResult<TranscriptViewId>;
 }
 
 #[async_trait(?Send)]
@@ -134,7 +134,7 @@ impl InterAgentMessageAdoption for TranscriptAdoptionService {
         chat_id: &str,
         key: Option<&LedgerKey>,
         signal: &CancellationToken,
-    ) -> LedgerResult<TranscriptViewId> {
+    ) -> ExecutorResult<TranscriptViewId> {
         let signal = Some(TranscriptReadSignal::new(signal));
         let captured;
         let key = match key {
@@ -243,7 +243,7 @@ impl InterAgentMessageController {
         input: CheckedMessage<'_>,
         signal: &CancellationToken,
         check: Rc<dyn Fn() -> bool>,
-    ) -> LedgerResult<Vec<DeliveryResult>> {
+    ) -> ExecutorResult<Vec<DeliveryResult>> {
         use garcon_contract::garcon_commands::{
             GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS,
         };
@@ -362,7 +362,7 @@ impl InterAgentMessageController {
         receipt: &ServerControlReceipt,
         signal: &CancellationToken,
         guards: CheckedMessageGuards,
-    ) -> LedgerResult<DeliveryResult> {
+    ) -> ExecutorResult<DeliveryResult> {
         let deadline = interactive_deadline();
         self.deliveries
             .run_exclusive(
@@ -565,7 +565,7 @@ impl InterAgentMessageController {
         source: &ChatId,
         target: &ChatId,
         signal: &CancellationToken,
-    ) -> LedgerResult<DeliveryResult> {
+    ) -> ExecutorResult<DeliveryResult> {
         if target == source {
             return Ok(self.failed(input, target, Failure::SelfSend));
         }
@@ -682,11 +682,11 @@ impl InterAgentMessageController {
         target_key: Option<&LedgerKey>,
         signal: &CancellationToken,
         step: F,
-    ) -> LedgerResult<T>
+    ) -> ExecutorResult<T>
     where
         T: From<DeliveryResult>,
         F: FnOnce(ServerControlInput, f64) -> Fut,
-        Fut: Future<Output = LedgerResult<T>>,
+        Fut: Future<Output = ExecutorResult<T>>,
     {
         let deadline = interactive_deadline();
         self.options
@@ -825,7 +825,7 @@ impl InterAgentMessageController {
 
 enum TargetStep {
     Done(DeliveryResult),
-    AfterTurn(LocalBoxFuture<'static, LedgerResult<()>>),
+    AfterTurn(LocalBoxFuture<'static, ExecutorResult<()>>),
 }
 
 impl From<DeliveryResult> for TargetStep {

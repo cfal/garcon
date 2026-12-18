@@ -1,6 +1,6 @@
 use std::{error::Error, rc::Rc};
 
-use futures::future::LocalBoxFuture;
+use futures::{TryStreamExt, future::LocalBoxFuture};
 use garcon_base::{
     detached_failures::DetachedFailures,
     event_loop::EventLoopSteps,
@@ -24,11 +24,11 @@ use crate::{
     contracts::{LedgerRowData, LedgerRowDraft, TranscriptView},
     errors::LedgerError,
     native_history_seed::{NativeHistorySeedInput, import_native_history_drafts},
-    preamble_history::PreambleHistoryCollector,
+    preamble_history::{PreambleHistoryCollector, PreambleHistoryEvidence},
     projection::frozen_conversation_drafts,
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
-    store::{LedgerKey, StageViewInput, TranscriptReadSignal},
+    store::{LedgerKey, StageViewInput, TranscriptLedgerStore, TranscriptReadSignal},
     view_mutation::{ReopenProducer, TranscriptMutationExecution, settle_owned_mutation},
     view_reader::TranscriptViewAdoption,
 };
@@ -246,21 +246,15 @@ impl TranscriptReloadService {
                 crate::errors::LedgerError::Schema("Invalid current session row".into()).into(),
             );
         };
-        let watermark = store.high_watermark(chat_id)?;
-        let current_rows = store.rows_through(chat_id, &watermark).await?;
+        let (mut frozen, evidence) = read_reload_history(
+            store,
+            chat_id,
+            current.content_start_ordinal,
+            signal,
+            EventLoopSteps::new("ledger-reload-history"),
+        )
+        .await?;
         let mut steps = EventLoopSteps::new("ledger-reload");
-        let mut collector = PreambleHistoryCollector::default();
-        let mut frozen = Vec::new();
-        for row in current_rows {
-            signal.check()?;
-            if row.ordinal < current.content_start_ordinal {
-                frozen.extend(frozen_conversation_drafts(std::slice::from_ref(&row)));
-            } else {
-                collector.add_row(&row)?;
-            }
-            steps.next().await;
-        }
-        let evidence = collector.finish()?;
         if let Some(pending) = entry.pending_preamble_boundary.as_ref()
             && ledger.has_preamble_boundary_proof(chat_id, pending)?
         {
@@ -434,4 +428,31 @@ fn session_not_found() -> DomainError {
         404,
         false,
     )
+}
+
+pub(crate) async fn read_reload_history(
+    store: &TranscriptLedgerStore,
+    chat_id: &str,
+    content_start_ordinal: u64,
+    signal: TranscriptReadSignal<'_>,
+    mut steps: EventLoopSteps,
+) -> LedgerResult<(Vec<LedgerRowDraft>, Vec<PreambleHistoryEvidence>)> {
+    let watermark = store.high_watermark(chat_id)?;
+    let mut pages = std::pin::pin!(store.row_pages_through(chat_id, &watermark, 1, Some(signal)));
+    let mut collector = PreambleHistoryCollector::default();
+    let mut validation = Ok(());
+    let mut frozen = Vec::new();
+    while let Some(page) = pages.try_next().await? {
+        for row in page {
+            signal.check()?;
+            if row.ordinal < content_start_ordinal {
+                frozen.extend(frozen_conversation_drafts(std::slice::from_ref(&row)));
+            } else if validation.is_ok() {
+                validation = collector.add_row(&row);
+            }
+            steps.next().await;
+        }
+    }
+    validation?;
+    Ok((frozen, collector.finish()?))
 }

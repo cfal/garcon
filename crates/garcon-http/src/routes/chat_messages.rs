@@ -30,6 +30,7 @@ use crate::{
 };
 
 use super::executor_target::QuerySource;
+use super::transcript_history_error::HistoryResponseError;
 use super::transcript_history_error::{
     stale_transcript_view, transcript_history_error_with_logger,
 };
@@ -140,7 +141,7 @@ async fn get_messages(
             .as_deref()
             .is_some_and(|expected| expected != page.transcript_view_id)
         {
-            return stale_transcript_view();
+            return stale_transcript_view().map_err(HistoryResponseError::Render);
         }
         let resend_candidates = if deps.processing.phase(&chat_id).is_none() {
             read_resend(page.transcript_view_id.clone(), signal.clone()).await?
@@ -165,6 +166,7 @@ async fn get_messages(
             limit: args.limit,
         })
         .await
+        .map_err(HistoryResponseError::Render)
     };
     match work.await {
         Ok(reply) => Ok(reply),

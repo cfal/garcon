@@ -28,15 +28,18 @@ use super::*;
 
 const PEER: ([u8; 4], u16) = ([127, 0, 0, 1], 12345);
 
-struct FixturePasswords;
+#[derive(Default)]
+struct FixturePasswords(std::cell::Cell<usize>);
 
 #[async_trait::async_trait(?Send)]
 impl Passwords for FixturePasswords {
     async fn verify(&self, password: &str, hash: &str) -> Result<bool, Box<dyn Error>> {
+        self.0.set(self.0.get() + 1);
         Ok(hash.strip_prefix("fixture:") == Some(password))
     }
 
     async fn hash(&self, password: &str) -> Result<String, Box<dyn Error>> {
+        self.0.set(self.0.get() + 1);
         Ok(format!("fixture:{password}"))
     }
 }
@@ -64,6 +67,7 @@ impl AuthWriter for Writer {
 }
 
 struct Fixture {
+    passwords: Rc<FixturePasswords>,
     root: tempfile::TempDir,
     writer: Rc<Writer>,
     service: Rc<AuthService>,
@@ -84,16 +88,18 @@ impl Fixture {
         )
         .await
         .unwrap();
+        let passwords = Rc::new(FixturePasswords::default());
         let service = Rc::new(AuthService::new(
             store,
             AuthTokens::new("30d".into(), clock.clone()),
-            Rc::new(FixturePasswords),
+            passwords.clone(),
             clock,
         ));
         let auth_routes = AuthRoutes::new(service.clone(), false, false).unwrap();
         let routes = create_auth_routes(&auth_routes);
         let auth = HttpAuthentication::new(service.clone());
         Self {
+            passwords,
             root,
             writer,
             service,
@@ -728,4 +734,92 @@ async fn bounds_chunked_json_before_authentication_work() {
         assert!(response.contains("AUTH_REQUEST_TOO_LARGE"), "{response}");
         assert!(fixture.service.store.snapshot().await.unwrap().account.is_none());
     }).await;
+}
+
+#[tokio::test]
+async fn recorded_auth_refusals_never_dispatch_password_work() {
+    use garcon_contract::auth::{ChangePasswordRequest, ChangeUsernameRequest, LoginRequest};
+    LocalSet::new()
+        .run_until(async {
+            for (function, input) in crate::routes::recorded_refusals::inputs(
+                "auth",
+                &[
+                    ("parseChangePasswordRequest", 58),
+                    ("parseChangeUsernameRequest", 40),
+                    ("parseLoginRequest", 2),
+                    ("parseRegisterRequest", 2),
+                ],
+            ) {
+                let fixture = Fixture::new().await;
+                let (method, suffix, refusal) = match function {
+                    "parseChangePasswordRequest" => (
+                        Method::PATCH,
+                        "password",
+                        ChangePasswordRequest::decode(&input).unwrap_err(),
+                    ),
+                    "parseChangeUsernameRequest" => (
+                        Method::PATCH,
+                        "username",
+                        ChangeUsernameRequest::decode(&input).unwrap_err(),
+                    ),
+                    "parseLoginRequest" => (
+                        Method::POST,
+                        "login",
+                        LoginRequest::decode(&input).unwrap_err(),
+                    ),
+                    "parseRegisterRequest" => (
+                        Method::POST,
+                        "register",
+                        LoginRequest::decode_registration(&input).unwrap_err(),
+                    ),
+                    _ => unreachable!(),
+                };
+                let reply = route_failure(refusal.into()).into_response().unwrap();
+                assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
+                let decoded: Value = from_slice(reply.body().as_deref().unwrap()).unwrap();
+                assert_eq!(decoded["errorCode"], "AUTH_VALIDATION_FAILED");
+                let session = if suffix == "register" {
+                    None
+                } else {
+                    Some(fixture.register().await)
+                };
+                let principal = if method == Method::PATCH {
+                    let protected = request(
+                        Method::GET,
+                        "/api/private",
+                        Some(&session.as_ref().unwrap().token),
+                        b"",
+                    );
+                    Some(fixture.auth.authenticate(&protected).await.ok().unwrap())
+                } else {
+                    None
+                };
+                let before = fixture.passwords.0.get();
+                let bytes = serde_json::to_vec(&input).unwrap();
+                let (status, body) = fixture.call(method, suffix, principal, None, &bytes).await;
+                if bytes.len() > 4096 {
+                    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+                    assert_eq!(body["errorCode"], "AUTH_REQUEST_TOO_LARGE");
+                } else {
+                    assert_eq!(status, StatusCode::BAD_REQUEST);
+                    assert_eq!(body["errorCode"], "AUTH_VALIDATION_FAILED");
+                }
+                assert_eq!(fixture.passwords.0.get(), before);
+                if let Some(session) = session {
+                    assert!(fixture.service.store.is_current(&session.user.id, 1));
+                } else {
+                    assert!(
+                        fixture
+                            .service
+                            .store
+                            .snapshot()
+                            .await
+                            .unwrap()
+                            .account
+                            .is_none()
+                    );
+                }
+            }
+        })
+        .await;
 }

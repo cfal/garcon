@@ -305,3 +305,93 @@ async fn round_trips_typed_reads_and_principal_attributed_creation_without_probi
         f.manager.dispose().await.unwrap();
     }).await;
 }
+
+#[tokio::test]
+async fn recorded_query_refusals_precede_storage_dispatch() {
+    use futures::FutureExt;
+    use garcon_contract::ticket_query::{ticket_query_params, ticket_search_params};
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let tickets = runtime(root.path()).await;
+            let routes = create_ticket_routes(&tickets);
+            let signal = CancellationToken::new();
+            let authority = derive_ticket_caller(TicketPrincipal::Local, None)
+                .unwrap()
+                .authority;
+            let mut reached = std::collections::HashSet::new();
+            for (function, input) in crate::routes::recorded_refusals::inputs(
+                "ticket-query",
+                &[
+                    ("parseTicketListQuery", 40),
+                    ("parseTicketReadQuery", 62),
+                    ("parseTicketCommentsQuery", 38),
+                    ("parseTicketHistoryQuery", 61),
+                ],
+            ) {
+                let reader = tickets
+                    .service()
+                    .unwrap()
+                    .reader(&signal, || Ok(()))
+                    .await
+                    .unwrap();
+                let (path, error) = match function {
+                    "parseTicketListQuery" => (
+                        ROOT,
+                        reader.list(&input).now_or_never().unwrap().unwrap_err(),
+                    ),
+                    "parseTicketReadQuery" => (
+                        "/api/v1/tickets/detail",
+                        reader
+                            .read(&input, &authority)
+                            .now_or_never()
+                            .unwrap()
+                            .unwrap_err(),
+                    ),
+                    "parseTicketCommentsQuery" => (
+                        "/api/v1/tickets/comments",
+                        reader
+                            .comments(&input, &authority)
+                            .now_or_never()
+                            .unwrap()
+                            .unwrap_err(),
+                    ),
+                    "parseTicketHistoryQuery" => (
+                        "/api/v1/tickets/history",
+                        reader.history(&input).now_or_never().unwrap().unwrap_err(),
+                    ),
+                    _ => unreachable!(),
+                };
+                let reply = ticket_error_response(error.into()).unwrap();
+                assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
+                let body: Value =
+                    garcon_js::json::from_slice(reply.body().as_deref().unwrap()).unwrap();
+                assert_eq!(body["errorCode"], "TICKET_VALIDATION_FAILED");
+                let Ok(params) = ticket_search_params(&input) else {
+                    continue;
+                };
+                if ticket_query_params(&params).is_ok_and(|decoded| {
+                    garcon_js::json::stable_stringify(decoded.as_value())
+                        == garcon_js::json::stable_stringify(&input)
+                }) {
+                    reached.insert(function);
+                    let (status, bytes) = call(
+                        &routes[path][&Method::GET],
+                        Method::GET,
+                        &format!("{path}?{params}"),
+                        Bytes::new(),
+                        Some(ServerPrincipal::Local),
+                        None,
+                    )
+                    .await;
+                    let response: Value = garcon_js::json::from_slice(&bytes).unwrap();
+                    assert_eq!(status, StatusCode::BAD_REQUEST);
+                    assert_eq!(response["errorCode"], "TICKET_VALIDATION_FAILED");
+                }
+            }
+            assert_eq!(reached.len(), 4);
+            tickets.close().await;
+        })
+        .await;
+}

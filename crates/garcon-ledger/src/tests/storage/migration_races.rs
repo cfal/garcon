@@ -2,7 +2,6 @@ use std::{path::Path, rc::Rc, time::Duration};
 
 use garcon_contract::transcript_anchor_page::{TranscriptAnchorDirection, TranscriptAnchorRequest};
 use garcon_interface::producer::AgentProducerSink;
-use garcon_js::Number;
 use rusqlite::{Connection, params};
 use serde_json::json;
 use tokio::{task::LocalSet, time::timeout};
@@ -170,13 +169,7 @@ async fn page_anchor_and_snapshot_reads_wait_for_cutover() {
                 Rc::new(AdoptExisting(store.clone())),
             ));
             let before = reader
-                .page(
-                    CHAT,
-                    Number(1000.0),
-                    None,
-                    Some(view.view_id.as_str()),
-                    None,
-                )
+                .page(CHAT, 1000, None, Some(view.view_id.as_str()), None)
                 .await
                 .unwrap();
             assert_eq!(before.messages.len(), rows.len());
@@ -197,7 +190,7 @@ async fn page_anchor_and_snapshot_reads_wait_for_cutover() {
                 let view = view.view_id.to_string();
                 tokio::task::spawn_local(async move {
                     reader
-                        .page(CHAT, Number(1000.0), None, Some(&view), None)
+                        .page(CHAT, 1000, None, Some(&view), None)
                         .await
                         .unwrap()
                 })

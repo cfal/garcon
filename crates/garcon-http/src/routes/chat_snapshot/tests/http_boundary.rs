@@ -144,7 +144,7 @@ impl TranscriptPageReader for Pages {
         expected_view: Option<&str>,
         signal: &CancellationToken,
         purpose: Option<TranscriptReadPurpose>,
-    ) -> Result<TranscriptPage, Box<dyn Error>> {
+    ) -> garcon_ledger::view_reader::HistoryReadResult<TranscriptPage> {
         assert_eq!(chat_id, CHAT);
         self.0.0.borrow_mut().push(Call::Messages(limit));
         self.1

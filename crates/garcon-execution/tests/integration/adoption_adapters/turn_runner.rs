@@ -67,7 +67,6 @@ use garcon_ledger::{
         RunOutcome, TranscriptView, TranscriptViewId, transcript_view_id,
     },
     service::{AppendInput, TranscriptLedgerService, TranscriptNoticeInput},
-    sqlite_operations::LedgerResult,
     store::{InitializeViewInput, StageViewInput, TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
 };
@@ -609,7 +608,7 @@ impl TranscriptViewAdoption for Setup {
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
         _: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+    ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
         let chat = key.chat_id();
         Box::pin(async move {
             self.peer.effects.borrow_mut().push(json!(["adopt", chat]));

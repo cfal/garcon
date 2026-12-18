@@ -7,7 +7,7 @@ use garcon_contract::{
 };
 use garcon_ledger::{
     errors::{LedgerError, safe_fence_diagnostic, transcript_failure_metadata},
-    view_reader::TranscriptHistoryUnavailableError,
+    view_reader::TranscriptHistoryReadError,
 };
 use http::StatusCode;
 use tokio_util::sync::CancellationToken;
@@ -16,6 +16,17 @@ use crate::{
     http_route::response, http_route_types::RouteResult, json_route::json_response,
     route_error::RouteError,
 };
+
+pub(super) enum HistoryResponseError {
+    Read(TranscriptHistoryReadError),
+    Render(Box<dyn Error>),
+}
+
+impl From<TranscriptHistoryReadError> for HistoryResponseError {
+    fn from(error: TranscriptHistoryReadError) -> Self {
+        Self::Read(error)
+    }
+}
 
 pub(super) fn stale_transcript_view() -> RouteResult {
     RouteError::envelope(
@@ -28,7 +39,7 @@ pub(super) fn stale_transcript_view() -> RouteResult {
 }
 
 pub(super) fn transcript_history_error(
-    error: Box<dyn Error>,
+    error: HistoryResponseError,
     chat_id: &str,
     signal: &CancellationToken,
 ) -> RouteResult {
@@ -36,7 +47,7 @@ pub(super) fn transcript_history_error(
 }
 
 pub(super) fn transcript_history_error_with_logger(
-    error: Box<dyn Error>,
+    error: HistoryResponseError,
     chat_id: &str,
     signal: &CancellationToken,
     logger: &dyn Logger,
@@ -47,8 +58,11 @@ pub(super) fn transcript_history_error_with_logger(
     route_failure(error, chat_id, logger)
 }
 
-fn route_failure(error: Box<dyn Error>, chat_id: &str, logger: &dyn Logger) -> RouteResult {
-    let unavailable = error.downcast_ref::<TranscriptHistoryUnavailableError>();
+fn route_failure(error: HistoryResponseError, chat_id: &str, logger: &dyn Logger) -> RouteResult {
+    let unavailable = match &error {
+        HistoryResponseError::Read(TranscriptHistoryReadError::Unavailable(error)) => Some(error),
+        _ => None,
+    };
     if let Some(unavailable) = unavailable
         && matches!(
             &unavailable.history_state,
@@ -65,20 +79,28 @@ fn route_failure(error: Box<dyn Error>, chat_id: &str, logger: &dyn Logger) -> R
         }
         return history_unavailable(chat_id, unavailable.history_state.clone());
     }
+    let stale = matches!(
+        &error,
+        HistoryResponseError::Read(TranscriptHistoryReadError::Ledger(
+            LedgerError::StaleView { .. }
+        ))
+    );
+    let history = unavailable.map(|error| error.history_state.clone());
+    let error: Box<dyn Error> = match error {
+        HistoryResponseError::Read(error) => error.into(),
+        HistoryResponseError::Render(error) => error,
+    };
     let metadata = transcript_failure_metadata(error.as_ref());
     logger.error(&format!(
         "sessions: error reading messages for {chat_id}: class={} code={}",
         metadata.name,
         metadata.code.unwrap_or("UNKNOWN"),
     ));
-    if matches!(
-        error.downcast_ref::<LedgerError>(),
-        Some(LedgerError::StaleView { .. })
-    ) {
+    if stale {
         return stale_transcript_view();
     }
-    if let Some(unavailable) = unavailable {
-        return history_unavailable(chat_id, unavailable.history_state.clone());
+    if let Some(history) = history {
+        return history_unavailable(chat_id, history);
     }
     RouteError::reported(error).into_response()
 }
@@ -103,6 +125,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use garcon_ledger::view_reader::TranscriptHistoryUnavailableError;
 
     #[derive(Default)]
     struct Logs(RefCell<Vec<(LogMethod, String)>>);
@@ -125,7 +148,12 @@ mod tests {
             TranscriptHistoryUnavailableError::new("LEDGER_FENCED", false, Some(cause.into()));
         let logs = Logs::default();
         let logger = ScopedLogger::with_sink("routes:chats", LogLevel::Debug, &logs);
-        let reply = route_failure(Box::new(error), CHAT, &logger).unwrap();
+        let reply = route_failure(
+            TranscriptHistoryReadError::Unavailable(Box::new(error)).into(),
+            CHAT,
+            &logger,
+        )
+        .unwrap();
         assert_eq!(reply.status(), StatusCode::OK);
         let body: Value = garcon_js::json::from_slice(reply.body().as_deref().unwrap()).unwrap();
         assert_eq!(
@@ -155,7 +183,7 @@ mod tests {
         let logs = Logs::default();
         let logger = ScopedLogger::with_sink("routes:chats", LogLevel::Debug, &logs);
         let reply = route_failure(
-            std::io::Error::other(PRIVATE).into(),
+            HistoryResponseError::Render(std::io::Error::other(PRIVATE).into()),
             "diagnostic-chat",
             &logger,
         )
@@ -166,7 +194,12 @@ mod tests {
         assert!(!body.to_string().contains(PRIVATE));
 
         let typed = DomainError::new_validation(format!("cannot read {PRIVATE}"));
-        route_failure(Box::new(typed), "diagnostic-chat", &logger).unwrap();
+        route_failure(
+            TranscriptHistoryReadError::Domain(typed).into(),
+            "diagnostic-chat",
+            &logger,
+        )
+        .unwrap();
         let records = logs.0.borrow();
         let [(generic_level, generic), (typed_level, typed)] = records.as_slice() else {
             panic!("unexpected log events: {records:?}");
@@ -221,7 +254,12 @@ mod tests {
             ),
         ];
         for (error, status, expected) in cases {
-            let reply = route_failure(error, CHAT, &logger).unwrap();
+            let reply = route_failure(
+                TranscriptHistoryReadError::from_adoption(error).into(),
+                CHAT,
+                &logger,
+            )
+            .unwrap();
             assert_eq!(reply.status(), status);
             assert_eq!(reply.body().as_deref(), Some(expected.as_bytes()));
         }

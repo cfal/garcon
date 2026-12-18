@@ -201,7 +201,8 @@ impl crate::chat_message_reader::TranscriptPageReader for Pages {
         _: Option<&str>,
         _: &CancellationToken,
         _: Option<garcon_contract::chat_view::TranscriptReadPurpose>,
-    ) -> ExecutorResult<garcon_contract::chat_view::TranscriptPage> {
+    ) -> garcon_ledger::view_reader::HistoryReadResult<garcon_contract::chat_view::TranscriptPage>
+    {
         use garcon_contract::chat_view::{TranscriptPage, parse_transcript_messages};
         let call = self.0.get();
         self.0.set(call + 1);
@@ -228,7 +229,7 @@ impl crate::chat_message_reader::TranscriptPageReader for Pages {
         let ordinal = before.unwrap_or(5) - 1;
         let messages = parse_transcript_messages(&json!([{
             "ordinal": ordinal, "message": { "type": "assistant-message", "content": "synthetic", "timestamp": "2026-01-01T00:00:00.000Z" }
-        }]))?.unwrap();
+        }])).unwrap().unwrap();
         Ok(TranscriptPage {
             transcript_view_id: view.into(),
             messages,

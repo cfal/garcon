@@ -175,8 +175,8 @@ pub(super) mod testing {
     use super::{CloseObserver, Session};
     use crate::native_store::ShellNativeStore;
 
-    pub(in crate::native_store) fn observe_close(
-        store: &ShellNativeStore,
+    pub(in crate::native_store) fn observe_close<I>(
+        store: &ShellNativeStore<I>,
         session_id: &str,
         observer: CloseObserver,
     ) -> Arc<Session> {

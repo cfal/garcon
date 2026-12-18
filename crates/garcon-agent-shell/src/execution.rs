@@ -61,7 +61,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     catalog::{DiscoveredShell, is_notes_mode, require_shell_async},
     check_signal,
-    native_store::{NativeLog, ShellNativeStore},
+    native_store::{NativeLog, ShellNativeStore, StoreIo},
     output::CommandOutputTail,
     process::{ShellProcessOptions, ShellWorkingDirectory, execute_shell},
     source::{Submission, parse_submission},
@@ -106,11 +106,11 @@ struct Invocation {
 
 type Listener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
 
-struct State {
+struct State<I> {
     scope: AgentResourceScope,
     logger: Rc<dyn AgentLogger>,
     environment: Rc<dyn AgentEnvironmentReader>,
-    store: Rc<ShellNativeStore>,
+    store: Rc<ShellNativeStore<I>>,
     clock: Rc<dyn Clock>,
     new_id: Rc<dyn Fn() -> String>,
     bindings: AgentResourceTable<AgentProducerBindingKind, Rc<Binding>>,
@@ -123,7 +123,7 @@ struct State {
 }
 
 #[derive(Clone)]
-pub(crate) struct ShellExecution(Rc<State>);
+pub(crate) struct ShellExecution<I>(Rc<State<I>>);
 
 struct Request {
     context: AgentExecutionContextV5,
@@ -138,12 +138,12 @@ struct Command {
     workflow_input: Option<WorkflowInputJson>,
 }
 
-impl ShellExecution {
+impl<I: StoreIo> ShellExecution<I> {
     pub(crate) fn new(
         scope: AgentResourceScope,
         logger: Rc<dyn AgentLogger>,
         environment: Rc<dyn AgentEnvironmentReader>,
-        store: Rc<ShellNativeStore>,
+        store: Rc<ShellNativeStore<I>>,
         clock: Rc<dyn Clock>,
         new_id: Rc<dyn Fn() -> String>,
     ) -> Self {
@@ -404,7 +404,7 @@ impl ShellExecution {
     }
 }
 
-impl State {
+impl<I: StoreIo> State<I> {
     fn assert_admitting(&self) -> ExecutorResult<()> {
         if self.closed.get() {
             return Err(stale("Shell execution has shut down").into());
@@ -766,7 +766,7 @@ impl State {
 }
 
 #[async_trait(?Send)]
-impl AgentExecutionV5 for ShellExecution {
+impl<I: StoreIo> AgentExecutionV5 for ShellExecution<I> {
     async fn start(
         &self,
         request: AgentStartRequestV5,
@@ -864,7 +864,7 @@ impl AgentExecutionV5 for ShellExecution {
 }
 
 #[async_trait(?Send)]
-impl AgentProducers for ShellExecution {
+impl<I: StoreIo> AgentProducers for ShellExecution<I> {
     fn scope(&self) -> ExecutorResult<AgentResourceScope> {
         Ok(self.0.scope.clone())
     }
@@ -927,7 +927,7 @@ impl AgentProducers for ShellExecution {
 }
 
 #[async_trait(?Send)]
-impl AgentPermissions for ShellExecution {
+impl<I: StoreIo> AgentPermissions for ShellExecution<I> {
     async fn respond(
         &self,
         _request: AgentPermissionRespondRequest,
@@ -937,12 +937,12 @@ impl AgentPermissions for ShellExecution {
     }
 }
 
-struct NativeReader {
-    state: Rc<State>,
+struct NativeReader<I> {
+    state: Rc<State<I>>,
     chat_id: String,
 }
 
-impl Drop for NativeReader {
+impl<I> Drop for NativeReader<I> {
     fn drop(&mut self) {
         self.state.native_readers.borrow_mut().remove(&self.chat_id);
     }

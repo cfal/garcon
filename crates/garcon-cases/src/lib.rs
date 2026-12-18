@@ -26,3 +26,25 @@ pub fn evaluation_host() -> std::path::PathBuf {
         std::env::consts::EXE_SUFFIX
     ))
 }
+
+pub async fn run_local<F: std::future::Future>(future: F) -> F::Output {
+    tokio::task::LocalSet::new().run_until(future).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    #[tokio::test]
+    async fn run_local_accepts_borrowed_futures_and_returns_local_task_output() {
+        let value = Rc::new(42);
+        let output = super::run_local(async {
+            let local = Rc::clone(&value);
+            tokio::task::spawn_local(async move { local })
+                .await
+                .unwrap()
+        })
+        .await;
+        assert!(Rc::ptr_eq(&value, &output));
+    }
+}
