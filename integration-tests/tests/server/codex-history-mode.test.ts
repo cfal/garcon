@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCodexRolloutFileName } from '../../support/codex-rollout-filename.js';
@@ -192,10 +192,13 @@ describe('Codex history modes', () => {
       }]);
       expect(await readFile(sourceNativePath, 'utf8')).toBe(sourceBefore);
 
-      await writeFile(sourceNativePath, '');
-      const handoff = await forkAtPrompt(fixture, sourceChatId, messages.transcriptViewId, messages.messages[0]!.ordinal);
-      const child = await fixture.client.getMessages(handoff.chat.id);
-      expect(child.messages.map(row => row.message)).toEqual([messages.messages[0]!.message]);
+      for (const rollout of ['empty', 'missing']) {
+        if (rollout === 'empty') await writeFile(sourceNativePath, '');
+        else await unlink(sourceNativePath);
+        const handoff = await forkAtPrompt(fixture, sourceChatId, messages.transcriptViewId, messages.messages[0]!.ordinal);
+        const child = await fixture.client.getMessages(handoff.chat.id);
+        expect(child.messages.map(row => row.message)).toEqual([messages.messages[0]!.message]);
+      }
     }, {
       serverEnvironment,
       async prepareWorkspace(directories) {

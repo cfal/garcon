@@ -313,6 +313,19 @@ async fn whole_fork_distinguishes_no_session_from_no_fork_capability() {
 #[tokio::test]
 async fn point_fork_refuses_unsupported_version_and_missing_meta_without_tipping() {
     bounded(async {
+        let peer = fork_peer(CHILD);
+        let mut prompt = fork_request(&peer, Some(json!({"entryId": "step-1"})), None);
+        prompt.at_user_input = true;
+        let error = peer
+            .integration()
+            .forking
+            .unwrap()
+            .fork(prompt, None)
+            .await
+            .unwrap_err();
+        assert_unsettled(&integration_error(error), "not-settled");
+        assert!(peer.methods().is_empty());
+
         for (version, meta) in [
             ("1.5.27", json!({"entryId": "step-1"})),
             ("1.6.0-beta", json!({"entryId": "step-1"})),
@@ -438,11 +451,27 @@ async fn fork_classifies_unsettled_rpc_errors_and_rejects_invalid_children() {
                 Some(json!({"entryId": "step-1"})),
                 "not-settled",
             ),
+            (
+                json!({"agentVersion": "1.6.0", "forkError": {
+                    "code": -32603,
+                    "message": format!("Failed to fork session {PARENT}: failed to fork conversation {PARENT}: failed to fork trajectory")
+                }}),
+                Some(json!({"entryId": "step-1"})),
+                "not-settled",
+            ),
         ] {
             let peer = Peer::new(scenario);
             assert_unsettled(&fork_error(&peer, meta, None).await, reason);
             assert!(peer.lines("clean.jsonl").is_empty());
         }
+
+        let peer = Peer::new(json!({"agentVersion": "1.6.0", "forkError": {
+            "code": -32603, "message": "Unexpected internal error"
+        }}));
+        let error = peer.integration().forking.as_ref().unwrap()
+            .fork(fork_request(&peer, Some(json!({"entryId": "step-1"})), None), None)
+            .await.unwrap_err();
+        assert_eq!(error.to_string(), "Unexpected internal error");
 
         for child in [PARENT, "not-a-uuid"] {
             let peer = fork_peer(child);
@@ -503,25 +532,48 @@ async fn shutdown_interrupts_child_cleanup() {
 }
 
 #[tokio::test]
-async fn replay_streams_before_load_returns_and_rejects_a_late_malformed_chunk() {
+async fn replay_preserves_partial_tool_updates_until_the_result() {
     bounded(async {
-        let peer = Peer::new(json!({
-            "loadUpdates": [
-                {"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"First"}},
-                {"sessionUpdate":"user_message_chunk","content":{"type":"text","text":42}}
-            ],
-            "paceReplay":true,
-        }));
-        let integration = peer.integration();
-        let mut rows = integration
-            .native_history_import
-            .as_ref()
-            .unwrap()
-            .load(history_request(&peer, Some(PARENT), None), None);
-        let page = rows.try_next().await.unwrap().unwrap();
-        assert!(matches!(&page[0].message, ChatMessage::User(user) if user.content == "First"));
-        std::fs::write(peer.root.path().join("continue"), "").unwrap();
-        assert!(rows.try_next().await.is_err());
+        let peer = Peer::new(json!({"loadUpdates": [
+            {"sessionUpdate":"tool_call","toolCallId":"command","name":"run_command","status":"pending"},
+            {"sessionUpdate":"tool_call_update","toolCallId":"command","status":"in_progress"},
+            {"sessionUpdate":"tool_call_update","toolCallId":"command","rawOutput":"result"},
+            {"sessionUpdate":"tool_call_update","toolCallId":"command","status":"completed"}
+        ]}));
+        let rows = history_rows(&peer.integration(), history_request(&peer, Some(PARENT), None)).await.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(matches!(rows[0].message, ChatMessage::ToolUse(_)));
+        assert!(matches!(&rows[1].message, ChatMessage::ToolResult(result) if result.tool_id == "command"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn replay_streams_before_load_returns_and_rejects_late_malformed_updates() {
+    bounded(async {
+        for malformed in [
+            json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":42}}),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"command","status":42,"rawOutput":"result"}),
+            json!({"sessionUpdate":"tool_call","toolCallId":"command","status":"invalid"}),
+        ] {
+            let peer = Peer::new(json!({
+                "loadUpdates": [
+                    {"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"First"}},
+                    malformed
+                ],
+                "paceReplay":true,
+            }));
+            let integration = peer.integration();
+            let mut rows = integration
+                .native_history_import
+                .as_ref()
+                .unwrap()
+                .load(history_request(&peer, Some(PARENT), None), None);
+            let page = rows.try_next().await.unwrap().unwrap();
+            assert!(matches!(&page[0].message, ChatMessage::User(user) if user.content == "First"));
+            std::fs::write(peer.root.path().join("continue"), "").unwrap();
+            assert!(rows.try_next().await.is_err());
+        }
     })
     .await;
 }

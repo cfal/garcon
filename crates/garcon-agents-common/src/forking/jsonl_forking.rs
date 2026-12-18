@@ -355,7 +355,7 @@ fn source_revision_changed() -> AgentIntegrationError {
     )
 }
 
-fn missing_native_source() -> AgentIntegrationError {
+pub fn missing_native_source() -> AgentIntegrationError {
     AgentIntegrationError::new(
         AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
         "The source native transcript is unavailable",

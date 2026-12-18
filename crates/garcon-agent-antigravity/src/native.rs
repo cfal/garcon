@@ -9,17 +9,17 @@ use async_trait::async_trait;
 use futures::{StreamExt, TryStreamExt, future::LocalBoxFuture, stream};
 use garcon_agents_acp::{
     client::{AcpClient, AcpClientOptions, AcpLoadSessionParams},
-    errors::{
-        as_rpc_error, is_invalid_params_error, is_method_not_found_error,
-        is_session_not_found_error,
+    errors::{as_rpc_error, is_session_not_found_error},
+    event_converter::{
+        AcpEventConverter, AcpSessionUpdateContext, as_object, is_acp_terminal_tool_status,
     },
-    event_converter::{AcpEventConverter, AcpSessionUpdateContext, as_object},
     protocol::garcon_initialize_params,
     shutdown::AcpShutdown,
     transport::{AcpCommand, AcpRequestOptions, AcpSpawnSpec, AcpTransport, AcpTransportOptions},
 };
 use garcon_agents_common::{
     execution::{admission::check_signal, provider_proxy::launch_proxy},
+    forking::jsonl_forking::missing_native_point,
     native_session::{
         path_native_session::PathNativeSessionValue, provider_metadata::provider_metadata,
     },
@@ -150,12 +150,10 @@ fn check_stopped(config: &AntigravityConfig, signal: &CancellationToken) -> Exec
     Ok(())
 }
 
-fn missing_session() -> AgentIntegrationError {
-    AgentIntegrationError::new(
+fn missing_session() -> Box<dyn Error> {
+    integration_error(
         Code::TRANSCRIPT_UNAVAILABLE,
         "Antigravity native session is unavailable",
-        false,
-        None,
     )
 }
 
@@ -210,13 +208,21 @@ impl Replay {
                     return Ok(());
                 }
             }
-            "tool_call" | "tool_call_update"
+            "tool_call" | "tool_call_update" => {
                 if update
                     .get("toolCallId")
                     .and_then(Value::as_str)
-                    .is_none_or(str::is_empty) =>
-            {
-                return Err("Invalid Antigravity replay tool call".into());
+                    .is_none_or(str::is_empty)
+                {
+                    return Err("Invalid Antigravity replay tool call".into());
+                }
+                match update.get("status") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(status))
+                        if matches!(status.as_str(), "pending" | "in_progress")
+                            || is_acp_terminal_tool_status(status) => {}
+                    _ => return Err("Invalid Antigravity replay tool status".into()),
+                }
             }
             _ => {}
         }
@@ -316,7 +322,7 @@ impl NativeSessions {
         let signal = request.signal;
         check_stopped(&self.config, &signal)?;
         let Some(session_id) = self.session_id(&request.chat)?.filter(|id| !id.is_empty()) else {
-            return Err(missing_session().into());
+            return Err(missing_session());
         };
         let converter = AntigravityAcpEventConverter::default();
         converter.begin_turn(&session_id);
@@ -393,7 +399,7 @@ impl NativeSessions {
                         || as_rpc_error(error.as_ref())
                             .is_some_and(|rpc| rpc.has_code(-32002.0)) =>
                 {
-                    Err(missing_session().into())
+                    Err(missing_session())
                 }
                 Err(error) => Err(error),
             }
@@ -431,12 +437,15 @@ impl AgentNativeFork for NativeSessions {
         _options: Option<AgentInstanceCallOptions>,
     ) -> ExecutorResult<AgentNativeForkOutcome> {
         check_stopped(&self.config, &request.signal)?;
+        if request.at_user_input {
+            return Err(missing_native_point().into());
+        }
         let Some(source_id) = self
             .session_id(&request.source)?
             .filter(|id| !id.is_empty())
         else {
             if request.provider_meta.is_some() {
-                return Err(not_settled().into());
+                return Err(missing_native_point().into());
             }
             return Ok(AgentNativeForkOutcome::Unmaterialized);
         };
@@ -477,7 +486,11 @@ impl AgentNativeFork for NativeSessions {
             }
             Err(error) => {
                 check_stopped(&self.config, &request.signal)?;
-                return Err(classify_fork_error(error, point_entry.is_some()));
+                return Err(classify_fork_error(
+                    error,
+                    &source_id,
+                    point_entry.is_some(),
+                ));
             }
         };
         let child_id = parse_child_session_id(&forked, &source_id)?;
@@ -505,13 +518,10 @@ impl AgentNativeFork for NativeSessions {
     ) -> ExecutorResult<()> {
         check_stopped(&self.config, &signal)?;
         if canonical_uuid(&session.agent_session_id).is_none() {
-            return Err(AgentIntegrationError::new(
+            return Err(integration_error(
                 Code::PROVIDER_FAILURE,
                 "Antigravity cannot clean up an invalid forked session id",
-                false,
-                None,
-            )
-            .into());
+            ));
         }
         discard_child(&self.config, &session.agent_session_id, &signal).await
     }
@@ -532,11 +542,9 @@ impl NativeSessions {
                 model_endpoint_id: None,
             })
             .ok_or_else(|| {
-                AgentIntegrationError::new(
+                integration_error(
                     Code::PROVIDER_FAILURE,
                     "Antigravity could not encode the forked session",
-                    false,
-                    None,
                 )
             })?;
         Ok(AgentEstablishedSession {
@@ -551,10 +559,12 @@ impl NativeSessions {
 }
 
 fn parse_point_entry(meta: &Opaque) -> ExecutorResult<&str> {
-    let entry = meta["entryId"].as_str().ok_or_else(not_settled)?;
-    let number = entry.strip_prefix("step-").ok_or_else(not_settled)?;
+    let entry = meta["entryId"].as_str().ok_or_else(missing_native_point)?;
+    let number = entry
+        .strip_prefix("step-")
+        .ok_or_else(missing_native_point)?;
     if !matches!(number.as_bytes().first(), Some(b'1'..=b'9')) || number.parse::<u64>().is_err() {
-        return Err(not_settled().into());
+        return Err(missing_native_point().into());
     }
     Ok(entry)
 }
@@ -562,7 +572,7 @@ fn parse_point_entry(meta: &Opaque) -> ExecutorResult<&str> {
 fn fork_metadata(client: &AcpClient, entry: Option<&str>) -> ExecutorResult<Option<Value>> {
     match entry {
         None if client.supports_fork() => Ok(None),
-        None => Err(operation_unsupported().into()),
+        None => Err(operation_unsupported()),
         Some(entry)
             if client.supports_fork()
                 && client
@@ -574,7 +584,7 @@ fn fork_metadata(client: &AcpClient, entry: Option<&str>) -> ExecutorResult<Opti
                 "jetbrains": { "air": { "fork": { "messageId": entry } } }
             })))
         }
-        Some(_) => Err(not_settled().into()),
+        Some(_) => Err(missing_native_point().into()),
     }
 }
 
@@ -622,28 +632,37 @@ fn version_supports_point_fork(version: &str) -> bool {
     [major, minor, patch] >= MINIMUM_POINT_FORK_VERSION
 }
 
-fn classify_fork_error(error: Box<dyn Error>, at_point: bool) -> Box<dyn Error> {
-    if as_rpc_error(error.as_ref()).is_some_and(|rpc| rpc.has_code(-32002.0)) {
+fn classify_fork_error(error: Box<dyn Error>, source_id: &str, at_point: bool) -> Box<dyn Error> {
+    let Some(rpc) = as_rpc_error(error.as_ref()) else {
+        return error;
+    };
+    if rpc.has_code(-32002.0) {
         return fork_failure(
             "The Antigravity source session is unavailable for forking",
             "source-missing",
         )
         .into();
     }
-    if at_point && is_invalid_params_error(error.as_ref()) {
-        return not_settled().into();
+    if at_point && rpc.has_code(-32602.0) {
+        return missing_native_point().into();
     }
-    if !at_point && is_method_not_found_error(error.as_ref()) {
-        return operation_unsupported().into();
+    if at_point
+        && rpc.has_code(-32603.0)
+        && rpc.message
+            == format!(
+                "Failed to fork session {source_id}: failed to fork conversation {source_id}: failed to fork trajectory"
+            )
+    {
+        return fork_failure(
+            "Antigravity could not fork the selected trajectory",
+            "not-settled",
+        )
+        .into();
+    }
+    if !at_point && rpc.has_code(-32601.0) {
+        return operation_unsupported();
     }
     error
-}
-
-fn not_settled() -> AgentIntegrationError {
-    fork_failure(
-        "The selected ledger row has no provider-native fork position",
-        "not-settled",
-    )
 }
 
 fn fork_failure(message: &str, reason: &str) -> AgentIntegrationError {
@@ -658,12 +677,10 @@ fn fork_failure(message: &str, reason: &str) -> AgentIntegrationError {
     )
 }
 
-fn operation_unsupported() -> AgentIntegrationError {
-    AgentIntegrationError::new(
+fn operation_unsupported() -> Box<dyn Error> {
+    integration_error(
         Code::OPERATION_UNSUPPORTED,
         "Antigravity CLI does not support native forking",
-        false,
-        None,
     )
 }
 
@@ -710,15 +727,12 @@ async fn discard_child(
         }
     };
     if status != 0 {
-        return Err(AgentIntegrationError::new(
+        return Err(integration_error(
             Code::PROVIDER_FAILURE,
             format!(
                 "Antigravity could not clean up forked session {id}: exited with code {status}"
             ),
-            false,
-            None,
-        )
-        .into());
+        ));
     }
     Ok(())
 }
