@@ -33,6 +33,8 @@ Garcon seeds the new ledger from the child session. Closing the ACP session leav
 
 Native history Reload uses `session/load` replay. The replay carries text, thoughts, and tool updates with tool-call IDs. User media can be omitted. The CLI's native conversation store remains the SQLite database at `~/.gemini/antigravity-cli/conversations/<id>.db`.
 
+Native forks and Reload show what `agy` received. A steer that Garcon recorded but `agy` refused or never received can remain visible in the original chat and be absent from a native fork. If the worker is still delivering a steer or knows it was refused when a reply finishes, Garcon withholds that reply's fork position. A whole-chat fork or a fork at a later completed reply still uses native history. Use a handoff to preserve the visible conversation.
+
 ## Process And Transport
 
 Each Garcon session owns one `agy acp` child process, started in the chat's project directory. The executor's ambient `PATH`, `HOME`, and Antigravity configuration apply, so the agent uses the same sign-in, settings, skills, and conversation store as the user's interactive `agy`. This matches how Claude, Codex, and Cursor use their native homes.

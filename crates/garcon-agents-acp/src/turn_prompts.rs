@@ -236,7 +236,7 @@ impl AcpTurnPrompts {
         });
         let overlap = {
             let mut state = self.0.state.borrow_mut();
-            if state.slot.is_some() {
+            if state.slot.is_some() && state.unrepresented_steers > 0 {
                 state.unrepresented_steers -= 1;
             }
             let overlap = state.open.first().map(|&predecessor| {
