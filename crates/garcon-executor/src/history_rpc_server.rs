@@ -21,6 +21,7 @@ use garcon_js::json::{Opaque, as_number};
 use garcon_link::history_pages::history_pages;
 use garcon_link::message_session::SessionError;
 use garcon_link::rpc::RpcResult;
+use garcon_link::rpc_lane::RpcLane;
 use garcon_link::rpc_protocol::ExecutorRpcRequest;
 use garcon_link::rpc_protocol::RpcMethod;
 use serde::{Deserialize, Serialize};
@@ -30,7 +31,7 @@ use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::executor_rpc_server::{decode_opaque, reply, shared_error};
+use crate::executor_rpc_server::{WorkerRpcTasks, decode_opaque, reply, shared_error};
 
 const KIND: &str = "history-reader";
 const MAX_READERS: usize = 16;
@@ -52,8 +53,8 @@ impl<'a> From<&'a AgentIntegration> for HistoryIntegration<'a> {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct HistoryRpcServer {
+    tasks: Rc<WorkerRpcTasks>,
     tables: RefCell<HashMap<String, Rc<ReaderTable>>>,
     closed: CancellationToken,
 }
@@ -86,6 +87,14 @@ struct Open {
 }
 
 impl HistoryRpcServer {
+    pub(crate) fn new(tasks: Rc<WorkerRpcTasks>) -> Self {
+        Self {
+            tasks,
+            tables: RefCell::default(),
+            closed: CancellationToken::new(),
+        }
+    }
+
     pub(crate) async fn handle(
         &self,
         integration: HistoryIntegration<'_>,
@@ -171,16 +180,13 @@ impl HistoryRpcServer {
             ))
         })?;
         self.assert_open(signal)?;
-        let reader = Reader::start(source, request);
+        let reader = Reader::start(source, request, &self.tasks, &table.scope.integration_id)?;
         let reference =
             create_agent_resource_ref(table.scope.clone(), KIND, || Uuid::new_v4().to_string());
         let registered = self.assert_open(signal).and_then(|()| {
             let mut readers = table.readers.borrow_mut();
             if readers.contains_key(&reference.id) {
                 return Err(stale_scope("Resource is already bound"));
-            }
-            if readers.len() >= MAX_READERS {
-                return Err(rejected("Resource budget exhausted"));
             }
             readers.insert(reference.id.clone(), Rc::clone(&reader));
             Ok(())
@@ -283,7 +289,26 @@ impl Reader {
     fn start(
         history: Rc<dyn AgentHistoryImport>,
         mut request: AgentHistoryImportRequest,
-    ) -> Rc<Self> {
+        tasks: &WorkerRpcTasks,
+        integration_id: &str,
+    ) -> Result<Rc<Self>, SessionError> {
+        if tasks.handlers.is_closed() {
+            return Err(stale());
+        }
+        let slot = {
+            let mut readers = tasks.history_readers.borrow_mut();
+            let active = readers.entry(integration_id.to_owned()).or_default();
+            if active.len() >= MAX_READERS {
+                return Err(rejected("Resource budget exhausted"));
+            }
+            active.token()
+        };
+        let bulk = tasks
+            .admission
+            .incoming
+            .acquire(RpcLane::Bulk)
+            .map_err(|error| shared_error(*error))?;
+        let handler = tasks.handlers.token();
         let (requests, mut pages_requested) = mpsc::unbounded_channel::<PageResponse>();
         let stop = CancellationToken::new();
         let finished = CancellationToken::new();
@@ -301,7 +326,7 @@ impl Reader {
             let finished = finished.drop_guard();
             let progress = Rc::downgrade(&reader);
             async move {
-                let _finished = finished;
+                let _admission = (slot, bulk, handler, finished);
                 let source = history.load(request, None).then(|result| {
                     if result.as_ref().is_ok_and(|rows| !rows.is_empty())
                         && let Some(reader) = progress.upgrade()
@@ -341,7 +366,7 @@ impl Reader {
                 }
             }
         });
-        reader
+        Ok(reader)
     }
 
     fn refresh(&self) {

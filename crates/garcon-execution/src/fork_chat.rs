@@ -487,7 +487,9 @@ impl ForkChatService {
         {
             let point = up_to_ordinal.map(|ordinal| ForkSessionPoint {
                 ordinal,
-                provider_meta: anchor.and_then(|anchor| anchor.provider_meta.as_ref()),
+                provider_meta: anchor
+                    .filter(|row| matches!(row.data, LedgerRowData::ProviderRow { .. }))
+                    .and_then(|row| row.provider_meta.as_ref()),
             });
             let request = ForkSessionRequest {
                 source,

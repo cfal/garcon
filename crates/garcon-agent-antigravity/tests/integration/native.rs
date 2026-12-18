@@ -390,6 +390,23 @@ async fn whole_and_point_fork_materialize_and_retarget_the_seed_receipt() {
 }
 
 #[tokio::test]
+async fn malformed_fork_responses_cannot_authorize_handoff() {
+    bounded(async {
+        for reply in [
+            json!({"error":true}),
+            json!({"error":{"code":-32602}}),
+            json!({"result":{"sessionId":CHILD},"error":{"code":-32602,"message":"invalid"}}),
+        ] {
+            let peer = Peer::new(json!({"agentVersion":"1.6.0","forkReply":reply}));
+            let error = fork_error(&peer, Some(json!({"entryId":"step-1"})), None).await;
+            assert_eq!(error.code, AgentIntegrationErrorCode::OUTCOME_UNKNOWN);
+            assert!(peer.lines("clean.jsonl").is_empty());
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_lost_fork_reply_leaves_materialization_unknown() {
     bounded(async {
         let peer = Peer::new(json!({"agentVersion":"1.6.0","lostForkReply":true}));
@@ -600,6 +617,18 @@ async fn shutdown_interrupts_history_waiting_for_proxy_resolution() {
         assert!(peer.methods().is_empty());
     })
     .await;
+}
+
+#[tokio::test]
+async fn replay_rejects_an_update_without_a_method_before_load_success() {
+    bounded(async {
+        let peer = Peer::new(json!({
+            "loadUpdates":[{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"First"}}],
+            "malformedEnvelope":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Missing"}}
+        }));
+        let result = history_rows(&peer.integration(), history_request(&peer, Some(PARENT), None)).await;
+        assert!(result.err().unwrap().to_string().contains("invalid JSON-RPC"));
+    }).await;
 }
 
 #[tokio::test]

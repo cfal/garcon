@@ -367,7 +367,7 @@ impl NativeSessions {
                 session_id: &session_id,
             },
             AcpRequestOptions {
-                reject_invalid_json: true,
+                strict_json_rpc: true,
                 pause_stdout: Some(paused),
                 on_reply: Some(Rc::new(move |_| {
                     drop(subscription.take());

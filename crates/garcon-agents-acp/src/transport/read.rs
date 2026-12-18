@@ -19,13 +19,14 @@ impl TransportInner {
             .borrow_mut()
             .receive(value, self.max_line_bytes, &mut received);
         for bytes in &received {
-            let decoded = decode_line(bytes, stream == Stream::Stdout && self.strict_json())?;
+            let strict = stream == Stream::Stdout && self.strict_json();
+            let decoded = decode_line(bytes, strict)?;
             let line = trim(&decoded);
             if line.is_empty() {
                 continue;
             }
             match stream {
-                Stream::Stdout => self.handle_stdout_line(line)?,
+                Stream::Stdout => self.handle_stdout_line(line, strict)?,
                 Stream::Stderr => self.emit_stderr(line),
             }
         }
@@ -44,21 +45,26 @@ impl TransportInner {
             .borrow()
             .pending
             .iter()
-            .any(|(_, request)| request.reject_invalid_json)
+            .any(|(_, request)| request.strict_json_rpc)
     }
 
-    fn handle_stdout_line(&self, line: &str) -> ExecutorResult<()> {
+    fn handle_stdout_line(&self, line: &str, strict: bool) -> ExecutorResult<()> {
         let message = match Opaque::parse(line) {
             Ok(json) => AcpJsonRpcMessage::new(json),
             Err(error) => {
                 let diagnostic = format!("ACP transport received invalid JSON: {error}");
-                if self.strict_json() {
+                if strict {
                     return Err(plain_error(diagnostic));
                 }
                 self.emit_stderr(&diagnostic);
                 return Ok(());
             }
         };
+        if strict && !valid_rpc_envelope(&message) {
+            return Err(plain_error(
+                "ACP transport received an invalid JSON-RPC message",
+            ));
+        }
         if let Some(id) = message.read_id()? {
             let error = message.get("error");
             if message.has("error") && error.is_some_and(is_truthy) {
@@ -137,6 +143,34 @@ impl TransportInner {
             task,
             failure: abandon,
         }
+    }
+}
+
+fn valid_rpc_envelope(message: &AcpJsonRpcMessage) -> bool {
+    if message.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return false;
+    }
+    if let Some(method) = message.method() {
+        return !method.is_empty()
+            && (!message.has("id") || message.id().is_some())
+            && !message.has("result")
+            && !message.has("error")
+            && (!message.has("params")
+                || message.params().is_object()
+                || message.params().is_array());
+    }
+    if message.id().is_none() || message.has("method") || message.has("params") {
+        return false;
+    }
+    match (message.get("result"), message.get("error")) {
+        (Some(_), None) => true,
+        (None, Some(error)) => {
+            error["code"]
+                .as_f64()
+                .is_some_and(garcon_js::is_safe_integer)
+                && error["message"].is_string()
+        }
+        _ => false,
     }
 }
 

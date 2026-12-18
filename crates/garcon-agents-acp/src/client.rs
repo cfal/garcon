@@ -176,6 +176,7 @@ impl AcpClient {
             "session/fork",
             Some(normalized),
             AcpRequestOptions {
+                strict_json_rpc: true,
                 on_sent: Some(on_sent),
                 ..Default::default()
             },

@@ -134,8 +134,15 @@ impl Fixture {
     fn new(
         source: impl Fn(AgentHistoryImportRequest) -> LocalBoxStream<'static, Batch> + 'static,
     ) -> Rc<Self> {
+        Self::with_tasks(Rc::default(), source)
+    }
+
+    fn with_tasks(
+        tasks: Rc<WorkerRpcTasks>,
+        source: impl Fn(AgentHistoryImportRequest) -> LocalBoxStream<'static, Batch> + 'static,
+    ) -> Rc<Self> {
         Rc::new(Self {
-            server: Rc::default(),
+            server: Rc::new(HistoryRpcServer::new(tasks)),
             producers: ScopeProbe {
                 scope: AgentResourceScope {
                     executor_id: "local".into(),
@@ -525,6 +532,44 @@ async fn closes_unread_streams_and_yields_a_row_larger_than_the_target_on_its_ow
         assert_eq!(*end, json!({"done":true,"rows":[]}));
         fixture.server.dispose();
     })).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_readers_remain_in_the_budget_after_expiry() {
+    LocalSet::new()
+        .run_until(async {
+            let tasks = Rc::new(WorkerRpcTasks::default());
+            let release = CancellationToken::new();
+            for _ in 0..MAX_READERS {
+                let gate = release.clone();
+                let fixture = Fixture::with_tasks(tasks.clone(), move |_| {
+                    let gate = gate.clone();
+                    stream::once(async move {
+                        gate.cancelled().await;
+                        Ok(Vec::new())
+                    })
+                    .boxed_local()
+                });
+                let reader = fixture.open().await.unwrap().unwrap();
+                let next = fixture.call(RpcMethod::HistoryNext, json!({"reader": reader,"page":0}));
+                assert_eq!(code(next.await), AgentIntegrationErrorCode::STALE_RESOURCE);
+                fixture.server.dispose();
+            }
+            let fixture = Fixture::with_tasks(tasks.clone(), |_| panic!("reader budget exhausted"));
+            assert_eq!(
+                fixture.open().await.unwrap_err().to_string(),
+                "Resource budget exhausted"
+            );
+            assert_eq!(tasks.admission.incoming.snapshot().bulk, MAX_READERS);
+            assert_eq!(tasks.handlers.len(), MAX_READERS);
+            tasks.handlers.close();
+            release.cancel();
+            timeout(Duration::from_secs(1), tasks.handlers.wait())
+                .await
+                .unwrap();
+            assert_eq!(tasks.admission.incoming.size(), 0);
+        })
+        .await;
 }
 
 #[tokio::test(start_paused = true)]

@@ -355,7 +355,7 @@ async fn forks_a_session_with_optional_metadata() {
                         }
                         assert_eq!(request["params"], expected);
                         control.write_stdout_line(
-                            &json!({"id": request["id"], "result": {"sessionId": child_id}}),
+                            &json!({"jsonrpc":"2.0","id": request["id"], "result": {"sessionId": child_id}}),
                         );
                     }
                 );
