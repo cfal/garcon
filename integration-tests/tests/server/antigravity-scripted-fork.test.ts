@@ -88,6 +88,31 @@ async function twoTurnChat(
 }
 
 describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted Antigravity native fork and reload', () => {
+  test('forking at a user input requires consent and keeps the selected prompt', async () => {
+    await withIntegrationFixture('antigravity-user-fork', async (fixture) => {
+      const sourceChatId = await twoTurnChat(fixture, 'First prompt', 'First reply', 'Second prompt', 'Second reply');
+      const source = await fixture.client.getMessages(sourceChatId);
+      const selected = source.messages.find(({ message }) =>
+        message.type === 'user-message' && message.content === 'Second prompt');
+      if (!selected) throw new Error('Missing second user input');
+      const point = {
+        sourceChatId,
+        chatId: fixture.newChatId(),
+        transcriptViewId: source.transcriptViewId,
+        upToOrdinal: selected.ordinal,
+      };
+      expect(await rejectionOf(fixture.client.forkChat(point))).toMatchObject({
+        status: 409,
+        body: { errorCode: 'TRANSCRIPT_NOT_YET_PERSISTED', retryable: true },
+      });
+      await fixture.client.forkChat({ ...point, allowHandoffFork: true });
+      const fork = await fixture.client.getMessages(point.chatId);
+      expect(userContents(fork.messages)).toEqual(['First prompt', 'Second prompt']);
+      expect(assistantContents(fork.messages)).toEqual(['First reply']);
+      requireEnvironment().model.assertSettled();
+    }, withScriptedAntigravity());
+  }, TIMEOUT_MS);
+
   test('whole native fork preserves both turns and resumes independently', async () => {
     const model = requireEnvironment().model;
     const firstPrompt = marker('WHOLE_FIRST_PROMPT');

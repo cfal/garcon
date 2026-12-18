@@ -1,6 +1,7 @@
 use super::exit::close_generation;
 use super::*;
 use garcon_base::event_loop::EventLoopSteps;
+use std::borrow::Cow;
 
 impl TransportInner {
     pub(super) fn consume(
@@ -17,7 +18,12 @@ impl TransportInner {
         let received_all = lines
             .borrow_mut()
             .receive(value, self.max_line_bytes, &mut received);
-        for line in &received {
+        for bytes in &received {
+            let decoded = decode_line(bytes, stream == Stream::Stdout && self.strict_json())?;
+            let line = trim(&decoded);
+            if line.is_empty() {
+                continue;
+            }
             match stream {
                 Stream::Stdout => self.handle_stdout_line(line)?,
                 Stream::Stderr => self.emit_stderr(line),
@@ -33,18 +39,20 @@ impl TransportInner {
         Ok(lines.borrow().pending.len())
     }
 
+    fn strict_json(&self) -> bool {
+        self.state
+            .borrow()
+            .pending
+            .iter()
+            .any(|(_, request)| request.reject_invalid_json)
+    }
+
     fn handle_stdout_line(&self, line: &str) -> ExecutorResult<()> {
         let message = match Opaque::parse(line) {
             Ok(json) => AcpJsonRpcMessage::new(json),
             Err(error) => {
                 let diagnostic = format!("ACP transport received invalid JSON: {error}");
-                if self
-                    .state
-                    .borrow()
-                    .pending
-                    .iter()
-                    .any(|(_, request)| request.reject_invalid_json)
-                {
+                if self.strict_json() {
                     return Err(plain_error(diagnostic));
                 }
                 self.emit_stderr(&diagnostic);
@@ -263,27 +271,29 @@ impl LineBuffer {
         &mut self,
         value: Option<&[u8]>,
         limit: usize,
-        lines: &mut Vec<String>,
+        lines: &mut Vec<Vec<u8>>,
     ) -> Result<(), StdoutFrameTooLarge> {
         let Some(bytes) = value else {
-            lines.extend(decode_line(&std::mem::take(&mut self.pending)));
+            lines.push(std::mem::take(&mut self.pending));
             return Ok(());
         };
         for part in bytes.split_inclusive(|byte| *byte == b'\n') {
             append_stdout_frame(&mut self.pending, part, limit)?;
             if part.ends_with(b"\n") {
-                lines.extend(decode_line(&self.pending));
-                self.pending.clear();
+                lines.push(std::mem::take(&mut self.pending));
             }
         }
         Ok(())
     }
 }
 
-fn decode_line(bytes: &[u8]) -> Option<String> {
-    let decoded = String::from_utf8_lossy(bytes);
-    let line = trim(&decoded);
-    (!line.is_empty()).then(|| line.to_owned())
+fn decode_line(bytes: &[u8], strict: bool) -> ExecutorResult<Cow<'_, str>> {
+    if strict {
+        let line = std::str::from_utf8(bytes)
+            .map_err(|_| plain_error("ACP transport received invalid UTF-8"))?;
+        return Ok(Cow::Borrowed(line));
+    }
+    Ok(String::from_utf8_lossy(bytes))
 }
 
 #[cfg(test)]

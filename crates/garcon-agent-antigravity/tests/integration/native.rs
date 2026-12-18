@@ -390,6 +390,18 @@ async fn whole_and_point_fork_materialize_and_retarget_the_seed_receipt() {
 }
 
 #[tokio::test]
+async fn a_lost_fork_reply_leaves_materialization_unknown() {
+    bounded(async {
+        let peer = Peer::new(json!({"agentVersion":"1.6.0","lostForkReply":true}));
+        let error = fork_error(&peer, Some(json!({"entryId":"step-1"})), None).await;
+        assert_eq!(error.code, AgentIntegrationErrorCode::OUTCOME_UNKNOWN);
+        assert_eq!(peer.fork_params().len(), 1);
+        assert!(peer.lines("clean.jsonl").is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn fork_classifies_unsettled_rpc_errors_and_rejects_invalid_children() {
     bounded(async {
         for (scenario, meta, reason) in [
@@ -417,7 +429,7 @@ async fn fork_classifies_unsettled_rpc_errors_and_rejects_invalid_children() {
         for child in [PARENT, "not-a-uuid"] {
             let peer = fork_peer(child);
             let error = fork_error(&peer, None, None).await;
-            assert_eq!(error.code, AgentIntegrationErrorCode::PROVIDER_FAILURE);
+            assert_eq!(error.code, AgentIntegrationErrorCode::OUTCOME_UNKNOWN);
             assert!(peer.lines("clean.jsonl").is_empty());
         }
     })
@@ -591,6 +603,33 @@ async fn shutdown_interrupts_history_waiting_for_proxy_resolution() {
 }
 
 #[tokio::test]
+async fn replay_stops_at_the_load_reply_in_the_same_stdout_write() {
+    bounded(async {
+        let peer = Peer::new(json!({
+            "loadUpdates":[{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"First"}}],
+            "afterLoad":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Late"}}
+        }));
+        let rows = history_rows(&peer.integration(), history_request(&peer, Some(PARENT), None)).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(&rows[0].message, ChatMessage::User(user) if user.content == "First"));
+    }).await;
+}
+
+#[tokio::test]
+async fn replay_rejects_invalid_utf8_inside_a_text_value() {
+    bounded(async {
+        let peer = Peer::new(json!({"invalidUtf8": true}));
+        let result = history_rows(
+            &peer.integration(),
+            history_request(&peer, Some(PARENT), None),
+        )
+        .await;
+        assert!(result.err().unwrap().to_string().contains("invalid UTF-8"));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn replay_rejects_truncated_json_before_a_successful_load_response() {
     bounded(async {
         let peer = Peer::new(json!({
@@ -655,12 +694,9 @@ async fn cancelled_fork_bounds_cleanup_of_a_late_child() {
             integration.forking.as_ref().unwrap().fork(request, None),
             cancel
         );
-        assert!(
-            outcome
-                .unwrap_err()
-                .to_string()
-                .contains("cleanup timed out")
-        );
+        let error = integration_error(outcome.unwrap_err());
+        assert_eq!(error.code, AgentIntegrationErrorCode::OUTCOME_UNKNOWN);
+        assert!(error.to_string().contains("cleanup timed out"));
         assert_eq!(
             peer.lines("clean.jsonl"),
             [json!(["conversations", "clean", "--yes", CHILD])]

@@ -40,7 +40,7 @@ use garcon_js::{Clock, clock::to_iso_string, json::Opaque};
 use garcon_ledger::{
     contracts::{
         LedgerNoticeDetail, LedgerRow, LedgerRowData, LedgerRowDraft, TranscriptViewId,
-        is_presentation_only_provider_row,
+        is_conversational_ledger_row,
     },
     preamble_history::PreambleHistoryCollector,
     projection::frozen_conversation_drafts,
@@ -977,9 +977,7 @@ async fn native_fork_anchor<'a>(
 ) -> ExecutionOperationResult<Option<&'a LedgerRow>> {
     for row in rows.iter().rev().take_while(|row| row.ordinal >= start) {
         signal.check()?;
-        if matches!(row.data, LedgerRowData::ProviderRow { .. })
-            && !is_presentation_only_provider_row(row)
-        {
+        if is_conversational_ledger_row(row) {
             return Ok(Some(row));
         }
         steps.next().await;

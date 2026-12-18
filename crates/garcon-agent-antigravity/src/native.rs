@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::error::Error;
 use std::process::Stdio;
@@ -16,10 +16,7 @@ use garcon_agents_acp::{
     event_converter::{AcpEventConverter, AcpSessionUpdateContext, as_object},
     protocol::garcon_initialize_params,
     shutdown::AcpShutdown,
-    transport::{
-        AcpCommand, AcpOutputDuringWrite, AcpRequestOptions, AcpSpawnSpec, AcpTransport,
-        AcpTransportOptions,
-    },
+    transport::{AcpCommand, AcpRequestOptions, AcpSpawnSpec, AcpTransport, AcpTransportOptions},
 };
 use garcon_agents_common::{
     execution::{admission::check_signal, provider_proxy::launch_proxy},
@@ -59,7 +56,7 @@ use crate::{
     acp_event_converter::AntigravityAcpEventConverter,
     acp_policy::create_antigravity_native_path,
     config::{
-        AntigravityConfig, child_environment, classify_launch_error, noninteractive_environment,
+        AntigravityConfig, classify_launch_error, integration_error, noninteractive_environment,
     },
 };
 
@@ -362,6 +359,7 @@ impl NativeSessions {
                 Ok(())
             }
         });
+        let subscription = Cell::new(Some(subscription));
         let response = connection.client.load_session_with_options(
             &AcpLoadSessionParams {
                 cwd: &request.chat.project_path,
@@ -371,14 +369,16 @@ impl NativeSessions {
             AcpRequestOptions {
                 reject_invalid_json: true,
                 pause_stdout: Some(paused),
-                output_during_write: Some(AcpOutputDuringWrite::Stream),
+                on_reply: Some(Rc::new(move |_| {
+                    drop(subscription.take());
+                    Ok(())
+                })),
                 timeout_ms: Some(0.0),
                 ..Default::default()
             },
         );
         let load = async move {
             let result = response.await;
-            drop(subscription);
             drop(connection);
             match result {
                 Ok(result)
@@ -454,10 +454,27 @@ impl AgentNativeFork for NativeSessions {
             session_id: &source_id,
         };
         check_stopped(&self.config, &request.signal)?;
-        let forked = connection.client.fork_session(&params, meta.as_ref()).await;
+        let sent = Rc::new(Cell::new(false));
+        let on_sent = {
+            let sent = sent.clone();
+            Rc::new(move || {
+                sent.set(true);
+                Ok(())
+            })
+        };
+        let forked = connection
+            .client
+            .fork_session(&params, meta.as_ref(), on_sent)
+            .await;
         drop(connection);
         let forked = match forked {
             Ok(value) => value,
+            Err(error) if sent.get() && as_rpc_error(error.as_ref()).is_none() => {
+                return Err(integration_error(
+                    Code::OUTCOME_UNKNOWN,
+                    format!("Antigravity fork outcome unknown: {error}"),
+                ));
+            }
             Err(error) => {
                 check_stopped(&self.config, &request.signal)?;
                 return Err(classify_fork_error(error, point_entry.is_some()));
@@ -470,10 +487,10 @@ impl AgentNativeFork for NativeSessions {
                 if let Err(cleanup) =
                     discard_child(&self.config, &child_id, &CancellationToken::new()).await
                 {
-                    return Err(format!(
-                        "{error}. Antigravity fork {child_id} cleanup failed: {cleanup}"
-                    )
-                    .into());
+                    return Err(integration_error(
+                        Code::OUTCOME_UNKNOWN,
+                        format!("{error}. Antigravity fork {child_id} cleanup failed: {cleanup}"),
+                    ));
                 }
                 Err(error)
             }
@@ -572,22 +589,16 @@ fn parse_child_session_id(result: &Value, source_id: &str) -> ExecutorResult<Str
         .and_then(Value::as_str)
         .unwrap_or_default();
     let Some(parsed) = canonical_uuid(id) else {
-        return Err(AgentIntegrationError::new(
-            Code::PROVIDER_FAILURE,
+        return Err(integration_error(
+            Code::OUTCOME_UNKNOWN,
             "Antigravity returned an invalid forked session id",
-            false,
-            None,
-        )
-        .into());
+        ));
     };
     if Uuid::parse_str(source_id).ok() == Some(parsed) {
-        return Err(AgentIntegrationError::new(
-            Code::PROVIDER_FAILURE,
+        return Err(integration_error(
+            Code::OUTCOME_UNKNOWN,
             "Antigravity returned the source session for a fork",
-            false,
-            None,
-        )
-        .into());
+        ));
     }
     Ok(id.to_owned())
 }
@@ -664,7 +675,7 @@ async fn discard_child(
     check_stopped(config, signal)?;
     let binary = wait_for_launch(config, signal, config.binary_async()).await?;
     check_stopped(config, signal)?;
-    let env = child_environment(config, &Default::default())?;
+    let env = noninteractive_environment(config)?;
     let mut command = Command::new(&binary);
     command
         .args(["conversations", "clean", "--yes", id])

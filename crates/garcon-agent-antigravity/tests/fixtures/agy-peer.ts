@@ -105,10 +105,26 @@ for await (const line of createInterface({ input: process.stdin })) {
         if (scenario.paceReplay) await waitForContinue();
       }
       if (scenario.truncatedUpdate) process.stdout.write('{"method":"session/update","params":\n');
+      if (scenario.invalidUtf8) {
+        const frame = JSON.stringify({
+          method: 'session/update',
+          params: { sessionId: params.sessionId, update: {
+            sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'X' },
+          } },
+        });
+        const bytes = Buffer.from(frame + '\n');
+        bytes[bytes.lastIndexOf('X')] = 0xff;
+        process.stdout.write(bytes);
+      }
+      if (scenario.afterLoad) {
+        send(reply(id, {}), { method: 'session/update', params: { sessionId: params.sessionId, update: scenario.afterLoad } });
+        break;
+      }
       send(reply(id, {}));
       break;
     }
     case 'session/fork':
+      if (scenario.lostForkReply) process.exit(1);
       if (scenario.lateFork) await waitForContinue();
       if (scenario.forkError) send({ id, error: scenario.forkError });
       else send(reply(id, { sessionId: scenario.forkSessionId ?? sessionId }));

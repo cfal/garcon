@@ -343,8 +343,9 @@ async fn forks_a_session_with_optional_metadata() {
                 (Some(json!({"cursor": "step-3"})), "forked"),
                 (None, "forked-2"),
             ] {
-                let (forked, ()) =
-                    tokio::join!(client.fork_session(&target, meta.as_ref()), async {
+                let (forked, ()) = tokio::join!(
+                    client.fork_session(&target, meta.as_ref(), Rc::new(|| Ok(()))),
+                    async {
                         let request = frame(&mut received).await;
                         assert_eq!(request["method"], "session/fork");
                         let mut expected =
@@ -356,7 +357,8 @@ async fn forks_a_session_with_optional_metadata() {
                         control.write_stdout_line(
                             &json!({"id": request["id"], "result": {"sessionId": child_id}}),
                         );
-                    });
+                    }
+                );
                 assert_eq!(forked.unwrap(), json!({"sessionId": child_id}));
             }
             client.close();

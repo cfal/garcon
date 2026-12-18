@@ -528,6 +528,21 @@ async fn closes_unread_streams_and_yields_a_row_larger_than_the_target_on_its_ow
 }
 
 #[tokio::test(start_paused = true)]
+async fn idle_expiry_releases_a_page_even_if_the_source_ignores_cancellation() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new(|_| stream::pending().boxed_local());
+            let reader = fixture.open().await.unwrap().unwrap();
+            let next = fixture.call(RpcMethod::HistoryNext, json!({"reader": reader,"page":0}));
+            let result = timeout(READER_IDLE * 2, next)
+                .await
+                .expect("page did not expire");
+            assert_eq!(code(result), AgentIntegrationErrorCode::STALE_RESOURCE);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn progressing_history_batches_keep_the_open_reader_alive_between_pages() {
     LocalSet::new()
         .run_until(async {

@@ -28,6 +28,11 @@ fn decodes_byte_streams_as_textdecoder_does() {
         buffer
             .receive(None, MAX_OUTPUT_LINE_BYTES, &mut lines)
             .unwrap();
+        let lines: Vec<_> = lines
+            .iter()
+            .map(|line| trim(&decode_line(line, false).unwrap()).to_owned())
+            .filter(|line| !line.is_empty())
+            .collect();
         let expected: Vec<_> = case["text"]
             .as_str()
             .unwrap()

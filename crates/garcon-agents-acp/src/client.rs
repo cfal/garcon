@@ -14,7 +14,7 @@ use super::protocol::{
     AcpSessionLoadResult, AcpSessionNewResult, AcpSessionPromptResult,
 };
 use super::reconnect_policy::AcpAdvertisedCapabilities;
-use super::transport::{AcpRequestOptions, AcpSpawnSpec, AcpTransport};
+use super::transport::{AcpRequestOptions, AcpSpawnSpec, AcpTransport, SentCallback};
 
 pub struct AcpClientOptions {
     pub initialize: AcpInitializeParams,
@@ -166,12 +166,20 @@ impl AcpClient {
         &self,
         params: &AcpLoadSessionParams<'_>,
         meta: Option<&Value>,
+        on_sent: SentCallback,
     ) -> impl Future<Output = ExecutorResult<Value>> + use<> {
         let mut normalized = load_params(params);
         if let Some(meta) = meta {
             normalized["_meta"] = meta.clone();
         }
-        self.request("session/fork", normalized)
+        self.transport.request(
+            "session/fork",
+            Some(normalized),
+            AcpRequestOptions {
+                on_sent: Some(on_sent),
+                ..Default::default()
+            },
+        )
     }
 
     pub fn prompt_session(

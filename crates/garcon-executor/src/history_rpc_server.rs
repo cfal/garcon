@@ -218,20 +218,17 @@ impl HistoryRpcServer {
         }
         reader.requested.update(|page| page + 1);
         reader.refresh();
-        let (send, mut receive) = oneshot::channel();
+        let (send, receive) = oneshot::channel();
         reader.requests.send(send).map_err(|_| stale())?;
         let result = tokio::select! {
             biased;
             () = signal.cancelled() => {
                 table.retire(reference["id"].as_str().unwrap_or_default());
-                receive.await
+                return Err(stale());
             }
-            result = &mut receive => result,
+            () = reader.stop.cancelled() => return Err(stale()),
+            result = receive => result,
         };
-        self.assert_open(signal)?;
-        if reader.stop.is_cancelled() {
-            return Err(stale());
-        }
         result.map_err(|_| stale())?
     }
 
