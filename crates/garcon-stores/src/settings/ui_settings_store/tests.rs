@@ -221,7 +221,7 @@ async fn normalizes_pinned_insert_position_values() {
 async fn get_path_settings_returns_empty_object_by_default() {
     let root = tempfile::tempdir().unwrap();
     let store = open(root.path()).await;
-    assert_eq!(value(&store.path_settings()), json!({}));
+    assert_eq!(value(&store.snapshot().paths), json!({}));
 }
 
 #[tokio::test]
@@ -238,7 +238,7 @@ async fn set_path_settings_merges_a_patch() {
                 .set_path_settings(&patch(json!({"recentDirs": ["/a"]})))
                 .await
                 .unwrap();
-            let paths = store.path_settings();
+            let paths = store.snapshot().paths.clone();
             assert_eq!(paths["lastDir"], "/home");
             assert_eq!(paths["recentDirs"], json!(["/a"]));
         })
@@ -258,7 +258,7 @@ async fn sorts_pinned_project_paths_alphabetically_when_path_settings_change() {
                 .await
                 .unwrap();
 
-            let paths = value(&store.path_settings());
+            let paths = value(&store.snapshot().paths);
             assert_eq!(
                 paths["pinnedProjectPaths"],
                 json!([
@@ -287,7 +287,7 @@ async fn normalizes_persisted_pinned_project_paths_on_load() {
     );
     let store = open(root.path()).await;
     assert_eq!(
-        value(&store.path_settings())["pinnedProjectPaths"],
+        value(&store.snapshot().paths)["pinnedProjectPaths"],
         json!([
             " /workspace/alpha ",
             "/workspace/alpha",

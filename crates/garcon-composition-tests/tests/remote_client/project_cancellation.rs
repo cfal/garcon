@@ -88,26 +88,31 @@ async fn manager(project: &str, fixture: &Fixture) -> Rc<ExecutorManager> {
     manager
 }
 
-fn hold_inspection() -> (Subscription, oneshot::Receiver<()>, oneshot::Receiver<()>) {
+fn hold_inspection(
+    fixture: &Fixture,
+) -> (Subscription, oneshot::Receiver<()>, oneshot::Receiver<()>) {
     let (entered, entry) = oneshot::channel();
     let (observed, cancelled_at_worker) = oneshot::channel();
     let hold = Cell::new(Some((entered, observed)));
-    let inspection = observe_inspection(Rc::new(move |_, signal| {
-        let (entered, observed) = hold.take().unwrap();
-        Box::pin(async move {
-            let signal = signal.unwrap();
-            tokio::task::spawn_local({
-                let signal = signal.clone();
-                async move {
-                    signal.cancelled().await;
-                    observed.send(()).unwrap();
-                }
-            });
-            entered.send(()).unwrap();
-            signal.cancelled().await;
-            Err(abort_error())
-        })
-    }));
+    let inspection = observe_inspection(
+        &fixture.worker.projects(),
+        Rc::new(move |_, signal| {
+            let (entered, observed) = hold.take().unwrap();
+            Box::pin(async move {
+                let signal = signal.unwrap();
+                tokio::task::spawn_local({
+                    let signal = signal.clone();
+                    async move {
+                        signal.cancelled().await;
+                        observed.send(()).unwrap();
+                    }
+                });
+                entered.send(()).unwrap();
+                signal.cancelled().await;
+                Err(abort_error())
+            })
+        }),
+    );
     (inspection, entry, cancelled_at_worker)
 }
 
@@ -118,7 +123,7 @@ async fn http_cancellation(project: &str, fixture: &Fixture) {
         .unwrap();
     let routes = create_project_resolution_routes(registry, manager.clone());
     let route = &routes["/api/v1/projects/resolve"][&Method::GET];
-    let (inspection, entry, cancelled_at_worker) = hold_inspection();
+    let (inspection, entry, cancelled_at_worker) = hold_inspection(fixture);
     let signal = CancellationToken::new();
     let mut url = Url::parse("http://127.0.0.1/api/v1/projects/resolve").unwrap();
     let executor = fixture.client.id();
@@ -148,7 +153,7 @@ async fn http_cancellation(project: &str, fixture: &Fixture) {
     cancelled_at_worker.await.unwrap();
     drop(inspection);
 
-    let (_inspection, entry, cancelled_at_worker) = hold_inspection();
+    let (_inspection, entry, cancelled_at_worker) = hold_inspection(fixture);
     let shutdown = CancellationToken::new();
     let listener = Listener::bind("0.0.0.0", 0, 1024, std::time::Duration::ZERO)
         .await
@@ -209,7 +214,7 @@ async fn abandoned_mention_lookups_cancel_on_their_original_executor() {
         let (observed, cancelled_at_worker) = oneshot::channel();
         let hold = Cell::new(Some((entered, observed)));
         let calls = Rc::new(Cell::new(0usize));
-        let _inspection = observe_inspection(Rc::new({
+        let _inspection = observe_inspection(&fixture.worker.projects(), Rc::new({
             let calls = calls.clone();
             move |_, signal| {
                 calls.set(calls.get() + 1);

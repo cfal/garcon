@@ -9,11 +9,11 @@ use garcon_chats::{
 use garcon_contract::{
     chat_types::parse_chat_message, error_codes::ErrorCode, preambles::ChatPreambleSelection,
 };
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::ManualClock;
 use garcon_ledger::{
     contracts::{LedgerRowData, LedgerRowDraft, TranscriptView, transcript_view_id},
     errors::LedgerError,
-    sqlite_operations::LedgerResult,
     store::{InitializeViewInput, TranscriptLedgerStore},
     view_reader::TranscriptViewAdoption,
 };
@@ -56,7 +56,7 @@ impl TranscriptViewAdoption for Adoption {
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
         _: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+    ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
         let chat_id = key.chat_id();
         Box::pin(async move {
             assert_eq!(chat_id, CHAT);

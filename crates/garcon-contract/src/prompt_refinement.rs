@@ -16,6 +16,17 @@ pub enum PromptRefinementTarget {
     TicketComment,
 }
 
+impl PromptRefinementTarget {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Prompt => "prompt",
+            Self::SnippetTemplate => "snippet-template",
+            Self::TicketDescription => "ticket-description",
+            Self::TicketComment => "ticket-comment",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefinePromptRequest {
     pub draft: String,
@@ -59,20 +70,28 @@ pub fn prompt_refinement_target_output_max_length(target: PromptRefinementTarget
     }
 }
 
-pub fn normalize_refine_prompt_request(value: &Value) -> Option<RefinePromptRequest> {
-    let raw = value.as_object()?;
-    let draft = raw.get("draft")?.as_str()?;
-    let target = is_prompt_refinement_target(raw.get("target")?)?;
-    if trim(draft).is_empty()
-        || utf16::len(draft) > prompt_refinement_target_max_length(target)
-        || !fits_ticket_text(draft, target)
-    {
-        return None;
+#[derive(Debug, PartialEq, Eq)]
+pub enum RefinementInputError {
+    TooLong,
+    Invalid,
+}
+
+impl RefinePromptRequest {
+    pub fn decode(value: &Value) -> Result<Self, RefinementInputError> {
+        let input: Self =
+            crate::strict_json::decode(value).map_err(|_| RefinementInputError::Invalid)?;
+        if utf16::len(&input.draft) > prompt_refinement_target_max_length(input.target) {
+            return Err(RefinementInputError::TooLong);
+        }
+        if trim(&input.draft).is_empty() || !fits_ticket_text(&input.draft, input.target) {
+            return Err(RefinementInputError::Invalid);
+        }
+        Ok(input)
     }
-    Some(RefinePromptRequest {
-        draft: draft.to_owned(),
-        target,
-    })
+}
+
+pub fn normalize_refine_prompt_request(value: &Value) -> Option<RefinePromptRequest> {
+    RefinePromptRequest::decode(value).ok()
 }
 
 pub fn normalize_refine_prompt_response(
@@ -107,6 +126,22 @@ fn fits_ticket_text(text: &str, target: PromptRefinementTarget) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn refinement_ignores_extra_fields_and_preserves_the_wire_target_name() {
+        for target in [
+            PromptRefinementTarget::Prompt,
+            PromptRefinementTarget::SnippetTemplate,
+            PromptRefinementTarget::TicketDescription,
+            PromptRefinementTarget::TicketComment,
+        ] {
+            let input = json!({"draft": "  rough request  ", "target": target, "extra": true});
+            let request = RefinePromptRequest::decode(&input).unwrap();
+            assert_eq!(request.draft, "  rough request  ");
+            assert_eq!(request.target, target);
+            assert_eq!(input["target"], request.target.as_str());
+        }
+    }
 
     #[test]
     fn bounds_ticket_targets_by_utf8_bytes_on_both_sides() {

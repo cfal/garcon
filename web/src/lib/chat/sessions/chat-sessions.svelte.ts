@@ -69,6 +69,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	#needsFollowUpFetch = false;
 	#nextFetchGeneration = 0;
 	#latestSuccessfulFetchGeneration = 0;
+	readonly #refreshListeners = new Set<(generation: number) => void>();
 	#nextServerEntryGeneration = 0;
 	readonly #titles: ChatTitleController;
 	readonly #serverEntryGenerationByChatId = new Map<string, number>();
@@ -205,6 +206,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			this.#latestSuccessfulFetchGeneration = fetchGeneration;
 			this.chatListStatus = 'ready';
 			this.chatListError = null;
+			for (const listener of this.#refreshListeners) listener(fetchGeneration);
 		} catch (err) {
 			const prefix = showLoading ? 'Failed to fetch chats' : 'Quiet refresh failed';
 			console.error(`[ChatSessionsStore] ${prefix}:`, err);
@@ -245,6 +247,17 @@ export class ChatSessionsStore implements ChatSessionsPort {
 
 	async quietRefreshChats(): Promise<void> {
 		return this.#refresh(false);
+	}
+
+	onNextChatListRefresh(callback: () => void): () => void {
+		const startedBefore = this.#nextFetchGeneration;
+		const listener = (generation: number) => {
+			if (generation <= startedBefore) return;
+			this.#refreshListeners.delete(listener);
+			callback();
+		};
+		this.#refreshListeners.add(listener);
+		return () => this.#refreshListeners.delete(listener);
 	}
 
 	async refreshOrderSnapshot(): Promise<boolean> {

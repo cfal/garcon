@@ -15,6 +15,7 @@ use garcon_contract::{
     ws_requests::ReconnectStateQueryRequest,
 };
 use garcon_execution::transcript_mutation::TranscriptMutationRegistry;
+use garcon_interface::resources::ExecutorResult;
 use garcon_interface::{
     native_history::{AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream},
     producer::{AgentEstablishedSession, AgentProducedRow, AgentProducerEvent, AgentRunOutcome},
@@ -29,7 +30,6 @@ use garcon_ledger::{
         TranscriptReloadServiceOptions,
     },
     service::TranscriptLedgerService,
-    sqlite_operations::LedgerResult,
     store::{InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal},
     view_mutation::{ReleaseTranscriptSnapshot, TranscriptMutationExecution},
     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
@@ -163,7 +163,7 @@ impl TranscriptViewAdoption for ReadyView {
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+    ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
         let chat_id = key.chat_id();
         Box::pin(async move {
             if signal.is_some() && !self.reloadable {
@@ -235,7 +235,7 @@ impl AgentHistoryImport for History {
 }
 
 impl TranscriptReloadIntegrations for History {
-    fn require(&self, _: &str, _: Option<&str>) -> LedgerResult<NativeHistoryIntegration> {
+    fn require(&self, _: &str, _: Option<&str>) -> ExecutorResult<NativeHistoryIntegration> {
         Ok(NativeHistoryIntegration {
             agent_id: "shell".into(),
             settings: Rc::new(VersionedSettings::new(
@@ -253,11 +253,14 @@ impl TranscriptReloadIntegrations for History {
 }
 
 impl TranscriptMutationExecution for History {
-    fn reserve_transcript_snapshot(&self, _: &str) -> LedgerResult<ReleaseTranscriptSnapshot> {
+    fn reserve_transcript_snapshot(&self, _: &str) -> ExecutorResult<ReleaseTranscriptSnapshot> {
         Ok(Box::new(|| Box::pin(async { Ok(()) })))
     }
 
-    fn has_pending_turn_input<'a>(&'a self, _: &'a str) -> LocalBoxFuture<'a, LedgerResult<bool>> {
+    fn has_pending_turn_input<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> LocalBoxFuture<'a, ExecutorResult<bool>> {
         Box::pin(async { Ok(false) })
     }
 }
@@ -527,7 +530,7 @@ async fn reload_survives_fault(site: &'static str, cutover_committed: bool) {
                 }),
                 provider_meta: None,
             }] }).unwrap();
-            let stored = store.with_pin_for_test(CHAT, |pinned| pinned.page(CHAT, &view, 10, None))
+            let stored = store.with_pin_for_test(CHAT, |pinned| pinned.page(CHAT, &view, 10, None).map_err(Into::into))
 .await.unwrap();
             assert!(stored.rows.iter().any(|row| matches!(&row.data,
                 LedgerRowData::ProviderRow { message: ChatMessage::Assistant(message) }

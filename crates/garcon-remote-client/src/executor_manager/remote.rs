@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::Cell,
     rc::{Rc, Weak},
     time::Duration,
 };
@@ -73,6 +73,12 @@ impl RemoteEntry {
     }
 }
 
+impl ManagedRemote {
+    fn record_error(&self, message: &str) -> bool {
+        record_error(&mut self.state.borrow_mut().error, message)
+    }
+}
+
 impl ExecutorManager {
     pub(super) async fn apply_config(self: &Rc<Self>) -> ExecutionOperationResult<()> {
         let configs = self
@@ -94,19 +100,19 @@ impl ExecutorManager {
         for (id, entry) in &previous {
             if let Some(next) = configs
                 .get(id)
-                .filter(|next| same_connector(&entry.config.borrow(), next))
+                .filter(|next| same_connector(&entry.state.borrow().config, next))
             {
-                let old = entry.config.replace(next.clone());
+                let old = std::mem::replace(&mut entry.state.borrow_mut().config, next.clone());
                 if next.cli_permissions != old.cli_permissions
                     || next.script_policy_revision != old.script_policy_revision
                     || next.allow_controller_cli != old.allow_controller_cli
                     || next.allow_executor_management != old.allow_executor_management
                 {
-                    entry.cli_lease.replace(Rc::default()).cancel();
+                    entry.rotate_lease();
                 }
                 continue;
             }
-            entry.cli_lease.borrow().cancel();
+            entry.cancel_lease();
             self.remotes.borrow_mut().shift_remove(id);
             let executor = entry.executor();
             if let Some(executor) = executor {
@@ -125,8 +131,7 @@ impl ExecutorManager {
             let entry = Rc::new(ManagedRemote::new(config, previous.get(&id)));
             self.remotes.borrow_mut().insert(id.clone(), entry.clone());
             if !self.config.is_durable(&id) {
-                record_error(
-                    &entry.error,
+                entry.record_error(
                     "Executor configuration durability is unknown. Restart the controller.",
                 );
             }
@@ -138,22 +143,21 @@ impl ExecutorManager {
     }
 
     fn install_remote(self: &Rc<Self>, entry: &Rc<ManagedRemote>) -> ExecutionOperationResult<()> {
-        let config = entry.config.borrow().clone();
+        let config = entry.state.borrow().config.clone();
         let mut options = WebSocketLinkOptions::new(LinkRole::Controller, config.secret);
         options.executor_id = Some(config.id.clone());
         options.no_tls = config.no_tls;
         options.allow_unverified_tls = config.allow_unverified_tls;
         options.socket_admission = Some(self.socket_admission.clone());
         let link = WebSocketLink::new(options)?;
-        entry
-            .installation
-            .replace(RemoteInstallation::LinkOnly(link.clone()));
         let captured = RemoteEntry::new(self, entry);
-        entry
-            .subscriptions
-            .borrow_mut()
-            .extend(observe_link(&link, &captured));
-
+        let subscriptions = observe_link(&link, &captured);
+        let previous_inventory = {
+            let mut state = entry.state.borrow_mut();
+            state.installation = RemoteInstallation::LinkOnly(link.clone());
+            state.subscriptions.extend(subscriptions);
+            state.inventory.clone()
+        };
         let executor = self.remote_factory.create(CreateRemoteExecutor {
             executor_id: config.id,
             link: link.clone(),
@@ -165,19 +169,22 @@ impl ExecutorManager {
                 let captured = captured.clone();
                 Rc::new(move |message| {
                     if let Some((manager, entry)) = captured.current()
-                        && record_error(&entry.error, message)
+                        && entry.record_error(message)
                     {
                         manager.changed();
                     }
                 })
             },
-            previous_inventory: entry.inventory.borrow().clone(),
+            previous_inventory,
             logger: self.logger.clone(),
         })?;
-        let previous = entry.installation.replace(RemoteInstallation::Installed {
-            executor: executor.clone(),
-            link: link.clone(),
-        });
+        let previous = std::mem::replace(
+            &mut entry.state.borrow_mut().installation,
+            RemoteInstallation::Installed {
+                executor: executor.clone(),
+                link: link.clone(),
+            },
+        );
         drop(previous);
         let scripts = self.observe_script_failures(&entry.id, &executor);
         let bulk = executor.on_bulk_changed({
@@ -194,19 +201,20 @@ impl ExecutorManager {
             };
             if availability == ExecutorAvailability::Ready {
                 let preparation = Rc::new(());
-                entry.preparation.replace(Some(preparation.clone()));
+                entry.state.borrow_mut().preparation = Some(preparation.clone());
                 tokio::task::spawn_local(async move {
                     manager.prepare(entry, preparation).await;
                 });
             } else {
-                entry.preparation.take();
+                entry.state.borrow_mut().preparation = None;
                 manager.publish_availability(&entry.id, availability);
                 manager.changed();
             }
         }));
         entry
-            .subscriptions
+            .state
             .borrow_mut()
+            .subscriptions
             .extend([bulk, scripts, availability]);
         if let RemoteExecutorConnection::ControllerConnects { target_url } = config.connection {
             link.dial(&target_url).map_err(own_rpc_error)?;
@@ -219,39 +227,55 @@ impl ExecutorManager {
         let Some(executor) = executor else {
             return;
         };
-        let installed = entry.integrations.borrow().clone();
+        let installed = entry.state.borrow().integrations.clone();
+        let current = || {
+            self.current(&entry)
+                && entry
+                    .state
+                    .borrow()
+                    .preparation
+                    .as_ref()
+                    .is_some_and(|pending| Rc::ptr_eq(pending, &preparation))
+        };
         let result = describe_runtime(executor.as_ref(), installed).await;
-        if !self.current(&entry)
-            || !entry
-                .preparation
-                .borrow()
-                .as_ref()
-                .is_some_and(|current| Rc::ptr_eq(current, &preparation))
-        {
+        if !current() {
+            return;
+        }
+        let inventory = if result.is_ok() {
+            executor.inventory()
+        } else {
+            None
+        };
+        let availability = executor.availability();
+        let transport = entry.link().and_then(|link| link.current());
+        if !current() {
             return;
         }
         match result {
-            Ok((info, integrations)) if executor.availability() == ExecutorAvailability::Ready => {
-                entry.info.replace(Some(info));
-                entry.integrations.replace(Some(integrations.clone()));
-                entry.known_integrations.replace(Some(integrations));
-                entry.inventory.replace(executor.inventory());
-                entry.error.take();
-                entry.preparation.take();
+            Ok((info, integrations)) if availability == ExecutorAvailability::Ready => {
+                let displaced = {
+                    let mut state = entry.state.borrow_mut();
+                    state.info = Some(info);
+                    state.error = None;
+                    state.preparation = None;
+                    (
+                        state.integrations.replace(integrations.clone()),
+                        state.known_integrations.replace(integrations),
+                        std::mem::replace(&mut state.inventory, inventory),
+                    )
+                };
+                drop(displaced);
                 self.publish_availability(&entry.id, ExecutorAvailability::Ready);
                 self.changed();
             }
             Ok(_) => {}
             Err(_) => {
-                if record_error(&entry.error, "Executor inventory could not be initialized") {
+                if entry.record_error("Executor inventory could not be initialized") {
                     self.changed();
                 }
-                let transport = entry
-                    .installation
-                    .borrow()
-                    .link()
-                    .and_then(|link| link.current());
-                if let Some(transport) = transport {
+                if let Some(transport) = transport
+                    && current()
+                {
                     transport.close(Some(Rc::new(std::io::Error::other(
                         "Executor inventory initialization failed",
                     ))));
@@ -277,7 +301,7 @@ fn observe_link(link: &WebSocketLink, captured: &RemoteEntry) -> [Subscription; 
                 }
                 None => message,
             };
-            if record_error(&entry.error, message) {
+            if entry.record_error(message) {
                 notify();
             }
         })
@@ -297,11 +321,7 @@ fn observe_link(link: &WebSocketLink, captured: &RemoteEntry) -> [Subscription; 
             let availability = entry.remote_availability();
             let unclassified_offline = failure.lane.is_none()
                 && availability == Some(ExecutorAvailability::Offline)
-                && entry
-                    .installation
-                    .borrow()
-                    .link()
-                    .is_some_and(|link| link.current().is_none());
+                && entry.link().is_some_and(|link| link.current().is_none());
             if availability != Some(ExecutorAvailability::Ready)
                 && (failure.lane == Some(RpcLane::Primary) || unclassified_offline)
             {
@@ -314,18 +334,15 @@ fn observe_link(link: &WebSocketLink, captured: &RemoteEntry) -> [Subscription; 
         let Some((manager, entry)) = captured.upgrade() else {
             return;
         };
-        let diagnostics = entry
-            .installation
-            .borrow()
-            .executor()
-            .and_then(|executor| executor.diagnostics());
+        let diagnostics = entry.executor().and_then(|executor| executor.diagnostics());
         manager.logger.warn(&format!(
             "Executor link closed: {} {closure:?} {diagnostics:?}",
             entry.id
         ));
         if closure.lane == RpcLane::Bulk
             || closure.cause == LinkClosureCause::LocalClose
-            || (closure.cause == LinkClosureCause::SessionRetired && entry.error.borrow().is_some())
+            || (closure.cause == LinkClosureCause::SessionRetired
+                && entry.state.borrow().error.is_some())
         {
             return;
         }
@@ -334,18 +351,14 @@ fn observe_link(link: &WebSocketLink, captured: &RemoteEntry) -> [Subscription; 
     [error, closure]
 }
 
-pub(super) fn record_error(slot: &RefCell<Option<ExecutorError>>, message: &str) -> bool {
-    if slot
-        .borrow()
-        .as_ref()
-        .is_some_and(|error| error.message == message)
-    {
+pub(super) fn record_error(slot: &mut Option<ExecutorError>, message: &str) -> bool {
+    if slot.as_ref().is_some_and(|error| error.message == message) {
         return false;
     }
-    slot.replace(Some(ExecutorError {
+    *slot = Some(ExecutorError {
         code: ErrorCode::EXECUTOR_UNAVAILABLE.as_str().into(),
         message: message.into(),
-    }));
+    });
     true
 }
 
@@ -398,17 +411,13 @@ fn bind_reverse_requests(rpc: &Rc<ExecutorRpc>, captured: &RemoteEntry) {
                     return dispatch_cli(&captured, &rpc, &call, signal, &guard_reply).await;
                 }
                 let (manager, entry) = captured.current().ok_or_else(credential_denied)?;
-                let primary = entry
-                    .installation
-                    .borrow()
-                    .link()
-                    .and_then(|link| link.current());
+                let primary = entry.link().and_then(|link| link.current());
                 if !rpc.is_some_and(|rpc| {
                     primary.is_some_and(|primary| Rc::ptr_eq(&primary, &rpc.transport))
                 }) {
                     return Err(credential_denied());
                 }
-                let integrations = entry.integrations.borrow().clone();
+                let integrations = entry.state.borrow().integrations.clone();
                 resolve_provider_call(&manager, &entry.id, integrations, &call, signal).await
             })
         },
@@ -468,7 +477,7 @@ async fn dispatch_cli(
     let (manager, entry) = captured
         .current()
         .ok_or_else(|| shared_domain(cli_unavailable()))?;
-    let lease = entry.cli_lease.borrow().clone();
+    let lease = entry.state.borrow().cli_lease.clone();
     let current_permissions = {
         let (captured, transport, lease) = (captured.clone(), rpc.transport.clone(), lease.clone());
         let has_integration = !call.integration_id.is_empty();
@@ -534,7 +543,10 @@ fn current_cli_permissions(
     {
         return Err(cli_unavailable());
     }
-    if has_integration || lease.is_cancelled() || !Rc::ptr_eq(&entry.cli_lease.borrow(), lease) {
+    if has_integration
+        || lease.is_cancelled()
+        || !Rc::ptr_eq(&entry.state.borrow().cli_lease, lease)
+    {
         return Err(cli_access_denied());
     }
     effective_cli_permissions(&manager, &entry)
@@ -555,7 +567,8 @@ fn effective_cli_permissions(
         .config
         .get(&entry.id)
         .ok_or_else(cli_access_denied)?;
-    let admitted_config = entry.config.borrow();
+    let state = entry.state.borrow();
+    let admitted_config = &state.config;
     if config.cli_permissions != admitted_config.cli_permissions
         || config.script_policy_revision != admitted_config.script_policy_revision
         || config.allow_executor_management != admitted_config.allow_executor_management

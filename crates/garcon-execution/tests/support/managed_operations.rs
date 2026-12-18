@@ -50,6 +50,7 @@ use garcon_execution::{
     types::{ChatExecutionCommands, ExecutionOperationResult},
     workflow_control::{WorkflowChatControls, WorkflowControlFence, WorkflowControlIdentity},
 };
+use garcon_interface::resources::ExecutorResult;
 use garcon_interface::{
     integration::AgentIntegration,
     resources::{AgentResourceScope, ExecutorCallOptions},
@@ -62,7 +63,6 @@ use garcon_ledger::{
         transcript_view_id,
     },
     service::TranscriptLedgerService,
-    sqlite_operations::LedgerResult,
     store::{InitializeViewInput, LedgerKey, TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
 };
@@ -126,7 +126,7 @@ impl TranscriptViewAdoption for GatedAdoption {
         &'a self,
         _: &'a LedgerKey,
         _: Option<TranscriptReadSignal<'a>>,
-    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+    ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
         Box::pin(async move {
             self.0.pass().await;
             Ok(TranscriptView {

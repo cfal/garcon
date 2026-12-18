@@ -79,7 +79,9 @@ use garcon_ledger::{
         TranscriptLedgerStore, TranscriptLedgerStoreOptions, TranscriptReadSignal,
         TranscriptWatermark,
     },
-    view_reader::{TranscriptViewAdoption, TranscriptViewReader},
+    view_reader::{
+        HistoryReadResult, TranscriptHistoryReadError, TranscriptViewAdoption, TranscriptViewReader,
+    },
 };
 use garcon_remote_client::{directory::AgentDirectory, executor_manager::ExecutorManager};
 use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
@@ -368,7 +370,7 @@ impl ChatReadStartup {
             let processing = processing.clone();
             let reader = reader.clone();
             let resend_candidates = resend_candidates.clone();
-            move |chat_id| -> ExecutorResult<ResendRead> {
+            move |chat_id| -> HistoryReadResult<ResendRead> {
                 let key = reader.capture_chat_key(chat_id)?;
                 let chat_id = chat_id.to_owned();
                 let processing = processing.clone();
@@ -376,12 +378,16 @@ impl ChatReadStartup {
                 let resend_candidates = resend_candidates.clone();
                 Ok(Box::new(move |view, cancellation| {
                     Box::pin(async move {
-                        let view = transcript_view_id(&view)?;
+                        let view =
+                            transcript_view_id(&view).map_err(TranscriptHistoryReadError::Codec)?;
                         let signal = TranscriptReadSignal::new(&cancellation);
-                        signal.check()?;
+                        signal
+                            .check()
+                            .map_err(TranscriptHistoryReadError::Cancelled)?;
                         let _pin = reader.pin_current_view(&key, &view, Some(signal)).await?;
                         if processing.phase(&chat_id).is_none() {
                             resend_candidates(&chat_id)
+                                .map_err(TranscriptHistoryReadError::from_resend)
                         } else {
                             Ok(vec![])
                         }

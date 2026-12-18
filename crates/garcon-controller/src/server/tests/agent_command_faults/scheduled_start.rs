@@ -7,7 +7,7 @@ use garcon_js::{
 };
 
 use super::*;
-use crate::server::{ControllerResources, bind_listener};
+use crate::server::{ControllerOptions, DefaultStores, LocalExecutorStart, tests::for_test};
 
 #[tokio::test]
 async fn new_chat_schedule_rejects_persistent_for_a_literal_routed_model_without_saving() {
@@ -231,17 +231,11 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
             })));
             let turn = Rc::new(RefCell::new(None));
             let observed = turn.clone();
-            let mut resources = ControllerResources::default();
-            resources.test.clock.replace(clock.clone());
-            let controller = Controller::start_with_resources(
-                config,
-                async move |_| {
-                    Ok(Some(
-                        local as Rc<dyn garcon_interface::execution_runtime::ExecutionRuntimeApi>,
-                    ))
-                },
-                resources,
-                Rc::new(garcon_base::log::create_logger("server")),
+            let mut options = for_test(ControllerOptions::new(config));
+            options.clock = clock.clone();
+            let controller = Controller::start_composed(
+                options,
+                async move |_| Ok(LocalExecutorStart::Runtime(local)),
                 async move |config| {
                     clock.set(fire_at);
                     let run = timeout(WAIT, launch).await??;
@@ -270,6 +264,7 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
                     observed.replace(Some(run));
                     bind_listener(config).await
                 },
+                DefaultStores,
             )
             .await
             .unwrap();

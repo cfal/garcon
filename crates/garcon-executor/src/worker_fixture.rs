@@ -109,6 +109,17 @@ impl WorkerFixture {
         Ok(endpoint)
     }
 
+    pub fn projects(&self) -> Rc<ProjectService> {
+        self.worker
+            .executor
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .api
+            .projects
+            .clone()
+    }
+
     pub fn journal_size(&self) -> usize {
         self.worker.journal.size()
     }

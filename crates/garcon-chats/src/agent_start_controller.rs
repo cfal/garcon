@@ -15,7 +15,8 @@ use garcon_contract::{
     settings::RemoteExecutionDefaults,
     start_selection::{ResolvedStartSelection, StartSelectionError, StartSelectionErrorCode},
 };
-use garcon_ledger::{contracts::TranscriptViewId, sqlite_operations::LedgerResult};
+use garcon_interface::resources::ExecutorResult;
+use garcon_ledger::contracts::TranscriptViewId;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -34,7 +35,7 @@ pub trait AgentStartSelection {
         &self,
         agent_id: &str,
         executor_id: &str,
-    ) -> LedgerResult<ModelCatalogResponse>;
+    ) -> ExecutorResult<ModelCatalogResponse>;
     fn resolve(
         &self,
         catalog: &ModelCatalogResponse,

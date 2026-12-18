@@ -185,7 +185,7 @@ async fn a_slow_remote_project_check(update: bool) {
         let (release, inspect) = oneshot::channel();
         let hold = Cell::new(Some((entered, inspect)));
         let expected_project = fixture.project.clone();
-        let _inspection = observe_inspection(Rc::new(move |project, _| {
+        let _inspection = observe_inspection(&fixture.worker.projects(), Rc::new(move |project, _| {
             assert_eq!(project, expected_project);
             let (entered, inspect) = hold.take().unwrap();
             Box::pin(async move {

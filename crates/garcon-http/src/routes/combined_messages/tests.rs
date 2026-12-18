@@ -1,3 +1,4 @@
+use std::error::Error;
 use std::{
     cell::{Cell, RefCell},
     time::Duration,
@@ -57,8 +58,10 @@ where
         &self,
         input: &TranscriptAnchorRequest,
         token: &CancellationToken,
-    ) -> ExecutorResult<TranscriptAnchorRead> {
-        self.0(input, token).await
+    ) -> garcon_ledger::view_reader::HistoryReadResult<TranscriptAnchorRead> {
+        self.0(input, token)
+            .await
+            .map_err(garcon_ledger::view_reader::TranscriptHistoryReadError::from_adoption)
     }
 }
 
@@ -242,7 +245,12 @@ fn combined_read_failures_keep_their_original_envelopes() {
         ),
     ];
     for (error, status, expected) in cases {
-        let reply = route_failure(error, CHAT, &CancellationToken::new()).unwrap();
+        let reply = route_failure(
+            TranscriptHistoryReadError::from_adoption(error).into(),
+            CHAT,
+            &CancellationToken::new(),
+        )
+        .unwrap();
         assert_eq!(reply.status(), status);
         assert_eq!(reply.body().as_deref(), Some(expected.as_bytes()));
     }
@@ -747,7 +755,7 @@ impl TranscriptPageReader for ActivityProbe {
         _: Option<&str>,
         _: &CancellationToken,
         _: Option<TranscriptReadPurpose>,
-    ) -> ExecutorResult<TranscriptPage> {
+    ) -> garcon_ledger::view_reader::HistoryReadResult<TranscriptPage> {
         panic!("anchor activation must not use the raw reader");
     }
 }
@@ -884,4 +892,47 @@ async fn missing_chats_keep_their_reply_bytes_status_and_headers() {
             }
         })
         .await;
+}
+
+#[tokio::test]
+async fn cancellation_precedes_deletion_and_interruption() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let registry = fixture.registry.clone();
+            let routes = fixture.routes(async move |_, signal| {
+                assert!(
+                    registry
+                        .remove_chat(CHAT, ChatRemovalReason::UserDeletion)
+                        .unwrap()
+                );
+                signal.cancel();
+                Err(LedgerError::BulkOperationAbandoned {
+                    chat_id: CHAT.into(),
+                }
+                .into())
+            });
+            let (status, body) = post(&routes, input(), CancellationToken::new()).await;
+            assert_eq!(status, 499);
+            assert!(body.is_empty());
+            fixture.registry.flush().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn wrapped_interruption_is_not_retryable_as_a_history_interruption() {
+    #[derive(Debug, thiserror::Error)]
+    #[error("{0}")]
+    struct Wrapped(#[source] LedgerError);
+    let fixture = Fixture::new().await;
+    let routes = fixture.routes(async |_, _| {
+        Err(Wrapped(LedgerError::BulkOperationAbandoned {
+            chat_id: CHAT.into(),
+        })
+        .into())
+    });
+    let (status, body) = call(&routes, input()).await;
+    assert_eq!(status, 500);
+    assert_eq!(body["errorCode"], "INTERNAL_ERROR");
 }

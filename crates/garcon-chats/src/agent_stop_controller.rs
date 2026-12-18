@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_contract::garcon_stop_agent::GarconStopAgentCommand;
-use garcon_ledger::{contracts::TranscriptViewId, sqlite_operations::LedgerResult};
+use garcon_interface::resources::ExecutorResult;
+use garcon_ledger::contracts::TranscriptViewId;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -26,7 +27,7 @@ pub trait AgentStopCommands {
         &self,
         input: AgentStopRequest<'_>,
         signal: &CancellationToken,
-    ) -> LedgerResult<()>;
+    ) -> ExecutorResult<()>;
 }
 
 pub struct AgentStopController {

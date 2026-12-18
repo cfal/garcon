@@ -28,10 +28,7 @@ use tokio::{
 };
 
 use super::config;
-use crate::{
-    config::ServerConfig,
-    server::{Controller, ControllerTestHooks},
-};
+use crate::{config::ServerConfig, server::Controller};
 
 const SEARCH_STATUS: &str = TranscriptSearchStatusMessage::TYPE;
 const PING: &[u8] = br#"{"type":"ws-ping","clientRequestId":"probe","sentAt":1}"#;
@@ -247,7 +244,7 @@ async fn start_with_held_database_open(
     database: HeldDatabase,
 ) -> (Controller, TcpStream) {
     let bound = Duration::from_secs(10);
-    let mut hooks = ControllerTestHooks::default();
+    let mut reviews = ReviewStoreTestOptions::default();
     let mut held = match database {
         HeldDatabase::Tickets => {
             let workspace = PathBuf::from(&config.workspace_dir);
@@ -258,7 +255,7 @@ async fn start_with_held_database_open(
         HeldDatabase::Reviews => {
             let (opening, opened) = oneshot::channel();
             let (release, held) = std::sync::mpsc::sync_channel(1);
-            hooks.review_store = ReviewStoreTestOptions {
+            reviews = ReviewStoreTestOptions {
                 after_database_open: Some(Box::new(move || {
                     opening.send(()).map_err(|()| {
                         Box::<dyn std::error::Error>::from("the review open hold was abandoned")
@@ -276,7 +273,7 @@ async fn start_with_held_database_open(
     let browser =
         tokio::task::spawn_blocking(move || open_browser_socket(target.blocking_recv().unwrap()));
     let mut startup =
-        tokio::task::spawn_local(Controller::start_with_test_hooks(config, None, hooks));
+        tokio::task::spawn_local(Controller::start_with_reviews(config, None, reviews));
     let (holding, waiting) = std::sync::mpsc::channel::<()>();
     let releaser = held.releaser();
     let mut watchdog = tokio::task::spawn_blocking(move || {

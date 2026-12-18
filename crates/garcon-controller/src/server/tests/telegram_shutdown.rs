@@ -11,12 +11,30 @@ use tokio::{
     time::Instant,
 };
 
-use super::{Controller, ControllerTestHooks, SHUTDOWN_TIMEOUT, config};
+use super::{Controller, ControllerOptions, SHUTDOWN_TIMEOUT, StartupStores, config, for_test};
 use crate::telegram::testing::{TelegramScript, scripted};
 
 const TOKEN: &str = r#"{"botToken":"123:token"}"#;
 const LINK: &str = "/app/telegram/recipient/link";
 const RESOLVE: &str = "/app/telegram/recipient/resolve";
+
+impl StartupStores for Rc<WriteGate> {
+    async fn telegram(
+        &mut self,
+        directory: &Path,
+        clock: Rc<dyn garcon_js::Clock>,
+    ) -> Result<
+        garcon_stores::telegram_settings_store::TelegramSettingsStore,
+        Box<dyn std::error::Error>,
+    > {
+        Ok(garcon_stores::telegram_settings_store::testing::open_gated(
+            directory,
+            clock,
+            self.clone(),
+        )
+        .await?)
+    }
+}
 
 struct Running {
     controller: Controller,
@@ -36,14 +54,13 @@ async fn start(
     );
     let mut server = config(root);
     server.auth_disabled = true;
-    let hooks = ControllerTestHooks {
-        telegram_transport: Some(scripted(script)),
-        telegram_settings_writes: settings_writes,
-        ..Default::default()
-    };
-    let controller = Controller::start_with_test_hooks(server, None, hooks)
-        .await
-        .unwrap();
+    let mut options = for_test(ControllerOptions::without_local(server));
+    options.telegram_transport = Some(scripted(script));
+    let controller = match settings_writes {
+        Some(gate) => Controller::start_with_stores(options, gate).await,
+        None => Controller::start_with(options).await,
+    }
+    .unwrap();
     Running {
         address: SocketAddr::from(([127, 0, 0, 1], controller.address.port())),
         notifications: root.join("config").join("notifications.json"),

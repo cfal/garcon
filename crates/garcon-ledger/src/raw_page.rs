@@ -7,7 +7,7 @@ use crate::{
     connection_entry::LedgerDatabase,
     contracts::{TranscriptPage, TranscriptViewId},
     directories::LedgerFormat,
-    sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
+    sqlite_operations::{StorageError, bind_ordinal, read_stored_row},
 };
 
 pub(crate) fn read_raw_page(
@@ -15,7 +15,7 @@ pub(crate) fn read_raw_page(
     view_id: &TranscriptViewId,
     limit: u64,
     before: Option<u64>,
-) -> LedgerResult<TranscriptPage> {
+) -> Result<TranscriptPage, StorageError> {
     let stored = match database.format {
         LedgerFormat::Legacy => read_legacy_page(database.db, view_id, limit, before)?,
         LedgerFormat::V4 => read_v4_page(database, view_id, limit, before)?,
@@ -41,10 +41,13 @@ fn read_v4_page(
     view_id: &TranscriptViewId,
     limit: u64,
     before: Option<u64>,
-) -> LedgerResult<Vec<StoredLedgerRow>> {
+) -> Result<Vec<StoredLedgerRow>, StorageError> {
     let mut stored = Vec::new();
     if let Some(view) = database.view_rows(view_id.as_str())? {
-        view.descending(before.unwrap_or(u64::MAX), &mut |row| -> LedgerResult<_> {
+        view.descending(before.unwrap_or(u64::MAX), &mut |row| -> Result<
+            _,
+            StorageError,
+        > {
             stored.push(row);
             Ok(if stored.len() as u64 >= limit {
                 ControlFlow::Break(())
@@ -61,7 +64,7 @@ fn read_legacy_page(
     view_id: &TranscriptViewId,
     limit: u64,
     before: Option<u64>,
-) -> LedgerResult<Vec<StoredLedgerRow>> {
+) -> Result<Vec<StoredLedgerRow>, StorageError> {
     let query = if before.is_some() {
         "
         SELECT view_id, ordinal, kind, at, client_message_id, payload_json
@@ -79,7 +82,7 @@ fn read_legacy_page(
         LIMIT ?
       "
     };
-    let mut statement = db.prepare_cached(query).map_err(as_error)?;
+    let mut statement = db.prepare_cached(query).map_err(StorageError::sqlite)?;
     let rows = match before {
         Some(before) => statement.query_map(
             params![view_id.as_str(), bind_ordinal(before), bind_ordinal(limit)],
@@ -90,6 +93,7 @@ fn read_legacy_page(
             read_stored_row,
         ),
     }
-    .map_err(as_error)?;
-    rows.collect::<rusqlite::Result<_>>().map_err(as_error)
+    .map_err(StorageError::sqlite)?;
+    rows.collect::<rusqlite::Result<_>>()
+        .map_err(StorageError::sqlite)
 }

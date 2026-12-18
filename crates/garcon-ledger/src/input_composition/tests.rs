@@ -9,6 +9,7 @@ use tempfile::TempDir;
 use tokio::task::LocalSet;
 
 use super::*;
+use crate::sqlite_operations::LedgerResult;
 use crate::{
     contracts::{
         AppendInputRequest, InputComposition, LedgerNoticeDetail, LedgerRowDraft,
@@ -300,7 +301,7 @@ async fn cold_corruption_does_not_fail_open_and_non_stops_do_not_hide_it() {
                     let result = if compose {
                         append_input(&store, &view, &input(false, false), None).unwrap_err()
                     } else {
-                        store.resend_candidates(CHAT).unwrap_err()
+                        store.resend_candidates(CHAT).unwrap_err().into()
                     };
                     assert!(matches!(
                         result.downcast_ref(),

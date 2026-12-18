@@ -16,11 +16,11 @@ use garcon_contract::{
     },
     transcript_notice_details::TranscriptNoticeDetail,
 };
+use garcon_interface::resources::ExecutorResult;
 use garcon_interface::{diagnostics::error_metadata, domain_error::as_domain_error};
 use garcon_ledger::{
     contracts::{LedgerRowData, RunOutcome, TranscriptViewId},
     service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},
-    sqlite_operations::LedgerResult,
     store::LedgerPin,
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -50,7 +50,7 @@ impl AgentStartProgress {
         turn_id: &str,
         signal: CancellationToken,
         tasks: TaskTracker,
-    ) -> LedgerResult<Rc<Self>> {
+    ) -> ExecutorResult<Rc<Self>> {
         let pin = ledger.pin_installed(&ledger.capture_chat_key(chat_id)?)?;
         let view_id = notices
             .existing_current_view(chat_id)?
@@ -110,7 +110,7 @@ impl AgentStartProgress {
         &self,
         phase: AgentStartProgressPhase,
         explanation: Option<&str>,
-    ) -> LedgerResult<()> {
+    ) -> ExecutorResult<()> {
         use AgentStartProgressPhase::*;
         if self.done.is_cancelled()
             || self.last_phase.get() == Some(phase)

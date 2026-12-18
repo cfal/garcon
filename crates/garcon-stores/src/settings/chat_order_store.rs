@@ -177,16 +177,6 @@ impl SettingsStore {
         .await
     }
 
-    pub async fn set_pinned(
-        self: &Rc<Self>,
-        chat_id: String,
-        is_pinned: bool,
-        is_known_chat: impl Fn(&str) -> bool + 'static,
-    ) -> StoreResult<ChatOrderStateMutationResult> {
-        self.set_pinned_with_authority(chat_id, is_pinned, is_known_chat, None)
-            .await
-    }
-
     pub async fn set_pinned_with_authority(
         self: &Rc<Self>,
         chat_id: String,

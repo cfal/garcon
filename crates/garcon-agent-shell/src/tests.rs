@@ -62,6 +62,7 @@ struct Fixture {
     root: PathBuf,
     host: Rc<support::Host>,
     agent_host: AgentHost,
+    io: store_testing::ObservedIo,
     integration: AgentIntegration,
     events: Rc<RefCell<Vec<AgentProducerNotificationEvent>>>,
     request: AgentStartRequestV5,
@@ -74,7 +75,18 @@ impl Fixture {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().to_path_buf();
         let (agent_host, host) = host(&root);
-        let integration = ShellIntegration.create(agent_host.clone());
+        let io = store_testing::ObservedIo::default();
+        let clock = Rc::new(garcon_js::SystemClock);
+        let integration = ShellIntegration::create_with_store(
+            agent_host.clone(),
+            crate::native_store::ShellNativeStore::with_io(
+                agent_host.agent_id.clone(),
+                agent_host.storage.clone(),
+                clock.clone(),
+                io.clone(),
+            ),
+            clock,
+        );
         let events = Rc::new(RefCell::new(Vec::new()));
         let unsubscribe = integration.producers.subscribe({
             let events = events.clone();
@@ -127,6 +139,7 @@ impl Fixture {
             root,
             host,
             agent_host,
+            io,
             integration,
             events,
             request,
@@ -403,8 +416,8 @@ fn reject_inserts(path: &str, condition: &str, message: &str) {
         .unwrap();
 }
 
-fn reject_records(condition: &'static str, message: &'static str) -> impl Drop {
-    store_testing::set_hooks(
+fn reject_records(f: &Fixture, condition: &'static str, message: &'static str) -> Subscription {
+    f.io.observe(
         Some(store_testing::on_open_async(move |log| {
             Box::pin(async move {
                 log.execute_batch(&format!(
@@ -652,7 +665,7 @@ shell_test!(records_input_without_submission_metadata, |f| {
 shell_test!(
     does_not_report_success_or_retain_a_new_note_session_when_native_persistence_fails,
     |f| {
-        let _reset = reject_records("1", "Synthetic storage failure");
+        let _reset = reject_records(&f, "1", "Synthetic storage failure");
         f.integration
             .execution
             .start(
@@ -900,6 +913,7 @@ shell_test!(
     does_not_publish_or_retain_a_native_session_when_the_first_input_cannot_be_stored,
     |f| {
         let _reset = reject_records(
+            &f,
             "json_extract(NEW.message, '$.type') = 'user-message'",
             "Synthetic input write failure",
         );
@@ -922,7 +936,7 @@ shell_test!(
     |f| {
         let cancellation = CancellationToken::new();
         let cancelled = cancellation.clone();
-        let _reset = store_testing::set_hooks(
+        let _reset = f.io.observe(
             Some(store_testing::on_open(move |_| cancelled.cancel())),
             None,
         );
@@ -948,7 +962,7 @@ shell_test!(
     rejects_an_undurable_storage_hierarchy_and_retries_initialization_on_the_next_start,
     |f| {
         let failing = f.root.to_string_lossy().into_owned();
-        let reset = store_testing::set_hooks(
+        let reset = f.io.observe(
             None,
             Some(Rc::new(move |directory: &str| {
                 if directory == failing {
@@ -1129,7 +1143,7 @@ shell_test!(
     |f| {
         let producers = f.integration.producers.clone();
         let binding = f.producer_binding.clone();
-        let _reset = store_testing::set_hooks(
+        let _reset = f.io.observe(
             Some(store_testing::on_open(move |_| {
                 producers.detach(binding.clone())
             })),

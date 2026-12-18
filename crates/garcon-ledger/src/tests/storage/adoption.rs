@@ -624,10 +624,11 @@ async fn tlv5_l11_02_corrupt_open_never_seeds_or_rewrites_the_file() {
                 "SQLITE_NOTADB"
             );
             let reader = TranscriptViewReader::new(f.store.clone(), Rc::new(f.adoption));
-            let error = reader
-                .page(CHAT, garcon_js::Number(1.0), None, None, None)
+            let error: Box<dyn std::error::Error> = reader
+                .page(CHAT, 1, None, None, None)
                 .await
-                .unwrap_err();
+                .unwrap_err()
+                .into();
             assert!(error.is::<TranscriptHistoryUnavailableError>());
             assert_eq!(f.adopted.get(), 0);
             assert_eq!(std::fs::read(path).unwrap(), corrupt);

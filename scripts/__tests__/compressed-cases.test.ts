@@ -10,7 +10,7 @@ const root = join(import.meta.dir, '..', '..');
 const originalCorpora = [
   ['crates/garcon-chats/tests/cases/handoff-artifact-xml', 1091908, '16580ebb1307ed2f51a3416e20ac90c586003e6b1c826b5f34d6f7353aeb718f'],
   ['crates/garcon-contract/tests/cases/common/ask-user-question-response', 2936078, '948c254e1320537903f4dfa7ae1d46cefbd5dd9c491ba21bdb8a17cc9298f107'],
-  ['crates/garcon-contract/tests/cases/common/chat-row-contracts', 2427673, '1c9eccbcafd6c9bcea751d4de9e8de289ec68f6c77f170ca3cdd90e1fca3b943'],
+  ['crates/garcon-contract/tests/cases/common/chat-row-contracts', 2426952, '0c4cfa015cedcfe0e9a97359a20329bad09d1e1ba130c4f57fed658c5daebfc3'],
   ['crates/garcon-contract/tests/cases/common/chat-title-contracts', 1276635, 'b3ce1f34ff947022e48bb9f7a34c8b8b2ff75c8c3032020198d59487238c4858'],
   ['crates/garcon-contract/tests/cases/common/garcon-command-rejection', 1247397, 'd04aecc6f80044eee809168bcf489aebaf0c07e25f2d8bb710b0682b2cb1b84b'],
   ['crates/garcon-contract/tests/cases/common/garcon-commands', 2631217, '935cd44741720e8837c0df126b8f14e140b4d5ae196de8707974797197163e47'],

@@ -592,3 +592,36 @@ async fn packs_a_requested_100_escape_heavy_summaries_into_legal_pages_without_s
     assert!(numbers.into_iter().eq((1..=100).rev()));
     }).await;
 }
+
+#[tokio::test]
+async fn recorded_mutation_refusals_precede_storage_dispatch() {
+    use futures::FutureExt;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let service = f.runtime.service().unwrap();
+            let signal = CancellationToken::new();
+            let mut occupied = Vec::new();
+            for _ in 0..32 {
+                occupied.push(service.reader(&signal, || Ok(())).await.unwrap());
+            }
+            for (_, input) in crate::routes::recorded_refusals::inputs(
+                "ticket-commands",
+                &[("parseHttpTicketMutationRequest", 57)],
+            ) {
+                let (status, body) = f
+                    .send(&input, ServerPrincipal::Local)
+                    .now_or_never()
+                    .expect("invalid mutation waited for storage");
+                assert_eq!(status, StatusCode::BAD_REQUEST);
+                assert_eq!(
+                    body["errorCode"],
+                    ErrorCode::TICKET_VALIDATION_FAILED.as_str()
+                );
+            }
+            drop(occupied);
+            f.runtime.close().await;
+        })
+        .await;
+}

@@ -8,13 +8,13 @@ use garcon_base::{
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::chat_activity::ChatRunOutcome;
 use garcon_http::server_event_wiring::ServerEventWiring;
+use garcon_interface::resources::ExecutorResult;
 use garcon_interface::{
     domain_error::as_domain_error, errors::executor_disconnect::as_agent_call_error,
 };
 use garcon_ledger::{
     errors::{LedgerError, safe_fence_diagnostic},
     fault_points,
-    sqlite_operations::LedgerResult,
     storage_gate::{IoKind, LoopIoCounts, StorageIoHold},
     store::{LedgerAdmissionError, LedgerKey, LedgerKeyError, PinAcquireError, PinInstalledError},
 };
@@ -60,7 +60,7 @@ async fn witness_lifecycle_hold_with_followup<T: Send + 'static>(
     id: String,
     mut hold: StorageIoHold,
     before_release: impl Future<Output = ()> + Send + 'static,
-    arm_after: impl FnOnce() -> LedgerResult<T> + Send + 'static,
+    arm_after: impl FnOnce() -> ExecutorResult<T> + Send + 'static,
 ) -> (oneshot::Receiver<Instant>, JoinHandle<ServingWitness<T>>) {
     let client = gate.client.clone();
     let view = view.as_str().to_owned();
@@ -177,7 +177,7 @@ pub(super) async fn start_managed_with_provider(
     let local = configure(Local::new(config.project_base_path.clone(), provider))
         .with_agent(&Rc::new(Provider::default()), "codex");
     let mut resources = ControllerResources::default();
-    resources.test.ledger_connection_cache_size = Some(cache_size);
+    resources.test.startup.ledger_connection_cache_size = Some(cache_size);
     Controller::start_with_resources(
         config,
         async move |_| Ok(Some(Rc::new(local) as Rc<dyn ExecutionRuntimeApi>)),
@@ -662,7 +662,7 @@ pub(super) fn assert_completed_hold(
     assert_eq!(loop_io.handle_drops_on_loop, before.handle_drops_on_loop);
 }
 
-pub(super) type ActivityReader = JoinHandle<LedgerResult<Option<ChatRunOutcome>>>;
+pub(super) type ActivityReader = JoinHandle<ExecutorResult<Option<ChatRunOutcome>>>;
 
 pub(super) async fn hold_activity_reader(
     store: Rc<TranscriptLedgerStore>,
