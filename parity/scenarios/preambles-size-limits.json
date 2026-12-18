@@ -797,7 +797,7 @@
         "path": "/api/v1/preambles",
         "json": {
           "expectedRevision": 10,
-          "id": "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
+          "id": "5eb1abe3-188b-407f-aa9d-4ca4ed065c66",
           "preamble": {
             "enabled": true,
             "title": "Enabled bundled",
@@ -816,7 +816,7 @@
         "path": "/api/v1/preambles",
         "json": {
           "expectedRevision": 10,
-          "id": "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
+          "id": "5eb1abe3-188b-407f-aa9d-4ca4ed065c66",
           "preamble": {
             "enabled": true,
             "title": "Enabled bundled",

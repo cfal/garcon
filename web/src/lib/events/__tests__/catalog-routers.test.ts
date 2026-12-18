@@ -17,10 +17,6 @@ function makeSnapshot(overrides: Partial<RemoteSettingsSnapshot> = {}): RemoteSe
 			agentCommands: {
 				enabled: true,
 				chatIdDiscovery: true,
-				sendMessage: true,
-				startAgent: true,
-				resumeAgent: true,
-				schedule: true,
 				tickets: true,
 			},
 		},

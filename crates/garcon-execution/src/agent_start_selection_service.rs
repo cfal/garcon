@@ -1,9 +1,6 @@
 use std::rc::Rc;
 
-use async_trait::async_trait;
-use garcon_chats::{
-    agent_start_controller::AgentStartSelection, registry_contracts::ChatRegistryEntry,
-};
+use garcon_chats::registry_contracts::ChatRegistryEntry;
 use garcon_contract::{
     agent_integration::{AgentDescriptor, parse_agent_settings_envelope},
     agent_settings::normalize_agent_settings,
@@ -11,7 +8,6 @@ use garcon_contract::{
     chat_modes::PermissionMode,
     execution_defaults::is_permission_mode_supported,
     executors::{ExecutorId, LOCAL_EXECUTOR_ID, effective_executor_id},
-    garcon_start_agent::GarconStartAgentCommand,
     model_catalog::ModelCatalogResponse,
     script::ScriptStartChat,
     script_permissions::{
@@ -292,51 +288,6 @@ impl AgentStartSelectionService {
     }
 }
 
-#[async_trait(?Send)]
-impl AgentStartSelection for AgentStartSelectionService {
-    async fn catalog(
-        &self,
-        agent_id: &str,
-        executor_id: &str,
-    ) -> ExecutionOperationResult<ModelCatalogResponse> {
-        self.catalog(agent_id, Some(executor_id)).await
-    }
-
-    fn resolve(
-        &self,
-        catalog: &ModelCatalogResponse,
-        command: &GarconStartAgentCommand,
-        defaults: &RemoteExecutionDefaults,
-        parent: &ChatRegistryEntry,
-    ) -> Result<ResolvedStartSelection, StartSelectionError> {
-        let catalog = serde_json::to_value(catalog).map_err(|error| {
-            StartSelectionError::new(StartSelectionErrorCode::InvalidCatalog, error.to_string())
-        })?;
-        Ok(resolve_agent_start_selection(&catalog, command, defaults, parent)?.selection)
-    }
-}
-
-pub fn resolve_agent_start_selection(
-    catalog: &Value,
-    command: &GarconStartAgentCommand,
-    defaults: &RemoteExecutionDefaults,
-    parent: &ChatRegistryEntry,
-) -> Result<DelegatedStartSelection, StartSelectionError> {
-    resolve_selection(
-        catalog,
-        DelegatedSelection {
-            agent_id: command.agent_id.as_deref(),
-            executor_id: command.executor_id.as_deref(),
-            provider_id: command.provider_id.as_deref(),
-            model: command.model.as_deref(),
-            reasoning_effort: command.reasoning_effort.as_deref(),
-            permission_mode: None,
-        },
-        defaults,
-        parent,
-    )
-}
-
 pub fn resolve_script_start_selection(
     catalog: &ModelCatalogResponse,
     command: &ScriptStartChat,
@@ -346,45 +297,15 @@ pub fn resolve_script_start_selection(
     let catalog = serde_json::to_value(catalog).map_err(|error| {
         StartSelectionError::new(StartSelectionErrorCode::InvalidCatalog, error.to_string())
     })?;
-    resolve_selection(
-        &catalog,
-        DelegatedSelection {
-            agent_id: command.agent_id.as_deref(),
-            executor_id: command.executor_id.as_deref(),
-            provider_id: command.provider_id.as_deref(),
-            model: command.model.as_deref(),
-            reasoning_effort: command.reasoning_effort.as_deref(),
-            permission_mode: command.permission_mode,
-        },
-        defaults,
-        parent,
-    )
-}
-
-struct DelegatedSelection<'a> {
-    agent_id: Option<&'a str>,
-    executor_id: Option<&'a str>,
-    provider_id: Option<&'a str>,
-    model: Option<&'a str>,
-    reasoning_effort: Option<&'a str>,
-    permission_mode: Option<PermissionMode>,
-}
-
-fn resolve_selection(
-    catalog: &Value,
-    command: DelegatedSelection<'_>,
-    defaults: &RemoteExecutionDefaults,
-    parent: &ChatRegistryEntry,
-) -> Result<DelegatedStartSelection, StartSelectionError> {
-    let agent_id = command.agent_id.unwrap_or(&parent.agent_id);
+    let agent_id = command.agent_id.as_deref().unwrap_or(&parent.agent_id);
     let inherit_agent = command.agent_id.is_none();
     let inherit_route = inherit_agent && command.provider_id.is_none();
     if inherit_route {
-        assert_inherited_route(catalog, parent)?;
+        assert_inherited_route(&catalog, parent)?;
     }
     let thinking_mode = command
         .reasoning_effort
-        .map(str::to_owned)
+        .clone()
         .or_else(|| inherit_agent.then(|| parent.thinking_mode.as_str().to_owned()));
     let requested = RequestedStartSelection {
         agent_id: agent_id.to_owned(),
@@ -392,7 +313,7 @@ fn resolve_selection(
             provider_id: OptionalNullable::from(if inherit_route {
                 parent.api_provider_id.as_deref().map(str::to_owned)
             } else {
-                command.provider_id.map(str::to_owned)
+                command.provider_id.clone()
             }),
             endpoint_id: if inherit_route {
                 parent.model_endpoint_id.as_deref().map(str::to_owned)
@@ -401,7 +322,7 @@ fn resolve_selection(
             },
             model: command
                 .model
-                .map(str::to_owned)
+                .clone()
                 .unwrap_or_else(|| parent.model.clone()),
         },
         modes: ExplicitModes {
@@ -409,7 +330,7 @@ fn resolve_selection(
             thinking_mode,
         },
     };
-    let mut selection = resolve_start_selection(catalog, Some(defaults), &requested)?;
+    let mut selection = resolve_start_selection(&catalog, Some(defaults), &requested)?;
     let model = &selection.model_selection;
     if inherit_route
         && (model.api_provider_id.as_deref() != parent.api_provider_id.as_deref()
@@ -426,7 +347,7 @@ fn resolve_selection(
         if command.reasoning_effort.is_none() {
             selection.thinking_mode = model.compatible_inherited_effort(selection.thinking_mode);
         }
-        let catalog_agent = require_catalog_agent(catalog, agent_id)?;
+        let catalog_agent = require_catalog_agent(&catalog, agent_id)?;
         let fallback = parse_agent_settings_envelope(&catalog_agent.as_value()["defaultSettings"])
             .ok_or_else(|| {
                 StartSelectionError::new(
@@ -443,7 +364,12 @@ fn resolve_selection(
     Ok(DelegatedStartSelection {
         selection,
         agent_id: agent_id.to_owned(),
-        executor_id: effective_executor_id(command.executor_id.or(parent.executor_id.as_deref())),
+        executor_id: effective_executor_id(
+            command
+                .executor_id
+                .as_deref()
+                .or(parent.executor_id.as_deref()),
+        ),
     })
 }
 

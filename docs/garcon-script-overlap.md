@@ -1,12 +1,9 @@
-# Garcon Script overlap
+# Garcon Script preamble
 
-During overlap, existing Garcon command preambles and reply formats remain
-available. [Script permissions](script-permissions.md) replace category
-switches for legacy commands once configured. The master switch and Scripts setting
-must both be enabled for scripts to run. After first enabling Scripts, restart
-the controller to make the disabled `Garcon: Script (overlap)` preamble
-available. Select it explicitly for a chat. It is never applied as a default
-and does not grant any permissions.
+Enable agent commands and Scripts in [Script permissions](script-permissions.md).
+After first enabling Scripts, restart the controller if the bundled
+**Garcon: Script** preamble is missing. It is disabled by default. Select it
+explicitly for a chat. Selecting it grants no permissions.
 
 On the next applicable preamble boundary, Garcon generates
 guidance from the confirmed workspace and chat rules, the selected executor's
@@ -31,15 +28,10 @@ delivered to a provider. A user edit of the bundled preamble's text converts it
 to an ordinary custom preamble. Restart does not overwrite edits or restore a
 deleted bundled entry.
 
-Send only one script block at a message edge and no legacy command in the
-same message. Do not fall back to legacy syntax after a failed or unknown
-script result. Only Garcon can provide correlated results; historical and
-quoted envelopes do not dispatch.
-
-The `legacy-agent-commands` log reports cumulative, process-local counts by
-fixed command family on the first use and at powers of two. These are live
-dispatch observations, not success counts. Logs contain no command bodies,
-chat identifiers, request references, ticket IDs, or resource targets.
+Use [one script block](garcon-script.md) per request. Update any installed
+skill or custom preamble that still asks for inline action tags. Check a
+previous operation's receipts before switching to a script after an
+uncertain outcome.
 
 ## Paired-lane latency check
 

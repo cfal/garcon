@@ -581,7 +581,7 @@ async fn next_rows(
 }
 
 #[tokio::test]
-async fn publishes_split_assistant_action_envelopes_intact_for_provider_neutral_extraction() {
+async fn publishes_split_retired_action_envelopes_as_ordinary_text() {
     bounded(async {
         let mut cursor = Cursor::new(None);
         let (send, mut events) = unbounded_channel();
@@ -603,21 +603,7 @@ async fn publishes_split_assistant_action_envelopes_intact_for_provider_neutral_
         let message = serde_json::to_value(&rows[0].message).unwrap();
         assert_eq!(message["type"], "assistant-message");
         assert_eq!(message["content"], content);
-        let transformed = garcon_contract::garcon_commands::extract_garcon_commands(&rows[0].message).unwrap();
-        assert!(transformed.issues.is_empty());
-        assert!(transformed.message.is_none());
-        let commands = serde_json::to_value(transformed.commands).unwrap();
-        assert_eq!(commands.as_array().unwrap().len(), 3);
-        assert_eq!(commands[0]["type"], "start-agent");
-        assert_eq!(commands[0]["agentId"], "cursor");
-        assert_eq!(commands[0]["prompt"], "Synthetic child.");
-        assert_eq!(commands[1]["type"], "resume-agent");
-        assert_eq!(commands[1]["ref"], "followup");
-        assert_eq!(commands[1]["chatId"], "1111111111111111");
-        assert_eq!(commands[1]["prompt"], "Synthetic followup.");
-        assert_eq!(commands[2]["type"], "schedule");
-        assert_eq!(commands[2]["intervalMinutes"], 5);
-        assert_eq!(commands[2]["body"], "");
+        assert!(garcon_contract::garcon_commands::extract_garcon_commands(&rows[0].message).is_none());
         let ProviderRunOutcome::Finished { final_response: Some(AgentFinalResponse::Text { text }) } = wait_for_end(&mut events).await else { panic!("missing final response") };
         assert_eq!(text, content);
     }).await;

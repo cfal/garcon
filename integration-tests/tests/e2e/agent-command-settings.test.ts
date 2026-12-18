@@ -53,18 +53,16 @@ describe('Lightpanda agent command settings', () => {
           const send = document.querySelector<HTMLButtonElement>('#send-message-enabled');
           return parent?.getAttribute('aria-checked') === 'true'
             && discovery?.getAttribute('aria-checked') === 'true'
-            && send?.getAttribute('aria-checked') === 'true';
+            && send === null;
         },
         { timeout: 20_000 },
       );
 
-      await setSwitch(fixture.page, '#send-message-enabled', false);
-      await setSwitch(fixture.page, '#start-agent-enabled', false);
-      await setSwitch(fixture.page, '#resume-agent-enabled', false);
-      await setSwitch(fixture.page, '#schedule-enabled', false);
+      await setSwitch(fixture.page, '#chat-id-discovery-enabled', false);
+      await setSwitch(fixture.page, '#tickets-enabled', false);
       await setSwitch(fixture.page, '#agent-commands-enabled', false);
       await fixture.page.waitForFunction(
-        () => document.querySelector('#send-message-enabled') === null,
+        () => document.querySelector('#chat-id-discovery-enabled') === null,
         { timeout: 20_000 },
       );
 
@@ -76,7 +74,7 @@ describe('Lightpanda agent command settings', () => {
         () => {
           const parent = document.querySelector<HTMLButtonElement>('#agent-commands-enabled');
           return parent?.getAttribute('aria-checked') === 'false'
-            && document.querySelector('#send-message-enabled') === null;
+            && document.querySelector('#chat-id-discovery-enabled') === null;
         },
         { timeout: 20_000 },
       );
@@ -88,8 +86,8 @@ describe('Lightpanda agent command settings', () => {
             '#chat-id-discovery-enabled',
           );
           const send = document.querySelector<HTMLButtonElement>('#send-message-enabled');
-          return discovery?.getAttribute('aria-checked') === 'true'
-            && send?.getAttribute('aria-checked') === 'false';
+          return discovery?.getAttribute('aria-checked') === 'false' && send === null
+            && document.querySelector('#tickets-enabled')?.getAttribute('aria-checked') === 'false';
         },
         { timeout: 20_000 },
       );
@@ -99,12 +97,8 @@ describe('Lightpanda agent command settings', () => {
       );
       expect(settings.features.agentCommands).toEqual({
         enabled: true,
-        chatIdDiscovery: true,
-        sendMessage: false,
-        startAgent: false,
-        resumeAgent: false,
-        schedule: false,
-        tickets: true,
+        chatIdDiscovery: false,
+        tickets: false,
       });
       fixture.assertNoBrowserErrors();
     });

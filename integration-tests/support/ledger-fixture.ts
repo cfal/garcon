@@ -1,3 +1,4 @@
+import { parseTranscriptNoticeDetail } from '../../contract/transcript-notice-details.js';
 import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, statSync } from 'node:fs';
@@ -206,13 +207,13 @@ export function ledgerRowsToTranscriptMessages(rows: readonly LedgerRow[]): Tran
         break;
       case 'notice': {
         const { detail, at } = row;
-        if (detail.type === 'agent-schedule-request') return [];
+        if (detail.type === 'agent-schedule-request' || detail.type === 'script-request') return [];
         if (isCliRowDetail(detail)) {
           message = new CliRowMessage(at, row.message, detail.presentation, detail.format,
             detail.title ?? undefined, detail.disclosure);
-        } else if (detail.type === 'agent-schedule-outcome') {
-          const { nativeResultInput: _native, title, ...publicDetail } = detail;
-          const outcome = parseAgentCommandOutcome(publicDetail);
+        } else if (detail.type === 'agent-schedule-outcome' || detail.type === 'script-outcome') {
+          const { nativeResultInput: _native, ticketSource: _ticketSource, title, ...publicDetail } = detail;
+          const outcome = detail.type === 'script-outcome' ? parseTranscriptNoticeDetail(publicDetail) : parseAgentCommandOutcome(publicDetail);
           assert(outcome, 'Invalid SQLite schedule outcome');
           message = new TranscriptNoticeMessage(at, row.message, outcome, typeof title === 'string' ? title : undefined);
         } else {

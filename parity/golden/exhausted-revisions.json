@@ -7171,10 +7171,6 @@
                 "agentCommands": {
                   "chatIdDiscovery": true,
                   "enabled": true,
-                  "resumeAgent": true,
-                  "schedule": true,
-                  "sendMessage": true,
-                  "startAgent": true,
                   "tickets": true
                 },
                 "transcriptSearch": {

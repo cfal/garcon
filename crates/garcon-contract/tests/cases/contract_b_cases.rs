@@ -86,7 +86,6 @@ fn garcon_commands_recordings() {
             Ok(json!({
                 "message": output.message.map(|message| instance_record("AssistantMessage", message)),
                 "commands": serialized_record(output.commands),
-                "issues": serialized_record(output.issues),
             }))
         }
         "garconMessageContent" => {
@@ -122,23 +121,11 @@ fn garcon_commands_keeps_unicode_prose_and_extracts_trailing_commands_in_documen
         questions: None,
     });
     let output = extract_garcon_commands(&message).unwrap();
-    assert_eq!(output.message.as_ref().unwrap().content, "\u{1f600} answer");
-    assert!(output.issues.is_empty());
-    let [
-        GarconEdgeCommand::SendMessage {
-            recipients,
-            hide_sender,
-            body,
-        },
-        GarconEdgeCommand::GetChatId,
-    ] = output.commands.as_slice()
-    else {
-        panic!("expected an ordered send and chat ID query");
-    };
-    assert_eq!(recipients.len(), 1);
-    assert!(!hide_sender);
-    assert_eq!(body, "message");
-
+    assert_eq!(
+        output.message.as_ref().unwrap().content,
+        "\u{1f600} answer \r\n<garcon-send-message to=\"1787974832309199, 1787974832309199\" hide-sender=\"false\">\r\nmessage\r\n</garcon-send-message>"
+    );
+    assert_eq!(output.commands, [GarconEdgeCommand::GetChatId]);
     let expected = bun_stdout(
         r#"import { extractGarconCommands } from "./contract/garcon-commands.ts";
            console.log(JSON.stringify(extractGarconCommands(JSON.parse(process.argv[1]))));"#,
@@ -156,13 +143,8 @@ fn garcon_commands_keeps_an_unclosed_envelope_opaque() {
         timestamp: "now".into(),
         content: content.into(),
         questions: None,
-    }))
-    .unwrap();
-    assert_eq!(result.message.unwrap().content, content);
-    assert!(result.commands.is_empty());
-    assert_eq!(result.issues.len(), 1);
-    assert_eq!(result.issues[0].command.as_str(), "send-message");
-    assert_eq!(result.issues[0].edge, GarconCommandIssueEdge::Trailing);
+    }));
+    assert!(result.is_none());
 }
 
 #[test]
@@ -173,19 +155,15 @@ fn garcon_commands_preserves_a_large_comparison_heavy_remainder() {
     let prose = "Compare a<b. It doesn't work. ".repeat(64_000);
     let result = extract_garcon_commands(&ChatMessage::Assistant(AssistantMessage {
         timestamp: "now".into(),
-        content: format!("{command}\n{prose}\n{command}"),
+        content: format!("{command}\n{prose}\n{command}\n<garcon-get-chat-id />"),
         questions: None,
     }))
     .unwrap();
-    assert!(matches!(
-        result.commands.as_slice(),
-        [
-            GarconEdgeCommand::StartAgent(_),
-            GarconEdgeCommand::StartAgent(_)
-        ]
-    ));
-    assert!(result.issues.is_empty());
-    assert_eq!(result.message.unwrap().content, prose.trim_end());
+    assert_eq!(result.commands, [GarconEdgeCommand::GetChatId]);
+    assert_eq!(
+        result.message.unwrap().content,
+        format!("{command}\n{prose}\n{command}")
+    );
 }
 
 #[test]
@@ -852,104 +830,11 @@ fn ws_revision_invalidation_recordings() {
 }
 
 #[test]
-fn garcon_start_agent_recordings() {
-    use garcon_contract::garcon_start_agent::parse_garcon_start_agent;
-    assert_recording("garcon-start-agent", |function, args| match function {
-        "parseGarconStartAgent" => Ok(json!(parse_garcon_start_agent(required_text(
-            function,
-            args.first()
-        )?))),
-        _ => Err(CaseError::unhandled(function)),
-    });
-}
-
-#[test]
-fn garcon_start_agent_preserves_literal_body_and_requires_a_model_for_explicit_selection() {
-    use garcon_contract::garcon_start_agent::{
-        GARCON_START_PROMPT_MAX_BYTES, parse_garcon_start_agent,
-    };
-    let command = |selection, body: &str| {
-        format!("<garcon-start-agent ref=\"run\" {selection}>\n{body}\n</garcon-start-agent>")
-    };
-    let body = "  A &amp; B < C\n";
-    let parsed =
-        parse_garcon_start_agent(&command(r#"provider="A &amp; B" model="demo""#, body)).unwrap();
-    assert_eq!(parsed.provider_id.as_deref(), Some("A & B"));
-    assert_eq!(parsed.prompt, body);
-    assert!(parsed.executor_id.is_none());
-    assert!(parse_garcon_start_agent(&command(r#"provider="demo""#, body)).is_none());
-    let allowed = "x".repeat(GARCON_START_PROMPT_MAX_BYTES);
-    assert!(parse_garcon_start_agent(&command("", &allowed)).is_some());
-    assert!(parse_garcon_start_agent(&command("", &(allowed + "x"))).is_none());
-}
-
-#[test]
-fn garcon_resume_agent_recordings() {
-    use garcon_contract::garcon_resume_agent::parse_garcon_resume_agent;
-    assert_recording("garcon-resume-agent", |function, args| match function {
-        "parseGarconResumeAgent" => Ok(json!(parse_garcon_resume_agent(required_text(
-            function,
-            args.first()
-        )?))),
-        _ => Err(CaseError::unhandled(function)),
-    });
-}
-
-#[test]
-fn garcon_resume_agent_keeps_nested_commands_in_literal_prompt() {
-    use garcon_contract::garcon_resume_agent::parse_garcon_resume_agent;
-    let nested = r#"<garcon-stop-agent chat-id="1000000000000001" />"#;
-    let input = format!(
-        "<garcon-resume-agent ref=\"sample\" chat-id=\"1000000000000001\">\n{nested}\n</garcon-resume-agent>"
-    );
-    let parsed = parse_garcon_resume_agent(&input).unwrap();
-    assert_eq!(parsed.prompt, nested);
-    assert!(!parsed.request.asynchronous);
-    assert!(
-        parse_garcon_resume_agent(&input.replace(r#"ref="sample""#, r#"ref="sample" fork="true""#))
-            .is_none()
-    );
-}
-
-#[test]
-fn garcon_stop_agent_recordings() {
-    use garcon_contract::garcon_stop_agent::parse_garcon_stop_agent;
-    assert_recording("garcon-stop-agent", |function, args| match function {
-        "parseGarconStopAgent" => Ok(json!(parse_garcon_stop_agent(required_text(
-            function,
-            args.first()
-        )?))),
-        _ => Err(CaseError::unhandled(function)),
-    });
-}
-
-#[test]
-fn garcon_stop_agent_requires_a_self_closing_command_and_exact_remove_flag() {
-    use garcon_contract::garcon_stop_agent::parse_garcon_stop_agent;
-    let command =
-        |attribute| format!("<garcon-stop-agent chat-id=\"2000000000000000\" {attribute}/>");
-    assert!(!parse_garcon_stop_agent(&command("")).unwrap().remove);
-    assert!(
-        parse_garcon_stop_agent(&command(r#"remove="true""#))
-            .unwrap()
-            .remove
-    );
-    assert!(parse_garcon_stop_agent(&command(r#"remove="True""#)).is_none());
-    assert!(
-        parse_garcon_stop_agent(
-            r#"<garcon-stop-agent chat-id="2000000000000000"></garcon-stop-agent>"#
-        )
-        .is_none()
-    );
-}
-
-#[test]
 fn garcon_schedule_recordings() {
     use garcon_contract::garcon_schedule::*;
     assert_recording("garcon-schedule", |function, args| {
         let input = required_text(function, args.first())?;
         Ok(match function {
-            "parseGarconSchedule" => serialized_record(parse_garcon_schedule(input)),
             "parseGarconScheduleInstant" => json!(parse_garcon_schedule_instant(input)),
             "garconScheduleActionContent" => json!(garcon_schedule_action_content(input)),
             "parseGarconScheduleAction" => json!(parse_garcon_schedule_action(input)),
@@ -962,14 +847,23 @@ fn garcon_schedule_recordings() {
 #[test]
 fn garcon_schedule_applies_the_offset_before_comparing_inclusive_ends() {
     use garcon_contract::garcon_schedule::*;
-    let input = r#"<garcon-schedule at="2030-01-02T09:00:00+02:00" every="1m" until="2030-01-02T07:00:00Z" />"#;
-    let schedule = parse_garcon_schedule(input).unwrap();
+    let schedule = |until| {
+        parse_garcon_schedule_fields(
+            None,
+            Some("2030-01-02T09:00:00+02:00"),
+            Some("1m"),
+            Some(until),
+            None,
+            "",
+        )
+    };
+    assert!(schedule("2030-01-02T06:59:00Z").is_none());
+    let schedule = schedule("2030-01-02T07:00:00Z").unwrap();
     assert_eq!(schedule.interval_minutes, Some(1));
     assert_eq!(
         schedule.end_at_utc.as_deref(),
         Some("2030-01-02T07:00:00.000Z")
     );
-    assert!(parse_garcon_schedule(&input.replace("07:00:00Z", "06:59:00Z")).is_none());
     assert!(parse_garcon_schedule_instant("2030-02-29T00:00:00Z").is_none());
     assert!(parse_garcon_schedule_instant("0000-01-01T00:00:00+00:01").is_none());
 }
@@ -1017,16 +911,13 @@ fn garcon_command_envelope_recordings() {
             }
             "decodeGarconXmlText" => json!(decode_garcon_xml_text(content)),
             "escapeGarconXmlText" => json!(escape_garcon_xml_text(content)),
-            "parseGarconCommandEnvelope"
-            | "parseGarconXmlEnvelope"
-            | "parseGarconPromptEnvelope" => {
+            "parseGarconCommandEnvelope" | "parseGarconXmlEnvelope" => {
                 let name = required_text(function, args.get(1))?;
                 let allowed: Vec<String> = typed_argument(function, args.get(2))?;
                 json!(match function {
                     "parseGarconCommandEnvelope" =>
                         parse_garcon_command_envelope(content, name, &allowed),
-                    "parseGarconXmlEnvelope" => parse_garcon_xml_envelope(content, name, &allowed),
-                    _ => parse_garcon_prompt_envelope(content, name, &allowed),
+                    _ => parse_garcon_xml_envelope(content, name, &allowed),
                 })
             }
             _ => return Err(CaseError::unhandled(function)),
@@ -1081,45 +972,6 @@ fn garcon_envelope_scanner_preserves_cache_boundaries_and_deep_nesting() {
 }
 
 #[test]
-fn garcon_ticket_command_recordings() {
-    use garcon_contract::garcon_ticket_command::*;
-    assert_recording("garcon-ticket-command", |function, args| {
-        Ok(match function {
-            "isTicketReadAction" => json!(is_ticket_read_action(
-                unknown(function, args.first())?.as_ref()
-            )),
-            "isTicketReadCommand" => json!(is_ticket_read_command(
-                unknown(function, args.first())?.as_ref()
-            )),
-            "parseGarconTicketCommand" => json!(parse_garcon_ticket_command(required_text(
-                function,
-                args.first()
-            )?)),
-            _ => return Err(CaseError::unhandled(function)),
-        })
-    });
-}
-
-#[test]
-fn garcon_ticket_command_decodes_entities_once_and_requires_mutation_correlation() {
-    use garcon_contract::garcon_ticket_command::GarconTicketCommand;
-    use garcon_contract::{
-        garcon_ticket_command::parse_garcon_ticket_command, ticket_commands::TicketMutationPayload,
-    };
-    let command = r#"<garcon-ticket-comment ref="comment" ticket-id="G-1">Synthetic &lt;text&gt; &amp; &amp;lt;</garcon-ticket-comment>"#;
-    let Some(GarconTicketCommand::Mutation(parsed)) = parse_garcon_ticket_command(command) else {
-        panic!("expected mutation");
-    };
-    assert_eq!(parsed.reference, "comment");
-    let TicketMutationPayload::Comment { body, .. } = parsed.payload else {
-        panic!("expected comment");
-    };
-    assert_eq!(body, "Synthetic <text> & &lt;");
-    assert!(parse_garcon_ticket_command(&command.replace(r#" ref="comment""#, "")).is_none());
-    assert!(parse_garcon_ticket_command("<garcon-ticket-list />").is_some());
-}
-
-#[test]
 fn garcon_agent_result_recordings() {
     use garcon_contract::garcon_agent_result::*;
     assert_recording("garcon-agent-result", |function, args| {
@@ -1157,6 +1009,17 @@ fn synthetic_agent_result() -> Value {
         "requestOrdinal":1,"status":"completed","chatId":"1000000000000001",
         "output":{"availability":"available","completeness":"complete","text":"Exact &lt; <body>\r"}
     })
+}
+
+#[test]
+fn garcon_agent_results_require_valid_references_and_boolean_async_flags() {
+    use garcon_contract::garcon_agent_result::parse_agent_child_outcome;
+    let mut detail = synthetic_agent_result();
+    detail["ref"] = json!("_invalid");
+    assert!(parse_agent_child_outcome(&detail).is_none());
+    detail["ref"] = json!("sample");
+    detail["async"] = json!("false");
+    assert!(parse_agent_child_outcome(&detail).is_none());
 }
 
 #[test]
@@ -1271,6 +1134,25 @@ fn garcon_ticket_result_recordings() {
             _ => Err(CaseError::unhandled(function)),
         }
     });
+}
+
+#[test]
+fn garcon_ticket_results_allow_missing_references_only_for_reads() {
+    use garcon_contract::garcon_ticket_result::parse_ticket_command_result;
+    let mut result = json!({
+        "command":"list","requestViewId":"00000000-0000-4000-8000-000000000001",
+        "requestOrdinal":1,"status":"error","errorCode":"TICKET_NOT_FOUND","message":"Not found."
+    });
+    assert!(parse_ticket_command_result(&result).is_ok());
+    result["ticketId"] = json!("G-1");
+    for command in ["read", "history"] {
+        result["command"] = json!(command);
+        assert!(parse_ticket_command_result(&result).is_ok());
+    }
+    result["command"] = json!("update");
+    assert!(parse_ticket_command_result(&result).is_err());
+    result["ref"] = json!("sample");
+    assert!(parse_ticket_command_result(&result).is_ok());
 }
 
 #[test]
@@ -1791,17 +1673,6 @@ fn garcon_command_text_recordings() {
             function,
             args.first()
         )?))),
-        _ => Err(CaseError::unhandled(function)),
-    });
-}
-
-#[test]
-fn garcon_agent_request_recordings() {
-    use garcon_contract::garcon_agent_request::parse_garcon_agent_request_options;
-    assert_recording("garcon-agent-request", |function, args| match function {
-        "parseGarconAgentRequestOptions" => Ok(json!(parse_garcon_agent_request_options(
-            unknown(function, args.first())?.as_ref()
-        ))),
         _ => Err(CaseError::unhandled(function)),
     });
 }

@@ -47,7 +47,7 @@ async fn register(gate: &Gate<'_>, chat: &str) {
     registry.flush().await.unwrap();
 }
 
-async fn seed(gate: &Gate<'_>, chat: &str, ticket: Option<&str>) -> TranscriptViewId {
+async fn seed(gate: &Gate<'_>, chat: &str, with_outcome: bool) -> TranscriptViewId {
     register(gate, chat).await;
     let key = gate.store.capture_chat_key(chat).unwrap();
     let _pin = gate.store.ensure_open_pinned(&key).await.unwrap();
@@ -63,7 +63,7 @@ async fn seed(gate: &Gate<'_>, chat: &str, ticket: Option<&str>) -> TranscriptVi
         )
         .unwrap()
         .view_id;
-    if let Some(ticket) = ticket {
+    if with_outcome {
         let notice = |message: &str, detail: Value| LedgerRowDraft {
             at: AT.into(),
             provider_meta: None,
@@ -72,14 +72,23 @@ async fn seed(gate: &Gate<'_>, chat: &str, ticket: Option<&str>) -> TranscriptVi
                 detail: garcon_ledger::contracts::LedgerNoticeDetail::Other(detail.into()),
             },
         };
-        gate.store.append(chat, &view, &[
-            notice("Synthetic ticket source", json!({"type": "text"})),
-            notice("Synthetic ticket outcome", json!({
-                "type": "ticket-command-outcome", "command": "create", "ref": "synthetic",
-                "status": "ok", "ticketId": ticket, "revision": 1,
-                "requestViewId": view.as_str(), "requestOrdinal": 1,
-            })),
-        ]).unwrap();
+        gate.store
+            .append(
+                chat,
+                &view,
+                &[
+                    notice("Synthetic ticket source", json!({"type": "text"})),
+                    notice(
+                        "Synthetic ticket outcome",
+                        json!({
+                            "type": "script-outcome", "effectCount": 1,
+                            "status": "ok", "ticketSource": true,
+                            "requestViewId": view.as_str(), "requestOrdinal": 1,
+                        }),
+                    ),
+                ],
+            )
+            .unwrap();
     }
     view
 }
@@ -93,7 +102,7 @@ pub(super) async fn capture(
     healthy: &TranscriptViewId,
     capture: &mut LifecycleCapture,
 ) {
-    let target = seed(gate, CAPTURE_TARGET, Some("G-1")).await;
+    let target = seed(gate, CAPTURE_TARGET, true).await;
     cold_lookup_trials(gate, healthy, CAPTURE_TARGET, &target, |trial| {
         capture.save_trial(trial);
     })
@@ -214,7 +223,7 @@ async fn check_retired_lookup(gate: &Gate<'_>, target: &TranscriptViewId) {
     release.send(()).unwrap();
     timeout(WAIT, deleting).await.unwrap().unwrap();
     assert!(!gate.database(TARGET).parent().unwrap().exists());
-    let successor = seed(gate, TARGET, Some("G-2")).await;
+    let successor = seed(gate, TARGET, true).await;
     assert_ne!(*target, successor);
     assert!(key != gate.store.capture_chat_key(TARGET).unwrap());
     let (status, result) = timeout(WAIT, driver).await.unwrap().unwrap();
@@ -237,8 +246,8 @@ async fn held_existing_ticket_lookup_serves_other_chats_and_cannot_follow_recrea
             let _marker = recorder.mark_controller_loop();
             let controller = start_managed_controller(root.path(), 10).await;
             let gate = serving_gate(&controller, root.path()).await;
-            let healthy = seed(&gate, HEALTHY_CHAT, None).await;
-            let target = seed(&gate, TARGET, Some("G-1")).await;
+            let healthy = seed(&gate, HEALTHY_CHAT, false).await;
+            let target = seed(&gate, TARGET, true).await;
             register(&gate, MISSING).await;
             let url = ticket_url(MISSING, target.as_str());
             let missing = gate.client.request("GET", &url, Value::Null).await;
@@ -344,10 +353,7 @@ async fn open_managed_reply_fixture() -> Fixture {
 }
 
 #[tokio::test]
-async fn delayed_ticket_reply_and_its_fanout_survive_source_eviction_after_finished() {
-    use futures::FutureExt;
-    use garcon_contract::tickets::{TicketProjectDefault, TicketProjectKind};
-
+async fn delayed_control_receipt_and_its_fanout_survive_source_eviction_after_finished() {
     LocalSet::new()
         .run_until(async {
             timeout(WAIT, async {
@@ -357,16 +363,18 @@ async fn delayed_ticket_reply_and_its_fanout_survive_source_eviction_after_finis
                     "type": "chat-subscribe", "chatId": CHAT, "clientRequestId": "delayed-reply",
                     "transcriptViewId": fixture.view.as_str(), "afterOrdinal": 1,
                 })).await;
-                let subscribed = browser.next_matching(&["chat-subscribed", "client-request-error"]).await;
+                let subscribed = browser
+                    .next_matching(&["chat-subscribed", "client-request-error"])
+                    .await;
                 assert_eq!(subscribed["type"], "chat-subscribed", "{subscribed}");
 
                 let (turn, finish) = start_held_run(&fixture).await;
                 finish.send(()).unwrap();
                 let mut terminal_ordinal = None;
                 loop {
-                    let event = browser.next_matching(&[
-                        "chat-messages", "agent-run-finished", "agent-run-failed",
-                    ]).await;
+                    let event = browser
+                        .next_matching(&["chat-messages", "agent-run-finished", "agent-run-failed"])
+                        .await;
                     if event["chatId"] != CHAT || event["turnId"] != turn {
                         continue;
                     }
@@ -374,67 +382,94 @@ async fn delayed_ticket_reply_and_its_fanout_survive_source_eviction_after_finis
                         terminal_ordinal = event["lastOrdinal"].as_u64();
                     } else {
                         assert_eq!(event["type"], "agent-run-finished");
-                        assert!(terminal_ordinal.is_some(), "Finished preceded its terminal row");
+                        assert!(
+                            terminal_ordinal.is_some(),
+                            "Finished preceded its terminal row"
+                        );
                         break;
                     }
                 }
                 let terminal_ordinal = terminal_ordinal.unwrap();
                 fixture.ledger.close_producer(CHAT).unwrap();
 
-                let (entered, entering) = oneshot::channel();
-                let (release, result) = oneshot::channel();
-                let hook = Cell::new(Some((entered, result)));
-                fixture.provider.ticket_default.replace(Some(Rc::new(move |_, _| {
-                    let (entered, result) = hook.take().expect("one project resolution");
-                    async move {
-                        entered.send(()).unwrap();
-                        Ok(result.await?)
-                    }.boxed_local()
-                })));
-                fixture.publish(r#"<garcon-ticket-create ref="after-finished">{"title":"Synthetic delayed ticket"}</garcon-ticket-create>"#);
-                entering.await.unwrap();
+                let input = StoredControlInput {
+                    content: "Synthetic delayed message".into(),
+                    transcript_view_id: fixture.view.to_string(),
+                    created_at: AT.into(),
+                    receipt: Some(received_message_receipt()),
+                };
                 let key = fixture.store.capture_chat_key(CHAT).unwrap();
                 fixture.store.evict_if_idle(&key).await.unwrap();
-                assert!(matches!(
-                    fixture.store.pin_installed(&key),
-                    Err(PinInstalledError::Admission(LedgerAdmissionError::NotInstalled))
-                ), "The source must be physically evicted before releasing the reply.");
-                release.send(TicketProjectDefault {
-                    project: "Synthetic fixture project".into(),
-                    kind: TicketProjectKind::Folder,
-                }).unwrap();
+                assert!(
+                    matches!(
+                        fixture.store.pin_installed(&key),
+                        Err(PinInstalledError::Admission(
+                            LedgerAdmissionError::NotInstalled
+                        ))
+                    ),
+                    "The source must be physically evicted before releasing the reply."
+                );
+                let signal = CancellationToken::new();
+                fixture
+                    .execution()
+                    .deliver_server_control_input(CHAT, input, control_signal(&signal))
+                    .await
+                    .unwrap();
 
                 let outcome = loop {
                     let frame = browser.next_matching(&["chat-messages"]).await;
-                    if frame["chatId"] != CHAT || frame["transcriptViewId"] != fixture.view.as_str() {
+                    if frame["chatId"] != CHAT || frame["transcriptViewId"] != fixture.view.as_str()
+                    {
                         continue;
                     }
-                    if let Some(outcome) = frame["messages"].as_array().unwrap().iter()
-                        .find(|row| row["message"]["detail"]["type"] == "ticket-command-outcome")
+                    if let Some(outcome) =
+                        frame["messages"].as_array().unwrap().iter().find(|row| {
+                            row["message"]["detail"]["type"] == "inter-agent-message-received"
+                        })
                     {
-                        let detail = &outcome["message"]["detail"];
-                        assert_eq!(detail["ref"], "after-finished");
-                        assert_eq!(detail["status"], "ok");
                         break outcome["ordinal"].as_u64().unwrap();
                     }
                 };
                 assert!(terminal_ordinal < outcome);
-                let response = fixture.http("GET", &format!(
-                    "messages?chatId={CHAT}&transcriptViewId={}&limit=20", fixture.view.as_str()
-                ), Value::Null).await;
+                let response = fixture
+                    .http(
+                        "GET",
+                        &format!(
+                            "messages?chatId={CHAT}&transcriptViewId={}&limit=20",
+                            fixture.view.as_str()
+                        ),
+                        Value::Null,
+                    )
+                    .await;
                 assert_eq!(response.0, 200, "{}", response.2);
                 assert_eq!(response.2["transcriptViewId"], fixture.view.as_str());
-                let pin = fixture.store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                let pin = fixture
+                    .store
+                    .probe_existing_pinned(&key)
+                    .await
+                    .unwrap()
+                    .unwrap();
                 let rows = fixture.store.current_rows(CHAT).unwrap();
                 assert!(matches!(
-                    rows.iter().find(|row| row.ordinal == terminal_ordinal).unwrap().data,
-                    LedgerRowData::RunEnded { outcome: RunOutcome::Finished, .. }
+                    rows.iter()
+                        .find(|row| row.ordinal == terminal_ordinal)
+                        .unwrap()
+                        .data,
+                    LedgerRowData::RunEnded {
+                        outcome: RunOutcome::Finished,
+                        ..
+                    }
                 ));
                 let row = rows.iter().find(|row| row.ordinal == outcome).unwrap();
-                assert_eq!(notice_value(row).unwrap()["ref"], "after-finished");
+                assert_eq!(
+                    notice_value(row).unwrap()["type"],
+                    "inter-agent-message-received"
+                );
                 drop(pin);
                 fixture.close().await;
-            }).await.expect("Delayed reply or ordered terminal publication did not finish.");
+            })
+            .await
+            .expect("Delayed reply or ordered terminal publication did not finish.");
         })
         .await;
 }

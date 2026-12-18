@@ -10,8 +10,8 @@ use garcon_contract::{
     error_codes::ErrorCode,
     script_permissions::{
         ChatScriptPolicySnapshot, DecideScriptApprovalRequest, ExecutorScriptLimits,
-        ExecutorScriptPolicySnapshot, RevokeScriptGrantRequest, ScriptTurnProfile,
-        SetChatScriptPermissionsRequest, SetExecutorScriptPermissionsRequest,
+        ExecutorScriptPolicySnapshot, RevokeScriptGrantRequest, ScriptPermissionKey,
+        ScriptTurnProfile, SetChatScriptPermissionsRequest, SetExecutorScriptPermissionsRequest,
         SetWorkspaceScriptPermissionsRequest, WorkspaceScriptPolicySnapshot, resolve_script_policy,
     },
 };
@@ -219,7 +219,6 @@ impl ScriptPermissionService {
             executor_id: chat.executor_id.clone(),
             turn_id: String::new(),
             profile: ScriptTurnProfile::Interactive,
-            legacy: !workspace.uses_legacy_categories_for(chat.script_permissions.mode()),
         };
         let policy = self
             .authority
@@ -288,13 +287,20 @@ impl Authority {
             return None;
         }
         let executor_generation = format!("{}:{executor_generation}", instance.unwrap_or_default());
-        let effective = resolve_script_policy(
-            workspace.master_enabled && (workspace.scripts_enabled || origin.legacy),
-            &workspace.script_defaults,
-            &chat.script_permissions,
-            limits,
-            origin.profile,
-        );
+        let resolve = |enabled| {
+            resolve_script_policy(
+                enabled,
+                &workspace.script_defaults,
+                &chat.script_permissions,
+                limits,
+                origin.profile,
+            )
+        };
+        let mut effective = resolve(workspace.master_enabled && workspace.scripts_enabled);
+        if !for_execution && workspace.master_enabled && !workspace.scripts_enabled {
+            let key = ScriptPermissionKey::ChatId;
+            effective.insert(key, resolve(true)[&key]);
+        }
         Some(CurrentScriptPolicy {
             stamp: ScriptPolicyStamp {
                 workspace_generation: self.settings.script_authority_generation()?,

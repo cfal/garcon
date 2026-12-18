@@ -4,9 +4,7 @@ use garcon_js::{Number, parse_iso_timestamp, to_iso_string, trim, utf16};
 use regex::Regex;
 use serde::Serialize;
 
-use crate::garcon_command_envelope::{
-    decode_garcon_xml_text, escape_garcon_xml_text, parse_garcon_command_envelope,
-};
+use crate::garcon_command_envelope::{decode_garcon_xml_text, escape_garcon_xml_text};
 use crate::garcon_command_text::normalize_garcon_command_body;
 use crate::schedule_duration::{parse_schedule_duration, parse_schedule_interval};
 use crate::scheduled_prompts::{
@@ -14,7 +12,6 @@ use crate::scheduled_prompts::{
     ScheduledPromptBusyBehavior, scheduled_prompt_fits_rendered_limit,
 };
 
-pub(crate) const GARCON_SCHEDULE_NAME: &str = "garcon-schedule";
 const ACTION_OPEN: &str = "<garcon-schedule-action>";
 const ACTION_CLOSE: &str = "</garcon-schedule-action>";
 const EMPTY_ACTION: &str = "<garcon-schedule-action />";
@@ -26,17 +23,8 @@ static MINUTE_INSTANT: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid ASCII instant syntax")
 });
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum ScheduleTag {
-    Schedule,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GarconScheduleCommand {
-    #[serde(rename = "type")]
-    kind: ScheduleTag,
     pub first_run: ScheduleForChatFirstRun,
     pub interval_minutes: Option<u64>,
     pub end_at_utc: Option<String>,
@@ -63,23 +51,6 @@ pub fn parse_garcon_schedule_instant(value: &str) -> Option<String> {
     };
     let instant = to_iso_string(wall_ms - offset * 60_000).ok()?;
     (!instant.starts_with(['+', '-'])).then_some(instant)
-}
-
-pub fn parse_garcon_schedule(content: &str) -> Option<GarconScheduleCommand> {
-    let envelope = parse_garcon_command_envelope(
-        content,
-        GARCON_SCHEDULE_NAME,
-        &["in", "at", "every", "until", "busy"],
-    )?;
-    let a = &envelope.attributes;
-    parse_garcon_schedule_fields(
-        a.get("in").map(String::as_str),
-        a.get("at").map(String::as_str),
-        a.get("every").map(String::as_str),
-        a.get("until").map(String::as_str),
-        a.get("busy").map(String::as_str),
-        &envelope.body,
-    )
 }
 
 pub fn parse_garcon_schedule_fields(
@@ -125,7 +96,6 @@ pub fn parse_garcon_schedule_fields(
         return None;
     }
     Some(GarconScheduleCommand {
-        kind: ScheduleTag::Schedule,
         first_run,
         interval_minutes,
         end_at_utc,

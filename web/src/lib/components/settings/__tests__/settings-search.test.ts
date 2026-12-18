@@ -4,6 +4,17 @@ import { TYPOGRAPHY_SURFACES, type TypographySurface } from '$lib/theme/typograp
 import { searchSettings, settingsSearchEntries } from '../settings-search';
 
 describe('settings search', () => {
+	it('lists script defaults and ticket access without retired command switches', () => {
+		const labels = settingsSearchEntries().filter((entry) => entry.tab === 'general').map((entry) => entry.label);
+		expect(labels).toContain('Script defaults');
+		expect(labels).toContain('Enable scripts');
+		expect(labels).toContain('Allow agent ticket changes');
+		expect(labels).not.toContain('Enable send message');
+		expect(labels).not.toContain('Enable start agent');
+		expect(labels).not.toContain('Enable child lifecycle commands');
+		expect(labels).not.toContain('Enable scheduling');
+	});
+
 	it('omits inactivity controls owned by the sidebar display dialog', () => {
 		expect(searchSettings(settingsSearchEntries(), 'inactivity')).toEqual([]);
 	});

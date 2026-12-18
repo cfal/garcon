@@ -3,6 +3,17 @@
     "catalog": {
       "agents": [{
         "id": "test",
+        "label": "Test",
+        "kind": "agent",
+        "supportsCompact": false,
+        "supportsFork": false,
+        "supportsForkAtMessage": false,
+        "supportsForkWhileRunning": false,
+        "supportsUpdateProjectPath": false,
+        "supportsSteering": false,
+        "supportsImages": false,
+        "authLoginSupported": false,
+        "settings": [],
         "executionPolicy": "conversation",
         "selectionLabel": "Model",
         "inputFormatByModel": {},
@@ -24,9 +35,12 @@
       "apiProviders": [{
         "id": "provider",
         "label": "Example Proxy",
+        "revision": 1,
+        "createdAt": "2030-01-01T00:00:00.000Z",
+        "updatedAt": "2030-01-01T00:00:00.000Z",
         "endpoints": [
-          { "id": "east", "protocol": "openai-compatible" },
-          { "id": "west", "protocol": "openai-compatible" }
+          { "id": "east", "protocol": "openai-compatible", "baseUrl": "https://synthetic.invalid", "defaultModel": "first", "models": [], "supportsImages": false, "hasApiKey": false },
+          { "id": "west", "protocol": "openai-compatible", "baseUrl": "https://synthetic.invalid", "defaultModel": "first", "models": [], "supportsImages": false, "hasApiKey": false }
         ]
       }]
     }

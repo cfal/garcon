@@ -130,7 +130,7 @@ of the behavior, not the binary that hosts it:
 
 - `garcon-controller` composes the controller and owns startup and shutdown.
   `garcon-http` owns HTTP and browser WebSocket delivery. `garcon-execution`
-  owns chat execution, scheduling, ticket commands, fork and handoff.
+  owns chat execution, scheduling, ticket project resolution, fork and handoff.
   `garcon-remote-client` owns the controller-side executor directory, link
   lifecycle and continuity, and reverse CLI dispatch.
 - `garcon-ledger` owns authoritative per-chat transcript rows.

@@ -7,8 +7,8 @@ use garcon_chats::{
         AgentCommandNotice, AgentCommandNotices, ServerControlDisposition, ServerControlInput,
     },
     inter_agent_message_controller::{
-        CheckedMessage, CheckedMessageGuards, CheckedMessageOrigin, InterAgentControlOffer,
-        InterAgentMessageAdoption, InterAgentMessageController, InterAgentMessageControllerOptions,
+        CheckedMessage, CheckedMessageGuards, CheckedMessageOrigin, InterAgentMessageAdoption,
+        InterAgentMessageController, InterAgentMessageControllerOptions,
         InterAgentMessageExecution, WorkflowMessageCheck,
     },
 };
@@ -94,13 +94,6 @@ async fn checked_send_queues_immediately_on_a_long_turn_or_manual_pause() {
             let sending = async {
                 ports.launched.notified().await;
                 let signal = CancellationToken::new();
-                if scenario == "checked-not-steerable" {
-                    assert!(matches!(
-                        adapter.offer_server_control_input(CHAT, input(), &signal, 1000.0)
-                            .await.unwrap(),
-                        InterAgentControlOffer::AfterTurn(_)
-                    ));
-                }
                 let disposition = tokio::time::timeout(Duration::from_secs(1),
                     adapter.offer_checked_message(CHAT, input(), &signal, 1000.0,
                         CheckedMessageGuards { admission: Rc::new(|| true), workflow: None }))
@@ -276,7 +269,7 @@ async fn guarded_queue_survives_admission_end_but_not_workflow_stop_or_target_ch
 }
 
 #[tokio::test]
-async fn legacy_offer_exposes_unknown_steer_as_domain_error_without_queueing() {
+async fn checked_offer_exposes_unknown_steer_as_domain_error_without_queueing() {
     LocalSet::new()
         .run_until(async {
             let (execution, ports) = fixture("checked-unknown");
@@ -285,7 +278,16 @@ async fn legacy_offer_exposes_unknown_steer_as_domain_error_without_queueing() {
                 .unwrap();
             let adapter = AgentCommandQueue(execution.clone());
             let error = adapter
-                .offer_server_control_input(CHAT, input(), &CancellationToken::new(), 1000.0)
+                .offer_checked_message(
+                    CHAT,
+                    input(),
+                    &CancellationToken::new(),
+                    1000.0,
+                    CheckedMessageGuards {
+                        admission: Rc::new(|| true),
+                        workflow: None,
+                    },
+                )
                 .await
                 .err()
                 .unwrap();
@@ -394,15 +396,10 @@ async fn checked_fanout_preserves_unknown_steer_and_does_not_attempt_remaining_t
                 .reserve_direct_turn(&recipients[0], &identity("first"))
                 .unwrap();
             let messages = InterAgentMessageController::new(InterAgentMessageControllerOptions {
-                chat_exists: Rc::new(|_| true),
                 adoption: views.clone(),
                 execution: Rc::new(AgentCommandQueue(execution.clone())),
                 notices: views.clone(),
                 chat_mutation_lock: Rc::new(KeyedLock::new()),
-                is_enabled: Rc::new(|| true),
-                on_disposition: None,
-                on_error: None,
-                tasks: Default::default(),
             });
             let guards: BTreeMap<_, _> = recipients
                 .iter()

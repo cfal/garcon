@@ -12,8 +12,8 @@ use garcon_contract::{
     executors::LOCAL_EXECUTOR_ID,
     preambles::ChatPreambleSelection,
     script_permissions::{
-        ScriptApprovalDecision, ScriptApprovalPresentation, ScriptPermissionKey,
-        ScriptPermissionValue, ScriptPermissions,
+        ScriptApprovalDecision, ScriptApprovalPresentation, ScriptPermissionValue,
+        ScriptPermissions, ScriptRuleConstraint,
     },
 };
 use garcon_http::server_event_wiring::ServerEventWiringDeps;
@@ -89,7 +89,22 @@ struct Fixture {
 
 impl Fixture {
     async fn open(executor: &str) -> Self {
+        Self::open_with_discovery(executor, None).await
+    }
+
+    async fn open_with_discovery(executor: &str, discovery: Option<bool>) -> Self {
         let (root, executors, _) = fixture().await;
+        if let Some(enabled) = discovery {
+            tokio::fs::write(
+                root.path().join("project-settings.json"),
+                serde_json::json!({"features":{"agentCommands":{
+                    "enabled":true,"chatIdDiscovery":enabled
+                }}})
+                .to_string(),
+            )
+            .await
+            .unwrap();
+        }
         let writer = Rc::new(RegistryDisk::default());
         let chats = ChatRegistry::open_with_options(
             root.path(),
@@ -118,11 +133,13 @@ impl Fixture {
         let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
             .await
             .unwrap();
-        let initial = settings.script_policy().unwrap();
-        settings
-            .set_script_policy(workspace_save(initial, true))
-            .await
-            .unwrap();
+        if discovery.is_none() {
+            let initial = settings.script_policy().unwrap();
+            settings
+                .set_script_policy(workspace_save(initial, true))
+                .await
+                .unwrap();
+        }
         let path = root.path().join("transcript-ledgers");
         let transcripts = Rc::new(
             TranscriptLedgerStore::new_managed(path.to_str().unwrap(), Default::default()).unwrap(),
@@ -288,7 +305,6 @@ fn origin(current: &ChatScriptPolicySnapshot, executor: &str) -> ScriptOrigin {
         executor_id: executor.into(),
         turn_id: "synthetic-turn".into(),
         profile: ScriptTurnProfile::Interactive,
-        legacy: false,
     }
 }
 
@@ -316,6 +332,45 @@ fn assert_error(error: Box<dyn std::error::Error>, code: ErrorCode, status: u16)
         (domain.code, domain.status, domain.retryable),
         (code, status, status == 503)
     );
+}
+
+#[tokio::test]
+async fn unconfigured_preview_uses_discovery_for_global_and_honors_custom_chat_id() {
+    use garcon_contract::script_permissions::{ScriptPermissionMode, ScriptRuleOverride};
+
+    LocalSet::new()
+        .run_until(async {
+            for discovery in [true, false] {
+                let f = Fixture::open_with_discovery(LOCAL_EXECUTOR_ID, Some(discovery)).await;
+                let service = f.service();
+                let workspace = service.workspace().unwrap();
+                assert!(workspace.master_enabled);
+                assert!(!workspace.script_policy_configured);
+                assert!(!workspace.scripts_enabled);
+                let global = f.snapshot(&service).await;
+                assert_eq!(
+                    global.script_permissions.mode(),
+                    ScriptPermissionMode::Global
+                );
+                let key = ScriptPermissionKey::ChatId;
+                let expected = if discovery {
+                    ScriptPermissionValue::Allow
+                } else {
+                    ScriptPermissionValue::Deny
+                };
+                assert_eq!(global.effective[&key].value, expected);
+                assert_eq!(global.effective[&key].constraint, None);
+                let mut request = chat_save(&global);
+                request.script_permissions =
+                    ScriptPermissions::custom([(key, ScriptRuleOverride::Allow)].into()).unwrap();
+                let custom = service.set_chat(request).await.unwrap();
+                assert_eq!(custom.effective[&key].value, ScriptPermissionValue::Allow);
+                assert_eq!(custom.effective[&key].constraint, None);
+                service.close();
+                f.close().await;
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -502,6 +557,33 @@ async fn pin_preserves_approvals_but_disabling_and_reenabling_scripts_retires_th
                 futures::poll!(&mut held),
                 Poll::Ready(Err(ScriptPolicyError::Stale))
             ));
+            let disabled = f.snapshot(&service).await;
+            assert!(disabled.approval.is_none());
+            assert!(disabled.session_grants.is_empty());
+            for key in ScriptPermissionKey::ALL {
+                let rule = disabled.effective[&key];
+                if key == ScriptPermissionKey::ChatId {
+                    assert_eq!(rule.value, ScriptPermissionValue::Allow);
+                    assert_eq!(rule.constraint, None);
+                } else {
+                    assert_eq!(rule.value, ScriptPermissionValue::Deny, "{key:?}");
+                    assert_eq!(
+                        rule.constraint,
+                        Some(ScriptRuleConstraint::WorkspaceDisabled),
+                        "{key:?}"
+                    );
+                }
+            }
+            let execution = service
+                .broker
+                .snapshot(&origin(&disabled, LOCAL_EXECUTOR_ID))
+                .unwrap();
+            assert!(
+                execution
+                    .effective
+                    .values()
+                    .all(|rule| rule.value == ScriptPermissionValue::Deny)
+            );
             service
                 .set_workspace(workspace_save(saved, true))
                 .await

@@ -32,7 +32,7 @@ impl ForkSource {
         let ownership = scope.chats.chat_ownership(id, &source.executor_id)?;
         let parent = scope.chats.get_chat(&caller_id)?;
         let entry = scope.chats.get_chat(id)?;
-        let workspace = scope.policy(false)?;
+        let workspace = scope.policy(origin.kind)?;
         let parent_ceiling =
             DelegatedScriptCeiling::capture(&scope.executors, &workspace, &caller.executor_id)?;
         let ceiling =
@@ -95,10 +95,7 @@ impl Operations {
         let rules = workspace_rules(ScriptFunction::ForkChat);
         self.preflight(request, &rules)?;
         let origin = &request.invocation.origin;
-        if origin.legacy
-            || origin.profile != ScriptTurnProfile::Interactive
-            || !(request.prior_disclosure)()
-        {
+        if origin.profile != ScriptTurnProfile::Interactive || !(request.prior_disclosure)() {
             return Err(refuse());
         }
         let scope = &self.scope;

@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { garconCommandResultContent } from '../../../contract/garcon-command-results.js';
-import type { ChatMessagesMessage, ChatTitleUpdatedMessage } from '../../../contract/ws-events.js';
+import { enableAgentScripts, scriptResult, waitForScriptOutcome } from '../../support/agent-scripts.js';
+import type { ChatTitleUpdatedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { executionBackend as selectedExecutionBackend } from '../../support/execution-backend.js';
@@ -108,62 +108,51 @@ test('Shell permits explicit title generation, prose refinement, and scheduled c
   }, { chatTitleAgent: 'openAiResponses' });
 }, 120_000);
 
-test('agent commands can start and resume Shell tasks', async () => {
+test('scripts cannot start Shell tasks or resume or message a human-created Shell chat', async () => {
   await withIntegrationFixture('shell-automation', async fixture => {
     const { client } = fixture;
+    await enableAgentScripts(fixture, { start_chat: 'allow', resume_chat: 'allow', change_target: 'allow', send_message: 'allow' });
+    const shell = fixture.newChatId();
+    const started = await client.startChat({
+      chatId: shell, agentId: 'shell', model: 'sh', projectPath: fixture.executionDirs.project,
+      permissionMode: 'default', thinkingMode: 'none', agentSettings: { ownerId: 'shell', schemaVersion: 1, values: {} },
+      origin: 'interactive', clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+      command: 'printf human > automated-task',
+    });
+    await client.waitForTurnTerminal(shell, started.turnId);
+    await client.waitForProcessing(shell, false);
+    const path = join(fixture.executionDirs.project, 'automated-task');
+    expect(await readFile(path, 'utf8')).toBe('human');
+    const before = await client.getMessages(shell);
     const parent = fixture.newChatId();
-    const source = fixture.fakeProviders.openAi.holdNext({ lastUserText: 'Start a synthetic task.' });
-    const cursor = client.markEvents();
-    const initial = await client.startDirectChat({ chatId: parent, agent: fixture.directAgents.openAi,
-      projectPath: fixture.executionDirs.project, content: 'Start a synthetic task.' });
-    await source.received;
-    const acknowledgment = fixture.fakeProviders.openAi.holdNext({});
-    source.releaseText('<garcon-start-agent ref="shell-task" async="true" agent="shell" model="sh" title="Synthetic task">printf started > automated-task</garcon-start-agent>');
-    const event = await client.waitForEvent(
-      (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === parent
-        && event.messages.some(row => row.message.type === 'transcript-notice'
-          && row.message.detail?.type === 'agent-start-outcome'),
-      'Shell child admission', { afterIndex: cursor },
-    );
-    const notice = event.messages.map(row => row.message).find(message => message.type === 'transcript-notice'
-      && message.detail?.type === 'agent-start-outcome');
-    if (notice?.type !== 'transcript-notice' || notice.detail?.type !== 'agent-start-outcome'
-      || notice.detail.status !== 'accepted') throw new Error(`Shell task was not admitted: ${JSON.stringify(notice)}`);
-    const child = notice.detail.chatId;
-    await client.waitForTurnTerminal(child);
-    await client.waitForProcessing(child, false);
-    expect(await readFile(join(fixture.executionDirs.project, 'automated-task'), 'utf8')).toBe('started');
-    expect((await client.listChats()).sessions.find(chat => chat.id === child)?.title).toBe('Synthetic task');
-
-    await client.waitForTurnTerminal(parent, initial.turnId);
-    expect((await acknowledgment.received).lastUserText).toBe(garconCommandResultContent(notice.detail));
-    const acknowledgmentCursor = client.markEvents();
-    acknowledgment.releaseText('Synthetic task admission received.');
-    await client.waitForTurnTerminal(parent, undefined, { afterIndex: acknowledgmentCursor });
-    const resume = fixture.fakeProviders.openAi.holdNext({ lastUserText: 'Continue the synthetic task.' });
-    const resumeCursor = client.markEvents();
-    await client.runDirectChat({ chatId: parent, agent: fixture.directAgents.openAi, content: 'Continue the synthetic task.' });
-    await resume.received;
-    resume.releaseText(`<garcon-resume-agent ref="shell-resume" chat-id="${child}">printf resumed >> automated-task</garcon-resume-agent>`);
-    await client.waitForTurnTerminal(child, undefined, { afterIndex: resumeCursor });
-    await client.waitForProcessing(child, false);
-    expect(await readFile(join(fixture.executionDirs.project, 'automated-task'), 'utf8')).toBe('startedresumed');
-
-    const sender = fixture.newChatId();
-    const control = fixture.fakeProviders.openAi.holdNext({ lastUserText: 'Send a synthetic control message.' });
-    const controlCursor = client.markEvents();
-    await client.startDirectChat({ chatId: sender, agent: fixture.directAgents.openAi,
-      projectPath: fixture.executionDirs.project, content: 'Send a synthetic control message.' });
-    await control.received;
-    control.releaseText(`<garcon-send-message to="${child}" hide-sender="false">synthetic control input</garcon-send-message>`);
-    expect((await client.waitForTurnTerminal(child, undefined, { afterIndex: controlCursor })).type)
-      .toBe('agent-run-failed');
-    const outcome = await client.waitForEvent(
-      (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === sender
-        && event.messages.some(row => row.message.type === 'transcript-notice'
-          && row.message.detail?.type === 'inter-agent-message-outcome'),
-      'Shell control admission', { afterIndex: controlCursor },
-    );
-    expect(JSON.stringify(outcome.messages)).toContain('"status":"queued"');
+    const attempts = [
+      ['Start', 'start_chat("printf started > automated-task", ref="shell-task", agent_id="shell", model="sh", title="Synthetic task")', 'PERMISSION_DENIED'],
+      ['Resume', `resume_chat("${shell}", "printf resumed >> automated-task")`, 'CHILD_COMMAND_REFUSED'],
+      ['Message', `send_message("${shell}", "printf sent >> automated-task")`, 'DELIVERY_REFUSED'],
+    ] as const;
+    for (const [index, [action, call, code]] of attempts.entries()) {
+      const content = `${action} the synthetic Shell task.`;
+      const source = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
+      const acknowledgment = fixture.fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+      const cursor = client.markEvents();
+      const input = { chatId: parent, agent: fixture.directAgents.openAi, content };
+      const turn = index === 0
+        ? await client.startDirectChat({ ...input, projectPath: fixture.executionDirs.project })
+        : await client.runDirectChat(input);
+      await source.received;
+      source.releaseText(`<garcon-script>return ${call}</garcon-script>`);
+      await client.waitForTurnTerminal(parent, turn.turnId, { afterIndex: cursor });
+      const outcome = await waitForScriptOutcome(fixture, parent, cursor);
+      expect(outcome).toMatchObject({ status: 'error', code, effectCount: 0 });
+      expect(scriptResult((await acknowledgment.received).lastUserText)).toMatchObject({
+        requestViewId: outcome.requestViewId, requestOrdinal: outcome.requestOrdinal, status: 'error', error: { code }, effects: [],
+      });
+      const receiptCursor = client.markEvents();
+      acknowledgment.releaseText('Synthetic refusal received.');
+      await client.waitForTurnTerminal(parent, undefined, { afterIndex: receiptCursor });
+      expect((await client.listChats()).sessions.map(chat => chat.id).sort()).toEqual([parent, shell].sort());
+      expect((await client.getMessages(shell)).messages).toEqual(before.messages);
+      expect(await readFile(path, 'utf8')).toBe('human');
+    }
   });
 }, 60_000);

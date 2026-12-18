@@ -32,7 +32,6 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use crate::{
     agent_command_usage::{
         ScriptFollowUpSuppression, ScriptQueueOutcome, ScriptStateFailure, ScriptUsage,
-        ScriptUsageKind,
     },
     script_state::{ScriptStateError, ScriptStateStore},
 };
@@ -67,6 +66,12 @@ impl ScriptReplyChain {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptInvocationKind {
+    Python,
+    ChatId,
+}
+
 #[derive(Debug, Clone)]
 pub struct ScriptInvocationOrigin {
     pub selection_revision: u64,
@@ -79,7 +84,7 @@ pub struct ScriptInvocationOrigin {
     pub lifetime: CancellationToken,
     pub reply_chain: Rc<ScriptReplyChain>,
     pub managed: bool,
-    pub legacy: bool,
+    pub kind: ScriptInvocationKind,
     pub profile: ScriptTurnProfile,
     pub policy_revision: String,
     pub permissions: ScriptPermissions,
@@ -101,7 +106,6 @@ pub struct ScriptHostRequest<'a> {
     pub budget: &'a ScriptBudget,
     pub signal: &'a CancellationToken,
     pub prior_disclosure: ScriptDisclosureGuard,
-    pub legacy_child: Option<&'a garcon_contract::garcon_agent_request::GarconAgentRequestOptions>,
 }
 
 pub struct ScriptHostOutcome {
@@ -180,11 +184,9 @@ pub trait ScriptInvocationPorts {
         ScriptHostOutcome::disabled()
     }
 
-    async fn legacy(
+    async fn disclose_chat_id(
         &self,
         invocation: &ScriptInvocation,
-        command: garcon_contract::garcon_commands::GarconEdgeCommand,
-        budget: &ScriptBudget,
         signal: &CancellationToken,
     ) -> ExecutorResult<()>;
 
@@ -212,7 +214,7 @@ struct Pending {
 
 enum InvocationInput {
     Script(Result<String, ScriptFrameError>),
-    Legacy(Box<garcon_contract::garcon_commands::GarconEdgeCommand>),
+    ChatId,
 }
 
 #[derive(Default)]
@@ -275,19 +277,13 @@ impl ScriptInvocations {
         self.enqueue_input(origin, ordinal, at, InvocationInput::Script(source))
     }
 
-    pub fn enqueue_legacy(
+    pub fn enqueue_chat_id(
         self: &Rc<Self>,
         origin: &ScriptInvocationOrigin,
         ordinal: u64,
         at: &str,
-        command: garcon_contract::garcon_commands::GarconEdgeCommand,
     ) -> bool {
-        self.enqueue_input(
-            origin,
-            ordinal,
-            at,
-            InvocationInput::Legacy(Box::new(command)),
-        )
+        self.enqueue_input(origin, ordinal, at, InvocationInput::ChatId)
     }
 
     fn enqueue_input(
@@ -297,8 +293,15 @@ impl ScriptInvocations {
         at: &str,
         input: InvocationInput,
     ) -> bool {
-        let kind = ScriptUsageKind::from_legacy(origin.legacy);
-        if self.closed.get() || self.count.get() >= MAX_REQUESTS || !self.ports.is_current(origin) {
+        let kind = match &input {
+            InvocationInput::Script(_) => ScriptInvocationKind::Python,
+            InvocationInput::ChatId => ScriptInvocationKind::ChatId,
+        };
+        if kind != origin.kind
+            || self.closed.get()
+            || self.count.get() >= MAX_REQUESTS
+            || !self.ports.is_current(origin)
+        {
             self.usage
                 .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
             return false;
@@ -445,11 +448,18 @@ impl ScriptInvocations {
         };
         let source = match input {
             InvocationInput::Script(source) => source,
-            InvocationInput::Legacy(command) => {
-                return self
-                    .ports
-                    .legacy(&invocation, *command, &ScriptBudget::new(deadline), signal)
-                    .await;
+            InvocationInput::ChatId => {
+                let allowed = self.ports.allows_chat_id(origin);
+                self.usage.operation(
+                    origin.kind,
+                    &ScriptCall::ChatId,
+                    allowed.then_some(ScriptEffectStatus::Accepted),
+                    !allowed,
+                );
+                if allowed {
+                    return self.ports.disclose_chat_id(&invocation, signal).await;
+                }
+                return Ok(());
             }
         };
         let mut evidence = HostEvidence::default();
@@ -469,8 +479,10 @@ impl ScriptInvocations {
         };
         if !current() {
             if !matches!(&result, Ok(ScriptReturn::Silent)) {
-                self.usage
-                    .suppressed(ScriptUsageKind::Python, ScriptFollowUpSuppression::Stale);
+                self.usage.suppressed(
+                    ScriptInvocationKind::Python,
+                    ScriptFollowUpSuppression::Stale,
+                );
             }
             return Ok(());
         }
@@ -507,7 +519,7 @@ impl ScriptInvocations {
 
     fn record_queue(&self, pending: &Pending, outcome: ScriptQueueOutcome) {
         self.usage.queue(
-            ScriptUsageKind::from_legacy(pending.invocation.origin.legacy),
+            pending.invocation.origin.kind,
             outcome,
             pending.enqueued_at.elapsed(),
         );
@@ -727,7 +739,7 @@ impl ScriptInvocations {
                     let answer = match call {
                         ScriptCall::ChatId if self.ports.allows_chat_id(origin) => {
                             self.usage.operation(
-                                ScriptUsageKind::Python,
+                                ScriptInvocationKind::Python,
                                 &ScriptCall::ChatId,
                                 Some(ScriptEffectStatus::Accepted),
                                 false,
@@ -738,7 +750,7 @@ impl ScriptInvocations {
                         }
                         ScriptCall::ChatId => {
                             self.usage.operation(
-                                ScriptUsageKind::Python,
+                                ScriptInvocationKind::Python,
                                 &ScriptCall::ChatId,
                                 Some(ScriptEffectStatus::Rejected),
                                 true,
@@ -777,7 +789,6 @@ impl ScriptInvocations {
                                     budget,
                                     signal,
                                     prior_disclosure,
-                                    legacy_child: None,
                                 })
                                 .await;
                             if let Some(effect) = outcome.effect {

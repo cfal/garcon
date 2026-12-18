@@ -153,6 +153,14 @@ impl Steering {
         fixture
     }
 
+    async fn start_bound(instance: InstanceFixture) -> (Self, Published) {
+        let runtime = runtime(&[&instance]);
+        let published = Published::default();
+        let mut fixture = Self::start(runtime, instance, &published).await;
+        fixture.bind_prompt(0, "hello").await;
+        (fixture, published)
+    }
+
     async fn register(&mut self, reply: HeldReply) {
         let parameters = next_prompt(&mut self.instance).await;
         self.provider.hold(PendingPrompt {
@@ -181,6 +189,24 @@ impl Steering {
         }
         self.register(prompt).await;
         turn
+    }
+
+    async fn finish_recovery(
+        &mut self,
+        parent: &str,
+        event_number: u64,
+        recovery: JoinHandle<ExecutorResult<()>>,
+    ) {
+        self.push_assistant(
+            "assistant-recovery",
+            parent,
+            "recovered",
+            event_number,
+            Some("stop"),
+        )
+        .await;
+        self.settle_prompts().await;
+        recovery.await.unwrap().unwrap();
     }
 
     fn respawn(&mut self, instance: InstanceFixture, events: mpsc::UnboundedSender<Value>) {
@@ -504,6 +530,156 @@ async fn uses_prompt_async_as_literal_same_turn_steering_and_waits_for_its_exact
 }
 
 #[tokio::test(start_paused = true)]
+async fn accepted_steering_keeps_the_next_step_steerable_across_a_delayed_stop() {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let (mut fixture, published) = Steering::start_bound(instance).await;
+            fixture
+                .push_assistant("first", "user-1", "initial", 3, None)
+                .await;
+
+            let first = fixture.steer(fixture.target(), resolves());
+            let part = fixture.submission().await;
+            fixture
+                .push(part_event("evt_0005", &part, "user-2", STEER_INPUT))
+                .await;
+            assert_eq!(first.await.unwrap().unwrap(), AgentSteerResult::Accepted);
+
+            let stop = json!({"sessionID": SESSION, "info": {
+                "id": "first", "role": "assistant", "parentID": "user-1", "finish": "stop"
+            }});
+            fixture
+                .push(envelope("message.updated", "evt_0006", stop.clone()))
+                .await;
+            assert!(fixture.runtime.steering.capture_target(SESSION).is_some());
+            fixture
+                .push_assistant("second", "user-2", "continued", 7, None)
+                .await;
+            fixture
+                .push(envelope("message.updated", "evt_0009", stop))
+                .await;
+
+            let second = fixture.steer(fixture.target(), resolves());
+            let part = fixture.submission().await;
+            fixture
+                .push(part_event("evt_0010", &part, "user-3", STEER_INPUT))
+                .await;
+            assert_eq!(second.await.unwrap().unwrap(), AgentSteerResult::Accepted);
+            fixture
+                .push_assistant("third", "user-3", "done", 11, Some("stop"))
+                .await;
+            assert!(fixture.runtime.steering.capture_target(SESSION).is_none());
+            fixture.settle_prompts().await;
+            published.assert_finished_without_final_response("run-default");
+            fixture.runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn final_finish_closes_steering_before_completion_but_tool_steps_do_not() {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let (mut fixture, published) = Steering::start_bound(instance).await;
+            let target = fixture.target();
+            for (index, finish) in ["tool-calls", "unknown", "stop"].into_iter().enumerate() {
+                let info = json!({
+                    "id": "assistant", "role": "assistant", "parentID": "user-1", "finish": finish
+                });
+                fixture
+                    .push(envelope(
+                        "message.updated",
+                        &event_id(3 + index as u64),
+                        json!({"sessionID": SESSION, "info": info}),
+                    ))
+                    .await;
+                assert_eq!(
+                    fixture.runtime.steering.capture_target(SESSION).is_some(),
+                    finish != "stop"
+                );
+            }
+            let rejected = fixture
+                .steer(target, Rc::new(|| panic!("late preparation")))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(
+                rejected,
+                AgentSteerResult::Rejected {
+                    reason: AgentSteerRejectionReason::NoActiveTurn,
+                    ..
+                }
+            ));
+            assert_eq!(published.terminal_count(), 0);
+            fixture
+                .push_assistant("assistant", "user-1", "reply", 6, Some("stop"))
+                .await;
+            fixture.settle_prompts().await;
+            wait_for(|| published.terminal_count() == 1).await;
+            published.assert_finished_without_final_response("run-default");
+            fixture.runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn prompt_return_during_preparation_rejects_without_submitting_or_stranding_the_turn() {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let (mut fixture, published) = Steering::start_bound(instance).await;
+            let session = fixture.runtime.session(SESSION).unwrap();
+            let turn = session.borrow().turn.clone();
+            let (release, held) = oneshot::channel();
+            let held = Cell::new(Some(held));
+            let steering = fixture.steer(
+                fixture.target(),
+                Rc::new(move || {
+                    let held = held.take().unwrap();
+                    async move {
+                        held.await?;
+                        Ok(())
+                    }
+                    .boxed_local()
+                }),
+            );
+            wait_for(|| session.borrow().active_steering_deliveries == 1).await;
+            let response = json!({
+                "info": {"id": "assistant", "role": "assistant", "parentID": "user-1", "finish": "stop"},
+                "parts": []
+            });
+            fixture.provider.settle(0, Ok(OpenCodeSdkResult::success(response, 200))).await;
+            wait_for(|| session.borrow().deferred_terminal.is_some()).await;
+            assert!(fixture.runtime.steering.capture_target(SESSION).is_none());
+            assert_eq!(published.terminal_count(), 0);
+            release.send(()).unwrap();
+            assert!(matches!(
+                steering.await.unwrap().unwrap(),
+                AgentSteerResult::Rejected {
+                    reason: AgentSteerRejectionReason::TurnChanged,
+                    ..
+                }
+            ));
+            assert_eq!(
+                called(
+                    &[&*fixture.instance.client],
+                    OpenCodeRequest::SessionPromptAsync
+                ),
+                0
+            );
+            assert_eq!(session.borrow().active_steering_deliveries, 0);
+            assert!(turn.borrow().provider_steering_part_ids.is_empty());
+            assert!(!turn.borrow().provider_steering_delivery_unconfirmed);
+            wait_for(|| published.terminal_count() == 1).await;
+            published.assert_finished_without_final_response("run-default");
+            fixture.runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn defers_idle_settlement_while_delivery_preparation_is_in_flight() {
     LocalSet::new()
         .run_until(async {
@@ -587,46 +763,154 @@ async fn keeps_accepted_steering_specificity_and_quiesces_before_recovery() {
             fixture
                 .push_aborted_assistant("assistant-aborted", "user-1", 4)
                 .await;
+            assert!(fixture.runtime.steering.capture_target(SESSION).is_none());
             fixture.settle_prompts().await;
             assert_eq!(published.terminal_count(), 0);
 
             submission.success(json!({})).await;
             assert_eq!(steering.await.unwrap().unwrap(), AgentSteerResult::Accepted);
-            wait_for(|| published.terminal_count() == 1).await;
-            published.assert_terminal("run-default", Some(STOPPED_BEFORE_STEERING));
-            published.assert_contains_error(STOPPED_BEFORE_STEERING);
-
-            let recovery_published = Published::default();
-            let recovery = fixture
-                .recover(
-                    &recovery_published,
-                    &[
-                        OpenCodeRequest::SessionAbort,
-                        OpenCodeRequest::SessionRevert,
-                    ],
-                )
-                .await;
-            assert_eq!(submissions(&[&*fixture.instance.client]).len(), 3);
-            let client: &Client = &fixture.instance.client;
-            assert_eq!(called(&[client], OpenCodeRequest::SessionAbort), 1);
-            let revert = assert_reverted(&[client]);
-            assert!(nth_call(&[client], OpenCodeRequest::SessionAbort, 0) < revert);
-
-            let recovery_message_id = fixture.bind_prompt(2, "recover").await;
-            fixture
-                .push_assistant(
-                    "assistant-recovery",
-                    &recovery_message_id,
-                    "recovered",
-                    7,
-                    Some("stop"),
-                )
-                .await;
-            fixture.settle_prompts().await;
-            recovery.await.unwrap().unwrap();
+            assert_unconsumed_steering_recovery(&mut fixture, &published).await;
             fixture.runtime.shutdown().await;
         })
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn routes_an_acknowledgement_after_prompt_return_until_deferred_settlement() {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let submission = HeldReply::install(&instance.client.prompt_async_reply);
+            let (mut fixture, published) = Steering::start_bound(instance).await;
+            let session = fixture.runtime.session(SESSION).unwrap();
+            let steering = fixture.steer(fixture.target(), resolves());
+            let part = fixture.submission().await;
+            let ack = part_event("evt_0006", &part, "user-steer", STEER_INPUT);
+            let event = crate::sse_events::unwrap_global_event(&ack).unwrap();
+            let route = fixture
+                .runtime
+                .routes
+                .resolve_named(SESSION, &event)
+                .unwrap();
+
+            fixture
+                .push_assistant("assistant", "user-1", "reply", 3, Some("stop"))
+                .await;
+            let task = json!({
+                "id": "task", "messageID": "assistant", "type": "tool", "tool": "task",
+                "state": {"status": "running", "metadata": {"sessionId": "child"}}
+            });
+            fixture
+                .push(envelope(
+                    "message.part.updated",
+                    "evt_task",
+                    json!({"sessionID": SESSION, "part": task}),
+                ))
+                .await;
+            assert!(fixture.runtime.routes.resolve_task_child("child").is_some());
+            fixture.settle_prompts().await;
+            wait_for(|| session.borrow().deferred_terminal.is_some()).await;
+            assert_eq!(published.terminal_count(), 0);
+            assert!(fixture.runtime.routes.is_registered(&route));
+            assert!(fixture.runtime.steering.capture_target(SESSION).is_none());
+
+            fixture.push(ack).await;
+            assert_background_reply_ignored(&mut fixture, &published).await;
+            let permission = json!({
+                "sessionID": "child", "requestID": "late", "permission": "bash",
+                "tool": {"messageID": "child-assistant", "callID": "late-call"}
+            });
+            fixture
+                .push(envelope("permission.asked", "evt_permission", permission))
+                .await;
+            assert!(fixture.runtime.decisions.idle());
+            let descendant = json!({
+                "sessionID": "descendant", "info": {"id": "descendant", "parentID": "child"}
+            });
+            fixture
+                .push(envelope("session.created", "evt_descendant", descendant))
+                .await;
+            assert!(
+                fixture
+                    .runtime
+                    .routes
+                    .resolve_task_child("descendant")
+                    .is_none()
+            );
+            submission.success(json!({})).await;
+            assert_eq!(steering.await.unwrap().unwrap(), AgentSteerResult::Accepted);
+            assert!(!fixture.runtime.routes.is_registered(&route));
+            assert!(
+                fixture
+                    .runtime
+                    .routes
+                    .resolve_named(SESSION, &event)
+                    .is_none()
+            );
+            assert!(session.borrow().provider_work_requires_quiescence);
+            assert_unconsumed_steering_recovery(&mut fixture, &published).await;
+            fixture.runtime.shutdown().await;
+        })
+        .await;
+}
+
+async fn assert_background_reply_ignored(fixture: &mut Steering, published: &Published) {
+    fixture
+        .push_assistant("background", "user-steer", "unowned", 20, None)
+        .await;
+    let status = json!({"type":"retry","message":"background retry","attempt":1});
+    fixture
+        .push(envelope(
+            "session.status",
+            "evt_0022",
+            json!({"sessionID":SESSION,"status":status}),
+        ))
+        .await;
+    let session = fixture.runtime.session(SESSION).unwrap();
+    let turn = session.borrow().turn.clone();
+    let data = turn.borrow();
+    assert!(data.pending_steering_message_ids.contains("user-steer"));
+    assert!(!data.assistant_message_ids.contains("background"));
+    assert!(data.last_retry_notice_key.is_none());
+    for message in ["user-steer", "background"] {
+        let probe = part_event("evt_0023", "probe", message, "");
+        let event = crate::sse_events::unwrap_global_event(&probe).unwrap();
+        assert!(
+            fixture
+                .runtime
+                .routes
+                .resolve_named(SESSION, &event)
+                .is_none()
+        );
+    }
+    published.assert_text(&["reply"]);
+    assert_eq!(published.terminal_count(), 0);
+}
+
+async fn assert_unconsumed_steering_recovery(fixture: &mut Steering, published: &Published) {
+    wait_for(|| published.terminal_count() == 1).await;
+    published.assert_terminal("run-default", Some(STOPPED_BEFORE_STEERING));
+    published.assert_contains_error(STOPPED_BEFORE_STEERING);
+
+    let recovery_published = Published::default();
+    let recovery = fixture
+        .recover(
+            &recovery_published,
+            &[
+                OpenCodeRequest::SessionAbort,
+                OpenCodeRequest::SessionRevert,
+            ],
+        )
+        .await;
+    assert_eq!(submissions(&[&*fixture.instance.client]).len(), 3);
+    let client: &Client = &fixture.instance.client;
+    assert_eq!(called(&[client], OpenCodeRequest::SessionAbort), 1);
+    let revert = assert_reverted(&[client]);
+    assert!(nth_call(&[client], OpenCodeRequest::SessionAbort, 0) < revert);
+
+    let parent = fixture.bind_prompt(2, "recover").await;
+    fixture.finish_recovery(&parent, 7, recovery).await;
+    recovery_published.assert_finished_without_final_response("run-recovery");
 }
 
 #[tokio::test(start_paused = true)]
@@ -1104,6 +1388,140 @@ async fn reverts_accepted_but_unconsumed_steering_before_a_post_stop_turn() {
                 .await;
             fixture.settle_prompts().await;
             recovery.await.unwrap().unwrap();
+            fixture.runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn successful_abort_reverts_steering_acknowledged_during_the_abort_once() {
+    check_late_steering_cleanup(None).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn abort_reverts_late_steering_after_an_unknown_transport_outcome_once() {
+    check_late_steering_cleanup(Some(error("Error", "steering transport failed"))).await;
+}
+
+async fn check_late_steering_cleanup(transport_failure: Option<Box<dyn Error>>) {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let abort = HeldReply::install(&instance.client.abort_reply);
+            let submission = HeldReply::install(&instance.client.prompt_async_reply);
+            let (mut fixture, published) = Steering::start_bound(instance).await;
+            let session = fixture.runtime.session(SESSION).unwrap();
+            let original = session.borrow().turn.clone();
+            let steering = fixture.steer(fixture.target(), resolves());
+            let part = fixture.submission().await;
+            fixture
+                .push_assistant("assistant", "user-1", "reply", 3, Some("stop"))
+                .await;
+            fixture.settle_prompts().await;
+            wait_for(|| session.borrow().deferred_terminal.is_some()).await;
+
+            let stop = fixture.runtime.abort(SESSION);
+            next_request(&mut fixture.instance, OpenCodeRequest::SessionAbort).await;
+            assert!(
+                session
+                    .borrow()
+                    .pending_steering_revert_message_id
+                    .is_none()
+            );
+            let ack = part_event("evt_0006", &part, "user-steer", STEER_INPUT);
+            if let Some(failure) = transport_failure {
+                submission.send(Err(failure)).await;
+                assert_unconfirmed(steering.await.unwrap());
+                fixture.push(ack).await;
+                assert!(original.borrow().provider_steering_delivery_unconfirmed);
+            } else {
+                submission.success(json!({})).await;
+                fixture.push(ack).await;
+                assert_eq!(steering.await.unwrap().unwrap(), AgentSteerResult::Accepted);
+            }
+            fixture
+                .push(part_event("evt_duplicate", &part, "duplicate", STEER_INPUT))
+                .await;
+            assert_eq!(original.borrow().pending_steering_message_ids.len(), 1);
+            assert_background_reply_ignored(&mut fixture, &published).await;
+            abort.success(json!(true)).await;
+            assert!(stop.await);
+            published.assert_finished_without_final_response("run-default");
+            assert_eq!(
+                session
+                    .borrow()
+                    .pending_steering_revert_message_id
+                    .as_deref(),
+                Some("user-steer")
+            );
+
+            let recovered = Published::default();
+            let recovery = fixture
+                .recover(&recovered, &[OpenCodeRequest::SessionRevert])
+                .await;
+            let client: &Client = &fixture.instance.client;
+            assert!(assert_reverted(&[client]) < submissions(&[client])[2].0);
+            assert_ne!(session.borrow().turn, original);
+            assert!(
+                session
+                    .borrow()
+                    .pending_steering_revert_message_id
+                    .is_none()
+            );
+            let parent = fixture
+                .bind_prompt_as(2, "user-recovery", 7, "recover")
+                .await;
+            fixture.finish_recovery(&parent, 9, recovery).await;
+            recovered.assert_finished_without_final_response("run-recovery");
+            recovered.assert_text(&["recovered"]);
+            let client: &Client = &fixture.instance.client;
+            assert_eq!(called(&[client], OpenCodeRequest::SessionAbort), 1);
+            assert_eq!(called(&[client], OpenCodeRequest::SessionRevert), 1);
+            assert_eq!(called(&[client], OpenCodeRequest::SessionPromptAsync), 1);
+            fixture.runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn stream_failure_retires_a_deferred_prompt_and_late_abort_preserves_quiescence() {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let abort = HeldReply::install(&instance.client.abort_reply);
+            let (mut fixture, published) = Steering::start_bound(instance).await;
+            let session = fixture.runtime.session(SESSION).unwrap();
+            let stop = fixture.runtime.abort(SESSION);
+            next_request(&mut fixture.instance, OpenCodeRequest::SessionAbort).await;
+            fixture
+                .push_assistant("assistant", "user-1", "reply", 3, Some("stop"))
+                .await;
+            fixture.settle_prompts().await;
+            wait_for(|| session.borrow().deferred_terminal.is_some()).await;
+            assert!(!fixture.runtime.routes.idle());
+
+            let failure = "OpenCode event stream ended";
+            fixture
+                .runtime
+                .fail_running_turns_for_stream_error(shared_error("Error", failure));
+            assert!(fixture.runtime.routes.idle());
+            assert!(session.borrow().deferred_terminal.is_none());
+            assert!(session.borrow().provider_work_requires_quiescence);
+            abort.success(json!(true)).await;
+            assert!(!stop.await);
+            published.assert_terminal("run-default", Some(failure));
+            assert!(session.borrow().provider_work_requires_quiescence);
+
+            let recovered = Published::default();
+            let recovery = fixture
+                .recover(&recovered, &[OpenCodeRequest::SessionAbort])
+                .await;
+            let parent = fixture.bind_prompt(1, "recover").await;
+            fixture.finish_recovery(&parent, 8, recovery).await;
+            published.assert_terminal("run-default", Some(failure));
+            recovered.assert_finished_without_final_response("run-recovery");
+            assert!(fixture.runtime.routes.idle());
+            assert!(!session.borrow().provider_work_requires_quiescence);
             fixture.runtime.shutdown().await;
         })
         .await;

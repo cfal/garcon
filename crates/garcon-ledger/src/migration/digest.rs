@@ -108,8 +108,7 @@ impl LookupFacts {
                 ..
             } => {
                 let detail = detail.as_value();
-                if detail.get("type").and_then(|kind| kind.as_str())
-                    == Some("ticket-command-outcome")
+                if crate::ticket_outcome_query::is_ticket_source_outcome(detail)
                     && let Some(request_view_id) =
                         detail.get("requestViewId").and_then(|id| id.as_str())
                     && let Some(request_ordinal) = detail

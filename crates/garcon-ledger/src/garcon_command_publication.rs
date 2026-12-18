@@ -1,29 +1,20 @@
 use garcon_base::errors::NamedError;
 use garcon_contract::{
-    chat_id::ChatId,
-    chat_types::ChatMessage,
-    garcon_command_rejection::{GarconCommandIssue, garcon_command_rejection_notice},
-    garcon_commands::{
-        GarconCommandTransform, GarconEdgeCommand, INTER_AGENT_MESSAGE_NOTICE_TITLE,
-        extract_garcon_commands,
-    },
-    script_frame::{ScriptFrameError, extract_script},
+    chat_types::ChatMessage, garcon_commands::GarconEdgeCommand, script_frame::ScriptFrameError,
 };
 use garcon_interface::producer::AgentProducedRow;
 use garcon_js::json::Opaque;
 use serde::Serialize;
-use serde_json::json;
 
 use crate::{
     contracts::{LedgerRow, LedgerRowData, LedgerRowDraft, TranscriptViewId},
-    garcon_command_request::{notice, request_notice, script_request_notice},
+    garcon_command_request::AssistantRequest,
     sqlite_operations::LedgerResult,
 };
 
 pub struct ProducerPublication {
     pub drafts: Vec<LedgerRowDraft>,
     pub commands: Vec<PendingGarconCommand>,
-    pub rejections: Vec<PendingGarconCommandRejection>,
     pub workflow_signal_rejected: bool,
     pub(crate) emit_only: bool,
     scripts: Vec<PendingScript>,
@@ -40,25 +31,23 @@ pub struct CommittedScript<'a> {
     pub source: Result<&'a str, ScriptFrameError>,
 }
 
-pub struct CommittedLegacyCommand<'a> {
+pub struct CommittedChatIdRequest<'a> {
     pub request_ordinal: u64,
     pub at: &'a str,
-    pub command: &'a GarconEdgeCommand,
 }
 
 impl ProducerPublication {
-    pub(crate) fn committed_legacy_commands<'a>(
+    pub(crate) fn committed_chat_id_requests<'a>(
         &'a self,
         rows: &'a [LedgerRow],
-    ) -> LedgerResult<Vec<CommittedLegacyCommand<'a>>> {
+    ) -> LedgerResult<Vec<CommittedChatIdRequest<'a>>> {
         self.commands
             .iter()
             .map(|item| {
                 let row = committed_request_row(rows, item.request_draft_index)?;
-                Ok(CommittedLegacyCommand {
+                Ok(CommittedChatIdRequest {
                     request_ordinal: row.ordinal,
                     at: &row.at,
-                    command: &item.command,
                 })
             })
             .collect()
@@ -99,33 +88,21 @@ pub struct PendingGarconCommand {
     pub request_draft_index: usize,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PendingGarconCommandRejection {
-    pub issues: Vec<GarconCommandIssue>,
-    pub notice_draft_index: usize,
-}
-
-pub fn canonicalize_garcon_producer_rows(
-    rows: Vec<AgentProducedRow>,
-) -> LedgerResult<ProducerPublication> {
+pub fn canonicalize_garcon_producer_rows(rows: Vec<AgentProducedRow>) -> ProducerPublication {
     canonicalize(rows, false)
 }
 
-pub fn canonicalize_managed_producer_rows(
-    rows: Vec<AgentProducedRow>,
-) -> LedgerResult<ProducerPublication> {
+pub fn canonicalize_managed_producer_rows(rows: Vec<AgentProducedRow>) -> ProducerPublication {
     canonicalize(rows, true)
 }
 
 fn canonicalize(
     rows: Vec<AgentProducedRow>,
     accepts_workflow_signals: bool,
-) -> LedgerResult<ProducerPublication> {
+) -> ProducerPublication {
     let mut publication = ProducerPublication {
         drafts: Vec::with_capacity(rows.len()),
         commands: Vec::new(),
-        rejections: Vec::new(),
         workflow_signal_rejected: false,
         emit_only: accepts_workflow_signals,
         scripts: Vec::new(),
@@ -135,124 +112,50 @@ fn canonicalize(
         provider_meta,
     } in rows
     {
-        let at = message_timestamp(&message).to_owned();
+        let at = message_timestamp(&message);
         if let ChatMessage::Assistant(assistant) = &message
-            && let Some(frame) = extract_script(assistant)
+            && let Some((request, remaining)) = AssistantRequest::extract(assistant)
         {
-            publication.workflow_signal_rejected |=
-                accepts_workflow_signals && matches!(frame.source, Err(ScriptFrameError::Mixed));
-            if let Some(remaining) = frame.remaining_message(assistant) {
-                publication.drafts.push(LedgerRowDraft {
-                    at: at.clone(),
-                    data: LedgerRowData::ProviderRow {
-                        message: ChatMessage::Assistant(remaining),
-                    },
+            if let Some(remaining) = remaining {
+                publication.drafts.push(provider_draft(
+                    at.into(),
+                    ChatMessage::Assistant(remaining),
                     provider_meta,
-                });
+                ));
             }
-            publication.scripts.push(PendingScript {
-                index: publication.drafts.len(),
-                source: frame.source.map(str::to_owned),
-            });
-            publication.drafts.push(script_request_notice(&at));
-            continue;
+            let index = publication.drafts.len();
+            publication.drafts.push(request.notice(at));
+            match request {
+                AssistantRequest::Script(source) => {
+                    publication.workflow_signal_rejected |=
+                        accepts_workflow_signals && matches!(source, Err(ScriptFrameError::Mixed));
+                    publication.scripts.push(PendingScript {
+                        index,
+                        source: source.map(str::to_owned),
+                    });
+                }
+                AssistantRequest::ChatId => publication.commands.push(PendingGarconCommand {
+                    command: GarconEdgeCommand::GetChatId,
+                    at: at.into(),
+                    request_draft_index: index,
+                }),
+            }
+        } else {
+            publication
+                .drafts
+                .push(provider_draft(at.into(), message, provider_meta));
         }
-        canonicalize_message(&mut publication, message, provider_meta)?;
     }
-    Ok(publication)
-}
-
-fn canonicalize_message(
-    publication: &mut ProducerPublication,
-    message: ChatMessage,
-    provider_meta: Option<Opaque>,
-) -> LedgerResult<()> {
-    let Some(GarconCommandTransform {
-        message: remaining,
-        commands,
-        issues,
-    }) = extract_garcon_commands(&message)
-    else {
-        publication.drafts.push(LedgerRowDraft {
-            at: message_timestamp(&message).into(),
-            data: LedgerRowData::ProviderRow { message },
-            provider_meta,
-        });
-        return Ok(());
-    };
-    let at = message_timestamp(&message);
-    if let Some(remaining) = remaining {
-        publication.drafts.push(LedgerRowDraft {
-            at: remaining.timestamp.clone(),
-            data: LedgerRowData::ProviderRow {
-                message: ChatMessage::Assistant(remaining),
-            },
-            provider_meta,
-        });
-    }
-    for command in commands {
-        let draft = request_notice(at, &command)?;
-        publication.commands.push(PendingGarconCommand {
-            command,
-            at: at.into(),
-            request_draft_index: publication.drafts.len(),
-        });
-        publication.drafts.push(draft);
-    }
-    if issues.is_empty() {
-        return Ok(());
-    }
-    let notice_draft_index = publication.drafts.len();
-    publication.drafts.extend(issues.iter().map(|issue| {
-        let command = issue.command.as_str();
-        notice(at, garcon_command_rejection_notice(command), json!({
-            "title": if command == "send-message" { INTER_AGENT_MESSAGE_NOTICE_TITLE } else { "Agent command" },
-        }))
-    }));
-    publication.rejections.push(PendingGarconCommandRejection {
-        issues,
-        notice_draft_index,
-    });
-    Ok(())
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentCommandSource<'a> {
-    pub chat_id: &'a str,
-    pub view_id: &'a TranscriptViewId,
-    pub request_ordinal: u64,
-    pub run_id: Option<&'a str>,
-    pub at: &'a str,
+    publication
 }
 
 pub enum GarconCommandDispatch<'a> {
-    Request {
-        source: AgentCommandSource<'a>,
-        command: &'a GarconEdgeCommand,
-    },
     ChatIdRequest {
         chat_id: &'a str,
         view_id: &'a TranscriptViewId,
         run_id: Option<&'a str>,
         at: &'a str,
         request_ordinal: u64,
-    },
-    InterAgentMessage {
-        source_chat_id: &'a str,
-        source_view_id: &'a TranscriptViewId,
-        run_id: Option<&'a str>,
-        request_ordinal: u64,
-        request_at: &'a str,
-        recipients: &'a [ChatId],
-        hide_sender: bool,
-        body: &'a str,
-    },
-    Rejected {
-        chat_id: &'a str,
-        view_id: &'a TranscriptViewId,
-        notice_ordinal: u64,
-        issues: &'a [GarconCommandIssue],
     },
 }
 
@@ -264,61 +167,14 @@ pub fn dispatch_garcon_commands<'a>(
     committed_rows: &'a [LedgerRow],
     mut dispatch: impl FnMut(GarconCommandDispatch<'a>) -> LedgerResult<()>,
 ) -> LedgerResult<()> {
-    use GarconEdgeCommand::*;
-    for PendingGarconCommand {
-        command,
-        at,
-        request_draft_index,
-    } in &publication.commands
-    {
-        let row = committed_request_row(committed_rows, *request_draft_index)?;
-        let request = match command {
-            GetChatId => GarconCommandDispatch::ChatIdRequest {
-                chat_id,
-                view_id,
-                run_id,
-                at,
-                request_ordinal: row.ordinal,
-            },
-            SendMessage {
-                recipients,
-                hide_sender,
-                body,
-            } => GarconCommandDispatch::InterAgentMessage {
-                source_chat_id: chat_id,
-                source_view_id: view_id,
-                run_id,
-                request_ordinal: row.ordinal,
-                request_at: at,
-                recipients,
-                hide_sender: *hide_sender,
-                body,
-            },
-            StartAgent(_) | ResumeAgent(_) | StopAgent(_) | Schedule(_) | Ticket(_) => {
-                GarconCommandDispatch::Request {
-                    source: AgentCommandSource {
-                        chat_id,
-                        view_id,
-                        run_id,
-                        at,
-                        request_ordinal: row.ordinal,
-                    },
-                    command,
-                }
-            }
-        };
-        dispatch(request)?;
-    }
-    for rejection in &publication.rejections {
-        let row = committed_rows
-            .get(rejection.notice_draft_index)
-            .filter(|row| matches!(row.data, LedgerRowData::Notice { .. }))
-            .ok_or_else(|| missing_evidence("Committed Garcon rejection notice is missing"))?;
-        dispatch(GarconCommandDispatch::Rejected {
+    for pending in &publication.commands {
+        let row = committed_request_row(committed_rows, pending.request_draft_index)?;
+        dispatch(GarconCommandDispatch::ChatIdRequest {
             chat_id,
             view_id,
-            notice_ordinal: row.ordinal,
-            issues: &rejection.issues,
+            run_id,
+            at: &pending.at,
+            request_ordinal: row.ordinal,
         })?;
     }
     Ok(())
@@ -329,6 +185,18 @@ fn missing_evidence(message: &str) -> NamedError {
         name: "Error".into(),
         message: message.into(),
         code: None,
+    }
+}
+
+pub(crate) fn provider_draft(
+    at: String,
+    message: ChatMessage,
+    provider_meta: Option<Opaque>,
+) -> LedgerRowDraft {
+    LedgerRowDraft {
+        at,
+        provider_meta,
+        data: LedgerRowData::ProviderRow { message },
     }
 }
 

@@ -1,7 +1,7 @@
 mod delegated;
 #[cfg(test)]
 mod tests;
-pub use delegated::{ApprovedScriptStart, DelegatedStartCommands};
+pub use delegated::ApprovedScriptStart;
 
 use std::{cell::Cell, rc::Rc};
 
@@ -576,16 +576,14 @@ impl StartCommands {
                 garcon_contract::script_permissions::ScriptPermissions::OFF;
         } else if let Some(launch) = &delegated {
             entry.entry.script_permissions = launch.script_permissions.clone();
-            if launch.scripted {
-                entry.entry.script_launch = Some(garcon_chats::registry_contracts::ScriptLaunch {
-                    parent_chat_id: input
-                        .parent_chat_id
-                        .clone()
-                        .ok_or("Missing script parent")?,
-                    reference: launch.reference.clone(),
-                    turn_id: turn_id.clone(),
-                });
-            }
+            entry.entry.script_launch = Some(garcon_chats::registry_contracts::ScriptLaunch {
+                parent_chat_id: input
+                    .parent_chat_id
+                    .clone()
+                    .ok_or("Missing script parent")?,
+                reference: launch.reference.clone(),
+                turn_id: turn_id.clone(),
+            });
         }
         entry.entry.thinking_mode = input.thinking_mode;
         entry
@@ -617,7 +615,7 @@ impl StartCommands {
             dispatch_deadline: (!delegated_start).then_some(deadline),
             workflow_input: start.workflow_input.clone(),
             managed_script_origin: managed.is_some() || input.origin == ChatStartOrigin::Scheduled,
-            script_control_guard: delegated.as_ref().and_then(|launch| launch.guard.clone()),
+            script_control_guard: delegated.as_ref().map(|launch| launch.guard.clone()),
             script_profile: if managed.is_none() && input.origin == ChatStartOrigin::Interactive {
                 garcon_contract::script_permissions::ScriptTurnProfile::Interactive
             } else {

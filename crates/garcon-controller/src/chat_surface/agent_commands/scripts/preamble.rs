@@ -6,7 +6,7 @@ use garcon_contract::{
     },
 };
 
-use super::ChatScripts;
+use super::{ChatScripts, ScriptInvocationKind};
 
 impl ChatScripts {
     pub(in crate::chat_surface::agent_commands) fn preamble(
@@ -25,7 +25,7 @@ impl ChatScripts {
         {
             return None;
         }
-        let workspace = scope.policy(false)?;
+        let workspace = scope.policy(ScriptInvocationKind::Python)?;
         let (limits, _) = crate::script_permissions::executor_policy(
             &scope.executors,
             &workspace,

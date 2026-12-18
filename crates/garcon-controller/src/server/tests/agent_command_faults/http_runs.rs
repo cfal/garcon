@@ -68,9 +68,7 @@ async fn persistent_run_preserves_owner_and_agent_mode_errors_before_adoption() 
 
 #[tokio::test]
 async fn delegated_resume_checks_accepted_payload_before_persistent_effort() {
-    use garcon_chats::agent_resume_controller::{
-        AgentResumeCommands, AgentResumeFailureKind, AgentResumeRequest,
-    };
+    use garcon_chats::agent_resume_controller::{AgentResumeFailureKind, AgentResumeRequest};
     use garcon_contract::{
         chat_command_contracts::AgentRunCommandRequest, chat_modes::ThinkingMode,
         error_codes::ErrorCode,
@@ -116,10 +114,10 @@ async fn delegated_resume_checks_accepted_payload_before_persistent_effort() {
                 let signal = CancellationToken::new();
                 let result = commands.support.chat_mutation_lock.run_exclusive_many(
                     &[&format!("chat:{CHAT}"), &format!("chat:{CHILD}")],
-                    || commands.submit_agent_command_resume_locked(AgentResumeRequest {
+                    || commands.submit_script_resume_locked(AgentResumeRequest {
                         source_chat_id: CHAT, source_view_id: &f.view, chat_id: CHILD, command,
                         client_request_id: REQUEST.into(), client_message_id: MESSAGE.into(),
-                    }, &signal, garcon_base::interactive_deadline::interactive_deadline()),
+                    }, &signal, garcon_base::interactive_deadline::interactive_deadline(), ScriptControlCheck::new(|| true), Box::new(|_| panic!("duplicate resume dispatched"))),
                 ).await;
                 let Err(failure) = result else { panic!("retry must be refused") };
                 assert!(matches!(failure.kind, AgentResumeFailureKind::DomainOrValidation(code) if code == expected), "{}", failure.cause);

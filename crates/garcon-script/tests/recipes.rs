@@ -1,6 +1,4 @@
-use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
-use garcon_contract::garcon_commands::{GarconEdgeCommand, extract_garcon_commands};
-use garcon_contract::garcon_ticket_command::GarconTicketCommand;
+use garcon_contract::chat_types::AssistantMessage;
 use garcon_contract::script::{
     SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult, ScriptErrorCode, ScriptObject,
     ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply, ScriptStepRequest, ScriptValue,
@@ -18,153 +16,132 @@ const CHAT: &str = "1700000000000001";
 const COMMENT: &str = "00000000-0000-4000-8000-000000000001";
 
 struct Recipe {
-    xml: String,
+    expected: ScriptCall,
     python: &'static str,
     args: Value,
 }
 
 fn recipes() -> Vec<Recipe> {
     vec![
-        Recipe { xml: "<garcon-get-chat-id />".into(), python: "return chat_id()", args: json!({}) },
+        Recipe { expected: ScriptCall::ChatId, python: "return chat_id()", args: json!({}) },
         Recipe {
-            xml: format!("<garcon-send-message to=\"{CHAT}\" hide-sender=\"true\">\nA & B < C\n</garcon-send-message>"),
+            expected: serde_json::from_value(json!({"kind":"send_message","recipients":[CHAT],"body":"A & B < C","hide_sender":true})).unwrap(),
             python: "return send_message(args['recipients'], args['body'], hide_sender=args['hide_sender'])",
             args: json!({"recipients":[CHAT],"body":"A & B < C","hide_sender":true}),
         },
         Recipe {
-            xml: r#"<garcon-start-agent ref="start-1" fork="true" agent="claude" model="synthetic">Check A & B.</garcon-start-agent>"#.into(),
+            expected: serde_json::from_value(json!({"kind":"start_chat","prompt":"Check A & B.","ref":"start-1","notify":true,"copy_history":true,"agent_id":"claude","model":"synthetic"})).unwrap(),
             python: "return start_chat(args['prompt'], ref=args['ref'], notify=args['notify'], copy_history=args['copy_history'], agent_id=args['agent_id'], model=args['model'])",
             args: json!({"prompt":"Check A & B.","ref":"start-1","notify":true,"copy_history":true,"agent_id":"claude","model":"synthetic"}),
         },
         Recipe {
-            xml: format!(r#"<garcon-resume-agent ref="resume-1" async="true" chat-id="{CHAT}">Continue.</garcon-resume-agent>"#),
+            expected: serde_json::from_value(json!({"kind":"resume_chat","chat_id":CHAT,"prompt":"Continue.","notify":false,"ref":"resume-1"})).unwrap(),
             python: "return resume_chat(args['chat_id'], args['prompt'], notify=args['notify'], ref=args['ref'])",
             args: json!({"chat_id":CHAT,"prompt":"Continue.","notify":false,"ref":"resume-1"}),
         },
         Recipe {
-            xml: format!(r#"<garcon-stop-agent chat-id="{CHAT}" remove="true" />"#),
+            expected: serde_json::from_value(json!({"kind":"delete_chat","chat_id":CHAT})).unwrap(),
             python: "return delete_chat(args['chat_id'])",
             args: json!({"chat_id":CHAT}),
         },
         Recipe {
-            xml: r#"<garcon-schedule in="5m" every="10m" until="2035-01-01T00:00:00Z" busy="skip">Check again.</garcon-schedule>"#.into(),
+            expected: serde_json::from_value(json!({"kind":"create_schedule","definition":{"first_run":{"type":"after","minutes":5},"interval_minutes":10,"end_at":"2035-01-01T00:00:00.000Z","busy":"skip","body":"Check again."}})).unwrap(),
             python: "return create_schedule(after=args['after'], every=args['every'], end_at=args['end_at'], busy=args['busy'], body=args['body'])",
             args: json!({"after":"5m","every":"10m","end_at":"2035-01-01T00:00:00Z","busy":"skip","body":"Check again."}),
         },
-        ticket("create", "return tickets.create(**args)", "", r#"{"title":"Synthetic ticket","labels":["sample"]}"#, json!({"title":"Synthetic ticket","labels":["sample"]})),
-        ticket("update", "args['patch']['parent_id'] = tickets.clear\nreturn tickets.update(**args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"title":"Updated","parentId":null}"#, json!({"ticket_id":"G-1","expected_revision":3,"patch":{"title":"Updated"}})),
-        ticket("claim", "return tickets.claim(**args)", r#" ticket-id="G-1" expected-revision="3""#, "", json!({"ticket_id":"G-1","expected_revision":3})),
-        ticket("release", "return tickets.release(**args)", r#" ticket-id="G-1" expected-revision="3""#, "", json!({"ticket_id":"G-1","expected_revision":3})),
-        ticket("reopen", "return tickets.reopen(**args)", r#" ticket-id="G-1" expected-revision="3""#, "", json!({"ticket_id":"G-1","expected_revision":3})),
-        ticket("close", "return tickets.close(**args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"resolution":"done","comment":"Synthetic resolution."}"#, json!({"ticket_id":"G-1","expected_revision":3,"resolution":"done","comment":"Synthetic resolution."})),
-        ticket("comment", "return tickets.comment(**args)", r#" ticket-id="G-1""#, "Synthetic note.", json!({"ticket_id":"G-1","body":"Synthetic note."})),
-        ticket("comment-edit", "return tickets.edit_comment(**args)", &format!(r#" ticket-id="G-1" comment-id="{COMMENT}" expected-revision="3""#), "Synthetic edit.", json!({"ticket_id":"G-1","comment_id":COMMENT,"expected_revision":3,"body":"Synthetic edit."})),
-        ticket("comment-delete", "return tickets.delete_comment(**args)", &format!(r#" ticket-id="G-1" comment-id="{COMMENT}" expected-revision="3""#), "", json!({"ticket_id":"G-1","comment_id":COMMENT,"expected_revision":3})),
-        ticket("link", "return tickets.link(**args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"targetId":"G-2","targetRevision":4,"kind":"related"}"#, json!({"ticket_id":"G-1","expected_revision":3,"target_id":"G-2","target_revision":4,"kind":"related"})),
-        ticket("unlink", "return tickets.unlink(**args)", r#" ticket-id="G-1" expected-revision="3""#, r#"{"targetId":"G-2","targetRevision":4,"kind":"related"}"#, json!({"ticket_id":"G-1","expected_revision":3,"target_id":"G-2","target_revision":4,"kind":"related"})),
-        ticket("list", "return tickets.list(**args)", "", r#"{"limit":5,"includeClosed":false}"#, json!({"limit":5,"include_closed":false})),
-        ticket("read", "return tickets.read(**args)", r#" ticket-id="G-1""#, r#"{"includeDescription":false,"commentLimit":0}"#, json!({"ticket_id":"G-1","include_description":false,"comment_limit":0})),
-        ticket("history", "return tickets.history(**args)", r#" ticket-id="G-1""#, r#"{"limit":5}"#, json!({"ticket_id":"G-1","limit":5})),
+        ticket_write(
+            "return tickets.create(**args)",
+            json!({"title":"Synthetic ticket","labels":["sample"]}),
+            json!({"action":"create","input":{"title":"Synthetic ticket","labels":["sample"]}}),
+        ),
+        ticket_write(
+            "args['patch']['parent_id'] = tickets.clear\nreturn tickets.update(**args)",
+            json!({"ticket_id":"G-1","expected_revision":3,"patch":{"title":"Updated"}}),
+            json!({"action":"update","ticketId":"G-1","expectedRevision":3,"patch":{"title":"Updated","parentId":null}}),
+        ),
+        ticket_write(
+            "return tickets.claim(**args)",
+            json!({"ticket_id":"G-1","expected_revision":3}),
+            json!({"action":"claim","ticketId":"G-1","expectedRevision":3}),
+        ),
+        ticket_write(
+            "return tickets.release(**args)",
+            json!({"ticket_id":"G-1","expected_revision":3}),
+            json!({"action":"release","ticketId":"G-1","expectedRevision":3}),
+        ),
+        ticket_write(
+            "return tickets.reopen(**args)",
+            json!({"ticket_id":"G-1","expected_revision":3}),
+            json!({"action":"reopen","ticketId":"G-1","expectedRevision":3}),
+        ),
+        ticket_write(
+            "return tickets.close(**args)",
+            json!({"ticket_id":"G-1","expected_revision":3,"resolution":"done","comment":"Synthetic resolution."}),
+            json!({"action":"close","ticketId":"G-1","expectedRevision":3,"resolution":"done","comment":"Synthetic resolution."}),
+        ),
+        ticket_write(
+            "return tickets.comment(**args)",
+            json!({"ticket_id":"G-1","body":"Synthetic note."}),
+            json!({"action":"comment","ticketId":"G-1","body":"Synthetic note."}),
+        ),
+        ticket_write(
+            "return tickets.edit_comment(**args)",
+            json!({"ticket_id":"G-1","comment_id":COMMENT,"expected_revision":3,"body":"Synthetic edit."}),
+            json!({"action":"comment-edit","ticketId":"G-1","commentId":COMMENT,"expectedRevision":3,"body":"Synthetic edit."}),
+        ),
+        ticket_write(
+            "return tickets.delete_comment(**args)",
+            json!({"ticket_id":"G-1","comment_id":COMMENT,"expected_revision":3}),
+            json!({"action":"comment-delete","ticketId":"G-1","commentId":COMMENT,"expectedRevision":3}),
+        ),
+        ticket_write(
+            "return tickets.link(**args)",
+            json!({"ticket_id":"G-1","expected_revision":3,"target_id":"G-2","target_revision":4,"kind":"related"}),
+            json!({"action":"link","ticketId":"G-1","expectedRevision":3,"targetId":"G-2","targetRevision":4,"kind":"related"}),
+        ),
+        ticket_write(
+            "return tickets.unlink(**args)",
+            json!({"ticket_id":"G-1","expected_revision":3,"target_id":"G-2","target_revision":4,"kind":"related"}),
+            json!({"action":"unlink","ticketId":"G-1","expectedRevision":3,"targetId":"G-2","targetRevision":4,"kind":"related"}),
+        ),
+        ticket_read(
+            "return tickets.list(**args)",
+            json!({"limit":5,"include_closed":false}),
+            json!({"action":"list","query":{"limit":5,"includeClosed":false}}),
+        ),
+        ticket_read(
+            "return tickets.read(**args)",
+            json!({"ticket_id":"G-1","include_description":false,"comment_limit":0}),
+            json!({"action":"read","query":{"ticketId":"G-1","includeDescription":false,"commentLimit":0}}),
+        ),
+        ticket_read(
+            "return tickets.history(**args)",
+            json!({"ticket_id":"G-1","limit":5}),
+            json!({"action":"history","query":{"ticketId":"G-1","limit":5}}),
+        ),
     ]
 }
 
-fn ticket(
-    verb: &str,
-    python: &'static str,
-    attributes: &str,
-    body: &str,
-    mut args: Value,
-) -> Recipe {
-    args["ref"] = json!("synthetic-ref");
-    let open = format!("<garcon-ticket-{verb} ref=\"synthetic-ref\"{attributes}");
+fn ticket_write(python: &'static str, args: Value, payload: Value) -> Recipe {
+    ticket("ticket_write", python, args, payload)
+}
+
+fn ticket_read(python: &'static str, args: Value, payload: Value) -> Recipe {
+    ticket("ticket_read", python, args, payload)
+}
+
+fn ticket(kind: &str, python: &'static str, mut args: Value, payload: Value) -> Recipe {
+    const REFERENCE: &str = "synthetic-ref";
+    args["ref"] = json!(REFERENCE);
     Recipe {
-        xml: if body.is_empty() {
-            format!("{open} />")
-        } else {
-            format!("{open}>{body}</garcon-ticket-{verb}>")
-        },
+        expected: serde_json::from_value(json!({
+            "kind": kind,
+            "ref": REFERENCE,
+            "payload": payload,
+        }))
+        .unwrap(),
         python,
         args,
-    }
-}
-
-fn legacy(xml: &str) -> GarconEdgeCommand {
-    let result = extract_garcon_commands(&ChatMessage::Assistant(AssistantMessage {
-        timestamp: String::new(),
-        content: xml.to_owned(),
-        questions: None,
-    }))
-    .unwrap();
-    assert_eq!(result.commands.len(), 1, "{xml}: {:?}", result.issues);
-    result.commands.into_iter().next().unwrap()
-}
-
-fn expected_call(command: GarconEdgeCommand) -> ScriptCall {
-    use garcon_contract::script::{
-        ScriptChildTarget, ScriptCreateSchedule, ScriptResumeChat, ScriptSchedule,
-        ScriptSendMessage, ScriptStartChat,
-    };
-    match command {
-        GarconEdgeCommand::GetChatId => ScriptCall::ChatId,
-        GarconEdgeCommand::SendMessage {
-            recipients,
-            hide_sender,
-            body,
-        } => ScriptCall::SendMessage(ScriptSendMessage {
-            recipients,
-            hide_sender,
-            body,
-        }),
-        GarconEdgeCommand::StartAgent(c) => ScriptCall::StartChat(Box::new(ScriptStartChat {
-            prompt: c.prompt,
-            title: c.title,
-            copy_history: c.fork,
-            preambles: vec![],
-            agent_id: c.agent_id,
-            executor_id: c.executor_id,
-            provider_id: c.provider_id,
-            model: c.model,
-            reasoning_effort: c.reasoning_effort,
-            permission_mode: None,
-            script_permissions: None,
-            notify: !c.request.asynchronous,
-            reference: Some(c.request.reference),
-        })),
-        GarconEdgeCommand::ResumeAgent(c) => ScriptCall::ResumeChat(ScriptResumeChat {
-            allow_steer: false,
-            chat_id: c.chat_id,
-            prompt: c.prompt,
-            notify: !c.request.asynchronous,
-            reference: Some(c.request.reference),
-        }),
-        GarconEdgeCommand::StopAgent(c) => {
-            let target = ScriptChildTarget { chat_id: c.chat_id };
-            if c.remove {
-                ScriptCall::DeleteChat(target)
-            } else {
-                ScriptCall::StopChat(target)
-            }
-        }
-        GarconEdgeCommand::Schedule(c) => ScriptCall::CreateSchedule(ScriptCreateSchedule {
-            expected_revision: None,
-            definition: ScriptSchedule {
-                first_run: c.first_run,
-                interval_minutes: c.interval_minutes,
-                end_at: c.end_at_utc,
-                busy: c.busy_behavior,
-                body: c.body,
-            },
-        }),
-        GarconEdgeCommand::Ticket(c) => match *c {
-            GarconTicketCommand::Mutation(c) => ScriptCall::TicketWrite {
-                reference: Some(c.reference),
-                payload: c.payload,
-            },
-            GarconTicketCommand::Read(c) => ScriptCall::TicketRead {
-                reference: c.reference,
-                payload: c.payload,
-            },
-        },
     }
 }
 
@@ -428,8 +405,8 @@ fn run_recipe(recipe: Recipe) {
         },
         answers: vec![],
     };
-    let expected = expected_call(legacy(&recipe.xml));
-    assert!(expected.is_valid(), "{}", recipe.xml);
+    let expected = recipe.expected;
+    assert!(expected.is_valid(), "{}", recipe.python);
     let interrupt = Interrupt::new();
     let reply = step(&request, &interrupt);
     assert_eq!(
@@ -439,7 +416,7 @@ fn run_recipe(recipe: Recipe) {
             call: expected.clone()
         },
         "{}",
-        recipe.xml
+        recipe.python
     );
     let wire = serde_json::to_vec(&reply).unwrap();
     assert_eq!(
@@ -461,7 +438,7 @@ fn run_recipe(recipe: Recipe) {
         result: ScriptReturn::Value(serde_json::from_value::<ScriptValue>(result).unwrap()),
         persist: None,
     };
-    assert_eq!(step(&request, &interrupt), done, "{}", recipe.xml);
+    assert_eq!(step(&request, &interrupt), done, "{}", recipe.python);
     assert_eq!(step(&request, &interrupt), done);
     for (outcome, code) in [
         (
@@ -481,13 +458,13 @@ fn run_recipe(recipe: Recipe) {
         assert!(
             matches!(step(&request, &interrupt), ScriptStepReply::Failed { code: received, .. } if received == code),
             "{}",
-            recipe.xml
+            recipe.python
         );
     }
 }
 
 #[test]
-fn twenty_fixed_recipes_match_legacy_typed_calls_and_project_host_results() {
+fn twenty_fixed_recipes_match_typed_calls_and_project_host_results() {
     let recipes = recipes();
     assert_eq!(recipes.len(), 20);
     for recipe in recipes {
@@ -499,18 +476,44 @@ fn twenty_fixed_recipes_match_legacy_typed_calls_and_project_host_results() {
 fn max_plain_text_payloads_are_bound_as_data_not_python() {
     let body = "x".repeat(garcon_contract::garcon_commands::GARCON_MESSAGE_BODY_MAX_BYTES);
     run_recipe(Recipe {
-        xml: format!(
-            "<garcon-send-message to=\"{CHAT}\" hide-sender=\"false\">\n{body}\n</garcon-send-message>"
-        ),
+        expected: serde_json::from_value(json!({
+            "kind":"send_message","recipients":[CHAT],"body":body,"hide_sender":false
+        }))
+        .unwrap(),
         python: "return send_message(args['recipients'], args['body'])",
         args: json!({"recipients":[CHAT],"body":body}),
     });
     let prompt = "p".repeat(garcon_contract::garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES);
     run_recipe(Recipe {
-        xml: format!("<garcon-start-agent ref=\"long\">{prompt}</garcon-start-agent>"),
+        expected: serde_json::from_value(json!({
+            "kind":"start_chat","ref":"long","prompt":prompt,"notify":true
+        }))
+        .unwrap(),
         python: "return start_chat(prompt=args['prompt'], ref=args['ref'], notify=args['notify'])",
         args: json!({"ref":"long","prompt":prompt,"notify":true}),
     });
+}
+
+#[test]
+fn start_and_resume_validate_prompt_bytes_and_references() {
+    let limit = garcon_contract::garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES;
+    let prompt = "é".repeat(limit / 2);
+    for mut call in [
+        json!({"kind":"start_chat","prompt":prompt,"ref":"sample"}),
+        json!({"kind":"resume_chat","chat_id":CHAT,"prompt":prompt,"notify":false,"ref":"sample"}),
+    ] {
+        let valid = |value: &Value| {
+            serde_json::from_value::<ScriptCall>(value.clone())
+                .unwrap()
+                .is_valid()
+        };
+        assert!(valid(&call));
+        call["prompt"] = json!(format!("{prompt}x"));
+        assert!(!valid(&call));
+        call["prompt"] = json!("Continue.");
+        call["ref"] = json!("_invalid");
+        assert!(!valid(&call));
+    }
 }
 
 #[test]

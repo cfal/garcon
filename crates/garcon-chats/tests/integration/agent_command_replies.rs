@@ -1,21 +1,9 @@
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
-use async_trait::async_trait;
 use garcon_cases::{CaseError, replay, round_tripped, text};
 use garcon_chats::{
-    agent_child_turn_replies::{
-        AgentChildTurnReplies, ChildAdmission, ChildTurnReceipt, ChildTurnTerminals,
-    },
     agent_command_composition::AgentCommandLedgerNotices,
-    agent_command_rejections::AgentCommandRejections,
-    agent_command_replies::{
-        AgentCommandContext, AgentCommandControl, AgentCommandNotice, AgentCommandNotices,
-        AgentCommandReplies, AgentCommandReplyContext, AgentCommandSource,
-        GarconCommandRejectionSource, ServerControlDisposition, ServerControlInput,
-    },
+    agent_command_replies::{AgentCommandNotice, AgentCommandNotices},
     agent_delegation::is_direct_delegated_child,
     agent_start_progress::AgentStartProgress,
 };
@@ -23,20 +11,14 @@ use garcon_contract::{
     agent_start_progress::AgentStartProgressPhase,
     chat_types::ChatMessage,
     error_codes::ErrorCode,
-    garcon_command_envelope::GARCON_ENVELOPE_COMMANDS,
-    garcon_command_rejection::{
-        GarconCommandIssue, GarconCommandIssueEdge, GarconCommandIssueReason,
-    },
-    garcon_command_results::AgentCommandOutcomeNoticeDetail,
-    garcon_command_results::parse_agent_command_outcome,
-    settings::DEFAULT_REMOTE_FEATURE_SETTINGS,
-    transcript_notice_details::TranscriptNoticeDetail,
+    garcon_command_rejection::parse_garcon_command_rejection,
+    garcon_command_results::parse_garcon_command_result,
+    transcript_notice_details::{TranscriptNoticeDetail, parse_transcript_notice_detail},
 };
 use garcon_interface::{
     domain_error::DomainError,
     producer::{AgentProducerEvent, AgentRunOutcome},
 };
-use garcon_js::ManualClock;
 use garcon_ledger::{
     contracts::{
         LedgerNoticeDetail, LedgerRow, LedgerRowData, TranscriptViewId, transcript_view_id,
@@ -57,8 +39,6 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 const CHAT: &str = "1000000000000001";
 const VIEW: &str = "11111111-1111-4111-8111-111111111111";
 const STARTUP_TURN: &str = "startup-turn";
-
-mod rejection_cases;
 
 #[test]
 fn recorded_direct_child_checks_match() {
@@ -84,237 +64,28 @@ fn recorded_direct_child_checks_match() {
     );
 }
 
-struct Fixture {
-    view: RefCell<Option<TranscriptViewId>>,
-    events: RefCell<Vec<Value>>,
-    signals: RefCell<Vec<CancellationToken>>,
-    hold: Cell<bool>,
-    fail: Cell<bool>,
+#[test]
+fn historical_result_and_notice_describe_the_same_child_outcome() {
+    let records: Vec<Value> =
+        garcon_js::json::from_str(include_str!("../fixtures/agent-command-reply.json")).unwrap();
+    let Some(TranscriptNoticeDetail::AgentCommandOutcome(notice)) =
+        parse_transcript_notice_detail(&records[0]["detail"])
+    else {
+        panic!("expected a child outcome notice");
+    };
+    let result = parse_garcon_command_result(records[1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(result, notice);
 }
 
-impl Fixture {
-    fn context(self: &Rc<Self>) -> AgentCommandReplyContext {
-        AgentCommandReplyContext {
-            chat_exists: Rc::new(|chat_id| chat_id == CHAT),
-            notices: self.clone(),
-            execution: self.clone(),
-            chat_mutation_lock: Rc::default(),
-            clock: Rc::new(ManualClock::new(0)),
-            tasks: Default::default(),
-        }
-    }
-
-    fn capture(&self, chat_id: &str, input: ServerControlInput, signal: &CancellationToken) {
-        self.signals.borrow_mut().push(signal.clone());
-        assert_eq!(input.created_at, "1970-01-01T00:00:00.000Z");
-        self.events
-            .borrow_mut()
-            .push(json!({ "chatId": chat_id, "content": input.content,
-            "transcriptViewId": input.transcript_view_id, "receipt": input.receipt }));
-    }
-}
-
-impl Default for Fixture {
-    fn default() -> Self {
-        Self {
-            view: RefCell::new(Some(transcript_view_id(VIEW).unwrap())),
-            events: RefCell::default(),
-            signals: RefCell::default(),
-            hold: Cell::new(false),
-            fail: Cell::new(false),
-        }
-    }
-}
-
-impl AgentCommandNotices for Fixture {
-    fn probe_existing_pinned<'a>(
-        &'a self,
-        _: &'a LedgerKey,
-    ) -> futures::future::LocalBoxFuture<'a, Result<Option<LedgerPin>, WritablePinError>> {
-        Box::pin(std::future::ready(Ok(None)))
-    }
-
-    fn existing_current_view(&self, _: &str) -> LedgerResult<Option<TranscriptViewId>> {
-        Ok(self.view.borrow().clone())
-    }
-
-    fn append_notice(
-        &self,
-        chat_id: &str,
-        view_id: &TranscriptViewId,
-        notice: AgentCommandNotice,
-    ) -> LedgerResult<()> {
-        if notice.at.is_some() {
-            assert_eq!(notice.at.as_deref(), Some("1970-01-01T00:00:00.000Z"));
-        }
-        self.events.borrow_mut().push(
-            json!({ "chatId": chat_id, "viewId": view_id, "title": notice.title,
-            "content": notice.content, "detail": notice.detail }),
-        );
-        Ok(())
-    }
-}
-
-#[async_trait(?Send)]
-impl AgentCommandControl for Fixture {
-    async fn deliver_server_control_input(
-        &self,
-        chat_id: &str,
-        input: ServerControlInput,
-        signal: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
-        self.capture(chat_id, input, signal);
-        Ok(ServerControlDisposition::Delivered)
-    }
-
-    async fn queue_server_control_input(
-        &self,
-        chat_id: &str,
-        input: ServerControlInput,
-        signal: &CancellationToken,
-    ) -> LedgerResult<ServerControlDisposition> {
-        self.capture(chat_id, input, signal);
-        if self.hold.get() {
-            signal.cancelled().await;
-        }
-        if self.fail.get() {
-            return Err("Synthetic delivery failure".into());
-        }
-        Ok(ServerControlDisposition::Queued)
-    }
-}
-
-fn candidates() -> Vec<GarconCommandIssue> {
-    [
-        ("ticket-create", GarconCommandIssueEdge::Leading),
-        ("resume-agent", GarconCommandIssueEdge::Trailing),
-    ]
-    .into_iter()
-    .map(|(name, edge)| GarconCommandIssue {
-        command: *GARCON_ENVELOPE_COMMANDS
-            .iter()
-            .find(|command| command.as_str() == name)
-            .unwrap(),
-        reason: GarconCommandIssueReason::Malformed,
-        edge,
-    })
-    .collect()
-}
-
-fn rejection_source() -> GarconCommandRejectionSource {
-    GarconCommandRejectionSource {
-        chat_id: CHAT.to_owned(),
-        view_id: transcript_view_id(VIEW).unwrap(),
-        notice_ordinal: 2,
-    }
-}
-
-fn rejections(fixture: &Rc<Fixture>) -> AgentCommandRejections {
-    AgentCommandRejections::new(
-        fixture.context(),
-        Rc::new(|| {
-            let mut settings = DEFAULT_REMOTE_FEATURE_SETTINGS.agent_commands;
-            settings.tickets = false;
-            settings
-        }),
-    )
-}
-
-#[tokio::test]
-async fn reply_and_rejection_match_original_bytes() {
-    LocalSet::new().run_until(async {
-        let fixture = Rc::new(Fixture::default());
-        let rejections = rejections(&fixture);
-        rejections.reject(rejection_source(), candidates());
-        tokio::task::yield_now().await;
-        let expected = include_str!("../fixtures/agent-command-rejection.json").trim_end().as_bytes();
-        assert_eq!(serde_json::to_vec(&fixture.events.take()).unwrap(), expected);
-        rejections.shutdown();
-
-        let source = AgentCommandSource { chat_id: CHAT.to_owned(), view_id: transcript_view_id(VIEW).unwrap(), request_ordinal: 3,
-            run_id: None, at: "1970-01-01T00:00:00.000Z".to_owned() };
-        let detail = json!({ "type":"agent-start-outcome", "ref":"synthetic", "async":false, "requestViewId": VIEW,
-            "requestOrdinal":3, "status":"completed", "chatId":"1000000000000002", "output": { "availability":"available", "completeness":"complete", "text":"x < y & z\nnext" } });
-        let replies = AgentCommandReplies::new(fixture.context());
-        let recorded = replies.record(&source, parse_agent_command_outcome(&detail).unwrap()).unwrap();
-        replies.deliver(&source, &recorded, &CancellationToken::new()).await;
-        let expected = include_str!("../fixtures/agent-command-reply.json").trim_end().as_bytes();
-        assert_eq!(serde_json::to_vec(&fixture.events.take()).unwrap(), expected);
-    }).await;
-}
-
-#[tokio::test]
-async fn fences_stale_and_discarded_rejections_and_does_not_retry() {
-    LocalSet::new()
-        .run_until(async {
-            let fixture = Rc::new(Fixture::default());
-            let rejections = rejections(&fixture);
-            let old = fixture.view.take();
-            rejections.reject(rejection_source(), candidates());
-            tokio::task::yield_now().await;
-            assert!(fixture.events.borrow().is_empty());
-            fixture.view.replace(old);
-            rejections.reject(rejection_source(), candidates());
-            rejections.discard_source(CHAT);
-            tokio::task::yield_now().await;
-            assert!(fixture.events.borrow().is_empty());
-
-            fixture.hold.set(true);
-            fixture.fail.set(true);
-            rejections.reject(rejection_source(), candidates());
-            tokio::task::yield_now().await;
-            assert_eq!(fixture.events.borrow().len(), 1);
-            rejections.shutdown();
-            assert!(fixture.signals.borrow()[0].is_cancelled());
-            tokio::task::yield_now().await;
-            rejections.reject(rejection_source(), candidates());
-            tokio::task::yield_now().await;
-            assert_eq!(fixture.events.borrow().len(), 1);
-        })
-        .await;
-}
-
-struct Terminals {
-    waiting: Rc<Cell<bool>>,
-}
-
-impl ChildTurnTerminals for Terminals {
-    fn wait_for_turn_terminal(
-        &self,
-        chat_id: &str,
-        turn_id: &str,
-        _: CancellationToken,
-    ) -> futures::future::LocalBoxFuture<'static, LedgerResult<Option<ChildTurnReceipt>>> {
-        assert_eq!((chat_id, turn_id), ("1000000000000002", "synthetic-turn"));
-        self.waiting.set(true);
-        Box::pin(async { Ok(Some(ChildTurnReceipt::Expired)) })
-    }
-}
-
-#[tokio::test]
-async fn observes_terminal_before_dispatch_and_records_it_after_acceptance() {
-    LocalSet::new().run_until(async {
-        let fixture = Rc::new(Fixture::default());
-        let context = AgentCommandContext { replies: fixture.context(), is_enabled: Rc::new(|| true) };
-        let waiting = Rc::new(Cell::new(false));
-        let replies = AgentChildTurnReplies::new(context, Rc::new(Terminals { waiting: waiting.clone() }));
-        let source = AgentCommandSource { chat_id: CHAT.to_owned(), view_id: transcript_view_id(VIEW).unwrap(), request_ordinal: 3,
-            run_id: None, at: "1970-01-01T00:00:00.000Z".to_owned() };
-        let detail = parse_agent_command_outcome(&json!({ "type":"agent-start-outcome", "ref":"synthetic", "async":false,
-            "requestViewId":VIEW, "requestOrdinal":3, "status":"accepted", "chatId":"1000000000000002" })).unwrap();
-        let AgentCommandOutcomeNoticeDetail::Child(detail) = detail else { panic!("expected child detail"); };
-        replies.launch_child(source, |_| async move {
-            Ok(Some(ChildAdmission { detail, turn_id: Some("synthetic-turn".to_owned()), recorded: true,
-                start: Some(Box::new(move || assert!(waiting.get()))) }))
-        });
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while fixture.events.borrow().len() < 3 { tokio::task::yield_now().await; }
-        }).await.unwrap();
-        let rows = fixture.events.borrow();
-        assert!(rows[0]["content"].as_str().unwrap().contains("status=\"accepted\""));
-        assert_eq!(rows[1]["detail"]["reason"], "receipt-expired");
-        assert!(rows[2]["content"].as_str().unwrap().contains("status=\"result-unavailable\""));
-    }).await;
+#[test]
+fn historical_rejection_preserves_its_source() {
+    let records: Vec<Value> =
+        garcon_js::json::from_str(include_str!("../fixtures/agent-command-rejection.json"))
+            .unwrap();
+    let rejection =
+        parse_garcon_command_rejection(records[0]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(rejection.source_view_id, VIEW);
+    assert_eq!(rejection.source_ordinal, 2);
 }
 
 #[tokio::test]

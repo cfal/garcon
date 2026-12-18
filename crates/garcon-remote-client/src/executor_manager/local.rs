@@ -69,9 +69,7 @@ impl LocalSlot {
     pub(super) fn link(&self) -> Option<Rc<WebSocketLink>> {
         match self.runtime.borrow().as_ref() {
             Some(LocalRuntime::Managed { link, .. }) => Some(link.clone()),
-            #[cfg(any(test, feature = "test-support"))]
-            Some(LocalRuntime::TestDouble(_)) => None,
-            None => None,
+            _ => None,
         }
     }
 

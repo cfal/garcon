@@ -52,9 +52,7 @@ once the order or boundary the test checks is no longer required.
 | garcon-execution | `agent_registry/transcript_commits.rs`, run-ended listener | `delegated_startup_notice_uses_the_committed_failure_without_its_diagnostic` (garcon-controller) |
 | garcon-execution | `command_ledger/chat_deletion.rs` `cancel_chat_deletion` | `cancelled_chat_deletion_suspends_between_ready_receipt_publications` |
 | garcon-execution | `chat_execution_coordinator/stop.rs` `abort_session` | `shutdown_waits_after_a_ready_abort_before_retiring_the_attempt` |
-| garcon-chats | `inter_agent_message_controller.rs` `deliver` | `discarding_the_source_immediately_after_request_suppresses_the_message_outcome` |
 | garcon-http | `server_event_wiring/lifecycle.rs` `release_ownership` | `terminal_processing_includes_a_control_turn_waiting_for_retirement` |
-| garcon-http | `server_event_wiring/lifecycle.rs` `handle_finish`, `handle_failure`, `mark_public_terminal` | `child_terminal_fans_out_the_parent_result_before_followup_child_idle` |
 | garcon-http | `ws/server_sockets.rs`, browser receive loop | `buffered_dispatch_settles_the_first_hop_before_the_second_message` |
 | garcon-http | `routes/auth.rs` `logout` | `logout_takes_the_guard_inline_but_awaits_before_starting_the_write` |
 | garcon-link | `noise_ws/websocket.rs`, receive drive | `what_a_message_queues_runs_before_the_next_message_of_the_same_read_is_applied` |

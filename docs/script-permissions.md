@@ -7,21 +7,41 @@ and is not an OS sandbox.
 
 ## Chat Policy
 
+In **Settings > General**, turn on **Enable agent commands**. Open
+**Script defaults**, choose whether to **Enable scripts** and review each
+operation. Select **Apply script defaults** the first time and **Save** for
+later changes.
+
+If you upgrade before configuring script defaults, Garcon carries forward
+disabled command categories as Deny rules. Disabling child starts also
+denies copying history. Disabling child lifecycle commands (`resumeAgent`)
+denies resuming, stopping and removing children. The upgrade leaves
+explicitly configured script policies unchanged.
+
+With the master switch on, **Enable chat ID auto-discovery** appears only
+before you apply defaults and while **Script defaults** is closed. It controls
+the [identity prefix](garcon-script.md#identity-discovery-and-retired-commands)
+through `chatIdDiscovery`. Once `scriptPolicyConfigured` is true, the effective
+**Get this chat's ID** rule (`chat_id`) replaces that switch, even when
+scripts are off.
+
+**Allow agent ticket changes** stays visible whenever the master switch is
+on. Both switches are required for ticket writes from chats and CLI writes
+declaring a chat with `--from-chat`. Scripts still need `write_tickets` and
+CLI callers need their own write access.
+
 Open **Script permissions** next to the provider permission control in a saved
 chat. The Garcon mark is separate from the provider shield. The button remains
-available when the chat's saved mode is Off. Enable agent commands in
-**Settings > General** and open **Script defaults**. Applying the rules
-replaces the old category switches, even if you leave Python scripts disabled. Chats
-with their own saved mode also use these rules. The control and approval
-cards remain available for legacy commands while Python scripts are disabled.
+available when the chat's saved mode is Off.
 
 If `project-settings.json` contains an invalid `scriptPermissions` policy,
 Garcon rejects the load and leaves the file untouched. Check the rule names
 and values against the tables below before retrying. A failed reload keeps
 the last confirmed policy in effect.
 
-The dialog previews the effective rules. Only Save changes the chat policy.
-Cancel and Escape discard the draft. A failed save keeps the draft open.
+The dialog previews the effective rules. Select **Save** to change the chat
+policy. Cancel and Escape discard the draft. A failed save keeps the draft
+open.
 
 | Mode | Effective rules |
 | --- | --- |
@@ -50,7 +70,7 @@ See the [API reference](garcon-script-reference.md) for arguments and results.
 | `copy_history` | Allow | Required for `start_chat` with `copy_history=True` and for `fork_chat` |
 | `change_target` | Ask | Change target |
 | `delete_chat` | Ask | Delete a direct child without requiring `stop_chat`. No session grant. |
-| `schedule` | Ask | Schedule commands. Python create, update and enable also require `manage_schedules`. |
+| `schedule` | Ask | Schedule commands (`create_schedule`, `update_schedule`, `enable_schedule`). Also requires `manage_schedules`. |
 | `read_tickets`, `write_tickets` | Allow | Ticket queries and mutations respectively |
 | `list_chats`, `search_transcripts`, `read_chat` | Deny | Corresponding workspace query |
 
@@ -98,7 +118,7 @@ can compare Default to Default under the ordinary rules.
 
 For other cross-integration starts, both Allow and Ask for `change_target`
 require fresh interactive confirmation of the exact resolved target on
-every start. Choose **Allow once** in a non-legacy interactive script.
+every start. Choose **Allow once** in an interactive script.
 Garcon cannot approve these starts silently or save approval for the
 session. Deny and unattended starts are refused. Both integrations must
 support their selected permission modes, and the child's mode must be no
@@ -160,11 +180,10 @@ Editing its policy does not initialize one. A conflict requires a fresh read.
 An uncertain write does not publish a new grant.
 
 The workspace snapshot's read-only `scriptPolicyConfigured` field indicates
-that overlapping legacy command categories no longer authorize those
-commands. Changing a script setting, or explicitly saving with
-`configureScriptPolicy: true`, makes that transition permanent, even when
-scripts are disabled. A CLI-defaults-only update that echoes the current
-script fields and omits that flag does not transition a legacy workspace.
+whether the workspace has explicitly configured its script policy. Changing
+script settings or saving with `configureScriptPolicy: true` sets it even
+if Scripts stays disabled. A CLI-defaults-only save that echoes unchanged
+script fields and omits that flag leaves it unchanged.
 
 The chat resource provides pending approval and session-grant summaries. Use
 `POST /api/v1/chats/script-permissions/decision` and

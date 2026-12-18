@@ -132,12 +132,12 @@ test('script permissions preview without saving and persist only on their owning
   });
 }, 120_000);
 
-test('migrating the default rules keeps legacy approvals reachable with Python off', async () => {
-  await withChromiumFixture('legacy-approval', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+test('enabling Python makes schedule approvals reachable', async () => {
+  await withChromiumFixture('script-approval', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     const { client, directAgents, executionDirs, fakeProviders } = integration;
     const chatId = integration.newChatId();
     const started = await startOpenAiAndObserveStartupPreferences(integration, {
-      chatId, content: 'Synthetic command migration', projectPath: executionDirs.project, agent: directAgents.openAi,
+      chatId, content: 'Synthetic script approval', projectPath: executionDirs.project, agent: directAgents.openAi,
     });
     await client.waitForTurnTerminal(chatId, started.turnId);
     await page.setViewportSize({ width: 1680, height: 900 });
@@ -147,10 +147,9 @@ test('migrating the default rules keeps legacy approvals reachable with Python o
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
     await settings.getByRole('tab', { name: 'General', exact: true }).click();
     const general = settings.getByRole('tabpanel', { name: 'General', exact: true });
-    phase('applying unchanged rules without enabling Python');
-    const legacySchedule = general.locator('#schedule-enabled');
-    await expect(legacySchedule).toBeVisible();
-    await expect(legacySchedule).toBeChecked();
+    phase('enabling scripts with unchanged rules');
+    const scriptSchedule = general.locator('#schedule-enabled');
+    await expect(scriptSchedule).toHaveCount(0);
     const before = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
     expect(before).toMatchObject({ scriptPolicyConfigured: false, scriptsEnabled: false });
     const summary = general.getByText('Script defaults', { exact: true });
@@ -160,34 +159,51 @@ test('migrating the default rules keeps legacy approvals reachable with Python o
     const [applied] = await Promise.all([
       page.waitForResponse(response => response.request().method() === 'PUT'
         && new URL(response.url()).pathname === workspacePolicyPath),
-      general.getByRole('button', { name: 'Apply command rules', exact: true }).click(),
+      general.getByRole('button', { name: 'Apply script defaults', exact: true }).click(),
     ]);
     expect(applied.status()).toBe(200);
+    await expect(general.locator('#chat-id-discovery-enabled')).toHaveCount(0);
+    await expect(general.locator('#tickets-enabled')).toBeChecked();
     await expect(general.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
-    await expect(scripts).not.toBeChecked();
+    await scripts.click();
+    const [saved] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'PUT'
+        && new URL(response.url()).pathname === workspacePolicyPath),
+      general.getByRole('button', { name: 'Save', exact: true }).click(),
+    ]);
+    expect(saved.status()).toBe(200);
+    await expect(general.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    await expect(scripts).toBeChecked();
     await summary.click();
-    await expect(legacySchedule).toHaveCount(0);
+    await expect(scriptSchedule).toHaveCount(0);
     const policy = await client.get<WorkspaceScriptPolicySnapshot>(workspacePolicyPath);
-    expect(policy).toMatchObject({ scriptPolicyConfigured: true, scriptsEnabled: false });
+    expect(policy).toMatchObject({ scriptPolicyConfigured: true, scriptsEnabled: true });
     expect(policy.scriptDefaults).toEqual(before.scriptDefaults);
     expect(policy.policyRevision).not.toBe(before.policyRevision);
     await page.keyboard.press('Escape');
     await expect(settings).toHaveCount(0);
     await expect(page.locator('[data-composer-control="script-permission"]:visible')).toBeVisible();
 
-    phase('waiting for the legacy schedule approval');
-    const prompt = 'Synthetic legacy request';
-    const held = fakeProviders.openAi.holdNext({ lastUserText: prompt });
-    const turn = await client.runDirectChat({ chatId, content: prompt, agent: directAgents.openAi });
-    if (!turn.turnId) throw new Error('Expected the legacy request turn');
-    await held.received;
-    expect(held.releaseText('<garcon-schedule in="60m">Synthetic future prompt.</garcon-schedule>')).toBe(true);
-    await expect.poll(() => client.get<ChatScriptPolicySnapshot>(chatPolicyUrl(chatId))).toMatchObject({
-      effective: { schedule: { value: 'ask' } },
-      approval: { operation: { summary: 'Schedule a prompt in this chat' } },
+    const { masterEnabled: _master, scriptPolicyConfigured: _configured, ...enabledPolicy } = policy;
+    await client.put(workspacePolicyPath, {
+      ...enabledPolicy,
+      scriptDefaults: { ...enabledPolicy.scriptDefaults, manage_schedules: 'allow' },
+      localScriptLimits: { allowWorkspaceReads: true },
     });
 
-    phase('denying the legacy schedule directly from the visible non-owner chat');
+    phase('waiting for the script schedule approval');
+    const prompt = 'Synthetic script request';
+    const held = fakeProviders.openAi.holdNext({ lastUserText: prompt });
+    const turn = await client.runDirectChat({ chatId, content: prompt, agent: directAgents.openAi });
+    if (!turn.turnId) throw new Error('Expected the script request turn');
+    await held.received;
+    expect(held.releaseText('<garcon-script>return create_schedule(after="60m", body="Synthetic future prompt.")</garcon-script>')).toBe(true);
+    await expect.poll(() => client.get<ChatScriptPolicySnapshot>(chatPolicyUrl(chatId))).toMatchObject({
+      effective: { schedule: { value: 'ask' } },
+      approval: { operation: { summary: 'create_schedule' } },
+    });
+
+    phase('denying the script schedule directly from the visible non-owner chat');
     const panel = page.locator(`[data-conversation-panel-chat-id="${chatId}"]`);
     const feed = panel.locator('[data-chat-feed-content]');
     const deny = feed.getByRole('button', { name: 'Deny', exact: true });

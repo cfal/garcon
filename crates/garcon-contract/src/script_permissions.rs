@@ -255,6 +255,14 @@ impl TryFrom<BTreeMap<ScriptPermissionKey, ScriptPermissionValue>> for ScriptDef
 }
 
 impl ScriptDefaults {
+    pub fn denied(keys: impl IntoIterator<Item = ScriptPermissionKey>) -> Self {
+        Self(
+            keys.into_iter()
+                .map(|key| (key, ScriptPermissionValue::Deny))
+                .collect(),
+        )
+    }
+
     pub fn get(&self, key: ScriptPermissionKey) -> ScriptPermissionValue {
         self.0
             .get(&key)

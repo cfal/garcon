@@ -187,17 +187,21 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
                 .scheduled
                 .as_ref()
                 .unwrap()
-                .agent_scheduler()
-                .schedule_for_chat(ScheduleForChatRequest {
-                    chat_id: CHAT.into(),
-                    first_run: ScheduleForChatFirstRun::At {
-                        at_utc: to_iso_string(fire_at).unwrap(),
+                .script_scheduler()
+                .schedule_for_chat_checked(
+                    &ScheduleForChatRequest {
+                        chat_id: CHAT.into(),
+                        first_run: ScheduleForChatFirstRun::At {
+                            at_utc: to_iso_string(fire_at).unwrap(),
+                        },
+                        interval_minutes: None,
+                        end_at_utc: None,
+                        busy_behavior: ScheduledPromptBusyBehavior::Queue,
+                        prompt: "Synthetic startup schedule".into(),
                     },
-                    interval_minutes: None,
-                    end_at_utc: None,
-                    busy_behavior: ScheduledPromptBusyBehavior::Queue,
-                    prompt: "Synthetic startup schedule".into(),
-                })
+                    None,
+                    || Ok(()),
+                )
                 .await;
             assert!(scheduled.is_ok(), "startup schedule fixture must be saved");
 

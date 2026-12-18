@@ -1,3 +1,4 @@
+import { enableAgentScripts, sendMessageScript } from '../../support/agent-scripts.js';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { access, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -37,6 +38,7 @@ describe('scripted Claude inter-agent messaging', () => {
 
     try {
       await withIntegrationFixture('claude-scripted-inter-agent-message', async (fixture) => {
+        await enableAgentScripts(fixture, { send_message: 'allow' });
         const targetChatId = fixture.newChatId();
         const sourceChatId = fixture.newChatId();
         const targetPrompt = marker('TARGET_PROMPT');
@@ -44,7 +46,7 @@ describe('scripted Claude inter-agent messaging', () => {
         const sourceReply = marker('SOURCE_REPLY');
         const body = marker('MESSAGE_BODY');
         const envelope = `<garcon-message from="${sourceChatId}">\n${body}\n</garcon-message>`;
-        const command = `<garcon-send-message to="${targetChatId}" hide-sender="false">\n${body}\n</garcon-send-message>`;
+        const command = sendMessageScript(targetChatId, body);
         const startedPath = path.join(fixture.dirs.project, 'inter-agent-target-started');
         releasePath = path.join(fixture.dirs.project, 'inter-agent-target-release');
 
@@ -82,11 +84,8 @@ describe('scripted Claude inter-agent messaging', () => {
             && event.chatId === sourceChatId
             && event.messages.some((entry) => (
               entry.message.type === 'transcript-notice'
-              && entry.message.content === body
-              && entry.message.detail?.type === 'inter-agent-message-outcome'
-              && entry.message.detail.results.length === 1
-              && entry.message.detail.results[0]?.chatId === targetChatId
-              && entry.message.detail.results[0]?.status === 'delivered'
+              && entry.message.detail?.type === 'script-outcome'
+              && entry.message.detail.status === 'ok' && entry.message.detail.effectCount === 1
             )),
           'Claude source inter-agent outcome',
           { afterIndex: sourceCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
@@ -105,14 +104,10 @@ describe('scripted Claude inter-agent messaging', () => {
         const sourceTranscript = await fixture.client.getMessages(sourceChatId);
         expect(messagesOfType(sourceTranscript.messages, 'transcript-notice')).toContainEqual(
           expect.objectContaining({
-            content: body,
-            detail: {
-              type: 'inter-agent-message-outcome',
-              results: [{ chatId: targetChatId, status: 'delivered' }],
-            },
+            detail: expect.objectContaining({ type: 'script-outcome', status: 'ok', effectCount: 1 }),
           }),
         );
-        expect(JSON.stringify(sourceTranscript.messages)).not.toContain('<garcon-send-message');
+        expect(JSON.stringify(sourceTranscript.messages)).not.toContain('<garcon-script>');
         expect((await fixture.client.getExecutionControl(targetChatId)).queue.entries).toEqual([]);
 
         await writeFile(releasePath, 'release', 'utf8');
@@ -148,21 +143,16 @@ describe('scripted Claude inter-agent messaging', () => {
         await reloadUntilNativeContains(fixture, sourceChatId, sourceReply);
         const reloadedSource = await fixture.client.getMessages(sourceChatId);
         expect(messagesOfType(reloadedSource.messages, 'transcript-notice').filter(
-          (message) => message.detail?.type === 'inter-agent-message-outcome',
+          (message) => message.detail?.type === 'script-outcome',
         )).toEqual([]);
-        expect(JSON.stringify(reloadedSource.messages)).not.toContain('<garcon-send-message');
+        expect(JSON.stringify(reloadedSource.messages)).not.toContain('<garcon-script>');
 
         const sourceLedger = readLedgerSnapshot(fixture.dirs.workspace, sourceChatId);
         expect(reloadedSource.transcriptViewId).toBe(sourceLedger.viewId);
         expect(sourceLedger.rows.map(decodeStoredLedgerRow)).toContainEqual(
           expect.objectContaining({
             kind: 'notice',
-            detail: {
-              type: 'inter-agent-send-request',
-              recipients: [targetChatId],
-              hideSender: false,
-              body,
-            },
+            detail: expect.objectContaining({ type: 'script-request' }),
           }),
         );
 

@@ -72,9 +72,9 @@ for (const [open, close] of [['<!--', '-->'], ['<![CDATA[', ']]>'], ['<?example'
   });
 }
 
-test('keeps the 64 KiB UTF-8 limit for other command envelopes', () => {
-  const command = body => `<garcon-ticket-create>${body}</garcon-ticket-create>`;
-  const parse = body => parseGarconCommandEnvelope(command(body), 'garcon-ticket-create', []);
+test('keeps the 64 KiB UTF-8 limit for historical result envelopes', () => {
+  const command = body => `<garcon-ticket-result>${body}</garcon-ticket-result>`;
+  const parse = body => parseGarconCommandEnvelope(command(body), 'garcon-ticket-result', []);
   const exact = 'é' + 'x'.repeat(64 * 1024 - command('').length - 2);
   expect(parse(exact)?.body).toBe(exact);
   expect(parse(exact + 'x')).toBeNull();

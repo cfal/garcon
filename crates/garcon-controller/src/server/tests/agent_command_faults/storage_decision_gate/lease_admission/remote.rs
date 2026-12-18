@@ -218,6 +218,7 @@ async fn arm_remote_trial<'a>(
     settled: Option<oneshot::Sender<()>>,
 ) -> CellTrial<'a> {
     assert_eq!(spec.variant, Some("remote"));
+    enable_script_delegation(&gate.client).await;
     let source_chat = format!(
         "{:016}",
         1_111_111_111_130_000_u64
@@ -321,6 +322,13 @@ async fn arm_remote_trial<'a>(
                 async move { client.request("GET", &url, Value::Null).await }
             });
             let stdin = timeout(WAIT, latch).await.unwrap().unwrap();
+            timeout(WAIT, async {
+                while gate.store.high_watermark(&source.chat).unwrap().ordinal < source_head + 2 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("source rows were not committed");
             let child = peer.turn(CHILD).await;
             assert_ne!(child.chat, source.chat);
             assert_ne!(child.run, source.run);
@@ -366,9 +374,9 @@ async fn arm_remote_trial<'a>(
             let child_disk = disk_rows(gate, &child.chat, &child_view);
             check_stopped_row(&source_disk, source_stop.terminal);
             check_stopped_row(&child_disk, child_stop.terminal);
-            let embedded = only_ordinal(&source_disk, |row| {
+            let request = only_ordinal(&source_disk, |row| {
                 super::super::super::notice_value(row)
-                    .is_some_and(|notice| notice["type"] == "agent-start-request")
+                    .is_some_and(|detail| detail["type"] == "script-request")
             });
             let following = only_ordinal(&source_disk, |row| {
                 matches!(&row.data,
@@ -381,7 +389,8 @@ async fn arm_remote_trial<'a>(
                 }} if permission_occurrence_id == OCCURRENCE && decision.allow)
             });
             assert_eq!(source_stop.following, Some(following));
-            assert_eq!(embedded + 1, following);
+            assert_eq!(request, source_head + 1);
+            assert_eq!(request + 1, following);
             assert!(following < permission && permission < source_stop.terminal);
             let starting = only_ordinal(&child_disk, |row| {
                 super::super::super::notice_value(row)
@@ -415,7 +424,7 @@ async fn arm_remote_trial<'a>(
             assert_eq!(after.closes_on_loop, before.closes_on_loop);
             assert_eq!(after.handle_drops_on_loop, before.handle_drops_on_loop);
             eprintln!(
-                "remote lease {direction:?} executor={} source={} binding={} run={} embedded={embedded} following={following} permission={permission} stop={} child={} binding={} run={} starting={starting} stop={}",
+                "remote lease {direction:?} executor={} source={} binding={} run={} first={request} following={following} permission={permission} stop={} child={} binding={} run={} starting={starting} stop={}",
                 peer.executor,
                 source.chat,
                 source.binding,

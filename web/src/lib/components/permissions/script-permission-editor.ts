@@ -109,12 +109,12 @@ function choices(id: ScriptPermissionKey): PermissionOption<ScriptPermissionValu
 	return values.map((value) => ({ value, label: label(value) }));
 }
 
-function constraintLabel(constraint: EffectiveScriptRule['constraint']): string | undefined {
+export function scriptRuleLockReason(constraint: EffectiveScriptRule['constraint']): string | undefined {
 	switch (constraint) {
-		case 'workspace-disabled': return m.script_permissions_workspace_disabled();
+		case 'workspace-disabled':
+		case undefined: return undefined;
 		case 'executor-limit': return m.script_permissions_executor_limit();
 		case 'turn-profile': return m.script_permissions_turn_profile();
-		case undefined: return undefined;
 	}
 }
 
@@ -133,7 +133,7 @@ export function scriptPermissionGroups(
 				: mode === 'bypass' && saved === 'ask' ? 'allow' : saved;
 		return {
 			effective: label(preview ? effective : value),
-			lockReason: constraintLabel(constraint),
+			lockReason: scriptRuleLockReason(constraint),
 			selection: mode === 'custom' ? {
 				value: choice,
 				options: [

@@ -1,5 +1,5 @@
 import type { ApiProviderCatalogEntry } from '../../contract/api-providers.js';
-import type { AgentStartOutcomeNoticeDetail } from '../../contract/garcon-agent-result.js';
+import { admission, enableAgentScripts, waitForScriptOutcome } from './agent-scripts.js';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../contract/ws-events.js';
 import { messagesOfType } from './chat-assertions.js';
 import type { IntegrationFixture } from './integration-fixture.js';
@@ -9,6 +9,7 @@ export const COMPACTION_MODEL = 'synthetic-startup-summary';
 export const CHILD_TASK = 'Perform the synthetic delegated task.';
 
 export async function prepareDelegatedHistory(fixture: IntegrationFixture): Promise<string> {
+  await enableAgentScripts(fixture, { start_chat: 'allow', copy_history: 'allow' });
   const agent = fixture.directAgents.openAi;
   const chatId = fixture.newChatId();
   for (let index = 0; index < 9; index++) {
@@ -47,7 +48,7 @@ export async function requestSnapshotChild(
     const acknowledgment = options.holdAcknowledgment
       ? fixture.fakeProviders.openAi.holdNext({ model: source.body.model })
       : undefined;
-    held.releaseText(`<garcon-start-agent ref="startup" fork="true" title="Synthetic investigation">${CHILD_TASK}</garcon-start-agent>`);
+    held.releaseText(`<garcon-script>return start_chat("${CHILD_TASK}", ref="startup", notify=True, copy_history=True, title="Synthetic investigation")</garcon-script>`);
     return { cursor, turnId: accepted.turnId, acknowledgment };
   } finally {
     held.releaseEcho();
@@ -55,17 +56,28 @@ export async function requestSnapshotChild(
 }
 
 export async function waitForStartOutcome(
-  fixture: IntegrationFixture, parent: string, status: AgentStartOutcomeNoticeDetail['status'], cursor: number,
-): Promise<AgentStartOutcomeNoticeDetail> {
+  fixture: IntegrationFixture, parent: string, status: 'accepted' | 'completed' | 'failed' | 'interrupted', cursor: number,
+) {
+  if (status === 'accepted') {
+    const notice = await waitForScriptOutcome(fixture, parent, cursor);
+    const request = await fixture.fakeProviders.openAi.waitForRequest({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+    const accepted = admission(request.lastUserText, 'startup');
+    if (notice.status !== 'ok' || notice.requestViewId !== accepted.requestViewId || notice.requestOrdinal !== accepted.requestOrdinal) {
+      throw new Error('Mismatched child admission notice');
+    }
+    return { ...accepted, status };
+  }
+  let code: string | undefined;
+  if (status === 'interrupted') code = 'CHILD_INTERRUPTED';
+  else if (status === 'failed') code = 'CARRYOVER_COMPACTION_FAILED';
   const event = await fixture.client.waitForEvent(
     (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === parent
-      && event.messages.some(({ message }) => message.type === 'transcript-notice'
-        && message.detail?.type === 'agent-start-outcome' && message.detail.status === status),
+      && event.messages.some(({ message }) => message.type === 'transcript-notice' && message.title === 'Garcon Script child'
+        && message.detail?.type === 'script-outcome' && message.detail.code === code),
     `delegated startup ${status}`, { afterIndex: cursor },
   );
-  const detail = messagesOfType(event.messages, 'transcript-notice')
-    .find((message) => message.detail?.type === 'agent-start-outcome' && message.detail.status === status)?.detail;
-  if (detail?.type !== 'agent-start-outcome') throw new Error('Missing delegated startup outcome');
+  const detail = messagesOfType(event.messages, 'transcript-notice').find(message => message.title === 'Garcon Script child')?.detail;
+  if (detail?.type !== 'script-outcome' || detail.status !== (code ? 'error' : 'ok')) throw new Error('Missing child outcome');
   return detail;
 }
 

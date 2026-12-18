@@ -57,11 +57,7 @@ async fn rejects_malformed_transcript_search_settings() {
 #[tokio::test]
 async fn rejects_malformed_agent_command_settings_without_mutation() {
     let f = Fixture::new().await;
-    for commands in [
-        json!(false),
-        json!({"enabled":"no"}),
-        json!({"sendMessage":0}),
-    ] {
+    for commands in [json!(false), json!({"enabled":"no"}), json!({"tickets":0})] {
         reject_patch(
             &f,
             json!({"features":{"agentCommands":commands}}),
@@ -287,8 +283,7 @@ impl AppSettingsHost for SearchHost {
         assert_eq!(
             json!(patch.agent_commands.unwrap()),
             json!({
-                "enabled":true, "chatIdDiscovery":true, "sendMessage":false,
-                "startAgent":true, "resumeAgent":true, "schedule":true, "tickets":true,
+                "enabled":true, "chatIdDiscovery":true, "tickets":false,
             })
         );
         self.updates.set(self.updates.get() + 1);
@@ -310,7 +305,7 @@ async fn forwards_the_complete_agent_command_object_through_unbounded_transcript
         f.store.clone(),
         host.clone(),
         json!({"features":{
-            "transcriptSearch":{"enabled":true}, "agentCommands":{"sendMessage":false},
+            "transcriptSearch":{"enabled":true}, "agentCommands":{"tickets":false},
         }}),
         || host.idle_disabled.set(true),
         &HttpRouteContext::new(Some(ServerPrincipal::Local), ([127, 0, 0, 1], 12345).into()),

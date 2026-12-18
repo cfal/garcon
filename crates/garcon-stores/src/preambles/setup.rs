@@ -18,7 +18,7 @@ pub async fn initialize_preamble_store(
         .await?;
     if installation.deferred > 0 {
         create_logger("preambles").warn(&format!(
-            "{} bundled preamble(s) could not be installed because the catalog is full",
+            "{} bundled preamble(s) could not be installed because the catalog reached a limit",
             installation.deferred
         ));
     }
@@ -38,8 +38,9 @@ pub async fn install_opt_in_script_preamble(
         .install_bundled(&[bundled::script_definition()], clock.now_ms(), retain)
         .await?;
     if installation.deferred != 0 {
-        create_logger("preambles")
-            .warn("Script opt-in preamble could not be installed because the catalog is full");
+        create_logger("preambles").warn(
+            "Script opt-in preamble could not be installed because the catalog reached a limit",
+        );
     }
     Ok(())
 }

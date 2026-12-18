@@ -111,11 +111,9 @@ export function settingsSearchEntries(): SettingsSearchEntry[] {
 			m.settings_transcript_search(),
 			m.settings_enable_agent_commands(),
 			m.settings_enable_chat_id_discovery(),
-			m.settings_enable_send_message(),
-			m.settings_enable_start_agent(),
-			m.settings_enable_resume_agent(),
-			m.settings_enable_schedule(),
 			m.settings_enable_tickets(),
+			m.script_permissions_global_defaults(),
+			m.script_permissions_enable(),
 			m.settings_use_custom_app_title(),
 		].map((label) => ({ tab: 'general' as const, label, section: m.settings_tab_general() })),
 		...[

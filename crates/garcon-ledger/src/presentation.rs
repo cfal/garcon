@@ -119,6 +119,7 @@ fn project(row: &LedgerRow, warn_omitted_request: impl FnOnce()) -> Option<ChatM
                     if let Some(fields) = fields.as_object_mut() {
                         fields.shift_remove("title");
                         fields.shift_remove("nativeResultInput");
+                        fields.shift_remove(crate::ticket_outcome_query::TICKET_SOURCE_MARKER);
                     }
                     (title, parse_transcript_notice_detail(&fields))
                 } else {

@@ -1,17 +1,13 @@
 use garcon_base::errors::DiagnosticError;
 use garcon_cases::{CaseError, replay, unknown};
-use garcon_contract::{
-    chat_id::ChatId, garcon_command_rejection::GarconCommandIssue,
-    garcon_commands::GarconEdgeCommand,
-};
 use garcon_interface::{diagnostics::error_metadata, producer::AgentProducedRow};
 use garcon_js::{Number, json::from_slice};
 use garcon_ledger::{
     codec::{EncodedLedgerDraft, StoredLedgerRow, decode_ledger_row, encode_ledger_draft},
     contracts::{TranscriptViewId, transcript_view_id},
     garcon_command_publication::{
-        AgentCommandSource, GarconCommandDispatch, PendingGarconCommand,
-        PendingGarconCommandRejection, canonicalize_garcon_producer_rows, dispatch_garcon_commands,
+        GarconCommandDispatch, PendingGarconCommand, canonicalize_garcon_producer_rows,
+        dispatch_garcon_commands,
     },
 };
 use serde::Serialize;
@@ -33,7 +29,6 @@ struct Draft<'a> {
 struct CanonicalRows<'a> {
     drafts: Vec<Draft<'a>>,
     commands: &'a [PendingGarconCommand],
-    rejections: &'a [PendingGarconCommandRejection],
 }
 
 #[derive(Serialize)]
@@ -43,36 +38,17 @@ struct CanonicalRows<'a> {
     rename_all_fields = "camelCase"
 )]
 enum Event<'a> {
-    Request {
-        source: AgentCommandSource<'a>,
-        command: &'a GarconEdgeCommand,
-    },
     ChatId {
         chat_id: &'a str,
         view_id: &'a TranscriptViewId,
         run_id: Option<&'a str>,
         at: &'a str,
     },
-    InterAgent {
-        source_chat_id: &'a str,
-        source_view_id: &'a TranscriptViewId,
-        request_at: &'a str,
-        recipients: &'a [ChatId],
-        hide_sender: bool,
-        body: &'a str,
-    },
-    Rejected {
-        chat_id: &'a str,
-        view_id: &'a TranscriptViewId,
-        notice_ordinal: u64,
-        issues: &'a [GarconCommandIssue],
-    },
 }
 
 impl<'a> From<GarconCommandDispatch<'a>> for Event<'a> {
     fn from(event: GarconCommandDispatch<'a>) -> Self {
         match event {
-            GarconCommandDispatch::Request { source, command } => Self::Request { source, command },
             GarconCommandDispatch::ChatIdRequest {
                 chat_id,
                 view_id,
@@ -84,33 +60,6 @@ impl<'a> From<GarconCommandDispatch<'a>> for Event<'a> {
                 view_id,
                 run_id,
                 at,
-            },
-            GarconCommandDispatch::InterAgentMessage {
-                source_chat_id,
-                source_view_id,
-                request_at,
-                recipients,
-                hide_sender,
-                body,
-                ..
-            } => Self::InterAgent {
-                source_chat_id,
-                source_view_id,
-                request_at,
-                recipients,
-                hide_sender,
-                body,
-            },
-            GarconCommandDispatch::Rejected {
-                chat_id,
-                view_id,
-                notice_ordinal,
-                issues,
-            } => Self::Rejected {
-                chat_id,
-                view_id,
-                notice_ordinal,
-                issues,
             },
         }
     }
@@ -126,8 +75,7 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
     let rows: Vec<AgentProducedRow> =
         serde_json::from_value(unknown(function, args.first())?.into_owned())
             .map_err(|error| CaseError::undeliverable(error.to_string()))?;
-    let publication = canonicalize_garcon_producer_rows(rows)
-        .map_err(|error| CaseError::new(error_metadata(error.as_ref()).name, error.to_string()))?;
+    let publication = canonicalize_garcon_producer_rows(rows);
     let drafts = publication
         .drafts
         .iter()
@@ -146,7 +94,6 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         "canonicalizeRowsFixture" => write(CanonicalRows {
             drafts,
             commands: &publication.commands,
-            rejections: &publication.rejections,
         }),
         "dispatchRowsFixture" => {
             let omit_evidence = unknown(function, args.get(1))?.as_bool().ok_or_else(|| {

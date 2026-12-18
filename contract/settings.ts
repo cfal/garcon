@@ -195,15 +195,7 @@ export interface TranscriptSearchFeatureSettings {
   enabled: boolean;
 }
 
-export const AGENT_COMMAND_SETTING_KEYS = [
-  'enabled',
-  'chatIdDiscovery',
-  'sendMessage',
-  'startAgent',
-  'resumeAgent',
-  'schedule',
-  'tickets',
-] as const;
+export const AGENT_COMMAND_SETTING_KEYS = ['enabled', 'chatIdDiscovery', 'tickets'] as const;
 
 export type AgentCommandSettingKey = typeof AGENT_COMMAND_SETTING_KEYS[number];
 export type AgentCommandsFeatureSettings = Record<AgentCommandSettingKey, boolean> & {
@@ -221,10 +213,6 @@ export const DEFAULT_REMOTE_FEATURE_SETTINGS: RemoteFeatureSettings = {
   agentCommands: {
     enabled: true,
     chatIdDiscovery: true,
-    sendMessage: true,
-    startAgent: true,
-    resumeAgent: true,
-    schedule: true,
     tickets: true,
   },
 };
@@ -632,18 +620,6 @@ export function normalizeRemoteFeatureSettings(value: unknown): RemoteFeatureSet
       ...(agentCommands?.scriptPolicyConfigured === true ? { scriptPolicyConfigured: true } : {}),
       chatIdDiscovery: typeof chatIdDiscoveryEnabled === 'boolean'
         ? chatIdDiscoveryEnabled
-        : true,
-      sendMessage: typeof agentCommands?.sendMessage === 'boolean'
-        ? agentCommands.sendMessage
-        : true,
-      startAgent: typeof agentCommands?.startAgent === 'boolean'
-        ? agentCommands.startAgent
-        : true,
-      resumeAgent: typeof agentCommands?.resumeAgent === 'boolean'
-        ? agentCommands.resumeAgent
-        : true,
-      schedule: typeof agentCommands?.schedule === 'boolean'
-        ? agentCommands.schedule
         : true,
       tickets: typeof agentCommands?.tickets === 'boolean'
         ? agentCommands.tickets

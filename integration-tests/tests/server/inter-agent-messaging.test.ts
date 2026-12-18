@@ -1,3 +1,4 @@
+import { enableAgentScripts, scriptResult, sendMessageScript, waitForScriptOutcome } from '../../support/agent-scripts.js';
 import { describe, expect, test } from 'bun:test';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import {
@@ -11,10 +12,7 @@ import { withTimeout } from '../../support/deferred.js';
 describe('inter-agent messaging', () => {
   test('broadcasts the triggering assistant row before the disabled send outcome on both sockets', async () => {
     await withIntegrationFixture('inter-agent-message-disabled-order', async (fixture) => {
-      const { settings } = await fixture.client.updateSettings({
-        features: { agentCommands: { enabled: true, sendMessage: false } },
-      });
-      expect(settings.features.agentCommands.sendMessage).toBe(false);
+      await enableAgentScripts(fixture, { send_message: 'deny' });
       const observer = await fixture.connectObserver('disabled-send-order');
       const sockets = [fixture.client, observer].map((client) => ({
         client,
@@ -26,6 +24,7 @@ describe('inter-agent messaging', () => {
       const text = 'Attempting to send the message.';
       const body = 'This message should not be delivered.';
       const turn = fixture.fakeProviders.openAi.holdNext({ lastUserText: prompt });
+      const denied = fixture.fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
       try {
         const started = await fixture.client.startDirectChat({
           chatId,
@@ -34,11 +33,14 @@ describe('inter-agent messaging', () => {
           agent: fixture.directAgents.openAi,
         });
         await turn.received;
-        turn.releaseText(`${text}\n\n<garcon-send-message to="${recipient}" hide-sender="false">\n${body}\n</garcon-send-message>`);
+        turn.releaseText(`${text}\n\n${sendMessageScript(recipient, body)}`);
 
         const observed = await Promise.all(sockets.map(async ({ client, cursor }) => {
           const terminal = await client.waitForTurnTerminal(chatId, started.turnId, { afterIndex: cursor });
           expect(terminal.type).toBe('agent-run-finished');
+          await client.waitForEvent((event): event is ChatMessagesMessage => event.type === 'chat-messages'
+            && event.chatId === chatId && event.messages.some(({ message }) => message.type === 'transcript-notice'
+              && message.detail?.type === 'script-outcome'), 'denied send', { afterIndex: cursor });
           return client.eventsSince(cursor).filter((event): event is ChatMessagesMessage =>
             event.type === 'chat-messages' && event.chatId === chatId);
         }));
@@ -47,12 +49,11 @@ describe('inter-agent messaging', () => {
         const trigger = history.messages.findIndex(({ message }) =>
           message.type === 'assistant-message' && message.content === text);
         const outcome = history.messages.findIndex(({ message }) =>
-          message.type === 'transcript-notice' && message.detail?.type === 'inter-agent-message-outcome');
+          message.type === 'transcript-notice' && message.detail?.type === 'script-outcome');
         expect(trigger).toBeGreaterThanOrEqual(0);
         expect(outcome).toBeGreaterThan(trigger);
         expect(history.messages[outcome]!.message).toMatchObject({
-          content: body,
-          detail: { results: [{ chatId: recipient, status: 'failed', reason: 'disabled' }] },
+          detail: { status: 'error', code: 'PERMISSION_DENIED', effectCount: 0 },
         });
 
         const liveOrder = observed.map((frames) => frames.flatMap(({ messages }) =>
@@ -71,7 +72,21 @@ describe('inter-agent messaging', () => {
           expect(through).toBe(history.lastOrdinal);
           expect(frames.flatMap(({ messages }) => messages)).toEqual(history.messages);
         }
+        const receipt = await denied.received;
+        const result = scriptResult(receipt.lastUserText);
+        expect(result).toMatchObject({
+          requestViewId: history.transcriptViewId, status: 'error', error: { code: 'PERMISSION_DENIED' }, effects: [],
+        });
+        expect(history.messages[outcome]!.message).toMatchObject({
+          detail: { requestViewId: result.requestViewId, requestOrdinal: result.requestOrdinal },
+        });
+        const replyCursor = fixture.client.markEvents();
+        expect(denied.releaseText('Synthetic denial acknowledged.')).toBe(true);
+        const reply = await fixture.client.waitForTurnTerminal(chatId, undefined, { afterIndex: replyCursor });
+        expect(reply.type).toBe('agent-run-finished');
+        expect(reply.turnId).not.toBe(started.turnId);
       } finally {
+        denied.releaseText('');
         turn.releaseText('');
       }
     });
@@ -79,6 +94,7 @@ describe('inter-agent messaging', () => {
 
   test('broadcasts the triggering assistant row before the immediate self-send outcome', async () => {
     await withIntegrationFixture('inter-agent-message-self-send-order', async (fixture) => {
+      await enableAgentScripts(fixture, { send_message: 'allow' });
       const chatId = fixture.newChatId();
       const prompt = 'Test the ordering of a message to this chat.';
       const text = 'Sending the message now.';
@@ -91,13 +107,13 @@ describe('inter-agent messaging', () => {
         agent: fixture.directAgents.openAi,
       });
       await turn.received;
-      turn.releaseText(`${text}\n\n<garcon-send-message to="${chatId}" hide-sender="false">\nTest message.\n</garcon-send-message>`);
+      turn.releaseText(`${text}\n\n${sendMessageScript(chatId, 'Test message.')}`);
 
       await fixture.client.waitForEvent(
         (event): event is ChatMessagesMessage => event.type === 'chat-messages'
           && event.chatId === chatId
           && event.messages.some(({ message }) => message.type === 'transcript-notice'
-            && message.detail?.type === 'inter-agent-message-outcome'),
+            && message.detail?.type === 'script-outcome'),
         'self-send outcome',
         { afterIndex: cursor },
       );
@@ -106,14 +122,14 @@ describe('inter-agent messaging', () => {
       ));
       const trigger = rows.findIndex(({ message }) => message.type === 'assistant-message' && message.content === text);
       const outcome = rows.findIndex(({ message }) => message.type === 'transcript-notice'
-        && message.detail?.type === 'inter-agent-message-outcome');
+        && message.detail?.type === 'script-outcome');
       expect(trigger).toBeGreaterThanOrEqual(0);
       expect(outcome).toBeGreaterThan(trigger);
       expect(rows[outcome]!.ordinal).toBeGreaterThan(rows[trigger]!.ordinal);
       expect(rows[outcome]!.message).toMatchObject({
         detail: {
-          type: 'inter-agent-message-outcome',
-          results: [{ chatId, status: 'failed', reason: 'self-send' }],
+          type: 'script-outcome',
+          status: 'error', code: 'INVALID_ARGUMENTS', effectCount: 0,
         },
       });
       expect((await fixture.client.waitForTurnTerminal(chatId, started.turnId, { afterIndex: cursor })).type)
@@ -123,13 +139,14 @@ describe('inter-agent messaging', () => {
 
   test('routes an assistant command through a hidden target turn with durable audit notices', async () => {
     await withIntegrationFixture('inter-agent-message-hidden-turn', async (fixture) => {
+      await enableAgentScripts(fixture, { send_message: 'allow' });
       const targetChatId = fixture.newChatId();
       const sourceChatId = fixture.newChatId();
       const targetPrompt = 'Prepare to receive an inter-agent message.';
       const sourcePrompt = 'Send the requested message.';
       const body = 'Coordinate the next verification pass.';
       const envelope = `<garcon-message from="${sourceChatId}">\n${body}\n</garcon-message>`;
-      const command = `<garcon-send-message to="${targetChatId}" hide-sender="false">\n${body}\n</garcon-send-message>`;
+      const command = sendMessageScript(targetChatId, body);
 
       const targetInitial = fixture.fakeProviders.openAi.holdNext({ lastUserText: targetPrompt });
       const targetStarted = await fixture.client.startDirectChat({
@@ -162,7 +179,7 @@ describe('inter-agent messaging', () => {
           && event.chatId === sourceChatId
           && event.messages.some((entry) => (
             entry.message.type === 'transcript-notice'
-            && entry.message.detail?.type === 'inter-agent-message-outcome'
+            && entry.message.detail?.type === 'script-outcome'
           )),
         'source inter-agent message outcome',
         { afterIndex: eventCursor },
@@ -171,15 +188,10 @@ describe('inter-agent messaging', () => {
       const source = await fixture.client.getMessages(sourceChatId);
       expect(userContents(source.messages)).toEqual([sourcePrompt]);
       expect(assistantContents(source.messages)).toEqual([]);
-      expect(JSON.stringify(source.messages)).not.toContain('<garcon-send-message');
+      expect(JSON.stringify(source.messages)).not.toContain('<garcon-script>');
       expect(messagesOfType(source.messages, 'transcript-notice')).toContainEqual(
         expect.objectContaining({
-          title: 'Inter-agent message',
-          content: body,
-          detail: {
-            type: 'inter-agent-message-outcome',
-            results: [{ chatId: targetChatId, status: 'queued' }],
-          },
+          detail: expect.objectContaining({ type: 'script-outcome', status: 'ok', effectCount: 1 }),
         }),
       );
 
@@ -211,13 +223,14 @@ describe('inter-agent messaging', () => {
 
   test('keeps Stop usable while a message waits for a target turn that cannot be steered', async () => {
     await withIntegrationFixture('inter-agent-message-unsteerable-stop', async (fixture) => {
+      await enableAgentScripts(fixture, { send_message: 'allow' });
       const targetChatId = fixture.newChatId();
       const sourceChatId = fixture.newChatId();
       const targetPrompt = 'Keep working until stopped.';
       const sourcePrompt = 'Message the busy chat.';
       const body = 'Pick this up after the current turn.';
       const envelope = `<garcon-message from="${sourceChatId}">\n${body}\n</garcon-message>`;
-      const command = `<garcon-send-message to="${targetChatId}" hide-sender="false">\n${body}\n</garcon-send-message>`;
+      const command = sendMessageScript(targetChatId, body);
 
       const heldTarget = fixture.fakeProviders.openAi.holdNext({ lastUserText: targetPrompt });
       const targetStarted = await fixture.client.startDirectChat({
@@ -245,6 +258,7 @@ describe('inter-agent messaging', () => {
         { afterIndex: sourceCursor },
       )).type).toBe('agent-run-finished');
 
+      expect(await waitForScriptOutcome(fixture, sourceChatId, sourceCursor)).toMatchObject({ status: 'ok', effectCount: 1 });
       const targetAborted = heldTarget.expectAbort();
       const stopped = await withTimeout(
         fixture.client.stopChat({ chatId: targetChatId, clientRequestId: crypto.randomUUID() }),
@@ -256,25 +270,19 @@ describe('inter-agent messaging', () => {
       expect(await fixture.client.waitForTurnTerminal(targetChatId, targetStarted.turnId))
         .toMatchObject({ type: 'agent-run-finished', outcome: 'interrupted' });
 
-      await fixture.client.waitForEvent(
-        (event): event is ChatMessagesMessage => event.type === 'chat-messages'
-          && event.chatId === sourceChatId
-          && event.messages.some((entry) => (
-            entry.message.type === 'transcript-notice'
-            && entry.message.detail?.type === 'inter-agent-message-outcome'
-          )),
-        'queued source inter-agent outcome',
-        { afterIndex: sourceCursor },
-      );
       const source = await fixture.client.getMessages(sourceChatId);
       expect(messagesOfType(source.messages, 'transcript-notice')).toContainEqual(expect.objectContaining({
-        detail: {
-          type: 'inter-agent-message-outcome',
-          results: [{ chatId: targetChatId, status: 'queued' }],
-        },
+        detail: expect.objectContaining({ type: 'script-outcome', status: 'ok', effectCount: 1 }),
       }));
 
-      expect((await fixture.client.getExecutionControl(targetChatId)).queue.pause).toBeNull();
+      const { queue } = await fixture.client.getExecutionControl(targetChatId);
+      expect(queue.entries).toEqual([]);
+      expect(queue.pause?.kind).toBe('manual');
+      if (!queue.pause) throw new Error('Stop did not pause the queued control input');
+      const deliveries = () => fixture.fakeProviders.openAi.requests().filter(request => request.lastUserText === envelope);
+      expect(deliveries()).toHaveLength(0);
+      const resumed = await fixture.client.resumeQueue(targetChatId, queue.pause.id);
+      expect(resumed.control.queue.pause).toBeNull();
       expect((await hiddenTargetTurn.received).lastUserText).toBe(envelope);
       const hiddenCursor = fixture.client.markEvents();
       hiddenTargetTurn.releaseText('Picked up after the stop.');
@@ -282,11 +290,13 @@ describe('inter-agent messaging', () => {
         .toBe('agent-run-finished');
       expect(assistantContents((await fixture.client.getMessages(targetChatId)).messages))
         .toEqual(['Picked up after the stop.']);
+      expect(deliveries()).toHaveLength(1);
     });
   }, 120_000);
 
   test('drops queued control input on restart without redispatching durable request evidence', async () => {
     await withIntegrationFixture('inter-agent-message-restart-loss', async (fixture) => {
+      await enableAgentScripts(fixture, { send_message: 'allow' });
       const targetChatId = fixture.newChatId();
       const sourceChatId = fixture.newChatId();
       const targetPrompt = 'Hold the target while control input is queued.';
@@ -295,7 +305,7 @@ describe('inter-agent messaging', () => {
       const afterRestartPrompt = 'Continue after restart.';
       const body = 'This control input must not survive restart.';
       const envelope = `<garcon-message from="${sourceChatId}">\n${body}\n</garcon-message>`;
-      const command = `<garcon-send-message to="${targetChatId}" hide-sender="false">\n${body}\n</garcon-send-message>`;
+      const command = sendMessageScript(targetChatId, body);
 
       const heldTarget = fixture.fakeProviders.openAi.holdNext({ lastUserText: targetPrompt });
       const targetStarted = await fixture.client.startDirectChat({
@@ -324,7 +334,7 @@ describe('inter-agent messaging', () => {
           && event.chatId === sourceChatId
           && event.messages.some((entry) => (
             entry.message.type === 'transcript-notice'
-            && entry.message.detail?.type === 'inter-agent-message-outcome'
+            && entry.message.detail?.type === 'script-outcome'
           )),
         'queued source inter-agent outcome',
         { afterIndex: sourceCursor },
@@ -351,17 +361,13 @@ describe('inter-agent messaging', () => {
       const sourceOutcomes = messagesOfType(
         restartedSource.messages,
         'transcript-notice',
-      ).filter((message) => message.detail?.type === 'inter-agent-message-outcome');
+      ).filter((message) => message.detail?.type === 'script-outcome');
       expect(sourceOutcomes).toEqual([
         expect.objectContaining({
-          content: body,
-          detail: {
-            type: 'inter-agent-message-outcome',
-            results: [{ chatId: targetChatId, status: 'queued' }],
-          },
+          detail: expect.objectContaining({ type: 'script-outcome', status: 'ok', effectCount: 1 }),
         }),
       ]);
-      expect(JSON.stringify(restartedSource.messages)).not.toContain('<garcon-send-message');
+      expect(JSON.stringify(restartedSource.messages)).not.toContain('<garcon-script>');
 
       const restartedTarget = await fixture.client.getMessages(targetChatId);
       expect(messagesOfType(restartedTarget.messages, 'transcript-notice')).not.toContainEqual(

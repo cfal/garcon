@@ -1,7 +1,6 @@
+import { parseTicketMutationReceipt } from '../../../contract/garcon-ticket-result.js';
+import { enableAgentScripts, script, scriptResult } from '../../support/agent-scripts.js';
 import { describe, expect, test } from 'bun:test';
-import { escapeGarconXmlText } from '../../../contract/garcon-command-envelope.js';
-import { parseGarconCommandRejection } from '../../../contract/garcon-command-rejection.js';
-import { parseGarconTicketResult } from '../../../contract/garcon-ticket-result.js';
 import { parseTicketDetail, parseTicketPage } from '../../../contract/ticket-responses.js';
 import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
@@ -28,12 +27,6 @@ async function environmentFor(agent: 'claude' | 'codex') {
     settled: () => environment.model.assertSettled(), dispose: () => environment.dispose() };
 }
 
-function controlEnvelope(input: string, opener: string): string {
-  const start = input.indexOf(opener);
-  expect(start).toBeGreaterThanOrEqual(0);
-  return input.slice(start);
-}
-
 describe('scripted ticket parse feedback', () => {
   for (const agent of ['claude', 'codex'] as const) {
     test(`${agent} samples rejection feedback and explicitly repairs a create through its real binary`, async () => {
@@ -43,21 +36,19 @@ describe('scripted ticket parse feedback', () => {
       const release = Promise.withResolvers<void>();
       try {
         await withIntegrationFixture(`${agent}-ticket-parse-feedback`, async (fixture) => {
+          await enableAgentScripts(fixture, { write_tickets: 'allow' });
           const chatId = fixture.newChatId();
           const description = 'Synthetic <T> && Record<string, unknown>.';
-          const body = JSON.stringify({ title: 'Synthetic repaired ticket', description, project: 'Synthetic project' });
-          const markup = (value: string) => `<garcon-ticket-create ref="repair">${value}</garcon-ticket-create>`;
+          const body = JSON.stringify({ ref: 'repair', title: 'Synthetic repaired ticket', description, project: 'Synthetic project' });
+          const markup = (value: string) => script(`return tickets.create(**${value})`);
           environment.script(async () => {
             await releaseFirst.promise;
-            return markup(body);
+            return markup(body.slice(0, -1));
           });
           environment.script(async (input) => {
-            const rejection = parseGarconCommandRejection(controlEnvelope(input, '<garcon-command-rejected>'));
-            if (!rejection) throw new Error('Real provider did not receive parse feedback');
-            expect(rejection.issues).toEqual([{ command: 'ticket-create', reason: 'malformed', edge: 'leading' }]);
-            expect(rejection.message).toContain('serialize the JSON first');
+            expect(scriptResult(input)).toMatchObject({ status: 'error', error: { code: 'SYNTAX' }, effects: [] });
             expect(parseTicketPage(await fixture.client.get('/api/v1/tickets')).items).toEqual([]);
-            return markup(escapeGarconXmlText(body));
+            return markup(body);
           });
           environment.script(async (input) => {
             acknowledged.resolve(input);
@@ -76,18 +67,18 @@ describe('scripted ticket parse feedback', () => {
             await fixture.client.startChat(start);
           }
           const resultInput = await withTimeout(acknowledged.promise, 60_000, () => 'No repaired ticket result reached the real provider');
-          const result = parseGarconTicketResult(controlEnvelope(resultInput, '<garcon-ticket-create-result '));
-          expect(result).toMatchObject({ command: 'create', status: 'ok', ref: 'repair' });
-          if (!result || result.status !== 'ok' || result.command !== 'create') throw new Error('Missing create receipt');
+          const result = scriptResult(resultInput);
+          expect(result).toMatchObject({ status: 'ok', effects: [{ kind: 'ticket_write', status: 'accepted', ref: 'repair' }] });
+          const ticketId = parseTicketMutationReceipt(result.effects[0]?.receipt).ticketId;
           expect(parseTicketPage(await fixture.client.get('/api/v1/tickets')).items).toHaveLength(1);
-          expect(parseTicketDetail(await fixture.client.get(`/api/v1/tickets/detail?ticketId=${result.ticketId}`)).ticket.description).toBe(description);
+          expect(parseTicketDetail(await fixture.client.get(`/api/v1/tickets/detail?ticketId=${ticketId}`)).ticket.description).toBe(description);
           const cursor = fixture.client.markEvents();
           release.resolve();
           expect((await fixture.client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor, timeoutMs: 60_000 })).type).toBe('agent-run-finished');
           const transcript = await fixture.client.getMessages(chatId);
           expect(userContents(transcript.messages)).toEqual([start.command]);
-          expect(messagesOfType(transcript.messages, 'transcript-notice').filter((notice) => notice.content.startsWith('Garcon could not parse a ticket-create command.'))).toHaveLength(1);
-          expect(messagesOfType(transcript.messages, 'assistant-message').map((message) => message.content)).toContain(markup(body));
+          expect(messagesOfType(transcript.messages, 'transcript-notice').filter((notice) => notice.detail?.type === 'script-outcome' && notice.detail.code === 'SYNTAX')).toHaveLength(1);
+          expect(messagesOfType(transcript.messages, 'assistant-message').map((message) => message.content)).not.toContain(markup(body.slice(0, -1)));
           environment.settled();
         }, environment.fixtureOptions);
       } finally {

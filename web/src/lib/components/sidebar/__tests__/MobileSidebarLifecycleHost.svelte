@@ -124,7 +124,7 @@
 		snapshot: {
 			features: {
 				transcriptSearch: { enabled: true },
-				agentCommands: { enabled: true, chatIdDiscovery: true, sendMessage: true },
+				agentCommands: { enabled: true, chatIdDiscovery: true, tickets: true },
 			},
 		},
 	} as never);

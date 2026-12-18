@@ -1,6 +1,7 @@
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
     chat_row_contracts::{parse_chat_row_content, parse_chat_row_title},
+    script_result::ScriptResultEnvelope,
     transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_js::{clock::to_iso_string, date_parse::date_parse, json::Opaque};
@@ -81,6 +82,27 @@ impl TranscriptLedgerService {
         input: TranscriptNoticeInput<'_>,
     ) -> LedgerResult<LedgerRow> {
         self.append_internal_notice(chat_id, view_id, normalize_notice(input)?)
+    }
+
+    pub fn append_script_outcome(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        result: &ScriptResultEnvelope,
+    ) -> LedgerResult<LedgerRow> {
+        let (summary, detail) = result.notice();
+        let mut notice = normalize_notice(TranscriptNoticeInput {
+            title: Some("Garcon Script"),
+            content: &summary,
+            detail: Some(&detail),
+            at: None,
+        })?;
+        if result.may_have_written_ticket() {
+            let mut fields = notice.detail.into_value();
+            fields[crate::ticket_outcome_query::TICKET_SOURCE_MARKER] = Value::Bool(true);
+            notice.detail = fields.into();
+        }
+        self.append_internal_notice(chat_id, view_id, notice)
     }
 
     pub async fn append_carryover_notice(

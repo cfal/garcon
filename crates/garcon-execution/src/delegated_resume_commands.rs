@@ -1,12 +1,9 @@
 use std::error::Error;
 
-use async_trait::async_trait;
 use garcon_base::keyed_lock::LockAborted;
 use garcon_chats::{
     agent_delegation::is_direct_delegated_child,
-    agent_resume_controller::{
-        AgentResumeCommands, AgentResumeFailure, AgentResumeFailureKind, AgentResumeRequest,
-    },
+    agent_resume_controller::{AgentResumeFailure, AgentResumeFailureKind, AgentResumeRequest},
     registry_contracts::ChatRegistryEntry,
 };
 use garcon_contract::{
@@ -33,23 +30,6 @@ use crate::{
 pub(crate) struct AgentResumePreparationError {
     #[source]
     pub cause: Box<dyn Error>,
-}
-
-#[async_trait(?Send)]
-impl AgentResumeCommands for SessionCommands {
-    async fn submit_agent_command_resume_locked(
-        &self,
-        input: AgentResumeRequest<'_>,
-        signal: &CancellationToken,
-        deadline: f64,
-    ) -> Result<String, AgentResumeFailure> {
-        let input = self.prepare_delegated_resume(input, signal).await?;
-        let result = self
-            .submit_direct_run_locked(input, deadline)
-            .await
-            .map_err(resume_failure)?;
-        Ok(result.accepted.turn_id)
-    }
 }
 
 impl SessionCommands {

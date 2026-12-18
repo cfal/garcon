@@ -26,8 +26,9 @@ use super::{
     },
     sse_events::SseEvent,
     turn_events::{
-        OpenCodeSession, OpenCodeTurnContext, SessionStatus, create_open_code_prompt_part_id,
-        observe_open_code_steering_part, open_code_turn_requires_provider_quiescence,
+        OpenCodeSession, OpenCodeTurnContext, SessionData, SessionStatus,
+        create_open_code_prompt_part_id, observe_open_code_steering_part,
+        open_code_turn_requires_provider_quiescence,
     },
 };
 
@@ -82,6 +83,19 @@ struct SteeringDelivery {
     acknowledgement: oneshot::Receiver<()>,
 }
 
+fn accepts_steering(session: &SessionData) -> bool {
+    let turn = session.turn.borrow();
+    session.status == SessionStatus::Running
+        && session.aborting != Some(true)
+        && !turn.compaction
+        && !turn.prompt_returned
+        && !turn.assistant_stopped()
+        && turn
+            .provider_message_id
+            .as_ref()
+            .is_some_and(|id| !id.is_empty())
+}
+
 impl OpenCodeSteeringController {
     pub fn new(options: OpenCodeSteeringOptions) -> Rc<Self> {
         Rc::new(Self {
@@ -94,15 +108,7 @@ impl OpenCodeSteeringController {
     pub fn capture_target(&self, agent_session_id: &str) -> Option<RuntimeSteerTarget> {
         let session = (self.options.get_session)(agent_session_id)?;
         let data = session.borrow();
-        let turn = data.turn.borrow();
-        if turn.compaction
-            || data.status != SessionStatus::Running
-            || data.aborting == Some(true)
-            || turn
-                .provider_message_id
-                .as_ref()
-                .is_none_or(String::is_empty)
-        {
+        if !accepts_steering(&data) {
             return None;
         }
         Some(Rc::new(OpenCodeSteerTarget {
@@ -135,10 +141,7 @@ impl OpenCodeSteeringController {
             if session != captured.session || data.turn != captured.turn {
                 return Ok(turn_changed());
             }
-            if data.status != SessionStatus::Running
-                || data.aborting == Some(true)
-                || data.chat_id != request.chat_id
-            {
+            if !accepts_steering(&data) || data.chat_id != request.chat_id {
                 return Ok(no_active_turn());
             }
         }
@@ -155,10 +158,7 @@ impl OpenCodeSteeringController {
         }
         let (model, thinking, scope) = {
             let data = session.borrow();
-            if data.status != SessionStatus::Running
-                || data.aborting == Some(true)
-                || data.turn != captured.turn
-            {
+            if !accepts_steering(&data) || data.turn != captured.turn {
                 return Ok(turn_changed());
             }
             (
@@ -181,11 +181,6 @@ impl OpenCodeSteeringController {
             return Ok(turn_changed());
         }
         let (resolve, acknowledgement) = oneshot::channel();
-        captured
-            .turn
-            .borrow_mut()
-            .provider_steering_part_ids
-            .insert(part_id.clone());
         self.acknowledgements.borrow_mut().insert(
             part_id.clone(),
             PendingOpenCodeSteeringAcknowledgement {
@@ -228,7 +223,14 @@ impl OpenCodeSteeringController {
             acknowledgement,
         } = delivery;
         let (result, preserve_correlation) = self
-            .deliver_to_provider(&target, request, prepare, acknowledgement)
+            .deliver_to_provider(
+                &agent_session_id,
+                &target,
+                &part_id,
+                request,
+                prepare,
+                acknowledgement,
+            )
             .await;
         {
             let mut acknowledgements = self.acknowledgements.borrow_mut();
@@ -252,7 +254,9 @@ impl OpenCodeSteeringController {
 
     async fn deliver_to_provider(
         &self,
+        agent_session_id: &str,
         target: &CapturedOpenCodeSteerTarget,
+        part_id: &str,
         request: OpenCodeEndpointRequest,
         prepare: PrepareDelivery,
         acknowledgement: oneshot::Receiver<()>,
@@ -260,6 +264,17 @@ impl OpenCodeSteeringController {
         if let Err(error) = await_promise(prepare()).await {
             return (Err(error), false);
         }
+        if (self.options.get_session)(agent_session_id).is_none_or(|session| {
+            let data = session.borrow();
+            session != target.session || data.turn != target.turn || !accepts_steering(&data)
+        }) {
+            return (Ok(turn_changed()), false);
+        }
+        target
+            .turn
+            .borrow_mut()
+            .provider_steering_part_ids
+            .insert(part_id.to_owned());
         let result = match (self.options.run_scoped_request)(request).await {
             Ok(result) => result,
             Err(_) => return (Ok(mark_unconfirmed(target)), true),

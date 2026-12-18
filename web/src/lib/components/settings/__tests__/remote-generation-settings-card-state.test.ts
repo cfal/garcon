@@ -22,10 +22,6 @@ function snapshot(): RemoteSettingsSnapshot {
 			agentCommands: {
 				enabled: true,
 				chatIdDiscovery: true,
-				sendMessage: true,
-				startAgent: true,
-				resumeAgent: true,
-				schedule: true,
 				tickets: true,
 			},
 		},

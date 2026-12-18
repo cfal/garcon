@@ -73,7 +73,7 @@ function makeSettingsSnapshot(
 		version: 2,
 		features: {
 			transcriptSearch: { enabled: false },
-			agentCommands: { enabled: true, chatIdDiscovery: true, sendMessage: true, startAgent: true, resumeAgent: true, schedule: true, tickets: true },
+			agentCommands: { enabled: true, chatIdDiscovery: true, tickets: true },
 		},
 		ui: {},
 		uiEffective: {},
@@ -568,10 +568,6 @@ describe('parseServerWsMessage', () => {
 		).toEqual({
 			enabled: true,
 			chatIdDiscovery: true,
-			sendMessage: true,
-			startAgent: true,
-			resumeAgent: true,
-			schedule: true,
 			tickets: true,
 			scriptPolicyConfigured: true,
 		});

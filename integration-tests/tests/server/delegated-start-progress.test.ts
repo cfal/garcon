@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseGarconAgentResult } from '../../../contract/garcon-agent-result.js';
+import { admission, childResult, scriptResult } from '../../support/agent-scripts.js';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
@@ -30,9 +30,8 @@ describe('delegated startup progress', () => {
       expect(messagesOfType((await fixture.client.getMessages(accepted.chatId)).messages, 'user-message')
         .some((message) => message.content === CHILD_TASK)).toBe(true);
       expect(messagesOfType((await fixture.client.getMessages(parent)).messages, 'transcript-notice')
-        .flatMap((message) => message.detail?.type === 'agent-start-outcome'
-          && 'chatId' in message.detail && message.detail.chatId === accepted.chatId ? [message.detail.status] : []))
-        .toEqual(['accepted']);
+        .flatMap((message) => message.detail?.type === 'script-outcome' ? [message.detail] : []))
+        .toMatchObject([{ requestViewId: accepted.requestViewId, requestOrdinal: accepted.requestOrdinal, status: 'ok' }]);
     });
   }, 90_000);
 
@@ -62,8 +61,17 @@ describe('delegated startup progress', () => {
       expect(messagesOfType((await observer.getMessages(child)).messages, 'transcript-notice')
         .some((notice) => notice.detail?.type === 'agent-start-progress' && notice.detail.phase === 'compacting-context')).toBe(true);
 
+      const childResponse = fixture.fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.endsWith(CHILD_TASK) });
       compacting.releaseText('<summary>Synthetic retained context.</summary>');
+      expect((await childResponse.received).lastUserText).toContain('Synthetic retained context.');
+      childResponse.releaseText('x'.repeat(48 * 1024 + 1));
       await waitForStartOutcome(fixture, parent, 'completed', cursor);
+      const callback = await fixture.fakeProviders.openAi.waitForRequest({
+        matchesLastUserText: text => text.startsWith('<garcon-child-result>'),
+      });
+      expect(childResult(callback.lastUserText)).toMatchObject({
+        ...accepted, status: 'completed', output: { availability: 'unavailable', reason: 'too-large' },
+      });
       await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 3);
       expect(await startupPhases(fixture, child)).toEqual(['preparing-context', 'compacting-context', 'starting-agent', 'started']);
       await fixture.restartGarcon();
@@ -84,7 +92,7 @@ describe('delegated startup progress', () => {
       await second.received;
       second.releaseText('Invalid synthetic summary.');
       expect(await waitForStartOutcome(fixture, parent, 'failed', cursor))
-        .toMatchObject({ chatId: accepted.chatId, errorCode: 'CARRYOVER_COMPACTION_FAILED' });
+        .toMatchObject({ requestOrdinal: accepted.requestOrdinal, code: 'CARRYOVER_COMPACTION_FAILED' });
       await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 2);
       expect(await startupPhases(fixture, accepted.chatId)).toEqual(['preparing-context', 'compacting-context', 'failed']);
       expect((await fixture.client.listChats()).sessions.some((chat) => chat.id === accepted.chatId)).toBe(true);
@@ -110,7 +118,7 @@ describe('delegated startup progress', () => {
         await aborted;
         expect(await waitForStartOutcome(fixture, parent, 'interrupted', stopCursor))
           .toMatchObject({
-            chatId: accepted.chatId, reason: 'user-stop', ref: accepted.ref,
+            code: 'CHILD_INTERRUPTED',
             requestViewId: accepted.requestViewId, requestOrdinal: accepted.requestOrdinal,
           });
         await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 2);
@@ -138,7 +146,7 @@ describe('delegated startup progress', () => {
         const request = await acknowledgment.received.catch((cause: unknown) => {
           throw new Error('Did not receive the held parent acknowledgment request', { cause });
         });
-        expect(parseGarconAgentResult(request.lastUserText)).toEqual(accepted);
+        expect(accepted).toMatchObject(admission(request.lastUserText, 'startup'));
 
         const aborted = compacting.expectAbort();
         const stopCursor = fixture.client.markEvents();
@@ -148,7 +156,7 @@ describe('delegated startup progress', () => {
         const interrupted = await waitForStartOutcome(fixture, parent, 'interrupted', stopCursor);
         expect(interrupted)
           .toMatchObject({
-            chatId: accepted.chatId, reason: 'user-stop', ref: accepted.ref,
+            code: 'CHILD_INTERRUPTED',
             requestViewId: accepted.requestViewId, requestOrdinal: accepted.requestOrdinal,
           });
         expect(fixture.client.eventsSince(cursor).filter(event =>
@@ -162,11 +170,16 @@ describe('delegated startup progress', () => {
         const events = fixture.client.eventsSince(beforeRelease);
         const outputs = events.flatMap((event): { ordinal: number; event: ChatMessagesMessage; result: unknown }[] => {
           if (event.type !== 'chat-messages' || event.chatId !== parent) return [];
-          return event.messages.flatMap(({ ordinal, message }) =>
-            message.type === 'assistant-message' && message.content.startsWith('echo:')
-              ? [{ ordinal, event, result: parseGarconAgentResult(message.content.slice('echo:'.length)) }] : []);
+          return event.messages.flatMap(({ ordinal, message }) => {
+            if (message.type !== 'assistant-message' || !message.content.startsWith('echo:')) return [];
+            const result = message.content.startsWith('echo:<garcon-script-result>')
+              ? scriptResult(message.content)
+              : childResult(message.content);
+            return [{ ordinal, event, result }];
+          });
         });
-        expect(outputs.map(output => output.result)).toEqual([accepted, interrupted]);
+        expect(outputs.map(output => output.result)).toMatchObject([scriptResult(request.lastUserText),
+          { ...accepted, status: 'interrupted', reason: 'user-stop' }]);
         expect(events.indexOf(outputs[0]!.event)).toBeLessThan(events.indexOf(ackTerminal!));
         expect(events.indexOf(ackTerminal!)).toBeLessThan(events.indexOf(outputs[1]!.event));
         expect(events.indexOf(outputs[1]!.event)).toBeLessThan(events.indexOf(deliveryTerminal!));

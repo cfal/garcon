@@ -23,7 +23,8 @@ docs/rust/                 Port decisions, map, rules, benchmarks and research
 The native crates follow the boundaries below; [docs/rust/MAP.md](rust/MAP.md) maps
 each responsibility to its crate.
 
-`crates/garcon-execution` owns chat execution policy and embedded ticket commands.
+`crates/garcon-execution` owns chat execution policy and ticket project resolution.
+`crates/garcon-controller` handles [Garcon Script](garcon-script.md) ticket operations.
 `crates/garcon-remote-client` owns the controller's executor directory, remote
 runtime adapters, reconnect handling, reverse CLI dispatch and executor reference
 guards. It uses `garcon-link` without depending directly on chat state or the

@@ -6,7 +6,7 @@ const { once } = require('node:events');
 const { connect } = require('node:net');
 
 const args = process.argv.slice(2);
-const command = '<garcon-schedule every="5m" busy="skip" />';
+const command = '<garcon-script>return create_schedule(every="5m", busy="skip")</garcon-script>';
 const relay = args.some((arg, index) => arg === '--mode' && args[index + 1] === 'rpc');
 const child = spawn(process.env.GARCON_TEST_REAL_PI, args, {
   stdio: ['inherit', relay ? 'pipe' : 'inherit', 'inherit'],

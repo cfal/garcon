@@ -463,9 +463,9 @@ unknown outcome, and 130 for interruption.
 The existing API returns a full snapshot even for mutations. Large catalogs can
 exceed the gateway's 8 MiB reply limit: reads fail, and mutation outcomes become
 unknown. Client-side history limits do not reduce the wire payload. No run-now,
-reorder, attachments, snippet expansion, or durable history is provided. In-band
-`<garcon-schedule>` remains a separate current-chat creation interface over the
-same scheduler; CLI management does not add an action wrapper to prompt text.
+reorder, attachments, snippet expansion, or durable history is provided. An agent can use
+[Garcon Script](garcon-script.md) to schedule a prompt in its own chat.
+
 Published workflow schedules appear in list and history, but only the authenticated browser can preview, enroll or re-enable their execution consent. CLI create and update cannot write a published workflow target. Successful workflow schedule history entries use `started-workflow` and `workflowRunId`, not `chatId`.
 
 ## Tickets
@@ -490,11 +490,13 @@ Priorities are `0` Urgent, `1` High, `2` Normal (default), and `3` Low. Create a
 
 Read the current revision before a field or workflow mutation. Comment append does not need a ticket revision and does not advance it. Claim atomically assigns the caller (or declared chat) and moves Open to In progress; release removes only that caller's assignment. Neither is an access-control lock. `--from-chat` records declared provenance alongside the actual HTTP principal; it cannot grant permission to edit a chat-authored comment.
 
-Agent ticket commands produce one concise transcript notice per command, with clickable ticket IDs in the workspace. Relationship notices name both tickets and the link kind; list notices include supplied filters as literal values. Each notice keeps its own source address, including when an assistant message contains multiple commands. Native `garcon-ticket-*-result` envelopes carry JSON `{data, context?}` on success or `{errorCode, message, context?}` on failure. Optional context contains only list filters or relationship kind/target, so native history reload can reconstruct the same notices without copying ticket descriptions or comment bodies.
+Ticket writes with `--from-chat` require both the agent commands master switch
+and **Allow agent ticket changes**, even when the caller already has CLI write access.
 
-Malformed ticket commands remain visible and are not executed. When agent ticket commands are enabled, Garcon also sends one best-effort `<garcon-command-rejected>` reply per affected assistant message, containing the detected edge failures and correction guidance. For JSON bodies, serialize JSON first, then XML-escape `&`, `<`, and `>` once, leaving the outer tags unchanged. Retry only rejected candidates: other valid commands in the same message may already have executed.
-
-Ticket results and rejection feedback queue as hidden server control input for a subsequent turn, respecting queue pauses. They never steer the active turn: a provider can acknowledge a late steer without sampling it. Neither creates a user message. Pending feedback is process-ephemeral and is lost on server restart; native reload reconstructs notices without replaying commands or feedback.
+In a chat, use the [Garcon Script ticket methods](garcon-script.md) with
+the appropriate permissions. Historical ticket results and notices remain
+readable after reload. Retired inline ticket tags no longer perform operations
+or generate rejection replies.
 
 Additional mutations:
 
@@ -1141,8 +1143,8 @@ Open webapps refresh nesting and parent filters automatically. Chat Map shows
 only immutable fork/handoff lineage, so assignment does not change its topology.
 
 Ordinary forks and `/handoff` continuations start without a delegation parent.
-Agent-command `fork="true"` starts explicitly record both their delegation parent
-and the copied source watermark. Lineage alone grants no delegated controls.
+[Garcon Script](garcon-script.md) calls to `start_chat` with `copy_history=True`
+record both their delegation parent and the copied source watermark. Lineage alone grants no delegated controls.
 
 Browser and CLI parent edits are last-writer-wins. An uncertain save may already
 have changed the live relation and delegated authority. Inspect the roster before

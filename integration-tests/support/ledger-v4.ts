@@ -164,11 +164,11 @@ export function createV4Ledger(db: Database) {
 
 const PROVIDER_ACTIVITY_NOTICES = new Set([
   'chat-id-request', 'chat-id-disclosure', 'inter-agent-send-request', 'agent-start-request',
-  'agent-resume-request', 'agent-stop-request', 'agent-schedule-request', 'ticket-command-request',
+  'script-request', 'agent-resume-request', 'agent-stop-request', 'agent-schedule-request', 'ticket-command-request',
   'garcon-command-rejection-input', 'inter-agent-message-received',
 ]);
 const NATIVE_RESULT_OUTCOME_NOTICES = new Set([
-  'agent-start-outcome', 'agent-resume-outcome', 'agent-schedule-outcome', 'ticket-command-outcome',
+  'script-outcome', 'agent-start-outcome', 'agent-resume-outcome', 'agent-schedule-outcome', 'ticket-command-outcome',
 ]);
 
 interface FactRow {
@@ -220,7 +220,8 @@ export function insertV4Row(db: Database, viewId: string, ordinal: number, row: 
   }
   if (kind === 'session') db.run('INSERT INTO transcript_sessions (view_seq, ordinal) VALUES (?, ?)', [seq, ordinal]);
   const detail = kind === 'notice' && isRecord(value.detail) ? value.detail : null;
-  if (detail?.type === 'ticket-command-outcome' && typeof detail.requestViewId === 'string'
+  if ((detail?.type === 'ticket-command-outcome' || (detail?.type === 'script-outcome' && detail.ticketSource === true))
+    && typeof detail.requestViewId === 'string'
     && typeof detail.requestOrdinal === 'number' && Number.isSafeInteger(detail.requestOrdinal)) {
     db.run('INSERT INTO transcript_ticket_outcomes (view_seq, request_view_id, request_ordinal, ordinal) VALUES (?, ?, ?, ?)',
       [seq, detail.requestViewId, detail.requestOrdinal, ordinal]);

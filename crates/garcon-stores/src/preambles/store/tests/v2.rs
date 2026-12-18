@@ -151,6 +151,240 @@ async fn preserves_active_bundled_edits_and_retired_bundled_ids_while_appending_
         .await;
 }
 
+fn stock_message() -> Preamble {
+    let mut stock = installed("36edcbed-0d64-4d8e-b3df-3f1b1f8602b9");
+    stock.definition.title = "Garcon: Inter-chat messages".into();
+    stock.definition.content = include_str!("legacy-message-preamble.txt").into();
+    stock
+}
+
+fn legacy_script() -> Preamble {
+    let mut script = installed(bundled::SCRIPT_PREAMBLE_ID);
+    script.definition = bundled::script_definition().definition;
+    script.definition.title = "Garcon: Script (overlap)".into();
+    script
+}
+
+#[tokio::test]
+async fn unadvanceable_stock_timestamp_preserves_the_entry_without_repeated_writes() {
+    LocalSet::new()
+        .run_until(async {
+            let catalog = Catalog::new();
+            let mut script = legacy_script();
+            script.updated_at = "+275760-09-13T00:00:00.000Z".into();
+            let stock = stock_message();
+            catalog
+                .seed(json!({
+                    "version":2,"revision":1,"preambles":[stock,script],"retiredPreambleIds":[]
+                }))
+                .await;
+            let clock = ManualClock::new(date_parse(EPOCH).unwrap());
+            let store = initialize_preamble_store(catalog.workspace(), &clock, None)
+                .await
+                .unwrap();
+            let current = store.snapshot();
+            assert_eq!(current.revision, 2);
+            assert_eq!(current.preambles[0], script);
+            assert_eq!(
+                catalog.disk().await["retiredPreambleIds"],
+                json!([stock.id])
+            );
+            let bytes = catalog.bytes().await;
+            let reopened = initialize_preamble_store(catalog.workspace(), &clock, None)
+                .await
+                .unwrap();
+            assert_eq!(reopened.snapshot(), current);
+            assert_eq!(catalog.bytes().await, bytes);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn exhausted_revision_preserves_stock_and_selections_during_startup() {
+    use crate::preambles::selection::resolve_preamble_selection;
+    use garcon_contract::preambles::ChatPreambleSelection;
+
+    LocalSet::new()
+        .run_until(async {
+            let catalog = Catalog::new();
+            let stock = stock_message();
+            let script = legacy_script();
+            let mut entries = vec![stock.clone(), script.clone()];
+            for bundle in bundled::definitions().unwrap() {
+                entries.push(Preamble {
+                    definition: bundle.definition,
+                    ..installed(&bundle.id)
+                });
+            }
+            let bytes = catalog
+                .seed(json!({
+                    "version":2,"revision":MAX_REVISION,"preambles":entries,"retiredPreambleIds":[A]
+                }))
+                .await;
+            let clock = ManualClock::new(date_parse(EPOCH).unwrap());
+            let store = initialize_preamble_store(catalog.workspace(), &clock, None)
+                .await
+                .unwrap();
+            let current = store.snapshot();
+            assert_eq!(current, snapshot(MAX_REVISION, entries));
+            let selection = ChatPreambleSelection {
+                revision: 1,
+                ordered_preamble_ids: vec![script.id.clone(), stock.id.clone()],
+            };
+            let resolved = resolve_preamble_selection(&selection, &current, "/repo", None);
+            assert_eq!(resolved.eligible, [script, stock]);
+            assert!(resolved.unavailable.is_empty());
+            let result = store
+                .install_bundled(&[bundle(A), bundle(B)], date_parse(EPOCH).unwrap(), None)
+                .await
+                .unwrap();
+            assert_eq!(
+                result,
+                BundledPreambleInstallResult {
+                    installed: 0,
+                    deferred: 1
+                }
+            );
+            let error = store
+                .create(preamble(B), MAX_REVISION, no_references())
+                .await
+                .unwrap_err();
+            assert_eq!(code(error), PreambleErrorCode::REVISION_EXHAUSTED);
+            assert_eq!(catalog.bytes().await, bytes);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn final_revision_applies_stock_maintenance_and_defers_script_installation() {
+    LocalSet::new()
+        .run_until(async {
+            let catalog = Catalog::new();
+            let stock = stock_message();
+            catalog.seed(json!({
+                "version":2,"revision":MAX_REVISION - 1,"preambles":[stock],"retiredPreambleIds":[]
+            })).await;
+            let at = date_parse(EPOCH).unwrap();
+            let clock = ManualClock::new(at);
+            let store = initialize_preamble_store(catalog.workspace(), &clock, None)
+                .await
+                .unwrap();
+            let current = store.snapshot();
+            assert_eq!(current.revision, MAX_REVISION);
+            assert_eq!(
+                catalog.disk().await["retiredPreambleIds"],
+                json!([stock.id])
+            );
+            let bytes = catalog.bytes().await;
+            let result = store
+                .install_bundled(&[bundled::script_definition()], at, None)
+                .await
+                .unwrap();
+            assert_eq!(
+                result,
+                BundledPreambleInstallResult {
+                    installed: 0,
+                    deferred: 1
+                }
+            );
+            assert_eq!(store.snapshot(), current);
+            assert_eq!(catalog.bytes().await, bytes);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn enabling_stock_alone_preserves_the_selected_entry_across_restart() {
+    use crate::preambles::selection::resolve_preamble_selection;
+    use garcon_contract::preambles::ChatPreambleSelection;
+
+    LocalSet::new()
+        .run_until(async {
+            let catalog = Catalog::new();
+            let mut enabled = stock_message();
+            enabled.definition.enabled = true;
+            catalog
+                .seed(json!({
+                    "version":2,"revision":5,"preambles":[enabled],"retiredPreambleIds":[]
+                }))
+                .await;
+            let selection = ChatPreambleSelection {
+                revision: 1,
+                ordered_preamble_ids: vec![enabled.id.clone()],
+            };
+            let clock = ManualClock::new(date_parse(EPOCH).unwrap());
+            for _ in 0..2 {
+                let store = initialize_preamble_store(catalog.workspace(), &clock, None)
+                    .await
+                    .unwrap();
+                let resolved =
+                    resolve_preamble_selection(&selection, &store.snapshot(), "/repo", None);
+                assert_eq!(resolved.eligible, [enabled.clone()]);
+                assert!(resolved.unavailable.is_empty());
+                assert_eq!(catalog.disk().await["retiredPreambleIds"], json!([]));
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stock_refresh_preserves_custom_content_and_ordered_selections_across_restart() {
+    use crate::preambles::selection::resolve_preamble_selection;
+    use garcon_contract::preambles::ChatPreambleSelection;
+
+    LocalSet::new()
+        .run_until(async {
+            let catalog = Catalog::new();
+            let stock = stock_message();
+            let retired = stock.id.as_str();
+            let mut edited = installed("3462ad70-c497-4009-b11a-79474dfb292a");
+            edited.definition.title = "Garcon: Delegated agents".into();
+            edited.definition.content = "Custom instructions".into();
+            let mut captain = installed("5eb1abe3-188b-407f-aa9d-4ca4ed065c66");
+            captain.definition.title = "Garcon: Captain".into();
+            captain.definition.content = "Custom Captain instructions".into();
+            let script = legacy_script();
+            let other = preamble(A);
+            catalog
+                .seed(json!({
+                    "version":2,"revision":5,"preambles":[edited,stock,script,captain,other],
+                    "retiredPreambleIds":[]
+                }))
+                .await;
+            let clock = ManualClock::new(date_parse(EPOCH).unwrap());
+            let store = initialize_preamble_store(catalog.workspace(), &clock, None)
+                .await
+                .unwrap();
+            let refreshed = store.snapshot();
+            assert_eq!(refreshed.revision, 6);
+            assert_eq!(catalog.disk().await["retiredPreambleIds"], json!([retired]));
+            let marker = &refreshed.preambles[1];
+            assert_eq!(marker.definition, bundled::script_definition().definition);
+            assert_eq!(marker.created_at, script.created_at);
+            assert!(marker.updated_at > script.updated_at);
+            let selection = ChatPreambleSelection {
+                revision: 2,
+                ordered_preamble_ids: vec![
+                    other.id.clone(),
+                    retired.into(),
+                    edited.id.clone(),
+                    captain.id.clone(),
+                ],
+            };
+            let resolved = resolve_preamble_selection(&selection, &refreshed, "/repo", None);
+            assert_eq!(resolved.eligible, [other, edited, captain]);
+            assert_eq!(resolved.unavailable.len(), 1);
+            assert_eq!(resolved.unavailable[0].id, retired);
+            let bytes = catalog.bytes().await;
+            let restarted = initialize_preamble_store(catalog.workspace(), &clock, None)
+                .await
+                .unwrap();
+            assert_eq!(restarted.snapshot(), refreshed);
+            assert_eq!(catalog.bytes().await, bytes);
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn rejects_duplicate_or_malformed_bundled_definitions_before_writing() {
     let catalog = Catalog::new();

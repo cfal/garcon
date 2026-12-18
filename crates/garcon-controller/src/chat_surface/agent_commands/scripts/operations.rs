@@ -2,7 +2,7 @@ use std::{collections::HashSet, rc::Rc};
 
 use garcon_chats::{
     agent_command_composition::InterAgentMessageComposition,
-    agent_command_usage::{ScriptUsage, ScriptUsageKind},
+    agent_command_usage::ScriptUsage,
     inter_agent_message_controller::{CheckedMessage, CheckedMessageOrigin},
     script_invocations::{
         ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest, ScriptInvocationOrigin,
@@ -44,8 +44,9 @@ pub(super) struct Operations {
     pub usage: Rc<ScriptUsage>,
     pub scope: Rc<Scope>,
     pub approvals: Rc<ScriptApprovalBroker>,
-    pub messages: Rc<InterAgentMessageComposition>,
-    pub starts: Rc<garcon_execution::start_commands::DelegatedStartCommands>,
+    pub messages: InterAgentMessageComposition,
+    pub starts: Rc<garcon_execution::start_commands::StartCommands>,
+    pub progress_tasks: tokio_util::task::TaskTracker,
     pub selection: Rc<garcon_execution::agent_start_selection_service::AgentStartSelectionService>,
     pub ids: Rc<garcon_chats::chat_id_allocator::ChatIdAllocator>,
     pub chat_lock: Rc<garcon_base::keyed_lock::KeyedLock>,
@@ -73,10 +74,10 @@ mod retirement;
 mod watches;
 mod workspace;
 
-pub(super) struct CheckedSend {
-    pub receipts: Vec<InterAgentMessageResult>,
-    pub certainty: ScriptEffectStatus,
-    pub disclosure: ScriptDisclosureGuard,
+struct CheckedSend {
+    receipts: Vec<InterAgentMessageResult>,
+    certainty: ScriptEffectStatus,
+    disclosure: ScriptDisclosureGuard,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -298,7 +299,7 @@ impl Operations {
             error.function = Some(function_name(&request.call).into());
         }
         self.usage.operation(
-            ScriptUsageKind::from_legacy(request.invocation.origin.legacy),
+            request.invocation.origin.kind,
             &request.call,
             outcome
                 .effect
@@ -374,7 +375,7 @@ impl Operations {
         })
     }
 
-    pub(super) async fn send_checked(
+    async fn send_checked(
         &self,
         request: &ScriptHostRequest<'_>,
         message: &ScriptSendMessage,
@@ -581,7 +582,6 @@ fn to_policy_origin(origin: &ScriptInvocationOrigin) -> ExecutorResult<ScriptOri
         executor_id: origin.scope.executor_id.clone(),
         turn_id: origin.run_id.clone(),
         profile: origin.profile,
-        legacy: origin.legacy,
     })
 }
 

@@ -1,10 +1,11 @@
-use garcon_contract::garcon_commands::GarconEdgeCommand;
+use garcon_contract::{
+    chat_types::AssistantMessage,
+    garcon_commands::extract_chat_id_requests,
+    script_frame::{ScriptFrameError, extract_script},
+};
 use serde_json::{Value, json};
 
-use crate::{
-    contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft},
-    sqlite_operations::LedgerResult,
-};
+use crate::contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft};
 
 const CHAT_ID_REQUEST: &str = "chat-id-request";
 const INTER_AGENT_SEND_REQUEST: &str = "inter-agent-send-request";
@@ -31,49 +32,32 @@ pub(crate) fn is_private_notice_detail(detail: &Value) -> bool {
     )
 }
 
-pub(crate) fn request_notice(
-    at: &str,
-    command: &GarconEdgeCommand,
-) -> LedgerResult<LedgerRowDraft> {
-    use GarconEdgeCommand::*;
+pub(crate) enum AssistantRequest<'a> {
+    Script(Result<&'a str, ScriptFrameError>),
+    ChatId,
+}
 
-    let (message, kind) = match command {
-        GetChatId => {
-            return Ok(notice(
+impl<'a> AssistantRequest<'a> {
+    pub(crate) fn extract(
+        message: &'a AssistantMessage,
+    ) -> Option<(Self, Option<AssistantMessage>)> {
+        if let Some(frame) = extract_script(message) {
+            return Some((Self::Script(frame.source), frame.remaining_message(message)));
+        }
+        let transform = extract_chat_id_requests(message)?;
+        Some((Self::ChatId, transform.message))
+    }
+
+    pub(crate) fn notice(&self, at: &str) -> LedgerRowDraft {
+        match self {
+            Self::Script(_) => script_request_notice(at),
+            Self::ChatId => notice(
                 at,
                 "Agent requested chat ID",
                 json!({"type": CHAT_ID_REQUEST}),
-            ));
+            ),
         }
-        SendMessage {
-            recipients,
-            hide_sender,
-            body,
-        } => {
-            return Ok(notice(
-                at,
-                "Agent requested inter-agent message delivery",
-                json!({
-                    "type": INTER_AGENT_SEND_REQUEST,
-                    "recipients": recipients,
-                    "hideSender": hide_sender,
-                    "body": body,
-                }),
-            ));
-        }
-        StartAgent(_) => ("Agent requested child creation", AGENT_START_REQUEST),
-        ResumeAgent(_) => ("Agent requested child resume", AGENT_RESUME_REQUEST),
-        StopAgent(_) => ("Agent requested child stop", AGENT_STOP_REQUEST),
-        Schedule(_) => ("Agent requested prompt scheduling", AGENT_SCHEDULE_REQUEST),
-        Ticket(_) => ("Agent requested ticket management", TICKET_COMMAND_REQUEST),
-    };
-    let serialized = serde_json::to_vec(command)?;
-    let evidence: Value = garcon_js::json::from_slice(&serialized)?;
-    Ok(notice(
-        at,
-        message,
-        json!({ "type": kind, "command": evidence }),
-    ))
+    }
 }
 
 pub(crate) fn script_request_notice(at: &str) -> LedgerRowDraft {

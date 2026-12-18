@@ -2,7 +2,7 @@ import { terminalIdForMessage, type TerminalStreamServerMessage } from '../../co
 import type { ChatMessagesMessage } from '../../contract/ws-events.js';
 import type { PrimaryWsServerMessage } from '../../contract/ws-protocol.js';
 
-const independentNotices = new Set(['inter-agent-message-outcome', 'chat-id-disclosure', 'agent-start-outcome', 'agent-resume-outcome']);
+const independentNotices = new Set(['script-outcome', 'inter-agent-message-outcome', 'chat-id-disclosure', 'agent-start-outcome', 'agent-resume-outcome']);
 const detachingErrors = new Set(['terminal-unavailable', 'terminal-backpressure', 'terminal-auth-expired']);
 
 function rememberView(viewsByChat: Map<string, Set<string>>, chatId: string, viewId: string): void {

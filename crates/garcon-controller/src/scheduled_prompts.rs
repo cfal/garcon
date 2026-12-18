@@ -5,11 +5,9 @@ use std::{
     rc::Rc,
 };
 
-use async_trait::async_trait;
 use garcon_base::subscription::Subscription;
 use garcon_chats::{
-    agent_schedule_controller::{AgentCommandScheduler, AgentScheduleError},
-    chat_id_allocator::ChatIdAllocator,
+    agent_schedule_controller::AgentScheduleError, chat_id_allocator::ChatIdAllocator,
     store::ChatRegistry,
 };
 use garcon_contract::{
@@ -18,8 +16,7 @@ use garcon_contract::{
     execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
     preambles::PreambleId,
     scheduled_prompts::{
-        NewChatScheduledPromptTarget, ScheduleForChatRequest, ScheduledPrompt,
-        ScheduledPromptExecutionSelection,
+        NewChatScheduledPromptTarget, ScheduledPrompt, ScheduledPromptExecutionSelection,
     },
     script::{ScriptSchedule, ScriptScheduledPrompt},
     template_tokens::TEMPLATE_VALIDATION_VALUES,
@@ -245,10 +242,6 @@ impl ScheduledPrompts {
         self.subscriptions.borrow_mut().push(subscription);
     }
 
-    pub(crate) fn agent_scheduler(self: &Rc<Self>) -> Rc<dyn AgentCommandScheduler> {
-        Rc::new(ScheduledAgentCommands(self.scheduler.clone()))
-    }
-
     pub(crate) fn script_scheduler(&self) -> &Rc<ScheduledPromptScheduler> {
         &self.scheduler
     }
@@ -283,30 +276,6 @@ impl ScheduledPrompts {
                 project(prompt)
             })
             .flatten()
-    }
-
-    pub(crate) async fn schedule_script_prompt(
-        &self,
-        request: ScheduleForChatRequest,
-        admit: impl FnOnce() -> ExecutorResult<()>,
-    ) -> Result<ScheduledPrompt, AgentScheduleError> {
-        schedule_result(
-            self.scheduler
-                .schedule_for_chat_checked(&request, None, admit)
-                .await,
-        )
-    }
-}
-
-struct ScheduledAgentCommands(Rc<ScheduledPromptScheduler>);
-
-#[async_trait(?Send)]
-impl AgentCommandScheduler for ScheduledAgentCommands {
-    async fn schedule_for_chat(
-        &self,
-        request: ScheduleForChatRequest,
-    ) -> Result<ScheduledPrompt, AgentScheduleError> {
-        schedule_result(self.0.schedule_for_chat(&request, None).await)
     }
 }
 

@@ -1257,8 +1257,7 @@ mod desired_archive_state {
             serde_json::to_value(&*snapshot).unwrap(),
             json!({
                 "features": {"transcriptSearch": {"enabled": false}, "agentCommands": {
-                    "enabled": true, "chatIdDiscovery": true, "sendMessage": true,
-                    "startAgent": true, "resumeAgent": true, "schedule": true, "tickets": true
+                    "enabled": true, "chatIdDiscovery": true, "tickets": true
                 }},
                 "ui": {}, "paths": {}, "chatNames": {}, "remoteSettingsVersion": 0,
                 "pinnedChatIds": [], "normalChatIds": [], "archivedChatIds": [],

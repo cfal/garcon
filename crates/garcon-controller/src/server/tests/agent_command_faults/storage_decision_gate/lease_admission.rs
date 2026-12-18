@@ -27,7 +27,7 @@ use garcon_ledger::{
 use rusqlite::{Connection, OpenFlags};
 
 use super::{
-    super::{Fixture, START, http_queue},
+    super::{Fixture, http_queue},
     held::{
         CellEvidence, CellTrial, EnteredHold, TrialSpec, TrialVariant, observe_sqlite, run_cell,
         wait_for_sqlite_hold,
@@ -281,7 +281,8 @@ async fn closed_producer_settlement_does_not_reopen_or_append() {
 }
 
 pub(super) const COLD: &str = "1111111111111180";
-const NEXT: &str = "Synthetic row immediately after the embedded start command";
+const DELEGATE: &str = r#"<garcon-script>start_chat("Synthetic task.")</garcon-script>"#;
+const NEXT: &str = "Synthetic source row following the first";
 pub(super) mod remote;
 
 pub(super) const LEASE_CELL: &str = "Lease and synchronous callback admission";
@@ -301,7 +302,8 @@ async fn held_cold_open_preserves_local_source_child_permission_and_terminal() {
             let mut config = config(root.path());
             config.project_base_path = root.path().to_str().unwrap().into();
             let provider = Rc::new(Provider::default());
-            let local = Local::new(config.project_base_path.clone(), &provider);
+            let local =
+                Local::new(config.project_base_path.clone(), &provider).with_script_evaluation();
             let resources = ControllerResources::default();
             let controller = Controller::start_with_resources(
                 config,
@@ -375,6 +377,31 @@ fn check_local_trial(trial: Value) {
     );
 }
 
+async fn enable_script_delegation(client: &Client) {
+    let route = "script-permissions/workspace";
+    let current = client.request("GET", route, Value::Null).await;
+    assert_eq!(current["masterEnabled"], true, "{current}");
+    if current["scriptsEnabled"] == true && current["scriptDefaults"]["start_chat"] == "allow" {
+        return;
+    }
+    let policy = client
+        .request(
+            "PUT",
+            route,
+            json!({
+                "policyRevision": current["policyRevision"],
+                "configureScriptPolicy": true,
+                "scriptsEnabled": true,
+                "scriptDefaults": {"start_chat":"allow"},
+                "localScriptLimits": current["localScriptLimits"],
+                "cliDefaults": current["cliDefaults"],
+            }),
+        )
+        .await;
+    assert_eq!(policy["scriptsEnabled"], true, "{policy}");
+    assert_eq!(policy["scriptDefaults"]["start_chat"], "allow", "{policy}");
+}
+
 pub(super) async fn arm_local<'a>(
     gate: &'a Gate<'_>,
     provider: Rc<Provider>,
@@ -382,6 +409,7 @@ pub(super) async fn arm_local<'a>(
     spec: TrialSpec,
 ) -> CellTrial<'a> {
     assert_eq!(spec.variant, Some("local"));
+    enable_script_delegation(&gate.client).await;
     let chat = format!(
         "{:016}",
         1_111_111_111_112_000_u64 + 2 * spec.number as u64 + u64::from(spec.held)
@@ -516,14 +544,28 @@ pub(super) async fn arm_local<'a>(
                 }
             });
             timeout(WAIT, wait_entered).await.unwrap().unwrap();
-            publish(START).unwrap();
-            let before_next = gate.store.high_watermark(&chat).unwrap().ordinal;
+            let source_head = gate.store.high_watermark(&chat).unwrap().ordinal;
+            publish(DELEGATE).unwrap();
+            let request_ordinal = gate.store.high_watermark(&chat).unwrap().ordinal;
             publish(NEXT).unwrap();
+            assert_eq!(request_ordinal, source_head + 1);
             let child = timeout(WAIT, wait_child)
                 .await
                 .expect("delegated child did not reach provider start during cold open")
                 .unwrap();
             assert_ne!(child.chat, chat);
+            let child_entry = gate
+                .controller
+                .chats()
+                .registry()
+                .get_chat(&child.chat)
+                .unwrap();
+            assert_eq!(
+                child_entry.parent_chat_id.as_ref().map(ChatId::as_str),
+                Some(chat.as_str())
+            );
+            assert_eq!(child_entry.agent_id, AGENT);
+            assert_eq!(child_entry.model, MODEL);
             let child_view = gate
                 .store
                 .existing_current_view(&child.chat)
@@ -600,7 +642,7 @@ pub(super) async fn arm_local<'a>(
             })
             .await
             .unwrap();
-            assert_eq!(next_ordinal, before_next + 1);
+            assert_eq!(next_ordinal, request_ordinal + 1);
             source_run.finish().unwrap();
             gate.ledger
                 .capture_after_commit_dispatch(&chat, || ())
@@ -645,6 +687,16 @@ pub(super) async fn arm_local<'a>(
                 panic!("expected one committed permission resolution: {suffix:?}");
             };
             assert!(next_ordinal < *resolved_ordinal && *resolved_ordinal < stopped_ordinal);
+            let requests: (i64, i64) = db
+                .query_row(
+                    "SELECT count(*), min(ordinal) FROM ledger_rows
+                     WHERE view_id = ? AND kind = 'notice'
+                     AND json_extract(payload_json, '$.value.detail.type') = 'script-request'",
+                    [source.as_str()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(requests, (1, i64::try_from(request_ordinal).unwrap()));
             let persisted_next: String = db
                 .query_row(
                     "SELECT json_extract(payload_json, '$.value.content') FROM ledger_rows

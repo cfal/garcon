@@ -188,7 +188,6 @@ impl Approval {
             executor_id: "local".into(),
             turn_id: "synthetic-source-turn".into(),
             profile: ScriptTurnProfile::Interactive,
-            legacy: false,
         };
         Self {
             broker,

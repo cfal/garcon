@@ -9,9 +9,14 @@ When a recurring prompt resumes, its next run uses the first future slot on its 
 The controller owns enablement in `scheduled-prompts.json`. Records without an `enabled` field load as enabled. `PUT /api/v1/scheduled-prompts/enabled` accepts `{ expectedRevision, id, enabled }` and returns the existing mutation snapshot envelope. Revision conflicts require refresh; the browser retains the saved switch value until persistence succeeds. The same handlers serve browser, direct CLI, and authorized executor-gateway requests.
 
 Prompts can contain up to 256,000 UTF-16 code units, both before and after
-variable expansion. For inline `<garcon-schedule>` commands, the complete XML
-command and the saved action must each fit this limit, including their tags
-and escaped text.
+variable expansion. In a chat with scheduling permission, an agent can use
+[Garcon Script](garcon-script.md) to schedule a prompt in that chat.
+
+```xml
+<garcon-script>
+return create_schedule(after="15m", body="Check the sample build.")
+</garcon-script>
+```
 
 ## Row Actions
 
@@ -53,8 +58,7 @@ Definitions persist, but run history is only the latest 200 workspace-wide
 dispatch outcomes in the current controller process. Queued inputs are also
 process-local. A saved or queued occurrence is not proof of eventual execution.
 Unknown mutation outcomes must be inspected before retrying; the CLI never
-automatically resubmits. In-band `<garcon-schedule>` remains current-chat creation
-only, while the CLI manages schedules across the workspace.
+automatically resubmits. The CLI can manage schedules across the workspace.
 
 ## Literal Chat Targets
 

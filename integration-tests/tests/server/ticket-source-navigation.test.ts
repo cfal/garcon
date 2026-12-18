@@ -15,7 +15,7 @@ test('resolves the exact visible outcome across restart and refuses replaced, mi
     });
     expect(targetPage.messages.length).toBeLessThanOrEqual(50);
     expect(targetPage.messages.find((entry) => entry.ordinal === target.ordinal)?.message).toMatchObject({
-      type: 'transcript-notice', detail: { type: 'ticket-command-outcome', requestViewId: source.transcriptViewId, requestOrdinal: source.ordinal },
+      type: 'transcript-notice', detail: { type: 'script-outcome', requestViewId: source.transcriptViewId, requestOrdinal: source.ordinal },
     });
     expect(await resolveTicketSource(fixture, { ...source, ordinal: target.ordinal })).toEqual({ kind: 'outcome-unavailable', chatId });
     await fixture.restartGarcon();

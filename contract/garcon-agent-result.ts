@@ -2,7 +2,6 @@ import { parseChatId } from './chat-id.js';
 import { parseChatRowContent } from './chat-row-contracts.js';
 import { isErrorCode, type ErrorCode } from './error-codes.js';
 import { isRecord } from './json.js';
-import { GARCON_AGENT_REF, type GarconAgentRequestOptions } from './garcon-agent-request.js';
 import { decodeGarconXmlText, escapeGarconXmlText, GARCON_COMMAND_ENVELOPE_MAX_BYTES, parseGarconXmlEnvelope } from './garcon-command-envelope.js';
 import type { AgentCommandCorrelation } from './garcon-command-results.js';
 
@@ -31,7 +30,12 @@ export type AgentChildTerminalOutcome =
   | { readonly status: 'result-unavailable'; readonly chatId: string; readonly reason: 'receipt-unavailable' | 'receipt-expired' };
 
 export type AgentChildOutcome = AgentChildAdmissionOutcome | AgentChildTerminalOutcome;
-type ChildResultBase = AgentCommandCorrelation & GarconAgentRequestOptions & AgentChildOutcome;
+const GARCON_AGENT_REF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+type ChildResultBase = AgentCommandCorrelation & AgentChildOutcome & {
+  readonly ref: string;
+  readonly async: boolean;
+};
 export type AgentStartOutcomeNoticeDetail = ChildResultBase & { readonly type: 'agent-start-outcome' };
 export type AgentResumeOutcomeNoticeDetail = ChildResultBase & { readonly type: 'agent-resume-outcome' };
 export type AgentChildOutcomeNoticeDetail = AgentStartOutcomeNoticeDetail | AgentResumeOutcomeNoticeDetail;

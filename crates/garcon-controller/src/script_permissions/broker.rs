@@ -31,7 +31,6 @@ pub(crate) struct ScriptOrigin {
     pub executor_id: String,
     pub turn_id: String,
     pub profile: ScriptTurnProfile,
-    pub legacy: bool,
 }
 
 impl ScriptOrigin {
@@ -242,8 +241,7 @@ impl ScriptApprovalBroker {
                 return Err(ScriptPolicyError::PermissionDenied);
             }
             ScriptApprovalMode::ExactTarget
-                if policy.origin.legacy
-                    || !operation.rules.contains(&ScriptPermissionKey::StartChat)
+                if !operation.rules.contains(&ScriptPermissionKey::StartChat)
                     || !operation.rules.contains(&ScriptPermissionKey::ChangeTarget) =>
             {
                 return Err(ScriptPolicyError::PermissionDenied);
