@@ -45,7 +45,11 @@ pub fn antigravity_mode_for_permission_mode(mode: PermissionMode) -> &'static st
 }
 
 pub fn antigravity_prompt(command: &str, images: &[AgentAttachment]) -> ExecutorResult<AcpPrompt> {
-    let text = trim(command);
+    let text = if trim(command).is_empty() {
+        ""
+    } else {
+        command
+    };
     if text.is_empty() && images.is_empty() {
         return Err(integration_error(
             Code::PROVIDER_FAILURE,

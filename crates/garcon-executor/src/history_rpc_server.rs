@@ -291,12 +291,26 @@ impl Reader {
         let stop = CancellationToken::new();
         let finished = CancellationToken::new();
         request.signal = stop.clone();
+        let reader = Rc::new(Self {
+            requests,
+            stop: stop.clone(),
+            finished: finished.clone(),
+            requested: Cell::new(0),
+            deadline: Cell::new(Instant::now() + READER_IDLE),
+            refreshed: Notify::new(),
+        });
         spawn_started({
             let stop = stop.clone();
-            let finished = finished.clone().drop_guard();
+            let finished = finished.drop_guard();
+            let progress = Rc::downgrade(&reader);
             async move {
                 let _finished = finished;
                 let source = history.load(request, None).then(|result| {
+                    if result.as_ref().is_ok_and(|rows| !rows.is_empty())
+                        && let Some(reader) = progress.upgrade()
+                    {
+                        reader.refresh();
+                    }
                     let stop = stop.clone();
                     async move {
                         tokio::task::yield_now().await;
@@ -330,14 +344,7 @@ impl Reader {
                 }
             }
         });
-        Rc::new(Self {
-            requests,
-            stop,
-            finished,
-            requested: Cell::new(0),
-            deadline: Cell::new(Instant::now() + READER_IDLE),
-            refreshed: Notify::new(),
-        })
+        reader
     }
 
     fn refresh(&self) {

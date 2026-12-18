@@ -526,3 +526,24 @@ async fn closes_unread_streams_and_yields_a_row_larger_than_the_target_on_its_ow
         fixture.server.dispose();
     })).await.unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn progressing_history_batches_keep_the_open_reader_alive_between_pages() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new(|_| {
+                Box::pin(stream::iter(0..3).then(|index| async move {
+                    tokio::time::sleep(READER_IDLE / 2).await;
+                    Ok(vec![row(index.to_string())])
+                }))
+            });
+            let reader = fixture.open().await.unwrap().unwrap();
+            let page = fixture
+                .call(RpcMethod::HistoryNext, json!({"reader":reader,"page":0}))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(page["rows"].as_array().unwrap().len(), 3);
+        })
+        .await;
+}

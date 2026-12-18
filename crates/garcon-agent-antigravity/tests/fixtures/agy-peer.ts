@@ -4,8 +4,12 @@ import { createInterface } from 'node:readline';
 
 const scenarioPath = `${import.meta.dir}/scenario.json`;
 const scenario = existsSync(scenarioPath) ? JSON.parse(readFileSync(scenarioPath, 'utf8')) : {};
+async function waitForContinue() {
+  while (!existsSync(`${import.meta.dir}/continue`)) await Bun.sleep(5);
+}
 if (process.argv[2] === 'conversations') {
   appendFileSync(`${import.meta.dir}/clean.jsonl`, JSON.stringify(process.argv.slice(2)) + '\n');
+  if (scenario.lateFork) await Bun.sleep(60_000);
   process.exit(0);
 }
 
@@ -98,11 +102,13 @@ for await (const line of createInterface({ input: process.stdin })) {
             ? { sessionId: params.sessionId, update: entry }
             : entry,
         });
+        if (scenario.paceReplay) await waitForContinue();
       }
       send(reply(id, {}));
       break;
     }
     case 'session/fork':
+      if (scenario.lateFork) await waitForContinue();
       if (scenario.forkError) send({ id, error: scenario.forkError });
       else send(reply(id, { sessionId: scenario.forkSessionId ?? sessionId }));
       break;

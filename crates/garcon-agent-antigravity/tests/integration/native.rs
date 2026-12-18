@@ -440,3 +440,92 @@ async fn discard_cleans_only_the_exact_canonical_child() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn replay_streams_before_load_returns_and_rejects_a_late_malformed_chunk() {
+    bounded(async {
+        let peer = Peer::new(json!({
+            "loadUpdates": [
+                {"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"First"}},
+                {"sessionUpdate":"user_message_chunk","content":{"type":"text","text":42}}
+            ],
+            "paceReplay":true,
+        }));
+        let integration = peer.integration();
+        let mut rows = integration.native_history_import.as_ref().unwrap().load(
+            AgentHistoryImportRequest {
+                chat: chat(&peer, Some(PARENT), None),
+                signal: CancellationToken::new(),
+            },
+            None,
+        );
+        let page = rows.try_next().await.unwrap().unwrap();
+        assert!(matches!(&page[0].message, ChatMessage::User(user) if user.content == "First"));
+        std::fs::write(peer.root.path().join("continue"), "").unwrap();
+        assert!(rows.try_next().await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn image_only_handoff_preserves_the_entire_receipted_prefix_on_reload() {
+    bounded(async {
+        let prefix = "<carried-context>synthetic</carried-context>\n\n";
+        let image = serde_json::from_value(json!({
+            "kind":"image","data":"data:image/png;base64,YQ==","mimeType":"image/png"
+        }))
+        .unwrap();
+        let prompt =
+            garcon_agent_antigravity::acp_policy::antigravity_prompt(prefix, &[image]).unwrap();
+        let peer = Peer::new(json!({"loadUpdates":[
+            {"sessionUpdate":"user_message_chunk","content":prompt[0]},
+            {"sessionUpdate":"user_message_chunk","content":prompt[1]}
+        ]}));
+        let rows = history_rows(
+            &peer.integration(),
+            AgentHistoryImportRequest {
+                chat: chat(&peer, Some(PARENT), Some(receipt(prefix))),
+                signal: CancellationToken::new(),
+            },
+        )
+        .await
+        .unwrap();
+        let ChatMessage::User(user) = &rows[0].message else {
+            panic!()
+        };
+        assert_eq!(receipt(&user.content), receipt(prefix));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn cancelled_fork_bounds_cleanup_of_a_late_child() {
+    bounded(async {
+        let peer = Peer::new(json!({"agentVersion":"1.6.0","forkSessionId":CHILD,"lateFork":true}));
+        let integration = peer.integration();
+        let request = fork_request(&peer, None, None);
+        let signal = request.signal.clone();
+        let cancel = async {
+            while !peer.methods().iter().any(|method| method == "session/fork") {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            signal.cancel();
+            std::fs::write(peer.root.path().join("continue"), "").unwrap();
+        };
+        let (outcome, ()) = tokio::join!(
+            integration.forking.as_ref().unwrap().fork(request, None),
+            cancel
+        );
+        assert!(
+            outcome
+                .unwrap_err()
+                .to_string()
+                .contains("cleanup timed out")
+        );
+        assert_eq!(
+            peer.lines("clean.jsonl"),
+            [json!(["conversations", "clean", "--yes", CHILD])]
+        );
+    })
+    .await;
+}

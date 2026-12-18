@@ -1,10 +1,12 @@
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::error::Error;
 use std::process::Stdio;
 use std::rc::Rc;
+use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::{StreamExt, TryStreamExt, stream};
+use futures::{StreamExt, TryStreamExt, future::LocalBoxFuture, stream};
 use garcon_agents_acp::{
     client::{AcpClient, AcpClientOptions, AcpLoadSessionParams},
     errors::{
@@ -14,7 +16,7 @@ use garcon_agents_acp::{
     event_converter::{AcpEventConverter, AcpSessionUpdateContext, acp_content_text, as_object},
     protocol::garcon_initialize_params,
     shutdown::AcpShutdown,
-    transport::{AcpCommand, AcpSpawnSpec, AcpTransport, AcpTransportOptions},
+    transport::{AcpCommand, AcpRequestOptions, AcpSpawnSpec, AcpTransport, AcpTransportOptions},
 };
 use garcon_agents_common::{
     execution::{admission::check_signal, provider_proxy::launch_proxy},
@@ -45,6 +47,7 @@ use garcon_interface::{
 use garcon_js::{json::Opaque, trim};
 use serde_json::{Map, Value, json};
 use tokio::process::Command;
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 use uuid::Uuid;
@@ -150,134 +153,211 @@ fn timestamp_at(sequence: u64) -> ExecutorResult<String> {
 
 struct Replay {
     converter: AntigravityAcpEventConverter,
-    chat_id: String,
-    session_id: String,
-    rows: Vec<NativeSourced<ChatMessage>>,
+    context: AcpSessionUpdateContext,
+    rows: VecDeque<NativeSourced<ChatMessage>>,
     sequence: u64,
-    failure: Option<Box<dyn Error>>,
 }
 
 impl Replay {
-    fn new(chat_id: String, session_id: String) -> Self {
-        let converter = AntigravityAcpEventConverter::default();
-        converter.begin_turn(&session_id);
-        Self {
-            converter,
-            chat_id,
-            session_id,
-            rows: Vec::new(),
-            sequence: 0,
-            failure: None,
+    fn accept(&mut self, notification: &Map<String, Value>) -> ExecutorResult<()> {
+        let update = notification
+            .get("update")
+            .and_then(Value::as_object)
+            .ok_or("Missing Antigravity replay update")?;
+        let kind = update
+            .get("sessionUpdate")
+            .and_then(Value::as_str)
+            .ok_or("Invalid Antigravity replay update")?;
+        self.sequence += 1;
+        self.context.timestamp = timestamp_at(self.sequence)?;
+        match kind {
+            "user_message_chunk"
+            | "agent_message_chunk"
+            | "agent_message"
+            | "agent_thought_chunk" => {
+                let content = update
+                    .get("content")
+                    .ok_or("Missing Antigravity replay content")?;
+                match content.get("type").and_then(Value::as_str) {
+                    Some("text") if content["text"].is_string() => {}
+                    Some("image" | "audio" | "resource" | "resource_link") => return Ok(()),
+                    _ => return Err("Invalid Antigravity replay content".into()),
+                }
+                if kind == "user_message_chunk" {
+                    self.rows
+                        .extend(self.converter.finish_prompt(&self.context));
+                    let text = acp_content_text(content);
+                    let content = strip_resolved_file_mention_context(&text);
+                    if !trim(content).is_empty() {
+                        self.rows
+                            .push_back(NativeSourced::new(ChatMessage::User(UserMessage {
+                                timestamp: self.context.timestamp.clone(),
+                                content: content.to_owned(),
+                                images: None,
+                                metadata: None,
+                                presentation: None,
+                            })));
+                    }
+                    return Ok(());
+                }
+            }
+            "tool_call" | "tool_call_update"
+                if update
+                    .get("toolCallId")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty) =>
+            {
+                return Err("Invalid Antigravity replay tool call".into());
+            }
+            _ => {}
         }
+        self.rows.extend(
+            self.converter
+                .from_session_update(notification, &self.context)
+                .into_iter()
+                .map(NativeSourced::new),
+        );
+        Ok(())
     }
 
-    fn accept(&mut self, notification: &Map<String, Value>) {
-        if self.failure.is_some() {
-            return;
-        }
-        self.sequence += 1;
-        let timestamp = match timestamp_at(self.sequence) {
-            Ok(timestamp) => timestamp,
-            Err(error) => {
-                self.failure = Some(error);
-                return;
-            }
-        };
-        let context = AcpSessionUpdateContext {
-            chat_id: self.chat_id.clone(),
-            session_id: self.session_id.clone(),
-            timestamp: timestamp.clone(),
-        };
-        let update = as_object(notification.get("update").unwrap_or(&Value::Null));
-        if update.get("sessionUpdate").and_then(Value::as_str) == Some("user_message_chunk") {
-            self.rows.extend(self.converter.finish_prompt(&context));
-            let text = acp_content_text(update.get("content").unwrap_or(&Value::Null));
-            let content = strip_resolved_file_mention_context(&text);
-            if !trim(content).is_empty() {
-                self.rows
-                    .push(NativeSourced::new(ChatMessage::User(UserMessage {
-                        timestamp,
-                        content: content.to_owned(),
-                        images: None,
-                        metadata: None,
-                        presentation: None,
-                    })));
-            }
-        }
-        for message in self.converter.from_session_update(notification, &context) {
-            self.rows.push(NativeSourced::new(message));
-        }
+    fn finish(&mut self) -> ExecutorResult<()> {
+        self.context.timestamp = timestamp_at(self.sequence + 1)?;
+        self.rows
+            .extend(self.converter.finish_prompt(&self.context));
+        Ok(())
     }
+}
 
-    fn finish(&mut self) -> ExecutorResult<Vec<NativeSourced<ChatMessage>>> {
-        if let Some(error) = self.failure.take() {
-            return Err(error);
+struct HistoryReader {
+    replay: Rc<RefCell<Replay>>,
+    updated: Rc<Notify>,
+    load: Option<LocalBoxFuture<'static, ExecutorResult<()>>>,
+    signal: CancellationToken,
+    steps: EventLoopSteps,
+}
+
+impl HistoryReader {
+    async fn next(mut self) -> ExecutorResult<Option<(Vec<AgentImportedTranscriptRow>, Self)>> {
+        check_signal(Some(&self.signal))?;
+        while self.replay.borrow().rows.is_empty() {
+            let Some(load) = self.load.as_mut() else {
+                return Ok(None);
+            };
+            tokio::select! {
+                biased;
+                () = self.signal.cancelled() => check_signal(Some(&self.signal))?,
+                result = load => {
+                    result?;
+                    self.load = None;
+                    self.replay.borrow_mut().finish()?;
+                }
+                () = self.updated.notified() => {}
+                () = tokio::time::sleep(Duration::from_secs(120)) => {
+                    return Err("Antigravity history replay stalled".into());
+                }
+            }
         }
-        self.sequence += 1;
-        let timestamp = timestamp_at(self.sequence)?;
-        let context = AcpSessionUpdateContext {
-            chat_id: self.chat_id.clone(),
-            session_id: self.session_id.clone(),
-            timestamp,
-        };
-        self.rows.extend(self.converter.finish_prompt(&context));
-        Ok(std::mem::take(&mut self.rows))
+        let mut batch = Vec::new();
+        while batch.len() < IMPORT_BATCH_ROWS {
+            let Some(message) = self.replay.borrow_mut().rows.pop_front() else {
+                break;
+            };
+            self.steps.next().await;
+            check_signal(Some(&self.signal))?;
+            batch.push(AgentImportedTranscriptRow {
+                provider_meta: provider_metadata(&message),
+                message: message.value,
+            });
+        }
+        Ok(Some((batch, self)))
     }
 }
 
 impl NativeSessions {
-    async fn load_history(
+    async fn open_history(
         &self,
         request: AgentHistoryImportRequest,
-    ) -> ExecutorResult<Vec<NativeSourced<ChatMessage>>> {
-        let signal = &request.signal;
-        check_stopped(&self.config, signal)?;
+    ) -> ExecutorResult<HistoryReader> {
+        let signal = request.signal;
+        check_stopped(&self.config, &signal)?;
         let Some(session_id) = self.session_id(&request.chat)?.filter(|id| !id.is_empty()) else {
             return Err(missing_session().into());
         };
-        let replay = Rc::new(RefCell::new(Replay::new(
-            request.chat.chat_id.clone(),
-            session_id.clone(),
-        )));
+        let converter = AntigravityAcpEventConverter::default();
+        converter.begin_turn(&session_id);
+        let replay = Rc::new(RefCell::new(Replay {
+            converter,
+            context: AcpSessionUpdateContext {
+                chat_id: request.chat.chat_id,
+                session_id: session_id.clone(),
+                timestamp: String::new(),
+            },
+            rows: VecDeque::new(),
+            sequence: 0,
+        }));
+        let updated = Rc::new(Notify::new());
         let connection =
-            FreshAcpClient::open(&self.config, &request.chat.project_path, signal).await?;
+            FreshAcpClient::open(&self.config, &request.chat.project_path, &signal).await?;
         let subscription = connection.client.on_rpc_message({
-            let replay = Rc::clone(&replay);
+            let replay = replay.clone();
+            let updated = updated.clone();
             let session_id = session_id.clone();
-            let signal = signal.clone();
             move |message| {
-                if signal.is_cancelled() || message.method() != Some("session/update") {
+                if message.method() != Some("session/update") {
                     return Ok(());
                 }
                 let params = as_object(message.params());
-                if params.get("sessionId").and_then(Value::as_str) != Some(session_id.as_str()) {
-                    return Ok(());
+                let id = params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .ok_or("Missing Antigravity replay session ID")?;
+                if id == session_id {
+                    replay.borrow_mut().accept(params)?;
+                    updated.notify_one();
                 }
-                replay.borrow_mut().accept(params);
                 Ok(())
             }
         });
-        let loaded = wait_unless_aborted(
-            connection.client.load_session(&AcpLoadSessionParams {
+        let response = connection.client.load_session_with_options(
+            &AcpLoadSessionParams {
                 cwd: &request.chat.project_path,
-                mcp_servers: Some(&[]),
+                mcp_servers: None,
                 session_id: &session_id,
-            }),
-            Some(signal),
-        )
-        .await;
-        drop(subscription);
-        check_stopped(&self.config, signal)?;
-        if let Err(error) = loaded {
-            if is_session_not_found_error(error.as_ref())
-                || is_method_not_found_error(error.as_ref())
-            {
-                return Err(missing_session().into());
+            },
+            AcpRequestOptions {
+                timeout_ms: Some(0.0),
+                ..Default::default()
+            },
+        );
+        let load = async move {
+            let result = response.await;
+            drop(subscription);
+            drop(connection);
+            match result {
+                Ok(result)
+                    if result.is_object()
+                        && result.get("sessionId").is_none_or(|id| id == &session_id) =>
+                {
+                    Ok(())
+                }
+                Ok(_) => Err("Invalid Antigravity session/load response".into()),
+                Err(error)
+                    if is_session_not_found_error(error.as_ref())
+                        || as_rpc_error(error.as_ref())
+                            .is_some_and(|rpc| rpc.has_code(-32002.0)) =>
+                {
+                    Err(missing_session().into())
+                }
+                Err(error) => Err(error),
             }
-            return Err(error);
-        }
-        drop(connection);
-        replay.borrow_mut().finish()
+        };
+        Ok(HistoryReader {
+            replay,
+            updated,
+            signal,
+            load: Some(Box::pin(load)),
+            steps: EventLoopSteps::new("antigravity-history-import-batch"),
+        })
     }
 }
 
@@ -287,39 +367,10 @@ impl AgentHistoryImport for NativeSessions {
         request: AgentHistoryImportRequest,
         _options: Option<AgentInstanceCallOptions>,
     ) -> AgentHistoryStream<'_> {
-        stream::once(async move {
-            let signal = request.signal.clone();
-            let messages = self.load_history(request).await?;
-            let batches = stream::try_unfold(
-                (
-                    messages.into_iter(),
-                    signal,
-                    EventLoopSteps::new("antigravity-history-import-batch"),
-                ),
-                |(mut messages, signal, mut steps)| async move {
-                    check_signal(Some(&signal))?;
-                    let mut batch = Vec::new();
-                    while batch.len() < IMPORT_BATCH_ROWS {
-                        let Some(message) = messages.next() else {
-                            break;
-                        };
-                        steps.next().await;
-                        check_signal(Some(&signal))?;
-                        let provider_meta = provider_metadata(&message);
-                        batch.push(AgentImportedTranscriptRow {
-                            message: message.value,
-                            provider_meta,
-                        });
-                    }
-                    Ok::<_, Box<dyn Error>>(
-                        (!batch.is_empty()).then_some((batch, (messages, signal, steps))),
-                    )
-                },
-            );
-            Ok::<_, Box<dyn Error>>(batches)
-        })
-        .try_flatten()
-        .boxed_local()
+        stream::once(self.open_history(request))
+            .map_ok(|reader| stream::try_unfold(reader, HistoryReader::next))
+            .try_flatten()
+            .boxed_local()
     }
 }
 
@@ -419,7 +470,14 @@ impl AgentNativeFork for NativeSessions {
         match materialized {
             Ok(session) => Ok(AgentNativeForkOutcome::Materialized { session }),
             Err(error) => {
-                let _ = discard_child(&self.config, &child_id, &CancellationToken::new()).await;
+                if let Err(cleanup) =
+                    discard_child(&self.config, &child_id, &CancellationToken::new()).await
+                {
+                    return Err(format!(
+                        "{error}. Antigravity fork {child_id} cleanup failed: {cleanup}"
+                    )
+                    .into());
+                }
                 Err(error)
             }
         }
@@ -594,7 +652,19 @@ async fn discard_child(
         let status = process.wait().await?;
         Ok::<_, Box<dyn Error>>(status)
     };
-    let status = wait_unless_aborted(wait, Some(signal)).await?;
+    let status = match tokio::time::timeout(
+        Duration::from_secs(5),
+        wait_unless_aborted(wait, Some(signal)),
+    )
+    .await
+    {
+        Ok(result) => result?,
+        Err(_) => {
+            process.terminate();
+            let _ = tokio::time::timeout(Duration::from_secs(2), process.wait()).await;
+            return Err("Antigravity fork cleanup timed out".into());
+        }
+    };
     if status != 0 {
         return Err(AgentIntegrationError::new(
             Code::PROVIDER_FAILURE,
