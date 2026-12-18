@@ -26,7 +26,13 @@ const UNCONFIRMED: &str = "The prompt ended without confirming the steering inpu
 type DrainResult = Result<(), Rc<dyn Error>>;
 type Drained = Shared<LocalBoxFuture<'static, DrainResult>>;
 type SteerSlot = Shared<LocalBoxFuture<'static, ()>>;
-type BoundaryCallback = Rc<dyn Fn(Option<&str>) -> ExecutorResult<()>>;
+type BoundaryCallback = Rc<dyn Fn(AcpPromptBoundary) -> ExecutorResult<()>>;
+
+#[derive(Debug, Clone)]
+pub struct AcpPromptBoundary {
+    pub failure: Option<String>,
+    pub succeeded: bool,
+}
 
 pub struct AcpTurnPromptEvents {
     pub steering: Option<Rc<dyn AcpSteeringProtocol>>,
@@ -394,13 +400,24 @@ impl AcpTurnPrompts {
             let state = self.0.state.borrow();
             let publishes_boundary = successor.is_none() || !state.open.is_empty() || has_error;
             let boundary_error = if state.failure.is_none() {
-                error.as_deref()
+                error.clone()
             } else {
                 None
             };
+            let succeeded = !has_error
+                && state.failure.is_none()
+                && matches!(
+                    reply,
+                    AcpReply::Result(result)
+                        if result.get("stopReason").and_then(|reason| reason.as_str())
+                            == Some("end_turn")
+                );
             drop(state);
             if publishes_boundary {
-                (self.0.events.on_boundary)(boundary_error)?;
+                (self.0.events.on_boundary)(AcpPromptBoundary {
+                    failure: boundary_error,
+                    succeeded,
+                })?;
             }
         }
         let mut state = self.0.state.borrow_mut();

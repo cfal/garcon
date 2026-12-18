@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import {
@@ -25,6 +25,8 @@ import {
 import { geminiText } from '../../support/fake-gemini-model.js';
 import {
   ANTIGRAVITY_BINARY,
+  antigravityConversationPath,
+  hideAntigravityConversation,
   scriptedAntigravityRunRequest,
   scriptedAntigravityStartRequest,
   startScriptedAntigravityTestEnvironment,
@@ -333,6 +335,93 @@ type OpenCodeStoredRow = Record<string, string | number | bigint | null | Uint8A
 
 const openCodeNativeHistoryImport = nativeHistoryImport(prepareOpenCodeHistorySource);
 
+const antigravityForkingFacet: SacsNativeForkingFacet = {
+  kind: 'native-forking',
+  pointForks: true,
+  async unsettle(fixture, chatId) {
+    const binding = await waitForPersistedNativeSession({
+      directories: fixture.dirs,
+      chatId,
+      agentId: 'antigravity',
+    });
+    const sessionId = binding.agentSessionId;
+    if (!sessionId) {
+      throw new Error(`SACS Antigravity chat ${chatId} has no persisted session.`);
+    }
+    await hideAntigravityConversation(fixture.executionDirs.home, sessionId);
+  },
+};
+
+async function prepareAntigravityHistorySource(
+  fixture: IntegrationFixture,
+  chatId: string,
+): Promise<SacsPreparedHistorySource> {
+  const binding = await waitForPersistedNativeSession({
+    directories: fixture.dirs,
+    chatId,
+    agentId: 'antigravity',
+  });
+  const sessionId = binding.agentSessionId;
+  if (!sessionId) {
+    throw new Error(`SACS Antigravity chat ${chatId} has no persisted session.`);
+  }
+  const path = antigravityConversationPath(fixture.executionDirs.home, sessionId);
+  const deadline = Date.now() + 5_000;
+  while (!await fileExists(path)) {
+    if (Date.now() >= deadline) {
+      throw new Error(`SACS Antigravity chat ${chatId} did not materialize its native history.`);
+    }
+    await Bun.sleep(20);
+  }
+  let aside: string | null = null;
+  const setAside = async () => {
+    aside ??= await hideAntigravityConversation(fixture.executionDirs.home, sessionId);
+    return aside;
+  };
+  const removeSidecars = async () => {
+    for (const suffix of ['-wal', '-shm']) {
+      await rm(`${path}${suffix}`, { force: true });
+    }
+  };
+  return {
+    async corrupt() {
+      await setAside();
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, 'Synthetic corrupt Antigravity history', 'utf8');
+    },
+    async empty() {
+      const moved = await setAside();
+      await mkdir(dirname(path), { recursive: true });
+      await copyFile(moved, path);
+      await copyFile(`${moved}-wal`, `${path}-wal`).catch(() => undefined);
+      const database = new Database(path, { strict: true });
+      try {
+        database.transaction(() => {
+          for (const table of ['steps', 'gen_metadata', 'executor_metadata']) {
+            database.query(`DELETE FROM ${table}`).run();
+          }
+        })();
+      } finally {
+        database.close();
+      }
+    },
+    async restore() {
+      if (!aside) throw new Error(`SACS Antigravity history ${path} was not set aside before restore.`);
+      await rm(path, { force: true });
+      await removeSidecars();
+      await rename(aside, path);
+      for (const suffix of ['-wal', '-shm']) {
+        await rename(`${aside}${suffix}`, `${path}${suffix}`).catch(() => undefined);
+      }
+    },
+    async remove() {
+      await setAside();
+    },
+  };
+}
+
+const antigravityNativeHistoryImport = nativeHistoryImport(prepareAntigravityHistorySource);
+
 function directHistorySource(agentId: string): SacsHistorySourcePreparer {
   return async (fixture, chatId) => {
     const binding = await waitForPersistedNativeSession({
@@ -508,8 +597,8 @@ const antigravityDriver: SacsDriverFactory = {
   label: 'Antigravity',
   steering: STEERING,
   nativeSessions: NATIVE_SESSIONS,
-  nativeHistoryImport: null,
-  forking: null,
+  nativeHistoryImport: antigravityNativeHistoryImport,
+  forking: antigravityForkingFacet,
   async start() {
     const environment = startScriptedAntigravityTestEnvironment();
     return {

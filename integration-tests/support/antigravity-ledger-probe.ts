@@ -15,7 +15,7 @@ export { readScriptedLedgerRows };
 export { storedProbeValue as storedValue } from './transcript-ledger-probe.js';
 
 interface Observation {
-  method: 'source-start' | 'initialize' | 'session/new' | 'session/resume' | 'session/prompt' | 'prompt-writing' | 'cancel-suppressed';
+  method: 'source-start' | 'initialize' | 'session/new' | 'session/resume' | 'session/load' | 'session/fork' | 'session/prompt' | 'prompt-writing' | 'cancel-suppressed';
   source: string;
   texts: string[];
   rows: StoredProbeRow[];
@@ -142,7 +142,8 @@ async function relayInput(source: string): Promise<void> {
         method?: string;
         params?: { prompt?: { type: string; text?: string }[] };
       };
-      if (method === 'initialize' || method === 'session/new' || method === 'session/resume' || method === 'session/prompt') {
+      if (method === 'initialize' || method === 'session/new' || method === 'session/resume'
+        || method === 'session/load' || method === 'session/fork' || method === 'session/prompt') {
         const texts = params?.prompt?.flatMap(part => part.type === 'text' && part.text ? [part.text] : []) ?? [];
         record(method, texts);
       }
@@ -159,18 +160,14 @@ async function observeOutput(source: string): Promise<void> {
   const home = process.env.HOME!;
   const address = readFileSync(join(home, 'agy-ledger-address'), 'utf8');
   const frames = join(home, 'agy-ledger-frames.jsonl');
-  const heldTool = join(home, 'agy-held-tool-update');
   for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
     if (!line) continue;
     const { method, params, result } = JSON.parse(line) as {
       method?: string;
-      params?: { update?: { sessionUpdate?: string; toolCallId?: string; status?: string } };
+      params?: { update?: { sessionUpdate?: string } };
       result?: { stopReason?: string };
     };
     const update = params?.update;
-    const held = existsSync(heldTool) ? readFileSync(heldTool, 'utf8').trim() : '';
-    const isHeld = update?.sessionUpdate === 'tool_call_update' && update.status === 'completed' && update.toolCallId === held;
-    while (isHeld && existsSync(heldTool)) await Bun.sleep(20);
     const frame: AcpFrame | null = method === 'session/update'
       ? { kind: 'update', update: update?.sessionUpdate, rows: committedRows(address) }
       : result?.stopReason

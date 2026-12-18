@@ -1,4 +1,4 @@
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
 import type {
@@ -123,4 +123,18 @@ export async function antigravityAgentSessionId(
     throw new Error(`Chat ${chatId} has no Antigravity session identity.`);
   }
   return chat.agentSessionId;
+}
+
+export function antigravityConversationPath(home: string, agentSessionId: string): string {
+  return join(home, '.gemini', 'antigravity-cli', 'conversations', `${agentSessionId}.db`);
+}
+
+export async function hideAntigravityConversation(home: string, agentSessionId: string): Promise<string> {
+  const path = antigravityConversationPath(home, agentSessionId);
+  const aside = `${path}.hidden-${crypto.randomUUID()}`;
+  await rename(path, aside);
+  for (const suffix of ['-wal', '-shm']) {
+    await rename(`${path}${suffix}`, `${aside}${suffix}`).catch(() => undefined);
+  }
+  return aside;
 }

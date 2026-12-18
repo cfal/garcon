@@ -37,7 +37,7 @@ use crate::runtime_helpers::{
 use crate::runtime_session::AcpTurnContext;
 use crate::runtime_types::mark_acp_execution_started;
 use crate::transport::SentCallback;
-use crate::turn_prompts::{AcpTurnPromptEvents, AcpTurnPrompts};
+use crate::turn_prompts::{AcpPromptBoundary, AcpTurnPromptEvents, AcpTurnPrompts};
 
 const TURN_FAILED: &str = "ACP turn failed";
 
@@ -351,12 +351,12 @@ impl AcpAgentRuntime {
                 }),
                 on_boundary: Rc::new({
                     let context = context.clone();
-                    move |failure| {
+                    move |boundary| {
                         if let Some((runtime, session, turn)) = context.resolve() {
                             runtime.record_prompt_boundary(
                                 &session,
                                 &turn,
-                                failure,
+                                boundary,
                                 admission.as_ref(),
                             );
                         }
@@ -392,13 +392,19 @@ impl AcpAgentRuntime {
         &self,
         session: &SessionRef,
         turn: &TurnRef,
-        failure: Option<&str>,
+        boundary: AcpPromptBoundary,
         admission: Option<&CancellationToken>,
     ) {
         if !can_route_source(session, turn) {
             return;
         }
-        let flushed = self.emit_flushed_messages(session, turn);
+        let aborted = turn.borrow().aborted;
+        let cancelled = admission.is_some_and(CancellationToken::is_cancelled);
+        let flushed = if boundary.succeeded && !aborted && !cancelled {
+            self.finish_prompt_boundary(session, turn)
+        } else {
+            self.emit_flushed_messages(session, turn)
+        };
         let last_tool = flushed.iter().rposition(|message| {
             matches!(
                 message,
@@ -418,9 +424,12 @@ impl AcpAgentRuntime {
             turn.final_response_text = (!answers.is_empty()).then(|| answers.join("\n\n"));
             turn.aborted
         };
-        if let Some(failure) = failure.filter(|failure| !failure.is_empty())
+        if let Some(failure) = boundary
+            .failure
+            .as_deref()
+            .filter(|failure| !failure.is_empty())
             && !aborted
-            && !admission.is_some_and(CancellationToken::is_cancelled)
+            && !cancelled
         {
             self.publish_error(turn, failure);
             turn.borrow_mut().reported_failure = true;

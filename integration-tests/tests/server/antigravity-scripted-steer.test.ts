@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatExecutionControlUpdatedMessage } from '../../../contract/ws-events.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { antigravitySteerProbeEnvironment, waitForSteerProbeMarker, writeAntigravitySteerProbe } from '../../support/antigravity-steer-probe.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
@@ -210,9 +210,10 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
           alwaysAllow: false,
         });
         await fixture.client.waitForEvent(
-          (event): event is ChatExecutionControlUpdatedMessage => event.type === 'chat-execution-control-updated'
-            && event.chatId === chatId && event.control.queue.entries.length === 0,
-          'pending steer consumed', { afterIndex: beforeApproval, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+          (event): event is ChatMessagesMessage => event.type === 'chat-messages'
+            && event.chatId === chatId
+            && event.messages.some(({ message }) => message.type === 'user-message' && message.content === steer),
+          'steer committed', { afterIndex: beforeApproval, timeoutMs: LIVE_TURN_TIMEOUT_MS },
         );
       } finally {
         await writeFile(join(fixture.executionDirs.project, 'steer-delivered'), '');
@@ -221,6 +222,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
         afterIndex: cursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       })).type);
+      expect((await fixture.client.getExecutionControl(chatId)).queue.entries).toEqual([]);
 
       expect(queued).toMatchObject({ delivery: 'queued' });
       expect(queueWhilePending).toEqual([[steer, 'steer']]);

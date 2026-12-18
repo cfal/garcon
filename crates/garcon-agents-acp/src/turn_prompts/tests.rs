@@ -46,11 +46,11 @@ impl Script {
             }),
             on_boundary: Rc::new({
                 let script = Rc::clone(self);
-                move |failure| {
+                move |boundary| {
                     script
                         .events
                         .borrow_mut()
-                        .push(json!({"event": "boundary", "failure": failure}));
+                        .push(json!({"event": "boundary", "failure": boundary.failure}));
                     Ok(())
                 }
             }),

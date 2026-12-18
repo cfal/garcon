@@ -5,6 +5,9 @@ use garcon_agents_common::execution::provider_proxy::testing::TestProxy;
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
+use garcon_interface::native_message_source::{
+    NativeMessageSourceInput, NativeSourced, attach_native_message_source,
+};
 use garcon_interface::producer::{
     AgentFinalResponse, AgentProviderPermissionLifecycle, AgentRequestedPermission,
 };
@@ -27,6 +30,7 @@ use garcon_agents_common::which::which;
 #[derive(Default)]
 struct Converter {
     buffered: RefCell<IndexMap<String, String>>,
+    finish_source: RefCell<Option<String>>,
     release_fault: Cell<ReleaseFault>,
 }
 
@@ -66,6 +70,26 @@ impl AcpEventConverter for Converter {
                 })
             })
             .into_iter()
+            .collect()
+    }
+
+    fn finish_prompt(&self, context: &AcpSessionUpdateContext) -> Vec<NativeSourced<ChatMessage>> {
+        let source = self.finish_source.borrow().clone();
+        self.end_turn(&context.session_id, context)
+            .into_iter()
+            .map(|message| {
+                let mut row = NativeSourced::new(message);
+                if let Some(entry_id) = source.as_deref() {
+                    attach_native_message_source(
+                        &mut row,
+                        Some(NativeMessageSourceInput {
+                            entry_id: Some(entry_id),
+                            ..Default::default()
+                        }),
+                    );
+                }
+                row
+            })
             .collect()
     }
 
@@ -573,6 +597,57 @@ async fn the_running_runtime_emits_the_same_rows_and_terminal_outcomes_as_bun() 
         assert_eq!(actual, expected);
         runtime.shutdown().await.unwrap();
     }).await;
+}
+
+#[tokio::test]
+async fn publishes_source_metadata_for_a_confirmed_prompt_boundary() {
+    bounded(async {
+        let converter = Rc::new(Converter::default());
+        converter
+            .finish_source
+            .replace(Some("native-entry-1".to_owned()));
+        let (runtime, sender, mut events) = setup_with_converter(
+            AcpAbortStrategy::Cancel,
+            None,
+            converter,
+            Rc::new(TestProxy::direct()),
+        );
+        runtime
+            .start_session(AcpStartRequest {
+                execution: request("first", "first", &sender),
+                on_session_activated: None,
+            })
+            .await
+            .unwrap();
+        let mut rows = Vec::new();
+        loop {
+            match events.recv().await.expect("the run publishes a terminal") {
+                AgentRuntimeEvent::Rows { rows: published } => rows.extend(published),
+                AgentRuntimeEvent::RunEnded { outcome, .. } => {
+                    assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let [row] = rows.as_slice() else {
+            panic!("expected one produced row, got {} rows", rows.len());
+        };
+        assert_eq!(
+            row.message,
+            ChatMessage::Assistant(AssistantMessage {
+                timestamp: "1970-01-01T00:00:00.000Z".to_owned(),
+                content: "first:1".to_owned(),
+                questions: None,
+            })
+        );
+        assert_eq!(
+            row.provider_meta.as_ref().map(|meta| meta.as_value()),
+            Some(&json!({"entryId": "native-entry-1"}))
+        );
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
 }
 
 #[tokio::test]

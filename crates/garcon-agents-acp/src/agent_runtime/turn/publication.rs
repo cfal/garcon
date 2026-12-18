@@ -30,16 +30,39 @@ impl AcpAgentRuntime {
         rows
     }
 
+    pub(super) fn finish_prompt_boundary(
+        &self,
+        session: &SessionRef,
+        turn: &TurnRef,
+    ) -> Vec<ChatMessage> {
+        if turn.borrow().source_retired {
+            return Vec::new();
+        }
+        let context = self.session_update_context(session);
+        let rows = self.0.converter.finish_prompt(&context);
+        let messages: Vec<ChatMessage> = rows.iter().map(|row| row.value.clone()).collect();
+        self.publish_sourced_messages(turn, rows);
+        messages
+    }
+
     pub(super) fn publish_messages(
         &self,
         turn: &TurnRef,
         messages: impl IntoIterator<Item = ChatMessage>,
     ) {
+        self.publish_sourced_messages(turn, messages.into_iter().map(NativeSourced::new));
+    }
+
+    pub(super) fn publish_sourced_messages(
+        &self,
+        turn: &TurnRef,
+        messages: impl IntoIterator<Item = NativeSourced<ChatMessage>>,
+    ) {
         for message in messages {
             self.publish_turn_event(
                 turn,
                 AgentRuntimeEvent::Rows {
-                    rows: runtime_rows([NativeSourced::new(message)]),
+                    rows: runtime_rows([message]),
                 },
             );
         }

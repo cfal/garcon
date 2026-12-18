@@ -213,6 +213,118 @@ async fn propagates_authentication_failure_for_the_advertised_method() {
 }
 
 #[tokio::test]
+async fn exposes_fork_support_and_agent_version_from_initialization() {
+    LocalSet::new()
+        .run_until(async {
+            for (initialized, supports_fork, version) in [
+                (
+                    json!({
+                        "protocolVersion": 1,
+                        "agentCapabilities": {"sessionCapabilities": {"fork": {}}},
+                        "agentInfo": {"name": "agy", "version": "1.5.13"}
+                    }),
+                    true,
+                    Some("1.5.13"),
+                ),
+                (
+                    json!({
+                        "protocolVersion": 1,
+                        "agentCapabilities": {"sessionCapabilities": {"fork": null}}
+                    }),
+                    false,
+                    None,
+                ),
+                (
+                    json!({
+                        "protocolVersion": 1,
+                        "agentCapabilities": {"sessionCapabilities": {"fork": true}}
+                    }),
+                    false,
+                    None,
+                ),
+                (
+                    json!({
+                        "protocolVersion": 1,
+                        "agentCapabilities": {}
+                    }),
+                    false,
+                    None,
+                ),
+            ] {
+                let (client, control, mut received) = client(None);
+                let spec = spec();
+                let (connected, ()) = tokio::join!(client.connect(&spec), async {
+                    initialize(&control, &mut received, initialized).await;
+                });
+                connected.unwrap();
+                assert_eq!(
+                    frame(&mut received).await["method"],
+                    "notifications/initialized"
+                );
+                assert_eq!(client.supports_fork(), supports_fork);
+                assert_eq!(client.agent_version().as_deref(), version);
+                client.close();
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn forks_a_session_with_optional_metadata() {
+    LocalSet::new()
+        .run_until(async {
+            let (client, control, mut received) = client(None);
+            let spec = spec();
+            let (connected, ()) = tokio::join!(client.connect(&spec), async {
+                initialize(&control, &mut received, json!({"protocolVersion": 1})).await;
+            });
+            connected.unwrap();
+            assert_eq!(
+                frame(&mut received).await["method"],
+                "notifications/initialized"
+            );
+            let target = AcpLoadSessionParams {
+                cwd: "/work",
+                mcp_servers: None,
+                session_id: "original",
+            };
+            let meta = json!({"cursor": "step-3"});
+            let (forked, ()) = tokio::join!(client.fork_session(&target, Some(&meta)), async {
+                let request = frame(&mut received).await;
+                assert_eq!(request["method"], "session/fork");
+                assert_eq!(
+                    request["params"],
+                    json!({
+                        "cwd": "/work",
+                        "mcpServers": [],
+                        "sessionId": "original",
+                        "_meta": {"cursor": "step-3"},
+                    })
+                );
+                control.write_stdout_line(
+                    &json!({"id": request["id"], "result": {"sessionId": "forked"}}),
+                );
+            });
+            assert_eq!(forked.unwrap(), json!({"sessionId": "forked"}));
+
+            let (plain, ()) = tokio::join!(client.fork_session(&target, None), async {
+                let request = frame(&mut received).await;
+                assert_eq!(request["method"], "session/fork");
+                assert_eq!(
+                    request["params"],
+                    json!({"cwd": "/work", "mcpServers": [], "sessionId": "original"})
+                );
+                control.write_stdout_line(
+                    &json!({"id": request["id"], "result": {"sessionId": "forked-2"}}),
+                );
+            });
+            assert_eq!(plain.unwrap(), json!({"sessionId": "forked-2"}));
+            client.close();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn falls_back_only_on_a_recoverable_resume_error_and_keeps_the_native_session_id() {
     LocalSet::new().run_until(async {
         for (code, text) in [

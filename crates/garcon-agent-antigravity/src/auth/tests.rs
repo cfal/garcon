@@ -284,6 +284,22 @@ async fn reports_an_invalid_auth_method_setting_instead_of_throwing() {
 }
 
 #[tokio::test]
+async fn rejects_oauth_business_without_falling_back_to_a_gemini_key() {
+    let peer = Peer::new();
+    let probes = AntigravityProbes::new(peer.config("oauth-business", Some("synthetic-key")));
+    let status = status(&probes, false, true).await;
+    assert_eq!(status["authenticated"], false);
+    assert_eq!(status["source"], "none");
+    assert!(
+        status["detail"]
+            .as_str()
+            .unwrap()
+            .contains("oauth-business is no longer supported; use oauth-personal")
+    );
+    assert!(peer.calls().await.is_empty());
+}
+
+#[tokio::test]
 async fn reports_the_configured_api_key_method_as_signed_out_without_a_key() {
     let peer = Peer::new();
     assert_eq!(
@@ -374,8 +390,8 @@ async fn checks_an_enterprise_method_with_agy_models_where_authenticate_could_op
     bounded(async {
         let peer = Peer::new();
         assert_eq!(
-            status(&peer.probes("oauth-business"), false, false).await,
-            json!({"authenticated":true,"canReauth":false,"label":"oauth-business","source":"cli"})
+            status(&peer.probes("agent-platform"), false, false).await,
+            json!({"authenticated":true,"canReauth":false,"label":"agent-platform","source":"cli"})
         );
         assert_eq!(peer.calls().await, ["models"]);
     })
@@ -479,7 +495,7 @@ async fn stops_waiting_on_the_shared_probe_when_the_caller_aborts() {
 #[tokio::test]
 async fn stops_waiting_on_a_shared_enterprise_probe_when_the_status_check_is_aborted() {
     bounded(abort_probe(
-        "oauth-business",
+        "agent-platform",
         true,
         "authenticate",
         |probes| waiters(&probes.authentication),
@@ -553,7 +569,7 @@ async fn does_not_launch_personal_sign_in_for_api_key_or_enterprise_authenticati
         .unwrap();
     assert_eq!(personal.executable, peer.executable);
     assert_eq!(personal.args, ["acp", "--login"]);
-    for method in ["gemini-api-key", "oauth-business", "agent-platform"] {
+    for method in ["gemini-api-key", "agent-platform"] {
         let error = antigravity_login_command(&peer.config(method, None))
             .await
             .err()
@@ -563,4 +579,17 @@ async fn does_not_launch_personal_sign_in_for_api_key_or_enterprise_authenticati
             "In-app Antigravity sign-in requires oauth-personal."
         );
     }
+    let obsolete = antigravity_login_command(&peer.config("oauth-business", Some("synthetic-key")))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(
+        error_metadata(obsolete.as_ref()).code,
+        Some("INVALID_SETTINGS")
+    );
+    assert!(
+        obsolete
+            .to_string()
+            .contains("oauth-business is no longer supported; use oauth-personal")
+    );
 }
