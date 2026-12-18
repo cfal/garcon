@@ -405,6 +405,35 @@ mod grants_tests {
     }
 
     #[test]
+    fn run_without_fallback_policy_requires_execution_independently_of_control() {
+        let run = request("POST /api/v1/chats/run", json!({}));
+        let steer = request("POST /api/v1/chats/steer", json!({}));
+        let receipt = request("GET /api/v1/chats/turn-receipt", Value::Null);
+        for execution in ["allow", "deny"] {
+            for control in ["allow", "deny"] {
+                let policy: CliPermissions = serde_json::from_value(json!({
+                    "mode": "custom", "rules": {"execution": execution, "control": control}
+                }))
+                .unwrap();
+                let grants = policy.resolve(&CliDefaults::default(), false);
+                let cases = [(&run, execution), (&steer, control), (&receipt, control)];
+                for (operation, grant) in cases {
+                    let result = assert_cli_grants(operation, &grants);
+                    if grant == "allow" {
+                        result.unwrap();
+                    } else {
+                        let error = result.unwrap_err();
+                        assert_eq!(
+                            (error.status, error.code),
+                            (403, ErrorCode::CLI_ACCESS_DENIED)
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn forwarded_steer_requires_control_and_never_allows_queue_fallback() {
         let policy: CliPermissions = serde_json::from_value(json!({
             "mode":"custom", "rules":{"control":"allow", "execution":"deny"}

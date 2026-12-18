@@ -34,6 +34,7 @@ pub(super) async fn invoke(
 ) -> Result<()> {
     let raw_operation = match operation {
         "browser-list" => Some((Method::GET, "/api/v1/browser/tabs")),
+        "raw-run" => Some((Method::POST, "/api/v1/chats/run")),
         "steer" => Some((Method::POST, "/api/v1/chats/steer")),
         "stale-schedule-delete" => Some((Method::DELETE, "/api/v1/scheduled-prompts")),
         "malformed-ticket" => Some((Method::POST, "/api/v1/tickets/mutate")),

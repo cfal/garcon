@@ -39,6 +39,14 @@ garcon-cli --runtime controller stop <chat-id>
 
 Use the exact returned turn handle with `wait` when a later turn must not satisfy your wait. `resume-async --allow-steer` permits supported active-turn guidance. Permission decisions require current request identities; retrieve fresh status rather than approving a stale prompt.
 
+### Resuming through an executor gateway
+
+Both resume commands need an in-scope chat, **Chat metadata** and **Transcripts, search and exports** for the snapshot, then **Start and resume** for Run.
+
+- `resume-async` inherits saved permissions, including `manualBypass` and `bypassPermissions`. With `--allow-steer`, only a busy Run (409 `SESSION_BUSY`) leads to Steer. That also requires **Control running chats**. A grant denial ends the attempt.
+- Same-agent `resume` never steers. To start a turn on a chat saved with either bypass mode, choose a supported mode with `--permissions`.
+- **Control running chats** is also required to read receipts. If polling fails on the same controller after `start`, `resume` or a prompted `fork`, execution may continue. Check the chat and turn IDs printed on stderr before resubmitting. JSON stdout stays empty.
+
 ## Reference families
 
 | Task | Commands |

@@ -89,6 +89,15 @@ pub(crate) async fn poll_accepted_turn(
     )
     .await
     .map_err(|mut error| {
+        let controller_changed = error
+            .diagnostic()
+            .cause
+            .as_deref()
+            .and_then(|cause| cause.downcast_ref::<GarconClientError>())
+            .is_some_and(GarconClientError::is_generation_mismatch);
+        if controller_changed || signal.is_some_and(CancellationToken::is_cancelled) {
+            return error;
+        }
         let diagnostic = match &mut error {
             GarconClientError::Cli(error) | GarconClientError::BeforeDispatch(error) => error,
             GarconClientError::Http(error) => &mut error.diagnostic,

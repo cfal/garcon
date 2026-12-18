@@ -602,7 +602,7 @@ pub struct PreviewStartSelection {
 
 impl PreviewStartSelection {
     pub fn requires_bypass_confirmation(&self) -> bool {
-        is_bypass(self.effective.permission_mode)
+        self.effective.permission_mode.is_bypass()
     }
 }
 
@@ -627,13 +627,6 @@ enum PermissionReview {
     LaunchPreview,
 }
 
-fn is_bypass(mode: PermissionMode) -> bool {
-    matches!(
-        mode,
-        PermissionMode::ManualBypass | PermissionMode::BypassPermissions
-    )
-}
-
 fn resolve_selection(
     catalog: &Value,
     defaults: Option<&RemoteExecutionDefaults>,
@@ -651,7 +644,7 @@ fn resolve_selection(
     )?;
     if matches!(review, PermissionReview::ExplicitOverride)
         && requested.modes.permission_mode.is_none()
-        && is_bypass(permission_mode)
+        && permission_mode.is_bypass()
     {
         let mode = permission_mode.as_str();
         return Err(StartSelectionError::new(

@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import type { SteerCommandRequest } from '../../../contract/chat-command-contracts.js';
+import type { AgentRunCommandRequest, AgentTurnCommandResponse, SteerCommandRequest } from '../../../contract/chat-command-contracts.js';
 import { userContents } from '../../support/chat-assertions.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
-import { cliConfigDir, cliConnectionArguments, setExecutorCliPolicy, spawnCli, withCliFixture } from '../../support/cli-fixture.js';
+import { cliConfigDir, cliConnectionArguments, cliRuntime, setExecutorCliPolicy, spawnCli, withCliFixture } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { controllerToWorkerDirection } from '../../support/executor-bulk-fixture.js';
 import { executionBackend } from '../../support/execution-backend.js';
@@ -77,6 +77,14 @@ describe('scripted Codex CLI steering', () => {
       const resume = [...cliConnectionArguments(fixture), 'resume-async', chatId];
       let releaseCursor: number;
       try {
+        const requestCursor = testEnvironment.model.markRequests();
+        const strict = await runCli([...cliConnectionArguments(fixture), 'resume', chatId, marker('CLI_SYNC_BUSY')]);
+        const delegated = fixture.client.executorId !== 'local';
+        expect(strict, strict.stderr).toMatchObject({ exitCode: delegated ? 3 : 2, stdout: '' });
+        expect(strict.stderr).toContain(delegated ? 'HTTP 409, SESSION_BUSY' : 'HTTP 422, EXPLICIT_BYPASS_REQUIRED');
+        expect((await fixture.client.getExecutionControl(chatId)).queue.entries).toEqual([]);
+        expect(testEnvironment.model.requestsSince(requestCursor)).toEqual([]);
+
         const steered = await runCli([
           ...resume, '--allow-steer',
           '--message-title', 'Steer context',
@@ -128,11 +136,11 @@ describe('scripted Codex CLI steering', () => {
         },
       });
 
+      await fixture.client.waitForProcessing(chatId, false, {
+        afterIndex: releaseCursor,
+        timeoutMs: LIVE_TURN_TIMEOUT_MS,
+      });
       if (fixture.client.executorId !== 'local') {
-        await fixture.client.waitForProcessing(chatId, false, {
-          afterIndex: releaseCursor,
-          timeoutMs: LIVE_TURN_TIMEOUT_MS,
-        });
         const syncResume = [...cliConnectionArguments(fixture), 'resume', chatId];
         const requestCursor = testEnvironment.model.markRequests();
         const syncIdle = await runCli([...syncResume, marker('CLI_SYNC_IDLE_BYPASS')]);
@@ -140,25 +148,48 @@ describe('scripted Codex CLI steering', () => {
         expect(syncIdle.stderr).toContain('HTTP 422, EXPLICIT_BYPASS_REQUIRED');
         expect((await fixture.client.getExecutionControl(chatId)).queue.entries).toEqual([]);
         expect(testEnvironment.model.requestsSince(requestCursor)).toEqual([]);
-
-        const idlePrompt = marker('CLI_IDLE_BYPASS');
-        const idleReply = marker('CLI_IDLE_BYPASS_REPLY');
-        testEnvironment.model.scriptTurn([codexAssistantMessage(idleReply)]);
-        const idleCursor = fixture.client.markEvents();
-        const idle = await runCli([...resume, '--allow-steer', idlePrompt]);
-        expect(idle.exitCode, idle.stderr).toBe(0);
-        expect(idle.stderr).toBe('');
-        const idleTurnId = idle.stdout.match(/^turn id: (.+)$/m)?.[1];
-        expect(idle.stdout).toBe(`chat id: ${chatId}\ndelivery: new-turn\nturn id: ${idleTurnId}\n`);
-        if (!idleTurnId) throw new Error('Idle resume-async did not return a turn identity.');
-        expectFinished((await fixture.client.waitForTurnTerminal(chatId, idleTurnId, {
-          afterIndex: idleCursor,
-          timeoutMs: LIVE_TURN_TIMEOUT_MS,
-        })).type);
-        const afterIdle = await fixture.client.getMessages(chatId);
-        expect(userContents(afterIdle.messages)).toEqual([firstPrompt, steerPrompt, idlePrompt]);
       }
 
+      const prompts = [firstPrompt, steerPrompt];
+      for (const [verb, options] of [
+        ['resume-async', ['--allow-steer']],
+        ['resume-async', []],
+        ['resume', ['--permissions', 'bypassPermissions']],
+      ] as const) {
+        const prompt = marker('CLI_IDLE');
+        const reply = marker('CLI_IDLE_REPLY');
+        testEnvironment.model.scriptTurn([codexAssistantMessage(reply)]);
+        const cursor = fixture.client.markEvents();
+        const requestCursor = testEnvironment.model.markRequests();
+        const result = await runCli([
+          ...cliConnectionArguments(fixture), verb, chatId, '--json',
+          ...options, prompt,
+        ]);
+        expect(result, result.stderr).toMatchObject({ exitCode: 0, stderr: '' });
+        const envelope = JSON.parse(result.stdout);
+        const { turnId, clientRequestId } = envelope.receipt;
+        expect(turnId).toBeString();
+        expect(clientRequestId).toBeString();
+        expect(turnId).not.toBe(firstTurnId);
+        expect(envelope).toMatchObject({ command: verb, delivery: 'new-turn', receipt: { chatId, status: 'accepted' } });
+        if (verb === 'resume') {
+          expect(envelope.turnReceipt).toMatchObject({
+            chatId, turnId, clientRequestId, state: 'completed', output: { availability: 'available', text: reply },
+          });
+        } else {
+          expect(envelope).not.toHaveProperty('turnReceipt');
+        }
+        const wait = { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS };
+        expectFinished((await fixture.client.waitForTurnTerminal(chatId, turnId, wait)).type);
+        await fixture.client.waitForProcessing(chatId, false, wait);
+        const snapshot = await fixture.client.getChatSnapshot(chatId);
+        expect(snapshot.chat.permissionMode).toBe('bypassPermissions');
+        expect(snapshot.control.queue.entries).toEqual([]);
+        expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(1);
+        expect(testEnvironment.model.requestsSince(requestCursor)[0]?.lastUserText).toContain(prompt);
+        prompts.push(prompt);
+        expect(userContents((await fixture.client.getMessages(chatId)).messages)).toEqual(prompts);
+      }
       testEnvironment.model.assertSettled();
     }, {
       serverEnvironment: testEnvironment.serverEnvironment,
@@ -215,6 +246,159 @@ describe('scripted Codex CLI steering', () => {
         expect(snapshot.chat.permissionMode).toBe('manualBypass');
         expect(snapshot.control.queue.entries).toEqual([]);
         expect(userContents((await client.getMessages(chatId)).messages)).toEqual([initial, prompt]);
+
+        const inherited = marker('ASYNC_WITHOUT_CONTROL');
+        model.scriptTurn([codexAssistantMessage(marker('ASYNC_REPLY'))]);
+        const idleCursor = client.markEvents();
+        const result = await runCli([...args, 'resume-async', chatId, '--json', inherited]);
+        expect(result, result.stderr).toMatchObject({ exitCode: 0, stderr: '' });
+        const envelope = JSON.parse(result.stdout);
+        expect(envelope).toMatchObject({ delivery: 'new-turn', receipt: { chatId, status: 'accepted' } });
+        const idleWait = { afterIndex: idleCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS };
+        expectFinished((await client.waitForTurnTerminal(chatId, envelope.receipt.turnId, idleWait)).type);
+        await client.waitForProcessing(chatId, false, idleWait);
+        const after = await client.getChatSnapshot(chatId);
+        expect(after.chat.permissionMode).toBe('manualBypass');
+        expect(after.control.queue.entries).toEqual([]);
+        expect(model.requestsSince(requests)).toHaveLength(2);
+        expect(model.requestsSince(requests)[1]?.lastUserText).toContain(inherited);
+        expect(userContents((await client.getMessages(chatId)).messages)).toEqual([initial, prompt, inherited]);
+        model.assertSettled();
+      }, { serverEnvironment, prepareWorkspace });
+    } finally {
+      held.release();
+      model.reset();
+    }
+  }, 120_000);
+
+  test.skipIf(executionBackend() === 'local')('snapshot and Run grants gate resume independently of strict Steer', async () => {
+    if (!environment) throw new Error('Scripted Codex environment was not initialized.');
+    const { model, serverEnvironment, prepareWorkspace } = environment;
+    const initial = marker('GRANTS');
+    const guidance = marker('DIRECT_STEER');
+    const held = model.scriptHeldTurn([codexAssistantMessage(marker('GRANTS_REPLY'))]);
+    model.scriptTurn([codexAssistantMessage(marker('DIRECT_REPLY'))]);
+    try {
+      await withCliFixture('garcon-cli-grants', async fixture => {
+        const { client } = fixture;
+        const chatId = fixture.newChatId();
+        const cursor = client.markEvents();
+        const first = await client.startChat(liveCodexStartRequest({
+          chatId, projectPath: fixture.executionDirs.project, command: initial, permissionMode: 'bypassPermissions',
+        }));
+        await withTimeout(held.requested, LIVE_TURN_TIMEOUT_MS, () => 'Codex did not enter the held turn');
+        const before = await client.getChatSnapshot(chatId);
+        if (before.transcript.availability !== 'available') throw new Error('Expected a bound transcript.');
+        const resumeDenied = async (expected: string[]) => {
+          const requests = model.markRequests();
+          const control = await client.getExecutionControl(chatId);
+          const denied = await runCli([
+            ...cliConnectionArguments(fixture), 'resume-async', chatId, '--allow-steer', marker('DENIED'),
+          ]);
+          expect(denied, denied.stderr).toMatchObject({ exitCode: 3, stdout: '' });
+          expect(denied.stderr).toContain('HTTP 403, CLI_ACCESS_DENIED');
+          expect(denied.stderr).not.toContain('Garcon accepted');
+          expect(await client.getExecutionControl(chatId)).toEqual(control);
+          expect(model.requestsSince(requests)).toEqual([]);
+          expect(userContents((await client.getMessages(chatId)).messages)).toEqual(expected);
+        };
+        await setExecutorCliPolicy(client, client.executorId, {
+          mode: 'custom', scope: 'this-executor',
+          rules: { chat_metadata: 'allow', transcripts: 'allow', execution: 'deny', control: 'allow' },
+        });
+        await resumeDenied([initial]);
+        const steer: SteerCommandRequest = {
+          chatId, transcriptViewId: before.transcript.transcriptViewId, content: guidance,
+          clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), whenTurnUnavailable: 'reject',
+        };
+        const strict = await invokeCliProbe(cliConfigDir(fixture), 'executor', 'steer', {
+          instance: before.control.serverInstanceId, body: JSON.stringify(steer),
+        });
+        expect(strict).toMatchObject({ status: 202, body: {
+          chatId, turnId: first.turnId, commandType: 'steer', clientRequestId: steer.clientRequestId,
+        } });
+        held.release();
+        const wait = { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS };
+        expectFinished((await client.waitForTurnTerminal(chatId, first.turnId, wait)).type);
+        await client.waitForProcessing(chatId, false, wait);
+        expect(model.requests().filter(request => request.lastUserText.includes(guidance))).toHaveLength(1);
+        expect((await client.getExecutionControl(chatId)).queue.entries).toEqual([]);
+        await resumeDenied([initial, guidance]);
+        for (const key of ['chat_metadata', 'transcripts']) {
+          await setExecutorCliPolicy(client, client.executorId, {
+            mode: 'custom', scope: 'this-executor',
+            rules: { chat_metadata: 'allow', transcripts: 'allow', execution: 'allow', control: 'allow', [key]: 'deny' },
+          });
+          await resumeDenied([initial, guidance]);
+        }
+        model.assertSettled();
+      }, { serverEnvironment, prepareWorkspace });
+    } finally {
+      held.release();
+      model.reset();
+    }
+  }, 120_000);
+
+  test('a turn ending between busy Run and strict Steer permits exactly one retry with the original Run identity', async () => {
+    if (!environment) throw new Error('Scripted Codex environment was not initialized.');
+    const { model, serverEnvironment, prepareWorkspace } = environment;
+    const initial = marker('RACE_INITIAL');
+    const prompt = marker('RACE_RETRY');
+    const held = model.scriptHeldTurn([codexAssistantMessage(marker('RACE_REPLY'))]);
+    model.scriptTurn([codexAssistantMessage(marker('RETRY_REPLY'))]);
+    try {
+      await withCliFixture('garcon-cli-steer-race', async fixture => {
+        const { client } = fixture;
+        const chatId = fixture.newChatId();
+        const cursor = client.markEvents();
+        const first = await client.startChat(liveCodexStartRequest({
+          chatId, projectPath: fixture.executionDirs.project, command: initial, permissionMode: 'bypassPermissions',
+        }));
+        await withTimeout(held.requested, LIVE_TURN_TIMEOUT_MS, () => 'Codex did not enter the held turn');
+        const before = await client.getChatSnapshot(chatId);
+        if (before.transcript.availability !== 'available') throw new Error('Expected a bound transcript.');
+        const { transcriptViewId } = before.transcript;
+        const instance = before.control.serverInstanceId;
+        const run: AgentRunCommandRequest = {
+          chatId, transcriptViewId, command: prompt,
+          clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+        };
+        const steer: SteerCommandRequest = {
+          chatId, transcriptViewId, content: prompt,
+          clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+        };
+        type RunReply = { status: 202; body: AgentTurnCommandResponse } | { status: 409; body: { errorCode: string } };
+        const submit = () => invokeCliProbe<RunReply>(
+          cliConfigDir(fixture), cliRuntime(fixture), 'raw-run', { instance, body: JSON.stringify(run) },
+        );
+        const requests = model.markRequests();
+        expect(await submit()).toMatchObject({ status: 409, body: { errorCode: 'SESSION_BUSY' } });
+        held.release();
+        const wait = { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS };
+        expectFinished((await client.waitForTurnTerminal(chatId, first.turnId, wait)).type);
+        await client.waitForProcessing(chatId, false, wait);
+        const missed = await invokeCliProbe(cliConfigDir(fixture), cliRuntime(fixture), 'steer', {
+          instance, body: JSON.stringify(steer),
+        });
+        expect(missed).toMatchObject({ status: 409, body: { errorCode: 'STEER_TURN_UNAVAILABLE' } });
+        expect(model.requestsSince(requests)).toEqual([]);
+        expect(userContents((await client.getMessages(chatId)).messages)).toEqual([initial]);
+        const retryCursor = client.markEvents();
+        const retry = await submit();
+        expect(retry).toMatchObject({ status: 202, body: {
+          chatId, commandType: 'agent-run', clientRequestId: run.clientRequestId, status: 'accepted',
+        } });
+        if (retry.status !== 202) throw new Error('Expected retry acceptance.');
+        const turn = retry.body.turnId;
+        expect(turn).toBeString();
+        expect(turn).not.toBe(first.turnId);
+        const retryWait = { afterIndex: retryCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS };
+        expectFinished((await client.waitForTurnTerminal(chatId, turn, retryWait)).type);
+        await client.waitForProcessing(chatId, false, retryWait);
+        expect(model.requestsSince(requests)).toHaveLength(1);
+        expect(model.requestsSince(requests)[0]?.lastUserText).toContain(prompt);
+        expect(userContents((await client.getMessages(chatId)).messages)).toEqual([initial, prompt]);
+        expect((await client.getExecutionControl(chatId)).queue.entries).toEqual([]);
         model.assertSettled();
       }, { serverEnvironment, prepareWorkspace });
     } finally {

@@ -346,6 +346,11 @@ qualified as `uuid:group` for a named script group. The controller resolves
 the selection against the installed catalog and target scope. Omission
 uses server defaults and `--no-preamble` sends an empty array.
 
+For [whole-command resume requirements](../cli.md#asynchronous-delivery-and-steering),
+combine the snapshot grants (Chat metadata and Transcripts) with Run
+(Execution) and, for Steer or receipt polling, Control. A successful Run
+does not guarantee access to its receipt.
+
 Forwarded starts must identify as CLI starts. A forwarded direct Run requires
 `Execution` and inherits the chat's saved permission mode unless the request
 sets `permissionFallbackPolicy: "require-explicit-bypass"` (as synchronous

@@ -654,6 +654,9 @@ async function handlePolicyRequest(request: Request, ipc?: { role: 'controller' 
         messages: visible.slice(Math.max(0, anchor - before), anchor + after + 1), truncated: false });
     }
     case '/api/v1/chats/turn-receipt': {
+      if (mode === 'consult-poll-restarted') {
+        return Response.json({ error: 'Synthetic restart', errorCode: 'CLI_CONTROLLER_CHANGED' }, { status: 409 });
+      }
       if (mode.startsWith('consult-denied-') || (mode === 'receipt-errors' && url.searchParams.get('turnId') === turnId)) {
         return Response.json({ error: 'Synthetic receipt denial', errorCode: 'CLI_ACCESS_DENIED' }, { status: 403 });
       }
@@ -1304,6 +1307,29 @@ try {
       }
     }
   }
+  {
+    mode = 'consult-poll-restarted';
+    const result = await run([...rust, 'resume', chatId, '--json', 'Synthetic prompt']);
+    const routes = result.targetRequests.filter(entry => entry.path.startsWith('/api/v1/chats/'));
+    if (result.status !== 3 || result.stdout !== ''
+      || result.stderr !== 'transport recovery: Garcon restarted while the turn was running\n'
+      || routes.map(entry => entry.path.split('/').at(-1)).join() !== 'snapshot,run,turn-receipt') {
+      throw new Error('Controller replacement lost its distinct diagnostic: ' + JSON.stringify(result));
+    }
+  }
+  {
+    mode = 'consult-explicit-mode';
+    const result = await run([...rust, 'resume', chatId, '--permissions', 'plan', '--json', 'Synthetic prompt']);
+    const requests = result.targetRequests.filter(entry => entry.path === '/api/v1/chats/run');
+    const body = JSON.parse(requests[0]?.body ?? '{}');
+    const models = result.targetRequests.find(entry => entry.path === '/api/v1/models');
+    if (result.status !== 0 || requests.length !== 1 || body.permissionMode !== 'plan'
+      || body.permissionFallbackPolicy !== 'require-explicit-bypass' || body.expectedAgentOwnershipEpoch !== 'epoch-1'
+      || new URLSearchParams(models?.query).get('executorId') !== executorId
+      || JSON.parse(result.stdout).turnReceipt.turnId !== turnId) {
+      throw new Error('Explicit resume lost its selected mode, executor or ownership epoch: ' + JSON.stringify(result));
+    }
+  }
   const consultCases = [
     ['consult-start', 'start'], ['consult-async', 'start-async'], ['consult-collision', 'start'],
     ['consult-start-json', 'start'], ['consult-async-json', 'start-async'], ['consult-resume-json', 'resume'],
@@ -1469,6 +1495,12 @@ try {
     }
     if (rust) {
       const actual = await run([...rust, ...args]);
+      for (const entry of actual.targetRequests.filter(entry => entry.path === '/api/v1/chats/run')) {
+        const body = JSON.parse(entry.body);
+        if ('permissionMode' in body || 'permissionFallbackPolicy' in body) {
+          throw new Error('Async Run must inherit saved permissions: ' + entry.body);
+        }
+      }
       checkTransitionDelay();
       if (mode === 'control-stop-replaced') {
         checkRestartApplication(actual, original,

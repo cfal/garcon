@@ -157,7 +157,10 @@ fn rejects_blank_turns_only_on_turn_bearing_acknowledgements() {
             json!(id),
         );
         assert_eq!(
-            parse_command_accepted(&decision).unwrap().turn_id.as_deref(),
+            parse_command_accepted(&decision)
+                .unwrap()
+                .turn_id
+                .as_deref(),
             Some(id)
         );
     }
