@@ -15,7 +15,7 @@ use super::sdk_result::OpenCodeSdkResult;
 use super::sse_events::read_sdk_events;
 use crate::errors::{error, error_of};
 
-pub const PORTED_OPENCODE_SDK_VERSION: &str = "1.19.6";
+pub const PORTED_OPENCODE_SDK_VERSION: &str = "2.6.4";
 
 pub type OpenCodeEnvelopes = LocalBoxStream<'static, ExecutorResult<Value>>;
 

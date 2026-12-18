@@ -10,7 +10,7 @@ const provisionedAgents = {
   codex: '"@openai/codex@${CODEX_VERSION}"',
   cursor: 'https://cursor.com/install',
   factory: 'https://app.factory.ai/cli',
-  opencode: 'npm install -g "opencode-ai@${OPENCODE_VERSION}"',
+  opencode: 'npm install -g "@opencode/cli@${OPENCODE_VERSION}"',
   pi: '"@earendil-works/pi-coding-agent@${PI_VERSION}"',
   shell: '/bin/bash',
 };
@@ -165,16 +165,16 @@ describe('Docker contract', () => {
   });
 
   test('keeps the OpenCode CLI, SDK, and integration supervisor aligned', () => {
-    const openCodeVersion = integrationPackage.devDependencies['opencode-ai'];
+    const openCodeVersion = integrationPackage.devDependencies['@opencode/cli'];
     expect(dockerfile).toContain(`ARG OPENCODE_VERSION=${openCodeVersion}`);
     expect(opencodeSdkClient).toContain(`pub const PORTED_OPENCODE_SDK_VERSION: &str = "${openCodeVersion}";`);
     expect(opencodeSupervisor).toContain(`export const PINNED_OPENCODE_VERSION = '${openCodeVersion}';`);
-    expect(dockerfile).not.toContain('opencode-ai@latest');
+    expect(dockerfile).not.toContain('@opencode/cli@latest');
   });
 
   test('pins integration CLIs outside the source workspace and provisions matching Codex and Pi in Docker', async () => {
     const integrationLock = Bun.JSONC.parse(await readFile(path.join(repositoryRoot, 'integration-tests/bun.lock'), 'utf8'));
-    for (const name of ['@anthropic-ai/claude-code', '@openai/codex', 'opencode-ai', '@earendil-works/pi-coding-agent']) {
+    for (const name of ['@anthropic-ai/claude-code', '@openai/codex', '@opencode/cli', '@earendil-works/pi-coding-agent']) {
       expect(integrationLock.packages[name][0]).toBe(`${name}@${integrationPackage.devDependencies[name]}`);
     }
     expect(dockerfile).toContain(`ARG CODEX_VERSION=${integrationPackage.devDependencies['@openai/codex']}`);

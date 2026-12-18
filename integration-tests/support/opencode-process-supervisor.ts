@@ -4,7 +4,7 @@ import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { probeTranscriptLedger, type ProbedTranscriptRow } from './transcript-ledger-probe.js';
 
-export const PINNED_OPENCODE_VERSION = '1.19.6';
+export const PINNED_OPENCODE_VERSION = '2.6.4';
 export const OPENCODE_GLOBAL_EVENT_CAPTURE = 'global-event.jsonl';
 const PROVIDER_OWNER_ENV = 'GARCON_TEST_OPENCODE_OWNER_GENERATION';
 

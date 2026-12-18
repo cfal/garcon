@@ -85,11 +85,11 @@ FROM base AS runtime
 
 ARG GARCON_UID=1000
 ARG GARCON_GID=1000
-ARG OPENCODE_VERSION=1.19.6
+ARG OPENCODE_VERSION=2.6.4
 ARG CODEX_VERSION=0.177.1
 ARG PI_VERSION=1.6.0
 
-RUN npm install -g "opencode-ai@${OPENCODE_VERSION}" \
+RUN npm install -g "@opencode/cli@${OPENCODE_VERSION}" \
       "@earendil-works/pi-coding-agent@${PI_VERSION}" && npm cache clean --force
 RUN set -eu; \
     if [ "${GARCON_UID}" -eq 0 ]; then \
