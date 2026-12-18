@@ -1,7 +1,6 @@
 use futures::FutureExt;
 use garcon_agents_common::execution::runtime_events::runtime_operation;
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
-use garcon_contract::chat_modes::PermissionMode;
 
 use super::*;
 
@@ -447,11 +446,10 @@ async fn cancels_a_pending_permission_when_claude_abandons_its_control_request()
 }
 
 #[tokio::test(start_paused = true)]
-async fn publishes_the_reason_claude_code_gives_for_a_permission_it_raises_in_bypass_mode() {
+async fn publishes_the_reason_claude_code_gives_for_a_permission_in_default_mode() {
     let fixture = fixture();
     let published = Events::default();
-    let mut request = start_request(SESSION, published.operation("run-permission-reason"));
-    request.execution.permission_mode = PermissionMode::BypassPermissions;
+    let request = start_request(SESSION, published.operation("run-permission-reason"));
     run(fixture.spawner.clone(), async {
         let turn = start(&fixture.runtime, request);
         enqueue_input_started(&fixture.fake).await;

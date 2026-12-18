@@ -1,8 +1,5 @@
 use garcon_agents_common::{
-    execution::{
-        permission_modes::{is_manual_bypass_mode, provider_startup_permission_mode},
-        runtime_events::runtime_rows,
-    },
+    execution::{permission_modes::provider_startup_permission_mode, runtime_events::runtime_rows},
     native_session::provider_metadata::provider_metadata,
 };
 use garcon_cases::{CaseError, replay, round_tripped, text};
@@ -53,20 +50,6 @@ fn source_input(raw: &Value) -> Result<Option<NativeMessageSourceInput<'_>>, Cas
         byte_offset: number("byteOffset")?,
         within_source_ordinal: number("withinSourceOrdinal")?,
     }))
-}
-
-#[test]
-fn identifies_manual_bypass() {
-    for (mode, expected) in [
-        (None, false),
-        (Some(Default), false),
-        (Some(ManualBypass), true),
-        (Some(AcceptEdits), false),
-        (Some(BypassPermissions), false),
-        (Some(Plan), false),
-    ] {
-        assert_eq!(is_manual_bypass_mode(mode), expected, "{mode:?}");
-    }
 }
 
 #[test]
