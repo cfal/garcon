@@ -1,5 +1,6 @@
-use std::rc::Rc;
+use std::{pin::pin, rc::Rc};
 
+use futures::FutureExt;
 use garcon_cases::fixtures::write_executable;
 use garcon_test_doubles::TestEnvironment;
 use serde_json::json;
@@ -71,7 +72,7 @@ async fn auth_probe_matches_bun_without_a_real_account_or_cli() {
             _ => unreachable!(),
         };
         let actual =
-            get_auth_status_with_environment(&config, None, Duration::from_millis(timeout), || {
+            get_auth_status_with_environment(&config, Duration::from_millis(timeout), || {
                 IndexMap::from([
                     (
                         "GARCON_CODEX_CLI".into(),
@@ -134,7 +135,15 @@ impl ProbeFixture {
         write_executable(
             &binary,
             format!(
-                "#!/bin/sh\necho probe >> '{root}/probes'\nif [ \"$(cat '{root}/mode')\" = hang ]; then sleep 5; fi\nsleep 0.2\necho 'Logged in using an API key'\n"
+                r#"#!/bin/sh
+echo probe >> '{root}/probes'
+case "$(cat '{root}/mode')" in
+    hang) exec sleep 10 ;;
+    chatgpt) echo 'Logged in using ChatGPT' ;;
+    ready) echo 'Logged in using an API key' ;;
+    *) exit 1 ;;
+esac
+"#
             ),
             0o755,
         )
@@ -156,13 +165,6 @@ impl ProbeFixture {
         );
         let fixture = Self { dir, resolver };
         fixture.set_mode("ready");
-        assert!(
-            std::process::Command::new(&binary)
-                .status()
-                .unwrap()
-                .success()
-        );
-        std::fs::remove_file(fixture.dir.path().join("probes")).unwrap();
         fixture
     }
 
@@ -210,22 +212,91 @@ async fn concurrent_refreshes_share_one_login_status_probe() {
 async fn a_timed_out_probe_answers_later_refreshes_while_one_probe_retries() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let fixture = ProbeFixture::new(Duration::from_millis(400));
+            let fixture = ProbeFixture::new(Duration::from_secs(1));
             fixture.set_mode("hang");
             assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
 
-            let started = tokio::time::Instant::now();
-            assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
-            assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
-            assert!(started.elapsed() < Duration::from_millis(200));
+            for _ in 0..2 {
+                let immediate = fixture.refresh().now_or_never().unwrap();
+                assert_eq!(timeout_code(immediate), Code::TIMEOUT);
+            }
 
-            tokio::time::sleep(Duration::from_millis(600)).await;
+            let signal = CancellationToken::new();
+            assert_eq!(
+                timeout_code(fixture.resolver.current(&signal).await),
+                Code::TIMEOUT
+            );
             assert_eq!(fixture.probes(), 2);
             fixture.set_mode("ready");
             assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
-            tokio::time::sleep(Duration::from_millis(600)).await;
+            assert_eq!(
+                fixture.resolver.current(&signal).await.unwrap().kind,
+                CodexAuthKind::ApiKey
+            );
             assert_eq!(fixture.refresh().await.unwrap().kind, CodexAuthKind::ApiKey);
             assert_eq!(fixture.probes(), 4);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn execution_waits_for_the_shared_retry_after_a_settings_timeout() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = ProbeFixture::new(Duration::from_secs(1));
+            fixture.set_mode("hang");
+            assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
+            fixture.set_mode("ready");
+            assert_eq!(timeout_code(fixture.refresh().await), Code::TIMEOUT);
+
+            let signal = CancellationToken::new();
+            let (turn, query) = tokio::join!(
+                fixture.resolver.current(&signal),
+                fixture.resolver.for_exec(&signal)
+            );
+            assert_eq!(turn.unwrap().kind, CodexAuthKind::ApiKey);
+            assert_eq!(query.unwrap().kind, CodexAuthKind::ApiKey);
+            assert_eq!(fixture.probes(), 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_delayed_waiter_cannot_overwrite_a_newer_auth_status() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = ProbeFixture::new(Duration::from_secs(5));
+            let mut delayed = pin!(fixture.refresh());
+            assert!(futures::poll!(&mut delayed).is_pending());
+            assert_eq!(fixture.refresh().await.unwrap().kind, CodexAuthKind::ApiKey);
+
+            fixture.set_mode("chatgpt");
+            assert_eq!(
+                fixture.refresh().await.unwrap().kind,
+                CodexAuthKind::Chatgpt
+            );
+            assert_eq!(delayed.await.unwrap().kind, CodexAuthKind::ApiKey);
+            let current = fixture.resolver.current(&CancellationToken::new()).await;
+            assert_eq!(current.unwrap().kind, CodexAuthKind::Chatgpt);
+            assert_eq!(fixture.probes(), 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn invalidation_isolates_an_unfinished_probe_from_the_new_cache() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = ProbeFixture::new(Duration::from_secs(5));
+            let mut previous = pin!(fixture.refresh());
+            assert!(futures::poll!(&mut previous).is_pending());
+            fixture.resolver.invalidate();
+            assert_eq!(previous.await.unwrap().kind, CodexAuthKind::ApiKey);
+
+            fixture.set_mode("chatgpt");
+            let current = fixture.resolver.current(&CancellationToken::new()).await;
+            assert_eq!(current.unwrap().kind, CodexAuthKind::Chatgpt);
+            assert_eq!(fixture.probes(), 2);
         })
         .await;
 }
