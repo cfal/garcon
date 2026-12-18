@@ -2,7 +2,6 @@
 	import { getRemoteSettings } from '$lib/context';
 	import type { PinnedInsertPosition } from '$shared/settings.js';
 	import * as m from '$lib/paraglide/messages.js';
-	import AgentCommandsSettingsCard from './AgentCommandsSettingsCard.svelte';
 	import AppTitleSettingsCard from './AppTitleSettingsCard.svelte';
 	import HiddenBashCommandsSettingsCard from './HiddenBashCommandsSettingsCard.svelte';
 	import TranscriptSearchSettingsCard from './TranscriptSearchSettingsCard.svelte';
@@ -69,7 +68,6 @@
 		</div>
 
 		<TranscriptSearchSettingsCard />
-		<AgentCommandsSettingsCard />
 		<AppTitleSettingsCard />
 	{/if}
 </div>

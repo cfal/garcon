@@ -184,12 +184,12 @@
                 "value": "deny"
               }
             },
-            "policyRevision": "{{uuid1}}:0",
+            "policyRevision": "{{uuid1}}:{{uuid2}}::0",
             "scriptPermissions": {
               "mode": "global"
             },
             "sessionGrants": [],
-            "transcriptViewId": "{{uuid2}}"
+            "transcriptViewId": "{{uuid3}}"
           }
         },
         "headers": {
@@ -3325,7 +3325,7 @@
                 "value": "deny"
               }
             },
-            "policyRevision": "{{uuid1}}:0",
+            "policyRevision": "{{uuid1}}:{{uuid2}}::0",
             "scriptPermissions": {
               "mode": "global"
             },

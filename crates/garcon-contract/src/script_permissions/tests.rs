@@ -4,6 +4,8 @@ use super::*;
 use ScriptPermissionKey as Key;
 use ScriptPermissionValue::{Allow, Ask, Deny};
 
+mod profiles;
+
 #[test]
 fn interactive_extensions_require_explicit_permission_and_respect_executor_limits() {
     let keys = [

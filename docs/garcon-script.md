@@ -72,8 +72,9 @@ for subscribed turns.
 
 ## Authoring and execution
 
-Enable agent commands and Scripts in Settings. For permission-aware examples,
-follow the [overlap preamble setup](garcon-script-overlap.md). Put the opening
+Enable agent commands and Scripts in **Settings > Permissions**. For
+permission-aware examples, follow the
+[overlap preamble setup](garcon-script-overlap.md). Put the opening
 and closing tags on separate lines at the beginning or end of the message.
 Keep legacy command directives out of that message. Garcon ignores fenced
 examples and assistant messages with structured questions. Multiple blocks
@@ -122,12 +123,13 @@ Stopping and deleting a direct child have independent permissions.
 Deletion never offers session approval. Unattended turns cannot open approval
 cards or use interactive session approvals.
 
-During the markup overlap, a Global chat keeps the previous category switches
-only when the script rollout is off and workspace script defaults are
-unconfigured. Otherwise live legacy markup uses the typed operation rules
-and the same approval checks, while retaining its legacy result format. The
-master agent-command switch always applies. A workflow's subscribed producer
-uses only its signal profile with [emit_signal](workflow-engine.md#execution-contract).
+During the markup overlap, a Global chat keeps the legacy agent command
+category switches only while agent commands are enabled, scripts are off, and
+workspace script defaults are unconfigured. Otherwise live legacy markup uses
+the typed operation rules and the same approval checks, while retaining its
+legacy result format. The master agent-command switch always applies. A
+workflow's subscribed producer uses only its signal profile with
+[emit_signal](workflow-engine.md#execution-contract).
 
 The controller logs cumulative `agent-command-usage` samples at power-of-two
 counts. They report queue wait, executor-step round-trip time, validated JSON

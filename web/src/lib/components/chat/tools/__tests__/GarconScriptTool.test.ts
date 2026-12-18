@@ -108,14 +108,22 @@ describe('GarconScriptResultRow', () => {
   });
 
   it.each([
-    ['workspace-disabled', 'Settings > General'],
-    ['executor-limit', 'Settings > Executors'],
-    ['turn-profile', 'interactive chat turn'],
-    ['rule', 'Script permissions'],
-  ] as const)('points the %s denial at an existing permission surface', (denialCause, guidance) => {
+    ['workspace-disabled', 'Turn on agent commands and allow garcon-script in Settings > Permissions under Script permissions.'],
+    ['turn-profile', 'Unattended and emit-only turns cannot use this operation. Run it from an interactive chat turn.'],
+    ['rule', "This chat's Script permissions do not allow this operation."],
+  ] as const)('explains the %s denial without private navigation', (denialCause, guidance) => {
     const { container } = render(GarconScriptResultSummary, { content: { ...content, denialCause } });
     const element = container.querySelector(`[data-script-denial-guidance="${denialCause}"]`);
-    expect(element?.textContent).toContain(guidance);
+    expect(element?.textContent).toBe(guidance);
+    expect(container.querySelector('[data-script-denial-action]')).toBeNull();
+  });
+
+  it('leaves executor denial navigation absent without private context', () => {
+    const { container } = render(GarconScriptResultSummary, {
+      content: { ...content, denialCause: 'executor-limit' },
+    });
+    expect(container.querySelector('[data-script-denial-guidance]')).toBeNull();
+    expect(container.querySelector('[data-script-denial-action]')).toBeNull();
   });
 
   it('renders historical success with neutral wording instead of a live return kind', () => {

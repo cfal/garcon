@@ -752,6 +752,7 @@ describe('SharedChatPage', () => {
 		expect(screen.getAllByText('Script source redacted').length).toBeGreaterThan(0);
 		expect(screen.getByText('Script failed')).toBeTruthy();
 		expect(screen.getByText('A script permission rule denied this operation.')).toBeTruthy();
+		expect(container.querySelector('[data-script-denial-action]')).toBeNull();
 		expect(screen.getByText('SYNTAX')).toBeTruthy();
 		expect(screen.getByText('Line 2')).toBeTruthy();
 		expect(screen.getByText('Recorded effects: 1')).toBeTruthy();

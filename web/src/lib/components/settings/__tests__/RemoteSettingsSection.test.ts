@@ -167,80 +167,14 @@ describe('remote settings sections', () => {
 		expect(screen.getByLabelText('Command pattern')).toBeTruthy();
 	});
 
-	it('persists agent command settings while the parent hides and restores them', async () => {
+	it('omits the retired agent commands card from general settings', async () => {
 		const store = new RemoteSettingsStore();
 		store.applySnapshot(makeRemoteSettingsSnapshot());
 		setTestRemoteSettingsStore(store);
-		mockRemoteSettingsUpdate(store);
 		render(RemoteSettingsSectionTestHost);
 
-		const parent = screen.getByRole('switch', { name: 'Enable agent commands' });
-		expect(parent.getAttribute('aria-checked')).toBe('true');
-		expect(screen.getByText(/Allows agents to discover chat IDs/)).toBeTruthy();
-		expect(
-			screen.getByRole('link', { name: 'Learn more in Garcon Skills' }).getAttribute('href'),
-		).toBe('https://github.com/cfal/garcon-skills');
-		expect(screen.getByRole('switch', { name: 'Enable chat ID auto-discovery' })).toBeTruthy();
-		expect(screen.getByRole('switch', { name: 'Enable send message' })).toBeTruthy();
-
-		await fireEvent.click(screen.getByRole('switch', { name: 'Enable send message' }));
-
-		await waitFor(() => {
-			expect(updateRemoteSettings).toHaveBeenCalledWith({
-				features: { agentCommands: { sendMessage: false } },
-			});
-			expect(store.snapshot?.features.agentCommands.sendMessage).toBe(false);
-		});
-
-		await fireEvent.click(parent);
-		await waitFor(() => {
-			expect(store.snapshot?.features.agentCommands.enabled).toBe(false);
-			expect(screen.queryByRole('switch', { name: 'Enable send message' })).toBeNull();
-		});
-		expect(store.snapshot?.features.agentCommands.sendMessage).toBe(false);
-
-		await fireEvent.click(parent);
-		await waitFor(() => {
-			expect(store.snapshot?.features.agentCommands.enabled).toBe(true);
-			expect(
-				screen.getByRole('switch', { name: 'Enable send message' }).getAttribute('aria-checked'),
-			).toBe('false');
-		});
-	});
-
-	it('keeps agent command state unchanged when saving fails', async () => {
-		const store = new RemoteSettingsStore();
-		store.applySnapshot(makeRemoteSettingsSnapshot());
-		setTestRemoteSettingsStore(store);
-		vi.mocked(updateRemoteSettings).mockRejectedValueOnce(new Error('Settings are unavailable.'));
-		render(RemoteSettingsSectionTestHost);
-
-		const toggle = screen.getByRole('switch', { name: 'Enable send message' });
-		await fireEvent.click(toggle);
-
-		expect((await screen.findByRole('alert')).textContent).toContain('Settings are unavailable.');
-		expect(toggle.getAttribute('aria-checked')).toBe('true');
-		expect(store.snapshot?.features.agentCommands.sendMessage).toBe(true);
-	});
-
-	it.each([
-		['startAgent', 'Enable start agent'],
-		['resumeAgent', 'Enable child lifecycle commands'],
-		['schedule', 'Enable scheduling'],
-		['tickets', 'Enable ticket commands'],
-	] as const)('persists the %s command gate', async (key, name) => {
-		const store = new RemoteSettingsStore();
-		store.applySnapshot(makeRemoteSettingsSnapshot());
-		setTestRemoteSettingsStore(store);
-		mockRemoteSettingsUpdate(store);
-		render(RemoteSettingsSectionTestHost);
-		await fireEvent.click(screen.getByRole('switch', { name }));
-		await waitFor(() => {
-			expect(updateRemoteSettings).toHaveBeenCalledWith({
-				features: { agentCommands: { [key]: false } },
-			});
-			expect(store.snapshot?.features.agentCommands[key]).toBe(false);
-		});
+		expect(screen.queryByRole('switch', { name: 'Enable agent commands' })).toBeNull();
+		expect(screen.queryByText('Script defaults')).toBeNull();
 	});
 
 	it('retries a failed Telegram setup link and resolves it without exposing a chat ID field', async () => {

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '$lib/api/executors';
 import { copyToClipboard } from '$lib/utils/clipboard';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
+import { createAppShellStore } from '$lib/stores/app-shell.svelte';
 import ExecutorsDialogTestHost from './ExecutorsDialogTestHost.svelte';
 
 vi.mock('$lib/api/executors', () => ({
@@ -17,8 +18,8 @@ const connection = {
 	allowUnverifiedTls: false,
 };
 
-async function openDialog() {
-	render(ExecutorsDialogTestHost);
+async function openDialog(appShell = createAppShellStore()) {
+	render(ExecutorsDialogTestHost, { appShell });
 	const opener = screen.getByRole('button', { name: 'Open executors' });
 	opener.focus();
 	await fireEvent.click(opener);
@@ -128,13 +129,29 @@ describe('ExecutorsDialog', () => {
 		expect(screen.queryByLabelText('Connection URL')).toBeNull();
 	});
 
-	it('offers CLI permissions only on the remote list row, not in connection settings', async () => {
+	it('links each executor list row to its permissions target without CLI editors', async () => {
 		vi.mocked(api.getExecutors).mockResolvedValue([localExecutor, remoteExecutor]);
-		await openDialog();
-		expect(screen.queryByRole('button', { name: 'CLI permissions: Local' })).toBeNull();
-		expect(await screen.findByRole('button', { name: 'CLI permissions: Worker' })).toBeTruthy();
+		const appShell = createAppShellStore();
+		await openDialog(appShell);
+		expect(screen.queryByRole('button', { name: 'CLI permissions: Worker' })).toBeNull();
+		expect(screen.queryByText('CLI defaults')).toBeNull();
+		const localLink = screen.getByRole('link', { name: 'Permissions for Local' });
+		expect(localLink.getAttribute('href')).toBe('#permissions');
+		await fireEvent.click(localLink);
+		expect(appShell.showSettings).toBe(true);
+		expect(appShell.settingsTab).toBe('permissions');
+		expect(appShell.permissionTarget).toMatchObject({
+			section: 'executors',
+			executorId: localExecutor.id,
+		});
+		await fireEvent.click(screen.getByRole('link', { name: 'Permissions for Worker' }));
+		expect(appShell.permissionTarget).toMatchObject({
+			section: 'executors',
+			executorId: remoteExecutor.id,
+		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker' }));
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false));
+		expect(screen.queryByRole('link', { name: 'Permissions for Worker' })).toBeNull();
 		expect(screen.queryByLabelText('Allow executor management via CLI')).toBeNull();
 		expect(screen.queryByLabelText('Allow workspace CLI access')).toBeNull();
 	});

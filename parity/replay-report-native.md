@@ -2,9 +2,9 @@
 
 Build: `native`
 
-Passed: 13426/13426 cases
-Mismatching: 0/13426 cases
-Disk snapshots matched: 130/130 scenarios
+Passed: 13498/13498 cases
+Mismatching: 0/13498 cases
+Disk snapshots matched: 131/131 scenarios
 
 ## Scenarios
 
@@ -109,6 +109,7 @@ Disk snapshots matched: 130/130 scenarios
 | scheduled-prompts-size-limits | 60/60 | 0 |
 | scheduled-prompts | 778/778 | 0 |
 | script-command-pairs | 21/21 | 0 |
+| script-permission-profiles | 72/72 | 0 |
 | search-transcript-disabled | 10/10 | 0 |
 | settings-shell | 9/9 | 0 |
 | shared-representations | 12/12 | 0 |

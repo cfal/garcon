@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
 	import { Switch } from '$lib/components/ui/switch/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import {
@@ -53,17 +52,13 @@
 		if (isImageCacheSizeMiB(size)) ls.set('imageCacheSizeMiB', size);
 	}
 
-	let snippetTriggerDraft = $state(ls.snippetTrigger);
-	let snippetTriggerError = $state<string | null>(null);
-
-	$effect(() => {
-		const stored = ls.snippetTrigger;
-		untrack(() => {
-			if (stored !== snippetTriggerDraft && snippetTriggerError === null) {
-				snippetTriggerDraft = stored;
-			}
-		});
-	});
+	let {
+		snippetTriggerDraft = $bindable(),
+		snippetTriggerError = $bindable(),
+	}: {
+		snippetTriggerDraft: string;
+		snippetTriggerError: string | null;
+	} = $props();
 
 	async function clearFileRecovery(): Promise<void> {
 		if (clearingRecovery) return;

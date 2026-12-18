@@ -66,6 +66,12 @@
 	import type { AgentMetadata } from '$lib/agents/model-catalog-store.svelte.js';
 	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 	import { sameFocusOwner } from '$lib/workspace/workspace-presentation-controller.svelte.js';
+	import type { ScriptResultContent } from '$shared/chat-types';
+	import type { AgentCommandsFeatureSettings } from '$shared/settings';
+	import type { ScriptPermissionDenialNavigationController } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
+	import { setScriptPermissionDenialNavigation } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
+	import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+	import GarconScriptResultSummary from '../transcript/rows/GarconScriptResultSummary.svelte';
 
 	interface ConversationWorkspaceEscapeHostProps {
 		gitControls?: boolean;
@@ -78,6 +84,11 @@
 		quickSummary?: GitQuickSummaryStore;
 		onOpenCommit?: WorkspaceCoordinator['openSingletonAsTab'];
 		notifications?: ReturnType<typeof createNotificationsStore>;
+		permissionNavigation?: ScriptPermissionDenialNavigationController;
+		agentCommands?: AgentCommandsFeatureSettings;
+		transcriptViewId?: string;
+		denialContent?: ScriptResultContent;
+		denialPanelChatId?: string;
 	}
 
 	let {
@@ -91,7 +102,16 @@
 		quickSummary,
 		onOpenCommit,
 		notifications,
+		permissionNavigation,
+		agentCommands,
+		transcriptViewId,
+		denialContent,
+		denialPanelChatId = 'chat-1',
 	}: ConversationWorkspaceEscapeHostProps = $props();
+
+	untrack(() => {
+		if (permissionNavigation) setScriptPermissionDenialNavigation(permissionNavigation);
+	});
 
 	let selectedChat = $state<ChatSessionRecord>({
 		id: 'chat-1',
@@ -208,6 +228,8 @@
 		trimOffset: 0,
 		trimConsumedMessages: () => {},
 		isConnected: false,
+		onMessageType: () => () => {},
+		onConnectionChange: () => () => {},
 		registerCursor: (_cursor: DrainCursor) => () => {},
 		addMessageConsumer: () => () => {},
 		sendRequest: () => Promise.resolve({}),
@@ -219,7 +241,11 @@
 	setReadReceiptOutbox({
 		enqueue: () => {},
 	} as never);
-	setRemoteSettings({} as never);
+	setRemoteSettings(
+		untrack(() =>
+			agentCommands ? { snapshot: { features: { agentCommands } } } : {},
+		) as never,
+	);
 	setModelCatalog({
 		getAgent: (id: string): AgentMetadata | null => executionPolicy === null ? null : ({
 			selectionLabel: 'Model',
@@ -356,6 +382,15 @@
 	]);
 	setConversationPanels(conversationPanels);
 	const conversationPanel = conversationPanels.panel(CANONICAL_CHAT_SURFACE_ID)!;
+	untrack(() => {
+		if (!transcriptViewId) return;
+		seedTranscript(conversationPanel.transcript, selectedChat.id, transcriptViewId, [], {
+			lastOrdinal: 0,
+			pageOldestOrdinal: 0,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+		});
+	});
 
 	let panelActions = $state.raw<ConversationPanelActions | null>(null);
 	let branchAction = Promise.resolve();
@@ -481,3 +516,8 @@
 	ownsComposer={true}
 	actions={null}
 />
+{#if denialContent}
+	<div data-conversation-panel="probe" data-conversation-panel-chat-id={denialPanelChatId}>
+		<GarconScriptResultSummary content={denialContent} />
+	</div>
+{/if}

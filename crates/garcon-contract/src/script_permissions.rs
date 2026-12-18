@@ -3,7 +3,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 mod cli;
+mod profile;
+mod profile_request;
 pub use cli::*;
+pub use profile::*;
+pub use profile_request::*;
 
 use crate::chat_id::ChatId;
 

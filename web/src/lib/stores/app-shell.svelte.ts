@@ -2,6 +2,7 @@ import type { ScheduledPromptEditorRequest } from '$lib/scheduling/scheduled-pro
 import { untrack } from 'svelte';
 import { createActionSignal } from '$lib/utils/action-signal';
 import type { NewChatDialogSeed } from '$lib/chat/new-chat/new-chat-seed';
+import type { ScriptPermissionKey } from '$shared/script-permissions';
 
 const APP_SETTINGS_TABS = ['appearance', 'behavior', 'shortcuts'] as const;
 
@@ -15,6 +16,7 @@ export const SETTINGS_TABS = [
 	'notifications',
 	'github',
 	'executors',
+	'permissions',
 	'browser',
 ] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
@@ -39,6 +41,25 @@ export interface DrawerComposerSelection {
 	readonly userInteractionGeneration: number;
 }
 
+export interface PermissionSettingsTarget {
+	readonly section: 'scripts' | 'executors' | 'cli';
+	readonly executorId?: string;
+	readonly ruleKey?: ScriptPermissionKey;
+}
+
+export interface PendingSettingsDiscard {
+	readonly id: number;
+	readonly returnFocus: HTMLElement | null;
+}
+
+function activeFocusTarget(): HTMLElement | null {
+	return typeof document !== 'undefined' &&
+		document.activeElement instanceof HTMLElement &&
+		document.activeElement !== document.body
+		? document.activeElement
+		: null;
+}
+
 export class AppShellStore {
 	showSettings = $state(false);
 	scheduledPromptEditor = $state.raw<ScheduledPromptEditorRequest | null>(null);
@@ -49,9 +70,14 @@ export class AppShellStore {
 	showOnboardingWizard = $state(false);
 	chatPreambleSelectionTarget = $state<ChatPreambleSelectionTarget | null>(null);
 	settingsTab = $state<SettingsTab>('appearance');
+	permissionTarget = $state.raw<(PermissionSettingsTarget & { token: number }) | null>(null);
+	permissionsDraftDirty = $state(false);
+	pendingSettingsDiscard = $state.raw<PendingSettingsDiscard | null>(null);
 	sidebarOpen = $state(false);
 	isMobile = $state(false);
-	composerFocusRequest = $state.raw<{ id: number; drawerSelection?: DrawerComposerSelection }>({ id: 0 });
+	composerFocusRequest = $state.raw<{ id: number; drawerSelection?: DrawerComposerSelection }>({
+		id: 0,
+	});
 	keyboardHeight = $state(0);
 	projectBasePath = $state('/');
 
@@ -68,26 +94,111 @@ export class AppShellStore {
 	#scheduledPromptReturnFocus: (() => void) | null = null;
 	#snippetsReturnFocus: (() => void) | null = null;
 	#preamblesReturnFocus: (() => void) | null = null;
+	#permissionTargetToken = 0;
+	#settingsDiscardToken = 0;
+	#pendingSettingsDiscardAction: (() => void) | null = null;
+	#executingSettingsExit = false;
 
-	openSettings(section: string = 'appearance'): void {
+	setPermissionsDraftDirty(dirty: boolean): void {
+		this.permissionsDraftDirty = dirty;
+		if (!dirty) this.dismissPendingSettingsDiscard();
+	}
+
+	dismissPendingSettingsDiscard(): void {
+		this.pendingSettingsDiscard = null;
+		this.#pendingSettingsDiscardAction = null;
+	}
+
+	requestSettingsExit(action: () => void): void {
+		this.#guardSettingsExit(action);
+	}
+
+	confirmSettingsDiscard(id: number): void {
+		const pending = this.pendingSettingsDiscard;
+		if (!pending || pending.id !== id) return;
+		const action = this.#pendingSettingsDiscardAction;
+		this.pendingSettingsDiscard = null;
+		this.#pendingSettingsDiscardAction = null;
+		if (!action) return;
+		this.#executingSettingsExit = true;
+		try {
+			action();
+		} finally {
+			this.#executingSettingsExit = false;
+		}
+	}
+
+	cancelSettingsDiscard(id: number): void {
+		const pending = this.pendingSettingsDiscard;
+		if (!pending || pending.id !== id) return;
+		this.pendingSettingsDiscard = null;
+		this.#pendingSettingsDiscardAction = null;
+		const target = pending.returnFocus;
+		if (!target?.isConnected) return;
+		queueMicrotask(() => {
+			if (target.isConnected) target.focus({ preventScroll: true });
+		});
+	}
+
+	#settingsExitNeedsConfirmation(): boolean {
+		return this.showSettings && this.settingsTab === 'permissions' && this.permissionsDraftDirty;
+	}
+
+	#guardSettingsExit(action: () => void): void {
+		if (this.#executingSettingsExit || !this.#settingsExitNeedsConfirmation()) {
+			action();
+			return;
+		}
+		if (this.pendingSettingsDiscard) return;
+		this.#pendingSettingsDiscardAction = action;
+		this.pendingSettingsDiscard = {
+			id: ++this.#settingsDiscardToken,
+			returnFocus: activeFocusTarget(),
+		};
+	}
+
+	openSettings(section: string = 'appearance', target?: PermissionSettingsTarget): void {
+		const nextTab = normalizeSettingsTab(section);
+		if (this.showSettings && this.settingsTab === 'permissions' && nextTab === 'permissions') {
+			this.#openSettings(nextTab, target);
+			return;
+		}
+		this.#guardSettingsExit(() => this.#openSettings(nextTab, target));
+	}
+
+	#openSettings(nextTab: SettingsTab, target?: PermissionSettingsTarget): void {
 		this.dismissSnippets();
 		this.closeScheduledPrompts();
 		this.showOnboardingWizard = false;
 		this.dismissPreambles();
 		this.showSettings = true;
-		this.settingsTab = normalizeSettingsTab(section);
+		this.permissionTarget =
+			nextTab === 'permissions' && target
+				? { ...target, token: ++this.#permissionTargetToken }
+				: null;
+		this.settingsTab = nextTab;
+	}
+
+	consumePermissionTarget(token: number): void {
+		if (this.permissionTarget?.token === token) this.permissionTarget = null;
 	}
 
 	closeSettings(): void {
-		this.showSettings = false;
+		this.#guardSettingsExit(() => {
+			this.showSettings = false;
+			this.permissionTarget = null;
+		});
 	}
 
 	openOnboardingWizard(): void {
-		this.dismissSnippets();
-		this.showSettings = false;
-		this.closeScheduledPrompts();
-		this.dismissPreambles();
-		this.showOnboardingWizard = true;
+		this.#guardSettingsExit(() => {
+			this.dismissSnippets();
+			this.showSettings = false;
+			this.permissionTarget = null;
+			this.closeScheduledPrompts();
+			this.dismissPreambles();
+			this.showOnboardingWizard = true;
+		});
 	}
 
 	closeOnboardingWizard(): void {
@@ -98,20 +209,25 @@ export class AppShellStore {
 		this.dismissSnippets();
 		this.dismissPreambles();
 		this.showSettings = false;
+		this.permissionTarget = null;
 		this.showOnboardingWizard = false;
 		this.closeScheduledPrompts();
 	}
 
 	openScheduledPrompts(focusId: string | null = null): void {
-		this.#prepareScheduledPrompts();
-		this.showScheduledPrompts = true;
-		this.scheduledPromptFocusId = focusId;
+		this.#guardSettingsExit(() => {
+			this.#prepareScheduledPrompts();
+			this.showScheduledPrompts = true;
+			this.scheduledPromptFocusId = focusId;
+		});
 	}
 
 	openScheduledPromptEditor(request: ScheduledPromptEditorRequest, returnFocus: () => void): void {
-		this.#prepareScheduledPrompts();
-		this.scheduledPromptEditor = request;
-		this.#scheduledPromptReturnFocus = returnFocus;
+		this.#guardSettingsExit(() => {
+			this.#prepareScheduledPrompts();
+			this.scheduledPromptEditor = request;
+			this.#scheduledPromptReturnFocus = returnFocus;
+		});
 	}
 
 	closeScheduledPromptEditor(request: ScheduledPromptEditorRequest): void {
@@ -129,20 +245,26 @@ export class AppShellStore {
 	}
 
 	openPreambles(returnFocus?: () => void): void {
-		this.dismissSnippets();
-		this.showSettings = false;
-		this.closeScheduledPrompts();
-		this.showOnboardingWizard = false;
-		this.#preamblesReturnFocus = returnFocus ?? null;
-		this.showPreambles = true;
+		this.#guardSettingsExit(() => {
+			this.dismissSnippets();
+			this.showSettings = false;
+			this.permissionTarget = null;
+			this.closeScheduledPrompts();
+			this.showOnboardingWizard = false;
+			this.#preamblesReturnFocus = returnFocus ?? null;
+			this.showPreambles = true;
+		});
 	}
 
 	openPreamblesOverScheduledPrompts(returnFocus?: () => void): void {
-		this.dismissSnippets();
-		this.showSettings = false;
-		this.showOnboardingWizard = false;
-		this.#preamblesReturnFocus = returnFocus ?? null;
-		this.showPreambles = true;
+		this.#guardSettingsExit(() => {
+			this.dismissSnippets();
+			this.showSettings = false;
+			this.permissionTarget = null;
+			this.showOnboardingWizard = false;
+			this.#preamblesReturnFocus = returnFocus ?? null;
+			this.showPreambles = true;
+		});
 	}
 
 	closePreambles(): void {
@@ -166,12 +288,15 @@ export class AppShellStore {
 	}
 
 	openSnippets(returnFocus?: () => void): void {
-		this.showSettings = false;
-		this.closeScheduledPrompts();
-		this.showOnboardingWizard = false;
-		this.dismissPreambles();
-		this.#snippetsReturnFocus = returnFocus ?? null;
-		this.showSnippets = true;
+		this.#guardSettingsExit(() => {
+			this.showSettings = false;
+			this.permissionTarget = null;
+			this.closeScheduledPrompts();
+			this.showOnboardingWizard = false;
+			this.dismissPreambles();
+			this.#snippetsReturnFocus = returnFocus ?? null;
+			this.showSnippets = true;
+		});
 	}
 
 	closeSnippets(): void {
@@ -182,11 +307,14 @@ export class AppShellStore {
 	}
 
 	openSnippetsOverScheduledPrompts(returnFocus?: () => void): void {
-		this.showSettings = false;
-		this.showOnboardingWizard = false;
-		this.dismissPreambles();
-		this.#snippetsReturnFocus = returnFocus ?? null;
-		this.showSnippets = true;
+		this.#guardSettingsExit(() => {
+			this.showSettings = false;
+			this.permissionTarget = null;
+			this.showOnboardingWizard = false;
+			this.dismissPreambles();
+			this.#snippetsReturnFocus = returnFocus ?? null;
+			this.showSnippets = true;
+		});
 	}
 
 	dismissSnippets(): void {
@@ -195,7 +323,17 @@ export class AppShellStore {
 	}
 
 	setSettingsTab(tab: string): void {
-		this.settingsTab = normalizeSettingsTab(tab);
+		const nextTab = normalizeSettingsTab(tab);
+		if (nextTab === this.settingsTab) {
+			this.#setSettingsTab(nextTab);
+			return;
+		}
+		this.#guardSettingsExit(() => this.#setSettingsTab(nextTab));
+	}
+
+	#setSettingsTab(nextTab: SettingsTab): void {
+		this.settingsTab = nextTab;
+		this.permissionTarget = null;
 	}
 
 	setSidebarOpen(open: boolean): void {
@@ -239,7 +377,10 @@ export class AppShellStore {
 	}
 
 	requestComposerFocus(drawerSelection?: DrawerComposerSelection): void {
-		this.composerFocusRequest = { id: untrack(() => this.composerFocusRequest.id) + 1, drawerSelection };
+		this.composerFocusRequest = {
+			id: untrack(() => this.composerFocusRequest.id) + 1,
+			drawerSelection,
+		};
 	}
 
 	openNewChatDialog(seed?: NewChatDialogSeed): void {

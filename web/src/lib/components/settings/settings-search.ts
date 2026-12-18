@@ -10,16 +10,26 @@ import { MOBILE_NAVIGATION_EXTRA_LABELS } from '$lib/components/workspace/mobile
 import { CONFIGURABLE_SHORTCUTS, SLASH_COMMANDS } from './keyboard-shortcut-entries';
 import { hideableToolGroupLabel } from './hidden-tool-group-labels';
 import type { SidebarDisplaySection } from '$lib/sidebar/display/sidebar-display-options';
-import type { SettingsTab } from '$lib/stores/app-shell.svelte';
+import type { PermissionSettingsTarget, SettingsTab } from '$lib/stores/app-shell.svelte';
+import type { ExecutorSnapshot } from '$shared/executors';
 
 export interface SettingsSearchEntry {
 	readonly tab: SettingsTab;
 	readonly label: string;
 	readonly section: string;
 	readonly sidebar?: SidebarDisplaySection;
+	readonly permissionTarget?: PermissionSettingsTarget;
 }
 
-export function settingsSearchEntries(isMobile = false): SettingsSearchEntry[] {
+export interface SettingsSearchOptions {
+	readonly isMobile?: boolean;
+	readonly executors?: readonly Pick<ExecutorSnapshot, 'id' | 'label'>[];
+}
+
+export function settingsSearchEntries({
+	isMobile = false,
+	executors = [],
+}: SettingsSearchOptions = {}): SettingsSearchEntry[] {
 	const sidebar = (
 		label: string,
 		section: SidebarDisplaySection = 'overview',
@@ -29,6 +39,16 @@ export function settingsSearchEntries(isMobile = false): SettingsSearchEntry[] {
 		label,
 		section: [m.sidebar_display_configure(), ...path].join(' › '),
 		sidebar: section,
+	});
+	const permissionsSection = m.settings_permissions_nav_tab();
+	const permissionsEntry = (
+		label: string,
+		permissionTarget: PermissionSettingsTarget,
+	): SettingsSearchEntry => ({
+		tab: 'permissions',
+		label,
+		section: permissionsSection,
+		permissionTarget,
 	});
 	return [
 		sidebar(m.settings_sidebar_chat_item_layout_heading()),
@@ -187,6 +207,31 @@ export function settingsSearchEntries(isMobile = false): SettingsSearchEntry[] {
 			section: m.settings_tab_executors(),
 		})),
 		...[
+			permissionsEntry(m.script_permissions_title(), { section: 'scripts' }),
+			permissionsEntry(m.script_permissions_rule_list_chats(), {
+				section: 'scripts',
+				ruleKey: 'list_chats',
+			}),
+			permissionsEntry(m.script_permissions_rule_read_chat(), {
+				section: 'scripts',
+				ruleKey: 'read_chat',
+			}),
+			permissionsEntry(m.settings_permissions_nav_workspace_reads(), { section: 'executors' }),
+			permissionsEntry(m.permission_profile_name_read_only(), { section: 'scripts' }),
+			permissionsEntry(m.permission_profile_name_user(), { section: 'scripts' }),
+			permissionsEntry(m.permission_profile_name_delegator(), { section: 'scripts' }),
+			permissionsEntry(m.permission_profile_name_admin(), { section: 'scripts' }),
+			permissionsEntry(m.settings_permissions_nav_executors(), { section: 'executors' }),
+			permissionsEntry(m.settings_permissions_nav_management(), { section: 'executors' }),
+			permissionsEntry(m.settings_permissions_nav_cli(), { section: 'cli' }),
+			...executors.map((executor) =>
+				permissionsEntry(executor.label, {
+					section: 'executors',
+					executorId: executor.id,
+				}),
+			),
+		],
+		...[
 			m.settings_tab_browser(),
 			m.settings_browser_policy_title(),
 			m.settings_browser_defaults(),
@@ -209,7 +254,8 @@ export function searchSettings(
 	const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
 	if (!terms.length) return [];
 	return entries.filter((entry) => {
-		const text = `${entry.label} ${entry.section}`.toLocaleLowerCase();
+		const text =
+			`${entry.label} ${entry.section} ${entry.permissionTarget?.ruleKey ?? ''}`.toLocaleLowerCase();
 		return terms.every((term) => text.includes(term));
 	});
 }
