@@ -246,6 +246,7 @@ POST /api/v1/scheduled-prompts/in
 POST /api/v1/scheduled-prompts/render
 POST /api/v1/scheduled-prompts/workflows
 POST /api/v1/scheduled-prompts/workflows/preview
+POST /api/v1/scheduled-prompts/workflows/update-preview
 POST /api/v1/snippets
 POST /api/v1/snippets/expand
 POST /api/v1/terminals
@@ -295,6 +296,7 @@ PUT /api/v1/pull-request-reviews/repositories
 PUT /api/v1/scheduled-prompts
 PUT /api/v1/scheduled-prompts/enabled
 PUT /api/v1/scheduled-prompts/reorder
+PUT /api/v1/scheduled-prompts/workflows
 PUT /api/v1/script-permissions/executors/:executorId
 PUT /api/v1/script-permissions/workspace
 PUT /api/v1/script-permissions/workspace/profile

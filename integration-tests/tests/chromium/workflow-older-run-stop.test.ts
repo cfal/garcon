@@ -6,7 +6,7 @@ import type {
 } from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
-import { dismissWorkflowSetup, expectServedWebBuild, runSurface } from '../../support/workflow-browser.js';
+import { dismissWorkflowSetup, expectServedWebBuild, openWorkflowLibrary, runSurface } from '../../support/workflow-browser.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 
 const api = '/api/v1/workflows';
@@ -46,12 +46,12 @@ workflow(name="Earlier review", run=run)`);
     await page.setViewportSize({ width: 1700, height: 900 });
     await page.goto(integration.garcon.baseUrl);
     await dismissWorkflowSetup(page);
-    const sidebar = page.locator('[data-workflow-sidebar]');
-    await sidebar.getByRole('button', { name: 'Workflows', exact: true }).click();
-    const links = sidebar.locator('[data-workflow-run-link]');
+    await expect(page.locator('[data-workflow-sidebar], [data-workflow-new], [data-workflow-from-files-open], [data-workflow-import], [data-workflow-run-link], [data-workflow-library-open]')).toHaveCount(0);
+    const library = await openWorkflowLibrary(page);
+    const links = library.locator('[data-workflow-library-run]');
     await expect(links).toHaveCount(100);
-    await sidebar.getByRole('button', { name: 'Older runs', exact: true }).click();
-    await sidebar.locator(`[data-workflow-run-link="${run.runId}"]`).click();
+    await library.getByRole('button', { name: 'Older runs', exact: true }).click();
+    await library.locator(`[data-workflow-library-run="${run.runId}"]`).click();
     const surface = runSurface(page, `workflow-run:${run.runId}`);
     await expect(surface.locator('[data-workflow-stop]')).toBeEnabled();
 
@@ -92,7 +92,8 @@ workflow(name="Earlier review", run=run)`);
     await expect(surface.locator('[data-workflow-run-status]')).toHaveAttribute('data-workflow-run-status', 'stopped');
     const stopped = await waitForRunDetail(integration, run.runId, detail => detail.run.status === 'stopped');
     expect(stopped.budget.launchesUsed).toBe(0);
-    await sidebar.getByRole('button', { name: 'Newer runs', exact: true }).click();
-    await expect(links).toHaveCount(100);
+    const libraryAgain = await openWorkflowLibrary(page);
+    await libraryAgain.getByRole('button', { name: 'Newer runs', exact: true }).click();
+    await expect(libraryAgain.locator('[data-workflow-library-run]')).toHaveCount(100);
   }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
 }, 120_000);

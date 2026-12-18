@@ -68,7 +68,9 @@ const HOUR_MS: i64 = 60 * MINUTE_MS;
 mod cron;
 mod validation;
 mod workflow;
-pub use workflow::{ScheduledWorkflowDispatch, WorkflowScheduleApprover};
+pub use workflow::{
+    ScheduledPromptUpdateOutcomeUnknownError, ScheduledWorkflowDispatch, WorkflowScheduleApprover,
+};
 
 use cron::next_minute;
 pub use cron::{

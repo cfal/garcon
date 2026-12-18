@@ -2,6 +2,9 @@ import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
 import { describe, expect, it, vi } from 'vitest';
 import { WORKFLOW_TEMPLATES } from '../simulation/workflow-templates.js';
 import type {
+	WorkflowBundle,
+	WorkflowDefinition,
+	WorkflowPublishRequest,
 	WorkflowRun,
 	WorkflowRunOriginKind,
 	WorkflowRunDetail,
@@ -11,7 +14,7 @@ import type {
 import { ApiError } from '$lib/api/client.js';
 import type { WorkflowStartIntent } from '../launch/workflow-launch.svelte.js';
 import { WorkflowWorkspace } from '../workflow-workspace.svelte.js';
-import { outstanding } from './workflow-fixtures.js';
+import { outstanding, SYNTHETIC_DIGEST, validateResponse } from './workflow-fixtures.js';
 import { workflowEditorSurface, workflowRunSurface } from '$lib/workspace/surface-types.js';
 import { workflowWorkspaceHarness as harness } from './workflow-workspace-harness.js';
 
@@ -53,6 +56,336 @@ describe('workflow workspace ownership', () => {
 		expect(workspace.run('run-synthetic')).toBeNull();
 		expect(drafts.size).toBe(0);
 		expect(views.size).toBe(0);
+	});
+});
+
+function syntheticDefinition(
+	definitionId = 'definition-synthetic',
+	revision = 3,
+): WorkflowDefinition {
+	return {
+		definitionId,
+		name: 'Synthetic workflow',
+		revision,
+		bundleDigest: `sha256:${definitionId}-${revision}`,
+	};
+}
+
+function syntheticBundle(content = 'workflow(name="Synthetic", run=run)\n'): WorkflowBundle {
+	return {
+		semanticsVersion: WORKFLOW_SEMANTICS,
+		entry: 'workflow.py',
+		files: { 'workflow.py': content, 'lib/helper.py': 'return {}\n' },
+	};
+}
+
+const publishedIntent: WorkflowStartIntent = {
+	target: { executorId: 'local', projectPath: '/synthetic', agentId: 'shell' },
+	maxLaunches: 3,
+	previewDigest: 'sha256:preview',
+	confirmBypass: false,
+};
+
+describe('workflow workspace authority lifecycle', () => {
+	it('fences draft actions before the owner resolves without deleting stored drafts', () => {
+		const first = harness();
+		first.workspace.setOwner('owner-a');
+		const draft = first.workspace.createDraft();
+		draft.source.replaceContent('workflow(name="Stored synthetic", run=run)');
+		first.workspace.persistAll();
+		first.workspace.destroy();
+
+		const reload = new WorkflowWorkspace(first.deps);
+		const definition = syntheticDefinition();
+		const bundle = syntheticBundle();
+		expect(reload.ownerReady).toBe(false);
+		expect(reload.ownerEpoch).toBe(0);
+		expect(reload.saveEpoch).toBe(0);
+		expect(() => reload.createDraft()).toThrow();
+		expect(() =>
+			reload.createManifestDraft({
+				executorId: 'local',
+				projectPath: '/synthetic',
+				entry: 'workflow.py',
+				helpers: [],
+			}),
+		).toThrow();
+		expect(() => reload.createDraftFromDefinition(definition, bundle)).toThrow();
+		expect(() => reload.createDraftFromDefinition(definition, bundle, true)).toThrow();
+		expect(() => reload.createRestoreDraft(definition, bundle)).toThrow();
+		expect(() => reload.importDraft(bundle)).toThrow();
+		expect(reload.openDraft(draft.id)).toBeNull();
+		expect(reload.duplicateDraft(draft.id)).toBeNull();
+		expect(reload.removeClosedDraft(draft.id)).toBe(false);
+		reload.setOwner(null);
+		expect(reload.ownerReady).toBe(false);
+		expect(reload.ownerEpoch).toBe(0);
+		reload.restoreSurfaces([workflowEditorSurface(draft.id)]);
+		expect(reload.draft(draft.id)).toBeNull();
+		expect(first.drafts.has(draft.id)).toBe(true);
+
+		reload.setOwner('owner-a');
+		expect(reload.ownerReady).toBe(true);
+		expect(reload.ownerEpoch).toBe(1);
+		expect(reload.draft(draft.id)?.source.content).toBe('workflow(name="Stored synthetic", run=run)');
+		expect(first.drafts.has(draft.id)).toBe(true);
+		reload.destroy();
+		expect(() => reload.createDraft()).toThrow();
+		expect(reload.openDraft(draft.id)).toBeNull();
+		expect(reload.duplicateDraft(draft.id)).toBeNull();
+		expect(reload.removeClosedDraft(draft.id)).toBe(false);
+	});
+
+	it('fences a transient authority loss without purging drafts, runs or receipts', async () => {
+		const { workspace, deps, drafts, views, receipts } = harness();
+		const listRuns = vi.fn(async () => ({ runs: [listedRun('run-synthetic')] }));
+		deps.listRuns = listRuns;
+		workspace.setOwner('owner-a');
+		const draft = workspace.createDraft();
+		draft.source.replaceContent('workflow(name="Transient synthetic", run=run)');
+		workspace.persistAll();
+		workspace.restoreSurfaces([workflowRunSurface('run-synthetic')]);
+		const run = workspace.run('run-synthetic');
+		run?.traceView.select('op-1');
+		const receipt = workspace.publishedStartReceipt('definition-synthetic', 1);
+		const claim = receipt.claim('["sha256:preview",false]', null, () => publishedIntent);
+		if (!claim.ok) throw new Error('Synthetic claim refused');
+		const heads = workspace.saveHeads;
+		const headsDispose = vi.spyOn(heads, 'dispose');
+		const headsInvalidate = vi.spyOn(heads, 'invalidate');
+		const epoch = workspace.ownerEpoch;
+		const saveEpoch = workspace.saveEpoch;
+
+		workspace.setOwner(null);
+		expect(workspace.ownerReady).toBe(false);
+		expect(workspace.ownerEpoch).toBe(epoch + 1);
+		expect(workspace.saveEpoch).toBe(saveEpoch);
+		expect(workspace.saveHeads).toBe(heads);
+		expect(headsDispose).not.toHaveBeenCalled();
+		expect(headsInvalidate).not.toHaveBeenCalled();
+		expect(workspace.draft(draft.id)).toBe(draft);
+		expect(workspace.run('run-synthetic')).toBe(run);
+		expect(drafts.has(draft.id)).toBe(true);
+		expect(views.has('run-synthetic')).toBe(true);
+		expect(receipts.size).toBe(1);
+		expect(() => workspace.createDraft()).toThrow();
+		expect(() => workspace.createDraftFromDefinition(syntheticDefinition(), syntheticBundle())).toThrow();
+		expect(() => workspace.createRestoreDraft(syntheticDefinition(), syntheticBundle())).toThrow();
+		expect(workspace.openDraft(draft.id)).toBeNull();
+		expect(workspace.duplicateDraft(draft.id)).toBeNull();
+		expect(workspace.removeClosedDraft(draft.id)).toBe(false);
+		await workspace.refreshRunList();
+		expect(listRuns).not.toHaveBeenCalled();
+
+		workspace.setOwner('owner-a');
+		expect(workspace.ownerReady).toBe(true);
+		expect(workspace.ownerEpoch).toBe(epoch + 2);
+		expect(workspace.saveEpoch).toBe(saveEpoch + 1);
+		expect(headsInvalidate).toHaveBeenCalledOnce();
+		expect(workspace.saveHeads).toBe(heads);
+		expect(workspace.draft(draft.id)).toBe(draft);
+		expect(workspace.run('run-synthetic')).toBe(run);
+		expect(drafts.has(draft.id)).toBe(true);
+		expect(receipts.size).toBe(1);
+		expect(workspace.openDraft(draft.id)).toBe(draft);
+		expect(workspace.createDraft().id).not.toBe(draft.id);
+		workspace.destroy();
+	});
+
+	it('purges all owner-scoped storage on verified logout and confirmed owner changes', () => {
+		const { workspace, drafts, views, receipts } = harness();
+		workspace.setOwner('owner-a');
+		const draft = workspace.createDraft();
+		workspace.restoreSurfaces([workflowRunSurface('run-synthetic')]);
+		workspace.run('run-synthetic')?.traceView.select('op-1');
+		const receipt = workspace.publishedStartReceipt('definition-synthetic', 1);
+		const claim = receipt.claim('["sha256:preview",false]', null, () => publishedIntent);
+		if (!claim.ok) throw new Error('Synthetic claim refused');
+		const heads = workspace.saveHeads;
+		const headsDispose = vi.spyOn(heads, 'dispose');
+		const epoch = workspace.ownerEpoch;
+		const saveEpoch = workspace.saveEpoch;
+
+		workspace.setOwner(null, { verifiedLogout: true });
+		expect(workspace.ownerReady).toBe(false);
+		expect(workspace.ownerEpoch).toBe(epoch + 1);
+		expect(workspace.saveEpoch).toBe(saveEpoch + 1);
+		expect(workspace.draft(draft.id)).toBeNull();
+		expect(workspace.run('run-synthetic')).toBeNull();
+		expect(drafts.size).toBe(0);
+		expect(views.size).toBe(0);
+		expect(receipts.size).toBe(0);
+		expect(headsDispose).toHaveBeenCalledOnce();
+		expect(workspace.saveHeads).not.toBe(heads);
+		expect(() => workspace.createDraft()).toThrow();
+
+		workspace.setOwner('owner-a');
+		const firstEpoch = workspace.ownerEpoch;
+		const firstDraft = workspace.createDraft();
+		workspace.restoreSurfaces([workflowRunSurface('run-synthetic')]);
+		workspace.run('run-synthetic')?.traceView.select('op-1');
+		const firstHeads = workspace.saveHeads;
+		workspace.setOwner('owner-b');
+		expect(workspace.ownerReady).toBe(true);
+		expect(workspace.ownerEpoch).toBe(firstEpoch + 1);
+		expect(workspace.draft(firstDraft.id)).toBeNull();
+		expect(workspace.run('run-synthetic')).toBeNull();
+		expect(drafts.size).toBe(0);
+		expect(views.size).toBe(0);
+		expect(workspace.saveHeads).not.toBe(firstHeads);
+		const secondEpoch = workspace.ownerEpoch;
+		workspace.setOwner('owner-a');
+		expect(workspace.ownerEpoch).toBe(secondEpoch + 1);
+		expect(workspace.draft(firstDraft.id)).toBeNull();
+		expect(workspace.createDraft()).toBeDefined();
+		workspace.destroy();
+	});
+
+	it('creates linked, unlinked copy and restore drafts only for the current owner', () => {
+		const { workspace, deps, drafts } = harness();
+		const publishDefinition = vi.fn(
+			async (request: WorkflowPublishRequest): Promise<WorkflowDefinition> => ({
+				definitionId: request.definitionId,
+				name: request.name,
+				revision: 1,
+				bundleDigest: SYNTHETIC_DIGEST,
+			}),
+		);
+		deps.publishDefinition = publishDefinition;
+		workspace.setOwner('owner-a');
+		const definition = syntheticDefinition();
+		const bundle = syntheticBundle('workflow(name="Latest", run=run)\n');
+		const linked = workspace.createDraftFromDefinition(definition, bundle);
+		expect(linked.published).toEqual({
+			definitionId: definition.definitionId,
+			revision: definition.revision,
+			bundleDigest: definition.bundleDigest,
+		});
+		expect(linked.title).toBe(definition.name);
+		const copy = workspace.createDraftFromDefinition(definition, bundle, true);
+		expect(copy.published).toBeNull();
+		expect(copy.title).toBe(definition.name);
+		expect(copy.id).not.toBe(linked.id);
+		const earlier = syntheticBundle('workflow(name="Earlier", run=run)\n');
+		const restore = workspace.createRestoreDraft(definition, earlier);
+		expect(restore.published).toEqual({
+			definitionId: definition.definitionId,
+			revision: definition.revision,
+			bundleDigest: definition.bundleDigest,
+		});
+		expect(restore.title).toBe(definition.name);
+		expect(restore.source.content).toBe('workflow(name="Earlier", run=run)\n');
+		expect(restore.helpers).toEqual({ 'lib/helper.py': 'return {}\n' });
+		expect(restore.dirty).toBe(true);
+		expect(restore.canSave).toBe(false);
+		const stored = JSON.parse(drafts.get(restore.id)!);
+		expect(stored).toMatchObject({
+			ownerKey: 'owner-a',
+			published: {
+				definitionId: definition.definitionId,
+				revision: definition.revision,
+				bundleDigest: definition.bundleDigest,
+			},
+		});
+		expect(stored.baseline).not.toBe(stored.content);
+		const empty = workspace.createRestoreDraft(definition, {
+			semanticsVersion: WORKFLOW_SEMANTICS,
+			entry: 'workflow.py',
+			files: { 'workflow.py': '' },
+		});
+		expect(empty.source.content).toBe('');
+		expect(empty.dirty).toBe(true);
+		expect(publishDefinition).not.toHaveBeenCalled();
+		workspace.destroy();
+	});
+
+	it('invalidates the definition catalog on saves, reconnection and ownership changes', () => {
+		const { workspace } = harness();
+		const initialHeads = workspace.saveHeads;
+		const initialDispose = vi.spyOn(initialHeads, 'dispose');
+		const initialRefresh = vi.spyOn(initialHeads, 'refresh').mockResolvedValue(null);
+		const initialInvalidate = vi.spyOn(initialHeads, 'invalidate');
+		const definition = syntheticDefinition('definition-a', 1);
+		workspace.noteDefinitionSaved(definition);
+		workspace.invalidateDefinitionCatalog();
+		expect(workspace.saveEpoch).toBe(0);
+		expect(initialRefresh).not.toHaveBeenCalled();
+		expect(initialInvalidate).not.toHaveBeenCalled();
+
+		workspace.setOwner('owner-a');
+		expect(workspace.ownerEpoch).toBe(1);
+		expect(workspace.saveEpoch).toBe(1);
+		expect(initialDispose).toHaveBeenCalledOnce();
+		const heads = workspace.saveHeads;
+		expect(heads).not.toBe(initialHeads);
+		const refresh = vi.spyOn(heads, 'refresh').mockImplementation(async () => {
+			expect(heads.status('definition-a', 1)).toBe('current');
+			return null;
+		});
+		const prime = vi.spyOn(heads, 'prime');
+		const invalidate = vi.spyOn(heads, 'invalidate');
+		workspace.noteDefinitionSaved(definition);
+		expect(workspace.saveEpoch).toBe(2);
+		expect(prime).toHaveBeenCalledWith([definition]);
+		expect(refresh).toHaveBeenCalledWith('definition-a');
+		workspace.invalidateDefinitionCatalog();
+		expect(workspace.saveEpoch).toBe(3);
+		expect(invalidate).toHaveBeenCalledOnce();
+		workspace.resumeRequests();
+		expect(workspace.saveEpoch).toBe(4);
+		expect(invalidate).toHaveBeenCalledTimes(2);
+		workspace.destroy();
+		expect(workspace.saveEpoch).toBe(4);
+	});
+
+	it('notifies the catalog only for current saves and fences stale save completions', async () => {
+		const { workspace, deps } = harness();
+		deps.validationDelayMs = 0;
+		deps.validate = async (request) => validateResponse({ draftRevision: request.draftRevision });
+		const pending = Promise.withResolvers<WorkflowDefinition>();
+		let captured: WorkflowPublishRequest | undefined;
+		deps.publishDefinition = vi.fn((request: WorkflowPublishRequest) => {
+			captured = request;
+			return pending.promise;
+		});
+		workspace.setOwner('owner-a');
+		const draft = workspace.createDraft();
+		await vi.waitFor(() => expect(draft.canSave).toBe(true));
+		const refresh = vi.spyOn(workspace.saveHeads, 'refresh').mockResolvedValue(null);
+		const prime = vi.spyOn(workspace.saveHeads, 'prime');
+		const saveEpoch = workspace.saveEpoch;
+		const saving = draft.saveDefinition('Synthetic review', true);
+		await vi.waitFor(() => expect(captured).toBeDefined());
+		const saved: WorkflowDefinition = {
+			definitionId: captured!.definitionId,
+			name: captured!.name,
+			revision: 1,
+			bundleDigest: SYNTHETIC_DIGEST,
+		};
+		workspace.setOwner(null);
+		pending.resolve(saved);
+		expect(await saving).toEqual({ ok: true, definition: saved, current: false });
+		expect(workspace.saveEpoch).toBe(saveEpoch);
+		expect(prime).not.toHaveBeenCalled();
+		expect(refresh).not.toHaveBeenCalled();
+
+		workspace.setOwner('owner-a');
+		expect(workspace.draft(draft.id)).toBe(draft);
+		await vi.waitFor(() => expect(draft.canSave).toBe(true));
+		const savedEpoch = workspace.saveEpoch;
+		deps.publishDefinition = vi.fn(async (request: WorkflowPublishRequest) => ({
+			definitionId: request.definitionId,
+			name: request.name,
+			revision: 1,
+			bundleDigest: SYNTHETIC_DIGEST,
+		}));
+		const result = await draft.saveDefinition('Synthetic review', true);
+		expect(result).toMatchObject({ ok: true, current: true });
+		if (!result.ok) throw new Error('Expected save success');
+		expect(workspace.saveEpoch).toBe(savedEpoch + 1);
+		expect(prime).toHaveBeenCalledWith([result.definition]);
+		expect(refresh).toHaveBeenCalledWith(result.definition.definitionId);
+		workspace.destroy();
 	});
 });
 
@@ -212,6 +545,30 @@ describe('workflow workspace run list pages', () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(workspace.runList[0].runId).toBe('run-000');
 		expect(workspace.hasOlderRuns).toBe(true);
+		workspace.destroy();
+	});
+
+	it('ignores a late run list reply from a previous owner epoch', async () => {
+		const { workspace, deps } = harness();
+		const held = Promise.withResolvers<WorkflowRunsResponse>();
+		let first = true;
+		const listRuns = vi.fn((_cursor: string | undefined, _signal: AbortSignal) => {
+			if (first) {
+				first = false;
+				return held.promise;
+			}
+			return Promise.resolve({ runs: [listedRun('run-new')] });
+		});
+		deps.listRuns = listRuns;
+		workspace.setOwner('owner-a');
+		const pending = workspace.refreshRunList();
+		workspace.setOwner('owner-b');
+		workspace.setOwner('owner-a');
+		await workspace.refreshRunList();
+		held.resolve({ runs: [listedRun('run-stale')] });
+		await pending;
+		expect(workspace.runList.map((run) => run.runId)).toEqual(['run-new']);
+		expect(listRuns).toHaveBeenCalledTimes(2);
 		workspace.destroy();
 	});
 

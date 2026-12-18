@@ -26,6 +26,11 @@ export const PROJECT_FIXTURES = ['git', 'gh', 'git-empty', 'git-remote'] as cons
 export type ProjectFixture = typeof PROJECT_FIXTURES[number];
 export const MODEL_FIXTURES = ['openai-sse', 'openai-sse-git', 'openai-sse-ledger', 'openai-sse-terminal-order'] as const;
 export type ModelFixture = typeof MODEL_FIXTURES[number];
+export const WORKFLOW_LIVE_FIXTURES = ['automatic'] as const;
+export type WorkflowLiveFixture = typeof WORKFLOW_LIVE_FIXTURES[number];
+const WORKFLOW_LIVE_ENVIRONMENT: Record<WorkflowLiveFixture, Record<string, string>> = {
+  automatic: { GARCON_WORKFLOW_LIVE: '1', GARCON_WORKFLOW_AUTOMATIC: '1' },
+};
 
 export interface ParityDirectories {
   root: string;
@@ -80,6 +85,7 @@ export interface ServerOptions {
   prepare?(dirs: ParityDirectories): Promise<void>;
   onReady?(pid: number): void;
   environment?: Record<string, string>;
+  workflowLive?: WorkflowLiveFixture;
   account?: 'provisioned' | 'none';
   auth?: 'enabled' | 'disabled';
 }
@@ -341,6 +347,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
           ? { GARCON_WEB_BUILD_FILE: options.webBuildFile }
           : { GARCON_WEB_BUILD_DIR: join(repoRoot, WEB_BUILD_FIXTURE) }),
         ...options.environment,
+        ...(options.workflowLive ? WORKFLOW_LIVE_ENVIRONMENT[options.workflowLive] : {}),
         PATH: path,
         ...(options.terminalFixture === 'quiet-shell' ? { GARCON_TERMINAL_SHELL: join(path, 'quiet-terminal') } : {}),
         ...(options.projectFixture ? FIXTURE_GIT_ENV : {}),

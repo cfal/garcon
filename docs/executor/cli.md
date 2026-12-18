@@ -408,7 +408,7 @@ is only the latest 200 process-local dispatch outcomes. See
 [Scheduled Prompts](../cli.md#scheduled-prompts) for inputs and recovery rules.
 The [Python evaluator](../cli.md#python-evaluator) runs in a private child of the controller or executor. The host handles `--licenses` locally. CLI forwarding grants no script permissions and exposes no evaluator endpoint.
 
-The published workflow schedule preview and enrollment routes are browser-only and are not forwarded. The existing enable route requires active browser authority to re-enable a workflow grant; CLI reads can still report those schedules and their workflow run IDs.
+The published workflow schedule preview, update preview, enrollment and update routes are browser-only and are not forwarded. The existing enable route requires active browser authority to re-enable a workflow grant. CLI reads can still report those schedules and their workflow run IDs. CLI forwarding and protocol revision are unchanged.
 
 Browser automation forwards exactly `GET`, `POST`, and `DELETE`
 `/api/v1/browser/tabs` plus `POST /api/v1/browser/tabs/navigate`, `/control`,

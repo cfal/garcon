@@ -6,10 +6,12 @@ use garcon_contract::{
     request_json::RequestJson,
     scheduled_prompt_render::{RenderScheduledPromptRequest, RenderScheduledPromptResponse},
     scheduled_prompts::{
-        CreateScheduledPromptResponse, CreateWorkflowScheduleRequest, RemoveScheduledPromptRequest,
+        CreateScheduledPromptResponse, CreateWorkflowScheduleRequest,
+        PreviewWorkflowScheduleUpdateRequest, RemoveScheduledPromptRequest,
         ReorderScheduledPromptsRequest, SCHEDULED_PROMPT_VALIDATION_FAILED,
         ScheduledPromptsMutationResponse, ScheduledPromptsSnapshot,
-        SetScheduledPromptEnabledRequest, WorkflowScheduleConfig, render_scheduled_prompt,
+        SetScheduledPromptEnabledRequest, UpdateWorkflowScheduleRequest, WorkflowScheduleConfig,
+        render_scheduled_prompt,
     },
     template_tokens::{TemplateExpansionError, runtime_template_values},
     trimmed_string::NonEmptyTrimmedString,
@@ -287,6 +289,7 @@ pub fn create_scheduled_prompt_routes(
     };
     let create = {
         let scheduler = Rc::clone(scheduled_prompts);
+        let authority = authority.clone();
         browser_route(move |request, _, access, context| {
             let scheduler = Rc::clone(&scheduler);
             let authority = authority.clone();
@@ -321,11 +324,77 @@ pub fn create_scheduled_prompt_routes(
         })
         .workspace_mutation()
     };
+    let update_preview = {
+        let scheduler = Rc::clone(scheduled_prompts);
+        let authority = authority.clone();
+        browser_route(move |request, _, access, context| {
+            let scheduler = Rc::clone(&scheduler);
+            let authority = authority.clone();
+            async move {
+                context.assert_current()?;
+                authority.capture(context.browser_principal())?;
+                let request: PreviewWorkflowScheduleUpdateRequest =
+                    read_workflow_schedule(request).await?;
+                let preview = match scheduler
+                    .preview_workflow_schedule_update(request, access.signal())
+                    .await
+                {
+                    Ok(preview) => preview,
+                    Err(error) => return route_failure(error).into_response(),
+                };
+                Ok(json_response(StatusCode::OK, &preview)?)
+            }
+        })
+    };
+    let update = {
+        let scheduler = Rc::clone(scheduled_prompts);
+        let authority = authority.clone();
+        browser_route(move |request, _, access, context| {
+            let scheduler = Rc::clone(&scheduler);
+            let authority = authority.clone();
+            async move {
+                context.assert_current()?;
+                let captured = authority.capture(context.browser_principal())?;
+                let request: UpdateWorkflowScheduleRequest =
+                    read_workflow_schedule(request).await?;
+                let approver = WorkflowScheduleApprover {
+                    actor: captured.actor,
+                    username: captured.username,
+                    credential_revision: captured.credential_revision,
+                };
+                let signal = access.signal().clone();
+                let writing = Rc::clone(&scheduler);
+                scheduler
+                    .spawn_tracked(async move {
+                        match writing
+                            .update_workflow_schedule_checked(request, approver, &signal, || {
+                                context.assert_current()?;
+                                authority.capture(context.browser_principal())?;
+                                Ok(())
+                            })
+                            .await
+                        {
+                            Ok(result) => updated(result),
+                            Err(error) => route_failure(error).into_response(),
+                        }
+                    })
+                    .await?
+            }
+        })
+        .workspace_mutation()
+    };
     routes.insert(
         format!("{base}/workflows/preview"),
         [(Method::POST, preview)].into(),
     );
-    routes.insert(format!("{base}/workflows"), [(Method::POST, create)].into());
+    routes.insert(
+        format!("{base}/workflows/update-preview"),
+        [(Method::POST, update_preview)].into(),
+    );
+    routes.insert(
+        format!("{base}/workflows"),
+        [(Method::POST, create), (Method::PUT, update)].into(),
+    );
     routes
 }
 
@@ -515,15 +584,26 @@ async fn mutate(
     mutation_response(snapshot)
 }
 
-fn created(result: ScheduledPromptCreationResult) -> RouteResult {
+fn workflow_schedule_response(
+    status: StatusCode,
+    result: ScheduledPromptCreationResult,
+) -> RouteResult {
     Ok(json_response(
-        StatusCode::CREATED,
+        status,
         &CreateScheduledPromptResponse {
             success: true,
             scheduled_prompt: result.scheduled_prompt,
             snapshot: result.snapshot,
         },
     )?)
+}
+
+fn created(result: ScheduledPromptCreationResult) -> RouteResult {
+    workflow_schedule_response(StatusCode::CREATED, result)
+}
+
+fn updated(result: ScheduledPromptCreationResult) -> RouteResult {
+    workflow_schedule_response(StatusCode::OK, result)
 }
 
 fn mutation_response(snapshot: ScheduledPromptsSnapshot) -> RouteResult {

@@ -1,23 +1,34 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { setExecutors, setModelCatalog, setWorkspaceContext } from '$lib/context';
+	import { setExecutors, setModelCatalog, setWorkflowWorkspace, setWorkspaceContext } from '$lib/context';
 	import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 	import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
+	import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
 	import type { WorkflowRun, WorkflowSchema } from '$shared/workflow-types';
+	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import type { WorkflowStartReceipt } from '$lib/workflows/launch/workflow-launch.svelte.js';
-	import WorkflowLaunchDialog from '../WorkflowLaunchDialog.svelte';
+	import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
+	import WorkflowSavedLaunch, { type WorkflowRunOnce } from '../WorkflowSavedLaunch.svelte';
 
 	let {
 		receipt,
 		revision,
-		inputSchema,
+		name = 'Synthetic choice',
+		inputSchema = {},
+		earlier = false,
+		once,
 		onstarted,
+		onReceiptRequest,
 		targetContext,
 	}: {
 		receipt: WorkflowStartReceipt;
 		revision: number;
-		inputSchema: WorkflowSchema;
+		name?: string;
+		inputSchema?: WorkflowSchema;
+		earlier?: boolean;
+		once?: WorkflowRunOnce;
 		onstarted: (run: WorkflowRun) => void;
+		onReceiptRequest?: (definitionId: string, revision: number) => void;
 		targetContext?: { executors: ExecutorsStore; catalog: ModelCatalogStore };
 	} = $props();
 	untrack(() => {
@@ -49,15 +60,28 @@
 				target: null,
 			},
 		} as unknown as Parameters<typeof setWorkspaceContext>[0]);
+		setWorkflowWorkspace({
+			publishedStartReceipt: (definitionId: string, revision: number) => {
+				onReceiptRequest?.(definitionId, revision);
+				return receipt;
+			},
+		} as unknown as WorkflowWorkspace);
 	});
-	const published = untrack(() => ({ definitionId: 'definition-synthetic', revision }));
+	const prepared: WorkflowPreparedRevision = untrack(() => ({
+		revision: {
+			definitionId: 'definition-synthetic',
+			name,
+			revision,
+			bundleDigest: 'sha256:bundle',
+		},
+		bundle: {
+			semanticsVersion: WORKFLOW_SEMANTICS,
+			entry: 'main.py',
+			files: { 'main.py': 'return {}' },
+		},
+		program: { name, inputs: inputSchema, actions: [] },
+		diagnostics: [],
+	}));
 </script>
 
-<WorkflowLaunchDialog
-	title="Start Synthetic choice revision"
-	source={() => ({ published })}
-	{inputSchema}
-	{receipt}
-	{onstarted}
-	onclose={() => undefined}
-/>
+<WorkflowSavedLaunch {prepared} {once} {earlier} {onstarted} onclose={() => undefined} />

@@ -84,6 +84,34 @@ struct PendingWrites {
 }
 
 #[derive(Default)]
+struct DefinitionHeadGuards {
+    writing: ReferenceWrites,
+    retained: ReferenceWrites,
+}
+
+impl DefinitionHeadGuards {
+    fn begin_write(&self, definition_id: &str) -> WorkflowResult<ReferenceLease> {
+        if self.retained.contains(definition_id) {
+            return Err(WorkflowStoreError::new(
+                WorkflowStoreErrorKind::Conflict,
+                "The workflow definition is retained by a pending automation update.",
+            ));
+        }
+        Ok(self.writing.retain([definition_id.to_owned()]))
+    }
+
+    fn retain(&self, definition_id: &str) -> WorkflowResult<ReferenceLease> {
+        if self.writing.contains(definition_id) {
+            return Err(WorkflowStoreError::new(
+                WorkflowStoreErrorKind::Conflict,
+                "The workflow definition is being saved or deleted. Refresh and try again.",
+            ));
+        }
+        Ok(self.retained.retain([definition_id.to_owned()]))
+    }
+}
+
+#[derive(Default)]
 struct Retained {
     executors: Vec<String>,
     api_providers: Vec<String>,
@@ -94,6 +122,7 @@ pub struct WorkflowJournal {
     worker: Worker<WorkflowStore, WorkflowCommit>,
     publication: Rc<Publication>,
     pending: PendingWrites,
+    definition_heads: DefinitionHeadGuards,
     clock: Rc<dyn Clock>,
     retain_executor_references: Option<RetainReferences>,
     retain_provider_references: Option<RetainReferences>,
@@ -153,6 +182,7 @@ impl WorkflowJournal {
                 worker,
                 publication,
                 pending: PendingWrites::default(),
+                definition_heads: DefinitionHeadGuards::default(),
                 clock,
                 retain_executor_references,
                 retain_provider_references,
@@ -243,8 +273,20 @@ impl WorkflowJournal {
         .await
     }
 
+    pub async fn retain_definition_head(
+        &self,
+        definition_id: String,
+        revision: u32,
+    ) -> WorkflowResult<ReferenceLease> {
+        let lease = self.definition_heads.retain(&definition_id)?;
+        self.read(move |db| definitions::retain_head(db, &definition_id, revision))
+            .await?;
+        Ok(lease)
+    }
+
     pub async fn publish(&self, request: PublishRequest) -> WorkflowResult<PublishedRevision> {
-        self.write(Class::Normal, move |db, _, now| {
+        let lease = self.definition_heads.begin_write(&request.definition_id)?;
+        self.write_retaining(Class::Normal, vec![lease], move |db, _, now| {
             definitions::publish(db, &request, now)
         })
         .await
@@ -254,7 +296,8 @@ impl WorkflowJournal {
         &self,
         request: DeleteDefinitionRequest,
     ) -> WorkflowResult<DeletedDefinition> {
-        self.write(Class::Normal, move |db, _, now| {
+        let lease = self.definition_heads.begin_write(&request.definition_id)?;
+        self.write_retaining(Class::Normal, vec![lease], move |db, _, now| {
             definitions::delete_definition(db, &request, now)
         })
         .await

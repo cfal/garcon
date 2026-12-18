@@ -26,6 +26,7 @@ import {
   hitsOutsideGraph,
   mockWorkflowAuthoring,
   mockWorkflowRun,
+  openLiveRunById,
   openNewWorkflow,
   openWorkspace,
   paintedGraph,
@@ -137,6 +138,7 @@ test('[fixture trace] WebKit keeps split panes independent and hides the graph o
     await page.locator(`[data-workspace-window-menu="${chatWindow}"] [data-workspace-window-tab-action="move-new-right"]`).click();
     await expect.poll(() => windowIdOf(page, graphId)).not.toBe(chatWindow);
     const graphWindow = await windowIdOf(page, graphId);
+    await selectTab(page, chatSurface);
     await expect(tabFor(page, chatSurface)).toHaveAttribute('aria-selected', 'true');
     await showSimulationPane(graphSurface);
     await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
@@ -183,11 +185,8 @@ test('[fixture run] WebKit hides a live run graph with its tab and on mobile pan
     await mockWorkflowAuthoring(page);
     await mockWorkflowRun(page);
     const chatSurface = await openWorkspace(page, integration);
-    const sidebar = page.locator('[data-workflow-sidebar]');
-    const toggle = sidebar.locator('button[aria-expanded]').first();
-    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-    await sidebar.locator(`[data-workflow-run-link="${LIVE_RUN_ID}"]`).click();
-    const runId = (await page.locator('[data-workflow-run-surface]').getAttribute('data-workflow-run-surface'))!;
+    bunExpect(await page.locator('[data-workflow-sidebar], [data-workflow-new], [data-workflow-from-files-open], [data-workflow-import], [data-workflow-run-link], [data-workflow-library-open]').count()).toBe(0);
+    const runId = await openLiveRunById(page, LIVE_RUN_ID);
     const run = runSurface(page, runId);
     await expect(run.locator('[data-workflow-stop]')).toBeVisible();
     await run.locator('[data-workflow-node="op-review-3"]').click();

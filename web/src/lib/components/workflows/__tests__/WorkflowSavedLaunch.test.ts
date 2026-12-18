@@ -15,7 +15,8 @@ import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures
 import { WorkflowIntentReceipt } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
 import { parseStartIntent } from '$lib/workflows/launch/workflow-launch.svelte.js';
 import { MemoryIntentReceiptStorage } from '$lib/workflows/__tests__/workflow-receipt-storage.js';
-import WorkflowPublishedLaunchTestHost from './WorkflowPublishedLaunchTestHost.svelte';
+import WorkflowLaunchDialogTestHost from './WorkflowLaunchDialogTestHost.svelte';
+import WorkflowSavedLaunchTestHost from './WorkflowSavedLaunchTestHost.svelte';
 
 const server = vi.hoisted(() => ({
 	previews: [] as WorkflowPreviewRequest[],
@@ -27,10 +28,11 @@ const server = vi.hoisted(() => ({
 vi.mock('$lib/api/workflows.js', () => ({
 	previewWorkflow: async (request: WorkflowPreviewRequest): Promise<WorkflowPreviewResponse> => {
 		server.previews.push(request);
-		const source = request.source as { published: { definitionId: string; revision: number } };
+		const published = 'published' in request.source ? request.source.published : null;
+		const revision = published?.revision ?? 0;
 		return {
-			previewDigest: `sha256:preview-${source.published.revision}`,
-			bundleDigest: `sha256:bundle-${source.published.revision}`,
+			previewDigest: `sha256:preview-${revision}`,
+			bundleDigest: `sha256:bundle-${revision}`,
 			inputsDigest: 'sha256:inputs',
 			semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
 			actions: [],
@@ -97,7 +99,7 @@ function folder(): HTMLInputElement {
 	return screen.getByRole('textbox', { name: 'Folder' }) as HTMLInputElement;
 }
 
-describe('published revision launch', () => {
+describe('saved launch', () => {
 	it('keeps unavailable recovered executor and agent values visible without substituting defaults', () => {
 		const storage = new MemoryIntentReceiptStorage();
 		const target = { executorId: 'missing-executor', projectPath: '/synthetic/recovery/', agentId: 'missing-agent' };
@@ -108,7 +110,7 @@ describe('published revision launch', () => {
 			confirmBypass: false,
 		}));
 		expect(claim.ok).toBe(true);
-		render(WorkflowPublishedLaunchTestHost, {
+		render(WorkflowSavedLaunchTestHost, {
 			receipt: receiptFor(storage), revision: 1, inputSchema: {}, onstarted: vi.fn(),
 		});
 
@@ -125,7 +127,7 @@ describe('published revision launch', () => {
 	});
 
 	it('keeps the folder and available agent on an executor change and otherwise selects the new default', async () => {
-		render(WorkflowPublishedLaunchTestHost, { receipt: receiptFor(), revision: 1, inputSchema: {}, onstarted: vi.fn() });
+		render(WorkflowSavedLaunchTestHost, { receipt: receiptFor(), revision: 1, inputSchema: {}, onstarted: vi.fn() });
 		const executor = screen.getByRole('combobox', { name: 'Executor' });
 		const agent = screen.getByRole('combobox', { name: 'Agent' });
 		const budget = screen.getByRole('spinbutton', { name: 'Launch budget' });
@@ -164,7 +166,7 @@ describe('published revision launch', () => {
 		const fetcher = vi.fn<typeof fetch>()
 			.mockReturnValueOnce(retired.promise).mockReturnValueOnce(current.promise);
 		vi.stubGlobal('fetch', fetcher);
-		render(WorkflowPublishedLaunchTestHost, {
+		render(WorkflowSavedLaunchTestHost, {
 			receipt: receiptFor(), revision: 1, inputSchema: {}, onstarted: vi.fn(),
 			targetContext: { catalog, executors },
 		});
@@ -211,7 +213,7 @@ describe('published revision launch', () => {
 		const receipt = receiptFor();
 		const onstarted = vi.fn();
 		const props = { receipt, revision: 1, inputSchema: { topic: 'text' as const }, onstarted };
-		const first = render(WorkflowPublishedLaunchTestHost, props);
+		const first = render(WorkflowSavedLaunchTestHost, props);
 		await previewAndStart();
 		await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('may already have created a run'));
 		expect(server.previews[0]).toMatchObject({
@@ -222,7 +224,7 @@ describe('published revision launch', () => {
 		expect(onstarted).not.toHaveBeenCalled();
 		first.unmount();
 
-		render(WorkflowPublishedLaunchTestHost, props);
+		render(WorkflowSavedLaunchTestHost, props);
 		expect(element('[data-workflow-start-uncertain]').dataset.workflowStartRecovery).toBe('blocked');
 		await previewAndStart('Retry start');
 		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-1' })));
@@ -239,7 +241,7 @@ describe('published revision launch', () => {
 		server.failures.push(new TypeError('Failed to fetch'));
 		const storage = new MemoryIntentReceiptStorage();
 		const onstarted = vi.fn();
-		const first = render(WorkflowPublishedLaunchTestHost, {
+		const first = render(WorkflowSavedLaunchTestHost, {
 			receipt: receiptFor(storage),
 			revision: 1,
 			inputSchema: { topic: 'text' as const },
@@ -250,7 +252,7 @@ describe('published revision launch', () => {
 		await waitFor(() => expect(document.querySelector('[data-workflow-start-uncertain]')).not.toBeNull());
 		first.unmount();
 
-		render(WorkflowPublishedLaunchTestHost, {
+		render(WorkflowSavedLaunchTestHost, {
 			receipt: receiptFor(storage),
 			revision: 1,
 			inputSchema: { topic: 'text' as const },
@@ -270,7 +272,7 @@ describe('published revision launch', () => {
 	it('blocks other inputs until the unknown start is explicitly discarded', async () => {
 		server.failures.push(new ApiError(409, 'Request was reused', 'IDEMPOTENCY_CONFLICT'));
 		const onstarted = vi.fn();
-		render(WorkflowPublishedLaunchTestHost, {
+		render(WorkflowSavedLaunchTestHost, {
 			receipt: receiptFor(),
 			revision: 1,
 			inputSchema: { topic: 'text' as const },
@@ -293,7 +295,7 @@ describe('published revision launch', () => {
 	it('does not send a start that this browser could not record', async () => {
 		const storage = new MemoryIntentReceiptStorage();
 		storage.refuseWrites = true;
-		render(WorkflowPublishedLaunchTestHost, {
+		render(WorkflowSavedLaunchTestHost, {
 			receipt: receiptFor(storage),
 			revision: 1,
 			inputSchema: { topic: 'text' as const },
@@ -314,12 +316,12 @@ describe('published revision launch', () => {
 			inputSchema: { topic: 'text' as const },
 			onstarted,
 		});
-		const first = render(WorkflowPublishedLaunchTestHost, props());
+		const first = render(WorkflowSavedLaunchTestHost, props());
 		await previewAndStart();
 		await waitFor(() => expect(document.querySelector('[data-workflow-start-uncertain]')).not.toBeNull());
 		first.unmount();
 
-		render(WorkflowPublishedLaunchTestHost, props());
+		render(WorkflowSavedLaunchTestHost, props());
 		await preview();
 		expect(element('[data-workflow-start-uncertain]').dataset.workflowStartRecovery).toBe('retry');
 		const otherView = receiptFor(storage);
@@ -340,7 +342,7 @@ describe('published revision launch', () => {
 	});
 
 	it('names a JSON input that contains null and keeps Preview disabled until it is valid', async () => {
-		render(WorkflowPublishedLaunchTestHost, {
+		render(WorkflowSavedLaunchTestHost, {
 			receipt: receiptFor(),
 			revision: 1,
 			inputSchema: { payload: 'json' as const },
@@ -353,5 +355,68 @@ describe('published revision launch', () => {
 		await fireEvent.input(payload, { target: { value: '{"items":[1]}' } });
 		expect(document.querySelector('[data-workflow-launch-input-invalid]')).toBeNull();
 		expect(screen.getByRole('button', { name: 'Preview' })).toHaveProperty('disabled', false);
+	});
+
+	it('uses saved launch titles without revision or publish wording', () => {
+		render(WorkflowSavedLaunchTestHost, { receipt: receiptFor(), revision: 2, inputSchema: {}, onstarted: vi.fn() });
+		expect(screen.getByRole('dialog', { name: 'Run Synthetic choice' })).toBeTruthy();
+		expect(element('[data-workflow-launch-context]').dataset.workflowLaunchContext).toBe('saved');
+		expect(document.querySelector('[role="dialog"]')?.textContent).not.toMatch(/revision|publish/i);
+	});
+
+	it('labels an earlier saved launch with explicit context and keeps the exact pinned revision', async () => {
+		const onstarted = vi.fn();
+		const onReceiptRequest = vi.fn();
+		render(WorkflowSavedLaunchTestHost, {
+			receipt: receiptFor(),
+			revision: 2,
+			inputSchema: { topic: 'text' as const },
+			earlier: true,
+			onstarted,
+			onReceiptRequest,
+		});
+		expect(onReceiptRequest).toHaveBeenCalledWith('definition-synthetic', 2);
+		expect(screen.getByRole('dialog', { name: 'Run an earlier save of Synthetic choice' })).toBeTruthy();
+		expect(element('[data-workflow-launch-context]').dataset.workflowLaunchContext).toBe('earlier');
+		expect(element('[data-workflow-launch-context]').textContent).toContain('earlier save');
+		expect(element('[data-workflow-launch-context]').textContent).toContain('latest save is not changed');
+		expect(screen.getByRole('button', { name: 'Start earlier save' })).toHaveProperty('disabled', true);
+		await previewAndStart('Start earlier save');
+		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-1' })));
+		expect(server.previews[0].source).toEqual({ published: { definitionId: 'definition-synthetic', revision: 2 } });
+		expect(server.starts[0].source).toEqual({ published: { definitionId: 'definition-synthetic', revision: 2 } });
+	});
+
+	it('titles run once launches for the selected save without a numeric revision', () => {
+		const once = {
+			target: { executorId: 'local', projectPath: '/synthetic/project', agentId: 'shell' },
+			inputs: { topic: 'Synthetic topic' },
+			maxLaunches: 1,
+			subject: 'example/project #42',
+		};
+		const first = render(WorkflowSavedLaunchTestHost, { receipt: receiptFor(), revision: 2, once, onstarted: vi.fn() });
+		expect(screen.getByRole('dialog', { name: 'Run Synthetic choice for example/project #42' })).toBeTruthy();
+		first.unmount();
+		render(WorkflowSavedLaunchTestHost, { receipt: receiptFor(), revision: 2, once, earlier: true, onstarted: vi.fn() });
+		expect(screen.getByRole('dialog', { name: 'Run an earlier save of Synthetic choice for example/project #42' })).toBeTruthy();
+	});
+
+	it('labels a draft launch as a live test with real effects and a draft-test run', async () => {
+		const onstarted = vi.fn();
+		render(WorkflowLaunchDialogTestHost, { receipt: receiptFor(), onstarted });
+		expect(screen.getByRole('dialog', { name: 'Test draft as a live run' })).toBeTruthy();
+		expect(element('[data-workflow-launch-context]').dataset.workflowLaunchContext).toBe('draft');
+		expect(element('[data-workflow-launch-context]').textContent).toContain('live test');
+		expect(element('[data-workflow-launch-context]').textContent).toContain('real effects');
+		expect(element('[data-workflow-launch-context]').textContent).toContain('draft-test run');
+		const start = screen.getByRole('button', { name: 'Start live test' });
+		expect(start).toHaveProperty('disabled', true);
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+		await waitFor(() => expect(document.querySelector('[data-workflow-preview-summary]')).not.toBeNull());
+		await waitFor(() => expect(start).toHaveProperty('disabled', false));
+		await fireEvent.click(start);
+		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-1' })));
+		expect(server.previews[0].source).toMatchObject({ draft: { bundle: { entry: 'main.py' } } });
+		expect(server.starts[0].source).toMatchObject({ draft: { bundle: { entry: 'main.py' } } });
 	});
 });

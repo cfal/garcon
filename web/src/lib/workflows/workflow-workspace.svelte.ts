@@ -32,9 +32,10 @@ import {
 	type WorkflowRunViewStorage,
 } from './runs/workflow-run-session.svelte.js';
 import { WorkflowRunReceipts, type WorkflowRunReceiptStorage } from './runs/workflow-run-receipts.js';
+import { WorkflowSaveHeads } from './triggers/workflow-save-heads.svelte.js';
 
 export interface WorkflowWorkspaceDeps
-	extends Omit<WorkflowDraftSessionDeps, 'editorSettings' | 'storage'> {
+	extends Omit<WorkflowDraftSessionDeps, 'editorSettings' | 'storage' | 'isCurrent' | 'onDefinitionSaved'> {
 	draftStorage: WorkflowDraftStorage;
 	runViewStorage: WorkflowRunViewStorage;
 	runReceiptStorage: WorkflowRunReceiptStorage;
@@ -53,6 +54,10 @@ export class WorkflowWorkspace {
 	ownerReady = $state(false);
 	storedDrafts = $state.raw<readonly { id: string; title: string; edited: boolean }[]>([]);
 	#owner: string | null = null;
+	#ownerEpoch = $state(0);
+	#saveEpoch = $state(0);
+	#destroyed = false;
+	#saveHeads = $state.raw(new WorkflowSaveHeads());
 	#pendingRestore: WorkflowSurfaceDescriptor[] = [];
 	#editorThemeId = $state<RendererThemeId>('standard-light');
 	#runListController: AbortController | null = null;
@@ -65,6 +70,31 @@ export class WorkflowWorkspace {
 
 	constructor(private readonly deps: WorkflowWorkspaceDeps) {
 		this.#receipts = new WorkflowRunReceipts(deps.runReceiptStorage, () => this.#owner);
+	}
+
+	get ownerEpoch(): number {
+		return this.#ownerEpoch;
+	}
+
+	get saveEpoch(): number {
+		return this.#saveEpoch;
+	}
+
+	get saveHeads(): WorkflowSaveHeads {
+		return this.#saveHeads;
+	}
+
+	invalidateDefinitionCatalog(): void {
+		if (this.#destroyed || !this.ownerReady) return;
+		this.#saveHeads.invalidate();
+		this.#saveEpoch += 1;
+	}
+
+	noteDefinitionSaved(definition: WorkflowDefinition): void {
+		if (this.#destroyed || !this.ownerReady) return;
+		this.#saveEpoch += 1;
+		this.#saveHeads.prime([definition]);
+		void this.#saveHeads.refresh(definition.definitionId);
 	}
 
 	publishedStartReceipt(definitionId: string, revision: number): WorkflowStartReceipt {
@@ -81,7 +111,7 @@ export class WorkflowWorkspace {
 	}
 
 	refreshStoredDrafts(): void {
-		if (!this.ownerReady) return;
+		if (this.#destroyed || !this.ownerReady) return;
 		const active = this.drafts;
 		this.storedDrafts = (this.deps.draftStorage.listIds?.() ?? []).flatMap((id) => {
 			if (active[id]) return [];
@@ -93,19 +123,21 @@ export class WorkflowWorkspace {
 	}
 
 	openDraft(draftId: string): WorkflowDraftSession | null {
+		if (this.#destroyed || !this.ownerReady) return null;
 		const existing = this.draft(draftId);
 		if (existing) return existing;
-		const record = this.ownerReady ? this.deps.draftStorage.read(draftId) : null;
+		const record = this.deps.draftStorage.read(draftId);
 		if (!record || record.ownerKey !== this.#owner) return null;
 		return this.#createDraftSession(record, record);
 	}
 
 	duplicateDraft(draftId: string): WorkflowDraftSession | null {
+		if (this.#destroyed || !this.ownerReady) return null;
 		const active = this.draft(draftId);
 		if (active) {
 			return active.canCheck ? this.#createBundleDraft(active.bundle, active.displayName, null, active.scenario.snapshot()) : null;
 		}
-		const record = this.ownerReady ? this.deps.draftStorage.read(draftId) : null;
+		const record = this.deps.draftStorage.read(draftId);
 		if (!record || record.ownerKey !== this.#owner) return null;
 		const copy = this.#createDraftSession({ ...record, draftId: createRandomId(), published: null });
 		copy.persistNow();
@@ -113,7 +145,7 @@ export class WorkflowWorkspace {
 	}
 
 	removeClosedDraft(draftId: string): boolean {
-		if (!this.ownerReady || this.draft(draftId)) return false;
+		if (this.#destroyed || !this.ownerReady || this.draft(draftId)) return false;
 		const record = this.deps.draftStorage.read(draftId);
 		if (!record || record.ownerKey !== this.#owner) return false;
 		this.deps.draftStorage.remove(draftId);
@@ -132,6 +164,7 @@ export class WorkflowWorkspace {
 	}
 
 	createDraft(template: WorkflowTemplate = WORKFLOW_TEMPLATES[0]): WorkflowDraftSession {
+		this.#requireOwner();
 		return this.#createBundleDraft(template.bundle, '', null, template.scenario);
 	}
 
@@ -141,6 +174,7 @@ export class WorkflowWorkspace {
 		entry: string;
 		helpers: readonly string[];
 	}): WorkflowDraftSession {
+		this.#requireOwner();
 		const session = this.#createDraftSession({
 			version: 1,
 			draftId: createRandomId(),
@@ -163,16 +197,50 @@ export class WorkflowWorkspace {
 		return session;
 	}
 
-	createDraftFromDefinition(definition: WorkflowDefinition, bundle: WorkflowBundle): WorkflowDraftSession {
-		return this.#createBundleDraft(bundle, definition.name, {
-			definitionId: definition.definitionId,
-			revision: definition.revision,
-			bundleDigest: definition.bundleDigest,
-		});
+	createDraftFromDefinition(
+		definition: WorkflowDefinition,
+		bundle: WorkflowBundle,
+		asCopy = false,
+	): WorkflowDraftSession {
+		this.#requireOwner();
+		return this.#createBundleDraft(
+			bundle,
+			definition.name,
+			asCopy
+				? null
+				: {
+						definitionId: definition.definitionId,
+						revision: definition.revision,
+						bundleDigest: definition.bundleDigest,
+					},
+		);
+	}
+
+	createRestoreDraft(latest: WorkflowDefinition, earlierBundle: WorkflowBundle): WorkflowDraftSession {
+		this.#requireOwner();
+		const content = earlierBundle.files[earlierBundle.entry] ?? '';
+		return this.#createBundleDraft(
+			earlierBundle,
+			latest.name,
+			{
+				definitionId: latest.definitionId,
+				revision: latest.revision,
+				bundleDigest: latest.bundleDigest,
+			},
+			undefined,
+			content === '' ? '\n' : '',
+		);
 	}
 
 	importDraft(bundle: WorkflowBundle): WorkflowDraftSession {
+		this.#requireOwner();
 		return this.#createBundleDraft(bundle, '', null);
+	}
+
+	#requireOwner(): void {
+		if (this.#destroyed || !this.ownerReady || this.#owner === null) {
+			throw new Error('Workflow workspace owner is not ready.');
+		}
 	}
 
 	#createBundleDraft(
@@ -180,6 +248,7 @@ export class WorkflowWorkspace {
 		title: string,
 		published: PersistedWorkflowDraft['published'],
 		scenario: PersistedWorkflowDraft['scenario'] = { presetId: null, inputs: {}, fixtures: [] },
+		baseline?: string,
 	): WorkflowDraftSession {
 		const content = bundle.files[bundle.entry] ?? '';
 		const helpers = { ...bundle.files };
@@ -193,7 +262,7 @@ export class WorkflowWorkspace {
 			semanticsVersion: bundle.semanticsVersion,
 			helpers,
 			content,
-			baseline: content,
+			baseline: baseline ?? content,
 			scenario,
 			trace: { view: 'graph', selectedId: null, camera: null },
 			pane: 'source',
@@ -205,17 +274,62 @@ export class WorkflowWorkspace {
 		return session;
 	}
 
-	setOwner(ownerKey: string | null): void {
-		if (ownerKey === null || ownerKey === this.#owner) return;
-		if (this.#owner !== null) this.#purge();
-		this.#owner = ownerKey;
-		this.ownerReady = true;
+	setOwner(ownerKey: string | null, options: { verifiedLogout?: boolean } = {}): void {
+		if (this.#destroyed) return;
+		if (ownerKey !== null) {
+			if (ownerKey === this.#owner) {
+				if (this.ownerReady) return;
+				this.ownerReady = true;
+				this.#ownerEpoch += 1;
+				this.#saveHeads.invalidate();
+				this.#saveEpoch += 1;
+				this.#restorePending();
+				return;
+			}
+			if (this.#owner !== null) this.#purge();
+			this.#owner = ownerKey;
+			this.ownerReady = true;
+			this.#ownerEpoch += 1;
+			this.#resetSaveHeads();
+			this.#saveEpoch += 1;
+			this.#restorePending();
+			return;
+		}
+		if (options.verifiedLogout) {
+			this.#owner = null;
+			this.ownerReady = false;
+			this.#ownerEpoch += 1;
+			this.#purge();
+			this.#resetSaveHeads();
+			this.#saveEpoch += 1;
+			return;
+		}
+		if (!this.ownerReady) return;
+		this.ownerReady = false;
+		this.#ownerEpoch += 1;
+		this.#fenceTransientLoss();
+	}
+
+	#restorePending(): void {
 		const pending = this.#pendingRestore;
 		this.#pendingRestore = [];
-		this.restoreSurfaces(pending);
+		if (pending.length > 0) this.restoreSurfaces(pending);
+	}
+
+	#fenceTransientLoss(): void {
+		this.#runListController?.abort();
+		this.#runListController = null;
+		this.runListLoading = false;
+	}
+
+	#resetSaveHeads(): void {
+		const previous = this.#saveHeads;
+		this.#saveHeads = new WorkflowSaveHeads();
+		previous.dispose();
 	}
 
 	restoreSurfaces(surfaces: readonly WorkflowSurfaceDescriptor[]): void {
+		if (this.#destroyed) return;
 		if (!this.ownerReady) {
 			this.#pendingRestore.push(...surfaces);
 			return;
@@ -264,6 +378,7 @@ export class WorkflowWorkspace {
 	}
 
 	captureDraftClose(draftId: string) {
+		if (this.#destroyed) return null;
 		const draft = this.draft(draftId);
 		if (!draft) return null;
 		const snapshot = JSON.stringify(draft.record());
@@ -302,6 +417,7 @@ export class WorkflowWorkspace {
 	}
 
 	showOlderRuns(): Promise<void> {
+		if (this.#destroyed || !this.ownerReady) return Promise.resolve();
 		const cursor = this.#olderRunsCursor;
 		if (!this.hasOlderRuns || cursor === null) return Promise.resolve();
 		this.#runPageStarts = [...this.#runPageStarts, cursor];
@@ -309,18 +425,19 @@ export class WorkflowWorkspace {
 	}
 
 	showNewerRuns(): Promise<void> {
-		if (!this.hasNewerRuns) return Promise.resolve();
+		if (this.#destroyed || !this.ownerReady || !this.hasNewerRuns) return Promise.resolve();
 		this.#runPageStarts = this.#runPageStarts.slice(0, -1);
 		return this.refreshRunList();
 	}
 
 	showLatestRuns(): Promise<void> {
+		if (this.#destroyed || !this.ownerReady) return Promise.resolve();
 		if (this.#runPageStarts.length > 1) this.#runPageStarts = [undefined];
 		return this.refreshRunList();
 	}
 
 	setRunOrigin(origin: WorkflowRunOriginKind | undefined): Promise<void> {
-		if (origin === this.runOrigin) return Promise.resolve();
+		if (this.#destroyed || !this.ownerReady || origin === this.runOrigin) return Promise.resolve();
 		this.runOrigin = origin;
 		this.runList = [];
 		this.runListError = null;
@@ -331,20 +448,37 @@ export class WorkflowWorkspace {
 	}
 
 	async refreshRunList(): Promise<void> {
+		if (this.#destroyed || !this.ownerReady) return;
 		this.#runListController?.abort();
 		const controller = new AbortController();
 		this.#runListController = controller;
 		const starts = this.#runPageStarts;
+		const ownerEpoch = this.#ownerEpoch;
+		const owner = this.#owner;
 		this.runListLoading = true;
 		try {
 			const page = await this.deps.listRuns(starts.at(-1), controller.signal, this.runOrigin);
-			if (controller.signal.aborted || starts !== this.#runPageStarts) return;
+			if (
+				this.#destroyed ||
+				controller.signal.aborted ||
+				starts !== this.#runPageStarts ||
+				ownerEpoch !== this.#ownerEpoch ||
+				owner !== this.#owner ||
+				!this.ownerReady
+			) return;
 			this.runList = page.runs.filter((run) => !run.archived);
 			this.#olderRunsCursor = page.nextCursor ?? null;
 			this.#shownRunPageStarts = starts;
 			this.runListError = null;
 		} catch (error) {
-			if (controller.signal.aborted || isAbortError(error)) return;
+			if (
+				this.#destroyed ||
+				controller.signal.aborted ||
+				isAbortError(error) ||
+				ownerEpoch !== this.#ownerEpoch ||
+				owner !== this.#owner ||
+				!this.ownerReady
+			) return;
 			this.runListError = error instanceof Error ? error.message : String(error);
 		} finally {
 			if (this.#runListController === controller) {
@@ -356,12 +490,15 @@ export class WorkflowWorkspace {
 
 	#purge(): void {
 		this.#runListController?.abort();
+		this.#runListController = null;
 		for (const session of Object.values(this.drafts)) session.dispose();
 		for (const session of Object.values(this.runs)) session.dispose();
 		this.drafts = {};
 		this.storedDrafts = [];
 		this.runs = {};
 		this.runList = [];
+		this.runListError = null;
+		this.runListLoading = false;
 		this.runOrigin = undefined;
 		this.#runPageStarts = [undefined];
 		this.#shownRunPageStarts = null;
@@ -381,7 +518,10 @@ export class WorkflowWorkspace {
 	}
 
 	suspendRequests(): void {
+		if (this.#destroyed) return;
 		this.#runListController?.abort();
+		this.#runListController = null;
+		this.runListLoading = false;
 		for (const session of Object.values(this.drafts)) {
 			session.validation.suspend();
 			session.simulation.cancel();
@@ -389,19 +529,29 @@ export class WorkflowWorkspace {
 	}
 
 	resumeRequests(): void {
+		if (this.#destroyed) return;
 		for (const session of Object.values(this.drafts)) session.validation.resume();
+		this.invalidateDefinitionCatalog();
 	}
 
 	persistAll(): void {
+		if (this.#destroyed) return;
 		for (const session of Object.values(this.drafts)) session.persistNow();
 	}
 
 	destroy(): void {
+		if (this.#destroyed) return;
+		this.#destroyed = true;
+		this.ownerReady = false;
 		this.#runListController?.abort();
+		this.#runListController = null;
+		this.runListLoading = false;
 		for (const session of Object.values(this.drafts)) session.dispose();
 		for (const session of Object.values(this.runs)) session.dispose();
 		this.drafts = {};
 		this.runs = {};
+		this.#pendingRestore = [];
+		this.#saveHeads.dispose();
 	}
 
 	#createDraftSession(record: PersistedWorkflowDraft, lastSaved: PersistedWorkflowDraft | null = null): WorkflowDraftSession {
@@ -411,15 +561,30 @@ export class WorkflowWorkspace {
 	}
 
 	#newDraftSession(record: PersistedWorkflowDraft, lastSaved: PersistedWorkflowDraft | null): WorkflowDraftSession {
-		return new WorkflowDraftSession(record, {
+		const owner = this.#owner;
+		let session: WorkflowDraftSession | null = null;
+		const isCurrent = () =>
+			!this.#destroyed &&
+			this.ownerReady &&
+			this.#owner === owner &&
+			session !== null &&
+			this.drafts[record.draftId] === session;
+		session = new WorkflowDraftSession(record, {
 			...this.deps,
 			storage: this.deps.draftStorage,
 			editorSettings: () => this.#editorSettings(),
+			isCurrent,
+			onDefinitionSaved: (definition) => {
+				if (!isCurrent()) return;
+				this.noteDefinitionSaved(definition);
+			},
 		}, lastSaved);
+		return session;
 	}
 
 	#newRunSession(runId: string): WorkflowRunSession {
-		return new WorkflowRunSession(
+		let session: WorkflowRunSession | null = null;
+		session = new WorkflowRunSession(
 			runId,
 			this.deps.runApi,
 			this.deps.runViewStorage,
@@ -427,8 +592,20 @@ export class WorkflowWorkspace {
 				loadEditorRuntime: this.deps.loadEditorRuntime,
 				editorSettings: () => this.#editorSettings(),
 			},
-			{ receipts: this.#receipts, onRunCommitted: (run) => this.#applyCommittedRun(run) },
+			{
+				receipts: this.#receipts,
+				onRunCommitted: (run) => {
+					if (
+						this.#destroyed ||
+						!this.ownerReady ||
+						session === null ||
+						this.runs[runId] !== session
+					) return;
+					this.#applyCommittedRun(run);
+				},
+			},
 		);
+		return session;
 	}
 
 	#applyCommittedRun(run: WorkflowRun): void {

@@ -15,6 +15,7 @@ import {
   mockWorkflowRun,
   openLiveRun,
   openNewWorkflow,
+  openWorkflowLibrary,
   openWorkspace,
   runSurface,
   selectTab,
@@ -62,7 +63,8 @@ workflow(name=${JSON.stringify(name)}, run=run)
   const posted = (path: string) => page.waitForResponse(response =>
     response.request().method() === 'POST' && new URL(response.url()).pathname === path);
 
-  await page.locator('[data-workflow-from-files-open]').click();
+  const library = await openWorkflowLibrary(page);
+  await library.locator('[data-workflow-from-files-open]').click();
   const files = page.locator('[data-workflow-from-files]');
   await files.getByRole('combobox', { name: 'Executor', exact: true }).selectOption(executorId);
   await files.getByLabel('Folder', { exact: true }).fill(projectPath);
@@ -151,6 +153,7 @@ export async function reloadRestoresVisibleSources(page: Page, integration: Inte
   await moveActiveTab(page, chatWindow, 'move-new-right');
   await expect.poll(() => windowIdOf(page, draftId)).not.toBe(chatWindow);
   const workflowWindow = await windowIdOf(page, draftId);
+  await selectTab(page, chatSurface);
   await expect(sourceContent(draft)).toBeVisible();
   await typeIntoSource(page, draft, '\n# synthetic reload marker');
   await waitForStoredText(page, 'synthetic reload marker');
@@ -196,6 +199,7 @@ export async function fullscreenDetachesAndRestoresSource(page: Page, integratio
   await moveActiveTab(page, chatWindow, 'move-new-right');
   await expect.poll(() => windowIdOf(page, draftId)).not.toBe(chatWindow);
   const draftWindow = await windowIdOf(page, draftId);
+  await selectTab(page, chatSurface);
   await expect(tabFor(page, chatSurface)).toHaveAttribute('aria-selected', 'true');
   await expect(sourceContent(draft)).toBeVisible();
   await typeIntoSource(page, draft, '\n# before another pane is fullscreen');

@@ -35,6 +35,12 @@ const server = Bun.serve({
     if (path === '/api/v1/path') {
       return new Response(process.env.PATH ?? '', { headers: { 'Content-Type': 'text/plain' } });
     }
+    if (path === '/api/v1/workflow-live') {
+      return Response.json({
+        live: process.env.GARCON_WORKFLOW_LIVE ?? null,
+        automatic: process.env.GARCON_WORKFLOW_AUTOMATIC ?? null,
+      });
+    }
     if (path === '/api/v1/days') {
       return Response.json({ since: url.searchParams.get('since'), today: new Date().toISOString().slice(0, 10) });
     }

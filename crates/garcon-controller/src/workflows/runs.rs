@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
+use garcon_base::reference_retention::ReferenceLease;
 use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
@@ -416,6 +417,26 @@ impl WorkflowRunService {
             .await
             .map_err(store_error)?
             .map(|started| started.run_id))
+    }
+
+    pub(crate) async fn retain_definition_head(
+        &self,
+        definition_id: String,
+        revision: u32,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<ReferenceLease> {
+        if signal.is_cancelled() {
+            return Err(conflict("Workflow trigger admission was cancelled.").into());
+        }
+        let lease = self
+            .journal
+            .retain_definition_head(definition_id, revision)
+            .await
+            .map_err(store_error)?;
+        if signal.is_cancelled() {
+            return Err(conflict("Workflow trigger admission was cancelled.").into());
+        }
+        Ok(lease)
     }
 
     pub(crate) async fn preview_triggered(

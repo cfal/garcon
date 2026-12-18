@@ -290,6 +290,7 @@
 		onShowScheduledPrompts={() => {}}
 		onShowPreambles={() => {}}
 		onShowSnippets={() => {}}
+		onShowWorkflows={() => {}}
 		onShowUsage={() => {}}
 		onShowSettings={() => {}}
 		newWindowEdges={workspaceSplitAdmissions()}

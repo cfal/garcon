@@ -40,6 +40,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import { appPath } from '$lib/deployment/paths';
 	import { workflowRunHref } from '$lib/workflows/runs/workflow-run-link.js';
+	import WorkflowScheduleReview from '$lib/components/workflows/WorkflowScheduleReview.svelte';
 
 	interface Props {
 		scheduledPrompt: ScheduledPrompt;
@@ -283,10 +284,16 @@
 			</span>
 		{:else if workflowTarget}
 			<span class="truncate" data-slot="scheduled-prompt-target">
-				{m.workflow_schedule_target({ revision: workflowTarget.revision, count: workflowTarget.remainingFirings })}
+				{m.workflow_schedule_target({ count: workflowTarget.remainingFirings })}
 			</span>
 		{/if}
 	</div>
+
+	{#if workflowTarget}
+		<div class="mt-2">
+			<WorkflowScheduleReview scheduleId={scheduledPrompt.id} />
+		</div>
+	{/if}
 
 	{#if newChatTarget}
 		<div class="mt-2 flex flex-wrap items-center gap-1.5">

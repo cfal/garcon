@@ -1,0 +1,590 @@
+{
+  "name": "workflow-save-and-consent",
+  "description": "Deterministic workflow saves, lost-reply retry, stale head refusal, immutable history and earlier bundles, pinned schedule creation, distinct update preview, schedule update conflicts and reapproval, restart and disk state.",
+  "server": {
+    "workflowLive": "automatic",
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}"
+    }
+  },
+  "steps": [
+    {
+      "name": "publish-save-1",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/workflows/definitions/publish",
+        "json": {
+          "requestId": "synthetic-workflow-save-1",
+          "definitionId": "11111111-1111-4111-8111-111111111111",
+          "name": "Synthetic workflow",
+          "bundle": {
+            "entry": "main.py",
+            "semanticsVersion": "garcon-workflows/3 monty-1.7.0",
+            "files": {
+              "main.py": "async def run(wf, inputs):\n    return inputs[\"text\"]\nworkflow(name=\"Synthetic workflow\", inputs={\"text\": \"text\"}, run=run)\n"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "publish-save-1-retry",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/workflows/definitions/publish",
+        "json": {
+          "requestId": "synthetic-workflow-save-1",
+          "definitionId": "11111111-1111-4111-8111-111111111111",
+          "name": "Synthetic workflow",
+          "bundle": {
+            "entry": "main.py",
+            "semanticsVersion": "garcon-workflows/3 monty-1.7.0",
+            "files": {
+              "main.py": "async def run(wf, inputs):\n    return inputs[\"text\"]\nworkflow(name=\"Synthetic workflow\", inputs={\"text\": \"text\"}, run=run)\n"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "create-preview-rev1",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/scheduled-prompts/workflows/preview",
+        "json": {
+          "definitionId": "11111111-1111-4111-8111-111111111111",
+          "revision": 1,
+          "target": {
+            "executorId": "local",
+            "projectPath": "{{projectDir}}",
+            "agentId": "shell"
+          },
+          "inputs": {
+            "text": "Synthetic scheduled input"
+          },
+          "budget": {
+            "maxLaunches": 1
+          },
+          "schedule": {
+            "type": "recurring",
+            "firstRunAtUtc": "2999-01-01T00:00:00.000Z",
+            "intervalMinutes": 1440,
+            "endAtUtc": "2999-01-31T00:00:00.000Z"
+          },
+          "maxFirings": 2,
+          "name": "Synthetic schedule"
+        }
+      }
+    },
+    {
+      "name": "create-schedule",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/scheduled-prompts/workflows",
+        "json": {
+          "expectedRevision": 0,
+          "configDigest": "{{create-preview-rev1.body.configDigest}}",
+          "config": {
+            "definitionId": "11111111-1111-4111-8111-111111111111",
+            "revision": 1,
+            "target": {
+              "executorId": "local",
+              "projectPath": "{{projectDir}}",
+              "agentId": "shell"
+            },
+            "inputs": {
+              "text": "Synthetic scheduled input"
+            },
+            "budget": {
+              "maxLaunches": 1
+            },
+            "schedule": {
+              "type": "recurring",
+              "firstRunAtUtc": "2999-01-01T00:00:00.000Z",
+              "intervalMinutes": 1440,
+              "endAtUtc": "2999-01-31T00:00:00.000Z"
+            },
+            "maxFirings": 2,
+            "name": "Synthetic schedule"
+          }
+        }
+      }
+    },
+    {
+      "name": "schedule-after-create",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/scheduled-prompts"
+      }
+    },
+    {
+      "name": "publish-save-2",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/workflows/definitions/publish",
+        "json": {
+          "requestId": "synthetic-workflow-save-2",
+          "definitionId": "11111111-1111-4111-8111-111111111111",
+          "expectedRevision": 1,
+          "name": "Synthetic workflow updated",
+          "bundle": {
+            "entry": "main.py",
+            "semanticsVersion": "garcon-workflows/3 monty-1.7.0",
+            "files": {
+              "main.py": "async def run(wf, inputs):\n    return \"Synthetic second result\"\nworkflow(name=\"Synthetic workflow\", inputs={\"text\": \"text\"}, run=run)\n"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "publish-stale-head",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/workflows/definitions/publish",
+        "json": {
+          "requestId": "synthetic-workflow-save-stale",
+          "definitionId": "11111111-1111-4111-8111-111111111111",
+          "expectedRevision": 1,
+          "name": "Synthetic stale workflow",
+          "bundle": {
+            "entry": "main.py",
+            "semanticsVersion": "garcon-workflows/3 monty-1.7.0",
+            "files": {
+              "main.py": "async def run(wf, inputs):\n    return \"Synthetic stale result\"\nworkflow(name=\"Synthetic workflow\", inputs={\"text\": \"text\"}, run=run)\n"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "definitions-list",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/definitions"
+      }
+    },
+    {
+      "name": "definition-history",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/definitions/detail?id=11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "earlier-bundle",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/bundles?digest={{publish-save-1.body.bundleDigest}}"
+      }
+    },
+    {
+      "name": "schedule-still-pinned",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/scheduled-prompts"
+      }
+    },
+    {
+      "name": "update-preview-unknown-schedule",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/scheduled-prompts/workflows/update-preview",
+        "json": {
+          "id": "22222222-2222-4222-8222-222222222222",
+          "expectedRevision": 1,
+          "expectedWorkflowRevision": 1,
+          "config": {
+            "definitionId": "11111111-1111-4111-8111-111111111111",
+            "revision": 2,
+            "target": {
+              "executorId": "local",
+              "projectPath": "{{projectDir}}",
+              "agentId": "shell"
+            },
+            "inputs": {
+              "text": "Updated synthetic input"
+            },
+            "budget": {
+              "maxLaunches": 2
+            },
+            "schedule": {
+              "type": "recurring",
+              "firstRunAtUtc": "2999-01-01T00:00:00.000Z",
+              "intervalMinutes": 1440,
+              "endAtUtc": "2999-01-31T00:00:00.000Z"
+            },
+            "maxFirings": 2,
+            "name": "Synthetic schedule"
+          }
+        }
+      }
+    },
+    {
+      "name": "update-preview-stale-collection",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/scheduled-prompts/workflows/update-preview",
+        "json": {
+          "id": "{{create-schedule.body.scheduledPrompt.id}}",
+          "expectedRevision": 0,
+          "expectedWorkflowRevision": 1,
+          "config": {
+            "definitionId": "11111111-1111-4111-8111-111111111111",
+            "revision": 2,
+            "target": {
+              "executorId": "local",
+              "projectPath": "{{projectDir}}",
+              "agentId": "shell"
+            },
+            "inputs": {
+              "text": "Updated synthetic input"
+            },
+            "budget": {
+              "maxLaunches": 2
+            },
+            "schedule": {
+              "type": "recurring",
+              "firstRunAtUtc": "2999-01-01T00:00:00.000Z",
+              "intervalMinutes": 1440,
+              "endAtUtc": "2999-01-31T00:00:00.000Z"
+            },
+            "maxFirings": 2,
+            "name": "Synthetic schedule"
+          }
+        }
+      }
+    },
+    {
+      "name": "update-preview-stale-workflow",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/scheduled-prompts/workflows/update-preview",
+        "json": {
+          "id": "{{create-schedule.body.scheduledPrompt.id}}",
+          "expectedRevision": 1,
+          "expectedWorkflowRevision": 2,
+          "config": {
+            "definitionId": "11111111-1111-4111-8111-111111111111",
+            "revision": 2,
+            "target": {
+              "executorId": "local",
+              "projectPath": "{{projectDir}}",
+              "agentId": "shell"
+            },
+            "inputs": {
+              "text": "Updated synthetic input"
+            },
+            "budget": {
+              "maxLaunches": 2
+            },
+            "schedule": {
+              "type": "recurring",
+              "firstRunAtUtc": "2999-01-01T00:00:00.000Z",
+              "intervalMinutes": 1440,
+              "endAtUtc": "2999-01-31T00:00:00.000Z"
+            },
+            "maxFirings": 2,
+            "name": "Synthetic schedule"
+          }
+        }
+      }
+    },
+    {
+      "name": "update-preview-changed-cadence",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/scheduled-prompts/workflows/update-preview",
+        "json": {
+          "id": "{{create-schedule.body.scheduledPrompt.id}}",
+          "expectedRevision": 1,
+          "expectedWorkflowRevision": 1,
+          "config": {
+            "definitionId": "11111111-1111-4111-8111-111111111111",
+            "revision": 2,
+            "target": {
+              "executorId": "local",
+              "projectPath": "{{projectDir}}",
+              "agentId": "shell"
+            },
+            "inputs": {
+              "text": "Updated synthetic input"
+            },
+            "budget": {
+              "maxLaunches": 2
+            },
+            "schedule": {
+              "type": "recurring",
+              "firstRunAtUtc": "2999-01-02T00:00:00.000Z",
+              "intervalMinutes": 1440,
+              "endAtUtc": "2999-01-31T00:00:00.000Z"
+            },
+            "maxFirings": 2,
+            "name": "Synthetic schedule"
+          }
+        }
+      }
+    },
+    {
+      "name": "update-preview-changed-firings",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/scheduled-prompts/workflows/update-preview",
+        "json": {
+          "id": "{{create-schedule.body.scheduledPrompt.id}}",
+          "expectedRevision": 1,
+          "expectedWorkflowRevision": 1,
+          "config": {
+            "definitionId": "11111111-1111-4111-8111-111111111111",
+            "revision": 2,
+            "target": {
+              "executorId": "local",
+              "projectPath": "{{projectDir}}",
+              "agentId": "shell"
+            },
+            "inputs": {
+              "text": "Updated synthetic input"
+            },
+            "budget": {
+              "maxLaunches": 2
+            },
+            "schedule": {
+              "type": "recurring",
+              "firstRunAtUtc": "2999-01-01T00:00:00.000Z",
+              "intervalMinutes": 1440,
+              "endAtUtc": "2999-01-31T00:00:00.000Z"
+            },
+            "maxFirings": 3,
+            "name": "Synthetic schedule"
+          }
+        }
+      }
+    },
+    {
+      "name": "update-preview-success",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/scheduled-prompts/workflows/update-preview",
+        "json": {
+          "id": "{{create-schedule.body.scheduledPrompt.id}}",
+          "expectedRevision": 1,
+          "expectedWorkflowRevision": 1,
+          "config": {
+            "definitionId": "11111111-1111-4111-8111-111111111111",
+            "revision": 2,
+            "target": {
+              "executorId": "local",
+              "projectPath": "{{projectDir}}",
+              "agentId": "shell"
+            },
+            "inputs": {
+              "text": "Updated synthetic input"
+            },
+            "budget": {
+              "maxLaunches": 2
+            },
+            "schedule": {
+              "type": "recurring",
+              "firstRunAtUtc": "2999-01-01T00:00:00.000Z",
+              "intervalMinutes": 1440,
+              "endAtUtc": "2999-01-31T00:00:00.000Z"
+            },
+            "maxFirings": 2,
+            "name": "Synthetic schedule"
+          }
+        }
+      }
+    },
+    {
+      "name": "update-reuse-create-digest",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/scheduled-prompts/workflows",
+        "json": {
+          "id": "{{create-schedule.body.scheduledPrompt.id}}",
+          "expectedRevision": 1,
+          "expectedWorkflowRevision": 1,
+          "configDigest": "{{create-preview-rev1.body.configDigest}}",
+          "config": {
+            "definitionId": "11111111-1111-4111-8111-111111111111",
+            "revision": 2,
+            "target": {
+              "executorId": "local",
+              "projectPath": "{{projectDir}}",
+              "agentId": "shell"
+            },
+            "inputs": {
+              "text": "Updated synthetic input"
+            },
+            "budget": {
+              "maxLaunches": 2
+            },
+            "schedule": {
+              "type": "recurring",
+              "firstRunAtUtc": "2999-01-01T00:00:00.000Z",
+              "intervalMinutes": 1440,
+              "endAtUtc": "2999-01-31T00:00:00.000Z"
+            },
+            "maxFirings": 2,
+            "name": "Synthetic schedule"
+          }
+        }
+      }
+    },
+    {
+      "name": "update-stale-collection",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/scheduled-prompts/workflows",
+        "json": {
+          "id": "{{create-schedule.body.scheduledPrompt.id}}",
+          "expectedRevision": 0,
+          "expectedWorkflowRevision": 1,
+          "configDigest": "{{update-preview-success.body.configDigest}}",
+          "config": {
+            "definitionId": "11111111-1111-4111-8111-111111111111",
+            "revision": 2,
+            "target": {
+              "executorId": "local",
+              "projectPath": "{{projectDir}}",
+              "agentId": "shell"
+            },
+            "inputs": {
+              "text": "Updated synthetic input"
+            },
+            "budget": {
+              "maxLaunches": 2
+            },
+            "schedule": {
+              "type": "recurring",
+              "firstRunAtUtc": "2999-01-01T00:00:00.000Z",
+              "intervalMinutes": 1440,
+              "endAtUtc": "2999-01-31T00:00:00.000Z"
+            },
+            "maxFirings": 2,
+            "name": "Synthetic schedule"
+          }
+        }
+      }
+    },
+    {
+      "name": "update-stale-workflow",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/scheduled-prompts/workflows",
+        "json": {
+          "id": "{{create-schedule.body.scheduledPrompt.id}}",
+          "expectedRevision": 1,
+          "expectedWorkflowRevision": 2,
+          "configDigest": "{{update-preview-success.body.configDigest}}",
+          "config": {
+            "definitionId": "11111111-1111-4111-8111-111111111111",
+            "revision": 2,
+            "target": {
+              "executorId": "local",
+              "projectPath": "{{projectDir}}",
+              "agentId": "shell"
+            },
+            "inputs": {
+              "text": "Updated synthetic input"
+            },
+            "budget": {
+              "maxLaunches": 2
+            },
+            "schedule": {
+              "type": "recurring",
+              "firstRunAtUtc": "2999-01-01T00:00:00.000Z",
+              "intervalMinutes": 1440,
+              "endAtUtc": "2999-01-31T00:00:00.000Z"
+            },
+            "maxFirings": 2,
+            "name": "Synthetic schedule"
+          }
+        }
+      }
+    },
+    {
+      "name": "schedule-after-refusals",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/scheduled-prompts"
+      }
+    },
+    {
+      "name": "update-schedule",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/scheduled-prompts/workflows",
+        "json": {
+          "id": "{{create-schedule.body.scheduledPrompt.id}}",
+          "expectedRevision": 1,
+          "expectedWorkflowRevision": 1,
+          "configDigest": "{{update-preview-success.body.configDigest}}",
+          "config": {
+            "definitionId": "11111111-1111-4111-8111-111111111111",
+            "revision": 2,
+            "target": {
+              "executorId": "local",
+              "projectPath": "{{projectDir}}",
+              "agentId": "shell"
+            },
+            "inputs": {
+              "text": "Updated synthetic input"
+            },
+            "budget": {
+              "maxLaunches": 2
+            },
+            "schedule": {
+              "type": "recurring",
+              "firstRunAtUtc": "2999-01-01T00:00:00.000Z",
+              "intervalMinutes": 1440,
+              "endAtUtc": "2999-01-31T00:00:00.000Z"
+            },
+            "maxFirings": 2,
+            "name": "Synthetic schedule"
+          }
+        }
+      }
+    },
+    {
+      "name": "schedule-after-update",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/scheduled-prompts"
+      }
+    },
+    {
+      "name": "restart",
+      "restart": true
+    },
+    {
+      "name": "definitions-after-restart",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/definitions"
+      }
+    },
+    {
+      "name": "definition-history-after-restart",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/definitions/detail?id=11111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "earlier-bundle-after-restart",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/bundles?digest={{publish-save-1.body.bundleDigest}}"
+      }
+    },
+    {
+      "name": "schedule-after-restart",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/scheduled-prompts"
+      }
+    }
+  ]
+}

@@ -35,7 +35,7 @@ impl WorkflowScheduleGrant {
         workflow_json_digest(json!(["workflow-schedule-v1", config, plan_digest]))
     }
 
-    pub(super) fn matches(&self, prompt: &ScheduledPrompt) -> bool {
+    pub fn matches(&self, prompt: &ScheduledPrompt) -> bool {
         let ScheduledPromptTarget::PublishedWorkflow(target) = &prompt.target else {
             return false;
         };

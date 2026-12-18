@@ -10,7 +10,6 @@
 	import { page } from '$app/state';
 	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
 	import Sidebar from '../sidebar/Sidebar.svelte';
-	import WorkflowSidebarSection from '../workflows/WorkflowSidebarSection.svelte';
 	import ResizeHandle from './ResizeHandle.svelte';
 	import BottomTabBar from '$lib/components/workspace/BottomTabBar.svelte';
 	import WorkspaceRoot from '$lib/components/workspace/WorkspaceRoot.svelte';
@@ -585,6 +584,7 @@
 		onShowScheduledPrompts: () => appShell.openScheduledPrompts(),
 		onShowPreambles: () => appShell.openPreambles(),
 		onShowSnippets: () => appShell.openSnippets(),
+		onShowWorkflows: () => void openWorkflows(),
 		onShowUsage: () => void handleShowUsage(),
 		onShowSettings: () => appShell.openSettings(),
 	} satisfies Partial<ComponentProps<typeof Sidebar>>;
@@ -608,11 +608,7 @@
 		{...sidebarActions}
 		onOpenChatInNewWindow={isMobile ? undefined : handleOpenChatInNewWindow}
 		{newWindowEdges}
-		footer={workflowSidebarFooter}
 	/>
-{/snippet}
-{#snippet workflowSidebarFooter()}
-	<WorkflowSidebarSection onopenlibrary={() => void openWorkflows()} />
 {/snippet}
 {#if sidebarDisplayOpen}
 	<SidebarDisplayDialog

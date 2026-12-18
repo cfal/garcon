@@ -1,6 +1,7 @@
 use std::rc::{Rc, Weak};
 
 use async_trait::async_trait;
+use garcon_base::reference_retention::ReferenceLease;
 use garcon_contract::{
     error_codes::ErrorCode,
     scheduled_prompts::WorkflowScheduleConfig,
@@ -155,6 +156,16 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
                 grant.config.revision,
                 origin,
             )
+            .await
+    }
+
+    async fn retain_update_head(
+        &self,
+        config: &WorkflowScheduleConfig,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<ReferenceLease> {
+        self.service()?
+            .retain_definition_head(config.definition_id.clone(), config.revision, signal)
             .await
     }
 }

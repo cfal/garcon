@@ -1508,6 +1508,8 @@ async fn native_routes_cover_the_original_inventory() {
                 "POST /api/v1/scheduled-prompts/in",
                 "POST /api/v1/scheduled-prompts/workflows",
                 "POST /api/v1/scheduled-prompts/workflows/preview",
+                "POST /api/v1/scheduled-prompts/workflows/update-preview",
+                "PUT /api/v1/scheduled-prompts/workflows",
                 "POST /api/v1/chats/combined-messages",
                 "POST /api/v1/chats/fork",
                 "POST /api/v1/chats/fork-run",

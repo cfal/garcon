@@ -227,11 +227,16 @@
 		const show = (event: PageTransitionEvent) => {
 			if (event.persisted) workflowWorkspace.resumeRequests();
 		};
+		const visibility = () => {
+			if (document.visibilityState === 'visible') workflowWorkspace.invalidateDefinitionCatalog();
+		};
 		window.addEventListener('pagehide', hide);
 		window.addEventListener('pageshow', show);
+		document.addEventListener('visibilitychange', visibility);
 		return () => {
 			window.removeEventListener('pagehide', hide);
 			window.removeEventListener('pageshow', show);
+			document.removeEventListener('visibilitychange', visibility);
 		};
 	});
 	const sidebarSearch = createSidebarSearchStore({
@@ -313,11 +318,12 @@
 	$effect(() => {
 		const authenticated = auth.isAuthenticated;
 		const owner = auth.presentationOwner;
+		const verifiedLogout = auth.logoutPending;
 		const key = owner ? JSON.stringify([owner.mode, owner.key]) : null;
 		untrack(() => {
 			fileImages.setOwner(key);
 			modelCatalog.setOwner(key);
-			workflowWorkspace.setOwner(key);
+			workflowWorkspace.setOwner(authenticated ? key : null, { verifiedLogout });
 			if (key !== presentationOwnerKey) {
 				presentationOwnerKey = key;
 				ticketsInvalidations.publishAuthority(authenticated);
@@ -419,6 +425,7 @@
 			chatPreambleSelectionInvalidationHub.publishReconnect();
 			chatBoardInvalidations.publishReconnect();
 			ticketsInvalidations.publishReconnect();
+			workflowWorkspace.invalidateDefinitionCatalog();
 			return () => transcriptSearchStatus.cancelRefresh();
 		},
 	);

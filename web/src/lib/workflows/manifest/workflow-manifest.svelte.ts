@@ -151,12 +151,13 @@ export class WorkflowManifestState {
 	readonly executorId: string;
 	readonly projectPath: string;
 	rootPath = $state<string | null>(null);
-	entry = $state('');
-	helpers = $state.raw<readonly string[]>([]);
+	#entry = $state('');
+	#helpers = $state.raw<readonly string[]>([]);
 	captured = $state.raw<WorkflowCaptureSnapshot | null>(null);
 	capturing = $state(false);
 	failure = $state.raw<WorkflowCaptureFailure | null>(null);
 	revision = $state(0);
+	#captureEpoch = $state(0);
 	#controller: AbortController | null = null;
 	#disposed = false;
 
@@ -167,13 +168,37 @@ export class WorkflowManifestState {
 		this.executorId = snapshot.executorId;
 		this.projectPath = snapshot.projectPath;
 		this.rootPath = snapshot.rootPath;
-		this.entry = snapshot.entry;
-		this.helpers = snapshot.helpers;
+		this.#entry = snapshot.entry;
+		this.#helpers = snapshot.helpers;
 		this.captured = snapshot.captured;
 	}
 
+	get entry(): string {
+		return this.#entry;
+	}
+
+	set entry(value: string) {
+		if (value === this.#entry) return;
+		this.#entry = value;
+		this.#captureEpoch += 1;
+	}
+
+	get helpers(): readonly string[] {
+		return this.#helpers;
+	}
+
+	set helpers(value: readonly string[]) {
+		if (value === this.#helpers) return;
+		this.#helpers = value;
+		this.#captureEpoch += 1;
+	}
+
+	get captureEpoch(): number {
+		return this.#captureEpoch;
+	}
+
 	get paths(): readonly string[] {
-		return [this.entry, ...this.helpers];
+		return [this.#entry, ...this.#helpers];
 	}
 
 	get bundle(): WorkflowBundle | null {
@@ -207,7 +232,7 @@ export class WorkflowManifestState {
 	}
 
 	get stale(): boolean {
-		return this.manifestChanged || this.changedSinceCapture.length > 0;
+		return this.manifestChanged || this.changedSinceCapture.length > 0 || this.#hasLoadingDocument();
 	}
 
 	unsavedPaths(): ReadonlySet<string> {
@@ -237,6 +262,7 @@ export class WorkflowManifestState {
 
 	async capture(): Promise<boolean> {
 		if (this.#disposed) return false;
+		this.#captureEpoch += 1;
 		this.#controller?.abort();
 		const controller = new AbortController();
 		this.#controller = controller;
@@ -298,7 +324,10 @@ export class WorkflowManifestState {
 	}
 
 	dispose(): void {
+		if (this.#disposed) return;
 		this.#disposed = true;
+		this.#captureEpoch += 1;
+		this.capturing = false;
 		this.#controller?.abort();
 		this.#controller = null;
 	}
@@ -337,6 +366,14 @@ export class WorkflowManifestState {
 			expectedRevision: document.loadedRevision,
 			buffer: { identity, content: document.currentContent() },
 		};
+	}
+
+	#hasLoadingDocument(): boolean {
+		if (!this.captured) return false;
+		for (const documents of this.#openDocuments().values()) {
+			if (documents.some((document) => document.loading)) return true;
+		}
+		return false;
 	}
 
 	#openDocuments(): Map<string, WorkflowManifestDocument[]> {
