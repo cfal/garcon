@@ -42,6 +42,7 @@ vi.mock('$lib/api/workflows.js', () => ({
 		return response;
 	},
 	listWorkflowDefinitions: async () => ({ definitions: [] }),
+	getWorkflowSidebar: async () => ({ revision: 0, runs: [], hasMoreTerminal: false }),
 	validateWorkflow: async () => {
 		throw new Error('unexpected workflow validation request');
 	},

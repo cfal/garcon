@@ -46,3 +46,17 @@ Both controller switches default to off. The controller includes the Python eval
 - If the workflow declares signals, enable workspace agent commands and scripts as well. This lets managed chats emit signals. The workflow still requires its own approval.
 
 Open the run in **Workflows** to inspect actual steps and decisions. If a launch reply is lost, check existing runs before starting another. See the [workflow engine guide](https://github.com/cfal/garcon/blob/main/docs/workflow-engine.md) for authoring and recovery.
+
+## Runs in the sidebar
+
+The sidebar can show workflow runs beside chats. Use the **All | Chats | Workflows** control next to the list controls. **All** shows chats and runs. **Chats** shows only chats in their usual order. **Workflows** shows runs with their linked chats. The control works independently of text search, and transcript search and chat filters stay chat-only.
+
+In the default recent view, runs appear among chat branches by latest activity. With manual sort or grouping by executor, project, activity or status, runs appear in a collapsible **Runs** band above the normal rows. A run row shows its name, status and origin, with badges for running work, awaiting decisions, failures, unknown outcomes and budget limits. A pending decision stays visible while other steps run. Expand a run to see its linked chats. A step link shows the newest confirmed attempt for that chat and how many confirmed attempts the run made for it. Each chat appears under one run at a time. A chat that belongs elsewhere stays in its usual place and the run offers a jump link where available. Expanding a run changes only the view. Linked chats keep their unread and working indicators, which also appear on a collapsed run.
+
+Two or more completed schedule or pull request runs group together when they share a saved workflow and the same schedule or trigger and have no outstanding attention, unresolved attempts, truncated links or child attention. Select a group to see its runs. Manual, draft, active, failed, stopped, abandoned and attention-needing runs stay separate.
+
+The sidebar shows all live runs and the latest 50 unarchived finished runs. When more finished runs exist, use **View all in Library**. A run shows up to 32 linked chats, and a run with more shows **More steps in run**. The [Workflows Library](/workflows/) keeps the complete run list, origin and archive filters, older and newer pages and archived runs.
+
+Selecting a run opens its run viewer. Stop, decisions, retry, budget extension, abandon and archive stay in the run viewer. Archiving a settled run removes it from the sidebar and leaves linked chats in their usual positions. Chat menus, pinning, renaming, dragging and bulk selection apply only to chat rows.
+
+The sidebar updates when run changes commit, when the connection returns and when the window comes back to the foreground. After a temporary connection loss the last run list stays visible marked **Outdated** with **Retry**. A hidden sidebar catches up when shown. Signing out clears run rows immediately, and changing account or controller clears the sidebar run state. The Workflows Library remains available for the full run history when the sidebar is unavailable.

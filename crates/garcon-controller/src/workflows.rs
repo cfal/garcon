@@ -3,6 +3,7 @@ mod driver;
 mod errors;
 mod evaluation_worker;
 mod evaluator;
+mod invalidation;
 mod launch;
 mod preview;
 mod program;
@@ -57,6 +58,7 @@ use driver::{
     ports::LaunchAdmission,
 };
 use evaluator::{MontyWorkflowEvaluator, WorkflowEvaluator};
+use invalidation::WorkflowInvalidation;
 use launch::{AdmissionChanges, LaunchContext, WorkspaceLaunchAdmission, WorkspaceLaunchContext};
 use program::ProgramValidator;
 pub(crate) use runs::{TriggeredWorkflowPreview, TriggeredWorkflowStart, WorkflowRunService};
@@ -155,6 +157,7 @@ struct LiveWorkflows {
     driver: Rc<WorkflowDriver>,
     opened: RefCell<Option<OpenedJournal>>,
     observer: Rc<ManagedTurnObserver>,
+    invalidations: WorkflowInvalidation,
 }
 
 pub(crate) struct WorkflowFeatures {
@@ -318,6 +321,7 @@ impl WorkflowFeatures {
 
     pub(crate) fn seal(&self) {
         if let Some(live) = &self.live {
+            live.invalidations.seal();
             live.driver.seal();
         }
     }
@@ -325,11 +329,13 @@ impl WorkflowFeatures {
     pub(crate) async fn close(&self) {
         self.recovery.close();
         if let Some(live) = &self.live {
+            live.invalidations.seal();
             live.driver.seal();
             self.recovery.wait().await;
             live.driver.drain().await;
             live.observer.close();
             live.journal.close().await;
+            live.invalidations.close().await;
         }
         self.codec.close_and_join().await;
         self.programs.close().await;
@@ -373,10 +379,12 @@ fn compose_live(
         allocate_chat_id: Rc::new(move || chat_ids.allocate(|id| registry.has_chat(id))),
         new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
     });
+    let invalidations = WorkflowInvalidation::attach(&journal, &chats.sockets);
     Rc::new(LiveWorkflows {
         journal,
         driver,
         opened: RefCell::new(Some(opened)),
         observer,
+        invalidations,
     })
 }

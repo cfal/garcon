@@ -7,7 +7,9 @@ import { MemoryIntentReceiptStorage } from './workflow-receipt-storage.js';
 import { WorkflowWorkspace } from '../workflow-workspace.svelte.js';
 import { memoryRunReceiptStorage } from '../runs/workflow-run-receipts.js';
 
-export function workflowWorkspaceHarness() {
+export function workflowWorkspaceHarness(
+	overrides: Partial<ConstructorParameters<typeof WorkflowWorkspace>[0]> = {},
+) {
 	const drafts = new Map<string, string>();
 	const views = new Map<string, WorkflowRunViewSnapshot>();
 	const receiptStorage = new MemoryIntentReceiptStorage();
@@ -50,7 +52,9 @@ export function workflowWorkspaceHarness() {
 			extendBudget: never,
 		},
 		listRuns: never,
+		readSidebar: never,
 		editorSettings: () => ({ wordWrap: false, showLineNumbers: true, fontSize: 12 }),
+		...overrides,
 	};
 	return { workspace: new WorkflowWorkspace(deps), deps, drafts, views, receipts };
 }

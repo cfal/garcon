@@ -113,15 +113,20 @@ export class SidebarTouchPressController {
 			this.cancel();
 			return;
 		}
-		const source = this.options.resolveSource(event.target);
+		const target = event.target;
 		const touch = event.changedTouches[0];
-		if (!(event.target instanceof Element) || !source || !touch) return;
+		if (!(target instanceof Element) || !touch) return;
+		const workflowRow = target.closest('[data-sidebar-workflow-key]');
+		const chatRow = target.closest('[data-sidebar-virtual-row]');
+		if (workflowRow && (!chatRow || chatRow === workflowRow)) return;
+		const source = this.options.resolveSource(target);
+		if (!source) return;
 		if (!this.#canReorder(source) && !this.options.canSelect(source.chatId)) return;
 		this.#clear();
 		this.#restoreSelection = guardSelection();
 		this.#press = {
 			source,
-			target: event.target,
+			target,
 			identifier: touch.identifier,
 			startX: touch.clientX,
 			startY: touch.clientY,

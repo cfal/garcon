@@ -2,9 +2,9 @@
 
 Build: `native`
 
-Passed: 13527/13527 cases
-Mismatching: 0/13527 cases
-Disk snapshots matched: 132/132 scenarios
+Passed: 13541/13541 cases
+Mismatching: 0/13541 cases
+Disk snapshots matched: 133/133 scenarios
 
 ## Scenarios
 
@@ -140,5 +140,6 @@ Disk snapshots matched: 132/132 scenarios
 | validator-surrogates | 9/9 | 0 |
 | websocket-session | 33/33 | 0 |
 | workflow-save-and-consent | 29/29 | 0 |
+| workflow-sidebar | 14/14 | 0 |
 | workspace-seeded | 66/66 | 0 |
 | workspace | 539/539 | 0 |

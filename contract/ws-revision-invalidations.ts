@@ -8,11 +8,20 @@ export class PullRequestReviewsInvalidatedMessage {
   constructor(public revision: number) {}
 }
 
-export type RevisionInvalidationMessage = TicketsInvalidatedMessage | PullRequestReviewsInvalidatedMessage;
+export class WorkflowsInvalidatedMessage {
+  readonly type = 'workflows-invalidated' as const;
+  constructor(public revision: number) {}
+}
+
+export type RevisionInvalidationMessage =
+  | TicketsInvalidatedMessage
+  | PullRequestReviewsInvalidatedMessage
+  | WorkflowsInvalidatedMessage;
 
 const MESSAGES = {
   'tickets-invalidated': TicketsInvalidatedMessage,
   'pull-request-reviews-invalidated': PullRequestReviewsInvalidatedMessage,
+  'workflows-invalidated': WorkflowsInvalidatedMessage,
 } as const;
 
 export function isRevisionInvalidationType(type: unknown): type is keyof typeof MESSAGES {

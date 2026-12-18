@@ -35,12 +35,14 @@
 	import { workingChatIdsForTiling } from '$lib/workspace/workspace-chat-tiling.js';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import type { SavedChatSearch } from '$lib/api/settings';
+	import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
 
 	interface SidebarProps {
 		reorder: SidebarOrderController;
 		onShowDisplay: (returnFocus: () => void) => void;
 		chats: ChatSessionRecord[];
 		projection: SidebarChatListProjection;
+		workflowControls?: SidebarWorkflowControls;
 		selectedChatId: string | null;
 		isLoading: boolean;
 		rosterReady: boolean;
@@ -78,6 +80,7 @@
 		onShowDisplay,
 		chats,
 		projection,
+		workflowControls,
 		selectedChatId,
 		isLoading,
 		rosterReady,
@@ -171,6 +174,7 @@
 	);
 	const canApplySortPreset = $derived(
 		displayOptions.sortMode === 'manual' &&
+			workflowControls?.filter !== 'workflows' &&
 			!reorder.busy &&
 			!isLoading &&
 			!selection.isActive &&
@@ -179,15 +183,21 @@
 	let collapseDelegatedChatsByDefault = $derived(
 		sidebarCollapsesDelegatedChatsByDefault(displayOptions),
 	);
+	let actionableChatIds = $derived(projection.rowModel.actionableChatIds);
+	let actionableChatIdSet = $derived(new Set(actionableChatIds));
+	let chatOnlyView = $derived(workflowControls === undefined || workflowControls.filter === 'chats');
 	let visibleUnreadChatIds = $derived.by(() =>
 		sidebarSearch.filteredChats
-			.filter((chat) => chat.isUnread && Boolean(chat.lastActivityAt))
+			.filter(
+				(chat) =>
+					chat.isUnread &&
+					Boolean(chat.lastActivityAt) &&
+					(chatOnlyView || actionableChatIdSet.has(chat.id)),
+			)
 			.map((chat) => chat.id),
 	);
 	const workingChatIds = $derived(workingChatIdsForTiling(chats));
 	const canTileWorkingChats = $derived(rosterReady && !isLoading && workingChatIds.length > 0);
-	let actionableChatIds = $derived(projection.rowModel.actionableChatIds);
-	let actionableChatIdSet = $derived(new Set(actionableChatIds));
 
 	function handleChatClick(chatId: string) {
 		onChatSelect(chatId);
@@ -213,6 +223,7 @@
 	}
 
 	async function handleApplySortPreset(sortKey: ChatOrderSortKey): Promise<void> {
+		if (workflowControls?.filter === 'workflows') return;
 		if (await reorder.sort(sortKey)) {
 			notifications.info(m.notifications_reorder_chats_applied());
 			appShell.requestSidebarRecenterToSelected();
@@ -442,9 +453,10 @@
 		</div>
 	{/if}
 
-	<div class="order-2 flex min-h-0 flex-1">
+	<div class="order-2 flex min-h-0 flex-1 flex-col">
 		<SidebarContent
 			{projection}
+			{workflowControls}
 			{reorder}
 			{selectedChatId}
 			{isLoading}

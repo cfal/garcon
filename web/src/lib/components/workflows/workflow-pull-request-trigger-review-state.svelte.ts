@@ -83,14 +83,15 @@ export class WorkflowPullRequestTriggerReviewState {
 		const revision = active.target.revision;
 		const heads = this.host.saveHeads();
 		return reviewHeadState(
-			heads.status(revision.definitionId, revision.revision),
+			heads.reviewStatus(revision.definitionId, revision.revision),
 			heads.get(revision.definitionId),
 			revision,
 		);
 	}
 
 	reviewTargetCurrent(active: ReplacementReview & { phase: 'ready' }): boolean {
-		return this.reviewHeadStateFor(active) === 'current';
+		const head = this.reviewHeadStateFor(active);
+		return head === 'current' || head === 'stale';
 	}
 
 	async load(snapshot: ReplacementBase, notice: string | null): Promise<void> {

@@ -161,6 +161,14 @@
 	});
 
 	$effect(() => {
+		if (!visible || !workflows.ownerReady) return;
+		workflows.setLibraryVisible(true);
+		return () => {
+			workflows.setLibraryVisible(false);
+		};
+	});
+
+	$effect(() => {
 		const epoch = workflows.ownerEpoch;
 		const ready = workflows.ownerReady;
 		if (epoch !== catalogOwnerEpoch) {

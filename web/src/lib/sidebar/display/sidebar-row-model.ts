@@ -28,8 +28,9 @@ import type {
 	SidebarChatOrderMap,
 	SidebarChatSection,
 	SidebarRowModel,
-	SidebarVirtualRow,
 	SidebarVirtualChatRow,
+	SidebarVirtualHeaderRow,
+	SidebarVirtualProjectHeaderRow,
 	SidebarTreeGuide,
 	SidebarTreeScope,
 } from './sidebar-virtual-chat-list';
@@ -172,7 +173,7 @@ interface ScopeTask {
 
 type ProjectionTask =
 	| ScopeTask
-	| { kind: 'header'; row: Exclude<SidebarVirtualRow, SidebarVirtualChatRow> }
+	| { kind: 'header'; row: SidebarVirtualHeaderRow }
 	| { kind: 'chat'; row: SidebarVirtualChatRow };
 
 function childTreeScope(
@@ -384,7 +385,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 					containsChat,
 					isCollapsed,
 				};
-				let row: Exclude<SidebarVirtualRow, SidebarVirtualChatRow>;
+				let row: SidebarVirtualHeaderRow;
 				if (field === 'executor')
 					row = { ...common, type: 'executor-header', executorId: value, collapseKey: key };
 				else if (field === 'project') {
@@ -475,7 +476,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 		string,
 		{
 			paths: Set<string>;
-			rows: Extract<SidebarVirtualRow, { type: 'project-header' }>[];
+			rows: SidebarVirtualProjectHeaderRow[];
 		}
 	>();
 	for (const row of model.rows) {

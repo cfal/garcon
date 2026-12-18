@@ -2,13 +2,11 @@ import type { Attachment } from 'svelte/attachments';
 import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
 import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
 import {
-	currentAnchor,
 	indexesInRange,
 	virtualItems as selectVirtualItems,
 	type VirtualIndexScrollResult,
 	type VirtualItem,
 	type VirtualListSnapshot,
-	type VirtualMutationAnchor,
 } from '$lib/virt/virtual-list-types.js';
 import {
 	DEFAULT_CHAT_ROW_OVERSCAN,
@@ -77,16 +75,24 @@ export class SidebarVirtualChatListController {
 		this.#lastShowProjectPath = input.showProjectPath;
 		this.#lastChatFontScale = input.chatFontScale;
 		this.#overscan = input.overscan;
-		const normalizedAnchor =
-			sizingOptionsChanged && input.rowHeight === undefined ? this.#anchor() : null;
 		const nextSource = {
 			keys: input.rows.map((row) => row.key),
 			estimates: input.rows.map((row) => this.#estimateRow(row, input)),
 		};
+		const nextKeys = new Set(nextSource.keys);
+		const needsAnchor =
+			(sizingOptionsChanged && input.rowHeight === undefined) || !input.preserveScrollOffset;
+		const anchor = needsAnchor ? this.#anchor(nextKeys) : null;
+		const normalizedAnchor = sizingOptionsChanged && input.rowHeight === undefined ? anchor : null;
 		const result = this.#virt.apply({
 			kind: 'update',
 			...nextSource,
-			anchor: normalizedAnchor || input.preserveScrollOffset ? { kind: 'none' } : this.#currentAnchor(),
+			anchor:
+				normalizedAnchor || input.preserveScrollOffset
+					? { kind: 'none' }
+					: anchor
+						? { kind: 'item', key: anchor.key }
+						: { kind: 'none' },
 		});
 		if (result.kind === 'rejected') {
 			console.error(`Sidebar virtualization rejected source geometry: ${result.reason}`);
@@ -97,9 +103,8 @@ export class SidebarVirtualChatListController {
 		const anchorIndex = nextSource.keys.indexOf(normalizedAnchor.key);
 		if (anchorIndex < 0) return;
 		const nextSize = nextSource.estimates[anchorIndex];
-		const normalizedOffset = Math.min(
-			Math.round((normalizedAnchor.offset / normalizedAnchor.size) * nextSize),
-			nextSize,
+		const normalizedOffset = Math.round(
+			(normalizedAnchor.offset / normalizedAnchor.size) * nextSize,
 		);
 		this.#virt.scrollToAnchor(normalizedAnchor.key, -normalizedOffset);
 	}
@@ -137,13 +142,34 @@ export class SidebarVirtualChatListController {
 		);
 	}
 
-	#currentAnchor(): VirtualMutationAnchor {
-		const item = this.#anchor();
-		return item ? { kind: 'item', key: item.key } : { kind: 'none' };
+	#anchor(nextKeys: ReadonlySet<string>) {
+		const position = this.#virt.viewportPosition;
+		if (!position) return null;
+		const positions = this.#virt.snapshot.positions;
+		const item = positions.itemAtOffset(position.paintedOffset);
+		if (!item) return null;
+		let anchor = item;
+		if (!nextKeys.has(item.key)) {
+			const siblingKey = this.#survivingSibling(item.key, nextKeys);
+			const siblingIndex = siblingKey ? this.#source?.keys.indexOf(siblingKey) : undefined;
+			const sibling =
+				siblingIndex === undefined || siblingIndex < 0 ? undefined : positions.itemAt(siblingIndex);
+			if (!sibling) return null;
+			anchor = sibling;
+		}
+		return { key: anchor.key, offset: position.paintedOffset - anchor.start, size: anchor.size };
 	}
 
-	#anchor() {
-		const position = this.#virt.viewportPosition;
-		return position ? currentAnchor(this.#virt.snapshot.positions, position) : null;
+	#survivingSibling(anchorKey: string, nextKeys: ReadonlySet<string>): string | null {
+		const keys = this.#source?.keys;
+		const index = keys?.indexOf(anchorKey) ?? -1;
+		if (!keys || index < 0) return null;
+		for (let next = index + 1; next < keys.length; next += 1) {
+			if (nextKeys.has(keys[next])) return keys[next];
+		}
+		for (let previous = index - 1; previous >= 0; previous -= 1) {
+			if (nextKeys.has(keys[previous])) return keys[previous];
+		}
+		return null;
 	}
 }

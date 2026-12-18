@@ -3,6 +3,7 @@ import { workflowDefinitionApi } from '../definitions/workflow-definition-api.js
 import type { WorkflowDefinitionApi } from '../definitions/workflow-definition-browser.svelte.js';
 
 export type WorkflowSaveHeadStatus = 'checking' | 'current' | 'earlier' | 'unavailable';
+export type WorkflowSaveHeadReviewStatus = WorkflowSaveHeadStatus | 'stale';
 
 type SaveHeadState = 'loading' | 'ready' | 'failed';
 type LookupKind = 'load' | 'refresh';
@@ -10,6 +11,7 @@ type LookupKind = 'load' | 'refresh';
 interface SaveHeadEntry {
 	readonly state: SaveHeadState;
 	readonly head: WorkflowDefinition | null;
+	readonly stale: boolean;
 }
 
 interface TrailingRefresh {
@@ -63,7 +65,8 @@ export class WorkflowSaveHeads {
 	observe(definitionId: string): () => void {
 		if (this.#disposed) return () => undefined;
 		this.#observers.set(definitionId, (this.#observers.get(definitionId) ?? 0) + 1);
-		if (!this.#entries[definitionId] && !this.#lookups.has(definitionId)) {
+		const entry = this.#entries[definitionId];
+		if ((!entry || entry.stale) && !this.#lookups.has(definitionId)) {
 			void this.#startLookup(definitionId, 'load');
 		}
 		let released = false;
@@ -81,14 +84,34 @@ export class WorkflowSaveHeads {
 	}
 
 	status(definitionId: string, revision: number): WorkflowSaveHeadStatus {
+		const status = this.reviewStatus(definitionId, revision);
+		return status === 'stale' ? 'unavailable' : status;
+	}
+
+	reviewStatus(definitionId: string, revision: number): WorkflowSaveHeadReviewStatus {
 		if (this.#disposed) return 'unavailable';
 		const entry = this.#entries[definitionId];
 		if (!entry || entry.state === 'loading') return 'checking';
 		if (entry.state === 'failed' || !entry.head) return 'unavailable';
 		const head = entry.head;
 		if (head.definitionId !== definitionId) return 'unavailable';
-		if (head.revision === revision) return 'current';
+		if (head.revision === revision) return entry.stale ? 'stale' : 'current';
 		return revision < head.revision ? 'earlier' : 'unavailable';
+	}
+
+	markStale(): void {
+		if (this.#disposed) return;
+		let changed = false;
+		const next: Record<string, SaveHeadEntry> = {};
+		for (const [definitionId, entry] of Object.entries(this.#entries)) {
+			if (entry.state === 'ready' && entry.head !== null && !entry.stale) {
+				next[definitionId] = { ...entry, stale: true };
+				changed = true;
+			} else {
+				next[definitionId] = entry;
+			}
+		}
+		if (changed) this.#entries = next;
 	}
 
 	refresh(definitionId: string): Promise<WorkflowDefinition | null> {
@@ -101,6 +124,7 @@ export class WorkflowSaveHeads {
 				this.#writeEntry(definitionId, {
 					state: 'loading',
 					head: this.#entries[definitionId]?.head ?? null,
+					stale: false,
 				});
 			}
 			return existing.promise;
@@ -115,6 +139,7 @@ export class WorkflowSaveHeads {
 		this.#writeEntry(definitionId, {
 			state: 'loading',
 			head: this.#entries[definitionId]?.head ?? null,
+			stale: false,
 		});
 		return deferred.promise;
 	}
@@ -173,6 +198,7 @@ export class WorkflowSaveHeads {
 		this.#writeEntry(definitionId, {
 			state: 'loading',
 			head: kind === 'refresh' ? (this.#entries[definitionId]?.head ?? null) : null,
+			stale: false,
 		});
 		this.#queue.push(lookup);
 		this.#pump();
@@ -244,6 +270,7 @@ export class WorkflowSaveHeads {
 		this.#writeEntry(lookup.definitionId, {
 			state: 'loading',
 			head: this.#entries[lookup.definitionId]?.head ?? null,
+			stale: false,
 		});
 		this.#queue.push(next);
 	}
@@ -251,7 +278,7 @@ export class WorkflowSaveHeads {
 	#setReady(definitionId: string, candidate: WorkflowDefinition): void {
 		const currentHead = this.#entries[definitionId]?.head ?? null;
 		const head = currentHead ? newerHead(currentHead, candidate) : candidate;
-		this.#writeEntry(definitionId, { state: 'ready', head });
+		this.#writeEntry(definitionId, { state: 'ready', head, stale: false });
 	}
 
 	#applySuccess(lookup: SaveHeadLookup, fetched: WorkflowDefinition): WorkflowDefinition {
@@ -261,6 +288,7 @@ export class WorkflowSaveHeads {
 		this.#writeEntry(definitionId, {
 			state: lookup.trailing ? 'loading' : 'ready',
 			head,
+			stale: false,
 		});
 		return head;
 	}
@@ -272,12 +300,13 @@ export class WorkflowSaveHeads {
 				this.#writeEntry(lookup.definitionId, {
 					state: 'loading',
 					head: current?.head ?? null,
+					stale: false,
 				});
 			}
 			return;
 		}
 		if (lookup.kind === 'load' && current?.state === 'ready') return;
-		this.#writeEntry(lookup.definitionId, { state: 'failed', head: null });
+		this.#writeEntry(lookup.definitionId, { state: 'failed', head: null, stale: false });
 	}
 
 	#retainPendingHead(definitionId: string, candidate: WorkflowDefinition): void {
@@ -285,7 +314,7 @@ export class WorkflowSaveHeads {
 		const currentHead = current?.head ?? null;
 		const head = currentHead ? newerHead(currentHead, candidate) : candidate;
 		if (current?.state === 'loading' && current.head === head) return;
-		this.#writeEntry(definitionId, { state: 'loading', head });
+		this.#writeEntry(definitionId, { state: 'loading', head, stale: false });
 	}
 
 	#releaseObserver(definitionId: string): void {

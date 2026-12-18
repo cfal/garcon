@@ -10,6 +10,8 @@ import type {
 	WorkflowRunDetail,
 	WorkflowRunResponse,
 	WorkflowRunsResponse,
+	WorkflowSidebarResponse,
+	WorkflowSidebarRun,
 } from '$shared/workflow-types';
 import { ApiError } from '$lib/api/client.js';
 import type { WorkflowStartIntent } from '../launch/workflow-launch.svelte.js';
@@ -17,6 +19,32 @@ import { WorkflowWorkspace } from '../workflow-workspace.svelte.js';
 import { outstanding, SYNTHETIC_DIGEST, validateResponse } from './workflow-fixtures.js';
 import { workflowEditorSurface, workflowRunSurface } from '$lib/workspace/surface-types.js';
 import { workflowWorkspaceHarness as harness } from './workflow-workspace-harness.js';
+
+async function flushMicrotasks(): Promise<void> {
+	for (let index = 0; index < 8; index += 1) await Promise.resolve();
+}
+
+function sidebarRun(runId: string): WorkflowSidebarRun {
+	return {
+		runId,
+		name: `Synthetic ${runId}`,
+		status: 'running',
+		origin: { kind: 'manual' },
+		updatedAt: '2026-12-11T00:00:00Z',
+		journalVersion: 1,
+		attention: { running: 1, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+		hasUnresolvedAttempts: false,
+		links: [],
+		linksTruncated: false,
+	};
+}
+
+function sidebarSnapshot(
+	revision: number,
+	runIds: readonly string[] = [],
+): WorkflowSidebarResponse {
+	return { revision, runs: runIds.map(sidebarRun), hasMoreTerminal: false };
+}
 
 describe('workflow workspace ownership', () => {
 	it('restores persisted drafts only after the owner is known and only for that owner', () => {
@@ -452,7 +480,11 @@ function runListServer(total: number, activeIndex: number) {
 			}),
 		),
 	};
-	const listRuns = vi.fn(async (cursor: string | undefined, _signal: AbortSignal): Promise<WorkflowRunsResponse> => {
+	const listRuns = vi.fn(async (
+		cursor: string | undefined,
+		_signal: AbortSignal,
+		_origin?: WorkflowRunOriginKind,
+	): Promise<WorkflowRunsResponse> => {
 		const after = cursor === undefined ? -1 : state.runs.findIndex((run) => run.runId === cursor);
 		const older = state.runs.filter((run, index) => index > after && !run.archived);
 		const page = older.slice(0, 100);
@@ -831,5 +863,501 @@ describe('published revision start receipts', () => {
 		reloaded.setOwner('owner-b');
 		expect(first.receipts.size).toBe(0);
 		expect(reloaded.publishedStartReceipt('definition-a', 1).pending).toBeNull();
+	});
+});
+
+describe('workflow workspace sidebar lifecycle', () => {
+	it('delegates owner changes, transient loss and confirmed logout to the sidebar', async () => {
+		const reads: {
+			readonly signal: AbortSignal;
+			resolve: (value: WorkflowSidebarResponse) => void;
+		}[] = [];
+		const readSidebar = vi.fn(
+			(signal: AbortSignal) =>
+				new Promise<WorkflowSidebarResponse>((resolve) => reads.push({ signal, resolve })),
+		);
+		const { workspace } = harness({ readSidebar });
+		workspace.setOwner('owner-a');
+		workspace.sidebar.setVisible(true);
+		workspace.sidebar.setConnected(true);
+		expect(readSidebar).toHaveBeenCalledTimes(1);
+		const initial = sidebarSnapshot(5, ['run-a']);
+		reads[0].resolve(initial);
+		await vi.waitFor(() => expect(workspace.sidebar.snapshot).toBe(initial));
+		expect(workspace.sidebar.stale).toBe(false);
+
+		workspace.setOwner(null);
+		expect(workspace.ownerReady).toBe(false);
+		expect(workspace.sidebar.snapshot).toBe(initial);
+		expect(workspace.sidebar.stale).toBe(true);
+		expect(readSidebar).toHaveBeenCalledTimes(1);
+
+		workspace.setOwner('owner-a');
+		workspace.sidebar.setConnected(true);
+		expect(readSidebar).toHaveBeenCalledTimes(2);
+		const refreshed = sidebarSnapshot(6, ['run-a']);
+		reads[1].resolve(refreshed);
+		await vi.waitFor(() => expect(workspace.sidebar.snapshot).toBe(refreshed));
+		expect(workspace.sidebar.stale).toBe(false);
+
+		const generation = workspace.sidebar.generation;
+		workspace.setOwner('owner-b');
+		expect(workspace.sidebar.snapshot).toBeNull();
+		expect(workspace.sidebar.generation).toBe(generation + 1);
+		expect(readSidebar).toHaveBeenCalledTimes(3);
+		const replacement = sidebarSnapshot(2, ['run-b']);
+		reads[2].resolve(replacement);
+		await vi.waitFor(() => expect(workspace.sidebar.snapshot).toBe(replacement));
+
+		const nextGeneration = workspace.sidebar.generation;
+		workspace.setOwner(null, { verifiedLogout: true });
+		expect(workspace.sidebar.snapshot).toBeNull();
+		expect(workspace.sidebar.generation).toBe(nextGeneration + 1);
+		expect(workspace.sidebar.stale).toBe(false);
+		workspace.destroy();
+	});
+
+	it('coalesces workflow invalidations into the sidebar and visible Library page without resetting drafts', async () => {
+		vi.useFakeTimers();
+		let sidebarRevision = 1;
+		const readSidebar = vi.fn(async (): Promise<WorkflowSidebarResponse> =>
+			sidebarSnapshot(sidebarRevision, ['run-a']),
+		);
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			const draft = workspace.createDraft();
+			draft.source.replaceContent('workflow(name="Kept draft", run=run)');
+			workspace.persistAll();
+			const ownerEpoch = workspace.ownerEpoch;
+			const saveEpoch = workspace.saveEpoch;
+			const invalidateHeads = vi.spyOn(workspace.saveHeads, 'invalidate');
+			const markStale = vi.spyOn(workspace.saveHeads, 'markStale');
+			workspace.sidebar.setVisible(true);
+			workspace.sidebar.setConnected(true);
+			await flushMicrotasks();
+			expect(readSidebar).toHaveBeenCalledTimes(1);
+			expect(workspace.sidebar.snapshot?.revision).toBe(1);
+
+			await workspace.refreshRunList();
+			await workspace.showOlderRuns();
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+			expect(workspace.hasNewerRuns).toBe(true);
+			const pageCursor = server.listRuns.mock.calls.at(-1)?.[0];
+			expect(pageCursor).toBe('run-099');
+			server.listRuns.mockClear();
+
+			workspace.setLibraryVisible(true);
+			sidebarRevision = 4;
+			workspace.invalidate(2);
+			workspace.invalidate(3);
+			workspace.invalidate(4);
+			expect(server.listRuns).not.toHaveBeenCalled();
+			expect(readSidebar).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(99);
+			expect(server.listRuns).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(server.listRuns.mock.calls[0]?.[0]).toBe('run-099');
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(workspace.draft(draft.id)).toBe(draft);
+			expect(draft.source.content).toBe('workflow(name="Kept draft", run=run)');
+			expect(workspace.ownerEpoch).toBe(ownerEpoch);
+			expect(workspace.saveEpoch).toBe(saveEpoch);
+			expect(invalidateHeads).not.toHaveBeenCalled();
+			expect(markStale).toHaveBeenCalledTimes(3);
+			await flushMicrotasks();
+			expect(workspace.sidebar.snapshot?.revision).toBe(4);
+			expect(workspace.sidebar.stale).toBe(false);
+			server.listRuns.mockClear();
+			workspace.invalidate(4);
+			workspace.invalidate(3);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(server.listRuns).not.toHaveBeenCalled();
+			expect(readSidebar).toHaveBeenCalledTimes(2);
+			expect(markStale).toHaveBeenCalledTimes(3);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('defers hidden Library updates and refreshes the current cursor on reveal', async () => {
+		vi.useFakeTimers();
+		const readSidebar = vi.fn(async () => sidebarSnapshot(1));
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			await workspace.refreshRunList();
+			await workspace.showOlderRuns();
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+			server.listRuns.mockClear();
+
+			workspace.setLibraryVisible(false);
+			workspace.invalidate(2);
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(server.listRuns).not.toHaveBeenCalled();
+
+			workspace.setLibraryVisible(true);
+			expect(server.listRuns).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(server.listRuns.mock.calls[0]?.[0]).toBe('run-099');
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+			expect(workspace.hasNewerRuns).toBe(true);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('refreshes a visible Library page even when the sidebar snapshot already covers the hint', async () => {
+		vi.useFakeTimers();
+		const readSidebar = vi.fn(async () => sidebarSnapshot(5, ['run-a']));
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.sidebar.setVisible(true);
+			workspace.sidebar.setConnected(true);
+			await flushMicrotasks();
+			expect(workspace.sidebar.snapshot?.revision).toBe(5);
+			expect(workspace.sidebar.stale).toBe(false);
+
+			await workspace.refreshRunList();
+			await workspace.showOlderRuns();
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(server.listRuns.mock.calls.at(-1)?.[0]).toBe('run-099');
+			server.listRuns.mockClear();
+			workspace.setLibraryVisible(true);
+			const markStale = vi.spyOn(workspace.saveHeads, 'markStale');
+
+			workspace.invalidate(5);
+			expect(markStale).toHaveBeenCalledTimes(1);
+			expect(readSidebar).toHaveBeenCalledTimes(1);
+			expect(server.listRuns).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(server.listRuns.mock.calls[0]?.[0]).toBe('run-099');
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.sidebar.snapshot?.revision).toBe(5);
+
+			workspace.invalidate(5);
+			workspace.invalidate(4);
+			expect(markStale).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(readSidebar).toHaveBeenCalledTimes(1);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('resets invalidation deduplication on a new sidebar connection generation', async () => {
+		vi.useFakeTimers();
+		let sidebarRevision = 5;
+		const readSidebar = vi.fn(async () => sidebarSnapshot(sidebarRevision));
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.sidebar.setVisible(true);
+			workspace.sidebar.setConnected(true);
+			await flushMicrotasks();
+			workspace.setLibraryVisible(true);
+			const markStale = vi.spyOn(workspace.saveHeads, 'markStale');
+			workspace.invalidate(5);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(markStale).toHaveBeenCalledTimes(1);
+			server.listRuns.mockClear();
+
+			sidebarRevision = 2;
+			workspace.sidebar.setConnected(false);
+			workspace.sidebar.setConnected(true);
+			await flushMicrotasks();
+			expect(workspace.sidebar.snapshot?.revision).toBe(2);
+			workspace.invalidate(2);
+			expect(markStale).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			workspace.invalidate(2);
+			expect(markStale).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('deduplicates pending invalidations and marks heads stale only for new invalidation revisions', async () => {
+		vi.useFakeTimers();
+		const pending = Promise.withResolvers<WorkflowSidebarResponse>();
+		const readSidebar = vi.fn(() => pending.promise);
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.sidebar.setVisible(true);
+			workspace.sidebar.setConnected(true);
+			expect(readSidebar).toHaveBeenCalledTimes(1);
+			const markStale = vi.spyOn(workspace.saveHeads, 'markStale');
+			workspace.setLibraryVisible(true);
+			server.listRuns.mockClear();
+			workspace.invalidate(5);
+			workspace.invalidate(5);
+			workspace.invalidate(4);
+			expect(markStale).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			workspace.invalidate(5);
+			workspace.invalidate(6);
+			expect(markStale).toHaveBeenCalledTimes(2);
+			pending.resolve(sidebarSnapshot(6));
+			await flushMicrotasks();
+			expect(workspace.sidebar.snapshot?.revision).toBe(6);
+			workspace.invalidate(6);
+			expect(markStale).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(2);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('refreshes the visible Library current page with its origin and cursor', async () => {
+		vi.useFakeTimers();
+		const readSidebar = vi.fn(async () => sidebarSnapshot(1));
+		const server = runListServer(150, 120);
+		const listRuns = vi.fn(
+			(cursor: string | undefined, signal: AbortSignal, _origin?: WorkflowRunOriginKind) =>
+				server.listRuns(cursor, signal),
+		);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			await workspace.setRunOrigin('schedule');
+			await workspace.showOlderRuns();
+			expect(workspace.runOrigin).toBe('schedule');
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(listRuns.mock.calls.at(-1)?.[0]).toBe('run-099');
+			listRuns.mockClear();
+
+			workspace.setLibraryVisible(true);
+			workspace.invalidate(2);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(listRuns).toHaveBeenCalledTimes(1);
+			expect(listRuns.mock.calls[0]?.[0]).toBe('run-099');
+			expect(listRuns.mock.calls[0]?.[2]).toBe('schedule');
+			expect(workspace.runOrigin).toBe('schedule');
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('refreshes the visible Library current page after reconnect with its cursor and origin', async () => {
+		vi.useFakeTimers();
+		const readSidebar = vi.fn(async () => sidebarSnapshot(1));
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.setLibraryVisible(true);
+			await workspace.setRunOrigin('schedule');
+			await workspace.showOlderRuns();
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(workspace.runOrigin).toBe('schedule');
+			expect(server.listRuns.mock.calls.at(-1)?.[0]).toBe('run-099');
+			server.listRuns.mockClear();
+
+			server.state.runs = server.state.runs.map((run) =>
+				run.runId === 'run-120' ? { ...run, archived: true, journalVersion: 4 } : run,
+			);
+			workspace.invalidateRunList();
+			workspace.invalidateRunList();
+			expect(server.listRuns).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(99);
+			expect(server.listRuns).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(server.listRuns.mock.calls[0]?.[0]).toBe('run-099');
+			expect(server.listRuns.mock.calls[0]?.[2]).toBe('schedule');
+			expect(workspace.runOrigin).toBe('schedule');
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(workspace.runList).toHaveLength(49);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(false);
+			expect(workspace.runList.some((run) => run.runId === 'run-100')).toBe(true);
+			expect(workspace.runList.some((run) => run.runId === 'run-000')).toBe(false);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('preserves reconnect dirtiness while the Library is hidden and refreshes once on reveal', async () => {
+		vi.useFakeTimers();
+		const readSidebar = vi.fn(async () => sidebarSnapshot(1));
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.setLibraryVisible(true);
+			await workspace.refreshRunList();
+			await workspace.showOlderRuns();
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+			workspace.setLibraryVisible(false);
+			server.listRuns.mockClear();
+
+			server.state.runs = server.state.runs.map((run) =>
+				run.runId === 'run-120' ? { ...run, archived: true, journalVersion: 4 } : run,
+			);
+			workspace.invalidateRunList();
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(server.listRuns).not.toHaveBeenCalled();
+
+			workspace.setLibraryVisible(true);
+			expect(server.listRuns).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(server.listRuns.mock.calls[0]?.[0]).toBe('run-099');
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(false);
+			expect(workspace.runList.some((run) => run.runId === 'run-100')).toBe(true);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('coalesces reconnect and invalidation refreshes without duplicate requests', async () => {
+		vi.useFakeTimers();
+		const readSidebar = vi.fn(async () => sidebarSnapshot(1));
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.setLibraryVisible(true);
+			await workspace.refreshRunList();
+			await workspace.showOlderRuns();
+			server.listRuns.mockClear();
+
+			server.state.runs = server.state.runs.map((run) =>
+				run.runId === 'run-120' ? { ...run, archived: true, journalVersion: 4 } : run,
+			);
+			workspace.invalidateRunList();
+			workspace.invalidate(5);
+			workspace.invalidate(5);
+			workspace.invalidate(4);
+			workspace.invalidateRunList();
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(server.listRuns.mock.calls[0]?.[0]).toBe('run-099');
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(false);
+
+			workspace.invalidate(5);
+			workspace.invalidateRunList();
+			await vi.advanceTimersByTimeAsync(200);
+			expect(server.listRuns).toHaveBeenCalledTimes(2);
+			expect(server.listRuns.mock.calls[1]?.[0]).toBe('run-099');
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('fences pending reconnect refresh results on authority loss and refreshes after restore', async () => {
+		vi.useFakeTimers();
+		const replies: PromiseWithResolvers<WorkflowRunsResponse>[] = [];
+		const signals: AbortSignal[] = [];
+		const listRuns = vi.fn((_cursor: string | undefined, signal: AbortSignal) => {
+			signals.push(signal);
+			const reply = Promise.withResolvers<WorkflowRunsResponse>();
+			replies.push(reply);
+			return reply.promise;
+		});
+		const { workspace, deps } = harness({ readSidebar: async () => sidebarSnapshot(1) });
+		deps.listRuns = listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.setLibraryVisible(true);
+			const initial = workspace.refreshRunList();
+			replies[0].resolve({ runs: [listedRun('run-a')] });
+			await initial;
+			workspace.invalidateRunList();
+			await vi.advanceTimersByTimeAsync(100);
+			expect(listRuns).toHaveBeenCalledTimes(2);
+
+			workspace.setOwner(null);
+			expect(signals[1].aborted).toBe(true);
+			replies[1].resolve({ runs: [listedRun('run-stale')] });
+			await flushMicrotasks();
+			expect(workspace.runList.map((run) => run.runId)).toEqual(['run-a']);
+			expect(workspace.runListLoading).toBe(false);
+
+			workspace.setOwner('owner-a');
+			await vi.advanceTimersByTimeAsync(100);
+			expect(listRuns).toHaveBeenCalledTimes(3);
+			replies[2].resolve({ runs: [listedRun('run-fresh')] });
+			await flushMicrotasks();
+			expect(workspace.runList.map((run) => run.runId)).toEqual(['run-fresh']);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('disposes the sidebar and cancels coalesced Library refresh on destroy', async () => {
+		vi.useFakeTimers();
+		const readSidebar = vi.fn(async () => sidebarSnapshot(1));
+		const listRuns = vi.fn(async () => ({ runs: [listedRun('run-a')] }));
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.setLibraryVisible(true);
+			workspace.sidebar.setVisible(true);
+			workspace.sidebar.setConnected(true);
+			await flushMicrotasks();
+			expect(readSidebar).toHaveBeenCalledTimes(1);
+			const dispose = vi.spyOn(workspace.sidebar, 'dispose');
+			workspace.invalidate(2);
+			expect(listRuns).not.toHaveBeenCalled();
+			workspace.destroy();
+			expect(dispose).toHaveBeenCalledOnce();
+			expect(workspace.sidebar.snapshot).toBeNull();
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(listRuns).not.toHaveBeenCalled();
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
 	});
 });

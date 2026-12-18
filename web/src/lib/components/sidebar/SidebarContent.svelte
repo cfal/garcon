@@ -4,11 +4,13 @@
 	import { untrack } from 'svelte';
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
 	import SidebarChatList from './SidebarChatList.svelte';
+	import SidebarWorkflowFilterChips from './SidebarWorkflowFilterChips.svelte';
 	import SidebarBackToTop from './SidebarBackToTop.svelte';
 	import { shouldShowSidebarBackToTop } from './sidebar-back-to-top';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { SidebarChatListProjection } from '../../sidebar/display/sidebar-row-model';
 	import type { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
+	import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
 	import {
 		DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
 		type SidebarDisplayOptions,
@@ -20,6 +22,7 @@
 		actions: SidebarRowActions;
 		reorder: SidebarOrderController;
 		projection: SidebarChatListProjection;
+		workflowControls?: SidebarWorkflowControls;
 		selectedChatId: string | null;
 		isLoading: boolean;
 		isMobile?: boolean;
@@ -38,6 +41,7 @@
 		actions,
 		reorder,
 		projection,
+		workflowControls,
 		selectedChatId,
 		isLoading,
 		isMobile = false,
@@ -115,6 +119,15 @@
 	{/if}
 {/snippet}
 
+{#if workflowControls}
+	<div
+		data-slot="sidebar-workflow-filter-bar"
+		class="flex-shrink-0 border-b border-border/60 bg-card px-2 py-1.5"
+	>
+		<SidebarWorkflowFilterChips controls={workflowControls} />
+	</div>
+{/if}
+
 <ScrollArea
 	bind:viewportRef
 	class="flex-1 overflow-y-auto overscroll-contain"
@@ -130,6 +143,7 @@
 		{viewportRef}
 		viewportHeight={measuredViewport === viewportRef ? viewportHeight : 0}
 		{projection}
+		{workflowControls}
 		{selectedChatId}
 		{isLoading}
 		{isMobile}

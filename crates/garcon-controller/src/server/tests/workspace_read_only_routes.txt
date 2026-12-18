@@ -81,6 +81,7 @@ GET /api/v1/workflows/definitions | Lists published workflow definitions.
 GET /api/v1/workflows/definitions/detail | Reads a workflow definition and its revisions.
 GET /api/v1/workflows/runs | Lists workflow runs.
 GET /api/v1/workflows/runs/detail | Reads one workflow run and its trace page.
+GET /api/v1/workflows/runs/sidebar | Reads the sidebar run snapshot.
 GET /chat | Serves the SPA.
 GET /chat/ | Serves the SPA.
 GET /chat/:id | Serves the SPA.

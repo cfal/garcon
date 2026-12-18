@@ -22,7 +22,10 @@ import {
 	workflowPullRequestInputs,
 } from '$lib/workflows/triggers/workflow-pr-inputs.js';
 import { WorkflowTriggerPreviewState } from '$lib/workflows/triggers/workflow-trigger-preview.svelte.js';
-import type { WorkflowSaveHeads } from '$lib/workflows/triggers/workflow-save-heads.svelte.js';
+import type {
+	WorkflowSaveHeadReviewStatus,
+	WorkflowSaveHeads,
+} from '$lib/workflows/triggers/workflow-save-heads.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 import { triggerErrorText } from './workflow-labels.js';
 import { WorkflowPullRequestTriggerActions } from './workflow-pull-request-trigger-actions.svelte.js';
@@ -117,11 +120,11 @@ export class WorkflowPullRequestTriggerDialogState {
 	);
 	readonly config = $derived.by(() => this.buildConfig());
 	readonly approval = $derived.by(() => this.preview.approval(this.config));
-	readonly saveStatus = $derived.by(() =>
-		this.trigger
-			? this.saveHeads.status(this.trigger.config.definitionId, this.trigger.config.revision)
-			: null,
-	);
+	readonly saveStatus = $derived.by((): WorkflowSaveHeadReviewStatus | null => {
+		const current = this.trigger;
+		if (!current) return null;
+		return this.saveHeads.reviewStatus(current.config.definitionId, current.config.revision);
+	});
 	readonly differentDefinition = $derived.by(() =>
 		Boolean(
 			this.trigger && this.trigger.config.definitionId !== this.host.prepared.revision.definitionId,
@@ -386,7 +389,8 @@ export class WorkflowPullRequestTriggerDialogState {
 				return null;
 			if (!this.reviewState.reviewTargetCurrent(active)) return null;
 		} else if (current) {
-			if (this.needsReview || this.saveStatus !== 'current') return null;
+			if (this.needsReview || (this.saveStatus !== 'current' && this.saveStatus !== 'stale'))
+				return null;
 			if (
 				current.config.definitionId !== revision.definitionId ||
 				current.config.revision !== revision.revision

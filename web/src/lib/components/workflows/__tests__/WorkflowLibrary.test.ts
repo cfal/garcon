@@ -494,6 +494,117 @@ describe('WorkflowLibrary runs', () => {
 		);
 		workspace.destroy();
 	});
+
+	it('reports Library visibility to the owner lifecycle and cleans up on hide and destroy', async () => {
+		const { workspace } = createWorkspace();
+		const setLibraryVisible = vi.spyOn(workspace, 'setLibraryVisible');
+		const { view, hostProps } = mountLibrary({ workspace, visible: true });
+		await waitFor(() => expect(setLibraryVisible).toHaveBeenCalledWith(true));
+		await view.rerender({ ...hostProps, visible: false });
+		await waitFor(() => expect(setLibraryVisible).toHaveBeenLastCalledWith(false));
+		await view.rerender({ ...hostProps, visible: true });
+		await waitFor(() => expect(setLibraryVisible).toHaveBeenLastCalledWith(true));
+		view.unmount();
+		await waitFor(() => expect(setLibraryVisible).toHaveBeenLastCalledWith(false));
+		workspace.destroy();
+	});
+
+	it('refreshes the visible current page once on reveal and keeps cursor and origin on invalidation', async () => {
+		const runs = Array.from({ length: 150 }, (_, index) =>
+			listedRun(index, index === 120 ? { status: 'running' } : {}),
+		);
+		const { workspace, listRuns } = createWorkspace({ runs });
+		const { view, hostProps } = mountLibrary({ workspace, visible: false });
+		expect(listRuns).not.toHaveBeenCalled();
+
+		workspace.invalidate(2);
+		await new Promise((resolve) => setTimeout(resolve, 120));
+		expect(listRuns).not.toHaveBeenCalled();
+
+		await view.rerender({ ...hostProps, visible: true });
+		await waitFor(() =>
+			expect(document.querySelectorAll('[data-workflow-library-run]')).toHaveLength(100),
+		);
+		await new Promise((resolve) => setTimeout(resolve, 120));
+		expect(listRuns).toHaveBeenCalledTimes(1);
+
+		const origin = screen.getByRole('combobox', { name: 'Run origin' });
+		await fireEvent.change(origin, { target: { value: 'schedule' } });
+		await waitFor(() =>
+			expect(listRuns).toHaveBeenLastCalledWith(undefined, expect.any(AbortSignal), 'schedule'),
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Older runs' }));
+		await waitFor(() =>
+			expect(document.querySelector('[data-workflow-library-run="run-120"]')).not.toBeNull(),
+		);
+		expect(listRuns.mock.calls.at(-1)?.[0]).toBe('run-099');
+		expect(listRuns.mock.calls.at(-1)?.[2]).toBe('schedule');
+		expect(workspace.hasNewerRuns).toBe(true);
+		const definitionLists = definitionApi.list.mock.calls.length;
+		const saveEpoch = workspace.saveEpoch;
+		listRuns.mockClear();
+
+		workspace.invalidate(5);
+		await waitFor(() => expect(listRuns).toHaveBeenCalledTimes(1));
+		expect(listRuns.mock.calls[0]?.[0]).toBe('run-099');
+		expect(listRuns.mock.calls[0]?.[2]).toBe('schedule');
+		expect(workspace.runOrigin).toBe('schedule');
+		expect(workspace.hasNewerRuns).toBe(true);
+		expect(document.querySelector('[data-workflow-library-run="run-120"]')).not.toBeNull();
+		expect(document.querySelector('[data-workflow-library-run="run-000"]')).toBeNull();
+		expect(definitionApi.list).toHaveBeenCalledTimes(definitionLists);
+		expect(workspace.saveEpoch).toBe(saveEpoch);
+		workspace.destroy();
+	});
+
+	it('marks cached save indicators unverified on invalidation and refreshes only on explicit retry', async () => {
+		const head = definition('saved-a', 2, 'Synthetic saved');
+		definitionApi.list.mockResolvedValue({
+			definitions: [head],
+		} satisfies WorkflowDefinitionsResponse);
+		const prompt: ScheduledPrompt = {
+			id: 'schedule-synthetic',
+			enabled: true,
+			name: 'Synthetic schedule',
+			schedule: { type: 'once', nextRunAt: '2099-01-01T09:00:00Z' },
+			target: {
+				type: 'published-workflow',
+				definitionId: head.definitionId,
+				revision: 2,
+				target: { executorId: 'local', projectPath: '/synthetic', agentId: 'shell' },
+				inputs: {},
+				budget: { maxLaunches: 1 },
+				remainingFirings: 1,
+			},
+			prompt: 'Synthetic workflow',
+			createdAt: '2026-12-11T00:00:00Z',
+			updatedAt: '2026-12-11T00:00:00Z',
+		};
+		const { workspace } = createWorkspace();
+		mountLibrary({ workspace, prompts: [prompt] });
+		await waitFor(() =>
+			expect(document.querySelector('[data-slot="workflow-schedule-review"]')).not.toBeNull(),
+		);
+		await waitFor(() => expect(screen.getByText('Uses latest save')).toBeTruthy());
+		const detailCalls = definitionApi.detail.mock.calls.length;
+		const definitionLists = definitionApi.list.mock.calls.length;
+		const saveEpoch = workspace.saveEpoch;
+
+		workspace.invalidate(3);
+		await waitFor(() =>
+			expect(screen.getByText("Couldn't check the latest save")).toBeTruthy(),
+		);
+		expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+		expect(definitionApi.detail).toHaveBeenCalledTimes(detailCalls);
+		expect(definitionApi.list).toHaveBeenCalledTimes(definitionLists);
+		expect(workspace.saveEpoch).toBe(saveEpoch);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await waitFor(() => expect(screen.getByText('Uses latest save')).toBeTruthy());
+		expect(definitionApi.detail).toHaveBeenCalledTimes(detailCalls + 1);
+		expect(workspace.saveEpoch).toBe(saveEpoch);
+		workspace.destroy();
+	});
 });
 
 describe('WorkflowLibrary catalog and details', () => {

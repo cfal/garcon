@@ -13,10 +13,14 @@ use crate::workflow_workspace::{WorkflowChatAddress, WorkflowWorkspaceResult};
 
 pub mod identity;
 mod record_validation;
+mod sidebar;
 
 pub use record_validation::{
     WORKFLOW_DATA_MAX_DEPTH, WorkflowFieldError, WorkflowFieldProblem, check_workflow_record,
     validate_workflow_decision, workflow_decision_choice, workflow_record_errors,
+};
+pub use sidebar::{
+    SidebarAttemptLink, WorkflowSidebarAttention, WorkflowSidebarResponse, WorkflowSidebarRun,
 };
 
 pub type WorkflowData = BTreeMap<String, Value>;
@@ -743,12 +747,11 @@ pub enum WorkflowRunStatus {
     Abandoned,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
+    rename_all_fields = "camelCase"
 )]
 pub enum WorkflowRunOrigin {
     #[default]
@@ -764,6 +767,112 @@ pub enum WorkflowRunOrigin {
         pr_number: u32,
         observed_head: String,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WorkflowRunOriginFields {
+    kind: String,
+    #[serde(default, deserialize_with = "present_string")]
+    schedule_id: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    slot_utc: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    trigger_id: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    claim_id: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    repo_id: Option<String>,
+    #[serde(default, deserialize_with = "present_u32")]
+    pr_number: Option<u32>,
+    #[serde(default, deserialize_with = "present_string")]
+    observed_head: Option<String>,
+}
+
+fn present_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
+fn present_u32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
+    u32::deserialize(deserializer).map(Some)
+}
+
+impl<'de> Deserialize<'de> for WorkflowRunOrigin {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct OriginObject;
+
+        impl<'de> serde::de::Visitor<'de> for OriginObject {
+            type Value = WorkflowRunOrigin;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a workflow run origin object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let fields = WorkflowRunOriginFields::deserialize(
+                    serde::de::value::MapAccessDeserializer::new(map),
+                )?;
+                WorkflowRunOrigin::try_from(fields).map_err(A::Error::custom)
+            }
+        }
+
+        deserializer.deserialize_struct(
+            "WorkflowRunOrigin",
+            &[
+                "kind",
+                "scheduleId",
+                "slotUtc",
+                "triggerId",
+                "claimId",
+                "repoId",
+                "prNumber",
+                "observedHead",
+            ],
+            OriginObject,
+        )
+    }
+}
+
+impl TryFrom<WorkflowRunOriginFields> for WorkflowRunOrigin {
+    type Error = &'static str;
+
+    fn try_from(fields: WorkflowRunOriginFields) -> Result<Self, Self::Error> {
+        let WorkflowRunOriginFields {
+            kind,
+            schedule_id,
+            slot_utc,
+            trigger_id,
+            claim_id,
+            repo_id,
+            pr_number,
+            observed_head,
+        } = fields;
+        let has_schedule = schedule_id.is_some() || slot_utc.is_some();
+        let has_pull_request = trigger_id.is_some()
+            || claim_id.is_some()
+            || repo_id.is_some()
+            || pr_number.is_some()
+            || observed_head.is_some();
+        match kind.as_str() {
+            "manual" if !has_schedule && !has_pull_request => Ok(Self::Manual),
+            "schedule" if !has_pull_request => Ok(Self::Schedule {
+                schedule_id: schedule_id.ok_or("schedule origin requires scheduleId")?,
+                slot_utc: slot_utc.ok_or("schedule origin requires slotUtc")?,
+            }),
+            "pullRequest" if !has_schedule => Ok(Self::PullRequest {
+                trigger_id: trigger_id.ok_or("pull request origin requires triggerId")?,
+                claim_id: claim_id.ok_or("pull request origin requires claimId")?,
+                repo_id: repo_id.ok_or("pull request origin requires repoId")?,
+                pr_number: pr_number.ok_or("pull request origin requires prNumber")?,
+                observed_head: observed_head.ok_or("pull request origin requires observedHead")?,
+            }),
+            "manual" | "schedule" | "pullRequest" => Err("unexpected workflow run origin field"),
+            _ => Err("unknown workflow run origin kind"),
+        }
+    }
 }
 
 impl WorkflowRunOrigin {

@@ -12,7 +12,11 @@ import {
 	CANONICAL_WINDOW_ID,
 	canonicalWorkspaceSnapshot,
 } from '$lib/workspace/canonical-layout';
-import type { PortableSingletonKind, WorkspaceWindowId } from '$lib/workspace/surface-types';
+import type {
+	PortableSingletonKind,
+	WorkflowSurfaceDescriptor,
+	WorkspaceWindowId,
+} from '$lib/workspace/surface-types';
 import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy';
 import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures';
 import { collectWindowNodes, windowNodeById } from '$lib/workspace/window-tree';
@@ -77,6 +81,10 @@ export class AppShellBreakpointWorkspace implements Pick<
 	showChatCalls = 0;
 	readonly focusedMobileSingletons: PortableSingletonKind[] = [];
 	readonly openedSingletons: PortableSingletonKind[] = [];
+	readonly openedWorkflowSurfaces: {
+		surface: WorkflowSurfaceDescriptor;
+		windowId?: WorkspaceWindowId;
+	}[] = [];
 
 	get currentWindowId(): WorkspaceWindowId {
 		return CANONICAL_WINDOW_ID;
@@ -160,5 +168,11 @@ export class AppShellBreakpointWorkspace implements Pick<
 	}
 	focusMostRecentTerminalOrCreate(): Promise<void> {
 		return Promise.resolve();
+	}
+	async openWorkflowSurface(
+		surface: WorkflowSurfaceDescriptor,
+		windowId?: WorkspaceWindowId,
+	): Promise<void> {
+		this.openedWorkflowSurfaces.push({ surface, windowId });
 	}
 }
