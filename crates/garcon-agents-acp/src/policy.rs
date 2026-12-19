@@ -44,8 +44,9 @@ pub enum AcpSteerDelivery {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AcpSteerRefusal {
-    pub reason: Option<AgentSteerRejectionReason>,
+pub enum AcpSteerRefusal {
+    Rejected(AgentSteerRejectionReason),
+    NotSent,
 }
 
 pub trait AcpTurnSteering {

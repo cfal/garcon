@@ -329,18 +329,14 @@ impl AcpTurnPrompts {
         };
         let steer = {
             let state = self.0.state.borrow();
-            let steer = state
+            let Some(steer) = state
                 .steers
                 .values()
                 .find(|steer| steer.wire_id.borrow().as_ref() == Some(&wire_id))
-                .cloned();
-            if steer.is_none() && !state.wire_ids.contains(&wire_id) {
-                return false;
-            }
-            steer
-        };
-        let Some(steer) = steer else {
-            return true;
+            else {
+                return state.wire_ids.contains(&wire_id);
+            };
+            Rc::clone(steer)
         };
         steer.echoed.set(true);
         steer.written.set(true);
@@ -448,23 +444,18 @@ impl AcpTurnPrompts {
     }
 
     fn reply(&self, id: u64, reply: AcpReply<'_>, decide: Option<&Decision>, steering: &Steering) {
-        if let Steering::Delivery(steer) = steering {
-            let open = {
-                let mut state = self.0.state.borrow_mut();
-                let open = state.open.shift_remove(&id);
-                state.steers.shift_remove(&id);
-                open
-            };
-            if open {
-                self.on_delivery_reply(reply, steer);
+        {
+            let mut state = self.0.state.borrow_mut();
+            if !state.open.shift_remove(&id) {
+                return;
             }
-            return;
+            state.steers.shift_remove(&id);
         }
-        let at_send = match steering {
-            Steering::Supersession(overlap) => Some(overlap.as_ref()),
-            _ => None,
-        };
-        self.on_reply(id, reply, decide, at_send);
+        match steering {
+            Steering::Delivery(steer) => self.on_delivery_reply(reply, steer),
+            Steering::Supersession(overlap) => self.on_reply(id, reply, decide, Some(overlap)),
+            Steering::Prompt => self.on_reply(id, reply, decide, None),
+        }
     }
 
     fn on_delivery_reply(&self, reply: AcpReply<'_>, steer: &DeliverySteer) {
@@ -592,13 +583,7 @@ impl AcpTurnPrompts {
         decide: Option<&Decision>,
         at_send: Option<&Overlap>,
     ) {
-        let overlap = {
-            let mut state = self.0.state.borrow_mut();
-            if !state.open.shift_remove(&id) {
-                return;
-            }
-            state.overlap.clone()
-        };
+        let overlap = self.0.state.borrow().overlap.clone();
         let successor = overlap
             .as_deref()
             .filter(|overlap| overlap.predecessor == id);
@@ -754,9 +739,9 @@ fn not_delivered(message: impl Into<String>) -> AgentSteerResult {
 }
 
 fn refused(refusal: AcpSteerRefusal, message: String) -> AgentSteerResult {
-    match refusal.reason {
-        Some(reason) => AgentSteerResult::Rejected { reason, message },
-        None => not_delivered(message),
+    match refusal {
+        AcpSteerRefusal::Rejected(reason) => AgentSteerResult::Rejected { reason, message },
+        AcpSteerRefusal::NotSent => not_delivered(message),
     }
 }
 

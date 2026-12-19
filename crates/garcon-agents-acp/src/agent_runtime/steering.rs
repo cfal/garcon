@@ -1,4 +1,18 @@
+use async_trait::async_trait;
+use garcon_agents_common::execution::control_adapters::RuntimeSteering;
+
 use super::*;
+
+#[async_trait(?Send)]
+impl RuntimeSteering for AcpAgentRuntime {
+    fn capture_target(&self, id: &str) -> Option<RuntimeSteerTarget> {
+        self.capture_steer_target(id)
+    }
+
+    async fn steer(&self, request: RuntimeSteerRequest) -> ExecutorResult<AgentSteerResult> {
+        AcpAgentRuntime::steer(self, request).await
+    }
+}
 
 impl AcpAgentRuntime {
     pub fn capture_steer_target(&self, id: &str) -> Option<RuntimeSteerTarget> {

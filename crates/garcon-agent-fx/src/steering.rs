@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use garcon_agents_acp::errors::AcpRpcError;
 use garcon_agents_acp::policy::{AcpSteerDelivery, AcpSteerRefusal, AcpTurnSteering};
 use garcon_agents_acp::protocol::{AcpJsonRpcId, AcpSessionPromptResult};
@@ -11,10 +9,6 @@ const NOT_DELIVERED: &str =
 
 pub(crate) struct FxSteering;
 
-pub(crate) fn fx_steering() -> Rc<dyn AcpTurnSteering> {
-    Rc::new(FxSteering)
-}
-
 impl AcpTurnSteering for FxSteering {
     fn mark_steering(&self, params: &mut Map<String, Value>) {
         params.insert("_meta".to_owned(), json!({"fx": {"steer": true}}));
@@ -25,13 +19,7 @@ impl AcpTurnSteering for FxSteering {
         if update.get("sessionUpdate")?.as_str()? != "user_message_chunk" {
             return None;
         }
-        AcpJsonRpcId::of(
-            update
-                .get("_meta")?
-                .get("fx")?
-                .get("steering")?
-                .get("requestId")?,
-        )
+        AcpJsonRpcId::of(update.pointer("/_meta/fx/steering/requestId")?)
     }
 
     fn delivered(&self, result: &AcpSessionPromptResult) -> Option<AcpSteerDelivery> {
@@ -45,21 +33,20 @@ impl AcpTurnSteering for FxSteering {
     fn refusal(&self, error: &AcpRpcError) -> Option<AcpSteerRefusal> {
         use AgentSteerRejectionReason::{InvalidInput, ProviderRejected, TurnNotSteerable};
         if error.has_code(-32602.0) {
-            return Some(AcpSteerRefusal {
-                reason: Some(InvalidInput),
-            });
+            return Some(AcpSteerRefusal::Rejected(InvalidInput));
         }
         if !error.has_code(-32600.0) {
             return None;
         }
-        let reason = match error.message.as_str() {
-            "Prompt already in progress" => Some(TurnNotSteerable),
-            "Steering queue is full" => Some(ProviderRejected),
-            "Compaction cannot steer a running turn" => Some(InvalidInput),
-            NOT_DELIVERED => None,
-            _ => return None,
-        };
-        Some(AcpSteerRefusal { reason })
+        match error.message.as_str() {
+            "Prompt already in progress" => Some(AcpSteerRefusal::Rejected(TurnNotSteerable)),
+            "Steering queue is full" => Some(AcpSteerRefusal::Rejected(ProviderRejected)),
+            "Compaction cannot steer a running turn" => {
+                Some(AcpSteerRefusal::Rejected(InvalidInput))
+            }
+            NOT_DELIVERED => Some(AcpSteerRefusal::NotSent),
+            _ => None,
+        }
     }
 }
 
@@ -68,7 +55,7 @@ mod tests {
     use super::*;
 
     fn refused(code: f64, message: &str) -> Option<AcpSteerRefusal> {
-        fx_steering().refusal(&AcpRpcError::new(
+        FxSteering.refusal(&AcpRpcError::new(
             Some(&json!(message)),
             Some(json!(code)),
             None,
@@ -84,7 +71,7 @@ mod tests {
                 json!([{"type": "text", "text": "Synthetic steering"}]),
             ),
         ]);
-        fx_steering().mark_steering(&mut params);
+        FxSteering.mark_steering(&mut params);
         assert_eq!(
             Value::Object(params),
             json!({
@@ -97,7 +84,7 @@ mod tests {
 
     #[test]
     fn reads_the_wire_request_of_a_steering_replay_only() {
-        let steering = fx_steering();
+        let steering = FxSteering;
         let echo = |request: Value, extra: Option<(&str, Value)>| {
             let mut steering_meta = json!({"requestId": request});
             if let Some((key, value)) = extra {
@@ -158,7 +145,7 @@ mod tests {
 
     #[test]
     fn reads_the_terminal_delivery_marker() {
-        let steering = fx_steering();
+        let steering = FxSteering;
         let delivered = |result: Value| steering.delivered(&result);
         assert_eq!(
             delivered(json!({"stopReason": "end_turn", "_meta": {"fx": {"steering": "absorbed"}}})),
@@ -183,31 +170,23 @@ mod tests {
         use AgentSteerRejectionReason::{InvalidInput, ProviderRejected, TurnNotSteerable};
         assert_eq!(
             refused(-32600.0, NOT_DELIVERED),
-            Some(AcpSteerRefusal { reason: None })
+            Some(AcpSteerRefusal::NotSent)
         );
         assert_eq!(
             refused(-32600.0, "Prompt already in progress"),
-            Some(AcpSteerRefusal {
-                reason: Some(TurnNotSteerable)
-            })
+            Some(AcpSteerRefusal::Rejected(TurnNotSteerable))
         );
         assert_eq!(
             refused(-32600.0, "Steering queue is full"),
-            Some(AcpSteerRefusal {
-                reason: Some(ProviderRejected)
-            })
+            Some(AcpSteerRefusal::Rejected(ProviderRejected))
         );
         assert_eq!(
             refused(-32602.0, "Steering prompts accept text content blocks only"),
-            Some(AcpSteerRefusal {
-                reason: Some(InvalidInput)
-            })
+            Some(AcpSteerRefusal::Rejected(InvalidInput))
         );
         assert_eq!(
             refused(-32600.0, "Compaction cannot steer a running turn"),
-            Some(AcpSteerRefusal {
-                reason: Some(InvalidInput)
-            })
+            Some(AcpSteerRefusal::Rejected(InvalidInput))
         );
         for (code, message) in [
             (-32603.0, "Session could not be saved"),

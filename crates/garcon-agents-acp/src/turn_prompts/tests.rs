@@ -44,11 +44,13 @@ impl AcpTurnSteering for Delivery {
 
     fn refusal(&self, error: &AcpRpcError) -> Option<AcpSteerRefusal> {
         if error.has_code(-32602.0) {
-            return Some(AcpSteerRefusal { reason: None });
+            return Some(AcpSteerRefusal::NotSent);
         }
-        error.has_code(-32600.0).then_some(AcpSteerRefusal {
-            reason: Some(AgentSteerRejectionReason::ProviderRejected),
-        })
+        error
+            .has_code(-32600.0)
+            .then_some(AcpSteerRefusal::Rejected(
+                AgentSteerRejectionReason::ProviderRejected,
+            ))
     }
 }
 
