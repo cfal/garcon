@@ -19,7 +19,7 @@ use garcon_js::trim;
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
 
-use crate::tools::fx_tool_use;
+use crate::tools::{ToolSurface, fx_tool_use};
 
 mod history;
 pub(crate) use history::FxHistoryReplay;
@@ -109,7 +109,7 @@ enum ToolPhase {
     Active,
     PendingResult,
     Emitted,
-    Ignored,
+    Ambiguous,
 }
 
 struct ToolState {
@@ -129,7 +129,7 @@ fn question_answers(questions: &[(String, String)], text: &str) -> Option<Map<St
     }
     let mut answers = Map::new();
     for ((id, prompt), entry) in questions.iter().zip(entries) {
-        if entry.get("question")?.as_str()? != trim(prompt) {
+        if entry.get("question")?.as_str()? != prompt {
             return None;
         }
         let answer = entry.get("answer")?.as_str()?;
@@ -150,7 +150,7 @@ impl ToolState {
     }
 
     fn is_terminal(&self) -> bool {
-        matches!(self.phase, ToolPhase::PendingResult | ToolPhase::Emitted)
+        self.phase != ToolPhase::Active
     }
 
     fn is_subagent(&self) -> bool {
@@ -162,7 +162,7 @@ impl ToolState {
     }
 
     fn can_evict(&self) -> bool {
-        matches!(self.phase, ToolPhase::Ignored | ToolPhase::Emitted)
+        matches!(self.phase, ToolPhase::Ambiguous | ToolPhase::Emitted)
     }
 
     fn result(&self, timestamp: &str, id: &str) -> ChatMessage {
@@ -459,37 +459,42 @@ impl EventNormalizer {
         timestamp: &str,
         rows: &mut Vec<ChatMessage>,
     ) -> ExecutorResult<()> {
-        let mut ambiguous_reuse = false;
-        if let Some(previous) = self.tools.get_mut(id) {
-            if !previous.is_terminal() {
+        let ambiguous_reuse = match self.tools.get_mut(id) {
+            Some(previous) if !previous.is_terminal() => {
                 Self::merge_snapshot(&mut previous.snapshot, update);
                 return Ok(());
             }
-            ambiguous_reuse = previous.is_subagent();
-            self.flush_deferred_results(timestamp, rows);
-            self.tools.shift_remove(id);
-        }
-        self.make_room_for_tool()?;
+            Some(previous) => previous.phase == ToolPhase::Ambiguous || previous.is_subagent(),
+            None => false,
+        };
         let mut snapshot = Map::new();
         Self::merge_snapshot(&mut snapshot, update);
-        let converted = fx_tool_use(id, &snapshot, timestamp);
-        let mut tool = ToolState::new(snapshot, ToolPhase::Ignored);
-        if let Ok(Some(message)) = &converted {
-            if !ambiguous_reuse {
-                tool.phase = ToolPhase::Active;
-            }
-            if let ToolUseChatMessage::AskUserQuestion { questions, .. } = message {
-                tool.questions = Some(
-                    questions
-                        .iter()
-                        .map(|q| (q.id.clone(), q.prompt.clone()))
-                        .collect(),
-                );
-            }
+        let message = fx_tool_use(ToolSurface::Transcript, id, &snapshot, timestamp)?;
+        if message.is_none() && !ambiguous_reuse {
+            self.tools.shift_remove(id);
+            return Ok(());
+        }
+        if !self.tools.contains_key(id) {
+            self.make_room_for_tool()?;
+        }
+        self.flush_into(timestamp, rows);
+        self.tools.shift_remove(id);
+        let phase = if ambiguous_reuse {
+            ToolPhase::Ambiguous
+        } else {
+            ToolPhase::Active
+        };
+        let mut tool = ToolState::new(snapshot, phase);
+        if let Some(ToolUseChatMessage::AskUserQuestion { questions, .. }) = &message {
+            tool.questions = Some(
+                questions
+                    .iter()
+                    .map(|q| (q.id.clone(), q.prompt.clone()))
+                    .collect(),
+            );
         }
         self.tools.insert(id.to_owned(), tool);
-        if let Some(message) = converted? {
-            self.flush_into(timestamp, rows);
+        if let Some(message) = message {
             rows.push(ChatMessage::ToolUse(message));
         }
         if ambiguous_reuse {
@@ -523,11 +528,11 @@ impl EventNormalizer {
         let Some(tool) = self.tools.get_mut(id) else {
             return Ok(());
         };
+        if tool.phase == ToolPhase::Ambiguous {
+            return Ok(());
+        }
         if !start {
             Self::merge_snapshot(&mut tool.snapshot, update);
-        }
-        if tool.phase == ToolPhase::Ignored {
-            return Ok(());
         }
         let status = update.get("status").and_then(Value::as_str);
         let terminal = status.is_some_and(is_acp_terminal_tool_status);
@@ -552,7 +557,7 @@ impl EventNormalizer {
             }
             return Ok(());
         }
-        if !subagent_report {
+        if terminal && !subagent_report {
             self.flush_into(timestamp, rows);
         }
         let Some(tool) = self.tools.get_mut(id) else {
@@ -611,18 +616,20 @@ impl EventNormalizer {
     }
 
     fn permission_tool(
-        &mut self,
+        &self,
         raw: &Map<String, Value>,
         timestamp: &str,
     ) -> Option<ToolUseChatMessage> {
         let id = raw.get("toolCallId")?.as_str()?;
-        let mut standalone = Map::new();
-        let snapshot = match self.tools.get_mut(id) {
-            Some(tool) => &mut tool.snapshot,
-            None => &mut standalone,
-        };
-        Self::merge_snapshot(snapshot, raw);
-        fx_tool_use(id, snapshot, timestamp).ok().flatten()
+        let mut snapshot = self
+            .tools
+            .get(id)
+            .map(|tool| tool.snapshot.clone())
+            .unwrap_or_default();
+        Self::merge_snapshot(&mut snapshot, raw);
+        fx_tool_use(ToolSurface::Permission, id, &snapshot, timestamp)
+            .ok()
+            .flatten()
     }
 }
 

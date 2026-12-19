@@ -599,11 +599,119 @@ fn only_explicitly_internal_calls_are_hidden_and_unknown_calls_remain_visible() 
     assert_eq!(kinds(&rows), ["tool-result"]);
 }
 
+fn live_and_replay(updates: &[Map<String, Value>]) -> [Vec<ChatMessage>; 2] {
+    let converter = FxAcpEventConverter::default();
+    converter.begin_turn(SESSION);
+    let mut rows = Vec::new();
+    for update in updates {
+        rows.extend(live_push(&converter, update, T1));
+    }
+    rows.extend(live_finish(&converter));
+    [
+        rows,
+        push_replay(&mut FxHistoryReplay::new(SESSION), updates),
+    ]
+}
+
+#[test]
+fn an_internal_call_does_not_hide_a_later_visible_use_of_its_id() {
+    for rows in live_and_replay(&[
+        internal_tool("shared"),
+        tool_patch("shared", Some("completed"), Some("bookkeeping")),
+        tool_start("shared", "read_file"),
+        tool_patch("shared", Some("completed"), Some("visible")),
+    ]) {
+        assert_eq!(kinds(&rows), ["tool-use", "tool-result"]);
+        assert_eq!(result_texts(&rows[1]), ["visible"]);
+    }
+}
+
+#[test]
+fn progress_does_not_separate_chunks_or_flush_a_deferred_sibling_result() {
+    for rows in live_and_replay(&[
+        tool_start("parent", "read_file"),
+        tool_start("child", "subagent"),
+        tool_patch("child", Some("completed"), Some("sent")),
+        text("agent_thought_chunk", "t", "think"),
+        title_patch("parent", "updated"),
+        text("agent_thought_chunk", "t", "ing"),
+        text("agent_message_chunk", "a", "an"),
+        tool_patch("parent", Some("in_progress"), Some("progress")),
+        tool_start("parent", "read_file"),
+        text("agent_message_chunk", "a", "swer"),
+        tool_patch("child", Some("completed"), Some("report")),
+        tool_patch("parent", Some("completed"), Some("done")),
+    ]) {
+        assert_eq!(
+            kinds(&rows),
+            [
+                "tool-use",
+                "tool-use",
+                "tool-result",
+                "thinking",
+                "assistant",
+                "tool-result"
+            ]
+        );
+        assert_eq!(result_texts(&rows[2]), ["sent\nreport"]);
+        assert!(
+            matches!(&rows[3], ChatMessage::Thinking(thought) if thought.content == "thinking")
+        );
+        assert!(matches!(&rows[4], ChatMessage::Assistant(answer) if answer.content == "answer"));
+        assert_eq!(result_texts(&rows[5]), ["done"]);
+    }
+}
+
+#[test]
+fn malformed_reuse_preserves_pending_results_and_allows_the_next_call() {
+    let converter = FxAcpEventConverter::default();
+    converter.begin_turn(SESSION);
+    live_push(&converter, &tool_start("reused", "read_file"), T1);
+    live_push(
+        &converter,
+        &tool_patch("reused", Some("completed"), None),
+        T1,
+    );
+    live_push(&converter, &tool_start("child", "subagent"), T1);
+    live_push(
+        &converter,
+        &tool_patch("child", Some("completed"), Some("report")),
+        T1,
+    );
+    let failure = live_push(&converter, &tool_start("reused", ""), T1);
+    assert_eq!(kinds(&failure), ["tool-result", "error"]);
+    assert_eq!(result_texts(&failure[0]), ["report"]);
+    let rows = live_push(&converter, &tool_start("reused", "shell"), T1);
+    assert_eq!(kinds(&rows), ["tool-use"]);
+    let rows = live_push(
+        &converter,
+        &tool_patch("reused", Some("completed"), Some("done")),
+        T1,
+    );
+    assert_eq!(result_texts(&rows[0]), ["done"]);
+}
+
+#[test]
+fn internal_tool_approvals_keep_the_native_name_even_when_the_call_is_hidden() {
+    let converter = FxAcpEventConverter::default();
+    let call = internal_tool("call");
+    assert!(live_push(&converter, &call, T1).is_empty());
+    let mut permission = call["update"].as_object().unwrap().clone();
+    let with_meta = permission.clone();
+    permission.remove("_meta");
+    for approval in [permission, with_meta] {
+        assert!(matches!(
+            converter.permission_tool_use(&approval, &context(T1)),
+            Some(ToolUseChatMessage::External { name, .. }) if name == "read_tool_result"
+        ));
+    }
+}
+
 #[test]
 fn question_results_require_a_complete_matching_answer_batch_live_and_on_reload() {
     let mut call = tool_start("question", "ask_user_question");
     call["update"]["rawInput"] = json!({"questions": [
-        {"question":" Choose? ", "options":[{"label":"Text"},{"label":"Table"}]},
+        {"question":" Choose? ", "options":[{"label":" Text "},{"label":"Table"}]},
         {"question":"Notes?", "options":[]}
     ]});
     for (output, answered) in [
@@ -632,12 +740,14 @@ fn question_results_require_a_complete_matching_answer_batch_live_and_on_reload(
         let replay = push_replay(&mut FxHistoryReplay::new(SESSION), &[call.clone(), result]);
         for rows in [live, replay] {
             let [
-                ChatMessage::ToolUse(ToolUseChatMessage::AskUserQuestion { .. }),
+                ChatMessage::ToolUse(ToolUseChatMessage::AskUserQuestion { questions, .. }),
                 ChatMessage::ToolResult(result),
             ] = rows.as_slice()
             else {
                 panic!("expected a question paired with its result")
             };
+            assert_eq!(questions[0].prompt, "Choose?");
+            assert_eq!(questions[0].options[0].label, "Text");
             assert_eq!(result.is_error, !answered);
             let content = result.content.as_value();
             assert_eq!(content["raw"], output);
@@ -691,6 +801,16 @@ fn sparse_tool_and_permission_updates_preserve_the_original_subagent_call() {
         converter.permission_tool(permission.as_object().unwrap(), T1),
         Some(ToolUseChatMessage::FxSubagent { agent: Some(agent), .. }) if agent == "synthetic-agent"
     ));
+    let before = converter.tools["call"].snapshot.clone();
+    let permission = json!({
+        "toolCallId": "call", "status": "pending",
+        "rawInput": {"action": "message", "agent": "permission-only"}
+    });
+    assert!(matches!(
+        converter.permission_tool(permission.as_object().unwrap(), T1),
+        Some(ToolUseChatMessage::FxSubagent { agent: Some(agent), .. }) if agent == "permission-only"
+    ));
+    assert_eq!(converter.tools["call"].snapshot, before);
     assert_eq!(converter.tools["call"].snapshot["rawOutput"], "original");
     assert_eq!(
         converter.tools["call"].snapshot["_meta"]["fx"]["toolCall"]["internal"],
@@ -913,6 +1033,10 @@ fn reused_subagent_ids_fail_closed_instead_of_attributing_late_updates() {
         panic!("attribution error expected");
     };
     assert!(error.content.contains("cannot be attributed safely"));
+    for name in ["read_file", "shell"] {
+        let rows = live_push(&converter, &tool_start("reused-subagent", name), T1);
+        assert_eq!(kinds(&rows), ["tool-use", "error"]);
+    }
     assert!(
         live_push(
             &converter,

@@ -164,12 +164,22 @@ fn question_array(value: &Value) -> Option<Cow<'_, [Value]>> {
     }
 }
 
+fn question_text(input: &Map<String, Value>, key: &str) -> Option<String> {
+    Some(
+        input
+            .get(key)?
+            .as_str()?
+            .trim_matches([' ', '\t', '\r', '\n'])
+            .to_owned(),
+    )
+}
+
 fn questions(input: &Map<String, Value>) -> Option<Vec<AskUserQuestionPrompt>> {
     let entries = question_array(input.get("questions")?)?;
     let mut questions = Vec::with_capacity(entries.len());
     for (index, entry) in entries.iter().enumerate() {
         let question = entry.as_object()?;
-        let prompt = text(question, "question")?;
+        let prompt = question_text(question, "question")?;
         let id = format!("question-{}", index + 1);
         let choices = question_array(question.get("options")?)?;
         let mut options = Vec::with_capacity(choices.len());
@@ -177,8 +187,8 @@ fn questions(input: &Map<String, Value>) -> Option<Vec<AskUserQuestionPrompt>> {
             let choice = choice.as_object()?;
             options.push(AskUserQuestionOption {
                 id: format!("{id}-option-{}", index + 1),
-                label: text(choice, "label")?,
-                description: text(choice, "description"),
+                label: question_text(choice, "label")?,
+                description: question_text(choice, "description"),
                 preview: None,
             });
         }
@@ -196,16 +206,23 @@ fn questions(input: &Map<String, Value>) -> Option<Vec<AskUserQuestionPrompt>> {
     Some(questions)
 }
 
+pub(crate) enum ToolSurface {
+    Transcript,
+    Permission,
+}
+
 pub(crate) fn fx_tool_use(
+    surface: ToolSurface,
     id: &str,
     update: &Map<String, Value>,
     timestamp: &str,
 ) -> ExecutorResult<Option<ToolUseChatMessage>> {
     let metadata = tool_metadata(update)?;
-    if metadata
-        .and_then(|metadata| metadata.get("internal"))
-        .and_then(Value::as_bool)
-        == Some(true)
+    if matches!(surface, ToolSurface::Transcript)
+        && metadata
+            .and_then(|metadata| metadata.get("internal"))
+            .and_then(Value::as_bool)
+            == Some(true)
     {
         return Ok(None);
     }
@@ -336,7 +353,13 @@ mod tests {
     }
 
     fn convert_update(update: Value) -> ExecutorResult<Option<ChatMessage>> {
-        Ok(fx_tool_use("call-1", update.as_object().unwrap(), TS)?.map(ChatMessage::ToolUse))
+        Ok(fx_tool_use(
+            ToolSurface::Transcript,
+            "call-1",
+            update.as_object().unwrap(),
+            TS,
+        )?
+        .map(ChatMessage::ToolUse))
     }
 
     fn tool(name: &str, input: Value) -> ToolUseChatMessage {
