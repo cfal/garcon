@@ -30,7 +30,8 @@ const FIRST_LINK_BATCH_SQL: &str = "SELECT a.sequence, a.operation_id, a.number,
                  AND a.chat_id IS NOT NULL
                  AND a.executor_id IS NOT NULL
                  AND o.kind IN ('agent','start-agent','shell','fork')
-            THEN a.chat_id END
+            THEN a.chat_id END,
+       a.status = 'claimed' OR (a.status = 'unknown' AND a.late_outcome_json IS NULL)
      FROM workflow_attempts a
      LEFT JOIN workflow_operations o ON o.run_id = a.run_id AND o.id = a.operation_id
      WHERE a.run_id = ?1
@@ -42,7 +43,8 @@ const OLDER_LINK_BATCH_SQL: &str = "SELECT a.sequence, a.operation_id, a.number,
                  AND a.chat_id IS NOT NULL
                  AND a.executor_id IS NOT NULL
                  AND o.kind IN ('agent','start-agent','shell','fork')
-            THEN a.chat_id END
+            THEN a.chat_id END,
+       a.status = 'claimed' OR (a.status = 'unknown' AND a.late_outcome_json IS NULL)
      FROM workflow_attempts a
      LEFT JOIN workflow_operations o ON o.run_id = a.run_id AND o.id = a.operation_id
      WHERE a.run_id = ?1
@@ -55,11 +57,13 @@ struct LinkRow {
     operation_id: String,
     attempt: u32,
     chat_id: Option<String>,
+    unresolved: bool,
 }
 
 #[derive(Default)]
 pub(super) struct RunLinkCandidates {
     pub(super) links: Vec<SidebarLink>,
+    pub(super) has_unresolved_attempts: bool,
     pub(super) has_more: bool,
 }
 
@@ -83,6 +87,7 @@ pub(super) fn collect_run_links(
 ) -> FaultResult<RunLinkCandidates> {
     let mut links: Vec<SidebarLink> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
+    let mut has_unresolved_attempts = false;
     let mut has_more = false;
     let mut before = None;
     loop {
@@ -90,6 +95,7 @@ pub(super) fn collect_run_links(
         let batch = fetch_batch(db, run_id, before)?;
         let full = batch.len() == LINK_BATCH_ROWS;
         for row in batch.iter() {
+            has_unresolved_attempts |= row.unresolved;
             let Some(chat_id) = row.chat_id.as_deref() else {
                 continue;
             };
@@ -120,7 +126,11 @@ pub(super) fn collect_run_links(
             break;
         }
     }
-    Ok(RunLinkCandidates { links, has_more })
+    Ok(RunLinkCandidates {
+        links,
+        has_more,
+        has_unresolved_attempts,
+    })
 }
 
 fn fetch_batch(db: &Connection, run_id: &str, before: Option<i64>) -> FaultResult<Vec<LinkRow>> {
@@ -146,6 +156,7 @@ fn link_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LinkRow> {
         operation_id: row.get(1)?,
         attempt: row.get(2)?,
         chat_id: row.get(3)?,
+        unresolved: row.get(4)?,
     })
 }
 

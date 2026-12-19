@@ -51,10 +51,19 @@ pub struct WorkflowCommit {
 }
 
 #[derive(Default)]
+pub(crate) enum SidebarChange {
+    #[default]
+    Unclassified,
+    Unchanged,
+    Run(String),
+    Multiple,
+}
+
+#[derive(Default)]
 pub(crate) struct Changes {
     references: Vec<(String, Option<RunReferences>)>,
     trigger_admission: Option<CancellationToken>,
-    dirty_run: Option<String>,
+    sidebar: SidebarChange,
 }
 
 impl Changes {
@@ -62,8 +71,22 @@ impl Changes {
         self.trigger_admission = Some(signal);
     }
 
+    pub(crate) fn mark_sidebar_details_unchanged(&mut self) {
+        if matches!(self.sidebar, SidebarChange::Unclassified) {
+            self.sidebar = SidebarChange::Unchanged;
+        }
+    }
+
     pub(crate) fn mark_run(&mut self, run_id: &str) {
-        self.dirty_run = Some(run_id.to_owned());
+        match &self.sidebar {
+            SidebarChange::Unclassified | SidebarChange::Unchanged => {
+                self.sidebar = SidebarChange::Run(run_id.to_owned());
+            }
+            SidebarChange::Run(previous) if previous != run_id => {
+                self.sidebar = SidebarChange::Multiple;
+            }
+            SidebarChange::Run(_) | SidebarChange::Multiple => {}
+        }
     }
 
     pub(crate) fn references(&mut self, db: &Connection, run_id: &str) -> FaultResult<()> {
@@ -138,6 +161,34 @@ impl WorkflowStore {
         self.settle(outcome)
     }
 
+    #[cfg(test)]
+    pub(super) fn trace_sidebar_scans(&self) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let count = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&count);
+        self.database
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .trace_v2(
+                TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |event: TraceEvent<'_>| {
+                    if let TraceEvent::Stmt(_, sql) = event
+                        && sql.contains("FROM workflow_attempts")
+                    {
+                        observed.fetch_add(1, Ordering::Relaxed);
+                    }
+                }),
+            )
+            .unwrap();
+        count
+    }
+
     pub(crate) fn read_sidebar<T>(
         &self,
         operation: impl FnOnce(&Connection, &mut SidebarCache) -> FaultResult<T>,
@@ -193,7 +244,7 @@ impl WorkflowStore {
         if let Some(commit) = &commit {
             self.sidebar_cache
                 .borrow_mut()
-                .commit(commit.revision, changes.dirty_run.as_deref());
+                .commit(commit.revision, changes.sidebar);
         }
         Ok((value, commit))
     }

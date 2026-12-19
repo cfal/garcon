@@ -45,22 +45,22 @@ pub(crate) struct SidebarCache {
 
 struct CachedRun {
     attention: RunAttention,
-    claimed: bool,
-    unknown: bool,
     links: links::RunLinkCandidates,
 }
 
 impl SidebarCache {
-    pub(crate) fn commit(&mut self, revision: u64, dirty_run: Option<&str>) {
+    pub(crate) fn commit(&mut self, revision: u64, change: super::store::SidebarChange) {
+        use super::store::SidebarChange;
+
         let continuous = self
             .revision
             .is_some_and(|current| current.checked_add(1) == Some(revision));
-        if !continuous {
-            self.entries.clear();
-        } else if let Some(run_id) = dirty_run {
-            self.entries.remove(run_id);
-        } else {
-            self.entries.clear();
+        match change {
+            SidebarChange::Unchanged if continuous => {}
+            SidebarChange::Run(run_id) if continuous => {
+                self.entries.remove(&run_id);
+            }
+            _ => self.entries.clear(),
         }
         self.revision = Some(revision);
     }
@@ -75,41 +75,17 @@ pub(crate) fn cached_sidebar_runs(
     let (revision, mut runs, has_more_terminal) = select_runs(db)?;
     let cache_current = cache.revision == Some(revision);
     let count = runs.len();
-    let mut attentions = Vec::with_capacity(count);
-    let mut claimed = Vec::with_capacity(count);
-    let mut unknown = Vec::with_capacity(count);
     let mut reused = Vec::with_capacity(count);
     let mut cached = Vec::with_capacity(count);
-    let mut unknown_positions = HashMap::new();
-    for (index, run) in runs.iter().enumerate() {
+    for run in &mut runs {
         check_cancelled(signal)?;
-        if cache_current && let Some(entry) = cache.entries.get(&run.run_id) {
-            attentions.push(entry.attention);
-            claimed.push(entry.claimed);
-            unknown.push(entry.unknown);
-            reused.push(true);
-            cached.push(Some(entry));
-            continue;
-        }
-        let attention = attention::run_attention(db, &run.run_id)?;
-        let is_claimed = attention::has_claimed_attempt(db, &run.run_id)?;
-        attentions.push(attention);
-        claimed.push(is_claimed);
-        unknown.push(false);
-        reused.push(false);
-        cached.push(None);
-        if !is_claimed {
-            unknown_positions.insert(run.run_id.clone(), index);
-        }
-    }
-    if !unknown_positions.is_empty() {
-        attention::scan_unknown_attempts(db, signal, &mut unknown_positions, |index| {
-            unknown[index] = true;
-        })?;
-    }
-    for (index, run) in runs.iter_mut().enumerate() {
-        run.attention = attentions[index];
-        run.has_unresolved_attempts = claimed[index] || unknown[index];
+        let entry = cache.entries.get(&run.run_id).filter(|_| cache_current);
+        run.attention = match entry {
+            Some(entry) => entry.attention,
+            None => attention::run_attention(db, &run.run_id)?,
+        };
+        reused.push(entry.is_some());
+        cached.push(entry);
     }
     check_cancelled(signal)?;
     let mut remaining_bytes = links::reserve_link_bytes(&runs)?;
@@ -134,6 +110,7 @@ pub(crate) fn cached_sidebar_runs(
     let admitted = links::admit_links(&runs, &candidates, &mut remaining_bytes);
     check_cancelled(signal)?;
     for (index, run) in runs.iter_mut().enumerate() {
+        run.has_unresolved_attempts = candidates[index].has_unresolved_attempts;
         links::apply_admitted(run, candidates[index], admitted[index]);
     }
     check_cancelled(signal)?;
@@ -155,9 +132,7 @@ pub(crate) fn cached_sidebar_runs(
         cache.entries.insert(
             run.run_id.clone(),
             CachedRun {
-                attention: attentions[index],
-                claimed: claimed[index],
-                unknown: unknown[index],
+                attention: run.attention,
                 links,
             },
         );

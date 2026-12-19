@@ -42,6 +42,11 @@ const LIFECYCLE_CAPACITY: usize = 16;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static WORKER_STARTED: std::sync::Arc<std::sync::OnceLock<std::time::Instant>>;
+}
+
 pub struct WorkflowJournalOptions {
     pub clock: Rc<dyn Clock>,
     pub retain_executor_references: Option<RetainReferences>,
@@ -341,7 +346,8 @@ impl WorkflowJournal {
 
     pub async fn publish(&self, request: PublishRequest) -> WorkflowResult<PublishedRevision> {
         let lease = self.definition_heads.begin_write(&request.definition_id)?;
-        self.write_retaining(Class::Normal, vec![lease], move |db, _, now| {
+        self.write_retaining(Class::Normal, vec![lease], move |db, changes, now| {
+            changes.mark_sidebar_details_unchanged();
             definitions::publish(db, &request, now)
         })
         .await
@@ -352,7 +358,8 @@ impl WorkflowJournal {
         request: DeleteDefinitionRequest,
     ) -> WorkflowResult<DeletedDefinition> {
         let lease = self.definition_heads.begin_write(&request.definition_id)?;
-        self.write_retaining(Class::Normal, vec![lease], move |db, _, now| {
+        self.write_retaining(Class::Normal, vec![lease], move |db, changes, now| {
+            changes.mark_sidebar_details_unchanged();
             definitions::delete_definition(db, &request, now)
         })
         .await
@@ -394,7 +401,8 @@ impl WorkflowJournal {
         revision: u32,
         origin: WorkflowRunOrigin,
     ) -> WorkflowResult<Option<StartedRun>> {
-        self.write(Class::Normal, move |db, _, _| {
+        self.write(Class::Normal, move |db, changes, _| {
+            changes.mark_sidebar_details_unchanged();
             triggered_starts::close_start(db, &receipt, &definition_id, revision, origin)
         })
         .await
@@ -721,9 +729,8 @@ impl WorkflowJournal {
 
     pub async fn record_signal(&self, request: SignalRequest) -> WorkflowResult<SignalOutcome> {
         self.write(Class::Lifecycle, move |db, changes, now| {
-            let outcome = journal::record_signal(db, &request, now)?;
-            changes.mark_run(&request.run_id);
-            Ok(outcome)
+            changes.mark_sidebar_details_unchanged();
+            journal::record_signal(db, &request, now)
         })
         .await
     }
@@ -733,18 +740,16 @@ impl WorkflowJournal {
         request: SignalBatchRequest,
     ) -> WorkflowResult<Vec<SignalOutcome>> {
         self.write(Class::Lifecycle, move |db, changes, now| {
-            let outcome = journal::record_signal_batch(db, &request, now)?;
-            changes.mark_run(&request.run_id);
-            Ok(outcome)
+            changes.mark_sidebar_details_unchanged();
+            journal::record_signal_batch(db, &request, now)
         })
         .await
     }
 
     pub async fn close_intake(&self, request: CloseIntakeRequest) -> WorkflowResult<IntakeClosed> {
         self.write(Class::Lifecycle, move |db, changes, now| {
-            let outcome = journal::close_intake(db, &request, now)?;
-            changes.mark_run(&request.run_id);
-            Ok(outcome)
+            changes.mark_sidebar_details_unchanged();
+            journal::close_intake(db, &request, now)
         })
         .await
     }
@@ -923,6 +928,17 @@ impl WorkflowJournal {
         .await
     }
 
+    #[cfg(test)]
+    pub(super) async fn trace_sidebar_scans(
+        &self,
+    ) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+        self.call(Class::Normal, Vec::new(), |store, _| {
+            (Ok(store.trace_sidebar_scans()), None)
+        })
+        .await
+        .unwrap()
+    }
+
     async fn call<T: Send + 'static>(
         &self,
         class: Class,
@@ -937,8 +953,19 @@ impl WorkflowJournal {
             .reserve(class, &CancellationToken::new())
             .await
             .map_err(|_| WorkflowStoreError::unavailable())?;
+        #[cfg(test)]
+        let started = WORKER_STARTED.try_with(std::sync::Arc::clone).ok();
         let reply = permit
-            .submit(move |store| job(store, &now), None::<()>)
+            .submit(
+                move |store| {
+                    #[cfg(test)]
+                    if let Some(started) = started {
+                        started.set(std::time::Instant::now()).unwrap();
+                    }
+                    job(store, &now)
+                },
+                None::<()>,
+            )
             .map_err(|_| WorkflowStoreError::unavailable())?;
         let outcome = if leases.is_empty() {
             reply.await

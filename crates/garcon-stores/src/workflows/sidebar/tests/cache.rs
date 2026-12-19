@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 use super::super::super::{
     errors::{Fault, WorkflowStoreErrorKind},
     records::{RunAttention, RunStatus, SidebarRun, SidebarSnapshot},
+    store::SidebarChange,
 };
 use super::super::{MAX_CACHED_RUNS, SidebarCache, cached_sidebar_runs};
 use super::sidebar_runs;
@@ -358,7 +359,7 @@ fn warm_reads_match_uncached_across_dirty_mixed_runs() {
     insert_confirmed_attempt(&db, "live-a", "new-op", 1, "succeeded", "chat-new");
     let revision = bump_revision(&db);
     assert_eq!(revision, 39);
-    cache.commit(revision, Some("live-a"));
+    cache.commit(revision, SidebarChange::Run("live-a".into()));
     let snapshot = assert_matches_uncached(&db, &mut cache, &signal);
     let live_a = run_by_id(&snapshot, "live-a");
     assert_eq!(live_a.attention.running, 2);
@@ -380,7 +381,7 @@ fn warm_reads_match_uncached_across_dirty_mixed_runs() {
     .unwrap();
     let revision = bump_revision(&db);
     assert_eq!(revision, 40);
-    cache.commit(revision, Some("done-a"));
+    cache.commit(revision, SidebarChange::Run("done-a".into()));
     let snapshot = assert_matches_uncached(&db, &mut cache, &signal);
     let done_a = run_by_id(&snapshot, "done-a");
     assert_eq!(done_a.attention.unknown, 1);
@@ -394,7 +395,7 @@ fn warm_reads_match_uncached_across_dirty_mixed_runs() {
     .unwrap();
     let revision = bump_revision(&db);
     assert_eq!(revision, 41);
-    cache.commit(revision, Some("live-b"));
+    cache.commit(revision, SidebarChange::Run("live-b".into()));
     let snapshot = assert_matches_uncached(&db, &mut cache, &signal);
     assert!(!run_by_id(&snapshot, "live-b").has_unresolved_attempts);
 
@@ -407,7 +408,7 @@ fn warm_reads_match_uncached_across_dirty_mixed_runs() {
     super::insert_operation(&db, "live-b", "blocked-op", 100, "agent", "running");
     let revision = bump_revision(&db);
     assert_eq!(revision, 42);
-    cache.commit(revision, None);
+    cache.commit(revision, SidebarChange::Unclassified);
     assert!(cache.entries.is_empty());
     let snapshot = assert_matches_uncached(&db, &mut cache, &signal);
     let live_a = run_by_id(&snapshot, "live-a");
@@ -424,7 +425,7 @@ fn warm_reads_match_uncached_across_dirty_mixed_runs() {
     .unwrap();
     let revision = bump_revision(&db);
     assert_eq!(revision, 43);
-    cache.commit(revision, Some("live-b"));
+    cache.commit(revision, SidebarChange::Run("live-b".into()));
     let snapshot = assert_matches_uncached(&db, &mut cache, &signal);
     assert_eq!(snapshot.runs[0].run_id, "live-b");
     assert_eq!(snapshot.runs[0].name, "Renamed live-b");
@@ -451,7 +452,7 @@ fn revision_gap_and_unreported_changes_recompute() {
     assert_eq!(revision, 39);
     let revision = bump_revision(&db);
     assert_eq!(revision, 40);
-    cache.commit(revision, Some("run-a"));
+    cache.commit(revision, SidebarChange::Run("run-a".into()));
     assert!(cache.entries.is_empty());
     assert_eq!(cache.revision, Some(40));
     let snapshot = assert_matches_uncached(&db, &mut cache, &signal);
@@ -469,7 +470,7 @@ fn revision_gap_and_unreported_changes_recompute() {
     super::insert_operation(&db, "run-a", "op-a3", 3, "agent", "failed");
     let revision = bump_revision(&db);
     assert_eq!(revision, 42);
-    cache.commit(revision, Some("run-a"));
+    cache.commit(revision, SidebarChange::Run("run-a".into()));
     let snapshot = assert_matches_uncached(&db, &mut cache, &signal);
     assert_eq!(run_by_id(&snapshot, "run-a").attention.failed, 1);
     assert_eq!(cache.entries.len(), 2);
@@ -477,7 +478,7 @@ fn revision_gap_and_unreported_changes_recompute() {
     let mut early = SidebarCache::default();
     let revision = bump_revision(&db);
     assert_eq!(revision, 43);
-    early.commit(revision, Some("run-a"));
+    early.commit(revision, SidebarChange::Run("run-a".into()));
     assert_eq!(early.revision, Some(43));
     assert!(early.entries.is_empty());
     let snapshot = assert_matches_uncached(&db, &mut early, &signal);
@@ -523,7 +524,7 @@ fn cache_prunes_unselected_runs_and_stays_bounded() {
     );
     let revision = bump_revision(&db);
     assert_eq!(revision, 39);
-    cache.commit(revision, Some("term-new"));
+    cache.commit(revision, SidebarChange::Run("term-new".into()));
     let snapshot = assert_matches_uncached(&db, &mut cache, &signal);
     assert_eq!(snapshot.runs.len(), 51);
     assert!(snapshot.has_more_terminal);
@@ -539,7 +540,7 @@ fn cache_prunes_unselected_runs_and_stays_bounded() {
     .unwrap();
     let revision = bump_revision(&db);
     assert_eq!(revision, 40);
-    cache.commit(revision, Some("term-49"));
+    cache.commit(revision, SidebarChange::Run("term-49".into()));
     let snapshot = assert_matches_uncached(&db, &mut cache, &signal);
     assert_eq!(snapshot.runs.len(), 51);
     assert!(!snapshot.has_more_terminal);
@@ -603,7 +604,7 @@ fn fair_link_allocation_is_recomputed_from_cached_candidates() {
     .unwrap();
     let revision = bump_revision(&db);
     assert_eq!(revision, 39);
-    cache.commit(revision, Some("run-10"));
+    cache.commit(revision, SidebarChange::Run("run-10".into()));
     let snapshot = assert_matches_uncached(&db, &mut cache, &signal);
     let changed = run_by_id(&snapshot, "run-10");
     assert_eq!(changed.status, RunStatus::Active);
@@ -647,12 +648,12 @@ fn cancellation_leaves_cache_unchanged() {
     assert_eq!(cache.revision, None);
     assert!(cache.entries.is_empty());
 
-    let unknown_signal = CancellationToken::new();
+    let attempt_signal = CancellationToken::new();
     let (result, matched) = cancel_cached_on_sql_statement(
         &mut db,
         &mut cache,
-        "INDEXED BY workflow_attempts_unknown",
-        &unknown_signal,
+        "FROM workflow_attempts a",
+        &attempt_signal,
     );
     assert!(matched);
     assert!(matches!(
@@ -668,6 +669,7 @@ fn cancellation_leaves_cache_unchanged() {
     assert_eq!(cache.revision, Some(38));
     assert_eq!(cache.entries.len(), 2);
     let cancel_run = run_by_id(&snapshot, "cancel-run");
+    assert!(cancel_run.has_unresolved_attempts);
     assert_eq!(cancel_run.links.len(), 1);
     assert_eq!(cancel_run.links[0].attempt_count, 260);
 
@@ -675,7 +677,7 @@ fn cancellation_leaves_cache_unchanged() {
     insert_confirmed_attempt(&db, "cancel-run", "extra-op", 1, "succeeded", "chat-extra");
     let revision = bump_revision(&db);
     assert_eq!(revision, 39);
-    cache.commit(revision, Some("cancel-run"));
+    cache.commit(revision, SidebarChange::Run("cancel-run".into()));
     assert_eq!(cache.revision, Some(39));
     assert!(!cache.entries.contains_key("cancel-run"));
     assert!(cache.entries.contains_key("steady-run"));
@@ -699,6 +701,7 @@ fn cancellation_leaves_cache_unchanged() {
     assert_eq!(cache.revision, Some(39));
     assert_eq!(cache.entries.len(), 2);
     let cancel_run = run_by_id(&snapshot, "cancel-run");
+    assert!(cancel_run.has_unresolved_attempts);
     assert_eq!(cancel_run.links.len(), 2);
     assert_eq!(cancel_run.links[0].chat_id, "chat-extra");
     assert_eq!(cancel_run.links[1].chat_id, "chat");
@@ -731,7 +734,7 @@ fn failed_reads_leave_cache_unchanged() {
     .unwrap();
     let revision = bump_revision(&db);
     assert_eq!(revision, 39);
-    cache.commit(revision, Some("run-a"));
+    cache.commit(revision, SidebarChange::Run("run-a".into()));
     let error = cached_sidebar_runs(&db, &signal, &mut cache).unwrap_err();
     assert!(matches!(
         error,
@@ -749,7 +752,7 @@ fn failed_reads_leave_cache_unchanged() {
     .unwrap();
     let revision = bump_revision(&db);
     assert_eq!(revision, 40);
-    cache.commit(revision, Some("run-a"));
+    cache.commit(revision, SidebarChange::Run("run-a".into()));
     let recovered = assert_matches_uncached(&db, &mut cache, &signal);
     assert_eq!(recovered.revision, 40);
     assert_eq!(cache.entries.len(), 2);

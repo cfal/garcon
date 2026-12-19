@@ -372,6 +372,19 @@ fn counts_older_retries_past_a_batch_boundary() {
 fn deduplicates_before_caps_and_counts_all_retained_attempts() {
     let db = database();
     insert_operation(&db, "run", "op", 1, "agent");
+    insert_attempt(
+        &db,
+        &AttemptSpec {
+            run_id: "run",
+            operation_id: "op",
+            number: 33,
+            status: "unknown",
+            executor_id: None,
+            chat_id: None,
+            chat_confirmed: false,
+            late_outcome_json: None,
+        },
+    );
     for number in 1..=16u32 {
         insert_attempt(
             &db,
@@ -417,6 +430,11 @@ fn deduplicates_before_caps_and_counts_all_retained_attempts() {
             },
         );
     }
+    assert!(
+        collect_run_links(&db, &CancellationToken::new(), "run")
+            .unwrap()
+            .has_unresolved_attempts
+    );
     let mut runs = vec![sidebar_run("run", RunStatus::Active)];
     populate(&db, &CancellationToken::new(), &mut runs).unwrap();
     let links = &runs[0].links;

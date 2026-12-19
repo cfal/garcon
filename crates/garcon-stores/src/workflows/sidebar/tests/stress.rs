@@ -3,13 +3,13 @@ use std::{
     path::Path,
     rc::Rc,
     sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+        Arc, OnceLock,
+        atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
 
-use garcon_contract::workflows::WorkflowRunOrigin;
+use garcon_contract::workflows::{WorkflowBundle, WorkflowRunOrigin, WorkflowSemanticsVersion};
 use garcon_js::clock::{ManualClock, to_iso_string};
 use rusqlite::{
     Connection, TransactionBehavior, params,
@@ -27,10 +27,12 @@ use crate::{
             MAX_ATTEMPTS_PER_OPERATION, MAX_LIVE_RUNS, MAX_RUN_OPERATIONS, WORKFLOW_SCHEMA_VERSION,
         },
         records::{
-            Receipt, RunAttention, RunStatus, SidebarLink, SidebarRun, SidebarSnapshot, StopRequest,
+            Acknowledged, PinnedBundle, PublishRequest, Receipt, RunAttention, RunStatus,
+            SidebarLink, SidebarRun, SidebarSnapshot, StopRequest, StoppedRun,
         },
         runs,
         schema::schema_for_version,
+        service::WORKER_STARTED,
         store::{WORKFLOW_DATABASE_FILE, WorkflowStore, WorkflowStoreOptions},
     },
 };
@@ -54,7 +56,7 @@ const TERMINAL_SIDEBAR_RUNS: usize = 50;
 const MAX_LINKS_PER_RUN: usize = 32;
 const MAX_TOTAL_LINKS: usize = 1024;
 const SIDEBAR_BYTE_BUDGET: usize = 2 * 1024 * 1024;
-const UNKNOWN_BATCH_NEEDLE: &str = "INDEXED BY workflow_attempts_unknown";
+const FIRST_BATCH_NEEDLE: &str = "FROM workflow_attempts a";
 const LINK_BATCH_NEEDLE: &str = "a.sequence < ?2";
 
 const RUN_INSERT_SQL: &str = "INSERT INTO workflow_runs (id, name, status, definition_id, revision,
@@ -629,10 +631,12 @@ fn seed_worst_case_fixture(path: &Path) -> FixtureCounts {
 fn cancel_on_sql_statement(
     db: &mut Connection,
     needle: &'static str,
+    occurrence: usize,
     signal: &CancellationToken,
-) -> (Result<SidebarSnapshot, Fault>, bool) {
+) -> (Result<SidebarSnapshot, Fault>, Duration) {
     db.flush_prepared_statement_cache();
-    let marker = Arc::new(AtomicBool::new(false));
+    let marker = Arc::new(OnceLock::new());
+    let matches = AtomicUsize::new(0);
     let observed = Arc::clone(&marker);
     let token = signal.clone();
     db.trace_v2(
@@ -640,17 +644,22 @@ fn cancel_on_sql_statement(
         Some(move |event: TraceEvent<'_>| {
             if let TraceEvent::Stmt(_, sql) = event
                 && sql.contains(needle)
+                && matches.fetch_add(1, Ordering::Relaxed) + 1 == occurrence
             {
-                observed.store(true, Ordering::SeqCst);
+                observed.set(Instant::now()).unwrap();
                 token.cancel();
             }
         }),
     )
     .unwrap();
     let result = sidebar_runs(db, signal);
+    let elapsed = marker
+        .get()
+        .expect("cancellation statement reached")
+        .elapsed();
     db.trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
         .unwrap();
-    (result, marker.load(Ordering::SeqCst))
+    (result, elapsed)
 }
 
 fn run_by_id<'a>(snapshot: &'a SidebarSnapshot, run_id: &str) -> &'a SidebarRun {
@@ -791,6 +800,31 @@ fn assert_worst_case_snapshot(snapshot: &SidebarSnapshot) {
     assert!(encoded.len() <= SIDEBAR_BYTE_BUDGET);
 }
 
+async fn timed_stop(
+    journal: &WorkflowJournal,
+    request: StopRequest,
+    start: &Instant,
+) -> (Acknowledged<StoppedRun>, Duration) {
+    let worker = Arc::new(OnceLock::new());
+    let submitted = start.elapsed();
+    let result = WORKER_STARTED
+        .scope(Arc::clone(&worker), journal.stop(request))
+        .await;
+    let completed = start.elapsed();
+    let started = worker.get().unwrap().duration_since(*start);
+    assert!(submitted <= started && started <= completed);
+    let stopped = result.unwrap();
+    eprintln!(
+        "sidebar stop run={} submitted_ms={:.3} worker_start_ms={:.3} completed_ms={:.3} submission_to_worker_ms={:.3}",
+        stopped.run.id,
+        submitted.as_secs_f64() * 1_000.0,
+        started.as_secs_f64() * 1_000.0,
+        completed.as_secs_f64() * 1_000.0,
+        (started - submitted).as_secs_f64() * 1_000.0,
+    );
+    (stopped, completed)
+}
+
 fn stop_request(run_id: &str, operation_id: &str) -> StopRequest {
     StopRequest {
         receipt: Receipt {
@@ -890,20 +924,22 @@ fn cancellation_during_sidebar_batches_leaves_journal_operable() {
     let path = dir.path().join(WORKFLOW_DATABASE_FILE);
     seed_cancellation_fixture(&path);
     let mut db = open_fixture_connection(&path);
-    let unknown_signal = CancellationToken::new();
-    let (unknown_result, unknown_matched) =
-        cancel_on_sql_statement(&mut db, UNKNOWN_BATCH_NEEDLE, &unknown_signal);
-    assert!(unknown_matched);
+    let first_signal = CancellationToken::new();
+    let (first_result, _) = cancel_on_sql_statement(&mut db, FIRST_BATCH_NEEDLE, 1, &first_signal);
     assert!(matches!(
-        unknown_result,
+        first_result,
         Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
     ));
     let link_signal = CancellationToken::new();
-    let (link_result, link_matched) =
-        cancel_on_sql_statement(&mut db, LINK_BATCH_NEEDLE, &link_signal);
-    assert!(link_matched);
+    let (link_result, _) = cancel_on_sql_statement(&mut db, LINK_BATCH_NEEDLE, 1, &link_signal);
     assert!(matches!(
         link_result,
+        Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
+    ));
+    let (third_result, _) =
+        cancel_on_sql_statement(&mut db, LINK_BATCH_NEEDLE, 2, &CancellationToken::new());
+    assert!(matches!(
+        third_result,
         Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
     ));
     let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
@@ -997,22 +1033,32 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     let encoded_bytes = serde_json::to_vec(last_snapshot.as_ref().unwrap())
         .unwrap()
         .len();
-    let unknown_signal = CancellationToken::new();
-    let unknown_started = Instant::now();
-    let (unknown_result, unknown_matched) =
-        cancel_on_sql_statement(&mut db, UNKNOWN_BATCH_NEEDLE, &unknown_signal);
-    let unknown_elapsed = unknown_started.elapsed();
-    assert!(unknown_matched);
+    let mut cache = super::SidebarCache::default();
+    let signal = CancellationToken::new();
+    let baseline = super::cached_sidebar_runs(&db, &signal, &mut cache).unwrap();
+    assert_worst_case_snapshot(&baseline);
+    for run_id in ["live-000", "terminal-000"] {
+        assert!(cache.entries.remove(run_id).is_some());
+        let started = Instant::now();
+        let refreshed = super::cached_sidebar_runs(&db, &signal, &mut cache).unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(refreshed, baseline);
+        assert!(cache.entries.contains_key(run_id));
+        eprintln!(
+            "sidebar single cache miss run={run_id} refresh_ms={:.3}",
+            elapsed.as_secs_f64() * 1_000.0
+        );
+    }
+    let first_signal = CancellationToken::new();
+    let (first_result, first_elapsed) =
+        cancel_on_sql_statement(&mut db, FIRST_BATCH_NEEDLE, 1, &first_signal);
     assert!(matches!(
-        unknown_result,
+        first_result,
         Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
     ));
     let link_signal = CancellationToken::new();
-    let link_started = Instant::now();
-    let (link_result, link_matched) =
-        cancel_on_sql_statement(&mut db, LINK_BATCH_NEEDLE, &link_signal);
-    let link_elapsed = link_started.elapsed();
-    assert!(link_matched);
+    let (link_result, link_elapsed) =
+        cancel_on_sql_statement(&mut db, LINK_BATCH_NEEDLE, 1, &link_signal);
     assert!(matches!(
         link_result,
         Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
@@ -1061,34 +1107,23 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
         },
         run_id: "live-001".to_owned(),
     };
-    let (
-        (read_result, read_elapsed),
-        (stop_a_result, stop_a_elapsed),
-        (stop_b_result, stop_b_elapsed),
-    ) = local.block_on(&runtime, async move {
-        let read = async move {
-            let result = journal_ref.sidebar_runs(&CancellationToken::new()).await;
-            (result, start.elapsed())
-        };
-        let stop_a = async move {
-            let result = journal_ref.stop(stop_a).await;
-            (result, start.elapsed())
-        };
-        let stop_b = async move {
-            let result = journal_ref.stop(stop_b).await;
-            (result, start.elapsed())
-        };
-        tokio::join!(read, stop_a, stop_b)
-    });
+    let ((read_result, read_elapsed), (stop_a, stop_a_elapsed), (stop_b, stop_b_elapsed)) = local
+        .block_on(&runtime, async move {
+            let read = async move {
+                let result = journal_ref.sidebar_runs(&CancellationToken::new()).await;
+                (result, start.elapsed())
+            };
+            let stop_a = timed_stop(journal_ref, stop_a, start);
+            let stop_b = timed_stop(journal_ref, stop_b, start);
+            tokio::join!(read, stop_a, stop_b)
+        });
     let snapshot = read_result.unwrap();
     assert_worst_case_snapshot(&snapshot);
     assert!(stop_a_elapsed >= read_elapsed);
     assert!(stop_b_elapsed >= stop_a_elapsed);
-    let stop_a = stop_a_result.unwrap();
     assert_eq!(stop_a.run.id, "live-000");
     assert_eq!(stop_a.run.status, RunStatus::Stopped);
     assert_eq!(stop_a.result.version, 1);
-    let stop_b = stop_b_result.unwrap();
     assert_eq!(stop_b.run.id, "live-001");
     assert_eq!(stop_b.run.status, RunStatus::Stopped);
     assert_eq!(stop_b.result.version, 1);
@@ -1159,16 +1194,13 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     let started = Instant::now();
     let start = &started;
     let journal_ref = &journal;
-    let ((warm_read_result, warm_read_elapsed), (stop_d_result, stop_d_elapsed)) =
+    let ((warm_read_result, warm_read_elapsed), (stop_d, stop_d_elapsed)) =
         local.block_on(&runtime, async move {
             let read = async move {
                 let result = journal_ref.sidebar_runs(&CancellationToken::new()).await;
                 (result, start.elapsed())
             };
-            let stop = async move {
-                let result = journal_ref.stop(stop_d).await;
-                (result, start.elapsed())
-            };
+            let stop = timed_stop(journal_ref, stop_d, start);
             tokio::join!(read, stop)
         });
     let warm_pre_stop = warm_read_result.unwrap();
@@ -1179,7 +1211,6 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     );
     assert_eq!(run_by_id(&warm_pre_stop, "live-003").journal_version, 0);
     assert!(stop_d_elapsed >= warm_read_elapsed);
-    let stop_d = stop_d_result.unwrap();
     assert_eq!(stop_d.run.id, "live-003");
     assert_eq!(stop_d.run.status, RunStatus::Stopped);
     assert_eq!(stop_d.run.journal_version, 1);
@@ -1223,6 +1254,46 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
         }
         previous_final = Some(warm);
     }
+    let bundle = WorkflowBundle {
+        entry: "main.py".into(),
+        semantics_version: WorkflowSemanticsVersion::Monty,
+        files: [("main.py".into(), "x = 1".into())].into(),
+    };
+    let request = PublishRequest {
+        receipt: Receipt {
+            actor: "actor".into(),
+            operation_id: "publish-after-stops".into(),
+            intent_digest: "publish-intent".into(),
+        },
+        definition_id: "review".into(),
+        name: "Review".into(),
+        expected_head: None,
+        bundle: PinnedBundle {
+            digest: bundle.digest(),
+            bundle,
+        },
+    };
+    let scans = local.block_on(&runtime, journal.trace_sidebar_scans());
+    let publish_started = Instant::now();
+    let published = local.block_on(&runtime, journal.publish(request)).unwrap();
+    let publish_elapsed = publish_started.elapsed();
+    assert_eq!(published.revision, 1);
+    assert_eq!(journal.revision(), FIXTURE_REVISION + 5);
+    let read_started = Instant::now();
+    let after_publish = local
+        .block_on(&runtime, journal.sidebar_runs(&CancellationToken::new()))
+        .unwrap();
+    let read_after_publish = read_started.elapsed();
+    assert_eq!(scans.load(Ordering::Relaxed), 0);
+    let mut expected = previous_final.unwrap();
+    expected.revision = FIXTURE_REVISION + 5;
+    assert_eq!(after_publish, expected);
+    eprintln!(
+        "sidebar definition publish_ms={:.3} cached_read_ms={:.3} revision={} attempt_queries=0",
+        publish_elapsed.as_secs_f64() * 1_000.0,
+        read_after_publish.as_secs_f64() * 1_000.0,
+        after_publish.revision,
+    );
     eprintln!(
         "sidebar worst-case fixture: live_runs={} terminal_runs={} operations={} attempts={} archived_unknown_attempts={} unconfirmed_attempts={} seed_ms={:.3}",
         LIVE_RUN_COUNT,
@@ -1244,18 +1315,16 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
         encoded_bytes, MAX_TOTAL_LINKS, LIVE_RUN_COUNT, MAX_LINKS_PER_RUN,
     );
     eprintln!(
-        "sidebar worst-case cancellation: unknown_batch_ms={:.3} link_batch_ms={:.3}",
-        unknown_elapsed.as_secs_f64() * 1_000.0,
+        "sidebar worst-case cancellation: first_batch_cancel_to_return_ms={:.3} older_batch_cancel_to_return_ms={:.3}",
+        first_elapsed.as_secs_f64() * 1_000.0,
         link_elapsed.as_secs_f64() * 1_000.0,
     );
     eprintln!(
-        "sidebar worst-case journal contention: open_ms={:.3} read_ms={:.3} stop_a_ms={:.3} stop_b_ms={:.3} stop_a_wait_ms={:.3} stop_b_wait_ms={:.3} revision_after={}",
+        "sidebar worst-case journal contention: open_ms={:.3} read_ms={:.3} stop_a_completed_ms={:.3} stop_b_completed_ms={:.3} revision_after={}",
         journal_open_elapsed.as_secs_f64() * 1_000.0,
         read_elapsed.as_secs_f64() * 1_000.0,
         stop_a_elapsed.as_secs_f64() * 1_000.0,
         stop_b_elapsed.as_secs_f64() * 1_000.0,
-        stop_a_elapsed.saturating_sub(read_elapsed).as_secs_f64() * 1_000.0,
-        stop_b_elapsed.saturating_sub(stop_a_elapsed).as_secs_f64() * 1_000.0,
         journal.revision(),
     );
     eprintln!(
@@ -1275,13 +1344,9 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
         stop_c.result.version,
     );
     eprintln!(
-        "sidebar simultaneous warm mutation: warm_read_ms={:.3} stop_ms={:.3} wait_ms={:.3} refresh_ms={:.3} revision={} stopped_version={}",
+        "sidebar simultaneous warm mutation: warm_read_ms={:.3} stop_completed_ms={:.3} refresh_ms={:.3} revision={} stopped_version={}",
         warm_read_elapsed.as_secs_f64() * 1_000.0,
         stop_d_elapsed.as_secs_f64() * 1_000.0,
-        stop_d_elapsed
-            .saturating_sub(warm_read_elapsed)
-            .as_secs_f64()
-            * 1_000.0,
         simultaneous_refresh_elapsed.as_secs_f64() * 1_000.0,
         post_simultaneous.revision,
         stop_d.result.version,

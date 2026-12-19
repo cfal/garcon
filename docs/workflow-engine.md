@@ -325,6 +325,16 @@ The sidebar refreshes from committed journal revisions through the browser `work
 
 ### Sidebar snapshot API and journal schema
 
+The journal caches attention and confirmed links per run. Saving or deleting a
+definition, closing a receipt, recording signals or closing signal intake
+keeps those details cached. The sidebar still reads the new journal revision
+and current run metadata. A change to one run's operations or attempts
+invalidates that run's entry. A gap in revisions or an uncertain set of
+changes clears the cache.
+While reading a run's attempts, Garcon checks for unsettled work before
+filtering chat links. An attempt can keep a run out of a group even if it has
+no visible chat.
+
 `GET /api/v1/workflows/runs/sidebar` is a browser-only, owner-scoped snapshot for the sidebar. It accepts no query parameters and is unfiltered by the current chat panel or local filters. The response contains `revision`, `runs` and `hasMoreTerminal`. Each run carries `runId`, `name`, `status`, `origin`, optional `definitionId`, `updatedAt`, `journalVersion`, `attention` counts, required boolean `hasUnresolvedAttempts`, `links` and `linksTruncated`. A link carries `operationId`, `attempt`, `chatId` and `attemptCount`. The response contains no bundle, inputs, journal events, transcripts, approval details or generated chat records. Revisions and counts are JavaScript-safe nonnegative integers, attempts and attempt counts are positive, timestamps are canonical UTC and chat IDs are validated. Run IDs are unique, and each run has unique chat IDs and unique `(operationId, attempt)` pairs. The collection `revision` is the workflow metadata revision and is independent of each run's `journalVersion`. `hasUnresolvedAttempts` is true for any claimed attempt or any unknown attempt without a late outcome, independent of operation status or returned chats. The browser client sends no owner or executor override and rejects malformed or duplicate records as errors. The full `GET /api/v1/workflows/runs` endpoint keeps its archive filter, origin selection and older and newer cursors. The sidebar snapshot has no merged chat or run cursor. The route and `workflows-invalidated` browser event are not added to the executor gateway allowlist, and the executor protocol is unchanged.
 
 The snapshot is one coherent read on the existing private SQLite worker under normal admission. The terminal query selects the `workflow_runs_sidebar_terminal` partial index and the live query selects `workflow_runs_live`. Request cancellation is checked before admission, on worker entry, between runs and between bounded link batches. A cancelled read returns `REQUEST_CANCELLED` with status 499, is not retryable, publishes no partial snapshot and leaves the journal usable. A dropped reply leaves worker accounting and cleanup intact. Real storage faults keep their existing fencing and unavailable mapping. Other errors keep the checked workflow query mapping.

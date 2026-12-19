@@ -1,8 +1,6 @@
 mod cache;
 mod stress;
 
-use std::collections::HashMap;
-
 use garcon_contract::workflows::WorkflowRunOrigin;
 use rusqlite::{Connection, params};
 use tokio_util::sync::CancellationToken;
@@ -12,9 +10,7 @@ use super::super::{
     records::{RunAttention, RunStatus, SidebarRun, SidebarSnapshot},
     schema::WORKFLOW_SCHEMA,
 };
-use super::attention::{
-    self, ATTENTION_DECISION_SQL, ATTENTION_STATUS_SQL, CLAIMED_ATTEMPT_SQL, UNKNOWN_ATTEMPTS_SQL,
-};
+use super::attention::{self, ATTENTION_DECISION_SQL, ATTENTION_STATUS_SQL};
 use super::{
     LIVE_RUNS_SQL, SidebarCache, TERMINAL_RUNS_SQL, TERMINAL_SIDEBAR_LIMIT, cached_sidebar_runs,
     check_cancelled,
@@ -32,17 +28,10 @@ fn populate_attention(
     for run in runs.iter_mut() {
         check_cancelled(signal)?;
         run.attention = attention::run_attention(db, &run.run_id)?;
-        run.has_unresolved_attempts = attention::has_claimed_attempt(db, &run.run_id)?;
+        run.has_unresolved_attempts =
+            super::links::collect_run_links(db, signal, &run.run_id)?.has_unresolved_attempts;
     }
-    let mut positions = HashMap::new();
-    for (index, run) in runs.iter().enumerate() {
-        if !run.has_unresolved_attempts {
-            positions.insert(run.run_id.clone(), index);
-        }
-    }
-    attention::scan_unknown_attempts(db, signal, &mut positions, |index| {
-        runs[index].has_unresolved_attempts = true;
-    })
+    Ok(())
 }
 
 fn database() -> Connection {
@@ -486,7 +475,7 @@ fn late_resolution_clears_only_its_own_contribution() {
 }
 
 #[test]
-fn unknown_scan_batches_continue_until_selected_runs_are_found() {
+fn selected_unknown_is_found_among_archived_attempts() {
     let db = database();
     insert_simple(
         &db,
@@ -509,7 +498,7 @@ fn unknown_scan_batches_continue_until_selected_runs_are_found() {
 }
 
 #[test]
-fn unknown_scan_does_not_flag_selected_runs_without_unresolved_attempts() {
+fn archived_unknown_does_not_flag_selected_runs() {
     let db = database();
     insert_simple(
         &db,
@@ -577,12 +566,4 @@ fn sidebar_queries_use_the_expected_indexes() {
         "{decision}"
     );
     assert!(decision.contains("(run_id=? AND status=?)"), "{decision}");
-    let claimed = plan(&db, CLAIMED_ATTEMPT_SQL, ["run"]);
-    assert!(
-        claimed.contains("COVERING INDEX workflow_attempts_claimed"),
-        "{claimed}"
-    );
-    let unknown = plan(&db, UNKNOWN_ATTEMPTS_SQL, [0i64, 256i64]);
-    assert!(unknown.contains("workflow_attempts_unknown"), "{unknown}");
-    assert!(unknown.contains("(sequence>?)"), "{unknown}");
 }
