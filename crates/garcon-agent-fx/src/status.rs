@@ -1,7 +1,6 @@
 use std::{cell::RefCell, error::Error, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_agents_acp::shutdown::AcpShutdown;
 use garcon_agents_common::{
     execution::admission::check_signal,
     shared::shared_probe::{InFlightProbes, shared_probe, wait_unless_aborted},
@@ -143,10 +142,6 @@ impl FxProbes {
         }
     }
 
-    pub(crate) fn attach(&self, shutdown: AcpShutdown) {
-        self.config.attach(shutdown);
-    }
-
     async fn version_checked_binary(
         &self,
         signal: Option<&CancellationToken>,
@@ -194,13 +189,11 @@ pub(crate) struct FxAuth(pub Rc<FxProbes>);
 #[async_trait(?Send)]
 impl AgentAuth for FxAuth {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentAuthStatus> {
-        let shutdown = self.0.config.shutdown();
-        let _admitted = shutdown.map(AcpShutdown::admit).transpose()?;
+        let shutdown = &self.0.config.shutdown;
+        let _admitted = shutdown.admit()?;
         let result = self.0.status(Some(&signal)).await;
         check_signal(Some(&signal))?;
-        if let Some(shutdown) = shutdown {
-            shutdown.assert_open()?;
-        }
+        shutdown.assert_open()?;
         Ok(match result {
             Ok((_, status)) => auth_status(&status),
             Err(error) => signed_out(auth_detail(error.as_ref())),
@@ -241,8 +234,7 @@ mod tests {
         let probes = Rc::new(FxProbes::new(FxConfig::new(Rc::new(
             garcon_test_doubles::TestEnvironment::default(),
         ))));
-        let shutdown = AcpShutdown::default();
-        probes.attach(shutdown.clone());
+        let shutdown = probes.config.shutdown.clone();
         shutdown.signal().cancel();
         let error = FxAuth(probes)
             .status(CancellationToken::new())

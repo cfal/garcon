@@ -73,10 +73,9 @@ fn model(value: &str, label: &str, thinking_modes: Option<Vec<ThinkingMode>>) ->
 
 fn parse_fx_models(stdout: &str) -> Result<Vec<AgentModelOption>, AgentIntegrationError> {
     let value = parse_object(stdout).ok_or_else(|| unreadable(FxCommand::Models))?;
-    let complete = value.get("more_count").is_none_or(|more| {
-        garcon_js::json::as_number(more)
-            .is_some_and(|number| garcon_js::is_safe_integer(number) && number == 0.0)
-    });
+    let complete = value
+        .get("more_count")
+        .is_none_or(|more| garcon_js::json::as_number(more) == Some(0.0));
     if !complete || value.get("kind").and_then(Value::as_str) != Some("models") {
         return Err(unreadable(FxCommand::Models));
     }
@@ -92,7 +91,7 @@ fn parse_fx_models(stdout: &str) -> Result<Vec<AgentModelOption>, AgentIntegrati
         }
     }
     let mut seen = HashSet::new();
-    let mut options: Vec<AgentModelOption> = Vec::new();
+    let mut options = Vec::new();
     for id in ids {
         let id = id
             .as_str()

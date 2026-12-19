@@ -57,11 +57,10 @@ impl fmt::Display for FxCommand {
 }
 
 async fn wait_for_output<T>(
-    shutdown: Option<&AcpShutdown>,
+    shutdown: &AcpShutdown,
     command: FxCommand,
     output: impl Future<Output = ExecutorResult<T>>,
 ) -> ExecutorResult<T> {
-    let signal = shutdown.map(AcpShutdown::signal);
     let result = wait_unless_aborted(
         async {
             timeout(command.deadline(), output).await.map_err(|_| {
@@ -76,12 +75,10 @@ async fn wait_for_output<T>(
                 )
             })?
         },
-        signal.as_ref(),
+        Some(&shutdown.signal()),
     )
     .await;
-    if let Some(shutdown) = shutdown {
-        shutdown.assert_open()?;
-    }
+    shutdown.assert_open()?;
     result
 }
 
@@ -91,8 +88,8 @@ pub(crate) async fn run_fx(
     command: FxCommand,
 ) -> ExecutorResult<String> {
     let env = child_environment(&Default::default());
-    let shutdown = config.shutdown();
-    let _admitted = shutdown.map(AcpShutdown::admit).transpose()?;
+    let shutdown = &config.shutdown;
+    let _admitted = shutdown.admit()?;
     let mut child = Command::new(binary);
     child
         .args(command.args())
@@ -106,10 +103,9 @@ pub(crate) async fn run_fx(
         .stderr(Stdio::piped());
     #[cfg(unix)]
     child.kill_on_drop(true);
-    let process = AcpCommand::spawn(child, shutdown, |error| launch_error(error, binary)).await;
-    if let Some(shutdown) = shutdown {
-        shutdown.assert_open()?;
-    }
+    let process =
+        AcpCommand::spawn(child, Some(shutdown), |error| launch_error(error, binary)).await;
+    shutdown.assert_open()?;
     let process = process?;
     let piped = || integration_error(Code::UNAVAILABLE, "The Vercel fx CLI could not be piped.");
     let stdout = process.take_stdout().ok_or_else(piped)?;
@@ -258,7 +254,9 @@ mod tests {
             .run_until(async {
                 let probes = InFlightProbes::<()>::default();
                 let first = shared_probe(&probes, "models", || {
-                    Box::pin(wait_for_output(None, FxCommand::Models, pending()))
+                    Box::pin(async {
+                        wait_for_output(&AcpShutdown::default(), FxCommand::Models, pending()).await
+                    })
                 });
                 let second = shared_probe(&probes, "models", || panic!("already probing"));
                 for waiter in [first, second] {
@@ -275,7 +273,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_interrupts_pending_output_without_a_cacheable_provider_failure() {
         let shutdown = AcpShutdown::default();
-        let wait = wait_for_output::<()>(Some(&shutdown), FxCommand::Models, pending());
+        let wait = wait_for_output::<()>(&shutdown, FxCommand::Models, pending());
         tokio::pin!(wait);
         assert!(futures::poll!(&mut wait).is_pending());
         shutdown.signal().cancel();

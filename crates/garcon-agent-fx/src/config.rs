@@ -1,4 +1,4 @@
-use std::{cell::OnceCell, collections::BTreeMap, error::Error, io, path::PathBuf, rc::Rc};
+use std::{collections::BTreeMap, error::Error, io, path::PathBuf, rc::Rc};
 
 use garcon_agents_acp::{policy::AcpChildEnv, shutdown::AcpShutdown};
 use garcon_agents_common::{
@@ -20,7 +20,7 @@ const AUTO_UPGRADE_VARIABLE: &str = "FX_AUTO_UPGRADE";
 pub(crate) struct FxConfig {
     pub(crate) proxy: Rc<dyn AgentProxyReader>,
     environment: Rc<dyn AgentEnvironmentReader>,
-    shutdown: OnceCell<AcpShutdown>,
+    pub(crate) shutdown: AcpShutdown,
 }
 
 impl FxConfig {
@@ -28,16 +28,8 @@ impl FxConfig {
         Self {
             proxy: Rc::new(InheritProxy),
             environment,
-            shutdown: OnceCell::new(),
+            shutdown: AcpShutdown::default(),
         }
-    }
-
-    pub(crate) fn attach(&self, shutdown: AcpShutdown) {
-        let _ = self.shutdown.set(shutdown);
-    }
-
-    pub(crate) fn shutdown(&self) -> Option<&AcpShutdown> {
-        self.shutdown.get()
     }
 
     pub(crate) async fn binary_async(&self) -> ExecutorResult<String> {

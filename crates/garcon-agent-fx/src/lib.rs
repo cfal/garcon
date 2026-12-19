@@ -10,16 +10,13 @@ mod tools;
 
 use std::rc::Rc;
 
-use async_trait::async_trait;
 use garcon_agents_acp::{
     agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
     execution::AcpExecution,
 };
 use garcon_agents_common::{
     execution::{
-        control_adapters::{RuntimeSteering, create_agent_steering},
-        producer_adapter::create_agent_producer_adapter,
-        runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget},
+        control_adapters::create_agent_steering, producer_adapter::create_agent_producer_adapter,
     },
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
     logging::scoped_agent_logger::create_scoped_agent_logger,
@@ -33,10 +30,8 @@ use garcon_contract::{
     chat_modes::PermissionMode,
 };
 use garcon_interface::{
-    host::{AgentHost, AgentScopedStorage},
+    host::AgentHost,
     integration::{AgentIntegration, AgentIntegrationDefinition},
-    resources::ExecutorResult,
-    services::AgentSteerResult,
     versioned_settings::VersionedSettings,
 };
 use serde_json::json;
@@ -48,13 +43,6 @@ use crate::{
     policy::{FxSessionConfiguration, create_fx_acp_policy},
     status::{FxAuth, FxProbes},
 };
-
-#[derive(Clone)]
-struct FxNativeContext {
-    probes: Rc<FxProbes>,
-    runtime: AcpAgentRuntime,
-    storage: Rc<dyn AgentScopedStorage>,
-}
 
 fn fx_descriptor() -> AgentDescriptor {
     AgentDescriptor {
@@ -75,6 +63,18 @@ fn fx_descriptor() -> AgentDescriptor {
     }
 }
 
+fn runtime_options() -> AcpAgentRuntimeOptions {
+    AcpAgentRuntimeOptions {
+        converter: Rc::new(FxAcpEventConverter::default()),
+        create_transport: None,
+        logger: None,
+        cancel_settle_timeout_ms: None,
+        steer_decision_timeout_ms: None,
+        clock: None,
+        new_permission_id: None,
+    }
+}
+
 pub struct FxAgentIntegration;
 
 impl AgentIntegrationDefinition for FxAgentIntegration {
@@ -87,19 +87,14 @@ impl AgentIntegrationDefinition for FxAgentIntegration {
         let mut config = FxConfig::new(host.environment);
         config.proxy = host.proxy;
         let probes = Rc::new(FxProbes::new(config));
-        let runtime = AcpAgentRuntime::new(
+        let runtime = AcpAgentRuntime::new_with_shutdown(
             create_fx_acp_policy(Rc::clone(&probes)),
             AcpAgentRuntimeOptions {
-                converter: Rc::new(FxAcpEventConverter::default()),
                 logger: Some(logger.clone()),
-                create_transport: None,
-                cancel_settle_timeout_ms: None,
-                steer_decision_timeout_ms: None,
-                clock: None,
-                new_permission_id: None,
+                ..runtime_options()
             },
+            probes.config.shutdown.clone(),
         );
-        probes.attach(runtime.shutdown_scope());
         let settings = Rc::new(VersionedSettings::new(
             AgentSettingsEnvelope {
                 owner_id: FX_AGENT_ID.into(),
@@ -135,7 +130,7 @@ impl AgentIntegrationDefinition for FxAgentIntegration {
                 }
             })),
         });
-        let context = FxNativeContext {
+        let history = native::FxHistoryImport {
             probes: Rc::clone(&probes),
             runtime: runtime.clone(),
             storage: host.storage,
@@ -158,12 +153,12 @@ impl AgentIntegrationDefinition for FxAgentIntegration {
             forking: None,
             steering: Some(create_agent_steering(
                 producer,
-                Rc::new(Steering(runtime.clone())),
+                Rc::new(runtime.clone()),
                 new_id,
             )),
             endpoints: None,
             single_query: None,
-            native_history_import: Some(native::create_history_import(context)),
+            native_history_import: Some(Rc::new(history)),
             native_availability: None,
             native_activity: None,
             native_sessions: Some(native::create_native_sessions(runtime)),
@@ -176,16 +171,46 @@ impl AgentIntegrationDefinition for FxAgentIntegration {
     }
 }
 
-struct Steering(AcpAgentRuntime);
+#[cfg(test)]
+mod fake_acp {
+    use std::{cell::RefCell, rc::Rc};
 
-#[async_trait(?Send)]
-impl RuntimeSteering for Steering {
-    fn capture_target(&self, id: &str) -> Option<RuntimeSteerTarget> {
-        self.0.capture_steer_target(id)
+    use garcon_agents_acp::{
+        testing::FakeAcpControl,
+        transport::{AcpProcess, AcpSpawn, AcpTransport, AcpTransportOptions},
+    };
+    use serde_json::{Value, json};
+
+    pub(super) fn spawn(processes: Vec<Box<dyn AcpProcess>>, exhausted: &'static str) -> AcpSpawn {
+        let processes = RefCell::new(processes.into_iter());
+        Rc::new(move |_| {
+            processes
+                .borrow_mut()
+                .next()
+                .ok_or_else(|| exhausted.into())
+        })
     }
 
-    async fn steer(&self, request: RuntimeSteerRequest) -> ExecutorResult<AgentSteerResult> {
-        self.0.steer(request).await
+    pub(super) fn transport_factory(spawn: AcpSpawn) -> Rc<dyn Fn() -> AcpTransport> {
+        Rc::new(move || {
+            AcpTransport::new(AcpTransportOptions {
+                spawn: Some(spawn.clone()),
+                ..Default::default()
+            })
+        })
+    }
+
+    pub(super) async fn peer_request(peer: &FakeAcpControl, index: usize) -> Value {
+        loop {
+            if let Some(line) = peer.written().get(index) {
+                return garcon_js::json::from_str(line).unwrap();
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+
+    pub(super) fn peer_response(peer: &FakeAcpControl, request: &Value, result: Value) {
+        peer.write_stdout_line(&json!({"jsonrpc": "2.0", "id": request["id"], "result": result}));
     }
 }
 
@@ -199,7 +224,7 @@ mod tests {
     use garcon_agents_acp::{
         agent_runtime::AcpSessionRelease,
         testing::{FakeAcpControl, FakeAcpProcess},
-        transport::{AcpSignal, AcpTransport, AcpTransportOptions},
+        transport::AcpSignal,
     };
     use garcon_agents_common::execution::producer_adapter::AgentProducerAdapter;
     use garcon_base::subscription::Subscription;
@@ -229,6 +254,7 @@ mod tests {
     use serde_json::Value;
     use tokio::{task::LocalSet, time::timeout};
 
+    use super::fake_acp::{peer_request, peer_response};
     use super::*;
 
     #[test]
@@ -287,19 +313,6 @@ mod tests {
         ])
     }
 
-    async fn peer_request(peer: &FakeAcpControl, index: usize) -> Value {
-        loop {
-            if let Some(line) = peer.written().get(index) {
-                return garcon_js::json::from_str(line).unwrap();
-            }
-            tokio::task::yield_now().await;
-        }
-    }
-
-    fn peer_response(peer: &FakeAcpControl, request: &Value, result: Value) {
-        peer.write_stdout_line(&json!({"jsonrpc": "2.0", "id": request["id"], "result": result}));
-    }
-
     fn prompt_request(peer: &FakeAcpControl) -> Value {
         peer.written()
             .iter()
@@ -310,7 +323,6 @@ mod tests {
 
     async fn producer_fixture(initial_effort: &str) -> ProducerFixture {
         let (process, peer) = FakeAcpProcess::create();
-        let process = Rc::new(RefCell::new(Some(process)));
         let probes = Rc::new(FxProbes::new(FxConfig::new(Rc::new(
             TestEnvironment::default(),
         ))));
@@ -319,24 +331,13 @@ mod tests {
         let runtime = AcpAgentRuntime::new(
             policy,
             AcpAgentRuntimeOptions {
-                converter: Rc::new(FxAcpEventConverter::default()),
-                logger: None,
-                create_transport: Some(Rc::new(move || {
-                    let process = process.clone();
-                    AcpTransport::new(AcpTransportOptions {
-                        spawn: Some(Rc::new(move |_| {
-                            process
-                                .borrow_mut()
-                                .take()
-                                .ok_or_else(|| "unexpected second spawn".into())
-                        })),
-                        ..Default::default()
-                    })
-                })),
-                cancel_settle_timeout_ms: None,
-                steer_decision_timeout_ms: None,
+                create_transport: Some(fake_acp::transport_factory(fake_acp::spawn(
+                    vec![process],
+                    "unexpected second spawn",
+                ))),
                 clock: Some(Rc::new(ManualClock::new(0))),
                 new_permission_id: Some(ids()),
+                ..runtime_options()
             },
         );
         let scope = AgentResourceScope {

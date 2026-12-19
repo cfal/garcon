@@ -118,6 +118,14 @@ pub enum AcpSessionRelease {
 
 impl AcpAgentRuntime {
     pub fn new(policy: AcpAgentPolicy, options: AcpAgentRuntimeOptions) -> Self {
+        Self::new_with_shutdown(policy, options, AcpShutdown::default())
+    }
+
+    pub fn new_with_shutdown(
+        policy: AcpAgentPolicy,
+        options: AcpAgentRuntimeOptions,
+        shutdown: AcpShutdown,
+    ) -> Self {
         Self(Rc::new(RuntimeInner {
             policy,
             converter: options.converter,
@@ -136,7 +144,7 @@ impl AcpAgentRuntime {
                 .unwrap_or_else(|| Rc::new(|| uuid::Uuid::new_v4().to_string())),
             state: RefCell::default(),
             idle_purger: IdleSessionPurger::default(),
-            shutdown: AcpShutdown::default(),
+            shutdown,
         }))
     }
 

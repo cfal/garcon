@@ -3,6 +3,7 @@ use std::error::Error;
 use futures::{StreamExt, TryStreamExt, stream};
 use garcon_agents_common::execution::admission::check_signal;
 use garcon_base::event_loop::EventLoopSteps;
+use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     native_history::{
@@ -15,22 +16,13 @@ use garcon_js::{Clock, SystemClock, to_iso_string};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    FxNativeContext,
     converter::FxHistoryReplay,
     native::binding::{FxBindingProblem, FxNativeSessionCodec, binding_failure},
 };
 
-use super::{history::FxHistoryProblem, reader::FxHistoryReader, spool::FxHistorySpool};
-
-pub(crate) struct FxHistoryImport {
-    context: FxNativeContext,
-}
-
-impl FxHistoryImport {
-    pub(crate) fn new(context: FxNativeContext) -> Self {
-        Self { context }
-    }
-}
+use super::{
+    FxHistoryImport, history::FxHistoryProblem, reader::FxHistoryReader, spool::FxHistorySpool,
+};
 
 impl AgentHistoryImport for FxHistoryImport {
     fn load(
@@ -38,9 +30,8 @@ impl AgentHistoryImport for FxHistoryImport {
         request: AgentHistoryImportRequest,
         _options: Option<AgentInstanceCallOptions>,
     ) -> AgentHistoryStream<'_> {
-        let context = self.context.clone();
         stream::once(async move {
-            let replay = prepare(context, request).await?;
+            let replay = prepare(self, request).await?;
             Ok::<_, Box<dyn Error>>(replay_stream(replay))
         })
         .try_flatten()
@@ -64,7 +55,7 @@ fn replay_stream(
 }
 
 async fn prepare(
-    context: FxNativeContext,
+    context: &FxHistoryImport,
     request: AgentHistoryImportRequest,
 ) -> ExecutorResult<FxReplay> {
     check_signal(Some(&request.signal))?;
@@ -81,8 +72,13 @@ async fn prepare(
             .await
             .map_err(release_failure)?;
         check_signal(Some(&request.signal))?;
-        let reader =
-            FxHistoryReader::connect(&context, &request.chat.project_path, &request.signal).await?;
+        let reader = FxHistoryReader::connect(
+            &context.probes,
+            shutdown.clone(),
+            &request.chat.project_path,
+            &request.signal,
+        )
+        .await?;
         reader
             .read_and_close(
                 &binding.session_id,
@@ -141,7 +137,12 @@ impl FxReplay {
                 return Ok(None);
             };
             let Some(page) = spool.read_oldest(&self.session_id).await? else {
-                let rows = imported_rows(self.replay.finish(&self.timestamp)?);
+                let rows: Vec<_> = self
+                    .replay
+                    .finish(&self.timestamp)?
+                    .into_iter()
+                    .map(imported_row)
+                    .collect();
                 self.close_spool().await?;
                 self.check_open()?;
                 return Ok((!rows.is_empty()).then_some(rows));
@@ -149,7 +150,8 @@ impl FxReplay {
             let mut rows = Vec::new();
             for update in page.updates {
                 self.check_open()?;
-                rows.extend(imported_rows(self.replay.push(&update, &self.timestamp)?));
+                let messages = self.replay.push(&update, &self.timestamp)?;
+                rows.extend(messages.into_iter().map(imported_row));
                 self.steps.next().await;
             }
             if page.continues {
@@ -170,21 +172,15 @@ impl FxReplay {
     }
 }
 
-fn imported_rows(
-    messages: Vec<garcon_contract::chat_types::ChatMessage>,
-) -> Vec<AgentImportedTranscriptRow> {
-    messages
-        .into_iter()
-        .map(|message| AgentImportedTranscriptRow {
-            message,
-            provider_meta: None,
-        })
-        .collect()
+fn imported_row(message: ChatMessage) -> AgentImportedTranscriptRow {
+    AgentImportedTranscriptRow {
+        message,
+        provider_meta: None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use garcon_contract::chat_types::ChatMessage;
     use serde_json::{Map, Value};
     use tokio::fs;
 
@@ -319,21 +315,10 @@ mod tests {
 
     #[tokio::test]
     async fn shutdown_drains_cleanup_of_a_dropped_replay_stream() {
-        use garcon_agents_acp::{
-            agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
-            policy::AcpAgentPolicy,
-        };
+        use garcon_agents_acp::{agent_runtime::AcpAgentRuntime, policy::AcpAgentPolicy};
         let runtime = AcpAgentRuntime::new(
             AcpAgentPolicy::new("synthetic", "synthetic-agent"),
-            AcpAgentRuntimeOptions {
-                converter: std::rc::Rc::new(crate::converter::FxAcpEventConverter::default()),
-                create_transport: None,
-                logger: None,
-                cancel_settle_timeout_ms: None,
-                steer_decision_timeout_ms: None,
-                clock: None,
-                new_permission_id: None,
-            },
+            crate::runtime_options(),
         );
         let root = tempfile::tempdir().unwrap();
         let storage = Storage(root.path().to_string_lossy().into_owned());

@@ -4,18 +4,17 @@ use async_trait::async_trait;
 use garcon_agents_acp::agent_runtime::AcpAgentRuntime;
 use garcon_agents_common::execution::admission::check_signal;
 use garcon_interface::{
+    host::AgentScopedStorage,
     native_history::{
-        AgentHistoryImport, AgentHistoryImportRequest, AgentNativeSessionAccess,
-        AgentNativeSessionReleaseRequest,
+        AgentHistoryImportRequest, AgentNativeSessionAccess, AgentNativeSessionReleaseRequest,
     },
     resources::ExecutorResult,
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
 
-use crate::FxNativeContext;
+use crate::status::FxProbes;
 
 use self::binding::{FxNativeBinding, FxNativeSessionCodec, binding_failure, source_location};
-use self::import::FxHistoryImport;
 
 mod binding;
 mod history;
@@ -23,8 +22,10 @@ mod import;
 mod reader;
 mod spool;
 
-pub(super) fn create_history_import(context: FxNativeContext) -> Rc<dyn AgentHistoryImport> {
-    Rc::new(FxHistoryImport::new(context))
+pub(super) struct FxHistoryImport {
+    pub(super) probes: Rc<FxProbes>,
+    pub(super) runtime: AcpAgentRuntime,
+    pub(super) storage: Rc<dyn AgentScopedStorage>,
 }
 
 pub(super) fn create_native_sessions(runtime: AcpAgentRuntime) -> Rc<dyn AgentNativeSessionAccess> {
@@ -82,7 +83,7 @@ pub(super) mod fixtures {
         PathNativeSessionCodec, PathNativeSessionValue,
     };
     use garcon_contract::agent_integration::AgentSettingsEnvelope;
-    use garcon_interface::host::{AgentLegacyDirectoryClaim, AgentScopedStorage};
+    use garcon_interface::host::AgentLegacyDirectoryClaim;
     use garcon_js::json::Opaque;
     use serde_json::{Map, Value, json};
     use std::path::PathBuf;
@@ -167,16 +168,13 @@ pub(super) mod fixtures {
 #[cfg(test)]
 mod tests {
     use super::fixtures::{chat, live};
-    use garcon_agents_acp::{agent_runtime::AcpAgentRuntimeOptions, policy::AcpAgentPolicy};
+    use garcon_agents_acp::policy::AcpAgentPolicy;
     use garcon_interface::native_history::AgentNativeSessionReleaseReason;
     use serde_json::json;
     use tokio_util::sync::CancellationToken;
 
     use super::*;
-    use crate::{
-        config::FX_AGENT_ID, converter::FxAcpEventConverter,
-        native::history::tests::history_reason_of,
-    };
+    use crate::{config::FX_AGENT_ID, native::history::tests::history_reason_of};
 
     const SESSION: &str = "ZD7QdNFMq8P7";
 
@@ -184,15 +182,7 @@ mod tests {
         FxNativeSessions {
             runtime: AcpAgentRuntime::new(
                 AcpAgentPolicy::new(FX_AGENT_ID, FX_AGENT_ID),
-                AcpAgentRuntimeOptions {
-                    converter: Rc::new(FxAcpEventConverter::default()),
-                    logger: None,
-                    create_transport: None,
-                    cancel_settle_timeout_ms: None,
-                    steer_decision_timeout_ms: None,
-                    clock: None,
-                    new_permission_id: None,
-                },
+                crate::runtime_options(),
             ),
         }
     }
