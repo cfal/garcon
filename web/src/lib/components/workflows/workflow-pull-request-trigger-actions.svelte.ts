@@ -24,6 +24,8 @@ import {
 	workflowHeadRelation,
 } from './workflow-pull-request-trigger-review.js';
 
+type ActiveReview = NonNullable<WorkflowPullRequestTriggerReviewState['ready']>;
+
 export interface WorkflowPullRequestTriggerActionsHost {
 	readonly prepared: WorkflowPreparedRevision;
 	readonly connectionId: string;
@@ -116,26 +118,7 @@ export class WorkflowPullRequestTriggerActions {
 		const id = this.host.connectionId;
 		const request = ++this.host.previewHeadRequest;
 		const capturedKey = stableJsonStringify(captured);
-		if (!triggerMatchesReview(this.host.connectionId, this.host.trigger, active)) {
-			this.host.reviewState.review = {
-				phase: 'error',
-				...reviewSnapshot(active),
-				message: m.workflow_trigger_review_pr_stale(),
-			};
-			this.host.invalidate();
-			return;
-		}
-		const head = this.host.reviewState.reviewHeadStateFor(active);
-		if (head === 'checking') return;
-		if (head === 'missing') {
-			this.host.invalidate();
-			return;
-		}
-		if (head === 'changed') {
-			this.host.invalidate();
-			this.host.reviewState.reloadAfterHeadChange(active);
-			return;
-		}
+		if (!this.reviewRefreshable(active)) return;
 		this.host.invalidate();
 		this.host.previewChecking = true;
 		let latest: WorkflowDefinition | null;
@@ -152,20 +135,7 @@ export class WorkflowPullRequestTriggerActions {
 			this.host.connectionId !== id
 		)
 			return;
-		if (
-			this.host.reviewState.review !== active ||
-			this.host.reviewState.review.phase !== 'ready' ||
-			!triggerMatchesReview(this.host.connectionId, this.host.trigger, active)
-		) {
-			this.host.invalidate();
-			return;
-		}
-		const relation = workflowHeadRelation(active.target.revision, latest);
-		if (relation !== 'current' || this.host.reviewState.reviewHeadStateFor(active) !== 'current') {
-			this.host.invalidate();
-			if (relation === 'changed') this.host.reviewState.reloadAfterHeadChange(active);
-			return;
-		}
+		if (!this.refreshedReviewCurrent(active, latest)) return;
 		const currentConfig = this.host.buildConfig();
 		if (!currentConfig || stableJsonStringify(currentConfig) !== capturedKey) return;
 		await this.host.preview.preview(captured);
@@ -247,26 +217,7 @@ export class WorkflowPullRequestTriggerActions {
 		if (captured.postToGithub && (!this.host.proposal.confirmPosting || !consent.postingActor))
 			return;
 		if (activeReview) {
-			if (!triggerMatchesReview(this.host.connectionId, this.host.trigger, activeReview)) {
-				this.host.reviewState.review = {
-					phase: 'error',
-					...reviewSnapshot(activeReview),
-					message: m.workflow_trigger_review_pr_stale(),
-				};
-				this.host.invalidate();
-				return;
-			}
-			const head = this.host.reviewState.reviewHeadStateFor(activeReview);
-			if (head === 'checking') return;
-			if (head === 'missing') {
-				this.host.invalidate();
-				return;
-			}
-			if (head === 'changed') {
-				this.host.invalidate();
-				this.host.reviewState.reloadAfterHeadChange(activeReview);
-				return;
-			}
+			if (!this.reviewRefreshable(activeReview)) return;
 		} else if (
 			current &&
 			(current.config.definitionId !== captured.definitionId ||
@@ -294,24 +245,11 @@ export class WorkflowPullRequestTriggerActions {
 					latest = null;
 				}
 				if (this.host.disposed || this.host.connectionId !== id) return;
-				if (
-					heads !== this.host.saveHeads ||
-					this.host.reviewState.review !== activeReview ||
-					this.host.reviewState.review.phase !== 'ready' ||
-					!triggerMatchesReview(this.host.connectionId, this.host.trigger, activeReview)
-				) {
+				if (heads !== this.host.saveHeads) {
 					this.host.invalidate();
 					return;
 				}
-				const relation = workflowHeadRelation(activeReview.target.revision, latest);
-				if (
-					relation !== 'current' ||
-					this.host.reviewState.reviewHeadStateFor(activeReview) !== 'current'
-				) {
-					this.host.invalidate();
-					if (relation === 'changed') this.host.reviewState.reloadAfterHeadChange(activeReview);
-					return;
-				}
+				if (!this.refreshedReviewCurrent(activeReview, latest)) return;
 				if (!this.consentStillMatches(capturedKey, consent.configDigest)) {
 					this.host.invalidate();
 					return;
@@ -384,6 +322,48 @@ export class WorkflowPullRequestTriggerActions {
 			this.host.pending = false;
 			this.host.invalidate();
 		}
+	}
+
+	private reviewRefreshable(active: ActiveReview): boolean {
+		if (!triggerMatchesReview(this.host.connectionId, this.host.trigger, active)) {
+			this.host.reviewState.review = {
+				phase: 'error',
+				...reviewSnapshot(active),
+				message: m.workflow_trigger_review_pr_stale(),
+			};
+			this.host.invalidate();
+			return false;
+		}
+		const head = this.host.reviewState.reviewHeadStateFor(active);
+		if (head === 'checking') return false;
+		if (head === 'missing') {
+			this.host.invalidate();
+			return false;
+		}
+		if (head === 'changed') {
+			this.host.invalidate();
+			this.host.reviewState.reloadAfterHeadChange(active);
+			return false;
+		}
+		return true;
+	}
+
+	private refreshedReviewCurrent(active: ActiveReview, latest: WorkflowDefinition | null): boolean {
+		if (
+			this.host.reviewState.review !== active ||
+			this.host.reviewState.review.phase !== 'ready' ||
+			!triggerMatchesReview(this.host.connectionId, this.host.trigger, active)
+		) {
+			this.host.invalidate();
+			return false;
+		}
+		const relation = workflowHeadRelation(active.target.revision, latest);
+		if (relation !== 'current' || this.host.reviewState.reviewHeadStateFor(active) !== 'current') {
+			this.host.invalidate();
+			if (relation === 'changed') this.host.reviewState.reloadAfterHeadChange(active);
+			return false;
+		}
+		return true;
 	}
 
 	private consentStillMatches(capturedKey: string, configDigest: string): boolean {

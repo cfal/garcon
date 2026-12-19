@@ -199,7 +199,10 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::contracts::LedgerAgentSwitchDetail;
+    use crate::tests::{
+        agent_switch_detail, draft_detail, draft_message, script_request, script_result,
+        watch_control, watch_result_detail,
+    };
 
     const ORIGINAL: &str = "41a9eae5-d032-4acd-97d9-411408afc8ae";
     const REPLACEMENT: &str = "52b9eae5-d032-4acd-97d9-411408afc8ae";
@@ -222,147 +225,14 @@ mod tests {
         }
     }
 
-    fn draft_message(draft: &LedgerRowDraft) -> &str {
-        let LedgerRowData::Notice { message, .. } = &draft.data else {
-            panic!("expected a notice draft");
-        };
-        message
-    }
-
-    fn watch_control(view: &str, ordinal: u64, members: &[(&str, Option<&str>)]) -> String {
-        use garcon_contract::script::{ScriptObject, ScriptReturn, ScriptValue};
-        use garcon_contract::script_result::{ScriptPersistStatus, ScriptResultEnvelope};
-        let turns = members
-            .iter()
-            .enumerate()
-            .map(|(index, (status, archive_status))| {
-                let mut fields = ScriptObject::from([
-                    (
-                        "chat_id".into(),
-                        ScriptValue::String("1796000000000001".into()),
-                    ),
-                    (
-                        "turn_id".into(),
-                        ScriptValue::String(format!("synthetic-turn-{index}")),
-                    ),
-                    ("status".into(), ScriptValue::String((*status).into())),
-                    ("best_effort".into(), ScriptValue::Bool(false)),
-                    (
-                        "text".into(),
-                        ScriptValue::String("synthetic-private-watch-return".into()),
-                    ),
-                ]);
-                if let Some(archive_status) = archive_status {
-                    fields.insert(
-                        "archive_status".into(),
-                        ScriptValue::String((*archive_status).into()),
-                    );
-                }
-                ScriptValue::Object(fields)
-            })
-            .collect();
-        let object = ScriptObject::from([
-            (
-                "watch_id".into(),
-                ScriptValue::String("33333333-3333-4333-8333-333333333333".into()),
-            ),
-            ("turns".into(), ScriptValue::Array(turns)),
-        ]);
-        ScriptResultEnvelope::success(
-            view.into(),
-            ordinal,
-            ScriptReturn::Value(ScriptValue::Object(object)),
-            ScriptPersistStatus::Unchanged,
-        )
-        .to_control_input()
-        .unwrap()
-    }
-
-    fn watch_result_detail(view: &str, ordinal: u64) -> Value {
-        json!({
-            "type": "script-outcome",
-            "requestViewId": view,
-            "requestOrdinal": ordinal,
-            "status": "ok",
-            "effectCount": 0,
-            "title": "Garcon Script watch",
-        })
-    }
-
     fn agent_switch_draft() -> LedgerRowDraft {
         LedgerRowDraft {
             at: "2026-11-28T09:00:00.000Z".into(),
             provider_meta: None,
             data: LedgerRowData::AgentSwitch {
-                detail: LedgerAgentSwitchDetail {
-                    from_executor_id: None,
-                    to_executor_id: None,
-                    from_agent_id: "claude".into(),
-                    to_agent_id: "codex".into(),
-                    from_model: None,
-                    to_model: None,
-                },
+                detail: agent_switch_detail(),
             },
         }
-    }
-
-    fn script_request(invocation_id: Option<&str>) -> Value {
-        match invocation_id {
-            Some(id) => json!({
-                "type": "script-request",
-                "invocationId": id,
-                "source": {"code": "return 1"},
-                "kind": "ordinary",
-            }),
-            None => json!({"type": "script-request"}),
-        }
-    }
-
-    fn script_result(
-        kind: &str,
-        invocation_id: Option<&str>,
-        request_view_id: &str,
-        request_ordinal: Value,
-        native_result_input: bool,
-    ) -> Value {
-        let mut detail = if kind == "script-outcome" {
-            json!({
-                "type": "script-outcome",
-                "requestViewId": request_view_id,
-                "requestOrdinal": request_ordinal,
-                "status": "ok",
-                "returnKind": "value",
-                "effectCount": 0,
-            })
-        } else {
-            json!({
-                "type": "script-update",
-                "requestViewId": request_view_id,
-                "requestOrdinal": request_ordinal,
-                "updateId": "child:0",
-                "kind": "child",
-                "status": "ok",
-                "count": 1,
-            })
-        };
-        if let Some(id) = invocation_id {
-            detail["invocationId"] = json!(id);
-        }
-        if native_result_input {
-            detail["nativeResultInput"] = json!(true);
-        }
-        detail
-    }
-
-    fn detail_of(draft: &LedgerRowDraft) -> &Value {
-        let LedgerRowData::Notice {
-            detail: LedgerNoticeDetail::Other(detail),
-            ..
-        } = &draft.data
-        else {
-            panic!("expected a notice draft");
-        };
-        detail.as_value()
     }
 
     fn apply(
@@ -402,9 +272,9 @@ mod tests {
                     notice_draft(script_result(kind, invocation, ORIGINAL, json!(5), false)),
                 ];
                 apply(&mut drafts, 3, 0, true);
-                assert_eq!(detail_of(&drafts[2])["type"], "script-request");
-                assert!(detail_of(&drafts[2]).get("requestViewId").is_none());
-                let result = detail_of(&drafts[3]);
+                assert_eq!(draft_detail(&drafts[2])["type"], "script-request");
+                assert!(draft_detail(&drafts[2]).get("requestViewId").is_none());
+                let result = draft_detail(&drafts[3]);
                 assert_eq!(result["requestViewId"], REPLACEMENT);
                 assert_eq!(result["requestOrdinal"].as_f64(), Some(4.0));
                 match invocation {
@@ -428,7 +298,7 @@ mod tests {
             notice_draft(script_request(Some(INVOCATION))),
         ];
         apply(&mut future, 5, 0, false);
-        let detail = detail_of(&future[0]);
+        let detail = draft_detail(&future[0]);
         assert_eq!(detail["requestViewId"], ORIGINAL);
         assert_eq!(detail["requestOrdinal"].as_f64(), Some(6.0));
 
@@ -443,7 +313,7 @@ mod tests {
             )),
         ];
         apply(&mut non_script, 5, 0, false);
-        let detail = detail_of(&non_script[1]);
+        let detail = draft_detail(&non_script[1]);
         assert_eq!(detail["requestViewId"], ORIGINAL);
         assert_eq!(detail["requestOrdinal"].as_f64(), Some(5.0));
     }
@@ -466,8 +336,8 @@ mod tests {
             )),
         ];
         apply(&mut drafts, 5, 0, false);
-        assert_eq!(detail_of(&drafts[0]), &malformed);
-        let detail = detail_of(&drafts[1]);
+        assert_eq!(draft_detail(&drafts[0]), &malformed);
+        let detail = draft_detail(&drafts[1]);
         assert_eq!(detail["requestViewId"], ORIGINAL);
         assert_eq!(detail["requestOrdinal"].as_f64(), Some(5.0));
 
@@ -483,7 +353,7 @@ mod tests {
                 )),
             ];
             apply(&mut drafts, 5, 0, false);
-            let detail = detail_of(&drafts[1]);
+            let detail = draft_detail(&drafts[1]);
             assert_eq!(detail["requestViewId"], ORIGINAL);
             assert_eq!(detail["requestOrdinal"], ordinal);
         }
@@ -519,11 +389,11 @@ mod tests {
         ];
         apply(&mut drafts, 5, 0, false);
         for draft in [&drafts[2], &drafts[3]] {
-            let detail = detail_of(draft);
+            let detail = draft_detail(draft);
             assert_eq!(detail["requestViewId"], ORIGINAL);
             assert_eq!(detail["requestOrdinal"].as_f64(), Some(5.0));
         }
-        let remapped = detail_of(&drafts[5]);
+        let remapped = draft_detail(&drafts[5]);
         assert_eq!(remapped["requestViewId"], REPLACEMENT);
         assert_eq!(remapped["requestOrdinal"].as_f64(), Some(5.0));
     }
@@ -560,7 +430,7 @@ mod tests {
             (&mismatched[2], ORIGINAL),
             (&mismatched[3], OTHER_VIEW),
         ] {
-            let detail = detail_of(draft);
+            let detail = draft_detail(draft);
             assert_eq!(detail["requestViewId"], view);
             assert_eq!(detail["requestOrdinal"].as_f64(), Some(5.0));
         }
@@ -576,7 +446,7 @@ mod tests {
             )),
         ];
         apply(&mut legacy_request_with_id_result, 5, 0, false);
-        let detail = detail_of(&legacy_request_with_id_result[1]);
+        let detail = draft_detail(&legacy_request_with_id_result[1]);
         assert_eq!(detail["requestViewId"], ORIGINAL);
         assert_eq!(detail["requestOrdinal"].as_f64(), Some(5.0));
     }
@@ -590,7 +460,7 @@ mod tests {
                     notice_draft(script_result(kind, result_id, ORIGINAL, json!(5), true)),
                 ];
                 apply(&mut drafts, 5, 0, false);
-                let detail = detail_of(&drafts[1]);
+                let detail = draft_detail(&drafts[1]);
                 assert_eq!(detail["requestViewId"], ORIGINAL);
                 assert_eq!(detail["requestOrdinal"].as_f64(), Some(5.0));
                 assert_eq!(detail["nativeResultInput"], json!(true));
@@ -611,7 +481,7 @@ mod tests {
             notice_draft_with_message(&control, watch_result_detail(ORIGINAL, 5)),
         ];
         apply(&mut drafts, 4, 0, true);
-        let watch = detail_of(&drafts[2]);
+        let watch = draft_detail(&drafts[2]);
         assert_eq!(watch["type"], "script-update");
         assert_eq!(watch["kind"], "watch");
         assert_eq!(watch["status"], "error");
@@ -638,7 +508,7 @@ mod tests {
         ];
         apply(&mut drafts, 5, 0, false);
         for draft in &drafts[1..] {
-            let detail = detail_of(draft);
+            let detail = draft_detail(draft);
             assert_eq!(detail["type"], "script-outcome");
             assert_eq!(detail["requestViewId"], REPLACEMENT);
             assert_eq!(detail["requestOrdinal"].as_f64(), Some(1.0));
@@ -664,7 +534,7 @@ mod tests {
             ),
         ];
         apply(&mut repeated, 5, 0, false);
-        let detail = detail_of(&repeated[1]);
+        let detail = draft_detail(&repeated[1]);
         assert_eq!(detail["type"], "script-update");
         assert_eq!(detail["kind"], "watch");
         assert_eq!(detail["status"], "unknown");

@@ -643,6 +643,7 @@ mod tests {
 
     use super::*;
     use crate::codec::{StoredLedgerRow, decode_ledger_row};
+    use crate::tests::{watch_control, watch_result_detail};
 
     #[derive(Default)]
     struct Warnings(RefCell<Vec<String>>);
@@ -889,55 +890,6 @@ mod tests {
         serde_json::to_value(message).unwrap()
     }
 
-    fn watch_control(view: &str, ordinal: u64, members: &[(&str, Option<&str>)]) -> String {
-        use garcon_contract::script::{ScriptObject, ScriptReturn, ScriptValue};
-        use garcon_contract::script_result::{ScriptPersistStatus, ScriptResultEnvelope};
-        let turns = members
-            .iter()
-            .enumerate()
-            .map(|(index, (status, archive_status))| {
-                let mut fields = ScriptObject::from([
-                    (
-                        "chat_id".into(),
-                        ScriptValue::String("1796000000000001".into()),
-                    ),
-                    (
-                        "turn_id".into(),
-                        ScriptValue::String(format!("synthetic-turn-{index}")),
-                    ),
-                    ("status".into(), ScriptValue::String((*status).into())),
-                    ("best_effort".into(), ScriptValue::Bool(false)),
-                    (
-                        "text".into(),
-                        ScriptValue::String("synthetic-private-watch-return".into()),
-                    ),
-                ]);
-                if let Some(archive_status) = archive_status {
-                    fields.insert(
-                        "archive_status".into(),
-                        ScriptValue::String((*archive_status).into()),
-                    );
-                }
-                ScriptValue::Object(fields)
-            })
-            .collect();
-        let object = ScriptObject::from([
-            (
-                "watch_id".into(),
-                ScriptValue::String("33333333-3333-4333-8333-333333333333".into()),
-            ),
-            ("turns".into(), ScriptValue::Array(turns)),
-        ]);
-        ScriptResultEnvelope::success(
-            view.into(),
-            ordinal,
-            ScriptReturn::Value(ScriptValue::Object(object)),
-            ScriptPersistStatus::Unchanged,
-        )
-        .to_control_input()
-        .unwrap()
-    }
-
     #[test]
     fn historical_local_secondary_notices_project_safe_row_keyed_updates() {
         let view = "41a9eae5-d032-4acd-97d9-411408afc8ae";
@@ -991,19 +943,7 @@ mod tests {
             2,
             &[("completed", Some("archived")), ("completed", None)],
         );
-        let row = notice_row(
-            view,
-            9,
-            &control,
-            serde_json::json!({
-                "type": "script-outcome",
-                "requestViewId": view,
-                "requestOrdinal": 2,
-                "status": "ok",
-                "effectCount": 0,
-                "title": "Garcon Script watch",
-            }),
-        );
+        let row = notice_row(view, 9, &control, watch_result_detail(view, 2));
         let projected = projected_update(&row);
         assert_eq!(projected["kind"], "watch");
         assert_eq!(projected["status"], "ok");
@@ -1024,16 +964,7 @@ mod tests {
     #[test]
     fn historical_watch_derives_status_and_count_from_members() {
         let view = "41a9eae5-d032-4acd-97d9-411408afc8ae";
-        let watch_detail = || {
-            serde_json::json!({
-                "type": "script-outcome",
-                "requestViewId": view,
-                "requestOrdinal": 2,
-                "status": "ok",
-                "effectCount": 0,
-                "title": "Garcon Script watch",
-            })
-        };
+        let watch_detail = || watch_result_detail(view, 2);
         for (members, status, code) in [
             (
                 vec![("completed", None), ("failed", None)],
@@ -1442,14 +1373,7 @@ mod tests {
                 "title": "Garcon Script watch",
             })
         };
-        let raw_object = serde_json::json!({
-            "type": "script-outcome",
-            "requestViewId": view,
-            "requestOrdinal": 2,
-            "status": "ok",
-            "effectCount": 0,
-            "title": "Garcon Script watch",
-        });
+        let raw_object = watch_result_detail(view, 2);
         for (message, detail) in [
             (
                 "{\"watch_id\":\"synthetic\",\"turns\":[{\"text\":\"synthetic-secret\"}]}",

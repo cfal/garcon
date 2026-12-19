@@ -51,23 +51,16 @@ export interface SidebarWorkflowData {
 	readonly searchActive: boolean;
 }
 
-function extractChatBranches(
-	chats: SidebarRowModel,
-	forest: SidebarDelegationForest,
-	allChatById: ReadonlyMap<string, ChatSessionRecord>,
-): {
+function extractChatBranches(chats: SidebarRowModel, forest: SidebarDelegationForest): {
 	readonly branches: readonly SidebarWorkflowChatBranch[];
 	readonly rootBranches: ReadonlyMap<string, SidebarWorkflowChatBranch>;
-	readonly visibleChatRows: ReadonlyMap<string, SidebarVirtualChatRow>;
 	readonly rootIdByChatId: ReadonlyMap<string, string>;
 } {
 	const grouped: { root: SidebarVirtualChatRow; rows: SidebarVirtualChatRow[] }[] = [];
-	const visibleChatRows = new Map<string, SidebarVirtualChatRow>();
 	const rootIdByChatId = new Map<string, string>();
 	let current: { root: SidebarVirtualChatRow; rows: SidebarVirtualChatRow[] } | null = null;
 	for (const row of chats.rows) {
 		if (row.type !== 'chat') continue;
-		visibleChatRows.set(row.chat.id, row);
 		const relativeDepth = row.tree?.delegationDepth ?? 0;
 		if (relativeDepth === 0 || current === null) {
 			current = { root: row, rows: [row] };
@@ -80,18 +73,17 @@ function extractChatBranches(
 	}
 	const branches = grouped.map(({ root, rows }): SidebarWorkflowChatBranch => {
 		const branch = forest.branches.get(root.chat.id);
-		const chat = allChatById.get(root.chat.id) ?? root.chat;
 		return {
 			rootId: root.chat.id,
 			root,
 			rows,
 			sortActivity: branch?.sortActivity ?? chatActivityTimeMs(root.chat),
-			unread: branch?.unread ?? Number(chat.isUnread),
-			processing: branch?.processing ?? Number(chat.isProcessing),
+			unread: branch?.unread ?? Number(root.chat.isUnread),
+			processing: branch?.processing ?? Number(root.chat.isProcessing),
 		};
 	});
 	const rootBranches = new Map(branches.map((branch) => [branch.rootId, branch]));
-	return { branches, rootBranches, visibleChatRows, rootIdByChatId };
+	return { branches, rootBranches, rootIdByChatId };
 }
 
 function runSearchValues(run: WorkflowSidebarRun): readonly string[] {
@@ -118,12 +110,10 @@ function runMatchesQuery(run: WorkflowSidebarRun, query: string): boolean {
 
 function matchingChatStarts(
 	matchingChatIds: ReadonlySet<string>,
-	allChatIds: ReadonlySet<string>,
 	forest: SidebarDelegationForest,
 ): number[] {
 	const starts: number[] = [];
 	for (const chatId of matchingChatIds) {
-		if (!allChatIds.has(chatId)) continue;
 		const branch = forest.branches.get(chatId);
 		if (branch) starts.push(branch.start);
 	}
@@ -154,7 +144,6 @@ function selectRuns(
 	query: string,
 	chatOnlyFilter: boolean,
 	matchingChatIds: ReadonlySet<string>,
-	allChatIds: ReadonlySet<string>,
 	forest: SidebarDelegationForest,
 	matchingStarts: readonly number[],
 ): {
@@ -176,7 +165,7 @@ function selectRuns(
 			searchActive &&
 			run.links.some(
 				(link) =>
-					allChatIds.has(link.chatId) &&
+					forest.branches.has(link.chatId) &&
 					linkedChatMatches(link.chatId, matchingChatIds, forest, matchingStarts),
 			);
 		if (linkedMatch) matchingChatRunIds.add(run.runId);
@@ -226,30 +215,15 @@ function containsOwnedChat(
 	return false;
 }
 
-function linkedChildAttention(
-	run: WorkflowSidebarRun,
-	forest: SidebarDelegationForest,
-	allChatIds: ReadonlySet<string>,
-	allChatById: ReadonlyMap<string, ChatSessionRecord>,
-): boolean {
+function linkedChildAttention(run: WorkflowSidebarRun, forest: SidebarDelegationForest): boolean {
 	for (const link of run.links) {
-		if (!allChatIds.has(link.chatId)) continue;
 		const branch = forest.branches.get(link.chatId);
-		if (branch) {
-			if (branch.unread > 0 || branch.processing > 0) return true;
-			continue;
-		}
-		const chat = allChatById.get(link.chatId);
-		if (chat && (chat.isUnread || chat.isProcessing)) return true;
+		if (branch && (branch.unread > 0 || branch.processing > 0)) return true;
 	}
 	return false;
 }
 
-function indexWorkflowLinks(
-	runs: readonly WorkflowSidebarRun[],
-	allChatIds: ReadonlySet<string>,
-	forest: SidebarDelegationForest,
-): {
+function indexWorkflowLinks(runs: readonly WorkflowSidebarRun[], forest: SidebarDelegationForest): {
 	readonly owners: ReadonlyMap<string, string | null>;
 	readonly blockedRunIds: ReadonlySet<string>;
 } {
@@ -257,7 +231,7 @@ function indexWorkflowLinks(
 	const blockedRunIds = new Set<string>();
 	for (const run of runs) {
 		for (const link of run.links) {
-			if (!allChatIds.has(link.chatId) || forest.ambiguousIds.has(link.chatId)) {
+			if (!forest.branches.has(link.chatId) || forest.ambiguousIds.has(link.chatId)) {
 				blockedRunIds.add(run.runId);
 				continue;
 			}
@@ -279,27 +253,20 @@ function indexWorkflowLinks(
 }
 
 export function buildSidebarWorkflowData(input: SidebarWorkflowDataInput): SidebarWorkflowData {
-	const allChatById = new Map(input.allChats.map((chat) => [chat.id, chat]));
-	const allChatIds = new Set(allChatById.keys());
 	const forest = buildSidebarDelegationForest(input.allChats, {
 		nestDelegatedChats: input.nestDelegatedChats,
 		separateArchivedBranches: input.separateArchivedBranches,
 		detectFlatCycles: true,
 	});
-	const linkIndex = indexWorkflowLinks(input.runs, allChatIds, forest);
-	const { branches, rootBranches, visibleChatRows, rootIdByChatId } = extractChatBranches(
-		input.chats,
-		forest,
-		allChatById,
-	);
+	const linkIndex = indexWorkflowLinks(input.runs, forest);
+	const { branches, rootBranches, rootIdByChatId } = extractChatBranches(input.chats, forest);
 	const matchingChatIds = new Set(input.chats.matchingChatIds);
-	const matchingStarts = matchingChatStarts(matchingChatIds, allChatIds, forest);
+	const matchingStarts = matchingChatStarts(matchingChatIds, forest);
 	const selected = selectRuns(
 		input.runs,
 		input.query,
 		input.chatOnlyFilter,
 		matchingChatIds,
-		allChatIds,
 		forest,
 		matchingStarts,
 	);
@@ -314,10 +281,8 @@ export function buildSidebarWorkflowData(input: SidebarWorkflowDataInput): Sideb
 			};
 	const { ownerByRootId, ownedRootIdsByRunId } = ownership;
 	const matchingVisibleRootIds = new Set<string>();
-	for (const [chatId] of visibleChatRows) {
-		if (!matchingChatIds.has(chatId)) continue;
-		const rootId = rootIdByChatId.get(chatId);
-		if (rootId !== undefined) matchingVisibleRootIds.add(rootId);
+	for (const [chatId, rootId] of rootIdByChatId) {
+		if (matchingChatIds.has(chatId)) matchingVisibleRootIds.add(rootId);
 	}
 	const runData = selected.runs.map((run): SidebarWorkflowRunData => {
 		const ownedRootIds = ownedRootIdsByRunId.get(run.runId) ?? [];
@@ -335,8 +300,8 @@ export function buildSidebarWorkflowData(input: SidebarWorkflowDataInput): Sideb
 		for (const link of run.links) {
 			const chatId = link.chatId;
 			if (seenJumpIds.has(chatId)) continue;
-			if (!allChatIds.has(chatId)) continue;
-			if (!visibleChatRows.has(chatId) && !matchingChatIds.has(chatId)) continue;
+			if (!forest.branches.has(chatId)) continue;
+			if (!rootIdByChatId.has(chatId) && !matchingChatIds.has(chatId)) continue;
 			if (containsChat(chatId)) continue;
 			seenJumpIds.add(chatId);
 			jumpChatIds.push(chatId);
@@ -347,7 +312,7 @@ export function buildSidebarWorkflowData(input: SidebarWorkflowDataInput): Sideb
 			containsChat,
 			unread,
 			processing,
-			childAttention: linkedChildAttention(run, forest, allChatIds, allChatById),
+			childAttention: linkedChildAttention(run, forest),
 			jumpChatIds,
 			groupingBlocked: linkIndex.blockedRunIds.has(run.runId),
 			directlySelected: run.runId === input.selectedRunId,

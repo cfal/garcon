@@ -194,6 +194,16 @@ describe('sidebar workflow projection boundaries', () => {
 		expect(run.links).toEqual(originalLinks);
 		expect(chats).toHaveLength(2);
 	});
+
+	it('drops missing matching chat IDs while keeping input order and duplicates', () => {
+		const chats = [chat('alpha'), chat('beta')];
+		const chatModel = buildSidebarRowModel(projectionInput(chats));
+		const model = buildModel(chats, {
+			chatModel: { ...chatModel, matchingChatIds: ['beta', 'missing', 'alpha', 'beta'] },
+			runs: [manualRun()],
+		});
+		expect(model.matchingChatIds).toEqual(['beta', 'alpha', 'beta']);
+	});
 });
 
 describe('sidebar workflow recent interleaving', () => {
