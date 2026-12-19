@@ -37,28 +37,28 @@ describe('sidebar tree guide geometry', () => {
 	});
 
 	it.each([
-		[40, '21px', '20px'],
-		[43, '22px', '21px'],
+		[40, '21px'],
+		[43, '22px'],
 	] as const)(
 		'centers a terminal elbow on single-line content of height %s',
-		(contentHeight, incomingHeight, armTop) => {
+		(contentHeight, armHeight) => {
 			const container = renderGuides(row, contentHeight);
 			const incoming = container.querySelector<HTMLElement>('[data-sidebar-tree-incoming]')!;
 			const arm = container.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!;
-			expect(incoming.style.height).toBe(incomingHeight);
+			expect(incoming.style.height).toBe(armHeight);
 			expect(incoming.style.left).toBe('12px');
-			expect(parseInt(arm.style.height) - 1).toBe(parseInt(armTop));
+			expect(arm.style.height).toBe(armHeight);
 			expect(arm.style.width).toBe('8px');
 			expect(arm.classList.contains('rounded-bl-[5px]')).toBe(true);
 		},
 	);
 
 	it.each([
-		[1, '19px'],
-		[15 / 14, '21px'],
+		[1, '20px'],
+		[15 / 14, '22px'],
 	] as const)(
 		'centers single-line preview strokes inside the bottom border at scale %s',
-		(chatFontScale, armTop) => {
+		(chatFontScale, armHeight) => {
 			const { container } = render(SidebarDisplayPreview, {
 				options: {
 					...DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
@@ -67,7 +67,7 @@ describe('sidebar tree guide geometry', () => {
 				},
 			});
 			const arm = container.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!;
-			expect(parseInt(arm.style.height) - 1).toBe(parseInt(armTop));
+			expect(arm.style.height).toBe(armHeight);
 		},
 	);
 
@@ -110,9 +110,9 @@ describe('sidebar tree guide geometry', () => {
 			expect(arrows[0].parentElement!.firstElementChild).toBe(arrows[0]);
 			expect(arrows[0].getAttribute('aria-hidden')).toBe('true');
 			expect(arrows[0].textContent).toBe('\u21b3');
-			expect(arrows[0].closest<HTMLElement>('[data-typography-chat-list]')!.style.paddingLeft).toBe(
-				'12px',
-			);
+			expect(
+				arrows[0].closest<HTMLElement>('[data-typography-chat-list]')!.style.paddingLeft,
+			).toBe('12px');
 		},
 	);
 
@@ -130,7 +130,7 @@ describe('sidebar tree guide geometry', () => {
 		const arm = header.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!;
 		const chat = header.parentElement!.nextElementSibling!;
 		const incoming = chat.querySelector<HTMLElement>('[data-sidebar-tree-incoming]')!;
-		expect(parseInt(outgoing.style.top)).toBe(parseInt(arm.style.height));
+		expect(outgoing.style.top).toBe(arm.style.height);
 		expect(incoming.style.left).toBe(outgoing.style.left);
 	});
 

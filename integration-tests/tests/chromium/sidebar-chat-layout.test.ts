@@ -45,7 +45,7 @@ async function setChatItemLayout(page: Page, name: 'Single-line' | 'Compact' | '
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 }
 
-async function setDisplayCheckbox(
+async function setDisplaySwitch(
   page: Page,
   name: 'Separate archived branches' | 'Show project path',
   enabled: boolean,
@@ -69,15 +69,19 @@ async function expectAlignedWithGroup(button: Locator): Promise<void> {
   expect((await content.boundingBox())!.x).toBe((await chevron.boundingBox())!.x);
 }
 
+async function expectConnectedRails(upper: Locator, lower: Locator): Promise<void> {
+  const from = (await upper.boundingBox())!;
+  const to = (await lower.boundingBox())!;
+  expect(to.x).toBe(from.x);
+  expect(to.y).toBe(from.y + from.height);
+}
+
 async function expectConnectedGroupRails(page: Page): Promise<void> {
   const outgoing = page.locator('[data-sidebar-tree-outgoing]');
   await browserExpect(outgoing).toHaveCount(4);
   for (const rail of await outgoing.all()) {
     const next = virtualItem(rail).locator('xpath=following-sibling::*[1]');
-    const from = (await rail.boundingBox())!;
-    const to = (await next.locator('[data-sidebar-tree-incoming]').boundingBox())!;
-    expect(to.x).toBe(from.x);
-    expect(to.y).toBe(from.y + from.height);
+    await expectConnectedRails(rail, next.locator('[data-sidebar-tree-incoming]'));
   }
 }
 
@@ -324,7 +328,7 @@ test('archive separation preserves archived subtrees through dialog apply and re
     const after = await integration.client.listChats();
     const identities = (snapshot: typeof before) => snapshot.sessions.map(({ id, parentChatId, lineage, orderGroup }) => ({ id, parentChatId, lineage, orderGroup }));
     expect(identities(after)).toEqual(identities(before));
-    await setDisplayCheckbox(page, 'Separate archived branches', true);
+    await setDisplaySwitch(page, 'Separate archived branches', true);
     await browserExpect(rowButton(a1)).toHaveCSS('padding-left', '12px');
     await integration.client.toggleArchive(a);
     await browserExpect(rowButton(a1)).toHaveCSS('padding-left', '24px');
@@ -366,10 +370,7 @@ test('multi-line delegation arrows align with titles while single-line keeps tre
           const next = virtualItem(rail).locator('xpath=following-sibling::*[1]');
           const elbow = next.locator('[data-sidebar-tree-arm]');
           await browserExpect(elbow).toHaveCSS('border-bottom-left-radius', '5px');
-          const from = (await rail.boundingBox())!;
-          const to = (await elbow.boundingBox())!;
-          expect(to.x).toBe(from.x);
-          expect(to.y).toBe(from.y + from.height);
+          await expectConnectedRails(rail, elbow);
           continue;
         }
         await browserExpect(arrow).toHaveText('\u21b3');
@@ -522,7 +523,7 @@ for (const executionBackend of ['local', 'remote-controller-dials'] as const) {
           await setChatItemLayout(page, label);
           await browserExpect(summary).toHaveAttribute('data-layout', layout);
           for (const showPath of [false, true]) {
-            await setDisplayCheckbox(page, 'Show project path', showPath);
+            await setDisplaySwitch(page, 'Show project path', showPath);
             await expectRowGeometry(row, showPath);
             await browserExpect(virtualItem(row).locator('[data-sidebar-tree-guides]')).toHaveCount(0);
             const header = row.locator('[data-slot="chat-summary-header"]');

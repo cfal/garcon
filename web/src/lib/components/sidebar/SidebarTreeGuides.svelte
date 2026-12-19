@@ -23,7 +23,7 @@
 		}
 		return rails;
 	});
-	const junction = $derived(Math.round((contentHeight - 1) / 2));
+	const armHeight = $derived(`${Math.round((contentHeight - 1) / 2) + 1}px`);
 	const parentRail = $derived(sidebarTreeInset(row, guide.parentDepth));
 	const rowRail = $derived(sidebarTreeInset(row));
 	const hasOutgoingRail = $derived(row.type !== 'chat' && !row.isCollapsed && rowRail < width);
@@ -47,7 +47,7 @@
 			class="absolute top-0 w-px"
 			class:bg-current={!guide.isLastChild}
 			style:left={`${parentRail}px`}
-			style:height={guide.isLastChild ? `${junction + 1}px` : '100%'}
+			style:height={guide.isLastChild ? armHeight : '100%'}
 			data-sidebar-tree-incoming={guide.isLastChild ? 'end' : 'tee'}
 		>
 			<span
@@ -55,7 +55,7 @@
 					'absolute top-0 left-0 border-b border-current',
 					guide.isLastChild && 'rounded-bl-[5px] border-l',
 				]}
-				style:height={`${junction + 1}px`}
+				style:height={armHeight}
 				style:width={`${armEnd - parentRail}px`}
 				data-sidebar-tree-arm
 			></span>
@@ -64,7 +64,7 @@
 			<span
 				class="absolute bottom-0 w-px bg-current"
 				style:left={`${rowRail}px`}
-				style:top={`${junction + 1}px`}
+				style:top={armHeight}
 				data-sidebar-tree-outgoing
 			></span>
 		{/if}
