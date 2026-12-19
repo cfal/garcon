@@ -38,6 +38,11 @@ use crate::{
 
 use super::sidebar_runs;
 
+use decision_benchmark::Profile;
+
+mod decision_benchmark;
+mod index_probe;
+
 const FIXTURE_NOW_MS: i64 = 1_735_776_000_000;
 const FIXTURE_REVISION: u64 = 38;
 const CANCELLATION_REVISION: u64 = 7;
@@ -290,6 +295,10 @@ fn seed_cancellation_fixture(path: &Path) {
 }
 
 fn seed_worst_case_fixture(path: &Path) -> FixtureCounts {
+    seed_sidebar_fixture(path, Profile::WorstCase)
+}
+
+fn seed_sidebar_fixture(path: &Path, profile: Profile) -> FixtureCounts {
     let mut db = create_fixture_database(path);
     let base = timestamp(FIXTURE_NOW_MS);
     let mut counts = FixtureCounts {
@@ -392,7 +401,7 @@ fn seed_worst_case_fixture(path: &Path) -> FixtureCounts {
                 .execute(params![id.as_str(), FIXTURE_BUDGET_LIMIT])
                 .unwrap();
         }
-        for index in 0..LIVE_RUN_COUNT {
+        for index in 0..profile.live_runs() {
             let run_id = format!("live-{index:03}");
             let name = format!("Run live-{index:03}");
             let status = if index % 2 == 0 { "active" } else { "blocked" };
@@ -412,6 +421,11 @@ fn seed_worst_case_fixture(path: &Path) -> FixtureCounts {
             insert_budget
                 .execute(params![run_id.as_str(), FIXTURE_BUDGET_LIMIT])
                 .unwrap();
+            if matches!(profile, Profile::Small) {
+                counts.operations +=
+                    decision_benchmark::seed_small_run(&mut insert_operation, &run_id);
+                continue;
+            }
             let mut ordinal = 0u32;
             ordinal += 1;
             insert_operation_row(
@@ -453,7 +467,7 @@ fn seed_worst_case_fixture(path: &Path) -> FixtureCounts {
                     &run_id,
                     &id,
                     ordinal,
-                    "user_decision",
+                    profile.pending_kind(),
                     "pending",
                 );
             }
