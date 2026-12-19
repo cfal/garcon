@@ -9,7 +9,7 @@ use garcon_ledger::{
 
 use super::*;
 
-async fn enable_workspace_scripts(root: &std::path::Path) {
+pub(super) async fn enable_workspace_scripts(root: &std::path::Path) {
     tokio::fs::create_dir_all(root.join("workspace"))
         .await
         .unwrap();
@@ -66,7 +66,7 @@ async fn disable_chat_scripts(f: &Fixture) {
     assert_eq!(status, 200, "{updated}");
 }
 
-fn script_request(source: &str) -> String {
+pub(super) fn script_request(source: &str) -> String {
     format!("<garcon-script>{source}</garcon-script>")
 }
 
@@ -91,7 +91,7 @@ fn active_producer(f: &Fixture) -> Rc<ProducerLease> {
         .unwrap()
 }
 
-fn publish_active_batch(f: &Fixture, contents: &[String]) {
+pub(super) fn publish_active_batch(f: &Fixture, contents: &[String]) {
     active_producer(f)
         .sink()
         .publish(AgentProducerEvent::Rows {
@@ -119,7 +119,7 @@ fn is_script_notice(row: &LedgerRow, kind: &str) -> bool {
     )
 }
 
-fn script_notices<'a>(rows: &'a [LedgerRow], kind: &str) -> Vec<&'a LedgerRow> {
+pub(super) fn script_notices<'a>(rows: &'a [LedgerRow], kind: &str) -> Vec<&'a LedgerRow> {
     rows.iter()
         .filter(|row| is_script_notice(row, kind))
         .collect()

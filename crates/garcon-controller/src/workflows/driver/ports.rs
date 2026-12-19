@@ -102,13 +102,24 @@ pub(crate) trait ManagedExecution {
         None
     }
 
-    fn start_signal_script(&self, _occurrence: &ManagedSignalScript) {}
-
-    fn record_signal_script(
+    fn start_signal_script(
         &self,
         _occurrence: &ManagedSignalScript,
+    ) -> (
+        Option<garcon_ledger::store::LedgerKey>,
+        Option<garcon_base::subscription::Subscription>,
+    ) {
+        (None, None)
+    }
+
+    async fn record_signal_script(
+        &self,
+        _occurrence: &ManagedSignalScript,
+        _key: Option<garcon_ledger::store::LedgerKey>,
         _status: garcon_contract::script_result::ScriptResultStatus,
         _code: Option<String>,
+        _cancel: &CancellationToken,
+        _shutdown: &CancellationToken,
     ) {
     }
 

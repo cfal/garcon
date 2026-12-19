@@ -165,6 +165,7 @@ pub(super) struct ChatScripts {
 }
 
 struct Scope {
+    chat_lock: Rc<garcon_base::keyed_lock::KeyedLock>,
     chats: Rc<ChatRegistry>,
     ownership: Rc<AgentOwnershipJournal>,
     store: Rc<TranscriptLedgerStore>,
@@ -265,6 +266,28 @@ impl Scope {
                 );
                 script_policy_denial_cause(&effective, &[ScriptPermissionKey::ChatId])
             }
+        }
+    }
+
+    async fn publish<T>(
+        &self,
+        origin: &ScriptInvocationOrigin,
+        signal: &CancellationToken,
+        authorized: impl Fn() -> bool,
+        append: impl FnOnce() -> ExecutorResult<T>,
+    ) -> ExecutorResult<Option<T>> {
+        let publication = crate::script_publication::ScriptPublication {
+            lock: &self.chat_lock,
+            store: &self.store,
+            key: &origin.ledger_key,
+            view: &origin.view_id,
+            signal,
+            shutdown: &origin.lifetime,
+        };
+        tokio::select! {
+            biased;
+            () = origin.reply_chain.lifetime().cancelled() => Ok(None),
+            result = publication.publish(|| self.is_current(origin) && authorized(), append) => result,
         }
     }
 
@@ -668,37 +691,39 @@ impl ScriptInvocationPorts for Ports {
                 self.operations.usage.suppressed(kind, reason);
             }
         };
-        if signal.is_cancelled() || !self.is_current(origin) {
-            suppress(ScriptFollowUpSuppression::Stale);
-            return Ok(());
-        }
-        let Some(pin) = self
+        let published = self
             .scope
-            .store
-            .probe_existing_pinned(&origin.ledger_key)
+            .publish(
+                origin,
+                signal,
+                || true,
+                || {
+                    let Some(outcome) = result.stored_outcome(
+                        &invocation.invocation_id,
+                        denial_cause,
+                        Some(origin.scope.executor_id.as_str()),
+                        false,
+                    ) else {
+                        return Ok(false);
+                    };
+                    self.ledger
+                        .append_script_outcome(chat, &origin.view_id, &outcome)?;
+                    Ok(true)
+                },
+            )
             .await
-            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?
-        else {
-            suppress(ScriptFollowUpSuppression::Stale);
-            return Ok(());
-        };
-        if signal.is_cancelled() || !self.is_current(origin) {
-            suppress(ScriptFollowUpSuppression::Stale);
-            return Ok(());
-        }
-        let Some(outcome) = result.stored_outcome(
-            &invocation.invocation_id,
-            denial_cause,
-            Some(origin.scope.executor_id.as_str()),
-            false,
-        ) else {
-            suppress(ScriptFollowUpSuppression::Unavailable);
-            return Ok(());
-        };
-        self.ledger
-            .append_script_outcome(chat, &origin.view_id, &outcome)
             .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
-        drop(pin);
+        match published {
+            Some(true) => {}
+            Some(false) => {
+                suppress(ScriptFollowUpSuppression::Unavailable);
+                return Ok(());
+            }
+            None => {
+                suppress(ScriptFollowUpSuppression::Stale);
+                return Ok(());
+            }
+        }
         let Some(content) = result.to_control_input() else {
             suppress(ScriptFollowUpSuppression::Unavailable);
             return Ok(());
@@ -736,6 +761,11 @@ impl ChatScripts {
     ) -> Self {
         let chats = execution.session_commands.support.chats.clone();
         let scope = Rc::new(Scope {
+            chat_lock: execution
+                .session_commands
+                .support
+                .chat_mutation_lock
+                .clone(),
             chats: chats.clone(),
             ownership,
             store,
