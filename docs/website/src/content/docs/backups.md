@@ -30,6 +30,8 @@ Browser-local drafts are not a substitute for a file save or a server backup. Sa
 
 The controller Compose file persists Garcon data, agent configuration, skills, Claude/Codex/Cursor/Factory/Pi histories, OpenCode XDG data and state, Amp device state and SSH configuration in named volumes. Include Google Antigravity’s `gemini-home` volume, mounted at `/home/garcon/.gemini`. Worker Compose uses separate volumes, including `executor-gemini-home` for that same path.
 
+Back up the Vercel fx profile at `/home/garcon/.fx` in each container. The controller uses `fx-home` for its Local executor. The standalone worker uses `executor-fx-home`. These volumes hold native sessions and may contain credentials.
+
 Use a distinct Compose project for each worker. Keep the controller and worker volumes separate. `docker compose down` preserves named volumes; `docker compose down -v` deletes them permanently.
 
 Back up the project bind mount separately. Changing an image does not install host language tools into the container; keep derived-image build instructions with your deployment configuration.

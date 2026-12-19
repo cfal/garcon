@@ -10,18 +10,23 @@ use garcon_base::event_loop::spawn_started;
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::{AgentSteerFailureOutcome, AgentSteerResult};
 use garcon_js::json::is_truthy;
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
+use serde_json::{Map, Value};
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, spawn_local};
 
 use super::errors::{as_rpc_error, boxed, plain_error, shared_error};
-use super::policy::AcpSteeringProtocol;
-use super::protocol::AcpSessionPromptResult;
+use super::policy::{
+    AcpSteerDelivery, AcpSteerRefusal, AcpSteeringProtocol, AcpTerminalStatus, AcpTurnSteering,
+};
+use super::protocol::{AcpJsonRpcId, AcpSessionPromptResult};
 use super::runtime_helpers::{await_microtask, humanize_error};
 use super::timers::delay;
-use super::transport::{AcpReply, ReplyCallback, SentCallback};
+use super::transport::{AcpReply, ReplyCallback, RequestIdCallback, SentCallback};
 
 const UNCONFIRMED: &str = "The prompt ended without confirming the steering input";
+const DROPPED: &str = "The turn ended before the agent took the steering input";
+const CONTRADICTORY: &str = "The agent gave conflicting evidence about the steering input";
 
 type DrainResult = Result<(), Rc<dyn Error>>;
 type Drained = Shared<LocalBoxFuture<'static, DrainResult>>;
@@ -35,9 +40,17 @@ pub struct AcpPromptBoundary<'a> {
 
 pub struct AcpTurnPromptEvents {
     pub steering: Option<Rc<dyn AcpSteeringProtocol>>,
+    pub delivery: Option<Rc<dyn AcpTurnSteering>>,
+    pub terminal_status: Option<Rc<dyn AcpTerminalStatus>>,
     pub take_failure: Rc<dyn Fn() -> ExecutorResult<Option<String>>>,
     pub on_boundary: BoundaryCallback,
     pub on_steerable: Rc<dyn Fn()>,
+}
+
+pub struct AcpSteerWrite {
+    pub on_sent: SentCallback,
+    pub on_reply: ReplyCallback,
+    pub on_request_id: RequestIdCallback,
 }
 
 struct Decision {
@@ -77,6 +90,22 @@ impl Overlap {
     }
 }
 
+struct DeliverySteer {
+    predecessor: Option<u64>,
+    wire_id: RefCell<Option<AcpJsonRpcId>>,
+    written: Cell<bool>,
+    echoed: Cell<bool>,
+    awaiting_late_reply: Cell<bool>,
+    decision: Rc<Decision>,
+}
+
+#[derive(Clone)]
+enum Steering {
+    Prompt,
+    Supersession(Rc<Overlap>),
+    Delivery(Rc<DeliverySteer>),
+}
+
 #[derive(Default)]
 struct TurnState {
     next_id: u64,
@@ -86,6 +115,17 @@ struct TurnState {
     slot: Option<Rc<SteerSlot>>,
     unrepresented_steers: usize,
     overlap: Option<Rc<Overlap>>,
+    steers: IndexMap<u64, Rc<DeliverySteer>>,
+    wire_ids: Vec<AcpJsonRpcId>,
+}
+
+impl TurnState {
+    fn completed_prompt(&self, reply: AcpReply<'_>) -> bool {
+        self.open.is_empty()
+            && self.unrepresented_steers == 0
+            && self.failure.is_none()
+            && matches!(reply, AcpReply::Result(result) if result["stopReason"] == "end_turn")
+    }
 }
 
 struct Inner {
@@ -145,12 +185,15 @@ impl AcpTurnPrompts {
     }
 
     pub fn awaiting_late_reply(&self) -> bool {
-        self.0
-            .state
-            .borrow()
+        let state = self.0.state.borrow();
+        state
             .overlap
             .as_ref()
             .is_some_and(|overlap| overlap.awaiting_late_reply.get())
+            || state
+                .steers
+                .values()
+                .any(|steer| steer.awaiting_late_reply.get())
     }
 
     pub fn run<S, F>(&self, initial: S) -> impl Future<Output = ExecutorResult<()>> + use<S, F>
@@ -158,7 +201,7 @@ impl AcpTurnPrompts {
         S: FnOnce(ReplyCallback) -> F,
         F: Future<Output = ExecutorResult<AcpSessionPromptResult>> + 'static,
     {
-        self.track(initial, None, None);
+        self.track(|on_reply, _| initial(on_reply), None, Steering::Prompt);
         let drained = self.0.drained.clone();
         async move { drained.await.map_err(|error| boxed(&error)) }
     }
@@ -213,7 +256,7 @@ impl AcpTurnPrompts {
         timeout_ms: f64,
     ) -> impl Future<Output = AgentSteerResult> + use<S, F>
     where
-        S: FnOnce(SentCallback, ReplyCallback) -> F,
+        S: FnOnce(AcpSteerWrite) -> F,
         F: Future<Output = ExecutorResult<AcpSessionPromptResult>> + 'static,
     {
         self.steer_with_timeout(send, SteerTimeout::new(timeout_ms))
@@ -225,50 +268,35 @@ impl AcpTurnPrompts {
         timeout: SteerTimeout,
     ) -> impl Future<Output = AgentSteerResult> + use<S, F>
     where
-        S: FnOnce(SentCallback, ReplyCallback) -> F,
+        S: FnOnce(AcpSteerWrite) -> F,
         F: Future<Output = ExecutorResult<AcpSessionPromptResult>> + 'static,
     {
-        let (settle, settled) = oneshot::channel();
-        let written = Rc::new(Cell::new(false));
-        let decision = Rc::new(Decision {
-            settle: RefCell::new(Some(settle)),
-            timer: Cell::new(None),
-        });
-        let overlap = {
+        {
             let mut state = self.0.state.borrow_mut();
             if state.slot.is_some() && state.unrepresented_steers > 0 {
                 state.unrepresented_steers -= 1;
             }
-            let overlap = state.open.first().map(|&predecessor| {
-                Rc::new(Overlap {
-                    predecessor,
-                    written: Rc::clone(&written),
-                    decision: Rc::clone(&decision),
-                    acknowledged: Cell::new(false),
-                    awaiting_late_reply: Cell::new(false),
-                })
-            });
-            state.overlap = overlap.clone();
-            overlap
-        };
-        let on_sent: SentCallback = Rc::new({
-            let overlap = overlap.clone();
-            let decision = Rc::clone(&decision);
-            move || {
-                written.set(true);
-                if overlap
-                    .as_ref()
-                    .is_none_or(|overlap| overlap.acknowledged.get())
-                {
-                    decision.resolve(AgentSteerResult::Accepted);
-                }
-                Ok(())
-            }
+        }
+        let (settle, settled) = oneshot::channel();
+        let decision = Rc::new(Decision {
+            settle: RefCell::new(Some(settle)),
+            timer: Cell::new(None),
         });
+        let (steering, on_sent) = if self.0.events.delivery.is_some() {
+            self.prepare_delivery(&decision)
+        } else {
+            self.prepare_supersession(&decision)
+        };
         self.track(
-            |on_reply| send(on_sent, on_reply),
+            |on_reply, on_request_id| {
+                send(AcpSteerWrite {
+                    on_sent,
+                    on_reply,
+                    on_request_id,
+                })
+            },
             Some(Rc::clone(&decision)),
-            overlap.clone(),
+            steering.clone(),
         );
         if !decision.resolved() {
             let deadline = tokio::time::sleep(timeout.duration);
@@ -276,8 +304,10 @@ impl AcpTurnPrompts {
                 let decision = Rc::clone(&decision);
                 async move {
                     deadline.await;
-                    if let Some(overlap) = overlap {
-                        overlap.awaiting_late_reply.set(true);
+                    match steering {
+                        Steering::Prompt => {}
+                        Steering::Supersession(overlap) => overlap.awaiting_late_reply.set(true),
+                        Steering::Delivery(steer) => steer.awaiting_late_reply.set(true),
                     }
                     let timeout = garcon_js::number_to_string(timeout.reported_ms);
                     decision.resolve(unconfirmed(format!(
@@ -290,11 +320,92 @@ impl AcpTurnPrompts {
         async move { settled.await.unwrap_or_else(|_| unconfirmed(UNCONFIRMED)) }
     }
 
+    pub fn observe_delivery(&self, update: &Map<String, Value>) -> bool {
+        let Some(delivery) = self.0.events.delivery.as_deref() else {
+            return false;
+        };
+        let Some(wire_id) = delivery.echoed_request(update) else {
+            return false;
+        };
+        let steer = {
+            let state = self.0.state.borrow();
+            let Some(steer) = state
+                .steers
+                .values()
+                .find(|steer| steer.wire_id.borrow().as_ref() == Some(&wire_id))
+            else {
+                return state.wire_ids.contains(&wire_id);
+            };
+            Rc::clone(steer)
+        };
+        steer.echoed.set(true);
+        steer.written.set(true);
+        let awaited = steer.awaiting_late_reply.replace(false);
+        steer.decision.resolve(AgentSteerResult::Accepted);
+        if awaited && self.turn_prompt_open() {
+            (self.0.events.on_steerable)();
+        }
+        true
+    }
+
+    fn prepare_supersession(&self, decision: &Rc<Decision>) -> (Steering, SentCallback) {
+        let written = Rc::new(Cell::new(false));
+        let overlap = {
+            let mut state = self.0.state.borrow_mut();
+            let overlap = state.open.first().map(|&predecessor| {
+                Rc::new(Overlap {
+                    predecessor,
+                    written: Rc::clone(&written),
+                    decision: Rc::clone(decision),
+                    acknowledged: Cell::new(false),
+                    awaiting_late_reply: Cell::new(false),
+                })
+            });
+            state.overlap = overlap.clone();
+            overlap
+        };
+        let on_sent: SentCallback = Rc::new({
+            let overlap = overlap.clone();
+            let decision = Rc::clone(decision);
+            move || {
+                written.set(true);
+                if overlap
+                    .as_ref()
+                    .is_none_or(|overlap| overlap.acknowledged.get())
+                {
+                    decision.resolve(AgentSteerResult::Accepted);
+                }
+                Ok(())
+            }
+        });
+        let steering = overlap.map_or(Steering::Prompt, Steering::Supersession);
+        (steering, on_sent)
+    }
+
+    fn prepare_delivery(&self, decision: &Rc<Decision>) -> (Steering, SentCallback) {
+        let steer = Rc::new(DeliverySteer {
+            predecessor: self.0.state.borrow().open.first().copied(),
+            wire_id: RefCell::new(None),
+            written: Cell::new(false),
+            echoed: Cell::new(false),
+            awaiting_late_reply: Cell::new(false),
+            decision: Rc::clone(decision),
+        });
+        let on_sent: SentCallback = Rc::new({
+            let steer = Rc::clone(&steer);
+            move || {
+                steer.written.set(true);
+                Ok(())
+            }
+        });
+        (Steering::Delivery(steer), on_sent)
+    }
+
     fn track<F>(
         &self,
-        send: impl FnOnce(ReplyCallback) -> F,
+        send: impl FnOnce(ReplyCallback, RequestIdCallback) -> F,
         decision: Option<Rc<Decision>>,
-        at_send: Option<Rc<Overlap>>,
+        steering: Steering,
     ) where
         F: Future<Output = ExecutorResult<AcpSessionPromptResult>> + 'static,
     {
@@ -303,19 +414,166 @@ impl AcpTurnPrompts {
             state.next_id += 1;
             let id = state.next_id;
             state.open.insert(id);
+            if let Steering::Delivery(steer) = &steering {
+                state.steers.insert(id, Rc::clone(steer));
+            }
             id
         };
         let turn = self.clone();
         let on_reply: ReplyCallback = Rc::new(move |reply| {
-            turn.on_reply(id, reply, decision.as_deref(), at_send.as_deref());
+            turn.reply(id, reply, decision.as_deref(), &steering);
             Ok(())
         });
-        let pending = send(Rc::clone(&on_reply));
+        let turn = self.clone();
+        let on_request_id: RequestIdCallback = Rc::new(move |wire_id| turn.on_wire_id(id, wire_id));
+        let pending = send(Rc::clone(&on_reply), on_request_id);
         spawn_local(async move {
             if let Err(error) = pending.await {
                 let _ = on_reply(AcpReply::Error(error.as_ref()));
             }
         });
+    }
+
+    fn on_wire_id(&self, id: u64, wire_id: AcpJsonRpcId) {
+        let mut state = self.0.state.borrow_mut();
+        let Some(steer) = state.steers.get(&id) else {
+            return;
+        };
+        *steer.wire_id.borrow_mut() = Some(wire_id.clone());
+        state.wire_ids.push(wire_id);
+    }
+
+    fn reply(&self, id: u64, reply: AcpReply<'_>, decide: Option<&Decision>, steering: &Steering) {
+        {
+            let mut state = self.0.state.borrow_mut();
+            if !state.open.shift_remove(&id) {
+                return;
+            }
+            state.steers.shift_remove(&id);
+        }
+        match steering {
+            Steering::Delivery(steer) => self.on_delivery_reply(reply, steer),
+            Steering::Supersession(overlap) => self.on_reply(id, reply, decide, Some(overlap)),
+            Steering::Prompt => self.on_reply(id, reply, decide, None),
+        }
+    }
+
+    fn on_delivery_reply(&self, reply: AcpReply<'_>, steer: &DeliverySteer) {
+        let outcome = self
+            .settle_delivery(reply, steer)
+            .unwrap_or_else(|error| self.failed_decision(error.as_ref()));
+        if !matches!(outcome, AgentSteerResult::Accepted) {
+            self.0.state.borrow_mut().unrepresented_steers += 1;
+        }
+        let awaited = steer.awaiting_late_reply.replace(false);
+        steer.decision.resolve(outcome);
+        self.close_if_drained();
+        if awaited && self.turn_prompt_open() {
+            (self.0.events.on_steerable)();
+        }
+    }
+
+    fn failed_decision(&self, error: &(dyn Error + 'static)) -> AgentSteerResult {
+        let message = humanize_error(error);
+        self.0
+            .state
+            .borrow_mut()
+            .failure
+            .get_or_insert_with(|| message.clone());
+        unconfirmed(message)
+    }
+
+    pub(super) fn turn_prompt_open(&self) -> bool {
+        let state = self.0.state.borrow();
+        state
+            .open
+            .iter()
+            .any(|open| !state.steers.contains_key(open))
+    }
+
+    fn record_failure(&self, failure: String) -> ExecutorResult<()> {
+        if self.0.state.borrow().failure.is_some() {
+            return Ok(());
+        }
+        self.0.state.borrow_mut().failure = Some(failure.clone());
+        (self.0.events.on_boundary)(AcpPromptBoundary {
+            failure: Some(&failure),
+            succeeded: false,
+        })
+    }
+
+    fn terminal_failure(&self, result: &AcpSessionPromptResult) -> Option<String> {
+        self.0
+            .events
+            .terminal_status
+            .as_deref()
+            .and_then(|terminal| terminal.failure_reason(result))
+    }
+
+    fn settle_delivery(
+        &self,
+        reply: AcpReply<'_>,
+        steer: &DeliverySteer,
+    ) -> ExecutorResult<AgentSteerResult> {
+        let delivery = self.0.events.delivery.as_deref();
+        let running = steer
+            .predecessor
+            .is_some_and(|predecessor| self.0.state.borrow().open.contains(&predecessor));
+        let echoed = steer.echoed.get();
+        match reply {
+            AcpReply::Error(error) => {
+                let message = humanize_error(error);
+                if echoed {
+                    return Err(plain_error(message));
+                }
+                let rpc = as_rpc_error(error);
+                let refusal =
+                    rpc.and_then(|rpc| delivery.and_then(|delivery| delivery.refusal(rpc)));
+                if let Some(refusal) = refusal {
+                    return Ok(refused(refusal, message));
+                }
+                if rpc.is_none() && !steer.written.get() {
+                    return Ok(not_delivered(message));
+                }
+                if !running {
+                    self.record_failure(message.clone())?;
+                }
+                Ok(unconfirmed(message))
+            }
+            AcpReply::Result(result) => {
+                steer.written.set(true);
+                let delivered = delivery.and_then(|delivery| delivery.delivered(result));
+                if echoed && delivered == Some(AcpSteerDelivery::Dropped) {
+                    return Err(plain_error(CONTRADICTORY));
+                }
+                if echoed || delivered == Some(AcpSteerDelivery::Absorbed) {
+                    return Ok(AgentSteerResult::Accepted);
+                }
+                if delivered == Some(AcpSteerDelivery::Dropped) {
+                    return Ok(not_delivered(DROPPED));
+                }
+                if running {
+                    return Ok(unconfirmed(CONTRADICTORY));
+                }
+                if result.get("stopReason").and_then(Value::as_str) == Some("cancelled") {
+                    return Ok(unconfirmed(UNCONFIRMED));
+                }
+                if let Some(failure) = self.terminal_failure(result) {
+                    self.record_failure(failure.clone())?;
+                    return Ok(unconfirmed(failure));
+                }
+                if !result.get("stopReason").is_some_and(is_truthy) {
+                    self.record_failure(UNCONFIRMED.to_owned())?;
+                    return Ok(unconfirmed(UNCONFIRMED));
+                }
+                let succeeded = self.0.state.borrow().completed_prompt(reply);
+                (self.0.events.on_boundary)(AcpPromptBoundary {
+                    failure: None,
+                    succeeded,
+                })?;
+                Ok(AgentSteerResult::Accepted)
+            }
+        }
     }
 
     fn on_reply(
@@ -325,27 +583,13 @@ impl AcpTurnPrompts {
         decide: Option<&Decision>,
         at_send: Option<&Overlap>,
     ) {
-        let overlap = {
-            let mut state = self.0.state.borrow_mut();
-            if !state.open.shift_remove(&id) {
-                return;
-            }
-            state.overlap.clone()
-        };
+        let overlap = self.0.state.borrow().overlap.clone();
         let successor = overlap
             .as_deref()
             .filter(|overlap| overlap.predecessor == id);
         let outcome = self
             .settle_reply(reply, at_send, successor)
-            .unwrap_or_else(|error| {
-                let message = humanize_error(error.as_ref());
-                self.0
-                    .state
-                    .borrow_mut()
-                    .failure
-                    .get_or_insert_with(|| message.clone());
-                unconfirmed(message)
-            });
+            .unwrap_or_else(|error| self.failed_decision(error.as_ref()));
         let rejected = matches!(outcome, AgentSteerResult::Rejected { .. });
         if let Some(decide) = decide {
             decide.resolve(outcome);
@@ -397,7 +641,7 @@ impl AcpTurnPrompts {
         let candidate = (self.0.events.take_failure)()?;
         let error = match reply {
             AcpReply::Error(error) => Some(humanize_error(error)),
-            AcpReply::Result(_) => candidate,
+            AcpReply::Result(result) => candidate.or_else(|| self.terminal_failure(result)),
         };
         let has_error = error.as_ref().is_some_and(|error| !error.is_empty());
         if let Some(successor) = successor
@@ -414,15 +658,7 @@ impl AcpTurnPrompts {
             } else {
                 None
             };
-            let succeeded = state.open.is_empty()
-                && state.unrepresented_steers == 0
-                && !has_error
-                && state.failure.is_none()
-                && matches!(
-                    reply,
-                    AcpReply::Result(result)
-                        if result["stopReason"] == "end_turn"
-                );
+            let succeeded = !has_error && state.completed_prompt(reply);
             drop(state);
             if publishes_boundary {
                 (self.0.events.on_boundary)(AcpPromptBoundary {
@@ -492,6 +728,20 @@ fn unconfirmed(message: impl Into<String>) -> AgentSteerResult {
     AgentSteerResult::Failed {
         outcome: AgentSteerFailureOutcome::Unknown,
         message: message.into(),
+    }
+}
+
+fn not_delivered(message: impl Into<String>) -> AgentSteerResult {
+    AgentSteerResult::Failed {
+        outcome: AgentSteerFailureOutcome::NotSent,
+        message: message.into(),
+    }
+}
+
+fn refused(refusal: AcpSteerRefusal, message: String) -> AgentSteerResult {
+    match refusal {
+        AcpSteerRefusal::Rejected(reason) => AgentSteerResult::Rejected { reason, message },
+        AcpSteerRefusal::NotSent => not_delivered(message),
     }
 }
 

@@ -72,7 +72,7 @@ fn catalog_agent(id: &str, models: Vec<Value>, values: Value) -> Value {
     json!({
         "id":id, "label":"Sample Agent", "kind":"agent", "executionPolicy":"conversation", "selectionLabel":"Model",
         "inputFormatByModel":{}, "supportsCompact":false, "supportsFork":true, "supportsForkAtMessage":true,
-        "supportsForkWhileRunning":true, "supportsUpdateProjectPath":true, "supportsSteering":true,
+        "supportsForkWhileRunning":true, "supportsUpdateProjectPath":true, "supportsSteering":true, "supportsSingleQuery":true,
         "supportsImages":true, "fileAttachmentMimeTypes":[], "acceptsApiProviderEndpoints":true,
         "supportedProtocols":["openai-compatible"], "authLoginSupported":true,
         "supportedPermissionModes":["default","manualBypass"], "supportedThinkingModes":["none","ultra"],
@@ -366,6 +366,7 @@ impl CatalogIntegration for Integration {
             literal_execution: None,
             supports_compact: false,
             supports_steering: true,
+            supports_single_query: true,
             file_attachment_mime_types: None,
             accepts_api_provider_endpoints: true,
             auth_login_supported: true,

@@ -19,13 +19,18 @@ use tokio::task::LocalSet;
 use tokio::time::timeout;
 
 use super::*;
-use crate::event_converter::AcpSessionUpdateContext;
+use crate::errors::AcpRpcError;
+use crate::event_converter::{AcpRuntimeBoundary, AcpSessionUpdateContext};
+use crate::policy::{AcpSteerDelivery, AcpSteerRefusal, AcpTurnSteering};
+use crate::protocol::{AcpJsonRpcId, AcpSessionPromptResult};
 use crate::testing::{Deferred, FakeAcpControl, FakeAcpProcess};
 use crate::transport::AcpSignal;
 use garcon_agents_common::execution::runtime_events::{
-    AgentRuntimeEvent, ProviderRunOutcome, runtime_operation,
+    AgentRuntimeEvent, ProviderRunOutcome, RuntimeSteerRequest, RuntimeSteerTarget,
+    runtime_operation,
 };
 use garcon_agents_common::which::which;
+use garcon_interface::services::{AgentSteerFailureOutcome, AgentSteerRejectionReason};
 
 #[derive(Default)]
 struct Converter {
@@ -54,6 +59,17 @@ impl AcpEventConverter for Converter {
                 .entry(context.session_id.clone())
                 .or_default()
                 .push_str(text);
+        }
+        Vec::new()
+    }
+
+    fn flush_pending(
+        &self,
+        context: &AcpSessionUpdateContext,
+        boundary: &AcpRuntimeBoundary,
+    ) -> Vec<ChatMessage> {
+        if *boundary == AcpRuntimeBoundary::SteeringDelivery {
+            return self.end_turn(&context.session_id, context);
         }
         Vec::new()
     }
@@ -99,6 +115,40 @@ impl AcpEventConverter for Converter {
             self.release_fault.set(ReleaseFault::Fired);
             panic!("synthetic converter release failure");
         }
+    }
+}
+
+struct Delivery;
+
+impl AcpTurnSteering for Delivery {
+    fn mark_steering(&self, params: &mut Map<String, Value>) {
+        params.insert("_meta".to_owned(), json!({"synthetic": {"steer": true}}));
+    }
+
+    fn echoed_request(&self, update: &Map<String, Value>) -> Option<AcpJsonRpcId> {
+        AcpJsonRpcId::of(
+            update
+                .get("_meta")?
+                .get("synthetic")?
+                .get("steering")?
+                .get("requestId")?,
+        )
+    }
+
+    fn delivered(&self, result: &AcpSessionPromptResult) -> Option<AcpSteerDelivery> {
+        match result.pointer("/_meta/synthetic/steering")?.as_str()? {
+            "absorbed" => Some(AcpSteerDelivery::Absorbed),
+            "dropped" => Some(AcpSteerDelivery::Dropped),
+            _ => None,
+        }
+    }
+
+    fn refusal(&self, error: &AcpRpcError) -> Option<AcpSteerRefusal> {
+        error
+            .has_code(-32600.0)
+            .then_some(AcpSteerRefusal::Rejected(
+                AgentSteerRejectionReason::ProviderRejected,
+            ))
     }
 }
 
@@ -241,6 +291,384 @@ fn held_runtime(policy: AcpAgentPolicy) -> (AcpAgentRuntime, FakeAcpControl, Rc<
         },
     );
     (runtime, control, spawns)
+}
+
+async fn peer_request(peer: &FakeAcpControl, index: usize) -> Value {
+    loop {
+        if let Some(line) = peer.written().get(index) {
+            return garcon_js::json::from_str(line).unwrap();
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+async fn start_held_session(
+    runtime: &AcpAgentRuntime,
+    peer: &FakeAcpControl,
+    sender: &UnboundedSender<AgentRuntimeEvent>,
+) -> AcpStartedSession {
+    let starting = tokio::task::spawn_local({
+        let runtime = runtime.clone();
+        let execution = request("held", "Synthetic input", sender);
+        async move {
+            runtime
+                .start_session(AcpStartRequest {
+                    execution,
+                    on_session_activated: None,
+                })
+                .await
+        }
+    });
+    for (index, (method, result)) in [
+        (
+            "initialize",
+            Some(json!({"protocolVersion": 1, "agentCapabilities": {}})),
+        ),
+        ("notifications/initialized", None),
+        (
+            "session/new",
+            Some(json!({
+                "sessionId": "native-1",
+                "configOptions": [
+                    {"id": "provider", "currentValue": "first"},
+                    {"id": "model", "currentValue": "native-default"}
+                ]
+            })),
+        ),
+        ("session/prompt", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let request = peer_request(peer, index).await;
+        assert_eq!(request["method"], method);
+        if let Some(result) = result {
+            peer.write_stdout_line(
+                &json!({"jsonrpc": "2.0", "id": request["id"], "result": result}),
+            );
+        }
+    }
+    starting.await.unwrap().unwrap()
+}
+
+fn steering_request(runtime: &AcpAgentRuntime, agent_session_id: &str) -> RuntimeSteerRequest {
+    let target: RuntimeSteerTarget = runtime.capture_steer_target(agent_session_id).unwrap();
+    RuntimeSteerRequest {
+        question_reply: None,
+        chat_id: "chat-1".into(),
+        project_path: env!("CARGO_MANIFEST_DIR").into(),
+        agent_session_id: agent_session_id.into(),
+        native_session: None,
+        target: Some(target),
+        input: "Synthetic steering".into(),
+        client_message_id: "steer-1".into(),
+        prepare_delivery: Rc::new(|| Box::pin(async { Ok(()) })),
+    }
+}
+
+fn respond_to_prompt(peer: &FakeAcpControl, index: usize, result: Value) {
+    let request = peer.written().get(index).cloned().unwrap();
+    let request: Value = garcon_js::json::from_str(&request).unwrap();
+    peer.write_stdout_line(&json!({"jsonrpc": "2.0", "id": request["id"], "result": result}));
+}
+
+#[tokio::test]
+async fn a_new_session_supplies_its_configured_model_as_the_native_default() {
+    bounded(async {
+        let mut policy = AcpAgentPolicy::new("synthetic", "synthetic-agent");
+        let observed = Rc::new(RefCell::new(None));
+        policy.configure_session = Some(Rc::new({
+            let observed = Rc::clone(&observed);
+            move |context| {
+                observed.replace(context.agent_default_model_id);
+                Box::pin(async { Ok(()) })
+            }
+        }));
+        let (runtime, peer, _) = held_runtime(policy);
+        let (events, mut received) = unbounded_channel();
+        let _session = start_held_session(&runtime, &peer, &events).await;
+        assert_eq!(observed.borrow().as_deref(), Some("native-default"));
+        let other = json!([{"id": "provider", "currentValue": "second"}]);
+        let scope = sessions::ModelScope::new(env!("CARGO_MANIFEST_DIR"), Some(&other));
+        assert!(
+            !runtime
+                .0
+                .state
+                .borrow()
+                .agent_default_models
+                .contains_key(&scope)
+        );
+        respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
+        through_terminal(&mut received).await;
+        runtime.release_session("chat-1", Some("native-1"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_delivery_steer_cannot_outlive_its_prompt_during_preparation() {
+    bounded(async {
+        let mut policy = AcpAgentPolicy::new("synthetic", "synthetic-agent");
+        policy.steering_delivery = Some(Rc::new(Delivery));
+        let (runtime, peer, _) = held_runtime(policy);
+        let (events, mut received) = unbounded_channel();
+        let session = start_held_session(&runtime, &peer, &events).await;
+        while received.try_recv().is_ok() {}
+
+        let mut request = steering_request(&runtime, &session.agent_session_id);
+        let preparing = Rc::new(Deferred::new());
+        let resume = Deferred::new();
+        request.prepare_delivery = Rc::new({
+            let preparing = Rc::clone(&preparing);
+            let ready = resume.shared();
+            move || {
+                preparing.resolve(());
+                let ready = ready.clone();
+                Box::pin(async move {
+                    ready.await.unwrap();
+                    Ok(())
+                })
+            }
+        });
+        let steering = runtime.steer(request);
+        tokio::pin!(steering);
+        assert!(futures::poll!(steering.as_mut()).is_pending());
+        preparing.shared().await.unwrap();
+        peer.write_stdout_line(&json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": "native-1",
+                "update": {"sessionUpdate": "agent_message_chunk", "content": "Synthetic answer"}
+            }
+        }));
+        respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
+        assert!(matches!(
+            received.recv().await,
+            Some(AgentRuntimeEvent::Rows { .. })
+        ));
+        resume.resolve(());
+        assert!(matches!(
+            steering.await.unwrap(),
+            AgentSteerResult::Rejected {
+                reason: Rejection::TurnChanged,
+                ..
+            }
+        ));
+        assert_eq!(peer.written().len(), 4);
+        let (_, _, outcome) = through_terminal(&mut received).await;
+        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn delivery_steering_ignores_foreign_echoes_and_publishes_one_terminal() {
+    bounded(async {
+        let mut policy = AcpAgentPolicy::new("synthetic", "synthetic-agent");
+        policy.steering_delivery = Some(Rc::new(Delivery));
+        let (runtime, peer, _) = held_runtime(policy);
+        let (events, mut received) = unbounded_channel();
+        let session = start_held_session(&runtime, &peer, &events).await;
+        while received.try_recv().is_ok() {}
+
+        let steering = runtime.steer(steering_request(&runtime, &session.agent_session_id));
+        tokio::pin!(steering);
+        assert!(futures::poll!(steering.as_mut()).is_pending());
+        let steer = peer_request(&peer, 4).await;
+        assert_eq!(steer["params"]["_meta"], json!({"synthetic": {"steer": true}}));
+        peer.write_stdout_line(&json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": "native-1",
+                "update": {"sessionUpdate": "agent_message_chunk", "content": "Before steering"}
+            }
+        }));
+        for session_id in ["other-session", "native-1"] {
+            peer.write_stdout_line(&json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": session_id,
+                    "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "Synthetic steering"}},
+                    "_meta": {"synthetic": {"steering": {"requestId": steer["id"]}}}
+                }
+            }));
+            tokio::task::yield_now().await;
+            if session_id == "other-session" {
+                assert!(futures::poll!(steering.as_mut()).is_pending());
+                assert!(received.try_recv().is_err());
+            }
+        }
+        assert!(matches!(steering.await.unwrap(), AgentSteerResult::Accepted));
+        let Ok(AgentRuntimeEvent::Rows { rows }) = received.try_recv() else {
+            panic!("expected buffered output at the matching steering echo")
+        };
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(&rows[0].message, ChatMessage::Assistant(answer) if answer.content == "Before steering"));
+        assert!(received.try_recv().is_err(), "the steering echo became a row");
+
+        peer.write_stdout_line(&json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": "native-1",
+                "update": {"sessionUpdate": "agent_message_chunk", "content": "Synthetic answer"}
+            }
+        }));
+        respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
+        let Some(AgentRuntimeEvent::Rows { rows }) = received.recv().await else {
+            panic!("expected the original answer")
+        };
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(&rows[0].message, ChatMessage::Assistant(answer) if answer.content == "Synthetic answer"));
+        assert!(received.try_recv().is_err(), "the run ended before its steer");
+        assert!(runtime.capture_steer_target(&session.agent_session_id).is_none());
+        respond_to_prompt(
+            &peer,
+            4,
+            json!({"stopReason": "end_turn", "_meta": {"synthetic": {"steering": "absorbed"}}}),
+        );
+        let Some(AgentRuntimeEvent::RunEnded {
+            outcome: ProviderRunOutcome::Finished { .. },
+            ..
+        }) = received.recv().await
+        else {
+            panic!("expected one finished run")
+        };
+        assert!(received.try_recv().is_err(), "the run published a second terminal");
+        assert!(!runtime.is_running("native-1"));
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_written_steer_failure_is_unknown_and_idle_release_awaits_exit() {
+    bounded(async {
+        let mut policy = AcpAgentPolicy::new("synthetic", "synthetic-agent");
+        policy.steering_delivery = Some(Rc::new(Delivery));
+        let (runtime, peer, _) = held_runtime(policy);
+        let (events, mut received) = unbounded_channel();
+        let session = start_held_session(&runtime, &peer, &events).await;
+        let steering = runtime.steer(steering_request(&runtime, &session.agent_session_id));
+        tokio::pin!(steering);
+        assert!(futures::poll!(steering.as_mut()).is_pending());
+        let steer = peer_request(&peer, 4).await;
+        peer.write_stdout_line(&json!({
+            "jsonrpc": "2.0", "id": steer["id"],
+            "error": {"code": -32603, "message": "Synthetic model failure"}
+        }));
+        let AgentSteerResult::Failed { outcome, .. } = steering.await.unwrap() else {
+            panic!("expected an uncertain steer")
+        };
+        assert_eq!(outcome, AgentSteerFailureOutcome::Unknown);
+        let signal = CancellationToken::new();
+        let busy = runtime
+            .release_idle_session("chat-1", "native-1", &signal)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            busy.downcast_ref::<AgentIntegrationError>()
+                .map(|error| error.code),
+            Some(AgentIntegrationErrorCode::SESSION_BUSY)
+        );
+        assert!(peer.kills().is_empty());
+
+        respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
+        let (_, _, outcome) = through_terminal(&mut received).await;
+        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+        assert_eq!(
+            runtime
+                .release_idle_session("other-chat", "native-1", &signal)
+                .await
+                .unwrap(),
+            AcpSessionRelease::NotHeld
+        );
+        let exited = Deferred::new();
+        peer.exit_after_kill(&exited);
+        let release = runtime.release_idle_session("chat-1", "native-1", &signal);
+        tokio::pin!(release);
+        assert!(futures::poll!(release.as_mut()).is_pending());
+        assert_eq!(peer.kills(), [AcpSignal::Sigterm]);
+        assert!(runtime.session("native-1").is_none());
+        assert!(futures::poll!(release.as_mut()).is_pending());
+        exited.resolve(());
+        assert_eq!(release.await.unwrap(), AcpSessionRelease::Released);
+        assert_eq!(
+            runtime
+                .release_idle_session("chat-1", "", &signal)
+                .await
+                .unwrap(),
+            AcpSessionRelease::NotHeld
+        );
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_exclusive_session_waits_for_the_retiring_child_before_resume() {
+    bounded(async {
+        let mut policy = AcpAgentPolicy::new("synthetic", "synthetic-agent");
+        policy.resume_strategy = AcpResumeStrategy::AfterChildExit;
+        let (runtime, peer, spawns) = held_runtime(policy);
+        let (events, mut received) = unbounded_channel();
+        let session = start_held_session(&runtime, &peer, &events).await;
+        respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
+        through_terminal(&mut received).await;
+        let exited = Deferred::new();
+        peer.exit_after_kill(&exited);
+        runtime.release_session("chat-1", Some("native-1"));
+        let next = runtime.run_turn(resume(&session, "next", "Resume", &events));
+        tokio::pin!(next);
+        assert!(futures::poll!(next.as_mut()).is_pending());
+        assert_eq!(spawns.get(), 1);
+        exited.resolve(());
+        assert!(
+            next.await
+                .unwrap_err()
+                .to_string()
+                .contains("unexpected second spawn")
+        );
+        assert_eq!(spawns.get(), 2);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_release_leaves_the_exit_fence_for_a_second_reader() {
+    bounded(async {
+        let (runtime, peer, _) = held_runtime(AcpAgentPolicy::new("synthetic", "synthetic-agent"));
+        let (events, mut received) = unbounded_channel();
+        let _session = start_held_session(&runtime, &peer, &events).await;
+        respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
+        through_terminal(&mut received).await;
+        let exited = Deferred::new();
+        peer.exit_after_kill(&exited);
+        let cancelled = CancellationToken::new();
+        let first = runtime.release_idle_session("chat-1", "native-1", &cancelled);
+        tokio::pin!(first);
+        assert!(futures::poll!(first.as_mut()).is_pending());
+        cancelled.cancel();
+        assert!(first.await.is_err());
+        let signal = CancellationToken::new();
+        assert_eq!(
+            runtime
+                .release_idle_session("chat-1", "other", &signal)
+                .await
+                .unwrap(),
+            AcpSessionRelease::NotHeld
+        );
+        let second = runtime.release_idle_session("chat-1", "native-1", &signal);
+        tokio::pin!(second);
+        assert!(futures::poll!(second.as_mut()).is_pending());
+        assert_eq!(peer.kills(), [AcpSignal::Sigterm]);
+        exited.resolve(());
+        assert_eq!(second.await.unwrap(), AcpSessionRelease::NotHeld);
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]

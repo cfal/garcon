@@ -226,7 +226,7 @@
 			inputFormatByModel: {},
 			id, label: id, executionPolicy, defaultModel: 'sonnet',
 			supportsCompact: false, supportsFork: true, supportsForkAtMessage: true,
-			supportsForkWhileRunning: true, supportsUpdateProjectPath: true, supportsSteering: true,
+			supportsForkWhileRunning: true, supportsUpdateProjectPath: true, supportsSteering: true, supportsSingleQuery: true,
 			supportsImages: false, fileAttachmentMimeTypes: [], acceptsApiProviderEndpoints: false,
 			supportedProtocols: [], authLoginSupported: false, supportedPermissionModes: [],
 			supportedThinkingModes: [], settings: [], defaultSettings: { ownerId: id, schemaVersion: 1, values: {} },

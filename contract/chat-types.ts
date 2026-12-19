@@ -619,6 +619,89 @@ export class PiToolSearchToolUseMessage {
   ) {}
 }
 
+const FX_SHELL_ACTIONS = ['interact', 'stop'] as const;
+export type FxShellAction = (typeof FX_SHELL_ACTIONS)[number];
+
+export class FxShellToolUseMessage {
+  readonly type = 'fx-shell-tool-use' as const;
+  constructor(
+    public timestamp: string,
+    public toolId: string,
+    public action: FxShellAction,
+    public sessionId: string,
+    public chars?: string,
+    public yieldTimeMs?: number,
+    public force?: boolean,
+  ) {}
+}
+
+const FX_MONITOR_ACTIONS = ['start', 'list', 'stop'] as const;
+export type FxMonitorAction = (typeof FX_MONITOR_ACTIONS)[number];
+
+export class FxMonitorToolUseMessage {
+  readonly type = 'fx-monitor-tool-use' as const;
+  constructor(
+    public timestamp: string,
+    public toolId: string,
+    public action: FxMonitorAction,
+    public command?: string,
+    public label?: string,
+    public id?: string,
+  ) {}
+}
+
+const FX_SUBAGENT_ACTIONS = ['message', 'wait', 'status', 'stop', 'close', 'approve', 'deny'] as const;
+export type FxSubagentAction = (typeof FX_SUBAGENT_ACTIONS)[number];
+
+export class FxSubagentToolUseMessage {
+  readonly type = 'fx-subagent-tool-use' as const;
+  constructor(
+    public timestamp: string,
+    public toolId: string,
+    public action: FxSubagentAction,
+    public agent?: string,
+    public agents?: string[],
+    public message?: string,
+    public instructions?: string,
+    public report?: string,
+    public model?: string,
+    public effort?: string,
+    public profile?: string,
+  ) {}
+}
+
+export class FxVisionToolUseMessage {
+  readonly type = 'fx-vision-tool-use' as const;
+  constructor(
+    public timestamp: string,
+    public toolId: string,
+    public focus: string,
+    public imageIds?: number[],
+    public paths?: string[],
+  ) {}
+
+  toJSON() {
+    return {
+      timestamp: this.timestamp,
+      toolId: this.toolId,
+      ...(this.imageIds !== undefined ? { imageIds: this.imageIds } : {}),
+      ...(this.paths !== undefined ? { paths: this.paths } : {}),
+      focus: this.focus,
+      type: this.type,
+    };
+  }
+}
+
+export class FxInstallSkillToolUseMessage {
+  readonly type = 'fx-install-skill-tool-use' as const;
+  constructor(
+    public timestamp: string,
+    public toolId: string,
+    public source: string,
+    public skill?: string,
+  ) {}
+}
+
 export class ExternalToolUseMessage {
   readonly type = 'external-tool-use' as const;
 
@@ -796,6 +879,11 @@ export type ToolUseChatMessage =
   | AmpFindThreadToolUseMessage
   | AmpReadThreadToolUseMessage
   | AmpTaskListToolUseMessage
+  | FxShellToolUseMessage
+  | FxMonitorToolUseMessage
+  | FxSubagentToolUseMessage
+  | FxVisionToolUseMessage
+  | FxInstallSkillToolUseMessage
   | ExternalToolUseMessage
   | McpToolUseMessage
   | RequestPermissionsToolUseMessage
@@ -821,6 +909,14 @@ export type ChatMessage =
 
 const CODEX_SUBAGENT_ACTION_SET = new Set<string>(CODEX_SUBAGENT_ACTIONS);
 const CODEX_SUBAGENT_STATUS_SET = new Set<string>(CODEX_SUBAGENT_STATUSES);
+function asFxAction<T extends string>(value: unknown, actions: readonly T[]): T | undefined {
+  return actions.find(action => action === value);
+}
+
+function asOptionalNumbers(value: unknown): number[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.map(asOptionalNumber).filter((item): item is number => item !== undefined);
+}
 
 function asCodexSubagentAction(v: unknown): CodexSubagentAction | undefined {
   return typeof v === 'string' && CODEX_SUBAGENT_ACTION_SET.has(v)
@@ -1118,6 +1214,49 @@ const TOOL_USE_MESSAGE_PARSERS = {
       str(data.timestamp), str(data.toolId), str(data.description), asOptionalNumber(data.timeoutMs),
       asOptionalString(data.command), asOptionalString(data.webSocketUrl), asOptionalStringArray(data.webSocketProtocols),
       asOptionalBoolean(data.persistent), asOptionalStringArray(data.allowedDomains)),
+
+  'fx-shell-tool-use': (data) => {
+    const action = asFxAction(data.action, FX_SHELL_ACTIONS);
+    const sessionId = asOptionalString(data.sessionId);
+    if (action === undefined || sessionId === undefined) return null;
+    return new FxShellToolUseMessage(
+      str(data.timestamp), str(data.toolId), action, sessionId,
+      asOptionalString(data.chars), asOptionalNumber(data.yieldTimeMs), asOptionalBoolean(data.force));
+  },
+
+  'fx-monitor-tool-use': (data) => {
+    const action = asFxAction(data.action, FX_MONITOR_ACTIONS);
+    if (action === undefined) return null;
+    return new FxMonitorToolUseMessage(
+      str(data.timestamp), str(data.toolId), action,
+      asOptionalString(data.command), asOptionalString(data.label), asOptionalString(data.id));
+  },
+
+  'fx-subagent-tool-use': (data) => {
+    const action = asFxAction(data.action, FX_SUBAGENT_ACTIONS);
+    if (action === undefined) return null;
+    return new FxSubagentToolUseMessage(
+      str(data.timestamp), str(data.toolId), action,
+      asOptionalString(data.agent), asOptionalStringArray(data.agents),
+      asOptionalString(data.message), asOptionalString(data.instructions),
+      asOptionalString(data.report), asOptionalString(data.model),
+      asOptionalString(data.effort), asOptionalString(data.profile));
+  },
+
+  'fx-vision-tool-use': (data) => {
+    const focus = asOptionalString(data.focus);
+    if (focus === undefined) return null;
+    return new FxVisionToolUseMessage(
+      str(data.timestamp), str(data.toolId), focus,
+      asOptionalNumbers(data.imageIds), asOptionalStringArray(data.paths));
+  },
+
+  'fx-install-skill-tool-use': (data) => {
+    const source = asOptionalString(data.source);
+    if (source === undefined) return null;
+    return new FxInstallSkillToolUseMessage(
+      str(data.timestamp), str(data.toolId), source, asOptionalString(data.skill));
+  },
 
   'external-tool-use': (data) =>
     new ExternalToolUseMessage(

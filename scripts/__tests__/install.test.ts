@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { version as canaryVersion } from '../../package.json';
 import { canaryArchive } from '../canary-assets.js';
 import { releaseInputs } from '../release-assets.js';
 import { rustBundleBinaries, sha256File } from '../rust-packaging.js';
@@ -10,10 +11,12 @@ const installer = join(import.meta.dir, '../../install.sh');
 const version = '1.2.3';
 let home: string;
 let bin: string;
+let root: string;
 
 beforeEach(async () => {
-  home = await mkdtemp(join(tmpdir(), 'garcon-install-'));
+  home = await mkdtemp(join(tmpdir(), 'garcon install-'));
   bin = join(home, '.local/bin');
+  root = join(home, '.local/share/garcon');
   await mkdir(bin, { recursive: true });
   await writeFile(join(home, 'curl'), `#!/bin/sh
 set -eu
@@ -33,6 +36,19 @@ function install(args: string[] = [], libc = 'glibc') {
     cwd: home, stdin: Bun.file(installer),
     env: { HOME: home, PATH: `${home}:/usr/bin:/bin`, LIBC: libc },
   });
+}
+
+async function mockAppleSilicon() {
+  await writeFile(join(home, 'uname'), '#!/bin/sh\nif [ "$1" = -s ]; then echo Darwin; else echo arm64; fi\n', { mode: 0o755 });
+  await writeFile(join(home, 'mv'), '#!/bin/sh\n[ "$1" = -hf ] || exit 1\nexec /bin/mv -Tf "$2" "$3"\n', { mode: 0o755 });
+  await writeFile(join(home, 'sha256sum'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  await writeFile(join(home, 'df'), `#!/bin/sh
+[ "$1" = -lP ] || exit 1
+echo 'Filesystem 512-blocks Used Available Capacity Mounted on'
+if [ -f "$HOME/remote" ]; then exit 0; fi
+echo '/dev/disk1s1 100 30 70 30% /'
+if [ -f "$HOME/warn" ]; then echo warning >&2; fi
+`, { mode: 0o755 });
 }
 
 async function bundle(channel: string, variant: string, commit = 'a'.repeat(40)) {
@@ -56,7 +72,13 @@ async function bundle(channel: string, variant: string, commit = 'a'.repeat(40))
   for (const name of binaries) {
     await writeFile(join(root, name), archive, { mode: 0o755 });
   }
-  const files = stable ? [folder] : [...binaries, 'bin/garcon-web.tar'];
+  const identity = stable ? { version, kind: 'server-bundle' } : { version: canaryVersion, commit, role: 'controller' };
+  const metadata = stable ? 'bundle-manifest.json' : 'canary-manifest.json';
+  await writeFile(join(root, metadata), JSON.stringify(identity, null, 2));
+  await writeFile(join(root, 'LICENSE'), 'license');
+  const checksums = stable ? ['SHA256SUMS'] : rustBundleBinaries.map(name => name + '.sha256');
+  for (const file of checksums) await writeFile(join(root, file), 'checksum');
+  const files = stable ? [folder] : [...binaries, 'bin/garcon-web.tar', 'LICENSE', metadata, ...checksums];
   const tar = Bun.spawnSync(['tar', '-czf', path, '-C', source, ...files]);
   expect(tar.exitCode).toBe(0);
   const sum = `${await sha256File(path)}  ${archive}\n`;
@@ -64,7 +86,254 @@ async function bundle(channel: string, variant: string, commit = 'a'.repeat(40))
   return { archive, path, manifest, sum };
 }
 
-const linux = test.skipIf(process.platform !== 'linux' || process.arch !== 'x64');
+const linuxX64 = process.platform === 'linux' && process.arch === 'x64';
+const appleSilicon = process.platform === 'darwin' && process.arch === 'arm64';
+const linux = test.skipIf(!linuxX64);
+const supported = test.skipIf(!linuxX64 && !appleSilicon);
+
+async function activate(channel: 'stable' | 'canary', revision = 'a', variant = appleSilicon ? 'darwin-arm64' : 'glibc') {
+  await bundle(channel, variant, revision.repeat(40));
+  const result = install([channel]);
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  return basename(await readlink(join(root, 'current')));
+}
+
+async function installed() {
+  return (await readdir(join(root, 'versions'))).sort();
+}
+
+supported('keeps the last two distinct selections across channels, including a return to a cached build', async () => {
+  const stable = await activate('stable');
+  const first = await activate('canary');
+  expect(install().exitCode).toBe(0);
+  const second = await activate('canary', 'b');
+  expect(await installed()).toEqual([stable, second].sort());
+  expect(await installed()).not.toContain(first);
+  expect(install(['--canary']).exitCode).toBe(0);
+  expect(await installed()).toEqual([stable, second].sort());
+  const third = await activate('canary', 'c');
+  expect(await installed()).toEqual([second, third].sort());
+  expect((await readdir(root)).sort()).toEqual(['current', 'versions']);
+});
+
+supported('leaves cached bundles alone when there is no current selection', async () => {
+  const first = await activate('stable');
+  const second = await activate('canary');
+  await rm(join(root, 'current'));
+  await bundle('canary', appleSilicon ? 'darwin-arm64' : 'glibc', 'b'.repeat(40));
+  const result = install(['canary']);
+  expect(result.exitCode).toBe(0);
+  expect(result.stderr.toString()).toBe('');
+  const third = basename(await readlink(join(root, 'current')));
+  expect(await installed()).toEqual([first, second, third].sort());
+});
+
+supported('keeps a running bundle until the first switch after it exits', async () => {
+  const running = await activate('stable');
+  const program = join(root, 'versions', running, 'bin/garcon-executor');
+  await copyFile('/bin/cat', program);
+  const child = Bun.spawn([program], { stdin: 'pipe', stdout: 'pipe' });
+  try {
+    child.stdin.write('ready');
+    await child.stdin.flush();
+    expect((await child.stdout.getReader().read()).value?.length).toBe(5);
+    await activate('canary');
+    await activate('canary', 'b');
+    expect(await installed()).toHaveLength(3);
+    expect(await installed()).toContain(running);
+    if (linuxX64) {
+      await writeFile(join(home, 'readlink'), `#!/bin/sh
+if [ "$1" = "/proc/${child.pid}/exe" ]; then exit 1; fi
+exec /usr/bin/readlink "$@"
+`, { mode: 0o755 });
+      await bundle('canary', 'glibc', 'c'.repeat(40));
+      const uncertain = install(['canary']);
+      expect(uncertain.exitCode).toBe(0);
+      expect(uncertain.stderr.toString()).toContain('Could not safely clean up');
+      expect(await installed()).toContain(running);
+    }
+  } finally {
+    await child.stdin.end();
+    await child.exited;
+  }
+  const before = await installed();
+  expect(install(['canary']).exitCode).toBe(0);
+  expect(await installed()).toEqual(before);
+  const previous = basename(await readlink(join(root, 'current')));
+  const current = await activate('canary', 'd');
+  expect(await installed()).toEqual([previous, current].sort());
+});
+
+supported('leaves unrelated, symlinked and unrecognized directories alone', async () => {
+  const first = await activate('stable');
+  const versions = join(root, 'versions');
+  const directory = join(versions, first);
+  await writeFile(join(directory, '.private'), 'keep');
+  const alias = first.replace(/[0-9a-f]{64}$/, 'f'.repeat(64));
+  await symlink(directory, join(versions, alias));
+  await mkdir(join(versions, 'garcon-custom'));
+  const second = await activate('canary');
+  await writeFile(join(versions, second, 'canary-manifest.json'), '{}');
+  const third = await activate('canary', 'b');
+  await rm(join(versions, third, 'bin/garcon-cli'));
+  await symlink(join(directory, 'bin/garcon-cli'), join(versions, third, 'bin/garcon-cli'));
+  await activate('canary', 'e');
+  const fourth = await activate('canary', 'c');
+  const fifth = await activate('canary', 'd');
+  expect(await installed()).toEqual([first, alias, 'garcon-custom', second, third, fourth, fifth].sort());
+  expect(await readFile(join(directory, '.private'), 'utf8')).toBe('keep');
+});
+
+linux('prunes on local BusyBox filesystems without relying on df -l or find -delete', async () => {
+  await writeFile(join(home, 'df'), `#!/bin/sh
+[ "$1" = -PT ] || exit 1
+echo "Filesystem Type 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/root $(cat "$HOME/fstype") 100 30 70 30% /"
+`, { mode: 0o755 });
+  await writeFile(join(home, 'find'), `#!/bin/sh
+for arg do [ "$arg" != -delete ] || exit 1; done
+exec /usr/bin/find "$@"
+`, { mode: 0o755 });
+  const type = join(home, 'fstype');
+  await writeFile(type, 'nfs4');
+  const first = await activate('canary');
+  const second = await activate('canary', 'b');
+  expect(install(['canary']).stderr.toString()).toBe('');
+  const third = await activate('canary', 'c');
+  expect(await installed()).toEqual([first, second, third].sort());
+  await writeFile(type, 'ext4');
+  const fourth = await activate('canary', 'd');
+  expect(await installed()).toEqual([third, fourth].sort());
+});
+
+linux('checks bundle names and archive checksums with ASCII ranges', async () => {
+  await writeFile(join(home, 'grep'), `#!/bin/sh
+if [ "$LC_ALL" != C ]; then exit 1; fi
+exec /usr/bin/grep "$@"
+`, { mode: 0o755 });
+  await activate('stable');
+  const previous = await activate('canary');
+  const current = await activate('canary', 'b');
+  expect(await installed()).toEqual([previous, current].sort());
+});
+
+linux('defers cleanup when procfs hides processes or mount information is unavailable', async () => {
+  const mounts = join(home, 'mountinfo');
+  await writeFile(mounts, '1 2 0:1 / /proc rw - proc proc rw,hidepid=2\n');
+  await writeFile(join(home, 'awk'), `#!/bin/sh
+for arg do
+  shift
+  if [ "$arg" = /proc/self/mountinfo ]; then arg="$HOME/mountinfo"; fi
+  set -- "$@" "$arg"
+done
+exec /usr/bin/awk "$@"
+`, { mode: 0o755 });
+  const first = await activate('stable');
+  const second = await activate('canary');
+  const third = await activate('canary', 'b');
+  expect(await installed()).toEqual([first, second, third].sort());
+  await rm(mounts);
+  const missing = install();
+  expect(missing.exitCode).toBe(0);
+  expect(missing.stderr.toString()).toBe('Garcon: Could not safely clean up older bundles.\n');
+  expect(await installed()).toEqual([first, second, third].sort());
+  await writeFile(mounts, `1 2 0:1 / /versions/${second}/bin rw - ext4 /dev/root rw\n`);
+  expect(install(['canary']).exitCode).toBe(0);
+  expect(await installed()).toEqual([first, second, third].sort());
+  await rm(join(home, 'awk'));
+  const fourth = await activate('canary', 'c');
+  expect(await installed()).toEqual([third, fourth].sort());
+});
+
+supported('skips pruning on non-local storage and never prunes on failed activation', async () => {
+  const first = await activate('stable');
+  const second = await activate('canary');
+  await writeFile(join(home, 'df'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const third = await activate('canary', 'b');
+  expect(await installed()).toEqual([first, second, third].sort());
+  await rm(join(home, 'df'));
+  await writeFile(join(home, 'mv'), `#!/bin/sh
+case "$3" in */current) exit 1 ;; esac
+exec /bin/mv "$@"
+`, { mode: 0o755 });
+  expect(install().exitCode).not.toBe(0);
+  expect(basename(await readlink(join(root, 'current')))).toBe(third);
+  expect(await installed()).toEqual([first, second, third].sort());
+  await rm(join(home, 'mv'));
+  expect(install(['canary']).exitCode).toBe(0);
+  expect(await installed()).toEqual([first, second, third].sort());
+  expect(install().exitCode).toBe(0);
+  expect(await installed()).toEqual([first, third].sort());
+});
+
+linux('refuses a competing installer without releasing its lock', async () => {
+  await mkdir(join(root, '.install.lock'), { recursive: true });
+  await bundle('stable', 'glibc');
+  const result = install();
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString()).toContain('.install.lock');
+  expect(await readdir(join(root, '.install.lock'))).toEqual([]);
+  expect(await Bun.file(join(home, 'requests')).exists()).toBe(false);
+});
+
+linux('releases the lock even if removing the staging directory fails', async () => {
+  await bundle('stable', 'glibc');
+  await writeFile(join(home, 'rm'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  expect(install().exitCode).toBe(0);
+  expect(await readdir(root)).not.toContain('.install.lock');
+  await rm(join(home, 'rm'));
+  expect(install().exitCode).toBe(0);
+});
+
+linux('macOS skips uncertain scans and restores a bundle opened during cleanup', async () => {
+  await mockAppleSilicon();
+  const first = await activate('canary', 'a', 'darwin-arm64');
+  const stable = await activate('stable', 'a', 'darwin-arm64');
+  const lsof = join(home, 'lsof');
+  await writeFile(lsof, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const canary = await activate('canary', 'b', 'darwin-arm64');
+  const all = [first, stable, canary].sort();
+  expect(await installed()).toEqual(all);
+  async function switchChannel() {
+    const current = basename(await readlink(join(root, 'current')));
+    const result = install([current === canary ? 'stable' : 'canary']);
+    expect(result.exitCode).toBe(0);
+    expect(basename(await readlink(join(root, 'current')))).toBe(current === canary ? stable : canary);
+    return result.stderr.toString();
+  }
+  const scan = `#!/bin/sh
+root="$HOME/.local/share/garcon"
+echo "n$(readlink "$root/current")/bin/garcon-web.tar"
+`;
+  await writeFile(lsof, scan + 'echo "incomplete listing" >&2\n');
+  expect(await switchChannel()).toContain('Could not safely clean up');
+  expect(await installed()).toEqual(all);
+  await writeFile(lsof, scan);
+  for (const mode of ['remote', 'warn']) {
+    await writeFile(join(home, mode), '');
+    expect(await switchChannel()).toContain('Could not safely clean up');
+    expect(await installed()).toEqual(all);
+    await rm(join(home, mode));
+  }
+  await writeFile(join(home, 'ps'), `#!/bin/sh
+if [ "$2" = 'uid=,ucomm=' ]; then echo '99999 garcon-controlle'; else echo '99999 (garcon-controlle)'; fi
+`, { mode: 0o755 });
+  expect(await switchChannel()).toContain('Could not safely clean up');
+  expect(await installed()).toEqual(all);
+  await rm(join(home, 'ps'));
+  await writeFile(lsof, scan + `for retired in "$root"/versions/.retiring.*; do
+  if [ -d "$retired/bundle" ]; then echo "n$retired/bundle/bin/garcon-controller"; fi
+done
+`);
+  expect(await switchChannel()).toContain('Could not safely clean up');
+  expect(await installed()).toEqual(all);
+  await writeFile(lsof, scan + `echo "n$root/versions/${first}"\n`);
+  expect(await switchChannel()).toBe('');
+  expect(await installed()).toEqual(all);
+  await writeFile(lsof, scan);
+  expect(await switchChannel()).toBe('');
+  expect(await installed()).toEqual([stable, canary].sort());
+});
 
 linux('installs stable by default and switches the full bundle together across channels', async () => {
   const retained = new Map<string, string>();
@@ -134,9 +403,7 @@ linux('rejects invalid flags and extra arguments before downloading', async () =
 });
 
 linux('Apple Silicon installs both channels with macOS utilities and rejects libc overrides', async () => {
-  await writeFile(join(home, 'uname'), '#!/bin/sh\nif [ "$1" = -s ]; then echo Darwin; else echo arm64; fi\n', { mode: 0o755 });
-  await writeFile(join(home, 'mv'), '#!/bin/sh\n[ "$1" = -hf ] || exit 1\nexec /bin/mv -Tf "$2" "$3"\n', { mode: 0o755 });
-  await writeFile(join(home, 'sha256sum'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  await mockAppleSilicon();
   expect(install(['--canary', 'musl']).stderr.toString()).toContain('only supported on Linux');
   expect(install(['stable', 'glibc']).stderr.toString()).toContain('only supported on Linux');
   expect(await Bun.file(join(home, 'requests')).exists()).toBe(false);

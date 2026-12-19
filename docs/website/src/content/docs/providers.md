@@ -7,11 +7,13 @@ Agent and model selection is executor-specific. First choose where work runs, th
 
 ## Native agents
 
-Garcon integrates Claude Code, Codex, Google Antigravity, Cursor Agent, OpenCode, Amp, Factory Droid and Pi. Keep their CLIs, credentials and native configuration on the executor account that runs them. Garcon's live catalog is authoritative for models, effort settings, permission modes, images, forking and steering.
+Garcon integrates Claude Code, Codex, Google Antigravity, Cursor Agent, OpenCode, Amp, Factory Droid, Vercel fx and Pi. Keep their CLIs, credentials and native configuration on the executor account that runs them. Garcon's live catalog is authoritative for models, effort settings, permission modes, images, forking and steering.
 
 Claude Code, Codex and Google Antigravity login flows are in **Settings > Server > Providers**. **Other Agents** covers the other integrations. A supported CLI subscription can be used where that CLI permits it; Garcon does not replace the provider's billing or authentication rules.
 
 Not every integration supports custom endpoints or every control. For example, Claude uses Anthropic Messages-compatible endpoints; Codex requires Responses API support. Do not select a Chat Completions-only endpoint for Codex.
+
+[Vercel fx](/agents/#vercel-fx) uses the executor’s native fx profile. Configure connections in fx itself. Garcon checks sign-in and lists models from the executor’s working directory. Project-specific fx settings can select a different connection when a chat starts.
 
 ## Custom providers
 

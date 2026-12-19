@@ -49,7 +49,7 @@ pub trait AppSettingsHost: RemoteSettingsSource {
     async fn effective_generation_settings(
         &self,
     ) -> ExecutorResult<EffectiveGenerationSettingsWireResponse>;
-    async fn assert_thinking_modes_supported(
+    async fn assert_generation_selections_supported(
         &self,
         patch: &Map<String, Value>,
     ) -> ExecutorResult<()>;

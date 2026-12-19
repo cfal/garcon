@@ -49,6 +49,7 @@ export interface AgentCatalogEntry {
   supportsForkWhileRunning: boolean;
   supportsUpdateProjectPath: boolean;
   supportsSteering: boolean;
+  supportsSingleQuery: boolean;
   supportsImages: boolean;
   fileAttachmentMimeTypes?: FileAttachmentMimeTypes;
   acceptsApiProviderEndpoints: boolean;

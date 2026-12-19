@@ -63,7 +63,10 @@ impl AppSettingsHost for FailingHost {
         Err(failure(self.0))
     }
 
-    async fn assert_thinking_modes_supported(&self, _: &Map<String, Value>) -> ExecutorResult<()> {
+    async fn assert_generation_selections_supported(
+        &self,
+        _: &Map<String, Value>,
+    ) -> ExecutorResult<()> {
         Err(failure(self.0))
     }
 

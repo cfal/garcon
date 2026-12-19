@@ -14,6 +14,7 @@ const PINNED: &[(&str, &str, &str)] = &[
     ),
     ("codex", "codexDriver", "startScriptedCodexTestEnvironment"),
     ("pi", "piDriver", "startScriptedPiTestEnvironment"),
+    ("fx", "fxDriver", "startScriptedFxTestEnvironment"),
     (
         "opencode",
         "openCodeDriver",
@@ -144,6 +145,10 @@ fn assert_pinned_binaries(read: &impl Fn(&str) -> String) {
             "GARCON_PI_BINARY: PI_BINARY",
         ),
         (
+            "integration-tests/support/scripted-fx.ts",
+            "GARCON_FX_BINARY: FX_BINARY",
+        ),
+        (
             "integration-tests/support/pinned-agent-binaries.ts",
             "join(binDirectory, 'codex')",
         ),
@@ -169,8 +174,12 @@ fn assert_pinned_binaries(read: &impl Fn(&str) -> String) {
     assert!(gate.contains("bun install --frozen-lockfile"));
     assert!(gate.contains("antigravity_bin=\"$(bun scripts/install-antigravity-cli.ts)\""));
     assert!(gate.contains("ANTIGRAVITY_BIN=$antigravity_bin"));
+    assert!(gate.contains("fx_bin=\"$(bun scripts/install-fx-cli.ts)\""));
+    assert!(gate.contains("FX_BIN=$fx_bin"));
     let installer = read("scripts/install-antigravity-cli.ts");
     assert!(installer.contains("fileSha512(staged) !== release.binarySha512"));
+    let fx_installer = read("scripts/install-fx-cli.ts");
+    assert!(fx_installer.contains("fileSha256(staged) !== release.binarySha256"));
     let support = read("integration-tests/support/scripted-antigravity.ts");
     assert!(support.contains("GARCON_ANTIGRAVITY_BINARY: ANTIGRAVITY_BINARY"));
 }

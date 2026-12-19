@@ -1,5 +1,6 @@
 use std::fmt;
 use std::ops::Deref;
+use std::rc::Rc;
 
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::{Opaque, is_truthy};
@@ -86,23 +87,38 @@ pub fn garcon_initialize_params(options: Option<&Value>) -> ExecutorResult<AcpIn
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct AcpJsonRpcMessage(Opaque);
+pub struct AcpJsonRpcMessage {
+    json: Rc<Opaque>,
+    frame_bytes: usize,
+}
 
 impl Deref for AcpJsonRpcMessage {
     type Target = Value;
 
     fn deref(&self) -> &Value {
-        &self.0
+        &self.json
     }
 }
 
 impl AcpJsonRpcMessage {
-    pub fn new(json: Opaque) -> Self {
-        Self(json)
+    pub(super) fn parse(line: &str) -> Result<Self, serde_json::Error> {
+        Ok(Self {
+            json: Rc::new(Opaque::parse(line)?),
+            frame_bytes: line.len(),
+        })
+    }
+
+    pub fn frame_bytes(&self) -> usize {
+        self.frame_bytes
+    }
+
+    pub fn into_params(self) -> Option<Value> {
+        let mut value = Rc::unwrap_or_clone(self.json).into_value();
+        value.as_object_mut()?.remove("params")
     }
 
     pub fn read_id(&self) -> ExecutorResult<Option<AcpJsonRpcId>> {
-        Ok(member(&self.0, "id", "message.id")?.and_then(AcpJsonRpcId::of))
+        Ok(member(self, "id", "message.id")?.and_then(AcpJsonRpcId::of))
     }
 
     pub fn id(&self) -> Option<AcpJsonRpcId> {
@@ -149,7 +165,7 @@ mod tests {
 
     #[test]
     fn a_null_message_has_no_member_to_read() {
-        let message = AcpJsonRpcMessage::new(Opaque::from_value(Value::Null));
+        let message = AcpJsonRpcMessage::parse("null").unwrap();
         let error = message.read_id().unwrap_err();
         assert_eq!(error_metadata(error.as_ref()).name, "Error");
         assert_eq!(
@@ -160,12 +176,9 @@ mod tests {
 
     #[test]
     fn a_message_reads_only_the_members_the_agent_sent() {
-        let request = AcpJsonRpcMessage::new(
-            Opaque::parse(
-                r#"{"jsonrpc":"2.0","id":"permission-1","method":"session/request_permission","params":{"sessionId":"session-1"}}"#,
-            )
-            .unwrap(),
-        );
+        let line = r#"{"jsonrpc":"2.0","id":"permission-1","method":"session/request_permission","params":{"sessionId":"session-1"}}"#;
+        let request = AcpJsonRpcMessage::parse(line).unwrap();
+        assert_eq!(request.frame_bytes(), line.len());
         assert_eq!(
             request.read_id().unwrap(),
             Some(AcpJsonRpcId::String("permission-1".to_owned()))
@@ -174,15 +187,19 @@ mod tests {
         assert_eq!(request.params()["sessionId"], "session-1");
         assert!(!request.has("result"));
         assert!(!request.has("error"));
+        assert_eq!(
+            request.into_params(),
+            Some(json!({"sessionId":"session-1"}))
+        );
 
-        let reply = AcpJsonRpcMessage::new(Opaque::parse(r#"{"id":1,"result":null}"#).unwrap());
+        let reply = AcpJsonRpcMessage::parse(r#"{"id":1,"result":null}"#).unwrap();
         assert_eq!(reply.read_id().unwrap(), Some(AcpJsonRpcId::Number(1.0)));
         assert!(reply.has("result"));
         assert_eq!(reply.method(), None);
         assert_eq!(reply.params(), &Value::Null);
         assert_eq!(reply.id(), reply.read_id().unwrap());
 
-        let other = AcpJsonRpcMessage::new(Opaque::from_value(json!(42)));
+        let other = AcpJsonRpcMessage::parse("42").unwrap();
         assert_eq!(other.read_id().unwrap(), None);
         assert_eq!(other.id(), None);
         assert!(!other.has("result"));

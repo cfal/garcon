@@ -32,6 +32,9 @@ const CARRIED_CONTEXT_PREAMBLE: &str =
 const TRUNCATION_ELEMENT: &str = "    <earlier-turns-truncated/>";
 const PUBLICATION_GAP_ELEMENT: &str = "    <publication-gap>Some earlier output was not delivered. Retained command results do not establish complete output.</publication-gap>";
 const CLOSING: &str = "  </transcript>\n</carried-context>\n\n";
+const SUMMARY_OPEN: &str = "    <summary>";
+const SUMMARY_CLOSE: &str = "</summary>";
+const SUMMARY_FRAME: usize = SUMMARY_OPEN.len() + SUMMARY_CLOSE.len() + 1;
 const LEGACY_SEED_MAX_CHARS: f64 = 12_000.0;
 const READ_LEVEL: usize = 2;
 const EDIT_LEVEL: usize = 3;
@@ -45,6 +48,79 @@ pub struct CarriedContextBudgetTooSmall {
 pub struct ProjectionCostBudget<'a> {
     pub maximum_cost: f64,
     pub cost: &'a ProjectionCost<'a>,
+}
+
+#[derive(Debug)]
+pub struct RecentTranscript {
+    prefix: String,
+    summary_offset: usize,
+    truncated: bool,
+}
+
+impl RecentTranscript {
+    pub fn complete<'a>(
+        messages: impl IntoIterator<Item = &'a ChatMessage>,
+        frame_budget: usize,
+    ) -> Option<Self> {
+        let prepared = prepare_projection(messages, None)?;
+        if utf16::len(&prepared.body) > frame_budget {
+            return None;
+        }
+        let prefix = prepared.full();
+        (utf16::len(&prefix) + SUMMARY_FRAME <= frame_budget).then_some(Self {
+            prefix,
+            summary_offset: prepared.opening.len() + 1,
+            truncated: false,
+        })
+    }
+
+    pub fn excerpt<'a>(
+        messages: impl IntoIterator<Item = &'a ChatMessage>,
+        frame_budget: usize,
+        tokens: ProjectionCostBudget<'_>,
+    ) -> Option<Self> {
+        let max_chars = frame_budget.checked_sub(SUMMARY_FRAME)?;
+        let ProjectionCostBudget { maximum_cost, cost } = tokens;
+        let prepared = prepare_projection(messages, None)?;
+        let full = prepared.full();
+        let truncated = utf16::len(&full) > max_chars || cost(&full) > maximum_cost;
+        let prefix = if truncated {
+            let frame = prepared.truncated_minimum();
+            let available_chars = max_chars.checked_sub(utf16::len(&frame))?;
+            let available = (available_chars as f64).min(maximum_cost - cost(&frame));
+            let (entries, _) = prepared.select(available, 0.0, &|text| {
+                cost(&format!("\n{text}")).max((utf16::len(text) + 1) as f64)
+            });
+            if entries.is_empty() {
+                return None;
+            }
+            prepared.truncated("", entries)
+        } else {
+            full
+        };
+        Some(Self {
+            prefix,
+            summary_offset: prepared.opening.len() + 1,
+            truncated,
+        })
+    }
+
+    pub fn prefix(&self) -> &str {
+        &self.prefix
+    }
+
+    pub fn with_summary(self, summary: &str) -> Option<CarriedContext> {
+        let summary = summary_lead(&render_element(SUMMARY_OPEN, trim(summary), SUMMARY_CLOSE));
+        if utf16::len(&self.prefix) + utf16::len(&summary) > CARRYOVER_INJECTION_MAX_CHARS {
+            return None;
+        }
+        let mut prefix = self.prefix;
+        prefix.insert_str(self.summary_offset, &summary);
+        Some(CarriedContext {
+            prefix,
+            summary_truncated: self.truncated.then_some(false),
+        })
+    }
 }
 
 pub fn create_carryover_transcript(
@@ -76,9 +152,9 @@ pub fn create_carryover_transcript(
     };
     let fitted_summary = nonempty(summary).map_or_else(String::new, |summary| {
         fit_element(
-            "    <summary>",
+            SUMMARY_OPEN,
             trim(summary),
-            "</summary>",
+            SUMMARY_CLOSE,
             nonnegative(max_chars - frame as f64 - reserved as f64),
         )
     });
@@ -104,6 +180,22 @@ pub fn create_carryover_transcript_within_cost(
     budget: ProjectionCostBudget<'_>,
     summary: Option<&str>,
 ) -> Option<CostedCarriedContext> {
+    project_within_cost(messages, budget, summary).map(|(context, _)| context)
+}
+
+pub fn create_compaction_history(
+    messages: &[ChatMessage],
+    budget: ProjectionCostBudget<'_>,
+) -> Option<CostedCarriedContext> {
+    let (context, has_entries) = project_within_cost(messages, budget, None)?;
+    has_entries.then_some(context)
+}
+
+fn project_within_cost(
+    messages: &[ChatMessage],
+    budget: ProjectionCostBudget<'_>,
+    summary: Option<&str>,
+) -> Option<(CostedCarriedContext, bool)> {
     let ProjectionCostBudget { maximum_cost, cost } = budget;
     if !maximum_cost.is_finite() || maximum_cost <= 0.0 {
         return None;
@@ -112,22 +204,23 @@ pub fn create_carryover_transcript_within_cost(
     let full = prepared.full();
     let full_cost = cost(&full);
     if full_cost <= maximum_cost {
-        return Some(CostedCarriedContext {
+        let context = CostedCarriedContext {
             context: CarriedContext {
                 prefix: full,
                 summary_truncated: None,
             },
             admission_cost: Number(full_cost),
-        });
+        };
+        return Some((context, !prepared.entries.is_empty()));
     }
     if cost(&prepared.truncated_minimum()) > maximum_cost {
         return None;
     }
     let fitted_summary = nonempty(summary).map_or_else(String::new, |summary| {
         fit_element_within_cost(
-            "    <summary>",
+            SUMMARY_OPEN,
             trim(summary),
-            "</summary>",
+            SUMMARY_CLOSE,
             maximum_cost,
             &|element| {
                 let opening = &prepared.opening;
@@ -148,13 +241,15 @@ pub fn create_carryover_transcript_within_cost(
         cost(&format!("{TRUNCATION_ELEMENT}\n")),
         &|text| cost(&format!("{text}\n")),
     );
-    Some(CostedCarriedContext {
+    let has_entries = !selected.is_empty();
+    let context = CostedCarriedContext {
         context: CarriedContext {
             prefix: prepared.truncated(&lead, selected),
             summary_truncated: Some(fitted_summary != prepared.summary_element),
         },
         admission_cost: Number(cost(&fixed_document) + admission_cost),
-    })
+    };
+    Some((context, has_entries))
 }
 
 pub fn render_carried_context(
@@ -241,8 +336,8 @@ impl PreparedProjection {
     }
 }
 
-fn prepare_projection(
-    messages: &[ChatMessage],
+fn prepare_projection<'a>(
+    messages: impl IntoIterator<Item = &'a ChatMessage>,
     summary: Option<&str>,
 ) -> Option<PreparedProjection> {
     let mut publication_gap = false;
@@ -262,7 +357,7 @@ fn prepare_projection(
         }
     }
     let summary_element = nonempty(summary).map_or_else(String::new, |summary| {
-        render_element("    <summary>", trim(summary), "</summary>")
+        render_element(SUMMARY_OPEN, trim(summary), SUMMARY_CLOSE)
     });
     let mut entries = Vec::new();
     for (index, turn) in turns.iter().enumerate() {
@@ -704,6 +799,72 @@ mod tests {
             metadata: None,
             presentation: None,
         })
+    }
+
+    #[test]
+    fn fits_recent_entries_before_inserting_the_escaped_summary() {
+        let messages = [user("first".repeat(200)), user("newest request".into())];
+        assert!(RecentTranscript::complete(&messages, 400).is_none());
+        let excerpt = || {
+            RecentTranscript::excerpt(
+                &messages,
+                400,
+                ProjectionCostBudget {
+                    maximum_cost: 400.0,
+                    cost: &|text| utf16::len(text) as f64,
+                },
+            )
+            .unwrap()
+        };
+        let recent = excerpt();
+        assert!(recent.truncated);
+        assert!(utf16::len(recent.prefix()) <= 400);
+        assert!(recent.prefix().contains("<earlier-turns-truncated/>"));
+        let context = recent.with_summary("a < b & c").unwrap();
+        assert!(
+            context
+                .prefix
+                .contains("<summary>a &lt; b &amp; c</summary>\n    <earlier-turns-truncated/>")
+        );
+        assert!(context.prefix.contains("<user>newest request</user>"));
+        assert_eq!(context.summary_truncated, Some(false));
+        assert!(excerpt().with_summary(&"&".repeat(50_000)).is_none());
+    }
+
+    #[test]
+    fn reserves_the_summary_tags_in_addition_to_the_escaped_content() {
+        let mut messages = vec![user("x".repeat(8_000)); 28];
+        messages.push(user(String::new()));
+        let empty = create_carryover_transcript(&messages, 0.0, Some("."))
+            .unwrap()
+            .unwrap();
+        let remaining = CARRYOVER_INJECTION_MAX_CHARS - utf16::len(&empty.prefix) + 1;
+        let reserve = 20_000;
+        let budget = CARRYOVER_INJECTION_MAX_CHARS - reserve;
+        let summary = "&".repeat(reserve / 5);
+        messages.pop();
+        messages.push(user("x".repeat(remaining - reserve)));
+        let recent = RecentTranscript::complete(&messages, budget).unwrap();
+        assert!(!recent.truncated);
+        let carried = recent.with_summary(&summary).unwrap();
+        assert_eq!(utf16::len(&carried.prefix), CARRYOVER_INJECTION_MAX_CHARS);
+        assert!(
+            RecentTranscript::complete(&messages, budget)
+                .unwrap()
+                .with_summary(&format!("{summary}x"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_complete_recent_projection_preserves_the_existing_seed_format() {
+        let messages = [user("recent request".into())];
+        let recent = RecentTranscript::complete(&messages, 400).unwrap();
+        assert!(!recent.truncated);
+        assert_eq!(
+            recent.with_summary("objective & correction"),
+            create_carryover_transcript(&messages, 400.0, Some("objective & correction")).unwrap()
+        );
     }
 
     #[test]

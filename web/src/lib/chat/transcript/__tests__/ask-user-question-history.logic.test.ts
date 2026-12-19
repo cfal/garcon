@@ -21,6 +21,27 @@ function question(): AskUserQuestionToolUseMessage {
 
 describe('historicalAskUserQuestion', () => {
 	it.each([
+		'(user cancelled the question)',
+		'(ask_user_question is only available in the interactive shell; ask the user freeform instead)',
+	])('shows why a native question was unanswered: %s', (raw) => {
+		const tool = question();
+		const result = new ToolResultMessage(TS, tool.toolId, { raw, toolUseResult: { answers: {} } }, true);
+		expect(historicalAskUserQuestion(tool, result).terminal).toMatchObject({ allowed: false, reason: raw });
+	});
+
+	it('reconstructs an fx answer from the normalized question ID', () => {
+		const tool = question();
+		tool.questions[0].allowFreeText = true;
+		const result = new ToolResultMessage(TS, tool.toolId, {
+			raw: '[{"question":"Which mode?","answer":"Careful"}]',
+			toolUseResult: { answers: { mode: 'Careful' } },
+		}, false);
+		expect(historicalAskUserQuestion(tool, result).terminal).toMatchObject({
+			allowed: true, selectedQuestionOptions: { mode: ['careful'] },
+		});
+	});
+
+	it.each([
 		['Fast, but only for tests'],
 		['Fast', 'Custom\nconstraint'],
 		[' Fast '],

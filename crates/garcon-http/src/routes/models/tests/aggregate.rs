@@ -208,6 +208,7 @@ impl CatalogIntegration for Agent {
             literal_execution: None,
             supports_compact: false,
             supports_steering: false,
+            supports_single_query: false,
             file_attachment_mime_types: None,
             accepts_api_provider_endpoints: false,
             auth_login_supported: false,

@@ -13,6 +13,20 @@ function waitForSettingsVersion(client: GarconTestClient, version: number, after
   `Settings broadcast (version ${version})`, { afterIndex });
 }
 
+test('one-shot settings reject chat-only agents even when effort is omitted', async () => {
+  await withIntegrationFixture('generation-chat-only', async ({ client }) => {
+    const before = await client.get<RemoteSettingsSnapshot>('/api/v1/app/settings');
+    for (const key of GENERATION_UI_SETTING_KEYS) {
+      for (const effort of [{}, { thinkingMode: 'none' }]) {
+        const selection = { executorId: client.executorId, agentId: 'fx', model: 'default', ...effort };
+        const failure = await rejectionOf(client.put('/api/v1/app/settings', { ui: { [key]: selection } }));
+        expect(failure).toMatchObject({ status: 422, body: { errorCode: 'VALIDATION_FAILED', retryable: false } });
+      }
+    }
+    expect((await client.get<RemoteSettingsSnapshot>('/api/v1/app/settings')).ui).toEqual(before.ui);
+  });
+}, 30_000);
+
 test('malformed generation updates preserve durable selections and readable settings', async () => {
   await withIntegrationFixture('executor-generation-settings', async (fixture) => {
     const { client } = fixture;

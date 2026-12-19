@@ -38,6 +38,11 @@ import {
 	AmpFindThreadToolUseMessage,
 	AmpReadThreadToolUseMessage,
 	AmpTaskListToolUseMessage,
+	FxShellToolUseMessage,
+	FxMonitorToolUseMessage,
+	FxSubagentToolUseMessage,
+	FxVisionToolUseMessage,
+	FxInstallSkillToolUseMessage,
 	ExternalToolUseMessage,
 	McpToolUseMessage,
 	RequestPermissionsToolUseMessage,
@@ -467,6 +472,18 @@ describe('tool-use serialization round-trip', () => {
 		expect(parsed.status).toBe('done');
 	});
 
+	it('round-trips every explicit fx tool variant and its native arguments', () => {
+		for (const message of [
+			new FxShellToolUseMessage(TS, 'fx-shell', 'interact', 'shell-1', 'next\n', 250, false),
+			new FxMonitorToolUseMessage(TS, 'fx-monitor', 'start', 'printf watch', 'Synthetic watch', 'monitor-1'),
+			new FxSubagentToolUseMessage(TS, 'fx-subagent', 'message', 'reviewer', ['reviewer'], 'Inspect', 'Stay focused', 'every_turn', 'synthetic-model', 'low', 'review'),
+			new FxVisionToolUseMessage(TS, 'fx-vision', 'Compare images', [1, 2], ['images/a.png']),
+			new FxInstallSkillToolUseMessage(TS, 'fx-install', 'example/synthetic@skill', 'skill'),
+		]) {
+			expect(roundTrip(message)).toEqual(message);
+		}
+	});
+
 	it('ExternalToolUseMessage preserves tool metadata', () => {
 		const msg = new ExternalToolUseMessage(TS, 'id-external-1', 'search', { q: 'threads' }, 'app');
 		const parsed = roundTrip(msg);
@@ -774,6 +791,17 @@ describe('malformed known-type payloads return null', () => {
 			details: {},
 		});
 		expect(msg).toBeNull();
+	});
+
+	it.each([
+		{ type: 'fx-shell-tool-use', action: 'interact' },
+		{ type: 'fx-shell-tool-use', action: 'run', sessionId: 'shell-1' },
+		{ type: 'fx-monitor-tool-use', action: 'watch' },
+		{ type: 'fx-subagent-tool-use', action: 'spawn' },
+		{ type: 'fx-vision-tool-use', imageIds: [1] },
+		{ type: 'fx-install-skill-tool-use', skill: 'skill' },
+	])('rejects a malformed explicit fx call: $type', data => {
+		expect(parseChatMessage({ ...data, timestamp: TS, toolId: 'id-bad' })).toBeNull();
 	});
 });
 
