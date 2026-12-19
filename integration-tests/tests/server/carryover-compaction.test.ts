@@ -128,6 +128,36 @@ describe('agent switch compaction', () => {
     });
   }, 120_000);
 
+  test('makes room for the summary when three recent turns nearly fill the fresh session', async () => {
+    await withIntegrationFixture('compaction-recent-budget', async (fixture) => {
+      const source = fixture.directAgents.openAi;
+      const target = fixture.directAgents.anthropic;
+      const turns = [...largeTurns(1), ...['earlier', 'middle', 'latest'].map(
+        (label) => `${label} ${'&'.repeat(8_000)}`,
+      )];
+      const chatId = await seedDirectHistory(fixture, source, turns);
+      await enableCompaction(fixture, source);
+      await commitPromptlessHandoff(fixture, chatId, target);
+      const compactor = fixture.fakeProviders.openAi.holdNext({ model: source.provider.model });
+      const destination = fixture.fakeProviders.anthropic.holdNext({ model: target.provider.model });
+      const prompt = 'continue after correction';
+      const accepted = await fixture.client.runDirectChat({ chatId, content: prompt, agent: target });
+      const request = (await compactor.received).lastUserText;
+      const [older, recent] = request.split('<recent-context>');
+      expect(older).toContain('earlier &amp;');
+      expect(recent).toContain('middle &amp;');
+      expect(recent).toContain('latest &amp;');
+      const summary = `Decision: ${'&'.repeat(3_000)}`;
+      expect(compactor.releaseText(`<summary>${summary}</summary>`)).toBeTrue();
+      const seeded = (await destination.received).lastUserText;
+      expect(seeded).toBe(expectedCompactedInput(turns.slice(-2), summary, prompt));
+      expect(seeded.length - prompt.length).toBeLessThanOrEqual(CARRYOVER_INJECTION_MAX_CHARS);
+      expect(destination.releaseText('done')).toBeTrue();
+      await fixture.client.waitForTurnTerminal(chatId, accepted.turnId);
+      assertOneHandoffNotice(await fixture.client.getMessages(chatId), summary, prompt);
+    });
+  }, 120_000);
+
   test('reports missing compaction configuration on Send without reverting a promptless selection', async () => {
     await withIntegrationFixture('compaction-promptless-disabled', async (fixture) => {
       const source = fixture.directAgents.openAi;

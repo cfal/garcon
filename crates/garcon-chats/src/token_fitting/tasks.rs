@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use garcon_base::task_worker::TaskFailure;
-use garcon_contract::{chat_types::ChatMessage, transcript_seed::CarriedContext};
+use garcon_contract::chat_types::ChatMessage;
 use garcon_ledger::codec::StoredLedgerRow;
 use tokio_util::sync::CancellationToken;
 
@@ -11,15 +11,12 @@ use crate::handoff_artifact::{
 };
 
 use super::carryover::{
-    CarryoverAssessment, CompactionDestination, CompactionPromptFit, CompactionPromptInput,
-    assess_carryover, fit_compaction_prompt, project_compacted_carryover,
+    CarryoverAssessment, CompactionDestination, CompactionPrompt, CompactionPromptInput,
+    assess_carryover, fit_compaction_prompt,
 };
 
 pub(super) enum TokenFittingTask {
     AssessCarryover,
-    ProjectCompactedCarryover {
-        summary: String,
-    },
     FitCompactionPrompt {
         destination: CompactionDestination,
         context_window_tokens: f64,
@@ -37,8 +34,7 @@ pub(super) enum TokenFittingJob {
 
 pub(super) enum TokenFittingResult {
     Assessment(CarryoverAssessment),
-    Prompt(CompactionPromptFit),
-    Context(CarriedContext),
+    Prompt(Option<CompactionPrompt>),
     Handoff(Option<Box<RenderedHandoffArtifact>>),
 }
 
@@ -64,19 +60,12 @@ pub(super) fn run_token_fitting_task(
             destination,
             context_window_tokens,
             maximum_entry_budget_tokens,
-        } => TokenFittingResult::Prompt(
-            fit_compaction_prompt(CompactionPromptInput {
-                messages: &messages,
-                destination: &destination,
-                context_window_tokens,
-                maximum_entry_budget_tokens,
-            })
-            .map_err(|error| task_failure(&error))?,
-        ),
-        TokenFittingTask::ProjectCompactedCarryover { summary } => TokenFittingResult::Context(
-            project_compacted_carryover(&messages, &summary)
-                .map_err(|error| task_failure(&error))?,
-        ),
+        } => TokenFittingResult::Prompt(fit_compaction_prompt(CompactionPromptInput {
+            messages: &messages,
+            destination: &destination,
+            context_window_tokens,
+            maximum_entry_budget_tokens,
+        })),
     };
     check_signal(stop)?;
     Ok(result)

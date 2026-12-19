@@ -29,10 +29,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::token_fitting::{
     budget::{COMPACTION_QUERY_ATTEMPTS, reduced_compaction_entry_budget},
-    carryover::{
-        CarryoverAssessment, CompactionDestination, CompactionPromptFit,
-        CompactionPromptUnavailableReason,
-    },
+    carryover::{CarryoverAssessment, CompactionDestination},
     client::TokenFitting,
 };
 
@@ -229,24 +226,23 @@ impl CarryOverCompactionService {
                 input.signal,
             )
         };
-        let (first_prompt, first_budget) = match fit(None)
+        let Some(first) = fit(None)
             .await
             .map_err(|error| compaction_work_failure(input, "fit-prompt", error))?
-        {
-            CompactionPromptFit::Fitted {
-                prompt,
-                entry_budget_tokens,
-            } => (prompt, entry_budget_tokens.0),
-            CompactionPromptFit::Unavailable { reason } => {
-                return Err(compaction_prompt_unavailable(input.operation, reason).into());
-            }
+        else {
+            return Err(compaction_unavailable(
+                input.operation,
+                "the compaction prompt does not fit the configured window",
+                "Shorten the next instruction or increase the compaction context window in Settings.",
+            ).into());
         };
-        let mut first_prompt = Some(first_prompt);
+        let first_budget = first.entry_budget_tokens;
+        let mut first_prompt = Some(first);
         const QUERY_FAILURE: &str = "the compaction query could not be completed";
         let mut last_failure = Cow::Borrowed(QUERY_FAILURE);
         for attempt in 0..COMPACTION_QUERY_ATTEMPTS {
             check_signal(input.signal)?;
-            let prompt = if let Some(prompt) = first_prompt.take() {
+            let fitted = if let Some(prompt) = first_prompt.take() {
                 if let Some(started) = input.on_compaction_started {
                     started()?;
                 } else if let Some(started) = &self.deps.on_compaction_started {
@@ -258,8 +254,8 @@ impl CarryOverCompactionService {
                     .await
                     .map_err(|error| compaction_work_failure(input, "fit-reduced-prompt", error))?
                 {
-                    CompactionPromptFit::Fitted { prompt, .. } => prompt,
-                    CompactionPromptFit::Unavailable { .. } => {
+                    Some(fitted) => fitted,
+                    None => {
                         last_failure = Cow::Borrowed("the reduced compaction prompt does not fit");
                         break;
                     }
@@ -270,36 +266,36 @@ impl CarryOverCompactionService {
                     .deps
                     .agents
                     .run_single_query_with_session_loss_retry(
-                        &prompt,
+                        &fitted.prompt,
                         &selection,
                         u64::try_from(CARRYOVER_COMPACTION_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
                         input.signal,
                     )
                     .await
                     .map_err(|error| ("provider-query", error))?;
-                let summary = tokio::task::spawn_blocking(move || {
-                    validate_compaction_summary(&raw).map(str::to_owned)
+                let outcome = tokio::task::spawn_blocking(move || {
+                    let summary = validate_compaction_summary(&raw)?;
+                    let context = fitted
+                        .recent
+                        .with_summary(summary)
+                        .ok_or(CompactionSummaryError::ExceedsCarryover)?;
+                    Ok(CarryOverOutcome::Compacted {
+                        context,
+                        summary: summary.to_owned(),
+                    })
                 })
                 .await
                 .map_err(|error| ("summary-worker", Box::new(error) as Box<dyn Error>))?
-                .map_err(|error| ("summary-validation", Box::new(error) as Box<dyn Error>))?;
-                let context = self
-                    .deps
-                    .fitting
-                    .project_compacted_carryover(
-                        Arc::clone(&input.messages),
-                        summary.clone(),
-                        input.signal,
-                    )
-                    .await
-                    .map_err(|error| ("summary-projection", error))?;
-                Ok(CarryOverOutcome::Compacted { context, summary })
+                .map_err(|error: CompactionSummaryError| {
+                    ("summary-validation", Box::new(error) as Box<dyn Error>)
+                })?;
+                Ok(outcome)
             }
             .await;
+            check_signal(input.signal)?;
             match result {
                 Ok(outcome) => return Ok(outcome),
                 Err((stage, error)) => {
-                    check_signal(input.signal)?;
                     log_failure(
                         input,
                         Some((&selection, attempt + 1)),
@@ -405,6 +401,10 @@ pub enum CompactionSummaryError {
         "Agent-switch compaction returned a summary larger than {CHAT_ROW_CONTENT_MAX_BYTES} UTF-8 bytes"
     )]
     TooLarge,
+    #[error(
+        "Agent-switch compaction produced a summary too large for the {CARRYOVER_INJECTION_MAX_CHARS} character carryover limit"
+    )]
+    ExceedsCarryover,
 }
 
 impl CompactionSummaryError {
@@ -413,7 +413,7 @@ impl CompactionSummaryError {
             Self::Framing => "SUMMARY_FRAMING",
             Self::Empty => "SUMMARY_EMPTY",
             Self::Multiple => "SUMMARY_MULTIPLE",
-            Self::TooLarge => "SUMMARY_TOO_LARGE",
+            Self::TooLarge | Self::ExceedsCarryover => "SUMMARY_TOO_LARGE",
         }
     }
 }
@@ -466,33 +466,6 @@ fn compaction_required(operation: CarryOverCompactionOperation) -> DomainError {
         422,
         false,
     )
-}
-
-fn compaction_prompt_unavailable(
-    operation: CarryOverCompactionOperation,
-    reason: CompactionPromptUnavailableReason,
-) -> DomainError {
-    use CompactionPromptUnavailableReason::*;
-    let reason = match reason {
-        RecentTurnsFillCarryover => format!(
-            "the most recent turns already fill the {CARRYOVER_INJECTION_MAX_CHARS} character carryover limit"
-        ),
-        HistoryInsideRecentTurns => {
-            return compaction_unavailable(
-                operation,
-                "the complete history is inside the newest-three-turn verbatim spine and exceeds the 100,000 estimated-token uncompacted carry limit",
-                match operation {
-                    CarryOverCompactionOperation::AgentSwitch => {
-                        "Continue with the current agent or start a new chat."
-                    }
-                    CarryOverCompactionOperation::FreshStart => "Start a new chat to continue.",
-                },
-            );
-        }
-        RecentTurnsUnprojectable => "the protected recent history could not be projected".into(),
-        PromptExceedsWindow => "the compaction prompt does not fit the configured window".into(),
-    };
-    compaction_unavailable(operation, &reason, DEFAULT_ADVICE)
 }
 
 fn did_not_start(operation: CarryOverCompactionOperation) -> &'static str {

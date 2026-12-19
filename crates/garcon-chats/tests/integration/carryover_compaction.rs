@@ -22,26 +22,23 @@ use garcon_chats::{
         prepared_store::{PreparedCarryover, PreparedCarryoverStore, TakePreparedCarryover},
     },
     token_fitting::{
-        carryover::{
-            CarryoverAssessment, CompactionDestination, CompactionPromptFit,
-            CompactionPromptUnavailableReason,
-        },
+        carryover::{CarryoverAssessment, CompactionDestination, CompactionPrompt},
         client::{TokenFitting, TokenFittingError},
     },
 };
 use garcon_contract::{
     chat_id::ChatId,
     chat_modes::ThinkingMode,
-    chat_types::ChatMessage,
+    chat_types::{AssistantMessage, ChatMessage},
     error_codes::ErrorCode,
     settings::{GenerationSelectionUiSettings, normalize_agent_switch_compaction_ui_settings},
-    transcript_seed::CarriedContext,
+    transcript_seed::{CarriedContext, RecentTranscript},
 };
 use garcon_interface::{
     domain_error::{DomainError, as_domain_error},
     model_discovery_error::ModelDiscoveryUnavailableError,
 };
-use garcon_js::{Number, json};
+use garcon_js::json;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -75,40 +72,30 @@ impl TokenFitting for Fitting {
         window: f64,
         maximum: Option<f64>,
         _: Option<&CancellationToken>,
-    ) -> Result<CompactionPromptFit, TokenFittingError> {
+    ) -> Result<Option<CompactionPrompt>, TokenFittingError> {
         self.calls.borrow_mut().push(json!([
             "fit",
             window as u32,
             maximum.map(|budget| budget as u32)
         ]));
-        Ok(if maximum.is_some() && !self.can_reduce {
-            CompactionPromptFit::Unavailable {
-                reason: CompactionPromptUnavailableReason::PromptExceedsWindow,
+        if maximum.is_some() && !self.can_reduce {
+            return Ok(None);
+        }
+        let messages = [ChatMessage::Assistant(AssistantMessage {
+            timestamp: "2026-01-01T00:00:00Z".into(),
+            content: "recent".into(),
+            questions: None,
+        })];
+        Ok(Some(CompactionPrompt {
+            prompt: if maximum.is_some() {
+                "reduced"
+            } else {
+                "first"
             }
-        } else {
-            CompactionPromptFit::Fitted {
-                prompt: if maximum.is_some() {
-                    "reduced"
-                } else {
-                    "first"
-                }
-                .into(),
-                entry_budget_tokens: Number(maximum.unwrap_or(101.0)),
-            }
-        })
-    }
-
-    async fn project_compacted_carryover(
-        &self,
-        _: Arc<Vec<ChatMessage>>,
-        summary: String,
-        _: Option<&CancellationToken>,
-    ) -> Result<CarriedContext, TokenFittingError> {
-        self.calls.borrow_mut().push(json!(["project", summary]));
-        Ok(CarriedContext {
-            prefix: format!("carry {summary}"),
-            summary_truncated: None,
-        })
+            .into(),
+            entry_budget_tokens: maximum.unwrap_or(101.0),
+            recent: RecentTranscript::project(&messages, 1_000).unwrap(),
+        }))
     }
 }
 

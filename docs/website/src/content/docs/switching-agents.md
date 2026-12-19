@@ -15,11 +15,11 @@ Switch agents when you want one agent to pick up where another left off. Garcon 
 
 ## Switch in a long chat
 
-Garcon skips summarization when the complete history it can carry fits within **100,000 estimated tokens**. Longer histories require successful compaction. Garcon summarizes older context and preserves the most recent turns.
+Garcon skips summarization when the complete history it can carry fits within **100,000 estimated tokens**. Longer histories require successful compaction. Garcon keeps up to three recent turns alongside the summary. When a single turn is too large, Garcon summarizes the available history and keeps a shorter excerpt that prioritizes your latest request and recent results. The full transcript stays in the chat.
 
 In **Settings > Server > Automation**, turn on **Enable agent switch compaction**. Choose a **Compaction model** that can process the project content and select a **Compaction model context window** the model supports (200,000, 500,000 or 1,000,000 tokens). Garcon uses up to 75% of that window for input, leaving room for the response and provider overhead.
 
-If compaction fails, the switch stops. Check that the compaction model is available and its context window is large enough. If the newest three turns alone exceed the carryover limit, continue with the current agent or start a new chat with a shorter brief.
+If compaction fails, Garcon leaves the new session unstarted. Check that the compaction model is available. If the summary request exceeds its context window, shorten your next instruction or choose a larger window supported by the model. If you already selected a new agent, that selection stays in place.
 
 ## Choose how to continue
 

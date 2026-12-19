@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use garcon_base::task_worker::{TaskWorker, TaskWorkerResult};
-use garcon_contract::{chat_types::ChatMessage, transcript_seed::CarriedContext};
+use garcon_contract::chat_types::ChatMessage;
 use garcon_ledger::codec::StoredLedgerRow;
 use tokio_util::sync::CancellationToken;
 
@@ -12,7 +12,7 @@ use crate::{
 };
 
 use super::{
-    carryover::{CarryoverAssessment, CompactionDestination, CompactionPromptFit},
+    carryover::{CarryoverAssessment, CompactionDestination, CompactionPrompt},
     tasks::{TokenFittingJob, TokenFittingResult, TokenFittingTask, run_token_fitting_task},
 };
 
@@ -33,14 +33,7 @@ pub trait TokenFitting {
         context_window_tokens: f64,
         maximum_entry_budget_tokens: Option<f64>,
         signal: Option<&CancellationToken>,
-    ) -> Result<CompactionPromptFit, TokenFittingError>;
-
-    async fn project_compacted_carryover(
-        &self,
-        messages: Arc<Vec<ChatMessage>>,
-        summary: String,
-        signal: Option<&CancellationToken>,
-    ) -> Result<CarriedContext, TokenFittingError>;
+    ) -> Result<Option<CompactionPrompt>, TokenFittingError>;
 }
 
 pub struct TokenFittingWorker {
@@ -108,7 +101,7 @@ impl TokenFitting for TokenFittingWorker {
         context_window_tokens: f64,
         maximum_entry_budget_tokens: Option<f64>,
         signal: Option<&CancellationToken>,
-    ) -> Result<CompactionPromptFit, TokenFittingError> {
+    ) -> Result<Option<CompactionPrompt>, TokenFittingError> {
         let task = TokenFittingTask::FitCompactionPrompt {
             destination,
             context_window_tokens,
@@ -116,19 +109,6 @@ impl TokenFitting for TokenFittingWorker {
         };
         match self.run(task, messages, signal).await? {
             TokenFittingResult::Prompt(prompt) => Ok(prompt),
-            _ => Err("Token fitting worker sent an invalid event".into()),
-        }
-    }
-
-    async fn project_compacted_carryover(
-        &self,
-        messages: Arc<Vec<ChatMessage>>,
-        summary: String,
-        signal: Option<&CancellationToken>,
-    ) -> Result<CarriedContext, TokenFittingError> {
-        let task = TokenFittingTask::ProjectCompactedCarryover { summary };
-        match self.run(task, messages, signal).await? {
-            TokenFittingResult::Context(context) => Ok(context),
             _ => Err("Token fitting worker sent an invalid event".into()),
         }
     }
