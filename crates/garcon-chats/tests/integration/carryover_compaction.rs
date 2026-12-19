@@ -23,8 +23,7 @@ use garcon_chats::{
     },
     token_fitting::{
         carryover::{
-            CarryoverAssessment, CompactionDestination, CompactionPromptFit,
-            CompactionPromptUnavailableReason,
+            CarryoverAssessment, CompactionBudget, CompactionDestination, CompactionPrompt,
         },
         client::{TokenFitting, TokenFittingError},
     },
@@ -32,16 +31,16 @@ use garcon_chats::{
 use garcon_contract::{
     chat_id::ChatId,
     chat_modes::ThinkingMode,
-    chat_types::ChatMessage,
+    chat_types::{AssistantMessage, ChatMessage},
     error_codes::ErrorCode,
     settings::{GenerationSelectionUiSettings, normalize_agent_switch_compaction_ui_settings},
-    transcript_seed::CarriedContext,
+    transcript_seed::{CarriedContext, RecentTranscript},
 };
 use garcon_interface::{
     domain_error::{DomainError, as_domain_error},
     model_discovery_error::ModelDiscoveryUnavailableError,
 };
-use garcon_js::{Number, json};
+use garcon_js::json;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -73,42 +72,33 @@ impl TokenFitting for Fitting {
         _: Arc<Vec<ChatMessage>>,
         _: CompactionDestination,
         window: f64,
-        maximum: Option<f64>,
+        budget: CompactionBudget,
         _: Option<&CancellationToken>,
-    ) -> Result<CompactionPromptFit, TokenFittingError> {
+    ) -> Result<Option<CompactionPrompt>, TokenFittingError> {
+        let maximum = budget.maximum_entry_tokens();
         self.calls.borrow_mut().push(json!([
             "fit",
             window as u32,
             maximum.map(|budget| budget as u32)
         ]));
-        Ok(if maximum.is_some() && !self.can_reduce {
-            CompactionPromptFit::Unavailable {
-                reason: CompactionPromptUnavailableReason::PromptExceedsWindow,
+        if maximum.is_some() && !self.can_reduce {
+            return Ok(None);
+        }
+        let messages = [ChatMessage::Assistant(AssistantMessage {
+            timestamp: "2026-01-01T00:00:00Z".into(),
+            content: "recent".into(),
+            questions: None,
+        })];
+        Ok(Some(CompactionPrompt {
+            prompt: match budget {
+                CompactionBudget::Initial => "first",
+                CompactionBudget::ReducedHistory(_) => "reduced",
+                CompactionBudget::ShorterSummary => "shorter summary",
             }
-        } else {
-            CompactionPromptFit::Fitted {
-                prompt: if maximum.is_some() {
-                    "reduced"
-                } else {
-                    "first"
-                }
-                .into(),
-                entry_budget_tokens: Number(maximum.unwrap_or(101.0)),
-            }
-        })
-    }
-
-    async fn project_compacted_carryover(
-        &self,
-        _: Arc<Vec<ChatMessage>>,
-        summary: String,
-        _: Option<&CancellationToken>,
-    ) -> Result<CarriedContext, TokenFittingError> {
-        self.calls.borrow_mut().push(json!(["project", summary]));
-        Ok(CarriedContext {
-            prefix: format!("carry {summary}"),
-            summary_truncated: None,
-        })
+            .into(),
+            entry_budget_tokens: maximum.unwrap_or(101.0),
+            recent: RecentTranscript::complete(&messages, 1_000).unwrap(),
+        }))
     }
 }
 
@@ -199,7 +189,7 @@ impl CarryOverCompactionAgents for Agents {
 }
 
 #[tokio::test]
-async fn compaction_progress_permission_gate_and_retry_trace_match_bun() {
+async fn compaction_progress_permission_gate_and_retry_trace() {
     tokio::task::LocalSet::new()
         .run_until(check_compaction_trace())
         .await;
@@ -211,10 +201,14 @@ async fn check_compaction_trace() {
         "/tests/fixtures/carryover-compaction.json"
     )))
     .unwrap();
+    let oversized = format!("<summary>{}</summary>", "x".repeat(65_537));
+    let escaped = format!("<summary>{}</summary>", "&".repeat(50_000));
+    let oversized_replies = [oversized.as_str(), escaped.as_str()];
     for probe in oracle {
         let name = probe["name"].as_str().unwrap().to_owned();
         let calls: Calls = Rc::default();
         let replies: &[&str] = match name.as_str() {
+            "oversized" => &oversized_replies,
             "retry" => &[
                 "unframed summary",
                 "\u{feff}<summary>Objective & next step\nKeep spacing</summary>\u{00a0}",
