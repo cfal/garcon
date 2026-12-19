@@ -1,5 +1,6 @@
 use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
+use garcon_base::panic_containment::test_fault;
 use garcon_js::SystemClock;
 use rusqlite::Connection;
 use tokio::{
@@ -13,14 +14,15 @@ use crate::{
     rows::HistoricalSearchMessageRow,
     schema::{
         ChunkBodyEncoder, DeleteStaleRows, InsertRowsBatch, PlanChatSync,
-        SEARCH_INGEST_TXN_MAX_BYTES, SEARCH_INGEST_TXN_MAX_ROWS, SearchSchemaError,
-        SearchSchemaResult, SearchSyncPlan, close_search_database, delete_chat_batch,
-        delete_stale_rows_batch, finish_chat_sync, insert_rows_batch_with, is_search_error_code,
-        list_chat_states, mark_chat_failed, open_or_create_search_database, plan_chat_sync,
+        SEARCH_INGEST_TXN_MAX_BYTES, SEARCH_INGEST_TXN_MAX_ROWS, SearchChatState,
+        SearchSchemaError, SearchSchemaResult, SearchSyncPlan, close_search_database,
+        delete_chat_batch, delete_stale_rows_batch, finish_chat_sync, insert_rows_batch_with,
+        is_search_error_code, mark_chat_failed, open_or_create_search_database, plan_chat_sync,
         run_idle_maintenance, status_counts, try_wal_truncate,
     },
     worker_protocol::{
-        IndexerEvent, IndexerRequest, WorkerFailure, valid_indexer_event, valid_indexer_request,
+        IndexerEvent, IndexerRequest, MAX_FRAME_BYTES, MAX_ROWS_PER_FRAME, WorkerFailure,
+        json_byte_len, valid_indexer_event, valid_indexer_request,
     },
     worker_supervisor::{CHANNEL_CAPACITY, Command, Reply, SearchWorker, WorkerError, WorkerSlot},
 };
@@ -302,6 +304,18 @@ async fn apply_rows(
     Ok(())
 }
 
+fn chat_state_page(
+    db: &Connection,
+    after: Option<&str>,
+    budget: usize,
+) -> SearchSchemaResult<(Vec<SearchChatState>, bool)> {
+    let mut bytes = 1;
+    crate::schema::chat_state_page(db, after, MAX_ROWS_PER_FRAME, |state| {
+        bytes += 1 + json_byte_len(state).map_err(|_| SearchSchemaError::InvalidRow)?;
+        Ok(bytes <= budget)
+    })
+}
+
 async fn process(
     state: &RefCell<Indexer>,
     request_id: u64,
@@ -328,9 +342,33 @@ async fn process(
                 recreated: opened.recreated,
             })
         }
-        ChatStates => {
-            let states = list_chat_states(state.borrow().db()?).map_err(schema_failure)?;
-            Ok(IndexerEvent::ChatStates { states })
+        ChatStates(cursor) => {
+            if let Some(cursor) = &cursor {
+                let scope = {
+                    let index = state.borrow();
+                    let db = index.db_in(cursor.generation)?;
+                    test_fault::Scope::new(|| db.path().map(std::ffi::OsString::from))
+                };
+                if test_fault::reach_scoped(crate::fault_points::STATE_CONTINUATION, &scope).await
+                    == test_fault::Reached::Fail
+                {
+                    return Err(unavailable());
+                }
+            }
+            let (states, more) = pay_duty(state, generation, |db| {
+                chat_state_page(
+                    db,
+                    cursor.as_ref().map(|cursor| cursor.after.as_str()),
+                    MAX_FRAME_BYTES,
+                )
+            })
+            .await?;
+            state.borrow().db_in(generation)?;
+            Ok(IndexerEvent::ChatStates {
+                states,
+                generation,
+                more,
+            })
         }
         SyncBegin {
             mode,

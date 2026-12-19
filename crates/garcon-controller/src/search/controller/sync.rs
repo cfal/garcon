@@ -93,6 +93,7 @@ impl TranscriptSearchController {
     }
 
     pub(super) fn track_resync(&self) -> Option<Tail> {
+        let signal = self.enabled_token()?;
         let controller = self.weak.upgrade()?;
         let (tail, done) = Tail::new();
         let previous = self.state.borrow_mut().resync_tail.replace(tail.clone());
@@ -100,7 +101,7 @@ impl TranscriptSearchController {
             if let Some(previous) = previous {
                 previous.wait().await;
             }
-            if let Err(error) = controller.resync_all().await {
+            if let Err(error) = controller.resync_all(signal).await {
                 controller.warn_catalog_failure("synchronization", error.as_ref());
             }
             drop(done);
@@ -237,12 +238,13 @@ impl TranscriptSearchController {
         Ok(Some(watermark))
     }
 
-    async fn resync_all(self: &Rc<Self>) -> ExecutorResult<()> {
-        if !self.enabled() {
-            return Ok(());
-        }
+    async fn resync_all(self: &Rc<Self>, signal: CancellationToken) -> ExecutorResult<()> {
         let started = Instant::now();
-        let states = match self.deps.service.chat_states().await {
+        let scan = tokio::select! { biased;
+            () = signal.cancelled() => return Ok(()),
+            result = self.deps.service.scan_chat_states() => result,
+        };
+        let (states, index) = match scan {
             Ok(states) => states,
             Err(error) => {
                 self.deps
@@ -251,6 +253,19 @@ impl TranscriptSearchController {
                 return Err(error.into());
             }
         };
+        let current_scan = {
+            let signal = signal.clone();
+            let service = Rc::downgrade(&self.deps.service);
+            move || {
+                !signal.is_cancelled()
+                    && service
+                        .upgrade()
+                        .is_some_and(|service| index.current(&service))
+            }
+        };
+        if !current_scan() {
+            return Ok(());
+        }
         let by_id: HashMap<_, _> = states
             .iter()
             .map(|state| (state.chat_id.as_str(), state))
@@ -268,7 +283,7 @@ impl TranscriptSearchController {
         let (mut current, mut jobs, mut deletions, mut failures) = (0, 0, 0, 0);
         let result = async {
             for (chat_id, key) in chat_ids.iter() {
-                if !self.enabled() {
+                if !current_scan() {
                     return Ok(false);
                 }
                 let Ok(key) = key else {
@@ -277,6 +292,9 @@ impl TranscriptSearchController {
                     continue;
                 };
                 let snapshot = self.catalog_snapshot(chat_id, key, "resync").await;
+                if !current_scan() {
+                    return Ok(false);
+                }
                 if let Ok(Some(snapshot)) = &snapshot
                     && self.key_is_current(chat_id, key)
                 {
@@ -296,12 +314,19 @@ impl TranscriptSearchController {
                     } else {
                         jobs += 1;
                         let key = key.clone();
+                        let admitted = current_scan.clone();
                         let run =
                             self.schedule(chat_id, "resync", move |controller, id| async move {
+                                if !admitted() {
+                                    return Ok(());
+                                }
                                 controller.sync_current_chat(&id, &key).await
                             });
                         if let Some(run) = run {
                             run.wait().await;
+                            if !current_scan() {
+                                return Ok(false);
+                            }
                         }
                     }
                 } else {
@@ -311,6 +336,9 @@ impl TranscriptSearchController {
                 snapshot?;
             }
             for state in &states {
+                if !current_scan() {
+                    return Ok(false);
+                }
                 let id = &state.chat_id;
                 if registry.contains(id) || (self.deps.has_chat)(id) {
                     continue;
@@ -321,9 +349,15 @@ impl TranscriptSearchController {
                     admissions.fenced.remove(id);
                 }
                 deletions += 1;
-                let run = self.schedule(id, "prune", |controller, id| async move {
-                    if !(controller.deps.has_chat)(&id) {
-                        controller.deps.service.delete_chat(id).await?;
+                let admitted = current_scan.clone();
+                let run = self.schedule(id, "prune", move |controller, id| async move {
+                    if admitted() && !(controller.deps.has_chat)(&id) {
+                        let has_chat = controller.deps.has_chat.clone();
+                        controller
+                            .deps
+                            .service
+                            .prune_chat(id, Rc::new(move |id| admitted() && !has_chat(id)))
+                            .await?;
                     }
                     Ok(())
                 });
@@ -331,9 +365,10 @@ impl TranscriptSearchController {
                     run.wait().await;
                 }
             }
-            if self.enabled() {
-                scope.complete()?;
+            if !current_scan() {
+                return Ok(false);
             }
+            scope.complete()?;
             Ok::<_, Box<dyn Error>>(true)
         }
         .await;
@@ -342,7 +377,12 @@ impl TranscriptSearchController {
                 scope.fail(&resync_failure_code(error.as_ref()));
                 Err(error)
             }
-            Ok(false) => Ok(()),
+            Ok(false) => {
+                if !signal.is_cancelled() && self.enabled_token().as_ref() == Some(&signal) {
+                    scope.fail(&resync_failure_code(&SearchServiceError::Unavailable));
+                }
+                Ok(())
+            }
             Ok(true) => {
                 self.deps.logger.info(
                     "Transcript search resync complete",
