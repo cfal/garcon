@@ -4,7 +4,7 @@ use garcon_contract::{
         AgentTurnCommandResponse, CommandAcceptedResponse, ForkChatCommandRequest,
         ForkChatResponse, ForkRunCommandRequest, ForkRunCommandResponse,
         PermissionDecisionCommandRequest, StartChatCommandRequest, StartChatCommandResponse,
-        SteerCommandRequest,
+        SteerAcknowledgement, SteerCommandRequest,
     },
     chat_parentage::ChatLineageKind,
 };
@@ -79,7 +79,7 @@ impl GarconClient {
         &self,
         request: &SteerCommandRequest,
         signal: Option<&CancellationToken>,
-    ) -> Result<AgentTurnCommandResponse, GarconClientError> {
+    ) -> Result<(AgentTurnCommandResponse, Option<SteerAcknowledgement>), GarconClientError> {
         let submit = CorrelatedSubmission {
             route: "/api/v1/chats/steer",
             timeout: Some(REQUEST_TIMEOUT),
@@ -94,7 +94,14 @@ impl GarconClient {
                 &request.client_request_id,
                 &request.chat_id,
             )?;
-            Ok(response)
+            let acknowledgement = value
+                .get("steerAcknowledgement")
+                .map(garcon_contract::strict_json::decode)
+                .transpose()
+                .map_err(|_| {
+                    submission_error("server returned an invalid steering acknowledgement")
+                })?;
+            Ok((response, acknowledgement))
         })
         .await
     }

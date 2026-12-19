@@ -4,6 +4,7 @@ use garcon_cli::output::{
     terminal::{terminal_body, terminal_line},
     text_table::format_text_table,
 };
+use garcon_contract::chat_command_contracts::SteerAcknowledgement;
 use serde_json::json;
 
 #[test]
@@ -53,7 +54,11 @@ fn writes_the_stable_turn_delivery_and_stop_blocks() {
         .sent(chat_id, AsyncDelivery::NewTurn, "turn-2")
         .unwrap();
     output
-        .sent(chat_id, AsyncDelivery::Steer, "turn-active")
+        .sent(
+            chat_id,
+            AsyncDelivery::Steer(Some(SteerAcknowledgement::Submitted)),
+            "turn-active",
+        )
         .unwrap();
     output
         .stopped(chat_id, ConfirmedStopOutcome::InterruptRequested)
@@ -67,6 +72,7 @@ fn writes_the_stable_turn_delivery_and_stop_blocks() {
             "chat id: 1785337200123456\nturn id: turn-1\nFirst\n\nSecond\n",
             "chat id: 1785337200123456\ndelivery: new-turn\nturn id: turn-2\n",
             "chat id: 1785337200123456\ndelivery: steer\nturn id: turn-active\n",
+            "steering submitted, agent receipt unconfirmed\n",
             "chat id: 1785337200123456\nstop: interrupt-requested\n",
             "chat id: 1785337200123456\nstop: already-idle\n",
         )
