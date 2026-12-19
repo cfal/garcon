@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::token_fitting::{
     budget::{COMPACTION_QUERY_ATTEMPTS, reduced_compaction_entry_budget},
-    carryover::{CarryoverAssessment, CompactionBudget, CompactionDestination},
+    carryover::{CarryoverAssessment, CompactionBudget, CompactionDestination, CompactionPrompt},
     client::TokenFitting,
 };
 
@@ -254,68 +254,71 @@ impl CarryOverCompactionService {
                 }
             }
             let entry_budget_tokens = fitted.entry_budget_tokens;
-            let result = async {
-                let raw = self
-                    .deps
-                    .agents
-                    .run_single_query_with_session_loss_retry(
-                        &fitted.prompt,
-                        &selection,
-                        u64::try_from(CARRYOVER_COMPACTION_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
-                        input.signal,
-                    )
-                    .await
-                    .map_err(|error| ("provider-query", error))?;
-                let outcome = tokio::task::spawn_blocking(move || {
-                    let summary = validate_compaction_summary(&raw)?;
-                    let context = fitted
-                        .recent
-                        .with_summary(summary)
-                        .ok_or(CompactionSummaryError::ExceedsCarryover)?;
-                    Ok(CarryOverOutcome::Compacted {
-                        context,
-                        summary: summary.to_owned(),
-                    })
-                })
-                .await
-                .map_err(|error| ("summary-worker", Box::new(error) as Box<dyn Error>))?
-                .map_err(|error: CompactionSummaryError| {
-                    ("summary-validation", Box::new(error) as Box<dyn Error>)
-                })?;
-                Ok(outcome)
-            }
-            .await;
+            let result = self.query_summary(fitted, &selection, input.signal).await;
             check_signal(input.signal)?;
-            match result {
+            let (stage, error) = match result {
                 Ok(outcome) => return Ok(outcome),
-                Err((stage, error)) => {
-                    log_failure(
-                        input,
-                        Some((&selection, attempt + 1)),
-                        stage,
-                        error.as_ref(),
-                    );
-                    let summary_error = error.downcast_ref::<CompactionSummaryError>();
-                    budget = match summary_error {
-                        Some(
-                            CompactionSummaryError::TooLarge
-                            | CompactionSummaryError::ExceedsCarryover,
-                        ) => CompactionBudget::ShorterSummary,
-                        _ => CompactionBudget::ReducedHistory(reduced_compaction_entry_budget(
-                            entry_budget_tokens,
-                        )),
-                    };
-                    last_failure = if is_timeout_error(error.as_ref()) {
-                        Cow::Borrowed("The operation timed out.")
-                    } else {
-                        summary_error.map_or(Cow::Borrowed(QUERY_FAILURE), |summary| {
-                            Cow::Owned(summary.to_string())
-                        })
-                    };
-                }
-            }
+                Err(failure) => failure,
+            };
+            log_failure(
+                input,
+                Some((&selection, attempt + 1)),
+                stage,
+                error.as_ref(),
+            );
+            let summary_error = error.downcast_ref::<CompactionSummaryError>();
+            budget = match summary_error {
+                Some(
+                    CompactionSummaryError::TooLarge | CompactionSummaryError::ExceedsCarryover,
+                ) => CompactionBudget::ShorterSummary,
+                _ => CompactionBudget::ReducedHistory(reduced_compaction_entry_budget(
+                    entry_budget_tokens,
+                )),
+            };
+            last_failure = if is_timeout_error(error.as_ref()) {
+                Cow::Borrowed("The operation timed out.")
+            } else if let Some(summary_error) = summary_error {
+                Cow::Owned(summary_error.to_string())
+            } else {
+                Cow::Borrowed(QUERY_FAILURE)
+            };
         }
         Err(compaction_failed(input.operation, &last_failure).into())
+    }
+
+    async fn query_summary(
+        &self,
+        fitted: CompactionPrompt,
+        selection: &CompactionSelection,
+        signal: Option<&CancellationToken>,
+    ) -> Result<CarryOverOutcome, (&'static str, Box<dyn Error>)> {
+        let raw = self
+            .deps
+            .agents
+            .run_single_query_with_session_loss_retry(
+                &fitted.prompt,
+                selection,
+                u64::try_from(CARRYOVER_COMPACTION_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
+                signal,
+            )
+            .await
+            .map_err(|error| ("provider-query", error))?;
+        tokio::task::spawn_blocking(move || {
+            let summary = validate_compaction_summary(&raw)?;
+            let context = fitted
+                .recent
+                .with_summary(summary)
+                .ok_or(CompactionSummaryError::ExceedsCarryover)?;
+            Ok(CarryOverOutcome::Compacted {
+                context,
+                summary: summary.to_owned(),
+            })
+        })
+        .await
+        .map_err(|error| ("summary-worker", Box::new(error) as Box<dyn Error>))?
+        .map_err(|error: CompactionSummaryError| {
+            ("summary-validation", Box::new(error) as Box<dyn Error>)
+        })
     }
 }
 

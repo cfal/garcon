@@ -5,9 +5,8 @@ use garcon_contract::{
     },
     transcript_seed::{
         CARRYOVER_INJECTION_MAX_CHARS, CarriedContext, CarriedContextBudgetTooSmall,
-        CostedCarriedContext, ProjectionCostBudget, RECENT_TURNS_VERBATIM, RecentTranscript,
-        create_carryover_transcript, create_compaction_history, is_projectable_message,
-        is_publication_gap_message,
+        ProjectionCostBudget, RECENT_TURNS_VERBATIM, RecentTranscript, create_carryover_transcript,
+        create_compaction_history, is_projectable_message, is_publication_gap_message,
     },
 };
 use serde::Serialize;
@@ -48,14 +47,14 @@ impl CompactionBudget {
     pub fn maximum_entry_tokens(self) -> Option<f64> {
         match self {
             Self::ReducedHistory(maximum) => Some(maximum),
-            _ => None,
+            Self::Initial | Self::ShorterSummary => None,
         }
     }
 
     fn summary_target(self) -> usize {
         match self {
             Self::ShorterSummary => 4_000,
-            _ => 8_000,
+            Self::Initial | Self::ReducedHistory(_) => 8_000,
         }
     }
 }
@@ -84,11 +83,6 @@ pub fn assess_carryover(
     } else {
         Ok(CarryoverAssessment::NeedsCompaction)
     }
-}
-
-struct FittedCompactionPrompt {
-    older_history: CostedCarriedContext,
-    prompt: String,
 }
 
 pub fn fit_compaction_prompt(input: CompactionPromptInput<'_>) -> Option<CompactionPrompt> {
@@ -162,24 +156,21 @@ fn fit_history(
             minimum_entry_budget_tokens: Some(1.0),
         },
         |entry_budget| {
-            let older_history = create_compaction_history(
+            let history = create_compaction_history(
                 older.unwrap_or(input.messages),
                 ProjectionCostBudget {
                     maximum_cost: entry_budget,
                     cost: &|text| estimate_handoff_tokens(text) as f64,
                 },
             )?;
-            let prompt = prompt(&older_history.context.prefix);
-            Some(FittedCompactionPrompt {
-                older_history,
-                prompt,
-            })
+            Some((prompt(&history.context.prefix), history.admission_cost.0))
         },
-        |value| &value.prompt,
-        |value| Some(value.older_history.admission_cost.0),
+        |(prompt, _)| prompt,
+        |(_, admission_cost)| Some(*admission_cost),
     )?;
+    let (prompt, _) = fitted.value;
     Some(CompactionPrompt {
-        prompt: fitted.value.prompt,
+        prompt,
         entry_budget_tokens: fitted.entry_budget_tokens,
         recent,
     })
@@ -191,54 +182,47 @@ fn build_compaction_prompt(
     destination: &CompactionDestination,
     summary_target: usize,
 ) -> String {
-    let mut lines = vec![
-        "Summarize the prior conversation below so another coding agent can continue the work."
-            .into(),
-        format!(
-            "It will be continued by {} using {}.",
-            destination.agent_id, destination.model
-        ),
-    ];
-    if let Some(prompt) = destination
-        .prompt
-        .as_ref()
-        .filter(|prompt| !prompt.is_empty())
-    {
-        lines.push(format!("Their next instruction is: {prompt}"));
-    }
-    lines.push("Bias the summary toward what that instruction needs.".into());
-    if recent_context.is_some() {
-        lines.push("Use older history and recent context to determine the current state. Recent context accompanies the summary, so avoid repeating it in detail.".into());
-    } else {
-        lines.push("Summarize the entire supplied history, including the newest turn. Only a bounded excerpt will accompany the summary.".into());
-    }
-    lines.push(format!(
-        "Keep the summary under {summary_target} characters."
-    ));
-    lines.extend(
-        [
-            "Recent completions, user corrections, and blockers supersede older plans.",
-            "Preserve relevant paths and identifiers, uncommitted changes, and pending operations.",
-            "Separate verified test results from unverified work. Flag gaps in the evidence.",
-            "",
-            "Reply with a single <summary> element containing these sections in order:",
-            "the original objective, decisions and constraints already established, files changed,",
-            "the current state of the work, and the immediate next step.",
-            "Do not include a <carried-context> element and do not repeat the transcript verbatim.",
-            "",
-            "<older-history>",
-            older_history,
-            "</older-history>",
-        ]
-        .into_iter()
-        .map(str::to_owned),
+    let target = format!(
+        "It will be continued by {} using {}.",
+        destination.agent_id, destination.model
     );
+    let instruction = destination
+        .prompt
+        .as_deref()
+        .filter(|prompt| !prompt.is_empty())
+        .map(|prompt| format!("Their next instruction is: {prompt}"));
+    let scope = if recent_context.is_some() {
+        "Use older history and recent context to determine the current state. Recent context accompanies the summary, so avoid repeating it in detail."
+    } else {
+        "Summarize the entire supplied history, including the newest turn. Only a bounded excerpt will accompany the summary."
+    };
+    let limit = format!("Keep the summary under {summary_target} characters.");
+    let mut lines = vec![
+        "Summarize the prior conversation below so another coding agent can continue the work.",
+        &target,
+    ];
+    if let Some(instruction) = instruction.as_deref() {
+        lines.push(instruction);
+    }
+    lines.extend([
+        "Bias the summary toward what that instruction needs.",
+        scope,
+        &limit,
+        "Recent completions, user corrections, and blockers supersede older plans.",
+        "Preserve relevant paths and identifiers, uncommitted changes, and pending operations.",
+        "Separate verified test results from unverified work. Flag gaps in the evidence.",
+        "",
+        "Reply with a single <summary> element containing these sections in order:",
+        "the original objective, decisions and constraints already established, files changed,",
+        "the current state of the work, and the immediate next step.",
+        "Do not include a <carried-context> element and do not repeat the transcript verbatim.",
+        "",
+        "<older-history>",
+        older_history,
+        "</older-history>",
+    ]);
     if let Some(recent) = recent_context {
-        lines.extend(
-            ["", "<recent-context>", recent, "</recent-context>"]
-                .into_iter()
-                .map(str::to_owned),
-        );
+        lines.extend(["", "<recent-context>", recent, "</recent-context>"]);
     }
     lines.join("\n")
 }
