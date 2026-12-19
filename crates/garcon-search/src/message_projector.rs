@@ -92,11 +92,11 @@ fn enum_text(value: impl Serialize) -> String {
 
 fn fx_vision_text(
     image_ids: impl IntoIterator<Item = Number>,
-    paths: &Option<Vec<String>>,
+    paths: Option<&[String]>,
     focus: &str,
     budget: &mut ExtractionBudget,
 ) -> String {
-    let paths = budget.nested(|nested| nested.optional_strings(paths.as_deref(), 0));
+    let paths = budget.nested(|nested| nested.optional_strings(paths, 0));
     budget.join(
         image_ids
             .into_iter()
@@ -194,7 +194,12 @@ fn tool_text(message: &ToolUseChatMessage, budget: &mut ExtractionBudget) -> Str
             paths,
             focus,
             ..
-        } => fx_vision_text(image_ids.iter().flatten().copied(), paths, focus, budget),
+        } => fx_vision_text(
+            image_ids.iter().flatten().copied(),
+            paths.as_deref(),
+            focus,
+            budget,
+        ),
         FxInstallSkill { source, skill, .. } => budget.join([source, maybe(skill)]),
         Exec { language, code, .. } => budget.join([language, code]),
         Wait {
@@ -410,11 +415,8 @@ mod tests {
         let mut stringified = 0;
         let ids = std::iter::repeat_n(Number(1.0), 100_000).inspect(|_| stringified += 1);
         let mut budget = ExtractionBudget::new(MAX_TOOL_INPUT_CHARS, MAX_RECURSIVE_NODES);
-        let text = fx_vision_text(ids, &None, "focus", &mut budget);
-        let expected = std::iter::repeat_n("1", 8_000)
-            .collect::<Vec<_>>()
-            .join(" ")
-            + " ";
+        let text = fx_vision_text(ids, None, "focus", &mut budget);
+        let expected = "1 ".repeat(8_000);
         assert_eq!(stringified, 8_001);
         assert_eq!(text, expected);
         assert_eq!(garcon_js::utf16::len(&text), MAX_TOOL_INPUT_CHARS);

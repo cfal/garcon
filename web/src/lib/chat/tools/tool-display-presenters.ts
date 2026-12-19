@@ -70,19 +70,19 @@ function formatToolReport(content: unknown, formatBody: (body: ToolPayload) => s
 	return text && text !== details ? `${text}\n\n${details}` : details;
 }
 
+function plainResultItems(items: unknown): string {
+	if (!Array.isArray(items)) return '';
+	const parts = items.map(plainToolResultTextPart);
+	if (!parts.every(part => part !== null)) return '';
+	return parts.map(part => part.text).join('\n');
+}
+
 function reportedResultBody(content: ToolPayload): string {
 	const { raw, rawOutput, items } = content;
 	const text = typeof raw === 'string' ? raw : '';
 	if (rawOutput === undefined) {
 		if (text) return text;
-		if (Array.isArray(items)) {
-			const parts = items.map(plainToolResultTextPart);
-			if (parts.every(part => part !== null)) {
-				const body = parts.map(part => part.text).join('\n');
-				if (body) return body;
-			}
-		}
-		return extractContentString(content);
+		return plainResultItems(items) || extractContentString(content);
 	}
 	if (rawOutput && typeof rawOutput === 'object' && 'output' in rawOutput && typeof rawOutput.output === 'string') {
 		const { output, ...metadata } = rawOutput;

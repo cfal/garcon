@@ -32,9 +32,18 @@ function hasEmptyRequiredInput(tool: ToolUseChatMessage | undefined): boolean {
 		case 'fx-monitor-tool-use':
 			return (tool.action === 'start' && !tool.command) || (tool.action === 'stop' && !tool.id);
 		case 'fx-subagent-tool-use':
-			return (tool.action === 'message' && (!tool.agent || !tool.message))
-				|| (tool.action === 'close' && !tool.agent && !tool.agents?.length)
-				|| (['stop', 'approve', 'deny'].includes(tool.action) && !tool.agent);
+			switch (tool.action) {
+				case 'message':
+					return !tool.agent || !tool.message;
+				case 'close':
+					return !tool.agent && !tool.agents?.length;
+				case 'stop':
+				case 'approve':
+				case 'deny':
+					return !tool.agent;
+				default:
+					return false;
+			}
 		case 'fx-vision-tool-use':
 			return tool.focus === '' || (!tool.imageIds?.length && !tool.paths?.length);
 		case 'fx-install-skill-tool-use':
