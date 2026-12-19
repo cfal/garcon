@@ -53,7 +53,7 @@ ACP calls:
 | `session/fork` | Creates a native fork from the tip or from a completed turn selected by nested `_meta.jetbrains.air.fork.messageId`. |
 | `session/set_model` | Selects a model before a prompt when the request differs from the session's current model. |
 | `session/set_config_option` (`mode`) | Sets the mapped permission mode before every prompt and checks the mode in the reply. A missing or different mode stops the prompt. The agent can change its own mode, so a cached value is not confirmation. |
-| `session/prompt` | Text, plus inline base64 `image` blocks; `promptCapabilities.image` is true. |
+| `session/prompt` | Text, inline base64 `image` blocks, or both. Image-only prompts reach the model, but `session/load` can omit the entire input. |
 | `session/cancel` | A notification, per the ACP specification. The open prompt resolves with `stopReason: "cancelled"`, so Antigravity aborts cooperatively and keeps its process. Cursor keeps `process-restart`. |
 
 The prompt RPC determines the turn outcome. Closing stdout fails unanswered requests, but does not undo a final reply. Closing stderr alone has no effect on the turn. After transport loss, the next turn resumes the same native session on a new process and sends only its own input; Garcon does not retry the previous prompt.
@@ -84,7 +84,7 @@ Once the runtime starts preparing a steer, it holds the Garcon run open. If the 
 
 If the permission or question arrives after steering has started, agy's explicit refusal means that turn could not be steered. An embedded Garcon command reply can then use the normal hidden follow-up after the emitting turn settles. An unknown outcome still cannot trigger a follow-up.
 
-Garcon disables project path changes for Antigravity chats (`supportsProjectPathUpdate: false`). Older CLIs ran commands in the original directory even after `session/resume` received a new `cwd`. Google [reports a fix for shell commands on load and resume](https://antigravity.google/docs/changelog/?tab=cli#rel-cli-1.6.1). The scripted CLI pin does not impose a minimum version on executor installations.
+Garcon disables project path changes for Antigravity chats (`supportsProjectPathUpdate: false`). With a new `cwd` on `session/resume` or `session/load`, `agy` 1.6.0 ran shell commands in the original directory. Version 1.6.1 uses the requested directory. The scripted CLI pin does not impose a minimum version on executor installations.
 
 ### Message And Thought Text
 
