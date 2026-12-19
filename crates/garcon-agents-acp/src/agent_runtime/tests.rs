@@ -765,6 +765,8 @@ async fn publishes_permission_and_terminal_output_only_for_the_owning_session() 
         assert_eq!(run_id, "first");
         assert_eq!(text, "before permission no");
         assert!(!runtime.is_running("native-1"));
+        assert!(runtime.retains_session("chat-1", "native-1"));
+        assert!(!runtime.retains_session("chat-2", "native-1"));
         let late = decision
             .respond(PermissionDecisionPayload {
                 allow: true,
@@ -778,6 +780,7 @@ async fn publishes_permission_and_terminal_output_only_for_the_owning_session() 
             "ACP permission occurrence is no longer pending"
         );
         runtime.shutdown().await.unwrap();
+        assert!(!runtime.retains_session("chat-1", "native-1"));
     })
     .await;
 }
