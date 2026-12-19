@@ -34,6 +34,7 @@ const PUBLICATION_GAP_ELEMENT: &str = "    <publication-gap>Some earlier output 
 const CLOSING: &str = "  </transcript>\n</carried-context>\n\n";
 const SUMMARY_OPEN: &str = "    <summary>";
 const SUMMARY_CLOSE: &str = "</summary>";
+const SUMMARY_FRAME: usize = SUMMARY_OPEN.len() + SUMMARY_CLOSE.len() + 1;
 const LEGACY_SEED_MAX_CHARS: f64 = 12_000.0;
 const READ_LEVEL: usize = 2;
 const EDIT_LEVEL: usize = 3;
@@ -57,36 +58,55 @@ pub struct RecentTranscript {
 }
 
 impl RecentTranscript {
-    pub fn project<'a>(
+    pub fn complete<'a>(
         messages: impl IntoIterator<Item = &'a ChatMessage>,
         frame_budget: usize,
     ) -> Option<Self> {
-        let max_chars = frame_budget.checked_sub(SUMMARY_OPEN.len() + SUMMARY_CLOSE.len() + 1)?;
         let prepared = prepare_projection(messages, None)?;
-        let summary_offset = prepared.opening.len() + 1;
+        if utf16::len(&prepared.body) > frame_budget {
+            return None;
+        }
+        let prefix = prepared.full();
+        (utf16::len(&prefix) + SUMMARY_FRAME <= frame_budget).then_some(Self {
+            prefix,
+            summary_offset: prepared.opening.len() + 1,
+            truncated: false,
+        })
+    }
+
+    pub fn excerpt<'a>(
+        messages: impl IntoIterator<Item = &'a ChatMessage>,
+        frame_budget: usize,
+        tokens: ProjectionCostBudget<'_>,
+    ) -> Option<Self> {
+        let max_chars = frame_budget.checked_sub(SUMMARY_FRAME)?;
+        let ProjectionCostBudget { maximum_cost, cost } = tokens;
+        let prepared = prepare_projection(messages, None)?;
         let full = prepared.full();
-        let truncated = utf16::len(&full) > max_chars;
+        let truncated = utf16::len(&full) > max_chars || cost(&full) > maximum_cost;
         let prefix = if truncated {
-            let available = max_chars.checked_sub(utf16::len(&prepared.truncated_minimum()))?;
-            let (entries, _) =
-                prepared.select(available as f64, 0.0, &|text| (utf16::len(text) + 1) as f64);
+            let frame = prepared.truncated_minimum();
+            let available_chars = max_chars.checked_sub(utf16::len(&frame))?;
+            let available = (available_chars as f64).min(maximum_cost - cost(&frame));
+            let (entries, _) = prepared.select(available, 0.0, &|text| {
+                cost(&format!("\n{text}")).max((utf16::len(text) + 1) as f64)
+            });
+            if entries.is_empty() {
+                return None;
+            }
             prepared.truncated("", entries)
         } else {
             full
         };
         Some(Self {
             prefix,
-            summary_offset,
+            summary_offset: prepared.opening.len() + 1,
             truncated,
         })
     }
 
     pub fn prefix(&self) -> &str {
         &self.prefix
-    }
-
-    pub fn truncated(&self) -> bool {
-        self.truncated
     }
 
     pub fn with_summary(self, summary: &str) -> Option<CarriedContext> {
@@ -765,8 +785,20 @@ mod tests {
     #[test]
     fn fits_recent_entries_before_inserting_the_escaped_summary() {
         let messages = [user("first".repeat(200)), user("newest request".into())];
-        let recent = RecentTranscript::project(&messages, 400).unwrap();
-        assert!(recent.truncated());
+        assert!(RecentTranscript::complete(&messages, 400).is_none());
+        let excerpt = || {
+            RecentTranscript::excerpt(
+                &messages,
+                400,
+                ProjectionCostBudget {
+                    maximum_cost: 400.0,
+                    cost: &|text| utf16::len(text) as f64,
+                },
+            )
+            .unwrap()
+        };
+        let recent = excerpt();
+        assert!(recent.truncated);
         assert!(utf16::len(recent.prefix()) <= 400);
         assert!(recent.prefix().contains("<earlier-turns-truncated/>"));
         let context = recent.with_summary("a < b & c").unwrap();
@@ -777,12 +809,7 @@ mod tests {
         );
         assert!(context.prefix.contains("<user>newest request</user>"));
         assert_eq!(context.summary_truncated, Some(false));
-        assert!(
-            RecentTranscript::project(&messages, 400)
-                .unwrap()
-                .with_summary(&"&".repeat(50_000))
-                .is_none()
-        );
+        assert!(excerpt().with_summary(&"&".repeat(50_000)).is_none());
     }
 
     #[test]
@@ -798,12 +825,12 @@ mod tests {
         let summary = "&".repeat(reserve / 5);
         messages.pop();
         messages.push(user("x".repeat(remaining - reserve)));
-        let recent = RecentTranscript::project(&messages, budget).unwrap();
-        assert!(!recent.truncated());
+        let recent = RecentTranscript::complete(&messages, budget).unwrap();
+        assert!(!recent.truncated);
         let carried = recent.with_summary(&summary).unwrap();
         assert_eq!(utf16::len(&carried.prefix), CARRYOVER_INJECTION_MAX_CHARS);
         assert!(
-            RecentTranscript::project(&messages, budget)
+            RecentTranscript::complete(&messages, budget)
                 .unwrap()
                 .with_summary(&format!("{summary}x"))
                 .is_none()
@@ -813,8 +840,8 @@ mod tests {
     #[test]
     fn a_complete_recent_projection_preserves_the_existing_seed_format() {
         let messages = [user("recent request".into())];
-        let recent = RecentTranscript::project(&messages, 400).unwrap();
-        assert!(!recent.truncated());
+        let recent = RecentTranscript::complete(&messages, 400).unwrap();
+        assert!(!recent.truncated);
         assert_eq!(
             recent.with_summary("objective & correction"),
             create_carryover_transcript(&messages, 400.0, Some("objective & correction")).unwrap()

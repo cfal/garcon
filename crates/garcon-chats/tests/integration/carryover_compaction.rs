@@ -97,7 +97,7 @@ impl TokenFitting for Fitting {
             }
             .into(),
             entry_budget_tokens: maximum.unwrap_or(101.0),
-            recent: RecentTranscript::project(&messages, 1_000).unwrap(),
+            recent: RecentTranscript::complete(&messages, 1_000).unwrap(),
         }))
     }
 }

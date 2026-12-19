@@ -109,12 +109,13 @@ pub fn fit_compaction_prompt(input: CompactionPromptInput<'_>) -> Option<Compact
         {
             continue;
         }
-        let recent = recent_transcript(
-            input.messages,
-            start,
+        let Some(recent) = RecentTranscript::complete(
+            recent_messages(input.messages, start),
             CARRYOVER_INJECTION_MAX_CHARS - SUMMARY_RESERVE_CHARS,
-        )?;
-        if recent.truncated() || estimate_handoff_tokens(recent.prefix()) > MAX_RECENT_TOKENS {
+        ) else {
+            continue;
+        };
+        if estimate_handoff_tokens(recent.prefix()) > MAX_RECENT_TOKENS {
             continue;
         }
         if let Some(fitted) = fit_history(&input, Some(older), recent) {
@@ -122,19 +123,22 @@ pub fn fit_compaction_prompt(input: CompactionPromptInput<'_>) -> Option<Compact
         }
     }
     let latest = boundaries.first().copied().unwrap_or(0);
-    let recent = recent_transcript(input.messages, latest, EXCERPT_MAX_CHARS)?;
+    let recent = RecentTranscript::excerpt(
+        recent_messages(input.messages, latest),
+        EXCERPT_MAX_CHARS,
+        ProjectionCostBudget {
+            maximum_cost: MAX_RECENT_TOKENS as f64,
+            cost: &|text| estimate_handoff_tokens(text) as f64,
+        },
+    )?;
     fit_history(&input, None, recent)
 }
 
-fn recent_transcript(
-    messages: &[ChatMessage],
-    start: usize,
-    max_chars: usize,
-) -> Option<RecentTranscript> {
+fn recent_messages(messages: &[ChatMessage], start: usize) -> impl Iterator<Item = &ChatMessage> {
     let gap = messages[..start]
         .iter()
         .find(|message| is_publication_gap_message(message));
-    RecentTranscript::project(gap.into_iter().chain(&messages[start..]), max_chars)
+    gap.into_iter().chain(&messages[start..])
 }
 
 fn fit_history(
@@ -248,7 +252,7 @@ mod tests {
 
     use super::*;
 
-    fn fit(mut rows: Vec<Value>, window: f64) -> CompactionPrompt {
+    fn large_history(mut rows: Vec<Value>) -> Vec<ChatMessage> {
         for row in &mut rows {
             row["timestamp"] = json!("2026-01-01T00:00:00Z");
         }
@@ -257,6 +261,11 @@ mod tests {
             assess_carryover(&messages).unwrap(),
             CarryoverAssessment::NeedsCompaction
         );
+        messages
+    }
+
+    fn fit(rows: Vec<Value>, window: f64) -> CompactionPrompt {
+        let messages = large_history(rows);
         let fitted = fit_compaction_prompt(CompactionPromptInput {
             messages: &messages,
             destination: &CompactionDestination {
@@ -281,23 +290,51 @@ mod tests {
                 json!({"type":"transcript-notice", "content":"gap", "detail":{"type":"publication-gap"}}),
                 json!({"type":"user-message", "content":"original objective"}),
             ];
-            for index in 0..7 {
-                rows.push(json!({"type":"assistant-message", "content":format!("earlier {index} {}", "&".repeat(7_990))}));
+            for _ in 0..12 {
+                rows.push(json!({"type":"assistant-message", "content":"界".repeat(8_000)}));
             }
+            rows.push(json!({"type":"user-message", "content":"earlier request"}));
+            rows.push(json!({"type":"assistant-message", "content":"b".repeat(8_000)}));
             for index in 0..kept {
                 rows.push(json!({"type":"user-message", "content":format!("correction {index}")}));
             }
+            for _ in 0..28 {
+                rows.push(json!({"type":"assistant-message", "content":"a".repeat(8_000)}));
+            }
             let fitted = fit(rows, 500_000.0);
             let (older, recent) = fitted.prompt.split_once("<recent-context>").unwrap();
-            assert!(older.contains("earlier 0"));
+            assert!(older.contains("earlier request"));
             assert!(!older.contains("correction 0"));
             assert!(recent.contains("correction 0"));
-            let context = fitted.recent.with_summary(&"&".repeat(3_990)).unwrap();
+            let context = fitted.recent.with_summary(&"&".repeat(4_000)).unwrap();
             assert_eq!(context.prefix.matches("<user>").count(), kept);
             assert_eq!(context.prefix.matches("<publication-gap>").count(), 1);
-            assert!(!context.prefix.contains("earlier 0"));
+            assert!(!context.prefix.contains("earlier request"));
             assert!(!context.prefix.contains("<earlier-turns-truncated/>"));
+            assert!(utf16::len(&context.prefix) > 240_000);
             assert!(utf16::len(&context.prefix) <= CARRYOVER_INJECTION_MAX_CHARS);
+        }
+    }
+
+    #[test]
+    fn excerpts_bound_tokens_even_when_the_newest_turn_fits_the_character_limit() {
+        for turns in 1..=2 {
+            let mut rows = Vec::new();
+            for index in 0..turns {
+                rows.push(json!({"type":"user-message", "content":format!("request {index}")}));
+                for _ in 0..10 {
+                    rows.push(
+                        json!({"type":"assistant-message", "content":"\u{2705},".repeat(3_900)}),
+                    );
+                }
+            }
+            let fitted = fit(rows, 200_000.0);
+            let recent = fitted.recent.prefix();
+            assert!(estimate_handoff_tokens(recent) <= MAX_RECENT_TOKENS);
+            assert!(utf16::len(recent) <= EXCERPT_MAX_CHARS);
+            assert!(recent.contains("<earlier-turns-truncated/>"));
+            assert!(recent.contains(&format!("request {}", turns - 1)));
+            assert!(recent.contains("<assistant>"));
         }
     }
 
