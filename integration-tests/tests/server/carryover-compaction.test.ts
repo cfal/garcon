@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AgentSettingsEnvelope } from '../../../contract/agent-integration.js';
@@ -12,7 +12,7 @@ import {
   CARRYOVER_INJECTION_MAX_CHARS,
   createCarryoverTranscript,
 } from '../../../contract/transcript-seed.js';
-import { messagesOfType } from '../../support/chat-assertions.js';
+import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import type { ConfiguredDirectTestAgent } from '../../support/garcon-client.js';
 import {
   type IntegrationDirectories,
@@ -390,6 +390,55 @@ describe('agent switch compaction', () => {
       expect((await fixture.client.getMessages(chatId, { limit: 200 })).messages)
         .toEqual(beforeMessages.messages);
     });
+  }, 120_000);
+
+  test('retries an oversized summary of one dense turn and strips its excerpt on Reload', async () => {
+    await withIntegrationFixture('compaction-dense-turn', async (fixture) => {
+      const { client, dirs, executionDirs } = fixture;
+      const claude = (await client.listAgentCatalog()).agents.find((agent) => agent.id === 'claude');
+      if (!claude) throw new Error('Claude integration is required.');
+      const original = 'check the latest results';
+      const chatId = await seedClaudeHistory(fixture, claude, [original]);
+      const binding = await waitForPersistedNativeSession({ directories: dirs, chatId, agentId: 'claude' });
+      const path = binding.nativeSession?.value.path;
+      if (typeof path !== 'string') throw new Error('Claude native transcript path is missing.');
+      const replies = Array.from({ length: 10 }, (_, index) => JSON.stringify({
+        type: 'assistant',
+        sessionId: binding.agentSessionId,
+        uuid: crypto.randomUUID(),
+        cwd: executionDirs.project,
+        timestamp: new Date(Date.UTC(2099, 0, 1, 0, 0, index)).toISOString(),
+        message: { role: 'assistant', content: [{ type: 'text', text: `Result ${index} ${'\u2705,'.repeat(3_900)}` }] },
+      }));
+      await appendFile(path, `${replies.join('\n')}\n`);
+      await client.reloadChat(chatId);
+
+      const compactor = fixture.directAgents.openAi;
+      const agent = fixture.directAgents.anthropic;
+      await enableCompaction(fixture, compactor);
+      const first = fixture.fakeProviders.openAi.holdNext({ model: compactor.provider.model });
+      const retry = fixture.fakeProviders.openAi.holdNext({ model: compactor.provider.model });
+      const target = fixture.fakeProviders.anthropic.holdNext({ model: agent.provider.model });
+      const content = 'continue verification';
+      const handoff = client.handoffDirectChat({ chatId, content, agent });
+      const request = (await first.received).lastUserText;
+      expect(request).not.toContain('<recent-context>');
+      expect(request).toContain('Result 0 ');
+      expect(request).toContain('Result 9 ');
+      expect(first.releaseText(`<summary>${'x'.repeat(65_537)}</summary>`)).toBeTrue();
+      expect((await retry.received).lastUserText).toBe(request.replace('under 8000 characters', 'under 4000 characters'));
+      expect(retry.releaseText(`<summary>${SUMMARY}</summary>`)).toBeTrue();
+      const seeded = (await target.received).lastUserText;
+      expect(seeded).toContain('<earlier-turns-truncated/>');
+      expect(seeded).toContain(original);
+      expect(seeded).not.toContain('Result 0 ');
+      expect(seeded).toContain('Result 9 ');
+      expect(target.releaseText('verified')).toBeTrue();
+      await client.waitForTurnTerminal(chatId, (await handoff).turnId);
+      assertOneHandoffNotice(await client.getMessages(chatId), SUMMARY, content);
+      const reloaded = await client.reloadChat(chatId);
+      expect(userContents(reloaded.messages)).toEqual([original, content]);
+    }, fakeClaudeOptions({}));
   }, 120_000);
 
   test('compacts a large native-to-Direct handoff', async () => {
