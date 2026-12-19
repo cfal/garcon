@@ -260,6 +260,9 @@ impl QueuedSteerDelivery {
                         | ErrorCode::STEER_TURN_CHANGED
                         | ErrorCode::STEER_TURN_UNAVAILABLE
                         | ErrorCode::STEER_TURN_NOT_STEERABLE
+                        | ErrorCode::EXECUTOR_UNAVAILABLE
+                        | ErrorCode::OPERATION_UNSUPPORTED
+                        | ErrorCode::SERVER_SHUTTING_DOWN
                         | ErrorCode::VALIDATION_FAILED,
                     ) => PendingSteerOutcome::NotSent,
                     _ => PendingSteerOutcome::Unknown,

@@ -138,6 +138,14 @@ impl AgentTurnRunnerPort for Fake {
         prepare: PrepareSteerDelivery<'_>,
         deadline: Option<f64>,
     ) -> ExecutionOperationResult<AgentSteerResult> {
+        if let Some(code) = self.spec["beforeDispatchError"].as_str() {
+            return Err(Box::new(DomainError::new(
+                garcon_contract::error_codes::registered_error_code(code).unwrap(),
+                "Steering unavailable",
+                503,
+                false,
+            )));
+        }
         prepare().await?;
         self.log(json!(["provider", content, deadline]));
         if self.spec["clearDuring"] == "provider" {
@@ -171,7 +179,7 @@ impl AgentTurnRunnerPort for Fake {
 #[async_trait(?Send)]
 impl SteerInputDeliveryHost for Fake {
     fn is_shutting_down(&self) -> bool {
-        false
+        self.spec["shutdownAfterAdmission"] == true && self.admit_calls.get() > 0
     }
 
     async fn admit_input(
@@ -511,6 +519,23 @@ async fn does_not_offer_steers_again_to_a_turn_that_refused_one_before_recording
         .collect::<Vec<_>>();
     assert_eq!(turns, ["turn-1", "turn-2", "turn-2"]);
     assert_eq!(trace["after"]["entries"], json!([]));
+}
+
+#[tokio::test]
+async fn consumes_admitted_steers_as_not_sent_when_dispatch_cannot_start() {
+    for failure in [
+        json!({"beforeDispatchError":"EXECUTOR_UNAVAILABLE"}),
+        json!({"beforeDispatchError":"OPERATION_UNSUPPORTED"}),
+        json!({"shutdownAfterAdmission":true}),
+    ] {
+        let trace = trace(&failure).await;
+        assert_eq!(
+            effect_names(&trace),
+            ["capture", "resolve", "admit", "drain"]
+        );
+        assert_eq!(trace["after"]["dispatched"], json!(["steer-1"]));
+        assert_eq!(trace["after"]["outcomes"], json!(["not-sent"]));
+    }
 }
 
 #[tokio::test]
