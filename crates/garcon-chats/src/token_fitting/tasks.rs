@@ -11,8 +11,8 @@ use crate::handoff_artifact::{
 };
 
 use super::carryover::{
-    CarryoverAssessment, CompactionDestination, CompactionPrompt, CompactionPromptInput,
-    assess_carryover, fit_compaction_prompt,
+    CarryoverAssessment, CompactionBudget, CompactionDestination, CompactionPrompt,
+    CompactionPromptInput, assess_carryover, fit_compaction_prompt,
 };
 
 pub(super) enum TokenFittingTask {
@@ -20,7 +20,7 @@ pub(super) enum TokenFittingTask {
     FitCompactionPrompt {
         destination: CompactionDestination,
         context_window_tokens: f64,
-        maximum_entry_budget_tokens: Option<f64>,
+        budget: CompactionBudget,
     },
 }
 
@@ -59,12 +59,12 @@ pub(super) fn run_token_fitting_task(
         TokenFittingTask::FitCompactionPrompt {
             destination,
             context_window_tokens,
-            maximum_entry_budget_tokens,
+            budget,
         } => TokenFittingResult::Prompt(fit_compaction_prompt(CompactionPromptInput {
             messages: &messages,
             destination: &destination,
             context_window_tokens,
-            maximum_entry_budget_tokens,
+            budget,
         })),
     };
     check_signal(stop)?;

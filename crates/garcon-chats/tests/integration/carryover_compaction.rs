@@ -22,7 +22,9 @@ use garcon_chats::{
         prepared_store::{PreparedCarryover, PreparedCarryoverStore, TakePreparedCarryover},
     },
     token_fitting::{
-        carryover::{CarryoverAssessment, CompactionDestination, CompactionPrompt},
+        carryover::{
+            CarryoverAssessment, CompactionBudget, CompactionDestination, CompactionPrompt,
+        },
         client::{TokenFitting, TokenFittingError},
     },
 };
@@ -70,9 +72,10 @@ impl TokenFitting for Fitting {
         _: Arc<Vec<ChatMessage>>,
         _: CompactionDestination,
         window: f64,
-        maximum: Option<f64>,
+        budget: CompactionBudget,
         _: Option<&CancellationToken>,
     ) -> Result<Option<CompactionPrompt>, TokenFittingError> {
+        let maximum = budget.maximum_entry_tokens();
         self.calls.borrow_mut().push(json!([
             "fit",
             window as u32,
@@ -87,10 +90,10 @@ impl TokenFitting for Fitting {
             questions: None,
         })];
         Ok(Some(CompactionPrompt {
-            prompt: if maximum.is_some() {
-                "reduced"
-            } else {
-                "first"
+            prompt: match budget {
+                CompactionBudget::Initial => "first",
+                CompactionBudget::ReducedHistory(_) => "reduced",
+                CompactionBudget::ShorterSummary => "shorter summary",
             }
             .into(),
             entry_budget_tokens: maximum.unwrap_or(101.0),
@@ -186,7 +189,7 @@ impl CarryOverCompactionAgents for Agents {
 }
 
 #[tokio::test]
-async fn compaction_progress_permission_gate_and_retry_trace_match_bun() {
+async fn compaction_progress_permission_gate_and_retry_trace() {
     tokio::task::LocalSet::new()
         .run_until(check_compaction_trace())
         .await;
@@ -198,10 +201,14 @@ async fn check_compaction_trace() {
         "/tests/fixtures/carryover-compaction.json"
     )))
     .unwrap();
+    let oversized = format!("<summary>{}</summary>", "x".repeat(65_537));
+    let escaped = format!("<summary>{}</summary>", "&".repeat(50_000));
+    let oversized_replies = [oversized.as_str(), escaped.as_str()];
     for probe in oracle {
         let name = probe["name"].as_str().unwrap().to_owned();
         let calls: Calls = Rc::default();
         let replies: &[&str] = match name.as_str() {
+            "oversized" => &oversized_replies,
             "retry" => &[
                 "unframed summary",
                 "\u{feff}<summary>Objective & next step\nKeep spacing</summary>\u{00a0}",

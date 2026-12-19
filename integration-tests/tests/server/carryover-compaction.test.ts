@@ -234,6 +234,33 @@ describe('agent switch compaction', () => {
     });
   }, 120_000);
 
+  test('requests a shorter summary with identical evidence when XML escaping exceeds the carryover budget', async () => {
+    await withIntegrationFixture('compaction-oversized-summary', async (fixture) => {
+      const source = fixture.directAgents.openAi;
+      const target = fixture.directAgents.anthropic;
+      const turns = largeTurns(12);
+      const chatId = await seedDirectHistory(fixture, source, turns);
+      await enableCompaction(fixture, source);
+      const first = fixture.fakeProviders.openAi.holdNext({ model: source.provider.model });
+      const retry = fixture.fakeProviders.openAi.holdNext({ model: source.provider.model });
+      const destination = fixture.fakeProviders.anthropic.holdNext({ model: target.provider.model });
+      const prompt = 'resume verification';
+      const handoff = fixture.client.handoffDirectChat({ chatId, content: prompt, agent: target });
+
+      const request = (await first.received).lastUserText;
+      expect(request).toContain('under 8000 characters');
+      expect(first.releaseText(`<summary>${'&'.repeat(42_000)}</summary>`)).toBeTrue();
+      const retried = (await retry.received).lastUserText;
+      expect(retried).toBe(request.replace('under 8000 characters', 'under 4000 characters'));
+      expect(retry.releaseText(`<summary>${SUMMARY}</summary>`)).toBeTrue();
+      expect((await destination.received).lastUserText).toBe(expectedCompactedInput(turns, SUMMARY, prompt));
+      expect(destination.releaseText('verified')).toBeTrue();
+      const accepted = await handoff;
+      await fixture.client.waitForTurnTerminal(chatId, accepted.turnId);
+      assertOneHandoffNotice(await fixture.client.getMessages(chatId), SUMMARY, prompt);
+    });
+  }, 120_000);
+
   test('requires compaction for a large history and succeeds after it is enabled', async () => {
     await withIntegrationFixture('compaction-required', async (fixture) => {
       const source = fixture.directAgents.openAi;

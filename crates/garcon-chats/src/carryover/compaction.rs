@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::token_fitting::{
     budget::{COMPACTION_QUERY_ATTEMPTS, reduced_compaction_entry_budget},
-    carryover::{CarryoverAssessment, CompactionDestination},
+    carryover::{CarryoverAssessment, CompactionBudget, CompactionDestination},
     client::TokenFitting,
 };
 
@@ -217,50 +217,43 @@ impl CarryOverCompactionService {
             .into());
         }
 
-        let fit = |budget| {
-            self.deps.fitting.fit_compaction_prompt(
-                Arc::clone(&input.messages),
-                input.destination.clone(),
-                f64::from(context_window_tokens),
-                budget,
-                input.signal,
-            )
-        };
-        let Some(first) = fit(None)
-            .await
-            .map_err(|error| compaction_work_failure(input, "fit-prompt", error))?
-        else {
-            return Err(compaction_unavailable(
-                input.operation,
-                "the compaction prompt does not fit the configured window",
-                "Shorten the next instruction or increase the compaction context window in Settings.",
-            ).into());
-        };
-        let first_budget = first.entry_budget_tokens;
-        let mut first_prompt = Some(first);
         const QUERY_FAILURE: &str = "the compaction query could not be completed";
         let mut last_failure = Cow::Borrowed(QUERY_FAILURE);
+        let mut budget = CompactionBudget::Initial;
         for attempt in 0..COMPACTION_QUERY_ATTEMPTS {
             check_signal(input.signal)?;
-            let fitted = if let Some(prompt) = first_prompt.take() {
+            let Some(fitted) = self
+                .deps
+                .fitting
+                .fit_compaction_prompt(
+                    Arc::clone(&input.messages),
+                    input.destination.clone(),
+                    f64::from(context_window_tokens),
+                    budget,
+                    input.signal,
+                )
+                .await
+                .map_err(|error| compaction_work_failure(input, "fit-prompt", error))?
+            else {
+                if attempt == 0 {
+                    return Err(compaction_unavailable(
+                        input.operation,
+                        "the compaction prompt does not fit the configured window",
+                        "Shorten the next instruction or increase the compaction context window in Settings.",
+                    ).into());
+                }
+                last_failure = Cow::Borrowed("the reduced compaction prompt does not fit");
+                break;
+            };
+            check_signal(input.signal)?;
+            if attempt == 0 {
                 if let Some(started) = input.on_compaction_started {
                     started()?;
                 } else if let Some(started) = &self.deps.on_compaction_started {
                     started(input.chat_id)?;
                 }
-                prompt
-            } else {
-                match fit(Some(reduced_compaction_entry_budget(first_budget)))
-                    .await
-                    .map_err(|error| compaction_work_failure(input, "fit-reduced-prompt", error))?
-                {
-                    Some(fitted) => fitted,
-                    None => {
-                        last_failure = Cow::Borrowed("the reduced compaction prompt does not fit");
-                        break;
-                    }
-                }
-            };
+            }
+            let entry_budget_tokens = fitted.entry_budget_tokens;
             let result = async {
                 let raw = self
                     .deps
@@ -302,14 +295,22 @@ impl CarryOverCompactionService {
                         stage,
                         error.as_ref(),
                     );
+                    let summary_error = error.downcast_ref::<CompactionSummaryError>();
+                    budget = match summary_error {
+                        Some(
+                            CompactionSummaryError::TooLarge
+                            | CompactionSummaryError::ExceedsCarryover,
+                        ) => CompactionBudget::ShorterSummary,
+                        _ => CompactionBudget::ReducedHistory(reduced_compaction_entry_budget(
+                            entry_budget_tokens,
+                        )),
+                    };
                     last_failure = if is_timeout_error(error.as_ref()) {
                         Cow::Borrowed("The operation timed out.")
                     } else {
-                        error
-                            .downcast_ref::<CompactionSummaryError>()
-                            .map_or(Cow::Borrowed(QUERY_FAILURE), |summary| {
-                                Cow::Owned(summary.to_string())
-                            })
+                        summary_error.map_or(Cow::Borrowed(QUERY_FAILURE), |summary| {
+                            Cow::Owned(summary.to_string())
+                        })
                     };
                 }
             }
@@ -402,7 +403,7 @@ pub enum CompactionSummaryError {
     )]
     TooLarge,
     #[error(
-        "Agent-switch compaction produced a summary too large for the {CARRYOVER_INJECTION_MAX_CHARS} character carryover limit"
+        "the returned summary exceeds the {CARRYOVER_INJECTION_MAX_CHARS} character carryover limit after XML escaping"
     )]
     ExceedsCarryover,
 }
@@ -494,7 +495,7 @@ fn compaction_failed(operation: CarryOverCompactionOperation, reason: &str) -> D
     DomainError::new(
         ErrorCode::CARRYOVER_COMPACTION_FAILED,
         format!(
-            "Agent-switch compaction failed after two attempts ({reason}). {outcome} Try again, reduce the configured context window, or choose a different compaction model in Settings."
+            "Agent-switch compaction failed after two attempts ({reason}). {outcome} Try again or choose a different compaction model in Settings."
         ),
         502,
         true,

@@ -34,7 +34,30 @@ pub struct CompactionPromptInput<'a> {
     pub messages: &'a [ChatMessage],
     pub destination: &'a CompactionDestination,
     pub context_window_tokens: f64,
-    pub maximum_entry_budget_tokens: Option<f64>,
+    pub budget: CompactionBudget,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum CompactionBudget {
+    Initial,
+    ReducedHistory(f64),
+    ShorterSummary,
+}
+
+impl CompactionBudget {
+    pub fn maximum_entry_tokens(self) -> Option<f64> {
+        match self {
+            Self::ReducedHistory(maximum) => Some(maximum),
+            _ => None,
+        }
+    }
+
+    fn summary_target(self) -> usize {
+        match self {
+            Self::ShorterSummary => 4_000,
+            _ => 8_000,
+        }
+    }
 }
 
 const SUMMARY_RESERVE_CHARS: usize = 20_000;
@@ -94,22 +117,13 @@ pub fn fit_compaction_prompt(input: CompactionPromptInput<'_>) -> Option<Compact
         if recent.truncated() || estimate_handoff_tokens(recent.prefix()) > MAX_RECENT_TOKENS {
             continue;
         }
-        if let Some(fitted) = fit_history(&input, older, Some(recent.prefix())) {
-            return Some(CompactionPrompt {
-                prompt: fitted.value.prompt,
-                entry_budget_tokens: fitted.entry_budget_tokens,
-                recent,
-            });
+        if let Some(fitted) = fit_history(&input, Some(older), recent) {
+            return Some(fitted);
         }
     }
     let latest = boundaries.first().copied().unwrap_or(0);
     let recent = recent_transcript(input.messages, latest, EXCERPT_MAX_CHARS)?;
-    let fitted = fit_history(&input, input.messages, None)?;
-    Some(CompactionPrompt {
-        prompt: fitted.value.prompt,
-        entry_budget_tokens: fitted.entry_budget_tokens,
-        recent,
-    })
+    fit_history(&input, None, recent)
 }
 
 fn recent_transcript(
@@ -125,31 +139,34 @@ fn recent_transcript(
 
 fn fit_history(
     input: &CompactionPromptInput<'_>,
-    older: &[ChatMessage],
-    recent: Option<&str>,
-) -> Option<super::budget::FittedTokenDocument<FittedCompactionPrompt>> {
-    fit_estimated_token_document(
+    older: Option<&[ChatMessage]>,
+    recent: RecentTranscript,
+) -> Option<CompactionPrompt> {
+    let prompt = |history: &str| {
+        build_compaction_prompt(
+            history,
+            older.map(|_| recent.prefix()),
+            input.destination,
+            input.budget.summary_target(),
+        )
+    };
+    let fitted = fit_estimated_token_document(
         TokenDocumentBudget {
             usable_tokens: usable_handoff_token_budget(input.context_window_tokens),
-            fixed_frame_tokens: estimate_handoff_tokens(&build_compaction_prompt(
-                "",
-                recent,
-                input.destination,
-            )) as f64,
-            maximum_entry_budget_tokens: input.maximum_entry_budget_tokens,
+            fixed_frame_tokens: estimate_handoff_tokens(&prompt("")) as f64,
+            maximum_entry_budget_tokens: input.budget.maximum_entry_tokens(),
             minimum_entry_budget_tokens: Some(1.0),
         },
         |entry_budget| {
             let older_history = create_carryover_transcript_within_cost(
-                older,
+                older.unwrap_or(input.messages),
                 ProjectionCostBudget {
                     maximum_cost: entry_budget,
                     cost: &|text| estimate_handoff_tokens(text) as f64,
                 },
                 None,
             )?;
-            let prompt =
-                build_compaction_prompt(&older_history.context.prefix, recent, input.destination);
+            let prompt = prompt(&older_history.context.prefix);
             Some(FittedCompactionPrompt {
                 older_history,
                 prompt,
@@ -157,13 +174,19 @@ fn fit_history(
         },
         |value| &value.prompt,
         |value| Some(value.older_history.admission_cost.0),
-    )
+    )?;
+    Some(CompactionPrompt {
+        prompt: fitted.value.prompt,
+        entry_budget_tokens: fitted.entry_budget_tokens,
+        recent,
+    })
 }
 
 fn build_compaction_prompt(
     older_history: &str,
     recent_context: Option<&str>,
     destination: &CompactionDestination,
+    summary_target: usize,
 ) -> String {
     let mut lines = vec![
         "Summarize the prior conversation below so another coding agent can continue the work."
@@ -186,9 +209,14 @@ fn build_compaction_prompt(
     } else {
         lines.push("Summarize the entire supplied history, including the newest turn. Only a bounded excerpt will accompany the summary.".into());
     }
+    lines.push(format!(
+        "Keep the summary under {summary_target} characters."
+    ));
     lines.extend(
         [
-            "Recent completions, reversals, and blockers supersede older plans.",
+            "Recent completions, user corrections, and blockers supersede older plans.",
+            "Preserve relevant paths and identifiers, uncommitted changes, and pending operations.",
+            "Separate verified test results from unverified work. Flag gaps in the evidence.",
             "",
             "Reply with a single <summary> element containing these sections in order:",
             "the original objective, decisions and constraints already established, files changed,",
@@ -237,7 +265,7 @@ mod tests {
                 prompt: Some("Verify the result".into()),
             },
             context_window_tokens: window,
-            maximum_entry_budget_tokens: None,
+            budget: CompactionBudget::Initial,
         })
         .unwrap();
         assert!(

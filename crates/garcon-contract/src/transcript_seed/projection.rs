@@ -32,6 +32,8 @@ const CARRIED_CONTEXT_PREAMBLE: &str =
 const TRUNCATION_ELEMENT: &str = "    <earlier-turns-truncated/>";
 const PUBLICATION_GAP_ELEMENT: &str = "    <publication-gap>Some earlier output was not delivered. Retained command results do not establish complete output.</publication-gap>";
 const CLOSING: &str = "  </transcript>\n</carried-context>\n\n";
+const SUMMARY_OPEN: &str = "    <summary>";
+const SUMMARY_CLOSE: &str = "</summary>";
 const LEGACY_SEED_MAX_CHARS: f64 = 12_000.0;
 const READ_LEVEL: usize = 2;
 const EDIT_LEVEL: usize = 3;
@@ -57,8 +59,9 @@ pub struct RecentTranscript {
 impl RecentTranscript {
     pub fn project<'a>(
         messages: impl IntoIterator<Item = &'a ChatMessage>,
-        max_chars: usize,
+        frame_budget: usize,
     ) -> Option<Self> {
+        let max_chars = frame_budget.checked_sub(SUMMARY_OPEN.len() + SUMMARY_CLOSE.len() + 1)?;
         let prepared = prepare_projection(messages, None)?;
         let summary_offset = prepared.opening.len() + 1;
         let full = prepared.full();
@@ -87,7 +90,7 @@ impl RecentTranscript {
     }
 
     pub fn with_summary(self, summary: &str) -> Option<CarriedContext> {
-        let summary = render_element("    <summary>", trim(summary), "</summary>\n");
+        let summary = summary_lead(&render_element(SUMMARY_OPEN, trim(summary), SUMMARY_CLOSE));
         if utf16::len(&self.prefix) + utf16::len(&summary) > CARRYOVER_INJECTION_MAX_CHARS {
             return None;
         }
@@ -129,9 +132,9 @@ pub fn create_carryover_transcript(
     };
     let fitted_summary = nonempty(summary).map_or_else(String::new, |summary| {
         fit_element(
-            "    <summary>",
+            SUMMARY_OPEN,
             trim(summary),
-            "</summary>",
+            SUMMARY_CLOSE,
             nonnegative(max_chars - frame as f64 - reserved as f64),
         )
     });
@@ -178,9 +181,9 @@ pub fn create_carryover_transcript_within_cost(
     }
     let fitted_summary = nonempty(summary).map_or_else(String::new, |summary| {
         fit_element_within_cost(
-            "    <summary>",
+            SUMMARY_OPEN,
             trim(summary),
-            "</summary>",
+            SUMMARY_CLOSE,
             maximum_cost,
             &|element| {
                 let opening = &prepared.opening;
@@ -315,7 +318,7 @@ fn prepare_projection<'a>(
         }
     }
     let summary_element = nonempty(summary).map_or_else(String::new, |summary| {
-        render_element("    <summary>", trim(summary), "</summary>")
+        render_element(SUMMARY_OPEN, trim(summary), SUMMARY_CLOSE)
     });
     let mut entries = Vec::new();
     for (index, turn) in turns.iter().enumerate() {
@@ -778,6 +781,31 @@ mod tests {
             RecentTranscript::project(&messages, 400)
                 .unwrap()
                 .with_summary(&"&".repeat(50_000))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn reserves_the_summary_tags_in_addition_to_the_escaped_content() {
+        let mut messages = vec![user("x".repeat(8_000)); 28];
+        messages.push(user(String::new()));
+        let empty = create_carryover_transcript(&messages, 0.0, Some("."))
+            .unwrap()
+            .unwrap();
+        let remaining = CARRYOVER_INJECTION_MAX_CHARS - utf16::len(&empty.prefix) + 1;
+        let reserve = 20_000;
+        let budget = CARRYOVER_INJECTION_MAX_CHARS - reserve;
+        let summary = "&".repeat(reserve / 5);
+        messages.pop();
+        messages.push(user("x".repeat(remaining - reserve)));
+        let recent = RecentTranscript::project(&messages, budget).unwrap();
+        assert!(!recent.truncated());
+        let carried = recent.with_summary(&summary).unwrap();
+        assert_eq!(utf16::len(&carried.prefix), CARRYOVER_INJECTION_MAX_CHARS);
+        assert!(
+            RecentTranscript::project(&messages, budget)
+                .unwrap()
+                .with_summary(&format!("{summary}x"))
                 .is_none()
         );
     }

@@ -11,7 +11,7 @@ use garcon_base::{
 };
 use garcon_chats::token_fitting::{
     budget::estimate_handoff_tokens,
-    carryover::CompactionDestination,
+    carryover::{CompactionBudget, CompactionDestination},
     client::{TokenFitting, TokenFittingWorker},
 };
 use garcon_contract::{
@@ -244,7 +244,7 @@ async fn worker_preserves_assessment_and_projects_the_turns_selected_for_the_pro
                             prompt: destination["prompt"].as_str().map(str::to_owned),
                         },
                         probe["window"].as_f64().unwrap(),
-                        probe["maximumEntryBudget"].as_f64(),
+                        probe["maximumEntryBudget"].as_f64().map_or(CompactionBudget::Initial, CompactionBudget::ReducedHistory),
                         None,
                     )
                     .await
