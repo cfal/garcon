@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { version as canaryVersion } from '../../package.json';
@@ -131,12 +131,12 @@ supported('leaves cached bundles alone when there is no current selection', asyn
 supported('keeps a running bundle until the first switch after it exits', async () => {
   const running = await activate('stable');
   const program = join(root, 'versions', running, 'bin/garcon-executor');
-  await copyFile('/bin/cat', program);
+  const source = join(import.meta.dir, 'fixtures/idle-executor.c');
+  const build = Bun.spawnSync(['cc', source, '-o', program]);
+  expect(build.exitCode, build.stderr.toString()).toBe(0);
   const child = Bun.spawn([program], { stdin: 'pipe', stdout: 'pipe' });
   try {
-    child.stdin.write('ready');
-    await child.stdin.flush();
-    expect((await child.stdout.getReader().read()).value?.length).toBe(5);
+    expect(await new Response(child.stdout).text()).toBe('ready\n');
     await activate('canary');
     await activate('canary', 'b');
     expect(await installed()).toHaveLength(3);
@@ -156,6 +156,7 @@ exec /usr/bin/readlink "$@"
     await child.stdin.end();
     await child.exited;
   }
+  expect(child.exitCode).toBe(0);
   const before = await installed();
   expect(install(['canary']).exitCode).toBe(0);
   expect(await installed()).toEqual(before);
