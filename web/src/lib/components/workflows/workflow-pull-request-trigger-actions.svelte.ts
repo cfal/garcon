@@ -24,6 +24,13 @@ import {
 	workflowHeadRelation,
 } from './workflow-pull-request-trigger-review.js';
 
+interface SaveCheck {
+	heads: WorkflowSaveHeads;
+	prepared: WorkflowDefinition;
+	latest: WorkflowDefinition | null;
+	id: string;
+}
+
 type ActiveReview = NonNullable<WorkflowPullRequestTriggerReviewState['ready']>;
 
 export interface WorkflowPullRequestTriggerActionsHost {
@@ -66,78 +73,23 @@ export class WorkflowPullRequestTriggerActions {
 			this.host.previewChecking
 		)
 			return;
-		if (!active) {
-			if (!current) {
-				this.host.invalidate();
-				await this.host.preview.preview(captured);
-				return;
-			}
-			const id = this.host.connectionId;
+		if (current) {
+			if (active && !this.reviewRefreshable(active)) return;
 			const request = ++this.host.previewHeadRequest;
-			const capturedKey = stableJsonStringify(captured);
-			const revision = this.host.prepared.revision;
-			const heads = this.host.saveHeads;
-			this.host.invalidate();
 			this.host.previewChecking = true;
-			let latest: WorkflowDefinition | null;
+			this.host.actionError = null;
 			try {
-				latest = await heads.refresh(revision.definitionId);
-			} catch {
-				latest = null;
+				const capturedKey = stableJsonStringify(captured);
+				const check = await this.checkSave(active);
+				if (request !== this.host.previewHeadRequest || !this.verifyTarget(current, active, check))
+					return;
+				const currentConfig = this.host.buildConfig();
+				if (!currentConfig || stableJsonStringify(currentConfig) !== capturedKey) return;
 			} finally {
 				if (request === this.host.previewHeadRequest) this.host.previewChecking = false;
 			}
-			if (
-				this.host.disposed ||
-				request !== this.host.previewHeadRequest ||
-				this.host.connectionId !== id
-			)
-				return;
-			if (
-				heads !== this.host.saveHeads ||
-				this.host.trigger !== current ||
-				this.host.prepared.revision !== revision
-			) {
-				this.host.invalidate();
-				return;
-			}
-			const relation = workflowHeadRelation(revision, latest);
-			if (
-				relation !== 'current' ||
-				this.host.saveHeads.status(revision.definitionId, revision.revision) !== 'current'
-			) {
-				this.host.invalidate();
-				if (relation === 'changed') this.host.actionError = m.workflow_trigger_review_pr_stale();
-				return;
-			}
-			const currentConfig = this.host.buildConfig();
-			if (!currentConfig || stableJsonStringify(currentConfig) !== capturedKey) return;
-			await this.host.preview.preview(captured);
-			return;
 		}
-		const id = this.host.connectionId;
-		const request = ++this.host.previewHeadRequest;
-		const capturedKey = stableJsonStringify(captured);
-		if (!this.reviewRefreshable(active)) return;
 		this.host.invalidate();
-		this.host.previewChecking = true;
-		let latest: WorkflowDefinition | null;
-		try {
-			latest = await this.host.saveHeads.refresh(active.target.revision.definitionId);
-		} catch {
-			latest = null;
-		} finally {
-			if (request === this.host.previewHeadRequest) this.host.previewChecking = false;
-		}
-		if (
-			this.host.disposed ||
-			request !== this.host.previewHeadRequest ||
-			this.host.connectionId !== id
-		)
-			return;
-		if (!this.refreshedReviewCurrent(active, latest)) return;
-		const currentConfig = this.host.buildConfig();
-		if (!currentConfig || stableJsonStringify(currentConfig) !== capturedKey) return;
 		await this.host.preview.preview(captured);
 	}
 
@@ -145,7 +97,13 @@ export class WorkflowPullRequestTriggerActions {
 		const id = this.host.connectionId;
 		const current = this.host.trigger;
 		const activeReview = this.host.reviewState.ready;
-		if (this.host.pending || this.host.unknown || this.host.loadedFor !== id) return;
+		if (
+			this.host.pending ||
+			this.host.previewChecking ||
+			this.host.unknown ||
+			this.host.loadedFor !== id
+		)
+			return;
 
 		if (action === 'pause') {
 			if (!current?.enabled) return;
@@ -230,61 +188,20 @@ export class WorkflowPullRequestTriggerActions {
 
 		const expectedGeneration = activeReview ? activeReview.generation : current?.generation;
 		const capturedKey = stableJsonStringify(captured);
-		const heads = this.host.saveHeads;
 		const triggerDefinitionId = current?.config.definitionId;
-		const preparedRevision = this.host.prepared.revision;
 		this.host.pending = true;
 		this.host.actionError = null;
 		let dispatched = false;
 		try {
-			if (activeReview) {
-				let latest: WorkflowDefinition | null;
-				try {
-					latest = await heads.refresh(activeReview.target.revision.definitionId);
-				} catch {
-					latest = null;
-				}
-				if (this.host.disposed || this.host.connectionId !== id) return;
-				if (heads !== this.host.saveHeads) {
-					this.host.invalidate();
-					return;
-				}
-				if (!this.refreshedReviewCurrent(activeReview, latest)) return;
-				if (!this.consentStillMatches(capturedKey, consent.configDigest)) {
-					this.host.invalidate();
-					return;
-				}
-			} else if (current) {
-				let latest: WorkflowDefinition | null;
-				try {
-					latest = await heads.refresh(preparedRevision.definitionId);
-				} catch {
-					latest = null;
-				}
-				if (this.host.disposed || this.host.connectionId !== id) return;
-				if (
-					heads !== this.host.saveHeads ||
-					this.host.trigger !== current ||
-					this.host.prepared.revision !== preparedRevision
-				) {
-					this.host.invalidate();
-					return;
-				}
-				const relation = workflowHeadRelation(preparedRevision, latest);
-				if (
-					relation !== 'current' ||
-					this.host.saveHeads.status(preparedRevision.definitionId, preparedRevision.revision) !==
-						'current'
-				) {
-					this.host.invalidate();
-					if (relation === 'changed') this.host.actionError = m.workflow_trigger_review_pr_stale();
-					return;
-				}
-				if (!this.consentStillMatches(capturedKey, consent.configDigest)) {
-					this.host.invalidate();
-					return;
-				}
+			if (current) {
+				const check = await this.checkSave(activeReview);
+				if (!this.verifyTarget(current, activeReview, check)) return;
 			}
+			if (!this.consentStillMatches(capturedKey, consent)) {
+				this.host.invalidate();
+				return;
+			}
+			this.host.invalidate();
 			dispatched = true;
 			const response = await enablePullRequestTrigger({
 				config: captured,
@@ -320,7 +237,6 @@ export class WorkflowPullRequestTriggerActions {
 			}
 		} finally {
 			this.host.pending = false;
-			this.host.invalidate();
 		}
 	}
 
@@ -366,11 +282,53 @@ export class WorkflowPullRequestTriggerActions {
 		return true;
 	}
 
-	private consentStillMatches(capturedKey: string, configDigest: string): boolean {
+	private async checkSave(active: ActiveReview | null): Promise<SaveCheck> {
+		const id = this.host.connectionId;
+		const heads = this.host.saveHeads;
+		const prepared = this.host.prepared.revision;
+		const target = active?.target.revision ?? prepared;
+		const latest = await heads.refreshForReview(target.definitionId);
+		return { id, heads, prepared, latest };
+	}
+
+	private verifyTarget(
+		current: PullRequestTriggerView,
+		active: ActiveReview | null,
+		check: SaveCheck,
+	): boolean {
+		const { id, heads, prepared, latest } = check;
+		if (
+			this.host.disposed ||
+			this.host.connectionId !== id ||
+			this.host.loadedFor !== id ||
+			this.host.saveHeads !== heads ||
+			this.host.trigger !== current ||
+			this.host.prepared.revision !== prepared ||
+			this.host.reviewState.ready !== active
+		)
+			return false;
+		const target = active?.target.revision ?? prepared;
+		const relation = workflowHeadRelation(target, latest);
+		const status = heads.reviewStatus(target.definitionId, target.revision);
+		if (relation === 'current' && (status === 'stale' || status === 'checking')) {
+			this.host.actionError = m.workflow_schedule_status_unavailable();
+			return false;
+		}
+		if (active) return this.refreshedReviewCurrent(active, latest);
+		if (relation === 'current' && heads.isCurrent(target)) return true;
+		this.host.invalidate();
+		if (relation === 'changed') this.host.actionError = m.workflow_trigger_review_pr_stale();
+		return false;
+	}
+
+	private consentStillMatches(
+		capturedKey: string,
+		consent: PullRequestTriggerPreviewResponse,
+	): boolean {
 		const currentConfig = this.host.buildConfig();
 		if (!currentConfig || stableJsonStringify(currentConfig) !== capturedKey) return false;
 		const currentConsent = this.host.preview.approval(currentConfig);
-		if (!currentConsent || currentConsent.configDigest !== configDigest) return false;
+		if (currentConsent !== consent) return false;
 		return (
 			!currentConfig.postToGithub ||
 			(this.host.proposal.confirmPosting && Boolean(currentConsent.postingActor))

@@ -1473,6 +1473,43 @@ describe('workflow pull request consent', () => {
 		expect(enable()).toHaveProperty('disabled', true);
 	});
 
+	it('bounds invalidated enable checks and retains consent for an explicit retry', async () => {
+		const head = headFor(2, 'sha256:bundle');
+		let hints = 0;
+		let reads = 0;
+		harness.saveHeads = createSaveHeads({
+			detail: async () => {
+				reads++;
+				if (hints > 0) {
+					hints--;
+					harness.saveHeads.markStale();
+				}
+				return { definition: head, revisions: [head] };
+			},
+		});
+		const calls = reviewFetch(() => head);
+		await openReview();
+		await previewAndApprove();
+		const before = reads;
+		hints = 2;
+		await fireEvent.click(await previewButton());
+		await screen.findByText("Couldn't check the latest save");
+		expect(reads).toBe(before + 2);
+		expect(runConsent()).toHaveProperty('checked', true);
+		expect(postConsent()).toHaveProperty('checked', true);
+		hints = 3;
+		await fireEvent.click(enable());
+		await waitFor(() => expect(enable()).toHaveProperty('disabled', false));
+		expect(reads).toBe(before + 4);
+		expect(runConsent()).toHaveProperty('checked', true);
+		expect(postConsent()).toHaveProperty('checked', true);
+		expect(calls.filter((call) => call.url.pathname === `${endpoint}/enable`)).toHaveLength(0);
+		await fireEvent.click(enable());
+		await screen.findByText(/Enabled, waiting for changes/);
+		expect(reads).toBe(before + 6);
+		expect(calls.filter((call) => call.url.pathname === `${endpoint}/enable`)).toHaveLength(1);
+	});
+
 	it('retains an approved review across an unrelated stale hint and revalidates before enabling', async () => {
 		const head = headFor(2, 'sha256:bundle');
 		let detailCalls = 0;

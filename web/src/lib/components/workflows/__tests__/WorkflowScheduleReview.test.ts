@@ -178,6 +178,20 @@ describe('WorkflowScheduleReview', () => {
 		expect(detailCalls).toHaveLength(2);
 	});
 
+	it('does not open a review from repeatedly invalidated reads', async () => {
+		render(WorkflowScheduleReview, { scheduleId: 'schedule-test' });
+		const open = await screen.findByRole('button', { name: 'Review & update' });
+		detailImpl = async () => {
+			workspace.saveHeads?.markStale();
+			return { definition: head, revisions: [head] };
+		};
+		await fireEvent.click(open);
+		await screen.findByRole('alert');
+		expect(detailCalls).toHaveLength(3);
+		expect(fetcher).not.toHaveBeenCalled();
+		expect(screen.queryByRole('button', { name: 'Close review stub' })).toBeNull();
+	});
+
 	it('opens the schedule dialog with the exact refreshed latest save and validation', async () => {
 		const onviewschedules = vi.fn();
 		render(WorkflowScheduleReview, { scheduleId: 'schedule-test', onviewschedules });

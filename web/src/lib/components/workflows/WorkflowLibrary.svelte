@@ -239,6 +239,7 @@
 		const epoch = workflows.ownerEpoch;
 		const activeCatalog = catalog;
 		const selectedId = activeCatalog.selectedDefinitionId;
+		const prime = workflows.saveHeads.captureCatalogPrime();
 		const fresh = await activeCatalog.loadDefinitions();
 		if (
 			!isCurrent(epoch) ||
@@ -247,7 +248,7 @@
 			activeCatalog.loadingDefinitions
 		)
 			return;
-		workflows.saveHeads.prime(fresh);
+		prime(fresh);
 		if (selectedId && activeCatalog.selectedDefinitionId === selectedId) {
 			void activeCatalog.refreshHead();
 		}
@@ -257,6 +258,7 @@
 		const epoch = actionEpoch();
 		if (epoch === null) return;
 		const activeCatalog = catalog;
+		const prime = workflows.saveHeads.captureCatalogPrime();
 		const fresh = await activeCatalog.loadDefinitions(more);
 		if (
 			!isCurrent(epoch) ||
@@ -265,7 +267,7 @@
 			activeCatalog.loadingDefinitions
 		)
 			return;
-		workflows.saveHeads.prime(fresh);
+		prime(fresh);
 	}
 
 	function retryCatalog(): void {

@@ -279,6 +279,12 @@ Run reads report a manual, schedule, or pull-request origin. `GET /api/v1/workfl
 
 ### Saved Workflow Schedules
 
+If the workspace changes while Garcon checks a workflow's latest save, an
+older reply can still prove that a schedule or pull request trigger uses an
+earlier save. A matching reply needs a fresh check before Garcon can say the
+automation is up to date. Checking again leaves the automation and its
+approved source untouched.
+
 In the browser, preview the exact saved revision, fixed inputs, executor and launch budget together with the UTC cadence and maximum number of firings. A one-off allows one firing. Automatic starts are limited to trigger-eligible workflow semantics and non-bypass plans. Creation checks the preview again and records the approving browser account and credential revision. Neither a chat prompt nor CLI can approve or edit this consent. Signing out does not revoke an enrolled schedule, but a changed account, credential revision or authentication mode does.
 
 To move a schedule to a newer save of the same workflow, use **Uses earlier save** and **Review & update**. The review reopens the latest saved bundle and requires a fresh preview. The schedule ID, workflow definition, name, enabled state, schedule kind, interval, end and outstanding anchor stay fixed. A one-off keeps its saved run time, and a recurring schedule keeps its first run time and interval. The maximum firings must equal the remaining firings, with at least one left and exactly one for a one-off. Spent schedules, including disabled ones, cannot be updated. A paused schedule with a past anchor or a slot in the current minute remains valid against its stored anchor. Garcon never resets the clock to make an unchanged anchor valid. Inputs, budget and execution target may be corrected or changed and are revalidated against the selected save and current executor and provider authority. No extra firings are granted. A new target or budget always requires fresh preview and approval. Cancel leaves the original pin untouched. If the latest save changes during review, the proposed replacement is invalidated and refreshed.

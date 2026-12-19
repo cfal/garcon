@@ -257,6 +257,10 @@ describe('workflow schedule update consent', () => {
 		await approvePreview();
 		expect(screen.getByText(/^Next slot:/)).toBeTruthy();
 		expect(update).toHaveProperty('disabled', false);
+		vi.mocked(headApi.detail).mockImplementationOnce(async () => {
+			heads.markStale();
+			return { definition: head, revisions: [head] };
+		});
 		await fireEvent.click(update);
 		await waitFor(() => expect(onviewschedules).toHaveBeenCalledWith('schedule-test'));
 		const config = {
@@ -277,7 +281,43 @@ describe('workflow schedule update consent', () => {
 			id: 'schedule-test', expectedRevision: 5, expectedWorkflowRevision: 2, config,
 			configDigest: 'sha256:update-config',
 		});
-		expect(vi.mocked(heads.refresh)).toHaveBeenCalledTimes(2);
+		expect(heads.reviewStatus('definition-test', 3)).toBe('current');
+		expect(vi.mocked(heads.refresh)).toHaveBeenCalledTimes(3);
+	});
+
+	it('blocks a repeatedly invalidated update and keeps the approved draft', async () => {
+		await renderDialog();
+		await fireEvent.input(screen.getByLabelText('label (text)'), { target: { value: 'edited' } });
+		fetcher
+			.mockResolvedValueOnce(Response.json(details([storedPrompt()])))
+			.mockResolvedValueOnce(Response.json(previewResponse()));
+		await approvePreview();
+		vi.mocked(headApi.detail).mockImplementation(async () => {
+			heads.markStale();
+			return { definition: head, revisions: [head] };
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Update schedule' }));
+		await screen.findByText(/^Could not check the latest save/);
+		expect(heads.refresh).toHaveBeenCalledTimes(3);
+		expect(fetcher).toHaveBeenCalledTimes(2);
+		expect(screen.getByRole('checkbox', { name: /^Approve this updated schedule/ })).toHaveProperty('checked', true);
+		expect(screen.getByLabelText('label (text)')).toHaveProperty('value', 'edited');
+	});
+
+	it('keeps reload blocked when both reads are invalidated', async () => {
+		await renderDialog();
+		head = revision(4);
+		heads.prime([head]);
+		await screen.findByText(headChangedMessage);
+		vi.mocked(headApi.detail).mockImplementation(async () => {
+			heads.markStale();
+			return { definition: head, revisions: [head] };
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Reload latest save' }));
+		await screen.findByText(reloadUnavailableMessage);
+		expect(heads.refresh).toHaveBeenCalledTimes(2);
+		expect(screen.getByRole('button', { name: 'Preview update' })).toHaveProperty('disabled', true);
+		expect(definitionMocks.bundle).not.toHaveBeenCalledWith('sha256:bundle-4', expect.any(AbortSignal));
 	});
 
 	it('requires a fresh preview when the collection revision changes before the update', async () => {

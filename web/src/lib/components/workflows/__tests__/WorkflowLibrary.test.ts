@@ -1497,6 +1497,25 @@ describe('WorkflowLibrary refresh stability', () => {
 		workspace.destroy();
 	});
 
+	it('keeps a delayed catalog page unverified after a save hint', async () => {
+		const head = definition('saved-a', 2, 'Synthetic scheduled');
+		const page = Promise.withResolvers<WorkflowDefinitionsResponse>();
+		definitionApi.list
+			.mockResolvedValueOnce({ definitions: [head], nextCursor: 'c1' })
+			.mockReturnValueOnce(page.promise);
+		const { workspace } = createWorkspace();
+		mountLibrary({ workspace, prompts: [schedulePrompt(head.definitionId, 2)] });
+		await screen.findByText('Uses latest save');
+		await fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+		await waitFor(() => expect(definitionApi.list).toHaveBeenCalledTimes(2));
+		workspace.saveHeads.markStale();
+		page.resolve({ definitions: [head] });
+		await flushMicrotasks();
+		expect(workspace.saveHeads.reviewStatus(head.definitionId, 2)).toBe('stale');
+		expect(screen.queryByText('Uses latest save')).toBeNull();
+		workspace.destroy();
+	});
+
 	it('does not relabel a failed head as current when loading a later catalog page', async () => {
 		const head = definition('saved-a', 2, 'Synthetic scheduled');
 		const later = definition('saved-b', 1, 'Synthetic later');

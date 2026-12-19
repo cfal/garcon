@@ -28,6 +28,7 @@ interface SaveHeadLookup {
 	readonly epoch: number;
 	kind: LookupKind;
 	started: boolean;
+	generation?: number;
 	trailing?: TrailingRefresh;
 }
 
@@ -45,9 +46,28 @@ export class WorkflowSaveHeads {
 	#queue: SaveHeadLookup[] = [];
 	#running = new Set<SaveHeadLookup>();
 	#epoch = 0;
+	#generation = 0;
 	#disposed = false;
 
 	constructor(private readonly api: WorkflowDefinitionApi = workflowDefinitionApi) {}
+
+	captureCatalogPrime(): (definitions: readonly WorkflowDefinition[]) => void {
+		const generation = this.#generation;
+		const epoch = this.#epoch;
+		return (definitions) => {
+			if (this.#disposed || epoch !== this.#epoch) return;
+			if (generation === this.#generation) return this.prime(definitions);
+			for (const head of definitions) {
+				const entry = this.#entries[head.definitionId];
+				if (entry?.head && entry.head.revision >= head.revision) continue;
+				this.#writeEntry(head.definitionId, {
+					state: entry?.state === 'loading' ? 'loading' : 'ready',
+					head,
+					stale: true,
+				});
+			}
+		};
+	}
 
 	prime(definitions: readonly WorkflowDefinition[]): void {
 		if (this.#disposed) return;
@@ -101,10 +121,11 @@ export class WorkflowSaveHeads {
 
 	markStale(): void {
 		if (this.#disposed) return;
+		this.#generation += 1;
 		let changed = false;
 		const next: Record<string, SaveHeadEntry> = {};
 		for (const [definitionId, entry] of Object.entries(this.#entries)) {
-			if (entry.state === 'ready' && entry.head !== null && !entry.stale) {
+			if (entry.head !== null && !entry.stale) {
 				next[definitionId] = { ...entry, stale: true };
 				changed = true;
 			} else {
@@ -112,6 +133,21 @@ export class WorkflowSaveHeads {
 			}
 		}
 		if (changed) this.#entries = next;
+	}
+
+	isCurrent(head: WorkflowDefinition): boolean {
+		return (
+			this.reviewStatus(head.definitionId, head.revision) === 'current' &&
+			this.get(head.definitionId)?.bundleDigest === head.bundleDigest
+		);
+	}
+
+	async refreshForReview(definitionId: string): Promise<WorkflowDefinition | null> {
+		const head = await this.refresh(definitionId);
+		if (head && this.reviewStatus(definitionId, head.revision) === 'stale') {
+			return this.refresh(definitionId);
+		}
+		return head;
 	}
 
 	refresh(definitionId: string): Promise<WorkflowDefinition | null> {
@@ -215,6 +251,7 @@ export class WorkflowSaveHeads {
 			if (!lookup) break;
 			if (lookup.epoch !== this.#epoch || lookup.controller.signal.aborted) continue;
 			lookup.started = true;
+			lookup.generation = this.#generation;
 			this.#running.add(lookup);
 			void this.#run(lookup);
 		}
@@ -283,12 +320,14 @@ export class WorkflowSaveHeads {
 
 	#applySuccess(lookup: SaveHeadLookup, fetched: WorkflowDefinition): WorkflowDefinition {
 		const definitionId = lookup.definitionId;
-		const currentHead = this.#entries[definitionId]?.head ?? null;
+		const current = this.#entries[definitionId];
+		const currentHead = current?.head;
 		const head = currentHead ? newerHead(currentHead, fetched) : fetched;
+		const verified = currentHead && !current.stale && currentHead.revision >= fetched.revision;
 		this.#writeEntry(definitionId, {
 			state: lookup.trailing ? 'loading' : 'ready',
 			head,
-			stale: false,
+			stale: lookup.generation !== this.#generation && !verified,
 		});
 		return head;
 	}
@@ -313,7 +352,7 @@ export class WorkflowSaveHeads {
 		const current = this.#entries[definitionId];
 		const currentHead = current?.head ?? null;
 		const head = currentHead ? newerHead(currentHead, candidate) : candidate;
-		if (current?.state === 'loading' && current.head === head) return;
+		if (current?.state === 'loading' && current.head === head && !current.stale) return;
 		this.#writeEntry(definitionId, { state: 'loading', head, stale: false });
 	}
 

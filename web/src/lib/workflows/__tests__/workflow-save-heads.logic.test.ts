@@ -381,19 +381,72 @@ describe('workflow save heads', () => {
 		expect(detailSpy).toHaveBeenCalledTimes(1);
 		replies[0].resolve(detail('a', 2));
 		await settle();
-		expect(heads.status('a', 2)).toBe('current');
+		expect(heads.reviewStatus('a', 2)).toBe('stale');
+		expect(heads.status('a', 2)).toBe('unavailable');
+		expect(heads.status('a', 1)).toBe('earlier');
 		expect(detailSpy).toHaveBeenCalledTimes(1);
 
 		heads.prime([head('b', 1)]);
 		const pending = heads.refresh('b');
 		expect(detailSpy).toHaveBeenCalledTimes(2);
 		heads.markStale();
+		heads.markStale();
 		expect(signals[1].aborted).toBe(false);
 		replies[1].resolve(detail('b', 2));
 		await expect(pending).resolves.toEqual(head('b', 2));
-		expect(heads.status('b', 2)).toBe('current');
+		expect(heads.reviewStatus('b', 2)).toBe('stale');
+		expect(heads.status('b', 1)).toBe('earlier');
 		expect(detailSpy).toHaveBeenCalledTimes(2);
+		const recheck = heads.refresh('b');
+		replies[2].resolve(detail('b', 3));
+		await expect(recheck).resolves.toEqual(head('b', 3));
+		expect(heads.status('b', 2)).toBe('earlier');
+		expect(heads.status('b', 3)).toBe('current');
+		expect(heads.reviewStatus('a', 2)).toBe('stale');
+		expect(detailSpy).toHaveBeenCalledTimes(3);
 		stop();
+	});
+
+	it.each(['load', 'refresh'])(
+		'keeps a fresh prime after an invalidated %s resolves',
+		async (kind) => {
+			const pending = deferred<WorkflowDefinitionResponse>();
+			const heads = new WorkflowSaveHeads(api({ detail: () => pending.promise }));
+			if (kind === 'load') heads.observe('a');
+			else void heads.refresh('a');
+			const delayed = heads.captureCatalogPrime();
+			heads.markStale();
+			heads.captureCatalogPrime()([head('a', 3)]);
+			pending.resolve(detail('a', 2));
+			await settle();
+			expect(heads.reviewStatus('a', 3)).toBe('current');
+			delayed([head('a', 2), head('b', 3)]);
+			expect(heads.reviewStatus('a', 3)).toBe('current');
+			expect(heads.reviewStatus('b', 3)).toBe('stale');
+			expect(heads.reviewStatus('b', 2)).toBe('earlier');
+			heads.dispose();
+		},
+	);
+
+	it('isolates invalidations by owner and verifies equality on a trailing refresh', async () => {
+		const pending = deferred<WorkflowDefinitionResponse>();
+		const detailSpy = vi
+			.fn<WorkflowDefinitionApi['detail']>(async (id) => detail(id, 2))
+			.mockReturnValueOnce(pending.promise);
+		const owner = new WorkflowSaveHeads(api({ detail: detailSpy }));
+		const other = new WorkflowSaveHeads(api({ detail: detailSpy }));
+		const first = owner.refresh('a');
+		const independent = other.refresh('a');
+		owner.markStale();
+		const recheck = owner.refresh('a');
+		owner.markStale();
+		await independent;
+		expect(other.status('a', 2)).toBe('current');
+		pending.resolve(detail('a', 2));
+		await first;
+		await recheck;
+		expect(owner.status('a', 2)).toBe('current');
+		expect(detailSpy).toHaveBeenCalledTimes(3);
 	});
 
 	it('refetches stale observed heads on subsequent invalidation', async () => {

@@ -137,9 +137,13 @@
 			signal: controller.signal,
 		};
 		try {
-			const latest = await currentHeads.refresh(id);
+			const latest = await currentHeads.refreshForReview(id);
 			if (!selectionValid(captured)) return;
 			if (!latest || latest.definitionId !== id || latest.revision <= pinned) return;
+			if (!currentHeads.isCurrent(latest)) {
+				reviewError = m.workflow_schedule_status_unavailable();
+				return;
+			}
 			const bundle = await loadPinnedWorkflowBundle(
 				workflowDefinitionApi.bundle,
 				latest.bundleDigest,
@@ -151,9 +155,8 @@
 				controller.signal,
 			);
 			if (!selectionValid(captured)) return;
-			const head = currentHeads.get(id);
-			if (head !== null && head.revision !== latest.revision) {
-				void currentHeads.refresh(id).catch(() => null);
+			if (!currentHeads.isCurrent(latest)) {
+				reviewError = m.workflow_schedule_status_unavailable();
 				return;
 			}
 			reviewing = {

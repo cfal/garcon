@@ -246,10 +246,15 @@
 		return schedule.type === 'once' ? m.workflow_schedule_once() : recurringCadenceLabel(schedule.intervalMinutes);
 	}
 
+	function reviewCurrent(): boolean {
+		headUnavailable = !heads.isCurrent(reviewed.revision);
+		return !headUnavailable;
+	}
+
 	async function checkHead(): Promise<'current' | 'stale' | 'unavailable'> {
 		headUnavailable = false;
 		try {
-			const head = await heads.refresh(reviewed.revision.definitionId);
+			const head = await heads.refreshForReview(reviewed.revision.definitionId);
 			if (disposed) return 'unavailable';
 			if (!head) {
 				headUnavailable = true;
@@ -260,7 +265,7 @@
 				invalidatePreview();
 				return 'stale';
 			}
-			return 'current';
+			return reviewCurrent() ? 'current' : 'unavailable';
 		} catch {
 			if (!disposed) headUnavailable = true;
 			return 'unavailable';
@@ -287,9 +292,9 @@
 		reloadController = controller;
 		const definitionId = reviewed.revision.definitionId;
 		try {
-			const head = await heads.refresh(definitionId);
+			const head = await heads.refreshForReview(definitionId);
 			if (disposed || controller.signal.aborted) return;
-			if (!head || head.definitionId !== definitionId) {
+			if (!head || head.definitionId !== definitionId || !heads.isCurrent(head)) {
 				reloadError = m.workflow_schedule_review_reload_unavailable();
 				return;
 			}
@@ -302,6 +307,10 @@
 			if (disposed || controller.signal.aborted) return;
 			const validation = await workflowDefinitionApi.validate({ draftRevision: head.revision, bundle }, controller.signal);
 			if (disposed || controller.signal.aborted) return;
+			if (!heads.isCurrent(head)) {
+				reloadError = m.workflow_schedule_review_reload_unavailable();
+				return;
+			}
 			const next: WorkflowPreparedRevision = {
 				revision: head,
 				bundle,
@@ -360,7 +369,6 @@
 		const captured = buildProposal();
 		if (!captured || savePending || saveUnknown || checking || preview.loading || headChanged || scheduleConflict || scheduleIssue !== null) return;
 		saveError = null;
-		invalidatePreview();
 		const capturedKey = stableJsonStringify(captured);
 		let expectedRevision: number | null;
 		checking = true;
@@ -382,7 +390,8 @@
 		} finally {
 			if (!disposed) checking = false;
 		}
-		if (expectedRevision === null || disposed) return;
+		if (expectedRevision === null || disposed || !reviewCurrent()) return;
+		invalidatePreview();
 		const nextBinding = workflowScheduleUpdateBinding(captured, expectedRevision);
 		previewExpectedRevision = expectedRevision;
 		await preview.preview(nextBinding);
@@ -409,10 +418,7 @@
 		try {
 			checking = true;
 			const head = await checkHead();
-			if (disposed || head !== 'current') {
-				invalidatePreview();
-				return;
-			}
+			if (disposed || head !== 'current') return;
 			if (preview.approval(reviewBinding) !== accepted || previewExpectedRevision !== approvedRevision) return;
 			let snapshot: ScheduledPromptsSnapshot;
 			try {
@@ -432,6 +438,7 @@
 				saveError = m.workflow_schedule_review_collection_changed();
 				return;
 			}
+			if (!reviewCurrent() || approval !== accepted || stableJsonStringify(buildProposal()) !== stableJsonStringify(captured)) return;
 			checking = false;
 			const request = updateWorkflowScheduleRequest(captured, approvedRevision, accepted.configDigest);
 			const apply = schedules.captureMutation();
