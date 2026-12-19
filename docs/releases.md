@@ -189,10 +189,25 @@ leaves the active version unchanged.
 The installer links `garcon-controller`, `garcon-executor` and `garcon-cli` in
 `~/.local/bin` through a single `~/.local/share/garcon/current` symlink. Add
 `~/.local/bin` to your `PATH` if needed. Rerun the installer to switch all three
-commands together. Restart running processes to use the new version. Older
-bundles stay in `~/.local/share/garcon/versions` so running controllers can
-still find their web archive and Local executor. Once stopped, unused versions
-can be removed. Leave the directory pointed to by `current` in place.
+commands together. Restart running processes to use the new version.
+
+Only switching to a different build triggers cleanup. The installer keeps the
+newly active bundle and the one it replaced in `~/.local/share/garcon/versions`,
+even when switching between stable and Canary. It also keeps older bundles
+still in use so a running controller can find its web archive and Local executor.
+After a process exits, its bundle becomes eligible for cleanup on the next
+switch. Reinstalling the same build leaves all bundles in place.
+
+Cleanup skips unrecognized directories. It requires a recognized local
+filesystem and a reliable process listing. If either check fails, the installer
+warns and keeps the bundles.
+
+Only one installation can run at a time. If an interrupted install leaves
+`~/.local/share/garcon/.install.lock`, confirm no installer is running before
+removing the empty lock directory with `rmdir`. A hard interruption can also
+leave a bundle in `versions/.retiring.*/bundle`. The installer leaves these
+directories alone. Inspect them manually and remove them only after confirming
+that no running process needs their files.
 
 ## Rolling Canary
 
