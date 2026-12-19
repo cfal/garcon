@@ -67,12 +67,13 @@ impl ChatSubscriptions for ChatSubscribeHandler {
             let key = self.reader.capture_chat_key(chat_id)?;
             let replay = self
                 .reader
-                .replay(
+                .replay_with_audience(
                     chat_id,
                     &view,
                     request.after_ordinal,
                     request.through_ordinal,
                     None,
+                    garcon_ledger::presentation::PresentationAudience::InteractiveBrowser,
                 )
                 .await?;
             let candidates = if self.processing.phase(chat_id).is_none() {

@@ -284,17 +284,17 @@ fn tlv5_l01_04_ordinary_readers_do_not_reach_native_or_private_history() {
         (
             "page",
             include_str!("../../../garcon-http/src/routes/chat_messages.rs"),
-            ".page(",
+            ".page_for_audience(",
         ),
         (
             "combined",
             include_str!("../../../garcon-http/src/routes/combined_messages.rs"),
-            ".anchor_page(",
+            ".anchor_page_for_audience(",
         ),
         (
             "replay",
             include_str!("../../../garcon-http/src/ws/chat_subscribe.rs"),
-            ".replay(",
+            ".replay_with_audience(",
         ),
         (
             "share",
@@ -396,7 +396,7 @@ fn tlv5_page_08_store_static_01_derives_continuation_from_the_bounded_row_query_
 fn tlv5_obs_02_uses_bounded_replay_pages_without_the_temporary_slow_replay_watchdog() {
     let subscribe = include_str!("../../../garcon-http/src/ws/chat_subscribe.rs");
     let reader = include_str!("../../src/view_reader.rs");
-    assert!(subscribe.contains(".replay("));
+    assert!(subscribe.contains(".replay_with_audience("));
     assert!(reader.contains("CHAT_MESSAGES_MAX_LIMIT"));
     for source in [subscribe, reader] {
         let source = source.to_ascii_lowercase();

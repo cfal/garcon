@@ -17,6 +17,7 @@ pub(super) fn queue_signal_script(harness: &Harness, turn: &ManagedTurnKey) {
         ManagedTurnEvent::SignalScript {
             occurrence: ManagedSignalScript {
                 turn: turn.clone(),
+                invocation_id: "00000000-0000-4000-8000-000000000004".into(),
                 transcript_view_id: "view-a".into(),
                 request_ordinal: 4,
                 executor_id: EXECUTOR.into(),
@@ -451,6 +452,18 @@ fn stop_cancels_a_held_signal_script_without_waiting_for_the_executor() {
             harness.managed.watches.borrow().is_empty()
         })
         .await;
+        until("the cancelled signal terminal outcome", || {
+            !steps.recorded.borrow().is_empty()
+        })
+        .await;
+        assert_eq!(
+            *steps.recorded.borrow(),
+            [(
+                "00000000-0000-4000-8000-000000000004".into(),
+                garcon_contract::script_result::ScriptResultStatus::Unknown,
+                None,
+            )]
+        );
         assert!(!events(&harness).await.iter().any(|entry| matches!(
             entry.event,
             JournalEventKind::Signal { .. } | JournalEventKind::IntakeClosed { .. }

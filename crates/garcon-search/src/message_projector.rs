@@ -5,7 +5,9 @@ use std::borrow::Cow;
 
 use garcon_contract::{
     chat_search::ChatSearchSnippetRole as Role,
-    chat_types::{ChatMessage, CommandOutputChannel, ToolUseChatMessage},
+    chat_types::{
+        ChatMessage, CommandOutputChannel, ToolUseChatMessage, is_reserved_script_evidence,
+    },
     command_output::is_clean_command_success,
 };
 use serde::Serialize;
@@ -22,6 +24,9 @@ const MAX_TOOL_INPUT_CHARS: usize = 16_000;
 const MAX_TOOL_RESULT_CHARS: usize = 2_512;
 
 pub fn project_search_message(message: &ChatMessage) -> Option<SearchMessageRowInput> {
+    if is_reserved_script_evidence(message) {
+        return None;
+    }
     let (role, timestamp, cap): (_, &str, _) = match message {
         ChatMessage::User(value) => (Role::User, &value.timestamp, MAX_BODY_CHARS),
         ChatMessage::Assistant(value) => (Role::Assistant, &value.timestamp, MAX_BODY_CHARS),
@@ -46,7 +51,8 @@ pub fn project_search_message(message: &ChatMessage) -> Option<SearchMessageRowI
         | ChatMessage::Notice(_)
         | ChatMessage::PermissionResolved(_)
         | ChatMessage::PermissionCancelled(_)
-        | ChatMessage::PermissionExpired(_) => return None,
+        | ChatMessage::PermissionExpired(_)
+        | ChatMessage::GarconScriptUpdate(_) => return None,
     };
     let mut budget = ExtractionBudget::new(cap, MAX_RECURSIVE_NODES);
     let raw = match message {
@@ -319,5 +325,74 @@ fn tool_text(message: &ToolUseChatMessage, budget: &mut ExtractionBudget) -> Str
             budget.join([raw_name, &input])
         }
         TodoRead { .. } | EnterPlanMode { .. } | AmpMermaid { .. } => String::new(),
+        GarconScript { .. } => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_contract::{
+        chat_types::{GarconScriptUpdateMessage, ToolResultMessage},
+        script_frame::{ScriptKind, ScriptSource},
+    };
+
+    #[test]
+    fn omits_reserved_garcon_script_evidence_from_search() {
+        let view = "41a9eae5-d032-4acd-97d9-411408afc8ae";
+        let tool_id = format!("garcon-script:{view}");
+        let use_message = ChatMessage::ToolUse(ToolUseChatMessage::GarconScript {
+            timestamp: "2026-11-28T09:00:00.000Z".into(),
+            tool_id: tool_id.clone(),
+            source: ScriptSource::Code("return synthetic_secret".into()),
+            kind: ScriptKind::Ordinary,
+        });
+        assert!(project_search_message(&use_message).is_none());
+        let update = ChatMessage::GarconScriptUpdate(GarconScriptUpdateMessage {
+            timestamp: "2026-11-28T09:00:00.000Z".into(),
+            tool_id: tool_id.clone(),
+            update_id: "child:0".into(),
+            kind: garcon_contract::script_result::ScriptUpdateKind::Child,
+            status: garcon_contract::script_result::ScriptResultStatus::Error,
+            count: 1,
+            code: Some("SYNTHETIC".into()),
+            request_view_id: view.into(),
+            request_ordinal: 2,
+        });
+        assert!(project_search_message(&update).is_none());
+        let result = ChatMessage::ToolResult(
+            ToolResultMessage::script_result(
+                "2026-11-28T09:00:00.000Z".into(),
+                tool_id,
+                &garcon_contract::script_result::ScriptResultContent {
+                    kind:
+                        garcon_contract::script_result::ScriptResultContentKind::GarconScriptResult,
+                    request_view_id: view.into(),
+                    request_ordinal: 2,
+                    status: garcon_contract::script_result::ScriptResultStatus::Error,
+                    return_kind: garcon_contract::script_result::ScriptReturnKind::Silent,
+                    effect_count: 0,
+                    code: Some("SYNTAX".into()),
+                    line: Some(2),
+                    denial_cause: Some(
+                        garcon_contract::script_permissions::DenialCause::ExecutorLimit,
+                    ),
+                    executor_id: Some("remote-1".into()),
+                },
+            )
+            .unwrap(),
+        );
+        assert!(project_search_message(&result).is_none());
+        let malformed = ChatMessage::ToolResult(ToolResultMessage::new(
+            "t".into(),
+            "garcon-script:x".into(),
+            garcon_js::json::Opaque::from_value(serde_json::json!({
+                "type": "garcon-script-result",
+                "executorId": "remote-1"
+            })),
+            false,
+            None,
+        ));
+        assert!(project_search_message(&malformed).is_none());
     }
 }

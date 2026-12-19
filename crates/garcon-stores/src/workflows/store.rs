@@ -20,9 +20,10 @@ use crate::private_sqlite::{
 
 use super::{
     errors::{Fault, FaultResult, WorkflowResult, WorkflowStoreError},
-    limits::WORKFLOW_SCHEMA_VERSION,
+    limits::{WORKFLOW_SCHEMA_VERSION, WORKFLOW_SCHEMA_VERSION_V3},
     records::{AttemptRef, AttemptReservation, JournalEventKind, OpenedJournal, RunReferences},
-    schema::WORKFLOW_SCHEMA,
+    schema::{WORKFLOW_RUNS_SIDEBAR_TERMINAL_INDEX, WORKFLOW_SCHEMA, schema_for_version},
+    sidebar::SidebarCache,
 };
 
 pub const WORKFLOW_DATABASE_FILE: &str = "workflow-journal.sqlite";
@@ -53,11 +54,16 @@ pub struct WorkflowCommit {
 pub(crate) struct Changes {
     references: Vec<(String, Option<RunReferences>)>,
     trigger_admission: Option<CancellationToken>,
+    dirty_run: Option<String>,
 }
 
 impl Changes {
     pub(crate) fn require_trigger_admission(&mut self, signal: CancellationToken) {
         self.trigger_admission = Some(signal);
+    }
+
+    pub(crate) fn mark_run(&mut self, run_id: &str) {
+        self.dirty_run = Some(run_id.to_owned());
     }
 
     pub(crate) fn references(&mut self, db: &Connection, run_id: &str) -> FaultResult<()> {
@@ -70,6 +76,7 @@ impl Changes {
 
 pub struct WorkflowStore {
     database: RefCell<Option<Connection>>,
+    sidebar_cache: RefCell<SidebarCache>,
     store_id: String,
     before_commit: Option<BeforeCommit>,
     before_read: Option<BeforeRead>,
@@ -88,19 +95,14 @@ impl WorkflowStore {
             before_read,
         } = options;
         let path = workspace_dir.join(WORKFLOW_DATABASE_FILE);
-        match open(&path, after_database_open) {
-            Ok((database, store_id)) => Ok(Self {
-                database: RefCell::new(Some(database)),
-                store_id,
-                before_commit,
-                before_read,
-            }),
-            Err(Fault::Domain(error)) => Err(error),
-            Err(Fault::Storage(error)) => {
-                log_fault("open failed", error);
-                Err(WorkflowStoreError::unavailable())
-            }
-        }
+        let (database, store_id) = map_open_result(open(&path, after_database_open))?;
+        Ok(Self {
+            database: RefCell::new(Some(database)),
+            sidebar_cache: RefCell::new(SidebarCache::default()),
+            store_id,
+            before_commit,
+            before_read,
+        })
     }
 
     pub fn store_id(&self) -> &str {
@@ -134,6 +136,13 @@ impl WorkflowStore {
             }
         };
         self.settle(outcome)
+    }
+
+    pub(crate) fn read_sidebar<T>(
+        &self,
+        operation: impl FnOnce(&Connection, &mut SidebarCache) -> FaultResult<T>,
+    ) -> WorkflowResult<T> {
+        self.read(move |db| operation(db, &mut self.sidebar_cache.borrow_mut()))
     }
 
     pub(crate) fn write<T>(
@@ -181,6 +190,11 @@ impl WorkflowStore {
             super::triggered_starts::check_admission(&signal)?;
         }
         tx.commit()?;
+        if let Some(commit) = &commit {
+            self.sidebar_cache
+                .borrow_mut()
+                .commit(commit.revision, changes.dirty_run.as_deref());
+        }
         Ok((value, commit))
     }
 
@@ -412,49 +426,53 @@ fn event_kind_name(event: &JournalEventKind) -> &'static str {
     }
 }
 
+fn map_open_result(
+    result: FaultResult<(Connection, String)>,
+) -> WorkflowResult<(Connection, String)> {
+    match result {
+        Ok(opened) => Ok(opened),
+        Err(Fault::Domain(error)) => Err(error),
+        Err(Fault::Storage(error)) => {
+            log_fault("open failed", error);
+            Err(WorkflowStoreError::unavailable())
+        }
+    }
+}
+
 fn open(
     path: &Path,
     after_database_open: Option<Box<dyn FnOnce() -> StoreResult<()> + Send>>,
 ) -> FaultResult<(Connection, String)> {
+    let database = open_database(path, after_database_open)?;
+    publish_open_handle(path, database)
+}
+
+fn open_database(
+    path: &Path,
+    after_database_open: Option<Box<dyn FnOnce() -> StoreResult<()> + Send>>,
+) -> FaultResult<Connection> {
     let database = open_private_sqlite_database(path, || match after_database_open {
         Some(after_open) => after_open(),
         None => Ok(()),
     })?;
     let version = database.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
-    if version == 0 {
-        let count: i64 = database.query_row(
-            "SELECT count(*) FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'",
-            [],
-            |row| row.get(0),
-        )?;
-        if count != 0 {
-            return Err(WorkflowStoreError::incompatible_schema().into());
+    match version {
+        0 => require_empty_database(&database)?,
+        WORKFLOW_SCHEMA_VERSION_V3 | WORKFLOW_SCHEMA_VERSION => {
+            require_versioned_database(&database, version)?;
         }
-    } else if version == WORKFLOW_SCHEMA_VERSION {
-        require_schema(&database)?;
-        require_integrity(&database)?;
-        if database
-            .prepare("SELECT 1 FROM workflow_runs WHERE evaluator_version <> ?")?
-            .exists([WorkflowSemanticsVersion::Monty.as_str()])?
-        {
-            return Err(WorkflowStoreError::incompatible_schema().into());
-        }
-    } else {
-        return Err(WorkflowStoreError::incompatible_schema().into());
+        _ => return Err(WorkflowStoreError::incompatible_schema().into()),
     }
     configure_durable_sqlite(&database)?;
-    if version == 0 {
-        let tx = Transaction::new_unchecked(&database, TransactionBehavior::Immediate)?;
-        tx.execute_batch(&WORKFLOW_SCHEMA.join(";\n"))?;
-        tx.pragma_update(None, "user_version", WORKFLOW_SCHEMA_VERSION)?;
-        tx.execute(
-            "INSERT INTO workflow_meta VALUES (1, ?, 0)",
-            [uuid::Uuid::new_v4().to_string()],
-        )?;
-        require_schema(&tx)?;
-        require_integrity(&tx)?;
-        tx.commit()?;
+    match version {
+        0 => initialize_database(&database)?,
+        WORKFLOW_SCHEMA_VERSION_V3 => upgrade_v3_to_v4(&database)?,
+        _ => {}
     }
+    Ok(database)
+}
+
+fn publish_open_handle(path: &Path, database: Connection) -> FaultResult<(Connection, String)> {
     let store_id = database.query_row(
         "SELECT store_id FROM workflow_meta WHERE singleton = 1",
         [],
@@ -464,7 +482,75 @@ fn open(
     Ok((database, store_id))
 }
 
-fn require_schema(database: &Connection) -> FaultResult<()> {
+fn require_empty_database(database: &Connection) -> FaultResult<()> {
+    let count: i64 = database.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'",
+        [],
+        |row| row.get(0),
+    )?;
+    if count != 0 {
+        return Err(WorkflowStoreError::incompatible_schema().into());
+    }
+    Ok(())
+}
+
+fn require_versioned_database(database: &Connection, version: i64) -> FaultResult<()> {
+    let expected =
+        schema_for_version(version).ok_or_else(WorkflowStoreError::incompatible_schema)?;
+    require_schema(database, &expected)?;
+    require_integrity(database)?;
+    require_supported_evaluator(database)?;
+    require_valid_meta(database)
+}
+
+fn require_supported_evaluator(database: &Connection) -> FaultResult<()> {
+    if database
+        .prepare_cached("SELECT 1 FROM workflow_runs WHERE evaluator_version <> ?")?
+        .exists([WorkflowSemanticsVersion::Monty.as_str()])?
+    {
+        return Err(WorkflowStoreError::incompatible_schema().into());
+    }
+    Ok(())
+}
+
+fn require_valid_meta(database: &Connection) -> FaultResult<()> {
+    let valid = database
+        .prepare_cached(
+            "SELECT 1 FROM workflow_meta
+             WHERE singleton = 1 AND store_id <> '' AND revision >= 0",
+        )?
+        .exists([])?;
+    if !valid {
+        return Err(WorkflowStoreError::incompatible_schema().into());
+    }
+    Ok(())
+}
+
+fn initialize_database(database: &Connection) -> FaultResult<()> {
+    let tx = Transaction::new_unchecked(database, TransactionBehavior::Immediate)?;
+    tx.execute_batch(&WORKFLOW_SCHEMA.join(";\n"))?;
+    tx.pragma_update(None, "user_version", WORKFLOW_SCHEMA_VERSION)?;
+    tx.execute(
+        "INSERT INTO workflow_meta VALUES (1, ?, 0)",
+        [uuid::Uuid::new_v4().to_string()],
+    )?;
+    require_schema(&tx, WORKFLOW_SCHEMA)?;
+    require_integrity(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn upgrade_v3_to_v4(database: &Connection) -> FaultResult<()> {
+    let tx = Transaction::new_unchecked(database, TransactionBehavior::Immediate)?;
+    tx.execute_batch(WORKFLOW_RUNS_SIDEBAR_TERMINAL_INDEX)?;
+    tx.pragma_update(None, "user_version", WORKFLOW_SCHEMA_VERSION)?;
+    require_schema(&tx, WORKFLOW_SCHEMA)?;
+    require_integrity(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn require_schema(database: &Connection, schema: &[&str]) -> FaultResult<()> {
     let mut statement = database.prepare(
         "SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' AND sql IS NOT NULL",
     )?;
@@ -472,7 +558,7 @@ fn require_schema(database: &Connection) -> FaultResult<()> {
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     actual.sort();
-    let mut expected = WORKFLOW_SCHEMA.to_vec();
+    let mut expected = schema.to_vec();
     expected.sort_unstable();
     if actual != expected {
         return Err(WorkflowStoreError::incompatible_schema().into());

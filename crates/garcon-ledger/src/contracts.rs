@@ -3,7 +3,7 @@ use std::{collections::HashSet, fmt};
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_command_contracts::PermissionDecisionPayload,
-    chat_types::{ChatMessage, ToolUseChatMessage, UserMessage},
+    chat_types::{ChatMessage, ToolUseChatMessage, UserMessage, is_reserved_script_evidence},
     cli_presentation::{
         CliBodyDisclosure, CliRowFormat, is_cli_body_disclosure, is_cli_presentation,
         is_cli_row_format,
@@ -411,12 +411,11 @@ impl LedgerRowData {
 }
 
 pub fn is_presentation_only_provider_row(row: &LedgerRow) -> bool {
-    matches!(
-        &row.data,
-        LedgerRowData::ProviderRow {
-            message: ChatMessage::Error(_) | ChatMessage::CliRow(_),
-        }
-    )
+    let LedgerRowData::ProviderRow { message } = &row.data else {
+        return false;
+    };
+    matches!(message, ChatMessage::Error(_) | ChatMessage::CliRow(_))
+        || is_reserved_script_evidence(message)
 }
 
 pub fn is_conversational_ledger_row(row: &LedgerRow) -> bool {

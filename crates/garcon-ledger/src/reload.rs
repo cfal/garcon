@@ -21,11 +21,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     adoption::RegisteredTranscriptChat,
-    contracts::{LedgerRowData, LedgerRowDraft, TranscriptView},
+    contracts::{LedgerRowData, LedgerRowDraft, TranscriptView, TranscriptViewId},
     errors::LedgerError,
     native_history_seed::{NativeHistorySeedInput, import_native_history_drafts},
     preamble_history::{PreambleHistoryCollector, PreambleHistoryEvidence},
-    projection::frozen_conversation_drafts,
+    projection::FrozenConversationDrafts,
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
     store::{LedgerKey, StageViewInput, TranscriptLedgerStore, TranscriptReadSignal},
@@ -246,7 +246,11 @@ impl TranscriptReloadService {
                 crate::errors::LedgerError::Schema("Invalid current session row".into()).into(),
             );
         };
-        let (mut frozen, evidence) = read_reload_history(
+        let ReloadHistory {
+            target_view_id,
+            mut frozen,
+            evidence,
+        } = read_reload_history(
             store,
             chat_id,
             current.content_start_ordinal,
@@ -322,7 +326,7 @@ impl TranscriptReloadService {
             }
             steps.for_each(imported, |row| frozen.push(row)).await;
             let input = StageViewInput {
-                view_id: store.new_view_id()?,
+                view_id: target_view_id.clone(),
                 content_start_ordinal,
                 rows: &frozen,
             };
@@ -430,23 +434,30 @@ fn session_not_found() -> DomainError {
     )
 }
 
+pub(crate) struct ReloadHistory {
+    pub target_view_id: TranscriptViewId,
+    pub frozen: Vec<LedgerRowDraft>,
+    pub evidence: Vec<PreambleHistoryEvidence>,
+}
+
 pub(crate) async fn read_reload_history(
     store: &TranscriptLedgerStore,
     chat_id: &str,
     content_start_ordinal: u64,
     signal: TranscriptReadSignal<'_>,
     mut steps: EventLoopSteps,
-) -> LedgerResult<(Vec<LedgerRowDraft>, Vec<PreambleHistoryEvidence>)> {
+) -> LedgerResult<ReloadHistory> {
     let watermark = store.high_watermark(chat_id)?;
+    let target_view_id = store.new_view_id()?;
+    let mut frozen = FrozenConversationDrafts::new(target_view_id.clone());
     let mut pages = std::pin::pin!(store.row_pages_through(chat_id, &watermark, 1, Some(signal)));
     let mut collector = PreambleHistoryCollector::default();
     let mut validation = Ok(());
-    let mut frozen = Vec::new();
     while let Some(page) = pages.try_next().await? {
         for row in page {
             signal.check()?;
             if row.ordinal < content_start_ordinal {
-                frozen.extend(frozen_conversation_drafts(std::slice::from_ref(&row)));
+                frozen.push(&row);
             } else if validation.is_ok() {
                 validation = collector.add_row(&row);
             }
@@ -454,5 +465,9 @@ pub(crate) async fn read_reload_history(
         }
     }
     validation?;
-    Ok((frozen, collector.finish()?))
+    Ok(ReloadHistory {
+        target_view_id,
+        frozen: frozen.into_drafts(),
+        evidence: collector.finish()?,
+    })
 }

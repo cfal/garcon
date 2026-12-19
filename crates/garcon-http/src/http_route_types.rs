@@ -109,6 +109,16 @@ impl HttpRouteContext {
         self.ingress != RouteIngress::Browser
     }
 
+    pub fn transcript_presentation_audience(
+        &self,
+    ) -> garcon_ledger::presentation::PresentationAudience {
+        if self.browser_principal().is_some() {
+            garcon_ledger::presentation::PresentationAudience::InteractiveBrowser
+        } else {
+            garcon_ledger::presentation::PresentationAudience::Redacted
+        }
+    }
+
     pub(crate) fn peer_ip(&self) -> Option<IpAddr> {
         self.peer.map(|peer| peer.ip())
     }
@@ -815,5 +825,44 @@ mod tests {
             .browser_principal(),
             None
         );
+    }
+
+    #[test]
+    fn grants_interactive_transcript_presentation_only_to_browser_principals() {
+        use garcon_ledger::presentation::PresentationAudience;
+        let peer = SocketAddr::from(([127, 0, 0, 1], 0));
+        let authenticated = ServerPrincipal::Authenticated {
+            owner_key: "owner-a".into(),
+            username: "user-a".into(),
+            expires_at_ms: 1,
+            credential_revision: 1,
+            session_id: "session-a".into(),
+        };
+        for context in [
+            HttpRouteContext::new(Some(ServerPrincipal::Local), peer),
+            HttpRouteContext::new(Some(authenticated), peer),
+        ] {
+            assert_eq!(
+                context.transcript_presentation_audience(),
+                PresentationAudience::InteractiveBrowser
+            );
+        }
+        for context in [
+            HttpRouteContext::new(None, peer),
+            HttpRouteContext::new(
+                Some(ServerPrincipal::Executor {
+                    key: "executor-fixture".into(),
+                    executor_id: "executor-fixture".into(),
+                }),
+                peer,
+            ),
+            HttpRouteContext::private_cli(None),
+            HttpRouteContext::delegated("executor-fixture".into(), || Ok(())),
+        ] {
+            assert_eq!(
+                context.transcript_presentation_audience(),
+                PresentationAudience::Redacted
+            );
+        }
     }
 }

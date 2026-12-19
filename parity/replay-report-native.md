@@ -2,9 +2,9 @@
 
 Build: `native`
 
-Passed: 13405/13405 cases
-Mismatching: 0/13405 cases
-Disk snapshots matched: 129/129 scenarios
+Passed: 13541/13541 cases
+Mismatching: 0/13541 cases
+Disk snapshots matched: 133/133 scenarios
 
 ## Scenarios
 
@@ -108,6 +108,8 @@ Disk snapshots matched: 129/129 scenarios
 | scheduled-prompts-seeded | 93/93 | 0 |
 | scheduled-prompts-size-limits | 60/60 | 0 |
 | scheduled-prompts | 778/778 | 0 |
+| script-command-pairs | 21/21 | 0 |
+| script-permission-profiles | 72/72 | 0 |
 | search-transcript-disabled | 10/10 | 0 |
 | settings-shell | 9/9 | 0 |
 | shared-representations | 12/12 | 0 |
@@ -137,5 +139,7 @@ Disk snapshots matched: 129/129 scenarios
 | usage | 283/283 | 0 |
 | validator-surrogates | 9/9 | 0 |
 | websocket-session | 33/33 | 0 |
+| workflow-save-and-consent | 29/29 | 0 |
+| workflow-sidebar | 14/14 | 0 |
 | workspace-seeded | 66/66 | 0 |
 | workspace | 539/539 | 0 |

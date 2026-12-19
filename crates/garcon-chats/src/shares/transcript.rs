@@ -2,6 +2,8 @@ use std::fmt::Write;
 
 use garcon_contract::{
     chat_types::{ChatMessage, parse_chat_message},
+    script_permissions::DenialCause,
+    script_result::{ScriptResultContent, ScriptResultStatus, ScriptReturnKind, ScriptUpdateKind},
     share_types::SharedChatSnapshot,
     tool_schedule::{describe_tool_schedule, parse_tool_schedule_request},
 };
@@ -41,6 +43,8 @@ pub(super) fn append_entry(
         let wire = garcon_js::json::to_value(&parsed)?;
         let (role, body) = format_message(&parsed, &wire);
         (role, s(&wire, "timestamp").to_owned(), body)
+    } else if let Some(entry) = raw_script_summary(raw) {
+        entry
     } else {
         ("Unknown Message".into(), String::new(), pretty(raw))
     };
@@ -114,14 +118,16 @@ fn format_message(message: &ChatMessage, wire: &Value) -> (String, String) {
         ChatMessage::CommandOutput(_) => role(s(wire, "channel")),
         ChatMessage::CommandResult(_) => role("Command result"),
         ChatMessage::Thinking(_) => role("Assistant Thinking"),
-        ChatMessage::ToolResult(_) => (
+        ChatMessage::ToolResult(result) => (
             (if wire["isError"] == true {
                 "Tool Result Error"
             } else {
                 "Tool Result"
             })
             .into(),
-            pretty(&wire["content"]),
+            result
+                .script_result_content()
+                .map_or_else(|| pretty(&wire["content"]), script_result_text),
         ),
         ChatMessage::CliRow(_) => {
             let mut label = format!("CLI {}", title(s(&wire["presentation"], "style")));
@@ -195,6 +201,18 @@ fn format_message(message: &ChatMessage, wire: &Value) -> (String, String) {
                 format!("Permission request cancelled{suffix}"),
             )
         }
+        ChatMessage::GarconScriptUpdate(update) => {
+            let mut body = match update.kind {
+                ScriptUpdateKind::Child => "Child update".to_owned(),
+                ScriptUpdateKind::Watch => "Watch update".to_owned(),
+            };
+            let _ = write!(body, "\n{}", script_status_label(update.status, None));
+            if let Some(code) = &update.code {
+                let _ = write!(body, "\nCode {code}");
+            }
+            let _ = write!(body, "\nCount {}", update.count);
+            ("Script Update".into(), body)
+        }
         _ => {
             let (role, text) = tool(wire);
             (role.into(), text)
@@ -215,6 +233,10 @@ fn tool(wire: &Value) -> (&'static str, String) {
             fallback(&lines, "Bash command executed.").into()
         }
         "exec-tool-use" => format!("Execute {}\n{}", get("language"), get("code")),
+        "garcon-script-tool-use" => {
+            role = "Garcon Script";
+            "Garcon Script request.\nSource withheld.".into()
+        }
         "wait-tool-use" => {
             let mut lines = format!("Wait for execution {}", get("executionId"));
             if let Some(n) = wire.get("yieldTimeMs") {
@@ -406,6 +428,86 @@ fn tool(wire: &Value) -> (&'static str, String) {
         _ => pretty(wire),
     };
     (role, body)
+}
+
+fn script_result_text(result: ScriptResultContent) -> String {
+    let mut body = "Garcon Script result".to_owned();
+    let _ = write!(
+        body,
+        "\n{}",
+        script_status_label(result.status, Some(result.return_kind))
+    );
+    if let Some(code) = &result.code {
+        let _ = write!(body, "\nCode {code}");
+    }
+    if let Some(line) = result.line {
+        let _ = write!(body, "\nLine {line}");
+    }
+    if let Some(cause) = result.denial_cause {
+        let _ = write!(body, "\n{}", denial_cause_text(cause));
+    }
+    let _ = write!(body, "\nRecorded effects {}", result.effect_count);
+    body
+}
+
+fn script_status_label(
+    status: ScriptResultStatus,
+    return_kind: Option<ScriptReturnKind>,
+) -> &'static str {
+    match status {
+        ScriptResultStatus::Error => "Script failed",
+        ScriptResultStatus::Unknown => "Script outcome unknown",
+        ScriptResultStatus::Ok => match return_kind {
+            Some(ScriptReturnKind::Value) => "Value returned",
+            Some(ScriptReturnKind::Silent) => "Ran silently",
+            Some(ScriptReturnKind::NoValue) => "Returned none",
+            Some(ScriptReturnKind::Historical) | None => "Completed",
+        },
+    }
+}
+
+fn denial_cause_text(cause: DenialCause) -> &'static str {
+    match cause {
+        DenialCause::WorkspaceDisabled => "Scripts are disabled for this workspace.",
+        DenialCause::ExecutorLimit => "The originating executor does not allow workspace reads.",
+        DenialCause::TurnProfile => "The turn's script profile does not permit this operation.",
+        DenialCause::Rule => "A script permission rule denied this operation.",
+    }
+}
+
+fn raw_script_summary(raw: &Value) -> Option<(String, String, String)> {
+    let timestamp = s(raw, "timestamp").to_owned();
+    match s(raw, "type") {
+        "garcon-script-tool-use" => Some((
+            "Garcon Script".into(),
+            timestamp,
+            "Garcon Script request.\nSource withheld.".into(),
+        )),
+        "garcon-script-update" => Some((
+            "Script Update".into(),
+            timestamp,
+            "Script update recorded.".into(),
+        )),
+        "tool-result" if raw["content"]["type"].as_str() == Some("garcon-script-result") => Some((
+            if raw["isError"] == true {
+                "Tool Result Error".into()
+            } else {
+                "Tool Result".into()
+            },
+            timestamp,
+            "Garcon Script result".into(),
+        )),
+        "permission-request"
+            if raw["requestedTool"]["type"].as_str() == Some("garcon-script-tool-use") =>
+        {
+            Some((
+                "Permission Request".into(),
+                timestamp,
+                "Requested access for garcon script.\nSource withheld.".into(),
+            ))
+        }
+        _ => None,
+    }
 }
 
 fn labeled(title: &str, message: &Value, labels: &[(&str, &str)]) -> String {

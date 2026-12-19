@@ -49,6 +49,7 @@ export function transcriptEntryCategoryForMessage(message: ChatMessage): Transcr
     case 'thinking':
       return 'reasoning';
     case 'tool-result':
+    case 'garcon-script-update':
       return 'tool-results';
     case 'permission-request':
     case 'permission-resolved':

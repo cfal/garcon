@@ -17,11 +17,12 @@ use garcon_contract::{
         ScriptErrorCode, ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply,
         ScriptStepRequest, object_depth_is_valid, script_encoded_len, script_fits_encoded,
     },
-    script_frame::ScriptFrameError,
-    script_permissions::{ScriptPermissions, ScriptTurnProfile},
+    script_frame::{ScriptFrameError, ScriptKind},
+    script_permissions::{DenialCause, ScriptActivityPhase, ScriptPermissions, ScriptTurnProfile},
     script_result::{
         MAX_SCRIPT_DIAGNOSTIC_BYTES, SCRIPT_EFFECT_BYTES, ScriptEffect, ScriptEffectStatus,
         ScriptErrorPhase, ScriptPersistStatus, ScriptResultEnvelope, ScriptResultError,
+        script_tool_id,
     },
 };
 use garcon_interface::resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult};
@@ -34,6 +35,7 @@ use crate::{
         ScriptFollowUpSuppression, ScriptQueueOutcome, ScriptStateFailure, ScriptUsage,
         ScriptUsageKind,
     },
+    script_activities::{ScriptActivityStore, ScriptActivityUpdate},
     script_state::{ScriptStateError, ScriptStateStore},
 };
 
@@ -88,6 +90,7 @@ pub struct ScriptInvocationOrigin {
 #[derive(Debug, Clone)]
 pub struct ScriptInvocation {
     pub origin: ScriptInvocationOrigin,
+    pub invocation_id: String,
     pub ordinal: u64,
     pub at: String,
 }
@@ -102,6 +105,7 @@ pub struct ScriptHostRequest<'a> {
     pub signal: &'a CancellationToken,
     pub prior_disclosure: ScriptDisclosureGuard,
     pub legacy_child: Option<&'a garcon_contract::garcon_agent_request::GarconAgentRequestOptions>,
+    pub denial: &'a RefCell<Option<(ScriptResultError, DenialCause)>>,
 }
 
 pub struct ScriptHostOutcome {
@@ -162,6 +166,7 @@ struct HostEvidence {
     effects: Vec<ScriptEffect>,
     disclosures: Vec<ScriptDisclosureGuard>,
     after_result: Vec<Box<dyn FnOnce()>>,
+    denial: Option<(ScriptResultError, DenialCause)>,
 }
 
 impl HostEvidence {
@@ -174,6 +179,9 @@ impl HostEvidence {
 pub trait ScriptInvocationPorts {
     fn is_current(&self, origin: &ScriptInvocationOrigin) -> bool;
     fn allows_chat_id(&self, origin: &ScriptInvocationOrigin) -> bool;
+    fn chat_id_denial_cause(&self, _origin: &ScriptInvocationOrigin) -> Option<DenialCause> {
+        None
+    }
     fn allows_persist(&self, origin: &ScriptInvocationOrigin) -> bool;
 
     async fn call(&self, _request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
@@ -199,6 +207,7 @@ pub trait ScriptInvocationPorts {
         &self,
         invocation: &ScriptInvocation,
         result: ScriptResultEnvelope,
+        denial_cause: Option<DenialCause>,
         disclosures: Vec<ScriptDisclosureGuard>,
         signal: &CancellationToken,
     ) -> ExecutorResult<()>;
@@ -218,7 +227,13 @@ enum InvocationInput {
 #[derive(Default)]
 struct ChatFifo {
     pending: VecDeque<Pending>,
-    active: Option<(String, CancellationToken)>,
+    active: Option<ActiveInvocation>,
+}
+
+struct ActiveInvocation {
+    run_id: String,
+    tool_id: Option<String>,
+    signal: CancellationToken,
 }
 
 pub struct ScriptInvocations {
@@ -229,6 +244,7 @@ pub struct ScriptInvocations {
     ports: Rc<dyn ScriptInvocationPorts>,
     persist: Option<Rc<ScriptStateStore>>,
     usage: Rc<ScriptUsage>,
+    activities: Rc<ScriptActivityStore>,
 }
 
 impl ScriptInvocations {
@@ -248,6 +264,15 @@ impl ScriptInvocations {
         persist: Option<Rc<ScriptStateStore>>,
         usage: Rc<ScriptUsage>,
     ) -> Rc<Self> {
+        Self::with_usage_and_activities(ports, persist, usage, ScriptActivityStore::no_notify())
+    }
+
+    pub fn with_usage_and_activities(
+        ports: Rc<dyn ScriptInvocationPorts>,
+        persist: Option<Rc<ScriptStateStore>>,
+        usage: Rc<ScriptUsage>,
+        activities: Rc<ScriptActivityStore>,
+    ) -> Rc<Self> {
         Rc::new(Self {
             chats: RefCell::default(),
             count: Cell::default(),
@@ -256,6 +281,7 @@ impl ScriptInvocations {
             ports,
             persist,
             usage,
+            activities,
         })
     }
 
@@ -266,13 +292,38 @@ impl ScriptInvocations {
         at: &str,
         source: Result<&str, ScriptFrameError>,
     ) -> bool {
+        self.enqueue_script(
+            origin,
+            &uuid::Uuid::new_v4().to_string(),
+            ordinal,
+            at,
+            source,
+            ScriptKind::Ordinary,
+        )
+    }
+
+    pub fn enqueue_script(
+        self: &Rc<Self>,
+        origin: &ScriptInvocationOrigin,
+        invocation_id: &str,
+        ordinal: u64,
+        at: &str,
+        source: Result<&str, ScriptFrameError>,
+        _kind: ScriptKind,
+    ) -> bool {
         let source = source.and_then(|value| {
             if value.len() > SCRIPT_MAX_SOURCE_BYTES {
                 return Err(ScriptFrameError::TooLarge);
             }
             Ok(value.to_owned())
         });
-        self.enqueue_input(origin, ordinal, at, InvocationInput::Script(source))
+        self.enqueue_input(
+            origin,
+            invocation_id,
+            ordinal,
+            at,
+            InvocationInput::Script(source),
+        )
     }
 
     pub fn enqueue_legacy(
@@ -284,6 +335,7 @@ impl ScriptInvocations {
     ) -> bool {
         self.enqueue_input(
             origin,
+            "",
             ordinal,
             at,
             InvocationInput::Legacy(Box::new(command)),
@@ -293,6 +345,7 @@ impl ScriptInvocations {
     fn enqueue_input(
         self: &Rc<Self>,
         origin: &ScriptInvocationOrigin,
+        invocation_id: &str,
         ordinal: u64,
         at: &str,
         input: InvocationInput,
@@ -316,6 +369,7 @@ impl ScriptInvocations {
         fifo.pending.push_back(Pending {
             invocation: ScriptInvocation {
                 origin: origin.clone(),
+                invocation_id: invocation_id.to_owned(),
                 ordinal,
                 at: at.to_owned(),
             },
@@ -324,6 +378,17 @@ impl ScriptInvocations {
         });
         self.count.set(self.count.get() + 1);
         drop(chats);
+        if let Some(tool_id) = activity_tool_id(invocation_id) {
+            self.activities.record(ScriptActivityUpdate {
+                chat_id: origin.ledger_key.chat_id(),
+                request_view_id: origin.view_id.as_str(),
+                request_ordinal: ordinal,
+                tool_id: &tool_id,
+                phase: ScriptActivityPhase::Queued,
+                ownership_epoch: &origin.ownership_epoch,
+                run_id: &origin.run_id,
+            });
+        }
         if spawn {
             let owner = self.clone();
             let chat = chat.to_owned();
@@ -342,40 +407,65 @@ impl ScriptInvocations {
     }
 
     fn discard(&self, chat: &str, run: Option<&str>) {
-        let mut chats = self.chats.borrow_mut();
-        let Some(fifo) = chats.get_mut(chat) else {
-            return;
-        };
-        let before = fifo.pending.len();
-        fifo.pending.retain(|item| {
-            let retain = run.is_some_and(|run| item.invocation.origin.run_id != run);
-            if !retain {
-                self.record_queue(item, ScriptQueueOutcome::Cancelled);
+        let mut removed_activities = Vec::new();
+        let active_activity = {
+            let mut chats = self.chats.borrow_mut();
+            let Some(fifo) = chats.get_mut(chat) else {
+                return;
+            };
+            let before = fifo.pending.len();
+            fifo.pending.retain(|item| {
+                let retain = run.is_some_and(|run| item.invocation.origin.run_id != run);
+                if !retain {
+                    self.record_queue(item, ScriptQueueOutcome::Cancelled);
+                    if let Some(tool_id) = invocation_tool_id(&item.invocation) {
+                        removed_activities.push(tool_id);
+                    }
+                }
+                retain
+            });
+            self.count
+                .set(self.count.get() - (before - fifo.pending.len()));
+            match &fifo.active {
+                Some(active) if run.is_none_or(|run| run == active.run_id) => {
+                    active.signal.cancel();
+                    active.tool_id.clone()
+                }
+                _ => None,
             }
-            retain
-        });
-        self.count
-            .set(self.count.get() - (before - fifo.pending.len()));
-        if let Some((active, token)) = &fifo.active
-            && run.is_none_or(|run| run == active)
-        {
-            token.cancel();
+        };
+        if let Some(tool_id) = active_activity {
+            removed_activities.push(tool_id);
+        }
+        for tool_id in removed_activities {
+            self.activities.remove(chat, &tool_id);
         }
     }
 
     pub fn shutdown(&self) {
         self.closed.set(true);
         let mut count = 0;
-        for fifo in self.chats.borrow_mut().values_mut() {
+        let mut removed_activities = Vec::new();
+        for (chat, fifo) in self.chats.borrow_mut().iter_mut() {
             for item in fifo.pending.drain(..) {
                 self.record_queue(&item, ScriptQueueOutcome::Cancelled);
+                if let Some(tool_id) = invocation_tool_id(&item.invocation) {
+                    removed_activities.push((chat.clone(), tool_id));
+                }
             }
-            if let Some((_, signal)) = &fifo.active {
-                signal.cancel();
+            if let Some(active) = &fifo.active {
+                active.signal.cancel();
+                if let Some(tool_id) = &active.tool_id {
+                    removed_activities.push((chat.clone(), tool_id.clone()));
+                }
                 count += 1;
             }
         }
         self.count.set(count);
+        for (chat, tool_id) in removed_activities {
+            self.activities.remove(&chat, &tool_id);
+        }
+        self.activities.clear_all();
         self.tasks.close();
         if let Some(persist) = &self.persist {
             persist.shutdown();
@@ -391,7 +481,7 @@ impl ScriptInvocations {
 
     async fn run_chat(&self, chat: &str) {
         loop {
-            let (pending, signal) = {
+            let (pending, signal, tool_id) = {
                 let mut chats = self.chats.borrow_mut();
                 let Some(fifo) = chats.get_mut(chat) else {
                     return;
@@ -401,12 +491,24 @@ impl ScriptInvocations {
                     return;
                 };
                 let signal = CancellationToken::new();
-                fifo.active = Some((pending.invocation.origin.run_id.clone(), signal.clone()));
-                (pending, signal)
+                let tool_id = invocation_tool_id(&pending.invocation);
+                if let Some(tool_id) = &tool_id {
+                    self.activities
+                        .set_phase(chat, tool_id, ScriptActivityPhase::Running);
+                }
+                fifo.active = Some(ActiveInvocation {
+                    run_id: pending.invocation.origin.run_id.clone(),
+                    tool_id: tool_id.clone(),
+                    signal: signal.clone(),
+                });
+                (pending, signal, tool_id)
             };
             let result = contain_future("chat.script", self.run_one(pending, &signal)).await;
             if !matches!(&result, Ok(Ok(()))) {
                 signal.cancel();
+            }
+            if let Some(tool_id) = &tool_id {
+                self.activities.remove(chat, tool_id);
             }
             let logger = create_logger("chat:script");
             match result {
@@ -479,6 +581,10 @@ impl ScriptInvocations {
         if !evidence.disclosed() {
             result = Err(disclosure_revoked());
         }
+        let denial_cause = match (&result, &evidence.denial) {
+            (Err(error), Some((recorded, cause))) if recorded == error => Some(*cause),
+            _ => None,
+        };
         let result = match result {
             Ok(value) => ScriptResultEnvelope::success(view, ordinal, value, persist),
             Err(error) => ScriptResultEnvelope::failure(
@@ -495,7 +601,13 @@ impl ScriptInvocations {
         .with_effects(evidence.effects);
         let finished = self
             .ports
-            .finish(&invocation, result, evidence.disclosures, signal)
+            .finish(
+                &invocation,
+                result,
+                denial_cause,
+                evidence.disclosures,
+                signal,
+            )
             .await;
         if current() {
             for notify in evidence.after_result {
@@ -743,7 +855,7 @@ impl ScriptInvocations {
                                 Some(ScriptEffectStatus::Rejected),
                                 true,
                             );
-                            return Err(ScriptResultError {
+                            let error = ScriptResultError {
                                 call_index: Some(index),
                                 function: Some("chat_id".into()),
                                 ..diagnostic(
@@ -751,7 +863,11 @@ impl ScriptInvocations {
                                     "PERMISSION_DENIED",
                                     "Chat ID disclosure is disabled.",
                                 )
-                            });
+                            };
+                            if let Some(cause) = self.ports.chat_id_denial_cause(origin) {
+                                evidence.denial = Some((error.clone(), cause));
+                            }
+                            return Err(error);
                         }
                         other => {
                             if !script_fits_encoded(
@@ -768,6 +884,7 @@ impl ScriptInvocations {
                                 let disclosures = evidence.disclosures.clone();
                                 move || disclosures.iter().all(|guard| guard())
                             });
+                            let denial = RefCell::new(None);
                             let outcome = self
                                 .ports
                                 .call(ScriptHostRequest {
@@ -778,8 +895,15 @@ impl ScriptInvocations {
                                     signal,
                                     prior_disclosure,
                                     legacy_child: None,
+                                    denial: &denial,
                                 })
                                 .await;
+                            if let Err(error) = &outcome.answer
+                                && let Some((recorded, cause)) = denial.borrow().as_ref()
+                                && recorded == error
+                            {
+                                evidence.denial = Some((error.clone(), *cause));
+                            }
                             if let Some(effect) = outcome.effect {
                                 if effect.index() != index
                                     || !script_fits_encoded(&effect, MAX_EFFECT_BYTES_PER_CALL)
@@ -849,6 +973,14 @@ impl ScriptInvocations {
             }
         }
     }
+}
+
+fn activity_tool_id(invocation_id: &str) -> Option<String> {
+    (!invocation_id.is_empty()).then(|| script_tool_id(invocation_id))
+}
+
+fn invocation_tool_id(invocation: &ScriptInvocation) -> Option<String> {
+    activity_tool_id(&invocation.invocation_id)
 }
 
 fn disclosure_revoked() -> ScriptResultError {

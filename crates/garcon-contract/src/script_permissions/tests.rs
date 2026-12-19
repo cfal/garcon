@@ -4,6 +4,8 @@ use super::*;
 use ScriptPermissionKey as Key;
 use ScriptPermissionValue::{Allow, Ask, Deny};
 
+mod profiles;
+
 #[test]
 fn interactive_extensions_require_explicit_permission_and_respect_executor_limits() {
     let keys = [
@@ -298,4 +300,136 @@ fn direct_child_rules_are_independent_and_unattended_archive_requires_allow() {
     assert_eq!(allowed[&Key::ReplyParent].value, Deny);
     assert_eq!(required_script_permission(&allowed, &archive), Allow);
     assert_eq!(allowed[&Key::DeleteChat].value, Deny);
+}
+
+#[test]
+fn denial_cause_follows_precedence_and_canonical_key_order() {
+    let resolve =
+        |enabled: bool, limits: ExecutorScriptLimits, profile, rules: serde_json::Value| {
+            let permissions: ScriptPermissions =
+                from_value(json!({ "mode": "custom", "rules": rules })).unwrap();
+            resolve_script_policy(
+                enabled,
+                &ScriptDefaults::default(),
+                &permissions,
+                limits,
+                profile,
+            )
+        };
+    let default_limits = ExecutorScriptLimits::default();
+    let read_chat = [Key::ReadChat];
+    assert_eq!(
+        script_policy_denial_cause(
+            &resolve(
+                false,
+                default_limits,
+                ScriptTurnProfile::Interactive,
+                json!({"read_chat":"allow"})
+            ),
+            &read_chat,
+        ),
+        Some(DenialCause::WorkspaceDisabled)
+    );
+    assert_eq!(
+        script_policy_denial_cause(
+            &resolve(
+                true,
+                default_limits,
+                ScriptTurnProfile::Interactive,
+                json!({"read_chat":"allow"})
+            ),
+            &read_chat,
+        ),
+        Some(DenialCause::ExecutorLimit)
+    );
+    assert_eq!(
+        script_policy_denial_cause(
+            &resolve(
+                true,
+                ExecutorScriptLimits {
+                    allow_workspace_reads: true
+                },
+                ScriptTurnProfile::Interactive,
+                json!({"read_chat":"allow"}),
+            ),
+            &read_chat,
+        ),
+        None
+    );
+    assert_eq!(
+        script_policy_denial_cause(
+            &resolve(
+                true,
+                ExecutorScriptLimits {
+                    allow_workspace_reads: true
+                },
+                ScriptTurnProfile::Unattended,
+                json!({"add_row":"allow"}),
+            ),
+            &[Key::AddRow],
+        ),
+        Some(DenialCause::TurnProfile)
+    );
+    assert_eq!(
+        script_policy_denial_cause(
+            &resolve(
+                true,
+                ExecutorScriptLimits {
+                    allow_workspace_reads: true,
+                },
+                ScriptTurnProfile::Interactive,
+                json!({"read_chat":"deny"}),
+            ),
+            &read_chat,
+        ),
+        Some(DenialCause::Rule)
+    );
+    let combined = resolve(
+        true,
+        ExecutorScriptLimits {
+            allow_workspace_reads: true,
+        },
+        ScriptTurnProfile::Interactive,
+        json!({"fork_chat":"deny","copy_history":"deny"}),
+    );
+    assert_eq!(
+        script_policy_denial_cause(&combined, &[Key::ForkChat, Key::CopyHistory]),
+        Some(DenialCause::Rule)
+    );
+    let mixed = resolve(
+        true,
+        ExecutorScriptLimits {
+            allow_workspace_reads: true,
+        },
+        ScriptTurnProfile::Interactive,
+        json!({"read_chat":"deny","read_chat_details":"allow"}),
+    );
+    assert_eq!(
+        script_policy_denial_cause(&mixed, &[Key::ReadChatDetails, Key::ReadChat]),
+        Some(DenialCause::Rule)
+    );
+    assert_eq!(
+        script_policy_denial_cause(
+            &resolve(
+                true,
+                default_limits,
+                ScriptTurnProfile::Interactive,
+                json!({"start_chat":"allow","copy_history":"deny"}),
+            ),
+            &[Key::StartChat, Key::CopyHistory],
+        ),
+        Some(DenialCause::Rule)
+    );
+    assert_eq!(
+        script_policy_denial_cause(
+            &resolve(
+                true,
+                default_limits,
+                ScriptTurnProfile::Interactive,
+                json!({"start_chat":"allow","copy_history":"ask"}),
+            ),
+            &[Key::StartChat, Key::CopyHistory],
+        ),
+        None
+    );
 }

@@ -6,24 +6,19 @@
 	import Copy from '@lucide/svelte/icons/copy';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
-	import Terminal from '@lucide/svelte/icons/terminal';
 	import { Button } from '$lib/components/ui/button';
-	import ExecutorScriptPermissionsDialog from '$lib/components/permissions/ExecutorScriptPermissionsDialog.svelte';
-	import WorkspaceScriptPermissionSettings from '$lib/components/permissions/WorkspaceScriptPermissionSettings.svelte';
-	import { getExecutors } from '$lib/context';
+	import { getAppShell, getExecutors } from '$lib/context';
 	import { executorStatus } from '$lib/executors/executors-store.svelte.js';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import type { ExecutorSnapshot } from '$shared/executors';
 	import { ExecutorEditor } from './executor-editor.svelte.js';
 
+	const appShell = getAppShell();
 	const executors = getExecutors();
 	const editor = new ExecutorEditor(executors);
 	let editorOpen = $state(false);
 	let copied = $state(false);
 	let content = $state<HTMLElement | null>(null);
-	let permissions = $state.raw<{ target: string; origin: HTMLElement }>();
-	const permissionExecutor = $derived(permissions && executors.get(permissions.target));
-	let cliDefaultsOpen = $state(false);
 	const inputClass = 'h-10 w-full min-w-0 rounded-md border border-input bg-background px-3';
 	const saveButtonLabel = $derived.by(() => {
 		if (editor.busy) return m.common_saving();
@@ -38,21 +33,17 @@
 
 	function beginCreate(): void {
 		editor.clear();
-		cliDefaultsOpen = false;
-		permissions = undefined;
 		editorOpen = true;
 	}
 
 	function beginEdit(executor: ExecutorSnapshot): void {
-		cliDefaultsOpen = false;
-		permissions = undefined;
 		editorOpen = true;
 		void editor.edit(executor);
 	}
 
-	$effect(() => {
-		if (permissions && !permissionExecutor) permissions = undefined;
-	});
+	function openPermissions(executor: ExecutorSnapshot): void {
+		appShell.openSettings('permissions', { section: 'executors', executorId: executor.id });
+	}
 
 	function closeEditor(): void {
 		editor.clear();
@@ -113,14 +104,18 @@
 									{executor.lastError.message}
 								</p>{/if}
 						</div>
+						<Button
+							variant="link"
+							size="sm"
+							href="#permissions"
+							aria-label={m.settings_permissions_entry_named({ executor: executor.label })}
+							title={m.settings_permissions_entry_named({ executor: executor.label })}
+							onclick={(event) => {
+								event.preventDefault();
+								openPermissions(executor);
+							}}>{m.settings_permissions_entry_link()}</Button
+						>
 						{#if executor.kind === 'remote'}
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								aria-label={m.cli_permissions_edit_named({ executor: executor.label })}
-								title={m.cli_permissions_edit_named({ executor: executor.label })}
-								onclick={(event) => { permissions = { target: executor.id, origin: event.currentTarget }; }}
-							><Terminal class="size-4" /></Button>
 							<Button
 								variant="ghost"
 								size="icon-sm"
@@ -136,12 +131,6 @@
 				</svelte:boundary>
 			{/each}
 		</ul>
-		<details bind:open={cliDefaultsOpen}>
-			<summary class="cursor-pointer text-sm font-medium">{m.cli_permissions_defaults()}</summary>
-			{#if cliDefaultsOpen}
-				<WorkspaceScriptPermissionSettings kind="cli" />
-			{/if}
-		</details>
 	{:else}
 		<form
 			class="space-y-4"
@@ -298,17 +287,3 @@
 		</form>
 	{/if}
 </div>
-
-{#if permissions && permissionExecutor?.kind === 'remote' && !editorOpen}
-	{@const dialog = permissions}
-	{#key dialog}
-		<ExecutorScriptPermissionsDialog
-			evaluationAvailable={executors.scriptEvaluationAvailable(permissionExecutor.id)}
-			executorId={dialog.target}
-			executorLabel={permissionExecutor.label}
-			onClose={() => { if (permissions === dialog) permissions = undefined; }}
-			getFocusReturnTarget={() => dialog.origin}
-			onCommitted={() => void executors.refreshAfterMutation()}
-		/>
-	{/key}
-{/if}

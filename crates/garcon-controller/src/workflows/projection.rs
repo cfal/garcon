@@ -2,11 +2,12 @@ use garcon_contract::{
     error_codes::ErrorCode,
     js_safe_u64::JsSafeU64,
     workflows::{
-        WorkflowAction, WorkflowActionKind, WorkflowBudgetUsage, WorkflowDefinition,
-        WorkflowObservationKind, WorkflowOperationKind, WorkflowOperationStatus,
-        WorkflowPendingFixture, WorkflowPublishedIdentity, WorkflowRun, WorkflowRunAdditions,
-        WorkflowRunDetail, WorkflowRunOutstanding, WorkflowRunStatus, WorkflowTraceAttempt,
-        WorkflowTraceOperation,
+        SidebarAttemptLink, WorkflowAction, WorkflowActionKind, WorkflowBudgetUsage,
+        WorkflowDefinition, WorkflowObservationKind, WorkflowOperationKind,
+        WorkflowOperationStatus, WorkflowPendingFixture, WorkflowPublishedIdentity, WorkflowRun,
+        WorkflowRunAdditions, WorkflowRunDetail, WorkflowRunOutstanding, WorkflowRunStatus,
+        WorkflowSidebarAttention, WorkflowSidebarResponse, WorkflowSidebarRun,
+        WorkflowTraceAttempt, WorkflowTraceOperation,
     },
 };
 use garcon_interface::domain_error::DomainError;
@@ -15,7 +16,8 @@ use garcon_stores::workflows::{
     records::{
         AttemptRecord, AttemptStatus, BudgetUsage, Cursor, DefinitionSummary, JournalEvent,
         JournalEventKind, LinkedOperation, OperationRecord, PendingDecision, PublishedRevision,
-        RunOutstanding, RunPageRecord, RunStatus, RunSummary, RunTerminal,
+        RunAttention, RunOutstanding, RunPageRecord, RunStatus, RunSummary, RunTerminal,
+        SidebarLink, SidebarRun, SidebarSnapshot,
     },
 };
 use serde_json::{Map, Value, json};
@@ -74,7 +76,7 @@ pub(crate) fn run_view(summary: &RunSummary) -> WorkflowRun {
             },
         ),
         name: summary.name.clone(),
-        status: run_status(summary),
+        status: run_status(summary.status, &summary.attention),
         archived: summary.archived_at.is_some(),
         bundle_digest: summary.bundle_digest.clone(),
         journal_version: JsSafeU64::saturating_from_u64(summary.journal_version),
@@ -167,9 +169,8 @@ fn run_additions(
     }
 }
 
-fn run_status(summary: &RunSummary) -> WorkflowRunStatus {
-    let attention = &summary.attention;
-    match summary.status {
+fn run_status(status: RunStatus, attention: &RunAttention) -> WorkflowRunStatus {
+    match status {
         RunStatus::Completed => WorkflowRunStatus::Completed,
         RunStatus::Failed => WorkflowRunStatus::Failed,
         RunStatus::Stopped => WorkflowRunStatus::Stopped,
@@ -184,6 +185,81 @@ fn run_status(summary: &RunSummary) -> WorkflowRunStatus {
             WorkflowRunStatus::AwaitingDecision
         }
         RunStatus::Active => WorkflowRunStatus::Running,
+    }
+}
+
+pub(crate) fn sidebar_view(
+    snapshot: SidebarSnapshot,
+) -> Result<WorkflowSidebarResponse, DomainError> {
+    let SidebarSnapshot {
+        revision,
+        runs,
+        has_more_terminal,
+    } = snapshot;
+    let response = WorkflowSidebarResponse {
+        revision: JsSafeU64::saturating_from_u64(revision),
+        runs: runs.into_iter().map(sidebar_run_view).collect(),
+        has_more_terminal,
+    };
+    if response.validate() {
+        Ok(response)
+    } else {
+        Err(DomainError::new(
+            ErrorCode::INTERNAL_ERROR,
+            "The workflow sidebar snapshot is not valid.",
+            500,
+            false,
+        ))
+    }
+}
+
+fn sidebar_run_view(run: SidebarRun) -> WorkflowSidebarRun {
+    let SidebarRun {
+        run_id,
+        name,
+        status,
+        origin,
+        definition_id,
+        updated_at,
+        journal_version,
+        attention,
+        has_unresolved_attempts,
+        links,
+        links_truncated,
+    } = run;
+    WorkflowSidebarRun {
+        run_id,
+        name,
+        status: run_status(status, &attention),
+        origin,
+        definition_id,
+        updated_at,
+        journal_version: JsSafeU64::saturating_from_u64(journal_version),
+        attention: WorkflowSidebarAttention {
+            running: attention.running,
+            awaiting_decision: attention.awaiting_decision,
+            failed: attention.failed,
+            unknown: attention.unknown,
+            budget_limited: attention.budget_limited,
+        },
+        has_unresolved_attempts,
+        links: links.into_iter().map(sidebar_link_view).collect(),
+        links_truncated,
+    }
+}
+
+fn sidebar_link_view(link: SidebarLink) -> SidebarAttemptLink {
+    let SidebarLink {
+        operation_id,
+        attempt,
+        chat_id,
+        attempt_count,
+    } = link;
+    SidebarAttemptLink {
+        operation_id,
+        attempt,
+        chat_id,
+        attempt_count,
     }
 }
 

@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
+use garcon_base::reference_retention::ReferenceLease;
 use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
@@ -12,8 +13,8 @@ use garcon_contract::{
         WorkflowOperationKind, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowProgram,
         WorkflowPublishRequest, WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand,
         WorkflowRunDetail, WorkflowRunOrigin, WorkflowRunsResponse, WorkflowSemanticsVersion,
-        WorkflowSeverity, WorkflowStartRequest, WorkflowTarget, workflow_data_digest,
-        workflow_json_digest, workflow_run_id,
+        WorkflowSeverity, WorkflowSidebarResponse, WorkflowStartRequest, WorkflowTarget,
+        workflow_data_digest, workflow_json_digest, workflow_run_id,
     },
 };
 use garcon_http::routes::workflows::{
@@ -44,7 +45,7 @@ use super::{
     program::ProgramValidator,
     projection::{
         decode_cursor, definition_summary_view, definition_view, encode_cursor, run_page_view,
-        run_view,
+        run_view, sidebar_view,
     },
 };
 
@@ -418,6 +419,26 @@ impl WorkflowRunService {
             .map(|started| started.run_id))
     }
 
+    pub(crate) async fn retain_definition_head(
+        &self,
+        definition_id: String,
+        revision: u32,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<ReferenceLease> {
+        if signal.is_cancelled() {
+            return Err(conflict("Workflow trigger admission was cancelled.").into());
+        }
+        let lease = self
+            .journal
+            .retain_definition_head(definition_id, revision)
+            .await
+            .map_err(store_error)?;
+        if signal.is_cancelled() {
+            return Err(conflict("Workflow trigger admission was cancelled.").into());
+        }
+        Ok(lease)
+    }
+
     pub(crate) async fn preview_triggered(
         &self,
         request: TriggeredWorkflowPreview,
@@ -778,6 +799,18 @@ impl WorkflowRuns for WorkflowRunService {
             runs: page.items.iter().map(run_view).collect(),
             next_cursor: page.next_cursor.map(encode_cursor),
         })
+    }
+
+    async fn sidebar_runs(
+        &self,
+        request: &WorkflowRequest,
+    ) -> ExecutorResult<WorkflowSidebarResponse> {
+        let snapshot = self
+            .journal
+            .sidebar_runs(request.signal())
+            .await
+            .map_err(store_error)?;
+        Ok(sidebar_view(snapshot)?)
     }
 
     async fn run_detail(

@@ -17,6 +17,14 @@
 		PermissionTerminalState,
 	} from '$lib/chat/transcript/conversation-feed-items.js';
 	import type { ConversationFeedItemState } from './ConversationFeedItemState.svelte.js';
+	import {
+		scriptRequestViewIdForRow,
+		type ScriptActivityState,
+	} from './script-command-status.js';
+	import type {
+		ScriptRequestLoadStatus,
+		ScriptRequestTarget,
+	} from '$lib/chat/transcript/transcript-anchor-demand.js';
 
 	interface PermissionDecision {
 		allow: PermissionDecisionPayload['allow'];
@@ -48,6 +56,8 @@
 		canForkAtMessageNow?: boolean;
 		itemState?: ConversationFeedItemState;
 		acquireTransientActivity?: (close: () => void) => () => void;
+		scriptActivityState?: ScriptActivityState;
+		onLoadScriptRequest?: (target: ScriptRequestTarget) => Promise<ScriptRequestLoadStatus>;
 	}
 
 	let {
@@ -66,6 +76,8 @@
 		canForkAtMessageNow = true,
 		itemState,
 		acquireTransientActivity,
+		scriptActivityState,
+		onLoadScriptRequest,
 	}: Props = $props();
 
 	const pendingPermissionOccurrences = $derived(
@@ -75,6 +87,7 @@
 		),
 	);
 	const disclosureState = $derived(itemState?.disclosurePort(item.id));
+	const scriptRequestViewId = $derived(item.kind === 'message' ? scriptRequestViewIdForRow(item.id) : null);
 
 	function permissionActionableFor(message: ChatMessage): boolean {
 		if (message instanceof PermissionRequestMessage) {
@@ -114,6 +127,10 @@
 		? renderModel.toolResultRowIdByUseRowId.get(item.id)
 		: undefined}
 	{@const pairedToolUse = message instanceof ToolResultMessage ? item.pairedToolUse : undefined}
+	{@const scriptUpdates = isToolUseMessage(message)
+		? renderModel.scriptUpdatesByUseRowId.get(item.id)
+		: undefined}
+	{@const scriptRequestOrdinal = item.kind === 'message' ? item.ordinal : undefined}
 	{@const permTerminal = permissionTerminalFor(message)}
 	<svelte:boundary>
 		<ConversationMessage
@@ -145,6 +162,11 @@
 				? (id, draft) => itemState.setPermissionDraft(id, draft)
 				: undefined}
 			{acquireTransientActivity}
+			{scriptUpdates}
+			{scriptActivityState}
+			{scriptRequestViewId}
+			{scriptRequestOrdinal}
+			{onLoadScriptRequest}
 		/>
 		{#snippet failed(error)}
 			<MessageRenderFallback {error} />

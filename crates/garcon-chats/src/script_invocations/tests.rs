@@ -4,7 +4,6 @@ use garcon_base::json_file_store::testing::fail_directory_sync;
 use garcon_contract::{
     script::{ScriptObject, ScriptValue},
     script_result::ScriptResultStatus,
-    transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_ledger::{
     contracts::transcript_view_id,
@@ -114,6 +113,7 @@ impl ScriptInvocationPorts for Fake {
         &self,
         invocation: &ScriptInvocation,
         result: ScriptResultEnvelope,
+        _denial_cause: Option<garcon_contract::script_permissions::DenialCause>,
         disclosures: Vec<ScriptDisclosureGuard>,
         _signal: &CancellationToken,
     ) -> ExecutorResult<()> {
@@ -219,13 +219,7 @@ fn assert_failure(
     assert_eq!(result.status, status);
     assert_eq!(result.persist_status, persist);
     assert_eq!(result.value, ScriptReturn::Silent);
-    assert!(matches!(
-        result.notice().1,
-        TranscriptNoticeDetail::ScriptOutcome {
-            effect_count: 0,
-            ..
-        }
-    ));
+    assert_eq!(result.result_control().unwrap().effect_count, 0);
     assert!(result.to_control_input().is_some());
 }
 
@@ -615,13 +609,7 @@ async fn worker_loss_after_approval_preserves_evidence_without_replaying_the_cal
                 };
                 assert_eq!(result.error.as_ref().unwrap().code, "STEP_UNAVAILABLE");
                 assert_eq!(result.persist_status, ScriptPersistStatus::Discarded);
-                assert!(matches!(
-                    result.notice().1,
-                    TranscriptNoticeDetail::ScriptOutcome {
-                        effect_count: 1,
-                        ..
-                    }
-                ));
+                assert_eq!(result.result_control().unwrap().effect_count, 1);
             }
             assert!(!fixture.path.exists());
             fixture.close(&scripts).await;

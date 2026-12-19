@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sidebarFallbackDropInstruction, sidebarPointDropContext } from '../sidebar-drop-targets';
 import { getSidebarChatDragData, type SidebarDropInstruction } from '../sidebar-pragmatic-dnd';
 import { buildSidebarRowModel } from '$lib/sidebar/display/sidebar-row-model';
+import type { SidebarVirtualWorkflowRunRow } from '$lib/sidebar/display/sidebar-virtual-chat-list';
 import { chat, delegated, projectionInput } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 
 describe('branch drop fallback', () => {
 	afterEach(() => vi.restoreAllMocks());
@@ -29,15 +31,43 @@ describe('branch drop fallback', () => {
 	function pointAt(chatId: string, drag = source, projectedRows = rows) {
 		const target = projectedRows.find((row) => row.type === 'chat' && row.chat.id === chatId);
 		if (target?.type !== 'chat') throw new Error('Missing target');
-		const viewport = document.createElement('div');
-		vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 640));
 		const element = document.createElement('div');
 		element.dataset.sidebarVirtualRow = chatId;
 		element.dataset.sidebarVirtualListRow = target.list;
 		element.dataset.sidebarVirtualReorderScope = target.reorderScopeKey;
+		return pointAtElement(element, drag, projectedRows);
+	}
+	function pointAtElement(element: HTMLElement, drag = source, projectedRows = rows) {
+		const viewport = document.createElement('div');
+		vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 640));
 		vi.spyOn(document, 'elementFromPoint').mockReturnValue(element);
 		return sidebarPointDropContext(viewport, drag.instanceId, drag, 20, 20, projectedRows);
 	}
+	const run: WorkflowSidebarRun = {
+		runId: 'run-a',
+		name: 'Run a',
+		status: 'running',
+		origin: { kind: 'manual' },
+		updatedAt: '2027-01-01T09:00:00Z',
+		journalVersion: 1,
+		attention: { running: 0, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+		hasUnresolvedAttempts: false,
+		links: [],
+		linksTruncated: false,
+	};
+	const workflowRow: SidebarVirtualWorkflowRunRow = {
+		type: 'workflow-run',
+		key: 'run:run-a',
+		depth: 0,
+		run,
+		isCollapsed: true,
+		collapsible: true,
+		containsChat: (chatId) => chatId === 'a',
+		unread: 0,
+		processing: 0,
+		selected: false,
+		jumpChatIds: [],
+	};
 	it.each(['context', 'cycle'])('blocks ineligible same-scope %s rows', (kind) => {
 		const chats = [
 			kind === 'cycle' ? delegated('a', 'a') : chat('a'),
@@ -79,5 +109,32 @@ describe('branch drop fallback', () => {
 				{ ...previous, sourceChatId: 'c' },
 			),
 		).toBeNull();
+	});
+	it('blocks workflow rows without a chat row attribute', () => {
+		const element = document.createElement('div');
+		element.dataset.sidebarWorkflowKey = 'run:run-a';
+		expect(pointAtElement(element)).toEqual({ kind: 'blocked-row' });
+	});
+	it('blocks a workflow row that collides with a real chat target id', () => {
+		const target = rows.find((row) => row.type === 'chat' && row.chat.id === 'c');
+		if (target?.type !== 'chat') throw new Error('Missing target');
+		const element = document.createElement('div');
+		element.dataset.sidebarWorkflowKey = 'run:c';
+		element.dataset.sidebarVirtualRow = 'c';
+		element.dataset.sidebarVirtualListRow = target.list;
+		element.dataset.sidebarVirtualReorderScope = target.reorderScopeKey;
+		expect(pointAtElement(element)).toEqual({ kind: 'blocked-row' });
+	});
+	it('keeps resolving real chat targets beside workflow rows', () => {
+		expect(pointAt('a1', source, [workflowRow, ...rows])).toEqual({
+			kind: 'compatible-row',
+			instruction: previous,
+		});
+	});
+	it('clears a fallback preview when the pointer is over a workflow row', () => {
+		const element = document.createElement('div');
+		element.dataset.sidebarWorkflowKey = 'run:run-a';
+		const context = pointAtElement(element);
+		expect(sidebarFallbackDropInstruction(source, context, previous)).toBeNull();
 	});
 });

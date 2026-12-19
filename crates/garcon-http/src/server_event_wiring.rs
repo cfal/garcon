@@ -36,7 +36,7 @@ use garcon_ledger::{
         LedgerNoticeDetail, LedgerRow, LedgerRowData, RunOutcome, TranscriptViewId,
         is_conversational_ledger_row,
     },
-    presentation::{ledger_row_to_message, ledger_rows_to_transcript_messages},
+    presentation::ledger_row_to_message,
     service::{
         PermissionActionability as LedgerPermissionActionability, RetiredPermissionControl,
         TranscriptCommitEvent, TranscriptLedgerService,
@@ -526,7 +526,11 @@ impl ServerEventWiring {
         let Some((first, last)) = rows.first().zip(rows.last()) else {
             return Err("Transcript commit has no rows".into());
         };
-        let messages = ledger_rows_to_transcript_messages(chat_id, rows);
+        let messages = garcon_ledger::presentation::ledger_rows_to_transcript_messages_for(
+            chat_id,
+            rows,
+            garcon_ledger::presentation::PresentationAudience::InteractiveBrowser,
+        );
         let conversational: Vec<_> = rows
             .iter()
             .filter(|row| is_conversational_ledger_row(row))

@@ -77,7 +77,7 @@ pub fn transcript_entry_category_for_message(message: &ChatMessage) -> Transcrip
         | ChatMessage::CommandResult(_)
         | ChatMessage::Compaction(_) => Conversation,
         ChatMessage::Thinking(_) => Optional(Reasoning),
-        ChatMessage::ToolResult(_) => Optional(ToolResults),
+        ChatMessage::ToolResult(_) | ChatMessage::GarconScriptUpdate(_) => Optional(ToolResults),
         ChatMessage::PermissionRequest(_)
         | ChatMessage::PermissionResolved(_)
         | ChatMessage::PermissionCancelled(_)

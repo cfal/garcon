@@ -21,6 +21,7 @@
 	import Braces from '@lucide/svelte/icons/braces';
 	import ChartSpline from '@lucide/svelte/icons/chart-spline';
 	import FileText from '@lucide/svelte/icons/file-text';
+	import Workflow from '@lucide/svelte/icons/workflow';
 	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 	import SquareCheck from '@lucide/svelte/icons/square-check';
 	import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
@@ -51,6 +52,7 @@
 		onShowScheduledPrompts: () => void;
 		onShowPreambles: () => void;
 		onShowSnippets: () => void;
+		onShowWorkflows: () => void;
 		onShowUsage: () => void;
 		onShowSettings: () => void;
 	}
@@ -73,6 +75,7 @@
 		onShowScheduledPrompts,
 		onShowPreambles,
 		onShowSnippets,
+		onShowWorkflows,
 		onShowUsage,
 		onShowSettings,
 	}: SidebarControlsRowProps = $props();
@@ -224,6 +227,10 @@
 				<DropdownMenuItem onclick={onShowSnippets}>
 					<Braces class="h-3.5 w-3.5" />
 					{m.snippets_title()}
+				</DropdownMenuItem>
+				<DropdownMenuItem onclick={onShowWorkflows}>
+					<Workflow class="h-3.5 w-3.5" />
+					{m.workflow_sidebar_title()}
 				</DropdownMenuItem>
 				<DropdownMenuItem onclick={onShowUsage}>
 					<ChartSpline class="h-3.5 w-3.5" />

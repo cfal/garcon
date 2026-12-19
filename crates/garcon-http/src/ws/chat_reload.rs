@@ -203,7 +203,14 @@ impl ChatReloadHandler {
             .await?;
         garcon_base::panic_containment::test_fault::maybe_panic("ws.chat.reload.readback");
         self.reader
-            .page(chat_id, 100, None, None, None)
+            .page_with_audience(
+                chat_id,
+                100,
+                None,
+                None,
+                None,
+                garcon_ledger::presentation::PresentationAudience::InteractiveBrowser,
+            )
             .await
             .map_err(Into::into)
     }

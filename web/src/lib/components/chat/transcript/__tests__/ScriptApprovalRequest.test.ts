@@ -29,6 +29,7 @@ async function showApproval(allowsSession: boolean, durationMs = 60_000) {
 			read_chat: { value: 'ask', globalValue: 'ask' },
 		} as ChatScriptPolicySnapshot['effective'],
 		sessionGrants: [],
+		activities: [],
 	};
 	const session = new ScriptPolicySession(
 		target,

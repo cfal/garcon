@@ -474,7 +474,10 @@ async fn copies_publication_gap_and_command_evidence_through_a_fork_seed_and_rep
         }).collect();
         let root = tempfile::tempdir().unwrap();
         let f = plain(root.path(), frozen).await;
-        let drafts = frozen_conversation_drafts(&f.store.current_rows(CHAT).unwrap());
+        let drafts = frozen_conversation_drafts(
+            &f.store.current_rows(CHAT).unwrap(),
+            &transcript_view_id("fork-view").unwrap(),
+        );
         let fork = f.store.pin_chat_for_test("fork-1").await.unwrap();
         f.store.initialize_current_view("fork-1", InitializeViewInput {
             view_id: Some(transcript_view_id("fork-view").unwrap()),

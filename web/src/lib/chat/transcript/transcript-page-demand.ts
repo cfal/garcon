@@ -14,6 +14,10 @@ import {
 	type ChatMessagesRequest,
 } from '$lib/api/chats.js';
 import { ApiError } from '$lib/api/client.js';
+import {
+	consumeTranscriptRawFetch,
+	type TranscriptRawFetchBudget,
+} from './transcript-page-progress.js';
 
 type CompletePage = CompleteChatHistoryResponse;
 
@@ -23,6 +27,8 @@ interface TranscriptPageDemandBase {
 	loadPage?: (request: ChatMessagesRequest) => Promise<ChatHistoryResponse>;
 	isCurrent?: () => boolean;
 	onPageValidated?: (request: ChatMessagesRequest, page: CompletePage) => void;
+	rawFetchBudget?: TranscriptRawFetchBudget;
+	targetOrdinal?: number;
 }
 
 export type TranscriptPageDemandOptions = TranscriptPageDemandBase & (
@@ -46,6 +52,7 @@ export interface CompleteTranscriptPageDemand {
 	pages: CompletePage[];
 	messages: TranscriptMessage[];
 	lastOrdinal: number;
+	rawFetchExhausted: boolean;
 }
 
 export type TranscriptPageDemandResult =
@@ -73,6 +80,7 @@ export async function loadTranscriptPageDemand(
 	const pages: CompletePage[] = [];
 	let messages: TranscriptMessage[] = [];
 	let lastOrdinal = 0;
+	let rawFetchExhausted = false;
 
 	while (remainingVisible > 0) {
 		const request = pageRequest(
@@ -83,6 +91,10 @@ export async function loadTranscriptPageDemand(
 			loadedThroughOrdinal,
 		);
 		if (request === null) break;
+		if (!consumeTranscriptRawFetch(options.rawFetchBudget)) {
+			rawFetchExhausted = true;
+			break;
+		}
 
 		let response: ChatHistoryResponse;
 		try {
@@ -129,10 +141,24 @@ export async function loadTranscriptPageDemand(
 			if (loadedThroughOrdinal >= options.throughOrdinal) break;
 		} else if (response.nextBeforeOrdinal === null) {
 			break;
+		} else if (
+			options.targetOrdinal !== undefined
+			&& backwardResponseSpansOrdinal(response, options.targetOrdinal)
+		) {
+			break;
 		}
 	}
 
-	return { kind: 'complete', pages, messages, lastOrdinal };
+	return { kind: 'complete', pages, messages, lastOrdinal, rawFetchExhausted };
+}
+
+function backwardResponseSpansOrdinal(
+	response: CompletePage,
+	targetOrdinal: number,
+): boolean {
+	if (!Number.isSafeInteger(targetOrdinal) || targetOrdinal < 1) return false;
+	if (response.pageNewestOrdinal < targetOrdinal) return false;
+	return response.nextBeforeOrdinal === null || response.nextBeforeOrdinal <= targetOrdinal;
 }
 
 export function collapseBackwardTranscriptDemand(

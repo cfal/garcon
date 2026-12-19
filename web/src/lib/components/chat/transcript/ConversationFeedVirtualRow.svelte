@@ -11,6 +11,11 @@
 	import type { ConversationMessageChatContext } from '$lib/chat/transcript/conversation-message-context.js';
 	import type { PermissionDecisionPayload } from '$shared/chat-command-contracts';
 	import type { ConversationFeedItemState } from './ConversationFeedItemState.svelte.js';
+	import type { ScriptActivityState } from './script-command-status.js';
+	import type {
+		ScriptRequestLoadStatus,
+		ScriptRequestTarget,
+	} from '$lib/chat/transcript/transcript-anchor-demand.js';
 	import MessageRenderFallback from './MessageRenderFallback.svelte';
 
 	interface PermissionDecision {
@@ -46,6 +51,8 @@
 		itemState: ConversationFeedItemState;
 		onToggleToolGroup?: (memberIds: readonly string[], expanded: boolean) => void;
 		scriptApproval?: Snippet<[approvalId: string]>;
+		scriptActivityState?: ScriptActivityState;
+		onLoadScriptRequest?: (target: ScriptRequestTarget) => Promise<ScriptRequestLoadStatus>;
 	}
 
 	let {
@@ -74,6 +81,8 @@
 		itemState,
 		onToggleToolGroup = () => {},
 		scriptApproval,
+		scriptActivityState,
+		onLoadScriptRequest,
 	}: Props = $props();
 
 	let wrapper: HTMLDivElement;
@@ -131,6 +140,8 @@
 				{itemState}
 				{onToggleToolGroup}
 				acquireTransientActivity={(close) => retention.acquireTransient(item.key, close)}
+				{scriptActivityState}
+				{onLoadScriptRequest}
 			/>
 		{/if}
 		{#snippet failed(error)}

@@ -1,0 +1,139 @@
+{
+  "name": "workflow-sidebar",
+  "description": "Empty workflow sidebar snapshot, query and browser boundaries, a deterministic committed definition save with stable collection revision, duplicate and stale saves, and restart persistence.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}"
+    }
+  },
+  "steps": [
+    {
+      "name": "sidebar-empty",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/runs/sidebar"
+      }
+    },
+    {
+      "name": "sidebar-query-rejected",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/runs/sidebar?origin=manual"
+      }
+    },
+    {
+      "name": "sidebar-unauthenticated",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/runs/sidebar",
+        "auth": "none"
+      }
+    },
+    {
+      "name": "sidebar-forged",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/runs/sidebar",
+        "auth": "forged"
+      }
+    },
+    {
+      "name": "publish-definition",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/workflows/definitions/publish",
+        "json": {
+          "requestId": "synthetic-workflow-sidebar-save-1",
+          "definitionId": "11111111-1111-4111-8111-111111111111",
+          "name": "Synthetic sidebar workflow",
+          "bundle": {
+            "entry": "main.py",
+            "semanticsVersion": "garcon-workflows/3 monty-1.7.0",
+            "files": {
+              "main.py": "async def run(wf, inputs):\n    return \"Synthetic sidebar result\"\nworkflow(name=\"Synthetic sidebar workflow\", run=run)\n"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "sidebar-after-publish",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/runs/sidebar"
+      }
+    },
+    {
+      "name": "publish-definition-retry",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/workflows/definitions/publish",
+        "json": {
+          "requestId": "synthetic-workflow-sidebar-save-1",
+          "definitionId": "11111111-1111-4111-8111-111111111111",
+          "name": "Synthetic sidebar workflow",
+          "bundle": {
+            "entry": "main.py",
+            "semanticsVersion": "garcon-workflows/3 monty-1.7.0",
+            "files": {
+              "main.py": "async def run(wf, inputs):\n    return \"Synthetic sidebar result\"\nworkflow(name=\"Synthetic sidebar workflow\", run=run)\n"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "sidebar-after-retry",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/runs/sidebar"
+      }
+    },
+    {
+      "name": "publish-stale-head",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/workflows/definitions/publish",
+        "json": {
+          "requestId": "synthetic-workflow-sidebar-save-stale",
+          "definitionId": "11111111-1111-4111-8111-111111111111",
+          "expectedRevision": 0,
+          "name": "Synthetic stale sidebar workflow",
+          "bundle": {
+            "entry": "main.py",
+            "semanticsVersion": "garcon-workflows/3 monty-1.7.0",
+            "files": {
+              "main.py": "async def run(wf, inputs):\n    return \"Synthetic stale sidebar result\"\nworkflow(name=\"Synthetic stale sidebar workflow\", run=run)\n"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "sidebar-after-stale",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/runs/sidebar"
+      }
+    },
+    {
+      "name": "restart",
+      "restart": true
+    },
+    {
+      "name": "sidebar-after-restart",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/runs/sidebar"
+      }
+    },
+    {
+      "name": "definitions-after-restart",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/definitions"
+      }
+    }
+  ]
+}

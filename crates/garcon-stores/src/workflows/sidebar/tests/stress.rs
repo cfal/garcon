@@ -1,0 +1,1298 @@
+use std::{
+    fmt::Write as _,
+    path::Path,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use garcon_contract::workflows::WorkflowRunOrigin;
+use garcon_js::clock::{ManualClock, to_iso_string};
+use rusqlite::{
+    Connection, TransactionBehavior, params,
+    trace::{TraceEvent, TraceEventCodes},
+};
+use tokio::task::LocalSet;
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    private_sqlite::configure_durable_sqlite,
+    workflows::{
+        WorkflowJournal, WorkflowJournalOptions,
+        errors::{Fault, WorkflowStoreErrorKind},
+        limits::{
+            MAX_ATTEMPTS_PER_OPERATION, MAX_LIVE_RUNS, MAX_RUN_OPERATIONS, WORKFLOW_SCHEMA_VERSION,
+        },
+        records::{
+            Receipt, RunAttention, RunStatus, SidebarLink, SidebarRun, SidebarSnapshot, StopRequest,
+        },
+        runs,
+        schema::schema_for_version,
+        store::{WORKFLOW_DATABASE_FILE, WorkflowStore, WorkflowStoreOptions},
+    },
+};
+
+use super::sidebar_runs;
+
+const FIXTURE_NOW_MS: i64 = 1_735_776_000_000;
+const FIXTURE_REVISION: u64 = 38;
+const CANCELLATION_REVISION: u64 = 7;
+const FIXTURE_BUDGET_LIMIT: u32 = 4;
+const EVALUATOR_VERSION: &str = "garcon-workflows/3 monty-1.7.0";
+const LIVE_RUN_COUNT: usize = MAX_LIVE_RUNS as usize;
+const OPERATIONS_PER_RUN: u32 = MAX_RUN_OPERATIONS as u32;
+const DUPLICATE_ATTEMPTS: u32 = MAX_ATTEMPTS_PER_OPERATION;
+const LINK_OPERATION_COUNT: u32 = 32;
+const LINK_ATTEMPTS_PER_CHAT: u32 = 8;
+const UNCONFIRMED_ATTEMPTS_PER_RUN: usize = 2;
+const ARCHIVED_UNKNOWN_OPERATIONS: u32 = 512;
+const TERMINAL_RUN_COUNT: usize = 64;
+const TERMINAL_SIDEBAR_RUNS: usize = 50;
+const MAX_LINKS_PER_RUN: usize = 32;
+const MAX_TOTAL_LINKS: usize = 1024;
+const SIDEBAR_BYTE_BUDGET: usize = 2 * 1024 * 1024;
+const UNKNOWN_BATCH_NEEDLE: &str = "INDEXED BY workflow_attempts_unknown";
+const LINK_BATCH_NEEDLE: &str = "a.sequence < ?2";
+
+const RUN_INSERT_SQL: &str = "INSERT INTO workflow_runs (id, name, status, definition_id, revision,
+     bundle_digest, snapshot_version, evaluator_version, snapshot_json, journal_version,
+     journal_bytes, last_event, archived_json, archived, created_at, updated_at, origin_kind,
+     origin_json)
+     VALUES (?1, ?2, ?3, NULL, NULL, 'bundle', 1, ?4, '{}', 0, 0, 0, ?5, ?6, ?7, ?8, 'manual', NULL)";
+
+const OPERATION_INSERT_SQL: &str = "INSERT INTO workflow_operations (run_id, id, ordinal,
+     branch_key, sequence, action_id, occurrence, kind, origin, status, intent_digest, data_json,
+     fork_source, causes_json, source_json, attempts, result_sequence, created_version)
+     VALUES (?1, ?2, ?3, 'root', ?4, 'action', 0, ?5, 'program', ?6, 'intent', '{}', NULL, '[]',
+     NULL, 0, NULL, 0)";
+
+const ATTEMPT_INSERT_SQL: &str = "INSERT INTO workflow_attempts (run_id, operation_id, number,
+     status, executor_id, chat_id, request_id, turn_id, client_message_id, chat_confirmed,
+     claimed_at, settled_at, reason, late_outcome_json)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL, ?13)";
+
+const BUDGET_INSERT_SQL: &str =
+    "INSERT INTO workflow_budgets (run_id, scope, launch_limit, used) VALUES (?1, '', ?2, 0)";
+
+struct AttemptSpec<'a> {
+    run_id: &'a str,
+    operation_id: &'a str,
+    number: u32,
+    status: &'a str,
+    executor_id: Option<&'a str>,
+    chat_id: Option<&'a str>,
+    confirmed: bool,
+    settled_at: Option<&'a str>,
+}
+
+struct FixtureCounts {
+    operations: usize,
+    attempts: usize,
+    archived_unknown_attempts: usize,
+    unconfirmed_attempts: usize,
+}
+
+fn timestamp(ms: i64) -> String {
+    to_iso_string(ms).unwrap()
+}
+
+fn create_fixture_database(path: &Path) -> Connection {
+    let db = Connection::open(path).unwrap();
+    db.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+    let schema = schema_for_version(WORKFLOW_SCHEMA_VERSION)
+        .unwrap()
+        .join(";\n");
+    db.execute_batch(&schema).unwrap();
+    db.pragma_update(None, "user_version", WORKFLOW_SCHEMA_VERSION)
+        .unwrap();
+    configure_durable_sqlite(&db).unwrap();
+    db.busy_timeout(Duration::ZERO).unwrap();
+    db
+}
+
+fn open_fixture_connection(path: &Path) -> Connection {
+    let db = Connection::open(path).unwrap();
+    db.busy_timeout(Duration::ZERO).unwrap();
+    configure_durable_sqlite(&db).unwrap();
+    db
+}
+
+fn insert_operation_row(
+    statement: &mut rusqlite::Statement<'_>,
+    run_id: &str,
+    id: &str,
+    ordinal: u32,
+    kind: &str,
+    status: &str,
+) {
+    statement
+        .execute(params![run_id, id, ordinal, ordinal, kind, status])
+        .unwrap();
+}
+
+fn insert_attempt_row(
+    statement: &mut rusqlite::Statement<'_>,
+    claimed_at: &str,
+    spec: &AttemptSpec<'_>,
+) {
+    let (request_id, turn_id, client_message_id) = match spec.executor_id {
+        Some(_) => (Some("request"), Some("turn"), Some("message")),
+        None => (None, None, None),
+    };
+    statement
+        .execute(params![
+            spec.run_id,
+            spec.operation_id,
+            spec.number,
+            spec.status,
+            spec.executor_id,
+            spec.chat_id,
+            request_id,
+            turn_id,
+            client_message_id,
+            if spec.confirmed { 1i64 } else { 0i64 },
+            claimed_at,
+            spec.settled_at,
+            Option::<&str>::None,
+        ])
+        .unwrap();
+}
+
+fn seed_cancellation_fixture(path: &Path) {
+    let mut db = create_fixture_database(path);
+    let at = timestamp(FIXTURE_NOW_MS);
+    let idle_at = timestamp(FIXTURE_NOW_MS - 5_000);
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    tx.execute(
+        "INSERT INTO workflow_meta VALUES (1, 'fixture-store', ?1)",
+        [CANCELLATION_REVISION as i64],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO workflow_bundles VALUES ('bundle', '{}', 2, ?1)",
+        [at.as_str()],
+    )
+    .unwrap();
+    {
+        let mut insert_run = tx.prepare(RUN_INSERT_SQL).unwrap();
+        let mut insert_budget = tx.prepare(BUDGET_INSERT_SQL).unwrap();
+        insert_run
+            .execute(params![
+                "cancel-run",
+                "Run cancel-run",
+                "active",
+                EVALUATOR_VERSION,
+                Option::<&str>::None,
+                0i64,
+                at.as_str(),
+                at.as_str(),
+            ])
+            .unwrap();
+        insert_budget
+            .execute(params!["cancel-run", FIXTURE_BUDGET_LIMIT])
+            .unwrap();
+        insert_run
+            .execute(params![
+                "idle-run",
+                "Run idle-run",
+                "active",
+                EVALUATOR_VERSION,
+                Option::<&str>::None,
+                0i64,
+                idle_at.as_str(),
+                idle_at.as_str(),
+            ])
+            .unwrap();
+        insert_budget
+            .execute(params!["idle-run", FIXTURE_BUDGET_LIMIT])
+            .unwrap();
+        let mut insert_operation = tx.prepare(OPERATION_INSERT_SQL).unwrap();
+        let mut id = String::with_capacity(32);
+        let mut ordinal = 0u32;
+        for index in 1..=10u32 {
+            id.clear();
+            write!(&mut id, "unknown-op-{index:02}").unwrap();
+            ordinal += 1;
+            insert_operation_row(
+                &mut insert_operation,
+                "cancel-run",
+                &id,
+                ordinal,
+                "timer",
+                "unknown",
+            );
+        }
+        for index in 1..=10u32 {
+            id.clear();
+            write!(&mut id, "link-op-{index:02}").unwrap();
+            ordinal += 1;
+            insert_operation_row(
+                &mut insert_operation,
+                "cancel-run",
+                &id,
+                ordinal,
+                "agent",
+                "completed",
+            );
+        }
+        let mut insert_attempt = tx.prepare(ATTEMPT_INSERT_SQL).unwrap();
+        for index in 1..=10u32 {
+            let operation_id = format!("unknown-op-{index:02}");
+            for number in 1..=DUPLICATE_ATTEMPTS {
+                insert_attempt_row(
+                    &mut insert_attempt,
+                    &at,
+                    &AttemptSpec {
+                        run_id: "cancel-run",
+                        operation_id: &operation_id,
+                        number,
+                        status: "unknown",
+                        executor_id: None,
+                        chat_id: None,
+                        confirmed: false,
+                        settled_at: Some(&at),
+                    },
+                );
+            }
+        }
+        for index in 1..=10u32 {
+            let operation_id = format!("link-op-{index:02}");
+            for number in 1..=DUPLICATE_ATTEMPTS {
+                let status = if number % 2 == 0 {
+                    "succeeded"
+                } else {
+                    "failed"
+                };
+                insert_attempt_row(
+                    &mut insert_attempt,
+                    &at,
+                    &AttemptSpec {
+                        run_id: "cancel-run",
+                        operation_id: &operation_id,
+                        number,
+                        status,
+                        executor_id: Some("executor"),
+                        chat_id: Some("cancel-chat"),
+                        confirmed: true,
+                        settled_at: Some(&at),
+                    },
+                );
+            }
+        }
+    }
+    tx.commit().unwrap();
+}
+
+fn seed_worst_case_fixture(path: &Path) -> FixtureCounts {
+    let mut db = create_fixture_database(path);
+    let base = timestamp(FIXTURE_NOW_MS);
+    let mut counts = FixtureCounts {
+        operations: 0,
+        attempts: 0,
+        archived_unknown_attempts: 0,
+        unconfirmed_attempts: 0,
+    };
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    tx.execute(
+        "INSERT INTO workflow_meta VALUES (1, 'fixture-store', ?1)",
+        [FIXTURE_REVISION as i64],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO workflow_bundles VALUES ('bundle', '{}', 2, ?1)",
+        [base.as_str()],
+    )
+    .unwrap();
+    {
+        let mut insert_run = tx.prepare(RUN_INSERT_SQL).unwrap();
+        let mut insert_budget = tx.prepare(BUDGET_INSERT_SQL).unwrap();
+        let mut insert_operation = tx.prepare(OPERATION_INSERT_SQL).unwrap();
+        let mut insert_attempt = tx.prepare(ATTEMPT_INSERT_SQL).unwrap();
+        let mut id = String::with_capacity(32);
+        let archived_at = timestamp(FIXTURE_NOW_MS - 1_000_000);
+        let archived_mark = format!(r#"{{"actor":"actor","at":"{archived_at}"}}"#);
+        insert_run
+            .execute(params![
+                "archived-unresolved",
+                "Run archived-unresolved",
+                "completed",
+                EVALUATOR_VERSION,
+                Some(archived_mark.as_str()),
+                1i64,
+                archived_at.as_str(),
+                archived_at.as_str(),
+            ])
+            .unwrap();
+        insert_budget
+            .execute(params!["archived-unresolved", FIXTURE_BUDGET_LIMIT])
+            .unwrap();
+        let mut ordinal = 0u32;
+        for index in 1..=ARCHIVED_UNKNOWN_OPERATIONS {
+            id.clear();
+            write!(&mut id, "archived-op-{index:03}").unwrap();
+            ordinal += 1;
+            insert_operation_row(
+                &mut insert_operation,
+                "archived-unresolved",
+                &id,
+                ordinal,
+                "timer",
+                "unknown",
+            );
+            counts.operations += 1;
+        }
+        for index in 1..=ARCHIVED_UNKNOWN_OPERATIONS {
+            let operation_id = format!("archived-op-{index:03}");
+            for number in 1..=DUPLICATE_ATTEMPTS {
+                insert_attempt_row(
+                    &mut insert_attempt,
+                    &base,
+                    &AttemptSpec {
+                        run_id: "archived-unresolved",
+                        operation_id: &operation_id,
+                        number,
+                        status: "unknown",
+                        executor_id: None,
+                        chat_id: None,
+                        confirmed: false,
+                        settled_at: Some(&base),
+                    },
+                );
+                counts.attempts += 1;
+                counts.archived_unknown_attempts += 1;
+            }
+        }
+        for index in 0..TERMINAL_RUN_COUNT {
+            id.clear();
+            write!(&mut id, "terminal-{index:03}").unwrap();
+            let name = format!("Run terminal-{index:03}");
+            let status = ["completed", "failed", "stopped", "abandoned"][index % 4];
+            let updated_at = timestamp(FIXTURE_NOW_MS - 1_000 - (index as i64) * 1_000);
+            insert_run
+                .execute(params![
+                    id.as_str(),
+                    name.as_str(),
+                    status,
+                    EVALUATOR_VERSION,
+                    Option::<&str>::None,
+                    0i64,
+                    updated_at.as_str(),
+                    updated_at.as_str(),
+                ])
+                .unwrap();
+            insert_budget
+                .execute(params![id.as_str(), FIXTURE_BUDGET_LIMIT])
+                .unwrap();
+        }
+        for index in 0..LIVE_RUN_COUNT {
+            let run_id = format!("live-{index:03}");
+            let name = format!("Run live-{index:03}");
+            let status = if index % 2 == 0 { "active" } else { "blocked" };
+            let updated_at = timestamp(FIXTURE_NOW_MS + 1_000 + (index as i64) * 1_000);
+            insert_run
+                .execute(params![
+                    run_id.as_str(),
+                    name.as_str(),
+                    status,
+                    EVALUATOR_VERSION,
+                    Option::<&str>::None,
+                    0i64,
+                    updated_at.as_str(),
+                    updated_at.as_str(),
+                ])
+                .unwrap();
+            insert_budget
+                .execute(params![run_id.as_str(), FIXTURE_BUDGET_LIMIT])
+                .unwrap();
+            let mut ordinal = 0u32;
+            ordinal += 1;
+            insert_operation_row(
+                &mut insert_operation,
+                &run_id,
+                "link-dup",
+                ordinal,
+                "agent",
+                "completed",
+            );
+            for slot in 1..=LINK_OPERATION_COUNT {
+                id.clear();
+                write!(&mut id, "link-{slot:02}").unwrap();
+                ordinal += 1;
+                insert_operation_row(
+                    &mut insert_operation,
+                    &run_id,
+                    &id,
+                    ordinal,
+                    "agent",
+                    "completed",
+                );
+            }
+            ordinal += 1;
+            insert_operation_row(
+                &mut insert_operation,
+                &run_id,
+                "unknown-scan",
+                ordinal,
+                "timer",
+                "unknown",
+            );
+            for decision in 1..=2048u32 {
+                id.clear();
+                write!(&mut id, "decision-{decision:04}").unwrap();
+                ordinal += 1;
+                insert_operation_row(
+                    &mut insert_operation,
+                    &run_id,
+                    &id,
+                    ordinal,
+                    "user_decision",
+                    "pending",
+                );
+            }
+            for running in 1..=512u32 {
+                id.clear();
+                write!(&mut id, "running-{running:03}").unwrap();
+                ordinal += 1;
+                insert_operation_row(
+                    &mut insert_operation,
+                    &run_id,
+                    &id,
+                    ordinal,
+                    "agent",
+                    "running",
+                );
+            }
+            for unknown in 1..=511u32 {
+                id.clear();
+                write!(&mut id, "unknown-{unknown:03}").unwrap();
+                ordinal += 1;
+                insert_operation_row(
+                    &mut insert_operation,
+                    &run_id,
+                    &id,
+                    ordinal,
+                    "agent",
+                    "unknown",
+                );
+            }
+            for failed in 1..=512u32 {
+                id.clear();
+                write!(&mut id, "failed-{failed:03}").unwrap();
+                ordinal += 1;
+                insert_operation_row(
+                    &mut insert_operation,
+                    &run_id,
+                    &id,
+                    ordinal,
+                    "shell",
+                    "failed",
+                );
+            }
+            for limited in 1..=256u32 {
+                id.clear();
+                write!(&mut id, "limited-{limited:03}").unwrap();
+                ordinal += 1;
+                insert_operation_row(
+                    &mut insert_operation,
+                    &run_id,
+                    &id,
+                    ordinal,
+                    "workspace",
+                    "budget-limited",
+                );
+            }
+            for completed in 1..=223u32 {
+                id.clear();
+                write!(&mut id, "completed-{completed:03}").unwrap();
+                ordinal += 1;
+                insert_operation_row(
+                    &mut insert_operation,
+                    &run_id,
+                    &id,
+                    ordinal,
+                    "agent",
+                    "completed",
+                );
+            }
+            assert_eq!(ordinal, OPERATIONS_PER_RUN);
+            counts.operations += OPERATIONS_PER_RUN as usize;
+            for slot in 1..=LINK_OPERATION_COUNT {
+                let operation_id = format!("link-{slot:02}");
+                let chat_id = format!("chat-{slot:02}");
+                for number in 1..=LINK_ATTEMPTS_PER_CHAT {
+                    let status = if number % 2 == 0 {
+                        "succeeded"
+                    } else {
+                        "failed"
+                    };
+                    insert_attempt_row(
+                        &mut insert_attempt,
+                        &base,
+                        &AttemptSpec {
+                            run_id: &run_id,
+                            operation_id: &operation_id,
+                            number,
+                            status,
+                            executor_id: Some("executor"),
+                            chat_id: Some(&chat_id),
+                            confirmed: true,
+                            settled_at: Some(&base),
+                        },
+                    );
+                    counts.attempts += 1;
+                }
+            }
+            let duplicate_chat = format!("dup-{index:03}");
+            for number in 1..=DUPLICATE_ATTEMPTS {
+                let status = if number % 2 == 0 {
+                    "succeeded"
+                } else {
+                    "failed"
+                };
+                insert_attempt_row(
+                    &mut insert_attempt,
+                    &base,
+                    &AttemptSpec {
+                        run_id: &run_id,
+                        operation_id: "link-dup",
+                        number,
+                        status,
+                        executor_id: Some("executor"),
+                        chat_id: Some(&duplicate_chat),
+                        confirmed: true,
+                        settled_at: Some(&base),
+                    },
+                );
+                counts.attempts += 1;
+            }
+            let reserved_chat = format!("reserved-{index:03}");
+            insert_attempt_row(
+                &mut insert_attempt,
+                &base,
+                &AttemptSpec {
+                    run_id: &run_id,
+                    operation_id: "link-32",
+                    number: LINK_ATTEMPTS_PER_CHAT + 1,
+                    status: "failed",
+                    executor_id: Some("executor"),
+                    chat_id: Some(&reserved_chat),
+                    confirmed: false,
+                    settled_at: Some(&base),
+                },
+            );
+            counts.attempts += 1;
+            counts.unconfirmed_attempts += 1;
+            insert_attempt_row(
+                &mut insert_attempt,
+                &base,
+                &AttemptSpec {
+                    run_id: &run_id,
+                    operation_id: "link-01",
+                    number: LINK_ATTEMPTS_PER_CHAT + 1,
+                    status: "succeeded",
+                    executor_id: Some("executor"),
+                    chat_id: None,
+                    confirmed: false,
+                    settled_at: Some(&base),
+                },
+            );
+            counts.attempts += 1;
+            counts.unconfirmed_attempts += 1;
+            insert_attempt_row(
+                &mut insert_attempt,
+                &base,
+                &AttemptSpec {
+                    run_id: &run_id,
+                    operation_id: "unknown-scan",
+                    number: 1,
+                    status: "unknown",
+                    executor_id: None,
+                    chat_id: None,
+                    confirmed: false,
+                    settled_at: Some(&base),
+                },
+            );
+            counts.attempts += 1;
+        }
+    }
+    tx.commit().unwrap();
+    counts
+}
+
+fn cancel_on_sql_statement(
+    db: &mut Connection,
+    needle: &'static str,
+    signal: &CancellationToken,
+) -> (Result<SidebarSnapshot, Fault>, bool) {
+    db.flush_prepared_statement_cache();
+    let marker = Arc::new(AtomicBool::new(false));
+    let observed = Arc::clone(&marker);
+    let token = signal.clone();
+    db.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_STMT,
+        Some(move |event: TraceEvent<'_>| {
+            if let TraceEvent::Stmt(_, sql) = event
+                && sql.contains(needle)
+            {
+                observed.store(true, Ordering::SeqCst);
+                token.cancel();
+            }
+        }),
+    )
+    .unwrap();
+    let result = sidebar_runs(db, signal);
+    db.trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
+        .unwrap();
+    (result, marker.load(Ordering::SeqCst))
+}
+
+fn run_by_id<'a>(snapshot: &'a SidebarSnapshot, run_id: &str) -> &'a SidebarRun {
+    snapshot
+        .runs
+        .iter()
+        .find(|run| run.run_id == run_id)
+        .unwrap()
+}
+
+fn assert_cancellation_snapshot(snapshot: &SidebarSnapshot, revision: u64) {
+    assert_eq!(snapshot.revision, revision);
+    assert!(!snapshot.has_more_terminal);
+    assert_eq!(snapshot.runs.len(), 2);
+    let run = run_by_id(snapshot, "cancel-run");
+    assert_eq!(run.status, RunStatus::Active);
+    assert_eq!(run.origin, WorkflowRunOrigin::Manual);
+    assert_eq!(run.definition_id, None);
+    assert_eq!(
+        run.attention,
+        RunAttention {
+            running: 0,
+            awaiting_decision: 0,
+            failed: 0,
+            unknown: 10,
+            budget_limited: 0,
+        }
+    );
+    assert!(run.has_unresolved_attempts);
+    assert_eq!(run.links.len(), 1);
+    assert_eq!(
+        run.links[0],
+        SidebarLink {
+            operation_id: "link-op-10".to_owned(),
+            attempt: 32,
+            chat_id: "cancel-chat".to_owned(),
+            attempt_count: 320,
+        }
+    );
+    assert!(!run.links_truncated);
+    let idle = run_by_id(snapshot, "idle-run");
+    assert_eq!(idle.status, RunStatus::Active);
+    assert_eq!(idle.attention, RunAttention::default());
+    assert!(!idle.has_unresolved_attempts);
+    assert!(idle.links.is_empty());
+    assert!(!idle.links_truncated);
+}
+
+fn assert_original_run_links(run: &SidebarRun) {
+    let index = run.run_id.strip_prefix("live-").unwrap();
+    assert!(run.links_truncated);
+    assert_eq!(run.links.len(), 4);
+    assert_eq!(
+        run.links[0],
+        SidebarLink {
+            operation_id: "link-dup".to_owned(),
+            attempt: DUPLICATE_ATTEMPTS,
+            chat_id: format!("dup-{index}"),
+            attempt_count: DUPLICATE_ATTEMPTS,
+        }
+    );
+    assert_eq!(
+        run.links[1],
+        SidebarLink {
+            operation_id: "link-32".to_owned(),
+            attempt: LINK_ATTEMPTS_PER_CHAT,
+            chat_id: "chat-32".to_owned(),
+            attempt_count: LINK_ATTEMPTS_PER_CHAT,
+        }
+    );
+    assert_eq!(
+        run.links[2],
+        SidebarLink {
+            operation_id: "link-31".to_owned(),
+            attempt: LINK_ATTEMPTS_PER_CHAT,
+            chat_id: "chat-31".to_owned(),
+            attempt_count: LINK_ATTEMPTS_PER_CHAT,
+        }
+    );
+    assert_eq!(
+        run.links[3],
+        SidebarLink {
+            operation_id: "link-30".to_owned(),
+            attempt: LINK_ATTEMPTS_PER_CHAT,
+            chat_id: "chat-30".to_owned(),
+            attempt_count: LINK_ATTEMPTS_PER_CHAT,
+        }
+    );
+    assert!(
+        run.links
+            .iter()
+            .all(|link| !link.chat_id.starts_with("reserved-"))
+    );
+}
+
+fn assert_worst_case_snapshot(snapshot: &SidebarSnapshot) {
+    assert_eq!(snapshot.revision, FIXTURE_REVISION);
+    assert!(snapshot.has_more_terminal);
+    assert_eq!(snapshot.runs.len(), LIVE_RUN_COUNT + TERMINAL_SIDEBAR_RUNS);
+    let mut live_runs = 0usize;
+    let mut terminal_runs = 0usize;
+    let mut total_links = 0usize;
+    for run in &snapshot.runs {
+        match run.status {
+            RunStatus::Active | RunStatus::Blocked => {
+                live_runs += 1;
+                let index = run.run_id.strip_prefix("live-").unwrap();
+                assert_eq!(run.name, format!("Run live-{index}"));
+                assert_eq!(run.origin, WorkflowRunOrigin::Manual);
+                assert_eq!(run.definition_id, None);
+                assert_eq!(
+                    run.attention,
+                    RunAttention {
+                        running: 512,
+                        awaiting_decision: 2048,
+                        failed: 512,
+                        unknown: 512,
+                        budget_limited: 256,
+                    }
+                );
+                assert!(run.has_unresolved_attempts);
+                assert_original_run_links(run);
+                total_links += run.links.len();
+            }
+            _ => {
+                terminal_runs += 1;
+                assert!(run.links.is_empty());
+                assert!(!run.links_truncated);
+                assert_eq!(run.attention, RunAttention::default());
+                assert!(!run.has_unresolved_attempts);
+            }
+        }
+    }
+    assert_eq!(live_runs, LIVE_RUN_COUNT);
+    assert_eq!(terminal_runs, TERMINAL_SIDEBAR_RUNS);
+    assert_eq!(total_links, MAX_TOTAL_LINKS);
+    let encoded = serde_json::to_vec(snapshot).unwrap();
+    assert!(encoded.len() <= SIDEBAR_BYTE_BUDGET);
+}
+
+fn stop_request(run_id: &str, operation_id: &str) -> StopRequest {
+    StopRequest {
+        receipt: Receipt {
+            actor: "actor".to_owned(),
+            operation_id: operation_id.to_owned(),
+            intent_digest: "intent".to_owned(),
+        },
+        run_id: run_id.to_owned(),
+    }
+}
+
+fn assert_post_stop_snapshot(snapshot: &SidebarSnapshot, revision: u64, stopped_ids: &[&str]) {
+    assert_eq!(snapshot.revision, revision);
+    assert!(snapshot.has_more_terminal);
+    let live_count = LIVE_RUN_COUNT - stopped_ids.len();
+    assert_eq!(snapshot.runs.len(), live_count + TERMINAL_SIDEBAR_RUNS);
+    for stopped in stopped_ids {
+        assert_eq!(
+            snapshot
+                .runs
+                .iter()
+                .filter(|run| run.run_id.as_str() == *stopped)
+                .count(),
+            1
+        );
+    }
+    let mut live_runs = 0usize;
+    let mut terminal_runs = 0usize;
+    let mut total_links = 0usize;
+    let mut found_stopped = 0usize;
+    for run in &snapshot.runs {
+        match run.status {
+            RunStatus::Active | RunStatus::Blocked => {
+                assert!(!stopped_ids.contains(&run.run_id.as_str()));
+                live_runs += 1;
+                let index = run.run_id.strip_prefix("live-").unwrap();
+                assert_eq!(run.name, format!("Run live-{index}"));
+                assert_eq!(run.origin, WorkflowRunOrigin::Manual);
+                assert_eq!(run.definition_id, None);
+                assert_eq!(run.journal_version, 0);
+                assert_eq!(
+                    run.attention,
+                    RunAttention {
+                        running: 512,
+                        awaiting_decision: 2048,
+                        failed: 512,
+                        unknown: 512,
+                        budget_limited: 256,
+                    }
+                );
+                assert!(run.has_unresolved_attempts);
+                assert_original_run_links(run);
+                total_links += run.links.len();
+            }
+            _ => {
+                terminal_runs += 1;
+                if stopped_ids.contains(&run.run_id.as_str()) {
+                    found_stopped += 1;
+                    assert_eq!(run.status, RunStatus::Stopped);
+                    assert_eq!(run.journal_version, 1);
+                    assert_eq!(run.updated_at, timestamp(FIXTURE_NOW_MS));
+                    assert_eq!(
+                        run.attention,
+                        RunAttention {
+                            running: 512,
+                            awaiting_decision: 0,
+                            failed: 512,
+                            unknown: 512,
+                            budget_limited: 0,
+                        }
+                    );
+                    assert!(run.has_unresolved_attempts);
+                    assert_original_run_links(run);
+                    total_links += run.links.len();
+                } else {
+                    assert!(run.run_id.starts_with("terminal-"));
+                    assert_eq!(run.journal_version, 0);
+                    assert_eq!(run.attention, RunAttention::default());
+                    assert!(!run.has_unresolved_attempts);
+                    assert!(run.links.is_empty());
+                    assert!(!run.links_truncated);
+                }
+            }
+        }
+    }
+    assert_eq!(live_runs, live_count);
+    assert_eq!(terminal_runs, TERMINAL_SIDEBAR_RUNS);
+    assert_eq!(found_stopped, stopped_ids.len());
+    assert_eq!(total_links, MAX_TOTAL_LINKS);
+    let encoded = serde_json::to_vec(snapshot).unwrap();
+    assert!(encoded.len() <= SIDEBAR_BYTE_BUDGET);
+}
+
+#[test]
+fn cancellation_during_sidebar_batches_leaves_journal_operable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(WORKFLOW_DATABASE_FILE);
+    seed_cancellation_fixture(&path);
+    let mut db = open_fixture_connection(&path);
+    let unknown_signal = CancellationToken::new();
+    let (unknown_result, unknown_matched) =
+        cancel_on_sql_statement(&mut db, UNKNOWN_BATCH_NEEDLE, &unknown_signal);
+    assert!(unknown_matched);
+    assert!(matches!(
+        unknown_result,
+        Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
+    ));
+    let link_signal = CancellationToken::new();
+    let (link_result, link_matched) =
+        cancel_on_sql_statement(&mut db, LINK_BATCH_NEEDLE, &link_signal);
+    assert!(link_matched);
+    assert!(matches!(
+        link_result,
+        Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
+    ));
+    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+    assert_cancellation_snapshot(&snapshot, CANCELLATION_REVISION);
+    drop(db);
+    let store = WorkflowStore::open(dir.path(), WorkflowStoreOptions::default()).unwrap();
+    let snapshot = store
+        .read(|db| sidebar_runs(db, &CancellationToken::new()))
+        .unwrap();
+    assert_cancellation_snapshot(&snapshot, CANCELLATION_REVISION);
+    let now = timestamp(FIXTURE_NOW_MS + 10_000);
+    let request = StopRequest {
+        receipt: Receipt {
+            actor: "actor".to_owned(),
+            operation_id: "stop-after-cancel".to_owned(),
+            intent_digest: "intent".to_owned(),
+        },
+        run_id: "cancel-run".to_owned(),
+    };
+    let (stopped, commit) = store.write(|db, _| runs::stop(db, &request, &now));
+    let stopped = stopped.unwrap();
+    assert_eq!(stopped.version, 1);
+    let commit = commit.expect("stop must commit journal changes");
+    assert_eq!(commit.revision, CANCELLATION_REVISION + 1);
+    let snapshot = store
+        .read(|db| sidebar_runs(db, &CancellationToken::new()))
+        .unwrap();
+    assert_eq!(snapshot.revision, CANCELLATION_REVISION + 1);
+    assert_eq!(snapshot.runs.len(), 2);
+    let run = run_by_id(&snapshot, "cancel-run");
+    assert_eq!(run.status, RunStatus::Stopped);
+    assert_eq!(
+        run.attention,
+        RunAttention {
+            running: 0,
+            awaiting_decision: 0,
+            failed: 0,
+            unknown: 10,
+            budget_limited: 0,
+        }
+    );
+    assert!(run.has_unresolved_attempts);
+    assert_eq!(run.links.len(), 1);
+    assert_eq!(run.links[0].attempt_count, 320);
+    let idle = run_by_id(&snapshot, "idle-run");
+    assert_eq!(idle.status, RunStatus::Active);
+    assert_eq!(idle.attention, RunAttention::default());
+    assert!(!idle.has_unresolved_attempts);
+}
+
+#[test]
+#[ignore = "explicit worst-case sidebar benchmark: 256 live runs x 4096 operations"]
+fn worst_case_sidebar_collection_and_mutation_contention() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(WORKFLOW_DATABASE_FILE);
+    let seed_started = Instant::now();
+    let counts = seed_worst_case_fixture(&path);
+    let seed_elapsed = seed_started.elapsed();
+    assert_eq!(
+        counts.operations,
+        LIVE_RUN_COUNT * OPERATIONS_PER_RUN as usize + ARCHIVED_UNKNOWN_OPERATIONS as usize
+    );
+    assert_eq!(
+        counts.archived_unknown_attempts,
+        ARCHIVED_UNKNOWN_OPERATIONS as usize * DUPLICATE_ATTEMPTS as usize
+    );
+    assert_eq!(
+        counts.unconfirmed_attempts,
+        LIVE_RUN_COUNT * UNCONFIRMED_ATTEMPTS_PER_RUN
+    );
+    assert_eq!(
+        counts.attempts,
+        counts.archived_unknown_attempts
+            + LIVE_RUN_COUNT
+                * (LINK_OPERATION_COUNT as usize * LINK_ATTEMPTS_PER_CHAT as usize
+                    + DUPLICATE_ATTEMPTS as usize
+                    + UNCONFIRMED_ATTEMPTS_PER_RUN
+                    + 1)
+    );
+    let mut db = open_fixture_connection(&path);
+    let mut timings = Vec::new();
+    let mut last_snapshot = None;
+    for _ in 0..2 {
+        let started = Instant::now();
+        let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+        let elapsed = started.elapsed();
+        assert_worst_case_snapshot(&snapshot);
+        timings.push(elapsed);
+        last_snapshot = Some(snapshot);
+    }
+    let encoded_bytes = serde_json::to_vec(last_snapshot.as_ref().unwrap())
+        .unwrap()
+        .len();
+    let unknown_signal = CancellationToken::new();
+    let unknown_started = Instant::now();
+    let (unknown_result, unknown_matched) =
+        cancel_on_sql_statement(&mut db, UNKNOWN_BATCH_NEEDLE, &unknown_signal);
+    let unknown_elapsed = unknown_started.elapsed();
+    assert!(unknown_matched);
+    assert!(matches!(
+        unknown_result,
+        Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
+    ));
+    let link_signal = CancellationToken::new();
+    let link_started = Instant::now();
+    let (link_result, link_matched) =
+        cancel_on_sql_statement(&mut db, LINK_BATCH_NEEDLE, &link_signal);
+    let link_elapsed = link_started.elapsed();
+    assert!(link_matched);
+    assert!(matches!(
+        link_result,
+        Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
+    ));
+    drop(db);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let local = LocalSet::new();
+    let journal_started = Instant::now();
+    let (journal, opened) = local
+        .block_on(
+            &runtime,
+            WorkflowJournal::open(
+                dir.path(),
+                WorkflowJournalOptions {
+                    clock: Rc::new(ManualClock::new(FIXTURE_NOW_MS)),
+                    retain_executor_references: None,
+                    retain_provider_references: None,
+                    store: WorkflowStoreOptions::default(),
+                },
+            ),
+        )
+        .unwrap();
+    let journal_open_elapsed = journal_started.elapsed();
+    assert_eq!(opened.revision, FIXTURE_REVISION);
+    assert!(opened.recovered.is_empty());
+    assert_eq!(opened.active_run_ids.len(), LIVE_RUN_COUNT / 2);
+    let started = Instant::now();
+    let start = &started;
+    let journal_ref = &journal;
+    let stop_a = StopRequest {
+        receipt: Receipt {
+            actor: "actor".to_owned(),
+            operation_id: "stop-a".to_owned(),
+            intent_digest: "intent".to_owned(),
+        },
+        run_id: "live-000".to_owned(),
+    };
+    let stop_b = StopRequest {
+        receipt: Receipt {
+            actor: "actor".to_owned(),
+            operation_id: "stop-b".to_owned(),
+            intent_digest: "intent".to_owned(),
+        },
+        run_id: "live-001".to_owned(),
+    };
+    let (
+        (read_result, read_elapsed),
+        (stop_a_result, stop_a_elapsed),
+        (stop_b_result, stop_b_elapsed),
+    ) = local.block_on(&runtime, async move {
+        let read = async move {
+            let result = journal_ref.sidebar_runs(&CancellationToken::new()).await;
+            (result, start.elapsed())
+        };
+        let stop_a = async move {
+            let result = journal_ref.stop(stop_a).await;
+            (result, start.elapsed())
+        };
+        let stop_b = async move {
+            let result = journal_ref.stop(stop_b).await;
+            (result, start.elapsed())
+        };
+        tokio::join!(read, stop_a, stop_b)
+    });
+    let snapshot = read_result.unwrap();
+    assert_worst_case_snapshot(&snapshot);
+    assert!(stop_a_elapsed >= read_elapsed);
+    assert!(stop_b_elapsed >= stop_a_elapsed);
+    let stop_a = stop_a_result.unwrap();
+    assert_eq!(stop_a.run.id, "live-000");
+    assert_eq!(stop_a.run.status, RunStatus::Stopped);
+    assert_eq!(stop_a.result.version, 1);
+    let stop_b = stop_b_result.unwrap();
+    assert_eq!(stop_b.run.id, "live-001");
+    assert_eq!(stop_b.run.status, RunStatus::Stopped);
+    assert_eq!(stop_b.result.version, 1);
+    assert_eq!(journal.revision(), FIXTURE_REVISION + 2);
+    let summary_a = local
+        .block_on(&runtime, journal.run_summary("live-000".to_owned()))
+        .unwrap();
+    assert_eq!(summary_a.status, RunStatus::Stopped);
+    assert_eq!(summary_a.journal_version, 1);
+    let summary_b = local
+        .block_on(&runtime, journal.run_summary("live-001".to_owned()))
+        .unwrap();
+    assert_eq!(summary_b.status, RunStatus::Stopped);
+    assert_eq!(summary_b.journal_version, 1);
+    let stopped_after_first = ["live-000", "live-001"];
+    let post_stop_started = Instant::now();
+    let post_first = local
+        .block_on(&runtime, journal.sidebar_runs(&CancellationToken::new()))
+        .unwrap();
+    let post_stop_dirty_elapsed = post_stop_started.elapsed();
+    assert_post_stop_snapshot(&post_first, FIXTURE_REVISION + 2, &stopped_after_first);
+    let mut warm_after_first = Vec::new();
+    let mut previous_warm = None;
+    for _ in 0..3 {
+        let warm_started = Instant::now();
+        let warm = local
+            .block_on(&runtime, journal.sidebar_runs(&CancellationToken::new()))
+            .unwrap();
+        warm_after_first.push(warm_started.elapsed());
+        assert_post_stop_snapshot(&warm, FIXTURE_REVISION + 2, &stopped_after_first);
+        if let Some(previous) = &previous_warm {
+            assert_eq!(&warm, previous);
+        }
+        previous_warm = Some(warm);
+    }
+    let stop_c = stop_request("live-002", "stop-c");
+    let stop_c_started = Instant::now();
+    let stop_c = local.block_on(&runtime, journal.stop(stop_c)).unwrap();
+    let stop_c_elapsed = stop_c_started.elapsed();
+    assert_eq!(stop_c.run.id, "live-002");
+    assert_eq!(stop_c.run.status, RunStatus::Stopped);
+    assert_eq!(stop_c.run.journal_version, 1);
+    assert_eq!(stop_c.result.version, 1);
+    assert_eq!(journal.revision(), FIXTURE_REVISION + 3);
+    let summary_c = local
+        .block_on(&runtime, journal.run_summary("live-002".to_owned()))
+        .unwrap();
+    assert_eq!(summary_c.status, RunStatus::Stopped);
+    assert_eq!(summary_c.journal_version, 1);
+    let stopped_after_single = ["live-000", "live-001", "live-002"];
+    let refresh_started = Instant::now();
+    let after_single = local
+        .block_on(&runtime, journal.sidebar_runs(&CancellationToken::new()))
+        .unwrap();
+    let single_refresh_elapsed = refresh_started.elapsed();
+    assert_post_stop_snapshot(&after_single, FIXTURE_REVISION + 3, &stopped_after_single);
+    let warm_before_started = Instant::now();
+    let warm_before_stop = local
+        .block_on(&runtime, journal.sidebar_runs(&CancellationToken::new()))
+        .unwrap();
+    let warm_before_stop_elapsed = warm_before_started.elapsed();
+    assert_post_stop_snapshot(
+        &warm_before_stop,
+        FIXTURE_REVISION + 3,
+        &stopped_after_single,
+    );
+    let stop_d = stop_request("live-003", "stop-d");
+    let started = Instant::now();
+    let start = &started;
+    let journal_ref = &journal;
+    let ((warm_read_result, warm_read_elapsed), (stop_d_result, stop_d_elapsed)) =
+        local.block_on(&runtime, async move {
+            let read = async move {
+                let result = journal_ref.sidebar_runs(&CancellationToken::new()).await;
+                (result, start.elapsed())
+            };
+            let stop = async move {
+                let result = journal_ref.stop(stop_d).await;
+                (result, start.elapsed())
+            };
+            tokio::join!(read, stop)
+        });
+    let warm_pre_stop = warm_read_result.unwrap();
+    assert_post_stop_snapshot(&warm_pre_stop, FIXTURE_REVISION + 3, &stopped_after_single);
+    assert_eq!(
+        run_by_id(&warm_pre_stop, "live-003").status,
+        RunStatus::Blocked
+    );
+    assert_eq!(run_by_id(&warm_pre_stop, "live-003").journal_version, 0);
+    assert!(stop_d_elapsed >= warm_read_elapsed);
+    let stop_d = stop_d_result.unwrap();
+    assert_eq!(stop_d.run.id, "live-003");
+    assert_eq!(stop_d.run.status, RunStatus::Stopped);
+    assert_eq!(stop_d.run.journal_version, 1);
+    assert_eq!(stop_d.result.version, 1);
+    assert_eq!(journal.revision(), FIXTURE_REVISION + 4);
+    let summary_d = local
+        .block_on(&runtime, journal.run_summary("live-003".to_owned()))
+        .unwrap();
+    assert_eq!(summary_d.status, RunStatus::Stopped);
+    assert_eq!(summary_d.journal_version, 1);
+    let stopped_after_simultaneous = ["live-000", "live-001", "live-002", "live-003"];
+    let post_d_started = Instant::now();
+    let post_simultaneous = local
+        .block_on(&runtime, journal.sidebar_runs(&CancellationToken::new()))
+        .unwrap();
+    let simultaneous_refresh_elapsed = post_d_started.elapsed();
+    assert_post_stop_snapshot(
+        &post_simultaneous,
+        FIXTURE_REVISION + 4,
+        &stopped_after_simultaneous,
+    );
+    let stopped_live = run_by_id(&post_simultaneous, "live-003");
+    assert_eq!(stopped_live.status, RunStatus::Stopped);
+    assert_eq!(stopped_live.journal_version, 1);
+    assert_eq!(stopped_live.updated_at, timestamp(FIXTURE_NOW_MS));
+    assert_ne!(
+        run_by_id(&warm_pre_stop, "live-003").status,
+        stopped_live.status
+    );
+    let mut warm_after_final = Vec::new();
+    let mut previous_final = None;
+    for _ in 0..2 {
+        let warm_started = Instant::now();
+        let warm = local
+            .block_on(&runtime, journal.sidebar_runs(&CancellationToken::new()))
+            .unwrap();
+        warm_after_final.push(warm_started.elapsed());
+        assert_post_stop_snapshot(&warm, FIXTURE_REVISION + 4, &stopped_after_simultaneous);
+        if let Some(previous) = &previous_final {
+            assert_eq!(&warm, previous);
+        }
+        previous_final = Some(warm);
+    }
+    eprintln!(
+        "sidebar worst-case fixture: live_runs={} terminal_runs={} operations={} attempts={} archived_unknown_attempts={} unconfirmed_attempts={} seed_ms={:.3}",
+        LIVE_RUN_COUNT,
+        TERMINAL_RUN_COUNT,
+        counts.operations,
+        counts.attempts,
+        counts.archived_unknown_attempts,
+        counts.unconfirmed_attempts,
+        seed_elapsed.as_secs_f64() * 1_000.0,
+    );
+    for (sample, duration) in timings.iter().enumerate() {
+        eprintln!(
+            "sidebar worst-case direct collection sample={sample} ms={:.3}",
+            duration.as_secs_f64() * 1_000.0,
+        );
+    }
+    eprintln!(
+        "sidebar worst-case snapshot: encoded_bytes={} links={} truncated_live_runs={} max_links_per_run={}",
+        encoded_bytes, MAX_TOTAL_LINKS, LIVE_RUN_COUNT, MAX_LINKS_PER_RUN,
+    );
+    eprintln!(
+        "sidebar worst-case cancellation: unknown_batch_ms={:.3} link_batch_ms={:.3}",
+        unknown_elapsed.as_secs_f64() * 1_000.0,
+        link_elapsed.as_secs_f64() * 1_000.0,
+    );
+    eprintln!(
+        "sidebar worst-case journal contention: open_ms={:.3} read_ms={:.3} stop_a_ms={:.3} stop_b_ms={:.3} stop_a_wait_ms={:.3} stop_b_wait_ms={:.3} revision_after={}",
+        journal_open_elapsed.as_secs_f64() * 1_000.0,
+        read_elapsed.as_secs_f64() * 1_000.0,
+        stop_a_elapsed.as_secs_f64() * 1_000.0,
+        stop_b_elapsed.as_secs_f64() * 1_000.0,
+        stop_a_elapsed.saturating_sub(read_elapsed).as_secs_f64() * 1_000.0,
+        stop_b_elapsed.saturating_sub(stop_a_elapsed).as_secs_f64() * 1_000.0,
+        journal.revision(),
+    );
+    eprintln!(
+        "sidebar warm journal: post_stops_dirty_ms={:.3} warm_after_stops_ms={:?} warm_before_simultaneous_ms={:.3}",
+        post_stop_dirty_elapsed.as_secs_f64() * 1_000.0,
+        warm_after_first
+            .iter()
+            .map(|duration| duration.as_secs_f64() * 1_000.0)
+            .collect::<Vec<_>>(),
+        warm_before_stop_elapsed.as_secs_f64() * 1_000.0,
+    );
+    eprintln!(
+        "sidebar single-run dirty refresh: stop_ms={:.3} refresh_ms={:.3} revision={} stopped_version={}",
+        stop_c_elapsed.as_secs_f64() * 1_000.0,
+        single_refresh_elapsed.as_secs_f64() * 1_000.0,
+        after_single.revision,
+        stop_c.result.version,
+    );
+    eprintln!(
+        "sidebar simultaneous warm mutation: warm_read_ms={:.3} stop_ms={:.3} wait_ms={:.3} refresh_ms={:.3} revision={} stopped_version={}",
+        warm_read_elapsed.as_secs_f64() * 1_000.0,
+        stop_d_elapsed.as_secs_f64() * 1_000.0,
+        stop_d_elapsed
+            .saturating_sub(warm_read_elapsed)
+            .as_secs_f64()
+            * 1_000.0,
+        simultaneous_refresh_elapsed.as_secs_f64() * 1_000.0,
+        post_simultaneous.revision,
+        stop_d.result.version,
+    );
+    eprintln!(
+        "sidebar warm journal after stops: warm_ms={:?} revision={}",
+        warm_after_final
+            .iter()
+            .map(|duration| duration.as_secs_f64() * 1_000.0)
+            .collect::<Vec<_>>(),
+        post_simultaneous.revision,
+    );
+    local.block_on(&runtime, journal.close());
+}

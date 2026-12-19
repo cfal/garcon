@@ -1,12 +1,14 @@
 import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
+	WorkflowDefinition,
 	WorkflowPublishRequest,
 	WorkflowSimulateRequest,
 	WorkflowSimulateResponse,
 	WorkflowValidateRequest,
 	WorkflowValidateResponse,
 } from '$shared/workflow-types';
+import type { WorkflowCaptureRequest, WorkflowCaptureResponse } from '$shared/workflow-capture';
 import { ApiError } from '$lib/api/client.js';
 import { WorkflowDraftSession, type WorkflowDraftSessionDeps } from '../drafts/workflow-draft-session.svelte.js';
 import {
@@ -17,7 +19,7 @@ import {
 	type WorkflowDraftStorage,
 } from '../drafts/workflow-draft-storage.js';
 import { WORKFLOW_REVIEW_STARTER, workflowPreset } from '../simulation/workflow-presets.js';
-import { simulateResponse, validateResponse } from './workflow-fixtures.js';
+import { SYNTHETIC_DIGEST, simulateResponse, validateResponse } from './workflow-fixtures.js';
 import { MemoryIntentReceiptStorage } from './workflow-receipt-storage.js';
 
 function memoryStorage(): WorkflowDraftStorage & { records: Map<string, string> } {
@@ -127,6 +129,7 @@ describe('workflow draft session', () => {
 		await vi.waitFor(() => expect(session.validation.result).not.toBeNull());
 		expect(session.validation.errorCount).toBe(1);
 		expect(session.canLaunch).toBe(false);
+		expect(session.canSave).toBe(false);
 	});
 
 	it('marks a simulation stale after an edit and never lets a slower older run overwrite a newer one', async () => {
@@ -241,6 +244,26 @@ describe('workflow draft session', () => {
 		expect(storage.records.has(session.id)).toBe(true);
 		session.discard();
 		expect(storage.records.has(session.id)).toBe(false);
+	});
+
+	it('round-trips the acknowledged saved title and keeps bounded manifests intact', () => {
+		const saved = parsePersistedWorkflowDraft(
+			'draft-synthetic',
+			JSON.stringify(
+				record({
+					title: 'Current name',
+					savedTitle: 'Saved name',
+					published: {
+						definitionId: 'definition-synthetic',
+						revision: 2,
+						bundleDigest: SYNTHETIC_DIGEST,
+					},
+				}),
+			),
+		);
+		expect(saved?.savedTitle).toBe('Saved name');
+		expect(boundedDraft(record({ savedTitle: 'Saved name' })).savedTitle).toBe('Saved name');
+		expect(parsePersistedWorkflowDraft('draft-synthetic', JSON.stringify(record()))?.savedTitle).toBeNull();
 	});
 });
 
@@ -404,6 +427,21 @@ describe('capture-gated actions and persistence', () => {
 		expect(session.persistFailed).toBe(true);
 	});
 
+	it('tracks pending debounced persistence until the write completes', async () => {
+		vi.useFakeTimers();
+		const { deps, storage } = harness();
+		const session = create({ ...deps, persistDelayMs: 300 });
+		session.setTitle('Pending title');
+		expect(session.persistPending).toBe(true);
+		expect(session.persistFailed).toBe(false);
+		vi.advanceTimersByTime(299);
+		expect(session.persistPending).toBe(true);
+		vi.advanceTimersByTime(1);
+		expect(session.persistPending).toBe(false);
+		expect(session.persistFailed).toBe(false);
+		expect(storage.records.get(session.id)).toContain('Pending title');
+	});
+
 	it('drops oversized captured bytes from browser storage but keeps the manifest', () => {
 		const large = 'x'.repeat(WORKFLOW_PERSISTED_CAPTURE_BYTES + 1);
 		const draft = boundedDraft(
@@ -445,16 +483,19 @@ describe('page lifecycle', () => {
 });
 
 describe('publish receipts', () => {
-	async function validated(publishDefinition: WorkflowDraftSessionDeps['publishDefinition']) {
+	async function validated(
+		publishDefinition: WorkflowDraftSessionDeps['publishDefinition'],
+		overrides: Partial<WorkflowDraftSessionDeps> = {},
+	) {
 		const { deps, validations } = harness();
-		const session = create({ ...deps, publishDefinition });
+		const session = create({ ...deps, ...overrides, publishDefinition });
 		await vi.waitFor(() => expect(validations).toHaveLength(1));
 		validations[0].reply.resolve(validateResponse({ draftRevision: validations[0].request.draftRevision }));
 		await vi.waitFor(() => expect(session.canLaunch).toBe(true));
-		return { session, deps };
+		return { session, deps, validations };
 	}
 
-	function committingPublisher(failures: unknown[]) {
+	function committingPublisher(failures: unknown[], digest = SYNTHETIC_DIGEST) {
 		const committed = new Map<string, { definitionId: string; revision: number }>();
 		const requests: WorkflowPublishRequest[] = [];
 		const publish = vi.fn(async (request: WorkflowPublishRequest) => {
@@ -468,21 +509,46 @@ describe('publish receipts', () => {
 			const failure = failures.shift();
 			if (failure) throw failure;
 			const result = committed.get(request.requestId)!;
-			return { ...result, name: request.name, bundleDigest: 'sha256:synthetic-review' };
+			return { ...result, name: request.name, bundleDigest: digest };
 		});
 		return { committed, requests, publish };
+	}
+
+	function manualPublisher(digest = SYNTHETIC_DIGEST) {
+		const pending: {
+			request: WorkflowPublishRequest;
+			resolve: () => void;
+			reject: (error: unknown) => void;
+		}[] = [];
+		const publish = vi.fn(
+			(request: WorkflowPublishRequest) =>
+				new Promise<WorkflowDefinition>((resolve, reject) => {
+					pending.push({
+						request,
+						resolve: () =>
+							resolve({
+								definitionId: request.definitionId,
+								revision: (request.expectedRevision ?? 0) + 1,
+								name: request.name,
+								bundleDigest: digest,
+							}),
+						reject,
+					});
+				}),
+		);
+		return { pending, publish };
 	}
 
 	it('reuses the request and definition after a committed publish loses its reply', async () => {
 		const server = committingPublisher([new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE')]);
 		const { session, deps } = await validated(server.publish);
-		const failed = await session.publish('Synthetic review', true);
+		const failed = await session.saveDefinition('Synthetic review', true);
 		expect(failed).toMatchObject({ ok: false, refusal: null });
 		expect(session.publishRecovery('Synthetic review', true)).toBe('retry');
 		const restored = new WorkflowDraftSession(session.record(), deps);
 		sessions.push(restored);
 		expect(restored.publishReceipt.pending?.intent).toMatchObject({ name: 'Synthetic review', expectedRevision: null });
-		const published = await session.publish('Synthetic review', true);
+		const published = await session.saveDefinition('Synthetic review', true);
 		expect(published.ok).toBe(true);
 		expect(server.committed.size).toBe(1);
 		expect(server.requests[1]).toEqual(server.requests[0]);
@@ -494,32 +560,33 @@ describe('publish receipts', () => {
 		const server = committingPublisher([new TypeError('Failed to fetch')]);
 		const { session } = await validated(server.publish);
 		session.setPublished({ definitionId: 'definition-synthetic', revision: 4 });
-		await session.publish('Synthetic review', false);
-		await session.publish('Synthetic review', false);
+		await session.saveDefinition('Synthetic review', false);
+		await session.saveDefinition('Synthetic review', false);
 		expect(server.requests.map((request) => request.expectedRevision)).toEqual([4, 4]);
 		expect(server.requests[1].requestId).toBe(server.requests[0].requestId);
 		expect(session.published).toMatchObject({ definitionId: 'definition-synthetic', revision: 5 });
 	});
 
 	it('starts a new publish request after a definite conflict', async () => {
-		const server = committingPublisher([new ApiError(409, 'Revision conflict', 'WORKFLOW_REVISION_CONFLICT')]);
+		const server = committingPublisher([new ApiError(409, 'Revision conflict', 'WORKFLOW_CONFLICT')]);
 		const { session } = await validated(server.publish);
-		const conflicted = await session.publish('Synthetic review', true);
-		expect(conflicted).toMatchObject({ ok: false, refusal: null });
+		const conflicted = await session.saveDefinition('Synthetic review', true);
+		expect(conflicted).toMatchObject({ ok: false, refusal: null, conflict: true });
 		expect(session.publishRecovery('Renamed review', true)).toBe('none');
-		await session.publish('Renamed review', true);
+		await session.saveDefinition('Renamed review', true);
 		expect(server.requests[1].requestId).not.toBe(server.requests[0].requestId);
+		expect(server.requests[1].definitionId).not.toBe(server.requests[0].definitionId);
 	});
 
 	it('blocks a different publish while an earlier one is unresolved until it is discarded', async () => {
 		const server = committingPublisher([new ApiError(409, 'Request was reused', 'IDEMPOTENCY_CONFLICT')]);
 		const { session } = await validated(server.publish);
-		await session.publish('Synthetic review', true);
+		await session.saveDefinition('Synthetic review', true);
 		expect(session.publishRecovery('Renamed review', true)).toBe('blocked');
-		expect(await session.publish('Renamed review', true)).toMatchObject({ ok: false, refusal: 'unresolved' });
+		expect(await session.saveDefinition('Renamed review', true)).toMatchObject({ ok: false, refusal: 'unresolved' });
 		expect(server.publish).toHaveBeenCalledTimes(1);
 		session.publishReceipt.discard();
-		expect((await session.publish('Renamed review', true)).ok).toBe(true);
+		expect((await session.saveDefinition('Renamed review', true)).ok).toBe(true);
 		expect(server.requests[1].requestId).not.toBe(server.requests[0].requestId);
 	});
 
@@ -527,7 +594,7 @@ describe('publish receipts', () => {
 		const server = committingPublisher([]);
 		const { session, deps } = await validated(server.publish);
 		(deps.receiptStorage as MemoryIntentReceiptStorage).refuseWrites = true;
-		expect(await session.publish('Synthetic review', true)).toMatchObject({ ok: false, refusal: 'unrecorded' });
+		expect(await session.saveDefinition('Synthetic review', true)).toMatchObject({ ok: false, refusal: 'unrecorded' });
 		expect(server.publish).not.toHaveBeenCalled();
 	});
 
@@ -548,5 +615,635 @@ describe('publish receipts', () => {
 		expect(restored.startReceipt.pending).toEqual(claim.receipt);
 		restored.discard();
 		expect(receiptStorage.entries.size).toBe(0);
+	});
+
+	it('saves the first definition, reports current and refreshes the catalog', async () => {
+		const server = committingPublisher([]);
+		const onDefinitionSaved = vi.fn();
+		const { session } = await validated(server.publish, { onDefinitionSaved });
+		expect(session.hasUnsavedChanges).toBe(true);
+		expect(session.canSave).toBe(true);
+		const result = await session.saveDefinition('Synthetic review', false);
+		expect(result).toMatchObject({
+			ok: true,
+			current: true,
+			definition: {
+				definitionId: server.requests[0].definitionId,
+				name: 'Synthetic review',
+				revision: 1,
+				bundleDigest: SYNTHETIC_DIGEST,
+			},
+		});
+		expect(session.published).toEqual({
+			definitionId: server.requests[0].definitionId,
+			revision: 1,
+			bundleDigest: SYNTHETIC_DIGEST,
+		});
+		expect(session.title).toBe('Synthetic review');
+		expect(session.hasUnsavedChanges).toBe(false);
+		expect(server.requests[0].expectedRevision).toBeUndefined();
+		expect(onDefinitionSaved).toHaveBeenCalledWith(result.ok ? result.definition : null);
+	});
+
+	it('treats a clean linked save as a no-op with proven metadata', async () => {
+		const server = committingPublisher([]);
+		const onDefinitionSaved = vi.fn();
+		const { session } = await validated(server.publish, { onDefinitionSaved });
+		await session.saveDefinition('Synthetic review', false);
+		onDefinitionSaved.mockClear();
+		const noop = await session.saveDefinition('Synthetic review', false);
+		expect(noop).toEqual({
+			ok: true,
+			current: true,
+			definition: {
+				definitionId: server.requests[0].definitionId,
+				name: 'Synthetic review',
+				revision: 1,
+				bundleDigest: SYNTHETIC_DIGEST,
+			},
+		});
+		expect(server.requests).toHaveLength(1);
+		expect(onDefinitionSaved).not.toHaveBeenCalled();
+	});
+
+	it('saves a new revision when a clean linked draft is renamed', async () => {
+		const server = committingPublisher([]);
+		const { session } = await validated(server.publish);
+		await session.saveDefinition('Synthetic review', false);
+		const renamed = await session.saveDefinition('Renamed review', false);
+		expect(renamed).toMatchObject({ ok: true, current: true });
+		expect(server.requests).toHaveLength(2);
+		expect(server.requests[1]).toMatchObject({ name: 'Renamed review', expectedRevision: 1 });
+		expect(session.title).toBe('Renamed review');
+		expect(session.hasUnsavedChanges).toBe(false);
+	});
+
+	it('tracks title edits and reverts against the acknowledged saved title', async () => {
+		const server = committingPublisher([]);
+		const { session } = await validated(server.publish);
+		await session.saveDefinition('Synthetic review', false);
+		expect(session.hasUnsavedChanges).toBe(false);
+		session.setTitle('Renamed review');
+		expect(session.hasUnsavedChanges).toBe(true);
+		session.setTitle('Synthetic review');
+		expect(session.hasUnsavedChanges).toBe(false);
+	});
+
+	it('refuses a second submit while a save is in flight', async () => {
+		const server = manualPublisher();
+		const { session } = await validated(server.publish);
+		const first = session.saveDefinition('Synthetic review', false);
+		expect(session.publishing).toBe(true);
+		expect(session.canSave).toBe(false);
+		expect(await session.saveDefinition('Synthetic review', false)).toEqual({
+			ok: false,
+			message: '',
+			refusal: null,
+		});
+		expect(server.publish).toHaveBeenCalledTimes(1);
+		server.pending[0].resolve();
+		expect(await first).toMatchObject({ ok: true, current: true });
+		expect(session.publishing).toBe(false);
+		expect(session.canSave).toBe(true);
+	});
+
+	it('keeps edits made during a save dirty and reports the stale success as not current', async () => {
+		const server = manualPublisher();
+		const onDefinitionSaved = vi.fn();
+		const { session, validations } = await validated(server.publish, { onDefinitionSaved });
+		const first = session.saveDefinition('Synthetic review', false);
+		server.pending[0].resolve();
+		expect(await first).toMatchObject({ ok: true, current: true });
+		session.source.replaceContent(`${WORKFLOW_REVIEW_STARTER}\n# changed`);
+		await vi.waitFor(() => expect(validations).toHaveLength(2));
+		validations[1].reply.resolve(validateResponse({ draftRevision: validations[1].request.draftRevision }));
+		await vi.waitFor(() => expect(session.canLaunch).toBe(true));
+		onDefinitionSaved.mockClear();
+		const second = session.saveDefinition('Synthetic review', false);
+		expect(server.pending).toHaveLength(2);
+		session.source.replaceContent(`${WORKFLOW_REVIEW_STARTER}\n# changed again`);
+		session.setTitle('Edited during save');
+		server.pending[1].resolve();
+		const result = await second;
+		expect(result).toMatchObject({ ok: true, current: false });
+		expect(session.title).toBe('Edited during save');
+		expect(session.published).toMatchObject({
+			definitionId: server.pending[1].request.definitionId,
+			revision: 2,
+		});
+		expect(session.hasUnsavedChanges).toBe(true);
+		expect(session.dirty).toBe(true);
+		expect(session.source.baseline).toBe(`${WORKFLOW_REVIEW_STARTER}\n# changed`);
+		expect(onDefinitionSaved).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not overwrite a title edited during the save or mark it clean', async () => {
+		const server = manualPublisher();
+		const { session } = await validated(server.publish);
+		const first = session.saveDefinition('Synthetic review', false);
+		server.pending[0].resolve();
+		await first;
+		session.setTitle('Title before save');
+		const second = session.saveDefinition('Title before save', false);
+		expect(server.pending).toHaveLength(2);
+		session.setTitle('Title during save');
+		server.pending[1].resolve();
+		const result = await second;
+		expect(result).toMatchObject({ ok: true, current: false });
+		expect(session.title).toBe('Title during save');
+		expect(session.hasUnsavedChanges).toBe(true);
+		expect(session.published).toMatchObject({ revision: 2 });
+	});
+
+	it('marks conflict only for a 409 WORKFLOW_CONFLICT and keeps failed edits', async () => {
+		const server = committingPublisher([new ApiError(409, 'Changed', 'WORKFLOW_CONFLICT')]);
+		const { session, validations } = await validated(server.publish);
+		session.source.replaceContent(`${WORKFLOW_REVIEW_STARTER}\n# kept`);
+		await vi.waitFor(() => expect(validations).toHaveLength(2));
+		validations[1].reply.resolve(validateResponse({ draftRevision: validations[1].request.draftRevision }));
+		await vi.waitFor(() => expect(session.canSave).toBe(true));
+		const kept = session.source.content;
+		const result = await session.saveDefinition('Synthetic review', false);
+		expect(result).toMatchObject({ ok: false, conflict: true });
+		expect(session.source.content).toBe(kept);
+		expect(session.published).toBeNull();
+		expect(session.publishReceipt.pending).toBeNull();
+	});
+
+	it('omits the conflict flag for non-conflict failures', async () => {
+		const server = committingPublisher([
+			new ApiError(409, 'Request was reused', 'IDEMPOTENCY_CONFLICT'),
+			new ApiError(500, 'Store failed', 'WORKFLOW_STORAGE_UNAVAILABLE'),
+		]);
+		const { session } = await validated(server.publish);
+		const ambiguous = await session.saveDefinition('Synthetic review', true);
+		expect(ambiguous).not.toHaveProperty('conflict');
+		expect(session.publishReceipt.pending).not.toBeNull();
+		session.publishReceipt.discard();
+		const failed = await session.saveDefinition('Renamed review', true);
+		expect(failed).not.toHaveProperty('conflict');
+	});
+
+	it('saves a copy with a fresh definition and no expected revision', async () => {
+		const server = committingPublisher([]);
+		const { session } = await validated(server.publish);
+		await session.saveDefinition('Synthetic review', false);
+		const original = session.published;
+		const copied = await session.saveDefinition('Synthetic copy', true);
+		expect(copied).toMatchObject({ ok: true, current: true });
+		expect(server.requests).toHaveLength(2);
+		expect(server.requests[1].expectedRevision).toBeUndefined();
+		expect(server.requests[1].definitionId).not.toBe(original?.definitionId);
+		expect(session.published).toMatchObject({
+			definitionId: server.requests[1].definitionId,
+			revision: 1,
+		});
+		expect(session.title).toBe('Synthetic copy');
+		expect(session.hasUnsavedChanges).toBe(false);
+	});
+
+	it('refuses to start a save when the owner generation is stale', async () => {
+		const server = committingPublisher([]);
+		let current = false;
+		const { session } = await validated(server.publish, { isCurrent: () => current });
+		expect(session.canSave).toBe(false);
+		expect(await session.saveDefinition('Synthetic review', false)).toEqual({
+			ok: false,
+			message: '',
+			refusal: null,
+		});
+		expect(server.publish).not.toHaveBeenCalled();
+		current = true;
+		expect(session.canSave).toBe(true);
+	});
+
+	it('retains an owner-fenced save receipt for explicit retry without a new definition', async () => {
+		const server = manualPublisher();
+		const onDefinitionSaved = vi.fn();
+		let current = true;
+		const { session } = await validated(server.publish, {
+			isCurrent: () => current,
+			onDefinitionSaved,
+		});
+		const saving = session.saveDefinition('Synthetic review', false);
+		current = false;
+		server.pending[0].resolve();
+		const result = await saving;
+		expect(result).toMatchObject({ ok: true, current: false });
+		expect(session.published).toBeNull();
+		expect(session.title).toBe('');
+		expect(session.hasUnsavedChanges).toBe(true);
+		expect(session.publishReceipt.pending?.intent).toMatchObject({
+			definitionId: server.pending[0].request.definitionId,
+			expectedRevision: null,
+			name: 'Synthetic review',
+		});
+		expect(onDefinitionSaved).not.toHaveBeenCalled();
+
+		current = true;
+		expect(session.publishRecovery('Synthetic review', false)).toBe('retry');
+		const retrying = session.saveDefinition('Synthetic review', false);
+		expect(server.publish).toHaveBeenCalledTimes(2);
+		expect(server.pending[1].request).toEqual(server.pending[0].request);
+		server.pending[1].resolve();
+		const retried = await retrying;
+		expect(retried).toMatchObject({
+			ok: true,
+			current: true,
+			definition: { definitionId: server.pending[0].request.definitionId, revision: 1 },
+		});
+		expect(session.published).toMatchObject({
+			definitionId: server.pending[0].request.definitionId,
+			revision: 1,
+		});
+		expect(session.publishReceipt.pending).toBeNull();
+		expect(onDefinitionSaved).toHaveBeenCalledOnce();
+	});
+
+	it('retains an exact receipt while keeping newer draft text after a fenced save', async () => {
+		const server = manualPublisher();
+		let current = true;
+		const { session } = await validated(server.publish, { isCurrent: () => current });
+		const saving = session.saveDefinition('Synthetic review', true);
+		const original = server.pending[0].request;
+		session.source.replaceContent(`${WORKFLOW_REVIEW_STARTER}\n# newer`);
+		current = false;
+		server.pending[0].resolve();
+		const result = await saving;
+		expect(result).toMatchObject({ ok: true, current: false });
+		expect(session.published).toBeNull();
+		expect(session.source.content).toContain('# newer');
+		expect(session.source.baseline).toBe(WORKFLOW_REVIEW_STARTER);
+		expect(session.source.dirty).toBe(true);
+		expect(session.publishReceipt.pending?.requestId).toBe(original.requestId);
+		expect(session.publishReceipt.pending?.intent.definitionId).toBe(original.definitionId);
+		expect(server.publish).toHaveBeenCalledTimes(1);
+	});
+
+	it('ignores a late save result after the session is disposed', async () => {
+		const server = manualPublisher();
+		const onDefinitionSaved = vi.fn();
+		const { session } = await validated(server.publish, { onDefinitionSaved });
+		const saving = session.saveDefinition('Synthetic review', false);
+		session.dispose();
+		server.pending[0].resolve();
+		const result = await saving;
+		expect(result).toMatchObject({ ok: true, current: false });
+		expect(session.published).toBeNull();
+		expect(session.publishReceipt.pending?.intent).toMatchObject({
+			name: 'Synthetic review',
+			expectedRevision: null,
+		});
+		expect(onDefinitionSaved).not.toHaveBeenCalled();
+	});
+
+	it('leaves an unresolved start receipt untouched by save outcomes', async () => {
+		const server = committingPublisher([new ApiError(409, 'Changed', 'WORKFLOW_CONFLICT')]);
+		const { session } = await validated(server.publish);
+		const claim = session.startReceipt.claim('["sha256:preview",false]', null, () => ({
+			target: { executorId: 'local', projectPath: '/synthetic/', agentId: 'shell' },
+			maxLaunches: 3,
+			previewDigest: 'sha256:preview',
+			confirmBypass: false,
+		}));
+		if (!claim.ok) throw new Error('claim refused');
+		session.startReceipt.settle(
+			claim.receipt,
+			new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE'),
+		);
+		const pending = session.startReceipt.pending;
+		expect(pending).not.toBeNull();
+		expect(await session.saveDefinition('Synthetic review', false)).toMatchObject({
+			ok: false,
+			conflict: true,
+		});
+		expect(session.startReceipt.pending).toEqual(pending);
+	});
+
+	it('persists local recovery without contacting the server', async () => {
+		const server = committingPublisher([]);
+		const { session, deps } = await validated(server.publish);
+		session.source.replaceContent(`${WORKFLOW_REVIEW_STARTER}\n# local`);
+		session.persistNow();
+		expect(deps.storage.read(session.id)?.content).toBe(`${WORKFLOW_REVIEW_STARTER}\n# local`);
+		expect(server.publish).not.toHaveBeenCalled();
+		expect(session.published).toBeNull();
+	});
+
+	it('requires proven digest and acknowledged title after reopening a bundle draft', async () => {
+		const server = committingPublisher([]);
+		const { session, deps, validations } = await validated(server.publish);
+		await session.saveDefinition('Synthetic review', false);
+		const saved = deps.storage.read(session.id);
+		if (!saved) throw new Error('missing saved draft');
+		expect(saved.savedTitle).toBe('Synthetic review');
+		const restored = new WorkflowDraftSession(saved, deps, saved);
+		sessions.push(restored);
+		expect(restored.hasUnsavedChanges).toBe(true);
+		await vi.waitFor(() => expect(validations).toHaveLength(2));
+		validations[1].reply.resolve(validateResponse({ draftRevision: validations[1].request.draftRevision }));
+		await vi.waitFor(() => expect(restored.validation.result).not.toBeNull());
+		expect(restored.hasUnsavedChanges).toBe(false);
+		restored.setTitle('Changed after reopen');
+		expect(restored.hasUnsavedChanges).toBe(true);
+		restored.setTitle('Synthetic review');
+		expect(restored.hasUnsavedChanges).toBe(false);
+	});
+
+	it('treats reopened linked drafts without a persisted saved title as dirty', async () => {
+		const server = committingPublisher([]);
+		const { session, deps, validations } = await validated(server.publish);
+		await session.saveDefinition('Synthetic review', false);
+		const saved = deps.storage.read(session.id);
+		if (!saved) throw new Error('missing saved draft');
+		const raw = JSON.parse(JSON.stringify(saved)) as Record<string, unknown>;
+		delete raw.savedTitle;
+		const older = parsePersistedWorkflowDraft(saved.draftId, JSON.stringify(raw));
+		if (!older) throw new Error('missing parsed draft');
+		expect(older.savedTitle).toBeNull();
+		const restored = new WorkflowDraftSession(older, deps, older);
+		sessions.push(restored);
+		await vi.waitFor(() => expect(validations).toHaveLength(2));
+		validations[1].reply.resolve(validateResponse({ draftRevision: validations[1].request.draftRevision }));
+		await vi.waitFor(() => expect(restored.validation.result).not.toBeNull());
+		expect(restored.hasUnsavedChanges).toBe(true);
+	});
+
+	it('keeps a restore-as-new-save draft dirty when its bundle differs from the linked digest', async () => {
+		const server = committingPublisher([]);
+		const { deps, validations } = harness();
+		const session = create(
+			{ ...deps, publishDefinition: server.publish },
+			{
+				title: 'Head workflow',
+				content: 'earlier content',
+				baseline: 'earlier content',
+				published: {
+					definitionId: 'definition-head',
+					revision: 3,
+					bundleDigest: 'sha256:head',
+				},
+			},
+		);
+		await vi.waitFor(() => expect(validations).toHaveLength(1));
+		validations[0].reply.resolve(
+			validateResponse({
+				draftRevision: validations[0].request.draftRevision,
+				bundleDigest: 'sha256:earlier',
+			}),
+		);
+		await vi.waitFor(() => expect(session.validation.result).not.toBeNull());
+		expect(session.hasUnsavedChanges).toBe(true);
+	});
+
+	describe('manifest save acknowledgement', () => {
+		function captureResponse(
+			request: WorkflowCaptureRequest,
+			content: string,
+			digest = 'sha256:captured',
+		): WorkflowCaptureResponse {
+			return {
+				executorId: request.executorId,
+				rootPath: '/synthetic/root',
+				bundleDigest: digest,
+				bundle: {
+					semanticsVersion: WORKFLOW_SEMANTICS,
+					entry: request.entry,
+					files: { [request.entry]: content },
+				},
+				files: request.files.map((file) => ({
+					path: file.path,
+					revision: 'rev-1',
+					origin: file.buffer ? ('buffer' as const) : ('file' as const),
+				})),
+			};
+		}
+
+		function manifestHarness(
+			capture: (request: WorkflowCaptureRequest) => Promise<WorkflowCaptureResponse>,
+			overrides: Partial<WorkflowDraftSessionDeps> = {},
+		) {
+			const base = harness();
+			const editor = {
+				executorId: 'local',
+				canonicalFileRootPath: '/synthetic/root',
+				relativePath: 'flow.py',
+				dirty: false,
+				loading: false,
+				loadedRevision: 'rev-1',
+				text: 'captured text',
+				currentContent() {
+					return this.text;
+				},
+			};
+			const deps = {
+				...base.deps,
+				manifest: {
+					resolveRoot: async () => '/synthetic/root',
+					documents: () => [editor],
+					capture,
+				},
+				...overrides,
+			};
+			const session = create(deps, {
+				entry: 'flow.py',
+				content: '',
+				baseline: '',
+				manifest: {
+					executorId: 'local',
+					projectPath: '/synthetic/root',
+					rootPath: null,
+					entry: 'flow.py',
+					helpers: [],
+					captured: null,
+				},
+			});
+			return { ...base, deps, session, editor };
+		}
+
+		async function readyManifest(
+			capture: (request: WorkflowCaptureRequest) => Promise<WorkflowCaptureResponse>,
+			overrides: Partial<WorkflowDraftSessionDeps> = {},
+		) {
+			const result = manifestHarness(capture, overrides);
+			await result.session.manifest!.capture();
+			await vi.waitFor(() => expect(result.validations).toHaveLength(1));
+			const request = result.validations[0].request;
+			result.validations[0].reply.resolve(
+				validateResponse({ draftRevision: request.draftRevision, bundleDigest: 'sha256:captured' }),
+			);
+			await vi.waitFor(() => expect(result.session.canLaunch).toBe(true));
+			return result;
+		}
+
+		it('saves the captured bundle and marks it clean', async () => {
+			const server = committingPublisher([], 'sha256:captured');
+			const onDefinitionSaved = vi.fn();
+			const { session } = await readyManifest(
+				async (request) => captureResponse(request, 'captured text'),
+				{ publishDefinition: server.publish, onDefinitionSaved },
+			);
+			const result = await session.saveDefinition('Manifest flow', false);
+			expect(result).toMatchObject({ ok: true, current: true });
+			expect(server.requests[0].bundle.files['flow.py']).toBe('captured text');
+			expect(session.hasUnsavedChanges).toBe(false);
+			expect(session.title).toBe('Manifest flow');
+			expect(onDefinitionSaved).toHaveBeenCalledWith(result.ok ? result.definition : null);
+		});
+
+		it('disables saving until the manifest capture is valid', async () => {
+			const server = committingPublisher([]);
+			let capturedRequest: WorkflowCaptureRequest | null = null;
+			const reply = Promise.withResolvers<WorkflowCaptureResponse>();
+			const { session, validations } = manifestHarness(
+				(request) => {
+					capturedRequest = request;
+					return reply.promise;
+				},
+				{ publishDefinition: server.publish },
+			);
+			expect(session.canSave).toBe(false);
+			const capturing = session.manifest!.capture();
+			expect(session.manifest!.capturing).toBe(true);
+			expect(session.canSave).toBe(false);
+			await vi.waitFor(() => expect(capturedRequest).not.toBeNull());
+			if (!capturedRequest) throw new Error('missing capture request');
+			reply.resolve(captureResponse(capturedRequest, 'captured text'));
+			await capturing;
+			await vi.waitFor(() => expect(validations).toHaveLength(1));
+			expect(session.canSave).toBe(false);
+			validations[0].reply.resolve(
+				validateResponse({
+					draftRevision: validations[0].request.draftRevision,
+					bundleDigest: 'sha256:captured',
+				}),
+			);
+			await vi.waitFor(() => expect(session.canSave).toBe(true));
+		});
+
+		it('keeps the manifest dirty when an open helper document changes during save', async () => {
+			const server = manualPublisher('sha256:captured');
+			const { session, editor } = await readyManifest(
+				async (request) => captureResponse(request, 'captured text'),
+				{ publishDefinition: server.publish },
+			);
+			const saving = session.saveDefinition('Manifest flow', false);
+			expect(server.pending).toHaveLength(1);
+			editor.text = 'edited helper';
+			expect(session.manifest!.stale).toBe(true);
+			server.pending[0].resolve();
+			const result = await saving;
+			expect(result).toMatchObject({ ok: true, current: false });
+			expect(session.hasUnsavedChanges).toBe(true);
+			expect(session.canLaunch).toBe(false);
+			expect(session.published).toMatchObject({
+				definitionId: server.pending[0].request.definitionId,
+				revision: 1,
+			});
+		});
+
+		it('rejects a save success when the manifest is recaptured with the same digest during the save', async () => {
+			const server = manualPublisher('sha256:captured');
+			const { session } = await readyManifest(
+				async (request) => captureResponse(request, 'captured text'),
+				{ publishDefinition: server.publish },
+			);
+			const saving = session.saveDefinition('Manifest flow', false);
+			expect(server.pending).toHaveLength(1);
+			const epoch = session.manifest!.captureEpoch;
+			await session.manifest!.capture();
+			expect(session.manifest!.captureEpoch).toBeGreaterThan(epoch);
+			expect(session.manifest!.captured?.bundleDigest).toBe('sha256:captured');
+			server.pending[0].resolve();
+			const result = await saving;
+			expect(result).toMatchObject({ ok: true, current: false });
+			expect(session.hasUnsavedChanges).toBe(true);
+		});
+
+		it('keeps the manifest dirty when a recapture fails during save', async () => {
+			let fail = false;
+			const server = manualPublisher('sha256:captured');
+			const { session } = await readyManifest(
+				async (request) => {
+					if (fail) throw new ApiError(503, 'Capture unavailable', 'WORKFLOW_STORAGE_UNAVAILABLE');
+					return captureResponse(request, 'captured text');
+				},
+				{ publishDefinition: server.publish },
+			);
+			const saving = session.saveDefinition('Manifest flow', false);
+			expect(server.pending).toHaveLength(1);
+			fail = true;
+			expect(await session.manifest!.capture()).toBe(false);
+			expect(session.manifest!.failure).not.toBeNull();
+			server.pending[0].resolve();
+			const result = await saving;
+			expect(result).toMatchObject({ ok: true, current: false });
+			expect(session.hasUnsavedChanges).toBe(true);
+		});
+
+		it('keeps the manifest dirty when a recapture changes the digest without typing', async () => {
+			let digest = 'sha256:captured';
+			const server = manualPublisher('sha256:captured');
+			const { session } = await readyManifest(
+				async (request) => captureResponse(request, 'captured text', digest),
+				{ publishDefinition: server.publish },
+			);
+			const saving = session.saveDefinition('Manifest flow', false);
+			expect(server.pending).toHaveLength(1);
+			digest = 'sha256:changed';
+			await session.manifest!.capture();
+			expect(session.manifest!.captured?.bundleDigest).toBe('sha256:changed');
+			server.pending[0].resolve();
+			const result = await saving;
+			expect(result).toMatchObject({ ok: true, current: false });
+			expect(session.hasUnsavedChanges).toBe(true);
+		});
+
+		it('does not mark a save current while a recapture is still in flight', async () => {
+			let calls = 0;
+			let pendingRequest: WorkflowCaptureRequest | null = null;
+			const reply = Promise.withResolvers<WorkflowCaptureResponse>();
+			const server = manualPublisher('sha256:captured');
+			const { session } = await readyManifest(
+				(request) => {
+					calls += 1;
+					if (calls === 1) return Promise.resolve(captureResponse(request, 'captured text'));
+					pendingRequest = request;
+					return reply.promise;
+				},
+				{ publishDefinition: server.publish },
+			);
+			const saving = session.saveDefinition('Manifest flow', false);
+			expect(server.pending).toHaveLength(1);
+			const recapturing = session.manifest!.capture();
+			expect(session.manifest!.capturing).toBe(true);
+			server.pending[0].resolve();
+			const result = await saving;
+			expect(result).toMatchObject({ ok: true, current: false });
+			expect(session.hasUnsavedChanges).toBe(true);
+			if (!pendingRequest) throw new Error('missing recapture request');
+			reply.resolve(captureResponse(pendingRequest, 'captured text'));
+			await recapturing;
+		});
+
+		it('proves a reopened manifest save clean only when digest and saved title match', async () => {
+			const server = committingPublisher([], 'sha256:captured');
+			const { session, deps } = await readyManifest(
+				async (request) => captureResponse(request, 'captured text'),
+				{ publishDefinition: server.publish },
+			);
+			await session.saveDefinition('Manifest flow', false);
+			expect(session.hasUnsavedChanges).toBe(false);
+			const saved = deps.storage.read(session.id);
+			if (!saved) throw new Error('missing saved draft');
+			expect(saved.savedTitle).toBe('Manifest flow');
+			const restored = new WorkflowDraftSession(saved, deps, saved);
+			sessions.push(restored);
+			expect(restored.hasUnsavedChanges).toBe(false);
+			restored.setTitle('Changed title');
+			expect(restored.hasUnsavedChanges).toBe(true);
+			restored.setTitle('Manifest flow');
+			expect(restored.hasUnsavedChanges).toBe(false);
+		});
 	});
 });

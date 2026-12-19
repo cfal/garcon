@@ -240,23 +240,28 @@ An entirely unmodified CLI is not a safe target: it would interpret the gateway 
 
 ## Delegated Authority
 
-Controller-owned CLI permissions are Off, Global, Full, or Custom. Off is the
-default for a new executor. Global follows separate CLI defaults. Full allows
-ordinary workspace operations on all executors; management still needs its own
-explicit grant. Custom resolves each rule against the CLI defaults and defaults
-to this executor only. Old settings migrate missing or false `allowControllerCli`
-to Off and true to Full. Grant changes neither require idleness nor replace the
-connector. Only the controller operator may change grants; no CLI route can
-change another executor's grants or its own.
+Controller-owned CLI permissions are Off, Global, Full, or Custom, edited in
+**Settings > Permissions**. Off is the default for a new executor and disables
+executor management. Global follows the rules and scope in **Remote CLI
+defaults**. Full allows ordinary workspace operations on all executors.
+Management remains a separate switch and defaults off. Custom resolves each
+rule against the CLI defaults, offers Global, Allow, and Deny for each rule, and
+defaults to this executor only. Legacy settings migrate missing or false
+`allowControllerCli` to Off and true to Full, and an explicit saved policy takes
+precedence over that flag. Grant changes neither require idleness nor replace
+the connector. Only the controller operator may change grants, and no CLI route
+can change another executor's grants or its own. Local uses the controller's
+verified private operator CLI and has no remote policy or management switch.
 
 Chat catalog and filtered search restrict candidates before computing totals or
-coverage. Cross-executor pages require both all-executor scope and the workspace
-read rule; legacy unscoped transcript and schedule collections require both, or
-the call is denied. Existing-chat operations check the current executor binding
-against the authenticated origin, including fork sources, parents, and handoff
-destinations. A nested operation needs its own grant even when its enclosing
-HTTP operation is allowlisted. An unavailable or unconfirmed policy denies
-instead of falling back to Local or the previous grant.
+coverage. Cross-executor pages require both all-executor scope and the
+Workspace-wide reads rule. Legacy unscoped transcript and schedule collections
+have the same requirement, and the call is denied otherwise. Existing-chat
+operations check the current executor binding against the authenticated origin,
+including fork sources, parents, and handoff destinations. A nested operation
+needs its own grant even when its enclosing HTTP operation is allowlisted. An
+unavailable or unconfirmed policy denies and never falls back to Local or the
+previous grant.
 
 Renaming, pinning, archiving, tag updates/recovery, and changing delegation
 parents require both chat metadata and maintenance. The current parent and any
@@ -403,7 +408,7 @@ is only the latest 200 process-local dispatch outcomes. See
 [Scheduled Prompts](../cli.md#scheduled-prompts) for inputs and recovery rules.
 The [Python evaluator](../cli.md#python-evaluator) runs in a private child of the controller or executor. The host handles `--licenses` locally. CLI forwarding grants no script permissions and exposes no evaluator endpoint.
 
-The published workflow schedule preview and enrollment routes are browser-only and are not forwarded. The existing enable route requires active browser authority to re-enable a workflow grant; CLI reads can still report those schedules and their workflow run IDs.
+The published workflow schedule preview, update preview, enrollment and update routes are browser-only and are not forwarded. The existing enable route requires active browser authority to re-enable a workflow grant. CLI reads can still report those schedules and their workflow run IDs. CLI forwarding and protocol revision are unchanged.
 
 Browser automation forwards exactly `GET`, `POST`, and `DELETE`
 `/api/v1/browser/tabs` plus `POST /api/v1/browser/tabs/navigate`, `/control`,

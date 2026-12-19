@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	AgentSwitchMessage,
 	AssistantMessage,
 	CommandOutputMessage,
 	CommandResultMessage,
@@ -9,6 +10,8 @@ import {
 	ExecToolUseMessage,
 	ExitPlanModeToolUseMessage,
 	ExternalToolUseMessage,
+	GarconScriptToolUseMessage,
+	GarconScriptUpdateMessage,
 	GlobToolUseMessage,
 	PermissionCancelledMessage,
 	PermissionExpiredMessage,
@@ -23,6 +26,7 @@ import {
 } from '$shared/chat-types';
 import { compileHiddenBashCommandPatterns } from '$lib/chat/transcript/hidden-bash-commands.js';
 import {
+	ConversationToolPairing,
 	buildConversationFeedRenderModel,
 	conversationFeedItemLayout,
 	filterHiddenToolRenderItems,
@@ -689,5 +693,223 @@ describe('visiblePendingPermissionRequests', () => {
 		};
 
 		expect(visiblePendingPermissionRequests(rows([terminal]), [current])).toEqual([current]);
+	});
+});
+
+describe('Garcon Script pairing', () => {
+	const view = '3502b645-222b-49d2-ac39-1c91f9fb1174';
+	const otherView = '8d4e1a52-3f0c-4f3e-9c2a-6b1d7e8f9a0b';
+	const toolId = `garcon-script:${view}`;
+	const binding = { chatId: 'chat-1', transcriptViewId: view };
+	const scriptRows = (messages: ChatMessage[], idPrefix = view, firstOrdinal = 1) => messages.map((message, index) => ({
+		kind: 'message' as const,
+		id: `${idPrefix}:${firstOrdinal + index}`,
+		ordinal: firstOrdinal + index,
+		message,
+	}));
+	const use = (id = toolId, code = 'return 1') => new GarconScriptToolUseMessage(TS, id, { code }, 'ordinary');
+	const result = (
+		status: 'ok' | 'error' | 'unknown' = 'ok',
+		requestOrdinal = 1,
+		requestViewId = view,
+		id = toolId,
+	) => new ToolResultMessage(
+		TS, id,
+		{ type: 'garcon-script-result', requestViewId, requestOrdinal, status, returnKind: 'value', effectCount: 0 },
+		status === 'error',
+	);
+	const update = (
+		updateId = 'child:0',
+		requestOrdinal = 1,
+		requestViewId = view,
+		id = toolId,
+	) => new GarconScriptUpdateMessage(
+		TS, id, updateId, 'child', 'error', 1, requestViewId, requestOrdinal, 'CHILD_INTERRUPTED',
+	);
+	const build = (messages: ChatMessage[], pairing = new ConversationToolPairing()) =>
+		buildConversationFeedRenderModel(scriptRows(messages), pairing, binding);
+
+	it.each(['ok', 'error', 'unknown'] as const)('suppresses paired %s results and updates from standalone rows', (status) => {
+		const tool = use();
+		const outcome = result(status);
+		const model = build([tool, outcome]);
+		expect(model.toolResultByUseRowId.get(`${view}:1`)).toBe(outcome);
+		expect(model.toolResultRowIdByUseRowId.get(`${view}:1`)).toBe(`${view}:2`);
+		const useItem = model.items.find((item) => item.kind === 'message' && item.id === `${view}:1`);
+		const resultItem = model.items.find((item) => item.kind === 'message' && item.id === `${view}:2`);
+		expect(useItem && conversationFeedItemLayout(useItem)).toBe('standard');
+		expect(resultItem).toMatchObject({ pairedToolUse: tool });
+		expect(resultItem && conversationFeedItemLayout(resultItem)).toBe('hidden');
+	});
+
+	it('binds updates independently and ignores duplicate deliveries', () => {
+		const tool = use();
+		const first = update('child:0');
+		const second = update('watch:1');
+		const pairing = new ConversationToolPairing();
+		const pairs = pairing.append(scriptRows([tool, first]), binding);
+		expect(pairs.scriptUpdatesByUseRowId.get(`${view}:1`)).toEqual([first]);
+		expect(pairs.scriptUpdateRowIdsByUseRowId.get(`${view}:1`)).toEqual([`${view}:2`]);
+		const duplicate = pairing.append([
+			{ kind: 'message', id: `${view}:2`, ordinal: 2, message: first },
+		], binding);
+		expect(duplicate.scriptUpdatesByUseRowId.get(`${view}:1`)).toEqual([first]);
+		const withSecond = pairing.append([
+			{ kind: 'message', id: `${view}:3`, ordinal: 3, message: second },
+		], binding);
+		expect(withSecond.scriptUpdatesByUseRowId.get(`${view}:1`)).toEqual([first, second]);
+		expect(withSecond.toolResultByUseRowId.has(`${view}:1`)).toBe(false);
+		const model = build([tool, first]);
+		const updateItem = model.items.find((item) => item.kind === 'message' && item.id === `${view}:2`);
+		expect(updateItem).toMatchObject({ pairedToolUse: tool });
+		expect(updateItem && conversationFeedItemLayout(updateItem)).toBe('hidden');
+	});
+
+	it('renders orphan script results and updates standalone until their request loads', () => {
+		const orphanResult = result('error');
+		const orphanUpdate = update();
+		const model = build([orphanResult, orphanUpdate]);
+		expect(model.toolResultByUseRowId.size).toBe(0);
+		expect(model.scriptUpdatesByUseRowId.size).toBe(0);
+		expect(model.items.map(conversationFeedItemLayout)).toEqual(['standard', 'standard']);
+	});
+
+	it('pairs same-view evidence by exact ID, type, ordinal, and view without parsing row IDs', () => {
+		const tool = use();
+		const outcome = result('ok', 7, view);
+		const note = update('watch:1', 7, view);
+		const model = buildConversationFeedRenderModel([
+			{ kind: 'message', id: 'shared-request', ordinal: 7, message: tool },
+			{ kind: 'message', id: 'shared-result', ordinal: 9, message: outcome },
+			{ kind: 'message', id: 'shared-update', ordinal: 10, message: note },
+		], new ConversationToolPairing(), binding);
+		expect(model.toolResultByUseRowId.get('shared-request')).toBe(outcome);
+		expect(model.toolResultRowIdByUseRowId.get('shared-request')).toBe('shared-result');
+		expect(model.scriptUpdatesByUseRowId.get('shared-request')).toEqual([note]);
+		expect(model.scriptUpdateRowIdsByUseRowId.get('shared-request')).toEqual(['shared-update']);
+		expect(model.scriptRowAliasByRowId.get('shared-result')).toBe('shared-request');
+		expect(model.scriptRowAliasByRowId.get('shared-update')).toBe('shared-request');
+	});
+
+	it('rejects cross-view and cross-chat script evidence', () => {
+		const tool = use();
+		const foreignResult = result('ok', 1, otherView);
+		const foreignUpdate = update('child:0', 1, otherView);
+		const model = build([tool, foreignResult, foreignUpdate]);
+		expect(model.toolResultByUseRowId.size).toBe(0);
+		expect(model.scriptUpdatesByUseRowId.size).toBe(0);
+		const otherBindingModel = buildConversationFeedRenderModel(
+			scriptRows([tool, result('ok', 1, view), update('child:0', 1, view)]),
+			new ConversationToolPairing(),
+			{ chatId: 'chat-1', transcriptViewId: otherView },
+		);
+		expect(otherBindingModel.toolResultByUseRowId.size).toBe(0);
+		expect(otherBindingModel.scriptUpdatesByUseRowId.size).toBe(0);
+		const wrongIdModel = build([tool, result('ok', 1, view, `garcon-script:${otherView}`)]);
+		expect(wrongIdModel.toolResultByUseRowId.size).toBe(0);
+	});
+
+	it('rejects ordinal mismatches and accepts matching ordinals', () => {
+		const tool = use();
+		const mismatchedResult = result('ok', 1, view);
+		const mismatchedUpdate = update('child:0', 1, view);
+		const mismatchModel = buildConversationFeedRenderModel([
+			{ kind: 'message', id: `${view}:4`, ordinal: 4, message: tool },
+			{ kind: 'message', id: `${view}:5`, ordinal: 5, message: mismatchedResult },
+			{ kind: 'message', id: `${view}:6`, ordinal: 6, message: mismatchedUpdate },
+		], new ConversationToolPairing(), binding);
+		expect(mismatchModel.toolResultByUseRowId.size).toBe(0);
+		expect(mismatchModel.scriptUpdatesByUseRowId.size).toBe(0);
+		const matchedResult = result('ok', 4, view);
+		const matchedUpdate = update('watch:1', 4, view);
+		const matchedModel = buildConversationFeedRenderModel([
+			{ kind: 'message', id: `${view}:4`, ordinal: 4, message: tool },
+			{ kind: 'message', id: `${view}:5`, ordinal: 5, message: matchedResult },
+			{ kind: 'message', id: `${view}:6`, ordinal: 6, message: matchedUpdate },
+		], new ConversationToolPairing(), binding);
+		expect(matchedModel.toolResultByUseRowId.get(`${view}:4`)).toBe(matchedResult);
+		expect(matchedModel.scriptUpdatesByUseRowId.get(`${view}:4`)).toEqual([matchedUpdate]);
+	});
+
+	it('rejects evidence across an agent switch and pairs only the new binding segment', () => {
+		const tool = use();
+		const outcome = result('ok', 1, view);
+		const note = update('child:0', 1, view);
+		const cleared = build([
+			tool,
+			new AgentSwitchMessage(TS, 'claude', 'codex'),
+			outcome,
+			note,
+		]);
+		expect(cleared.toolResultByUseRowId.size).toBe(0);
+		expect(cleared.scriptUpdatesByUseRowId.size).toBe(0);
+		const reboundTool = use(toolId, 'return 2');
+		const reboundOutcome = result('ok', 4, view);
+		const reboundUpdate = update('child:0', 4, view);
+		const rebound = buildConversationFeedRenderModel([
+			{ kind: 'message', id: `${view}:1`, ordinal: 1, message: tool },
+			{ kind: 'message', id: `${view}:2`, ordinal: 2, message: new AgentSwitchMessage(TS, 'claude', 'codex') },
+			{ kind: 'message', id: `${view}:4`, ordinal: 4, message: reboundTool },
+			{ kind: 'message', id: `${view}:5`, ordinal: 5, message: reboundOutcome },
+			{ kind: 'message', id: `${view}:6`, ordinal: 6, message: reboundUpdate },
+		], new ConversationToolPairing(), binding);
+		expect(rebound.toolResultByUseRowId.get(`${view}:4`)).toBe(reboundOutcome);
+		expect(rebound.scriptUpdatesByUseRowId.get(`${view}:4`)).toEqual([reboundUpdate]);
+		expect(rebound.toolResultByUseRowId.has(`${view}:1`)).toBe(false);
+	});
+
+	it('fences script matches at a supplied binding boundary ordinal', () => {
+		const tool = use();
+		const crossed = buildConversationFeedRenderModel(
+			scriptRows([tool, result('ok', 1, view)]),
+			new ConversationToolPairing(),
+			{ ...binding, bindingStartOrdinal: 2 },
+		);
+		expect(crossed.toolResultByUseRowId.size).toBe(0);
+		const sameSegment = buildConversationFeedRenderModel([
+			{ kind: 'message', id: 'before-boundary', ordinal: 1, message: use(toolId, 'return 0') },
+			{ kind: 'message', id: 'new-request', ordinal: 2, message: tool },
+			{ kind: 'message', id: 'new-result', ordinal: 3, message: result('ok', 2, view) },
+		], new ConversationToolPairing(), { ...binding, bindingStartOrdinal: 2 });
+		expect(sameSegment.toolResultByUseRowId.get('new-request')).toBeDefined();
+		expect(sameSegment.toolResultByUseRowId.has('before-boundary')).toBe(false);
+	});
+
+	it('keeps pairing state across appended batches for the same binding and resets on change', () => {
+		const tool = use();
+		const outcome = result('ok', 1, view);
+		const note = update('child:0', 1, view);
+		const pairing = new ConversationToolPairing();
+		pairing.append(scriptRows([tool], view, 1), binding);
+		const appended = pairing.append([
+			{ kind: 'message', id: 'result-row', ordinal: 2, message: outcome },
+			{ kind: 'message', id: 'update-row', ordinal: 3, message: note },
+		], binding);
+		expect(appended.toolResultByUseRowId.get(`${view}:1`)).toBe(outcome);
+		expect(appended.scriptUpdatesByUseRowId.get(`${view}:1`)).toEqual([note]);
+		const changedBinding = pairing.append([
+			{ kind: 'message', id: 'other-result', ordinal: 4, message: outcome },
+		], { chatId: 'chat-2', transcriptViewId: view });
+		expect(changedBinding.toolResultByUseRowId.size).toBe(0);
+		const missingOrdinal = buildConversationFeedRenderModel(
+			[{ kind: 'message', id: 'unproven-request', message: tool },
+				{ kind: 'message', id: 'unproven-result', ordinal: 2, message: outcome }],
+			new ConversationToolPairing(),
+			binding,
+		);
+		expect(missingOrdinal.toolResultByUseRowId.size).toBe(0);
+	});
+
+	it('filters orphan script evidence through the Garcon Script hide group only', () => {
+		const tool = use();
+		const model = build([tool, result('error'), update()]);
+		const hiddenScripts = filterHiddenToolRenderItems(model.items, ['garcon-script-tool-use', 'garcon-script-update']);
+		expect(hiddenScripts).toEqual([]);
+		const bashMatcher = compileHiddenBashCommandPatterns([{ pattern: '.*', mode: 'regex' }]);
+		expect(filterHiddenToolRenderItems(model.items, [], bashMatcher).length).toBeGreaterThanOrEqual(1);
+		const hiddenBash = filterHiddenToolRenderItems(model.items, ['bash-tool-use'], bashMatcher);
+		expect(hiddenBash.some((item) => item.kind === 'message'
+			&& item.message instanceof ToolResultMessage
+			&& item.message.content.type === 'garcon-script-result')).toBe(true);
 	});
 });

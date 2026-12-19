@@ -64,7 +64,9 @@
     {"type": "background-task-tool-use", "action": "list", "taskId": ""},
     {"type": "agent-message-tool-use", "recipient": "x", "message": ""},
     {"type": "bash-tool-use", "command": ""},
-    {"type": "codex-subagent-tool-use", "action": "wait_agent", "details": {"agentStates": {"__proto__": {"status": "errored"}}}}
+    {"type": "codex-subagent-tool-use", "action": "wait_agent", "details": {"agentStates": {"__proto__": {"status": "errored"}}}},
+    {"type": "garcon-script-tool-use", "timestamp": "2026-01-01T00:00:00.000Z", "toolId": "garcon-script:41a9eae5-d032-4acd-97d9-411408afc8ae", "source": {"code": "return chat_id()"}, "kind": "ordinary"},
+    {"type": "garcon-script-update", "timestamp": "2026-01-01T00:00:00.000Z", "toolId": "garcon-script:41a9eae5-d032-4acd-97d9-411408afc8ae", "updateId": "watch:0", "kind": "watch", "status": "ok", "count": 2, "requestViewId": "41a9eae5-d032-4acd-97d9-411408afc8ae", "requestOrdinal": 3}
   ],
   "serverWsMessages": [
     {"type": "chat-script-permissions-invalidated", "chatId": "1783725900000200"},
@@ -106,6 +108,7 @@
     {"type": "chat-boards-invalidated", "revision": 1, "reason": "reordered"},
     {"type": "tickets-invalidated", "revision": 1},
     {"type": "pull-request-reviews-invalidated", "revision": 1},
+    {"type": "workflows-invalidated", "revision": 1},
     {"type": "settings-changed", "settings": {"version": 2, "features": {"transcriptSearch": {"enabled": false}, "agentCommands": {"enabled": true}}, "ui": {}, "uiEffective": {}, "paths": {"pinnedProjectPaths": [], "browseStartPath": "", "recentProjectPaths": []}, "pinnedChatIds": [], "recentAgentSettings": [], "executionDefaults": {"global": {"permissionMode": "default", "thinkingMode": "none", "agentSettingsById": {}}, "byAgent": {}}, "projectBasePath": "/workspace", "telegram": {"botTokenAvailable": false, "botUsername": null, "botFirstName": null, "recipientUsername": null, "recipientDisplayName": null, "recipientLinked": false, "pendingLink": false, "linkUrl": null}}},
     {"type": "api-providers-invalidated"},
     {"type": "executors-changed", "executors": [{"id": "22222222-2222-4222-8222-222222222222", "label": "Worker", "enabled": true, "kind": "remote", "direction": "executor-connects", "availability": "offline", "instanceId": null, "projectBasePath": null, "lastError": null, "bulk": {"availability": "offline", "lastError": null}, "executorServices": {"files": false, "git": false, "gh": false, "terminals": false, "directoryCreation": false, "browser": false, "scriptEvaluation": false}, "allowControllerCli": false, "allowExecutorManagement": false}]},

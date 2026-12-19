@@ -318,6 +318,63 @@ describe('Settings', () => {
 			rendered.unmount();
 		}
 	});
+	it('retains an invalid snippet trigger across a permissions search link', async () => {
+		const appShell = createAppShellStore();
+		appShell.openSettings('behavior');
+		const rendered = render(SettingsTestHost, {
+			appShell,
+			remoteSettings: new RemoteSettingsStore(),
+		});
+		try {
+			const trigger = screen.getByLabelText('Snippet trigger');
+			await fireEvent.input(trigger, { target: { value: '@a' } });
+			await fireEvent.blur(trigger);
+			const input = screen.getByRole('searchbox', { name: 'Search settings' });
+			await fireEvent.input(input, { target: { value: 'list chats' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'List chats Permissions' }));
+			expect(appShell.settingsTab).toBe('permissions');
+			await fireEvent.click(screen.getByRole('tab', { name: 'Behavior' }));
+			const restored = screen.getByLabelText('Snippet trigger') as HTMLInputElement;
+			expect(restored.value).toBe('@a');
+			expect(restored.getAttribute('aria-invalid')).toBe('true');
+		} finally {
+			rendered.unmount();
+		}
+	});
+
+	it('keeps dirty permissions mounted and restores focus after cancelling Escape', async () => {
+		const appShell = createAppShellStore();
+		appShell.openSettings('permissions');
+		const rendered = render(SettingsTestHost, {
+			appShell,
+			remoteSettings: new RemoteSettingsStore(),
+		});
+		try {
+			const input = screen.getByRole('searchbox', { name: 'Search settings' });
+			input.focus();
+			appShell.setPermissionsDraftDirty(true);
+			await fireEvent.keyDown(input, { key: 'Escape' });
+			const prompt = await screen.findByRole('dialog', {
+				name: 'Discard unsaved permission changes?',
+			});
+			const settings = input.closest('[role="dialog"]');
+			await Promise.all(
+				[settings, prompt].flatMap((dialog) =>
+					(dialog?.getAnimations?.() ?? []).map((animation) => animation.finished),
+				),
+			);
+			expect(settings?.getAttribute('data-state')).toBe('open');
+			expect(prompt.isConnected).toBe(true);
+			await fireEvent.click(within(prompt).getByRole('button', { name: 'Cancel' }));
+			await waitFor(() => expect(document.activeElement).toBe(input));
+			expect(appShell.permissionsDraftDirty).toBe(true);
+			expect(appShell.settingsTab).toBe('permissions');
+			expect(appShell.pendingSettingsDiscard).toBeNull();
+		} finally {
+			rendered.unmount();
+		}
+	});
+
 	it('finds controls across tabs, opens their section, and keeps browser searches independent of server loading', async () => {
 		const appShell = createAppShellStore();
 		appShell.openSettings('appearance');
@@ -344,6 +401,102 @@ describe('Settings', () => {
 			await fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
 			expect((input as HTMLInputElement).value).toBe('');
 		} finally {
+			rendered.unmount();
+		}
+	});
+	it('searches permissions by rule and executor label and leaves focus to a queued target', async () => {
+		const appShell = createAppShellStore();
+		appShell.openSettings('appearance');
+		const openSettings = vi.spyOn(appShell, 'openSettings');
+		const rendered = render(SettingsTestHost, {
+			appShell,
+			remoteSettings: new RemoteSettingsStore(),
+			executors: [localExecutor, remoteExecutor],
+		});
+		const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+		try {
+			const input = screen.getByRole('searchbox', { name: 'Search settings' });
+			await fireEvent.input(input, { target: { value: 'list chats' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'List chats Permissions' }));
+			expect(openSettings).toHaveBeenCalledWith('permissions', {
+				section: 'scripts',
+				ruleKey: 'list_chats',
+			});
+			expect(appShell.settingsTab).toBe('permissions');
+			await Promise.resolve();
+			expect(
+				focus.mock.contexts.filter(
+					(element) =>
+						(element as HTMLElement).getAttribute?.('data-settings-tab') === 'permissions',
+				),
+			).toEqual([]);
+
+			await fireEvent.input(input, { target: { value: 'worker' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Worker Permissions' }));
+			expect(openSettings).toHaveBeenLastCalledWith('permissions', {
+				section: 'executors',
+				executorId: remoteExecutor.id,
+			});
+			expect(appShell.settingsTab).toBe('permissions');
+		} finally {
+			focus.mockRestore();
+			openSettings.mockRestore();
+			rendered.unmount();
+		}
+	});
+	it('ignores stale search scroll frames after another tab navigation', async () => {
+		const appShell = createAppShellStore();
+		appShell.openSettings('appearance');
+		const rendered = render(SettingsTestHost, {
+			appShell,
+			remoteSettings: new RemoteSettingsStore(),
+		});
+		const frames: FrameRequestCallback[] = [];
+		const raf = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => {
+			frames.push(callback);
+			return frames.length;
+		});
+		const scrollTo = vi.spyOn(Element.prototype, 'scrollTo').mockImplementation(() => undefined);
+		try {
+			const input = screen.getByRole('searchbox', { name: 'Search settings' });
+			await fireEvent.input(input, { target: { value: 'max width' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Max chat width Appearance' }));
+			const searchFrames = frames.splice(0);
+			expect(searchFrames.length).toBeGreaterThan(0);
+			await fireEvent.click(screen.getByRole('tab', { name: 'Behavior' }));
+			const tabFrames = frames.splice(0);
+			expect(tabFrames.length).toBeGreaterThan(0);
+			for (const frame of searchFrames) frame(0);
+			expect(scrollTo).not.toHaveBeenCalled();
+			for (const frame of tabFrames) frame(0);
+			expect(scrollTo).toHaveBeenCalledWith({ top: 0 });
+		} finally {
+			raf.mockRestore();
+			scrollTo.mockRestore();
+			rendered.unmount();
+		}
+	});
+	it('does not focus a tab trigger after a newer navigation supersedes a search result', async () => {
+		const appShell = createAppShellStore();
+		appShell.openSettings('appearance');
+		const rendered = render(SettingsTestHost, {
+			appShell,
+			remoteSettings: new RemoteSettingsStore(),
+		});
+		const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+		try {
+			const input = screen.getByRole('searchbox', { name: 'Search settings' });
+			await fireEvent.input(input, { target: { value: 'max width' } });
+			const appearanceTab = screen.getByRole('tab', { name: 'Appearance' });
+			const click = fireEvent.click(
+				screen.getByRole('button', { name: 'Max chat width Appearance' }),
+			);
+			await fireEvent.click(screen.getByRole('tab', { name: 'Behavior' }));
+			await click;
+			expect(focus.mock.contexts).not.toContain(appearanceTab);
+			expect(appShell.settingsTab).toBe('behavior');
+		} finally {
+			focus.mockRestore();
 			rendered.unmount();
 		}
 	});
@@ -569,6 +722,7 @@ describe('Settings', () => {
 				'Notifications',
 				'GitHub',
 				'Executors',
+				'Permissions',
 				'Browser',
 			]);
 			expect(screen.getByRole('tab', { name: 'Providers' })).toBeTruthy();
@@ -895,6 +1049,7 @@ describe('Settings', () => {
 				'Notifications',
 				'GitHub',
 				'Executors',
+				'Permissions',
 			]) {
 				expect(screen.getByRole('tab', { name, description: 'Server' })).toBeTruthy();
 			}

@@ -2,6 +2,7 @@ import type { ChatDisplayRow } from './active-transcript-state.svelte.js';
 import {
 	buildConversationFeedRenderModel,
 	ConversationToolPairing,
+	type ConversationFeedBinding,
 	type ConversationFeedRenderItem,
 	type ConversationFeedRenderModel,
 } from './conversation-feed-items.js';
@@ -26,22 +27,42 @@ function canAppendWithoutRevision(row: ChatDisplayRow): boolean {
 		&& row.message.type !== 'transcript-notice';
 }
 
+function sameBinding(
+	left: ConversationFeedBinding | null,
+	right: ConversationFeedBinding | undefined,
+): boolean {
+	if (left === null || right === undefined) return left === null && right === undefined;
+	return left.chatId === right.chatId
+		&& left.transcriptViewId === right.transcriptViewId
+		&& left.bindingStartOrdinal === right.bindingStartOrdinal;
+}
+
 export class ConversationFeedRenderModelController {
 	#surfaceIdentity: string | null = null;
+	#binding: ConversationFeedBinding | null = null;
 	#rows: ChatDisplayRow[] = [];
 	#model: ConversationFeedRenderModel | null = null;
 	#pairing = new ConversationToolPairing();
 	#hasLocalNotices = false;
 
-	reconcile(surfaceIdentity: string, rows: ChatDisplayRow[]): ConversationFeedRenderModel {
-		return this.reconcileDetailed(surfaceIdentity, rows).model;
+	reconcile(
+		surfaceIdentity: string,
+		rows: ChatDisplayRow[],
+		binding?: ConversationFeedBinding,
+	): ConversationFeedRenderModel {
+		return this.reconcileDetailed(surfaceIdentity, rows, binding).model;
 	}
 
 	reconcileDetailed(
 		surfaceIdentity: string,
 		rows: ChatDisplayRow[],
+		binding?: ConversationFeedBinding,
 	): ConversationFeedRenderModelReconciliation {
-		if (surfaceIdentity !== this.#surfaceIdentity) this.#resetForSurface(surfaceIdentity);
+		if (surfaceIdentity !== this.#surfaceIdentity || !sameBinding(this.#binding, binding)) {
+			this.reset();
+			this.#surfaceIdentity = surfaceIdentity;
+			this.#binding = binding ?? null;
+		}
 		if (this.#model && this.#sameRows(rows)) {
 			this.#rows = rows;
 			return { model: this.#model, change: { kind: 'unchanged' } };
@@ -55,7 +76,7 @@ export class ConversationFeedRenderModelController {
 			if (appended) return appended;
 		}
 		this.#pairing = new ConversationToolPairing();
-		const builtModel = buildConversationFeedRenderModel(rows, this.#pairing);
+		const builtModel = buildConversationFeedRenderModel(rows, this.#pairing, binding);
 		this.#hasLocalNotices = rows.some(row => row.kind === 'local-notice');
 		const appendedItems = extendsPrevious ? this.#appendedTailItems(builtModel.items) : null;
 		let model = builtModel;
@@ -72,15 +93,11 @@ export class ConversationFeedRenderModelController {
 
 	reset(): void {
 		this.#surfaceIdentity = null;
+		this.#binding = null;
 		this.#rows = [];
 		this.#model = null;
 		this.#pairing = new ConversationToolPairing();
 		this.#hasLocalNotices = false;
-	}
-
-	#resetForSurface(surfaceIdentity: string): void {
-		this.reset();
-		this.#surfaceIdentity = surfaceIdentity;
 	}
 
 	#appendTailModel(
@@ -90,7 +107,11 @@ export class ConversationFeedRenderModelController {
 		const appendedRows = rows.slice(this.#rows.length);
 		if (!appendedRows.every(canAppendWithoutRevision)) return null;
 
-		const suffix = buildConversationFeedRenderModel(appendedRows, this.#pairing);
+		const suffix = buildConversationFeedRenderModel(
+			appendedRows,
+			this.#pairing,
+			this.#binding ?? undefined,
+		);
 		const appendedItems = suffix.items.map((item) => ({
 			...item,
 			index: item.index + this.#rows.length,

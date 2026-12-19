@@ -2,6 +2,7 @@ import type { VirtualItem } from '$lib/virt/virtual-list-types.js';
 import type { PersistedChatOrderGroup } from '$shared/chat-order-contracts';
 import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 
 export const SINGLE_LINE_CHAT_ROW_HEIGHT = 40;
 export const COMPACT_CHAT_ROW_HEIGHT = 62;
@@ -10,8 +11,25 @@ const PROJECT_PATH_LINE_HEIGHT = 18;
 export const PROJECT_HEADER_ROW_HEIGHT = 32;
 export const SECTION_HEADER_ROW_HEIGHT = 28;
 export const EXECUTOR_HEADER_ROW_HEIGHT = 36;
+export const WORKFLOW_RUN_ROW_HEIGHT = SINGLE_LINE_CHAT_ROW_HEIGHT;
+export const WORKFLOW_GROUP_ROW_HEIGHT = PROJECT_HEADER_ROW_HEIGHT;
+export const WORKFLOW_BAND_ROW_HEIGHT = SECTION_HEADER_ROW_HEIGHT;
 export const DEFAULT_CHAT_ROW_OVERSCAN = 8;
 export const CHAT_ROW_SEPARATOR_SLOT_HEIGHT = 2;
+
+export const SIDEBAR_WORKFLOW_RUN_KEY_PREFIX = 'run:';
+export const SIDEBAR_WORKFLOW_GROUP_KEY_PREFIX = 'run-group:';
+export const SIDEBAR_WORKFLOW_BAND_KEY = 'workflow-band';
+
+export type SidebarWorkflowFilter = 'all' | 'chats' | 'workflows';
+
+export function sidebarWorkflowRunKey(runId: string): string {
+	return `${SIDEBAR_WORKFLOW_RUN_KEY_PREFIX}${runId}`;
+}
+
+export function sidebarWorkflowGroupKey(identity: string): string {
+	return `${SIDEBAR_WORKFLOW_GROUP_KEY_PREFIX}${identity}`;
+}
 
 const SIDEBAR_HEADER_BASE_INSET = 6;
 const SIDEBAR_CHAT_BASE_INSET = 12;
@@ -119,11 +137,62 @@ export interface SidebarVirtualChatRow {
 	section?: SidebarChatSection;
 }
 
-export type SidebarVirtualRow =
+export interface SidebarVirtualWorkflowRunRow {
+	type: 'workflow-run';
+	key: string;
+	depth: number;
+	tree?: SidebarTreeGuide;
+	run: WorkflowSidebarRun;
+	isCollapsed: boolean;
+	collapsible: boolean;
+	containsChat: (chatId: string) => boolean;
+	unread: number;
+	processing: number;
+	selected: boolean;
+	jumpChatIds: string[];
+	readonly searchForcedOpen?: boolean;
+}
+
+export interface SidebarVirtualWorkflowGroupRow {
+	type: 'workflow-group';
+	key: string;
+	depth: number;
+	tree?: SidebarTreeGuide;
+	name: string;
+	count: number;
+	isCollapsed: boolean;
+	containsChat: (chatId: string) => boolean;
+	unread: number;
+	processing: number;
+	selected: boolean;
+	readonly searchForcedOpen?: boolean;
+}
+
+export interface SidebarVirtualWorkflowBandRow {
+	type: 'workflow-band';
+	key: string;
+	depth: number;
+	tree?: SidebarTreeGuide;
+	count: number;
+	isCollapsed: boolean;
+	containsChat: (chatId: string) => boolean;
+	readonly searchForcedOpen?: boolean;
+}
+
+export type SidebarVirtualWorkflowRow =
+	| SidebarVirtualWorkflowRunRow
+	| SidebarVirtualWorkflowGroupRow
+	| SidebarVirtualWorkflowBandRow;
+
+export type SidebarVirtualHeaderRow =
 	| SidebarVirtualExecutorHeaderRow
 	| SidebarVirtualProjectHeaderRow
-	| SidebarVirtualSectionHeaderRow
-	| SidebarVirtualChatRow;
+	| SidebarVirtualSectionHeaderRow;
+
+export type SidebarVirtualRow =
+	| SidebarVirtualHeaderRow
+	| SidebarVirtualChatRow
+	| SidebarVirtualWorkflowRow;
 
 export type SidebarTreeRow = SidebarVirtualRow & { tree: SidebarTreeGuide };
 
@@ -168,9 +237,25 @@ export function estimateSidebarVirtualRowSize(
 	if (row?.type === 'section-header') {
 		return SECTION_HEADER_ROW_HEIGHT;
 	}
+	if (row?.type === 'workflow-group') {
+		return WORKFLOW_GROUP_ROW_HEIGHT;
+	}
+	if (row?.type === 'workflow-band') {
+		return WORKFLOW_BAND_ROW_HEIGHT;
+	}
+	const scale = Math.max(1, chatFontScale);
+	if (row?.type === 'workflow-run') {
+		switch (chatItemLayout) {
+			case 'single-line':
+				return Math.ceil(WORKFLOW_RUN_ROW_HEIGHT * scale);
+			case 'compact':
+				return Math.ceil(COMPACT_CHAT_ROW_HEIGHT * scale);
+			case 'detailed':
+				return Math.ceil(DESKTOP_CHAT_ROW_HEIGHT * scale);
+		}
+	}
 	const pathHeight =
 		showProjectPath && row?.chat.projectPath?.trim() ? PROJECT_PATH_LINE_HEIGHT : 0;
-	const scale = Math.max(1, chatFontScale);
 	switch (chatItemLayout) {
 		case 'single-line':
 			return Math.ceil((SINGLE_LINE_CHAT_ROW_HEIGHT + pathHeight) * scale);

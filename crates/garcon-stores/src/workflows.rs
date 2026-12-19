@@ -10,6 +10,7 @@ pub mod records;
 mod runs;
 mod schema;
 pub mod service;
+mod sidebar;
 pub mod store;
 mod timers;
 mod triggered_starts;

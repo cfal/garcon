@@ -128,7 +128,7 @@ async fn workspace_authority(
         profile: ScriptTurnProfile::Interactive,
         legacy: false,
     };
-    let approvals = Rc::new(ScriptApprovalBroker::new(
+    let approvals = Rc::new(ScriptApprovalBroker::with_activities(
         Rc::new(move |_| {
             Some(CurrentScriptPolicy {
                 stamp: ScriptPolicyStamp {
@@ -150,6 +150,7 @@ async fn workspace_authority(
         }),
         Rc::new(|_| ()),
         Rc::new(ManualClock::new(300_000)),
+        garcon_chats::script_activities::ScriptActivityStore::no_notify(),
     ));
     let operation = ScriptOperation {
         request_ordinal: 1,
@@ -268,7 +269,7 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                 let key = ScriptPermissionKey::SearchTranscripts;
                 assert!(matches!(
                     workspace_authority(rule.clone(), key, &request, &signal).await,
-                    Err(ScriptPolicyError::PermissionDenied)
+                    Err(ScriptPolicyError::PermissionDenied(_))
                 ));
                 rule.set(ScriptPermissionValue::Allow);
                 let authorized = workspace_authority(rule.clone(), key, &request, &signal)

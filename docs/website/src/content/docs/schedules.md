@@ -48,7 +48,9 @@ On resume, a recurring task uses the first future slot on its original cadence. 
 
 ## Workflow schedules
 
-For a [published workflow](/workflows/), choose a fixed revision and inputs, then approve a finite number of runs in the authenticated browser. Missed slots are skipped. The CLI can list these schedules and show their history. Enrollment and re-enabling require browser approval.
+For a [saved workflow](/workflows/), choose a fixed save and inputs, then approve a finite number of runs in the authenticated browser. Missed slots are skipped. The CLI can list these schedules and show their history. Enrollment and re-enabling require browser approval.
+
+A later save does not replace the pinned save. Schedule links in the Library and Scheduled prompts show **Uses earlier save** with **Review & update** when the pinned save is behind the latest. Review shows source changes, current and proposed inputs, target and budget and requires a fresh preview. The schedule ID, name, enabled state, cadence, end and remaining firings stay fixed. No extra firings are granted. Cancel leaves the original pin untouched. Exhausted schedules can be deleted but not re-enabled. To change cadence, end, name or firing allowance, pause or delete the old schedule and enroll a new one.
 
 ## Inspect runs
 

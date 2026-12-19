@@ -432,6 +432,7 @@ fn server_ws_record(message: garcon_contract::ws_events::ServerWsMessage) -> Val
         ChatBoardsInvalidated => "ChatBoardsInvalidatedMessage",
         TicketsInvalidated => "TicketsInvalidatedMessage",
         PullRequestReviewsInvalidated => "PullRequestReviewsInvalidatedMessage",
+        WorkflowsInvalidated => "WorkflowsInvalidatedMessage",
         SettingsChanged => "SettingsChangedMessage",
         ApiProvidersInvalidated => "ApiProvidersInvalidatedMessage",
         ExecutorsChanged => "ExecutorsChangedMessage",
@@ -652,14 +653,16 @@ fn transcript_inter_agent_results_serialize_chat_identity_before_status() {
 fn ws_revision_invalidations_match_bun_field_order() {
     use garcon_contract::ws_revision_invalidations::*;
     let bun = bun_stdout(
-        r#"import { TicketsInvalidatedMessage, PullRequestReviewsInvalidatedMessage } from "./contract/ws-revision-invalidations.ts";
+        r#"import { TicketsInvalidatedMessage, PullRequestReviewsInvalidatedMessage, WorkflowsInvalidatedMessage } from "./contract/ws-revision-invalidations.ts";
            console.log(JSON.stringify(new TicketsInvalidatedMessage(3)));
-           console.log(JSON.stringify(new PullRequestReviewsInvalidatedMessage(4)));"#,
+           console.log(JSON.stringify(new PullRequestReviewsInvalidatedMessage(4)));
+           console.log(JSON.stringify(new WorkflowsInvalidatedMessage(5)));"#,
         &[],
     );
     let actual = [
         serde_json::to_string(&TicketsInvalidatedMessage::new(3)).unwrap(),
         serde_json::to_string(&PullRequestReviewsInvalidatedMessage::new(4)).unwrap(),
+        serde_json::to_string(&WorkflowsInvalidatedMessage::new(5)).unwrap(),
     ];
     assert_eq!(actual.join("\n"), bun.trim_end());
 }
@@ -836,6 +839,9 @@ fn ws_revision_invalidation_recordings() {
                     RevisionInvalidationMessage::PullRequestReviewsInvalidated(value) => {
                         instance_record("PullRequestReviewsInvalidatedMessage", value)
                     }
+                    RevisionInvalidationMessage::WorkflowsInvalidated(value) => {
+                        instance_record("WorkflowsInvalidatedMessage", value)
+                    }
                 },
             ),
             "new TicketsInvalidatedMessage" => instance_record(
@@ -845,6 +851,10 @@ fn ws_revision_invalidation_recordings() {
             "new PullRequestReviewsInvalidatedMessage" => instance_record(
                 "PullRequestReviewsInvalidatedMessage",
                 PullRequestReviewsInvalidatedMessage::new(revision()?),
+            ),
+            "new WorkflowsInvalidatedMessage" => instance_record(
+                "WorkflowsInvalidatedMessage",
+                WorkflowsInvalidatedMessage::new(revision()?),
             ),
             _ => return Err(CaseError::unhandled(function)),
         })
@@ -2677,18 +2687,19 @@ fn chat_title_contracts_recordings() {
     });
 }
 #[test]
-fn script_outcome_preserves_correlation_without_exposing_content() {
-    use garcon_contract::transcript_notice_details::parse_transcript_notice_detail;
+fn script_result_content_preserves_correlation_without_exposing_source() {
+    use garcon_contract::script_result::parse_script_result_content;
     let mut raw = serde_json::json!({
-        "type": "script-outcome",
+        "type": "garcon-script-result",
         "requestViewId": "00000000-0000-0000-0000-000000000001",
         "requestOrdinal": 1,
         "status": "unknown",
-        "code": "OUTCOME_UNKNOWN",
+        "returnKind": "silent",
         "effectCount": 1,
+        "code": "OUTCOME_UNKNOWN",
     });
-    let detail = parse_transcript_notice_detail(&raw).unwrap();
-    assert_eq!(serde_json::to_value(detail).unwrap(), raw);
+    let content = parse_script_result_content(&raw).unwrap();
+    assert_eq!(serde_json::to_value(content).unwrap(), raw);
     raw["value"] = serde_json::json!("private");
-    assert!(parse_transcript_notice_detail(&raw).is_none());
+    assert!(parse_script_result_content(&raw).is_none());
 }

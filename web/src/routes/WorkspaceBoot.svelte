@@ -220,18 +220,35 @@
 		if (presentation) untrack(() => workflowWorkspace.setThemePresentation(presentation));
 	});
 	$effect(() => {
+		const workspaceVisible = visible;
+		const syncVisibility = () => {
+			workflowWorkspace.sidebar.setVisible(
+				workspaceVisible && document.visibilityState === 'visible',
+			);
+		};
 		const hide = () => {
 			workflowWorkspace.persistAll();
 			workflowWorkspace.suspendRequests();
+			workflowWorkspace.sidebar.setVisible(false);
 		};
 		const show = (event: PageTransitionEvent) => {
-			if (event.persisted) workflowWorkspace.resumeRequests();
+			if (event.persisted) {
+				workflowWorkspace.resumeRequests();
+				syncVisibility();
+			}
+		};
+		const visibility = () => {
+			if (document.visibilityState === 'visible') workflowWorkspace.invalidateDefinitionCatalog();
+			syncVisibility();
 		};
 		window.addEventListener('pagehide', hide);
 		window.addEventListener('pageshow', show);
+		document.addEventListener('visibilitychange', visibility);
+		syncVisibility();
 		return () => {
 			window.removeEventListener('pagehide', hide);
 			window.removeEventListener('pageshow', show);
+			document.removeEventListener('visibilitychange', visibility);
 		};
 	});
 	const sidebarSearch = createSidebarSearchStore({
@@ -313,11 +330,13 @@
 	$effect(() => {
 		const authenticated = auth.isAuthenticated;
 		const owner = auth.presentationOwner;
+		const verifiedLogout = auth.logoutPending;
 		const key = owner ? JSON.stringify([owner.mode, owner.key]) : null;
 		untrack(() => {
 			fileImages.setOwner(key);
 			modelCatalog.setOwner(key);
-			workflowWorkspace.setOwner(key);
+			workflowWorkspace.setOwner(authenticated ? key : null, { verifiedLogout });
+			if (authenticated && key !== null) workflowWorkspace.sidebar.setConnected(ws.isConnected);
 			if (key !== presentationOwnerKey) {
 				presentationOwnerKey = key;
 				ticketsInvalidations.publishAuthority(authenticated);
@@ -371,7 +390,9 @@
 	});
 	onMount(() => {
 		browserNotifications.start();
+		workflowWorkspace.sidebar.setConnected(ws.isConnected);
 		return ws.onConnectionChange((connected) => {
+			workflowWorkspace.sidebar.setConnected(connected);
 			if (connected) {
 				void remoteSettings.refreshLatest().catch((error: unknown) =>
 					console.warn('Failed to refresh remote settings on connection:', error));
@@ -401,6 +422,7 @@
 		scheduledPrompts,
 		snippets,
 		ticketsInvalidations,
+		workflows: workflowWorkspace,
 	});
 	browserNotificationsRouter.start();
 	transcriptSearchStatus.start();
@@ -419,6 +441,10 @@
 			chatPreambleSelectionInvalidationHub.publishReconnect();
 			chatBoardInvalidations.publishReconnect();
 			ticketsInvalidations.publishReconnect();
+			workflowWorkspace.invalidateDefinitionCatalog();
+			if (ws.connectionStatus.lastDisconnectedAt !== null) {
+				workflowWorkspace.invalidateRunList();
+			}
 			return () => transcriptSearchStatus.cancelRefresh();
 		},
 	);

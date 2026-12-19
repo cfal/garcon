@@ -6,6 +6,7 @@ use garcon_contract::{
         SCRIPT_MAX_EMITTED_BYTES, SCRIPT_VERSION, ScriptErrorCode, ScriptProfile, ScriptStepReply,
         ScriptStepRequest, script_encoded_len, script_fits_encoded,
     },
+    script_result::ScriptResultStatus,
     workflows::WorkflowData,
 };
 use garcon_execution::managed_operation::{
@@ -25,6 +26,24 @@ use super::{
 
 const SIGNAL_SCRIPT_DEADLINE: Duration = Duration::from_secs(3);
 
+enum SignalResult {
+    Ok,
+    Error(&'static str),
+    Unknown,
+    Skip,
+}
+
+impl SignalResult {
+    fn into_terminal(self) -> Option<(ScriptResultStatus, Option<String>)> {
+        match self {
+            Self::Ok => Some((ScriptResultStatus::Ok, None)),
+            Self::Error(code) => Some((ScriptResultStatus::Error, Some(code.to_owned()))),
+            Self::Unknown => Some((ScriptResultStatus::Unknown, None)),
+            Self::Skip => None,
+        }
+    }
+}
+
 impl WorkflowDriver {
     pub(super) async fn accept_signal_script(
         &self,
@@ -33,16 +52,40 @@ impl WorkflowDriver {
         intake: &mut Intake,
         occurrence: ManagedSignalScript,
     ) {
-        if occurrence.turn != watched.turn || intake.invalid.is_some() || intake.gap {
-            return;
+        let matching = occurrence.turn == watched.turn;
+        if matching {
+            self.deps.managed.start_signal_script(&occurrence);
+        }
+        let result = self
+            .evaluate_signal_script(watched, recorded, intake, &occurrence)
+            .await;
+        if let Some((status, code)) = result.into_terminal() {
+            self.deps
+                .managed
+                .record_signal_script(&occurrence, status, code);
+        }
+    }
+
+    async fn evaluate_signal_script(
+        &self,
+        watched: &Watched,
+        recorded: Recorded,
+        intake: &mut Intake,
+        occurrence: &ManagedSignalScript,
+    ) -> SignalResult {
+        if occurrence.turn != watched.turn {
+            return SignalResult::Skip;
+        }
+        if intake.invalid.is_some() || intake.gap {
+            return SignalResult::Unknown;
         }
         let (Some(executor), Some(spec)) = (&watched.script_executor, &watched.intake) else {
             intake.gap = true;
-            return;
+            return SignalResult::Unknown;
         };
         if recorded == Recorded::Unknown || occurrence.executor_id != watched.executor_id {
             intake.gap = true;
-            return;
+            return SignalResult::Unknown;
         }
         let deadline = tokio::time::Instant::now() + SIGNAL_SCRIPT_DEADLINE;
         let ready = tokio::select! {
@@ -53,20 +96,20 @@ impl WorkflowDriver {
             () = tokio::time::sleep_until(deadline) => false,
             ready = async {
                 self.wait_signal_admission(watched, intake).await
-                    && executor.ensure_ready(&occurrence).await
+                    && executor.ensure_ready(occurrence).await
                     && self.wait_signal_admission(watched, intake).await
-                    && executor.is_current(&occurrence)
+                    && executor.is_current(occurrence)
             } => ready,
         };
         if !ready {
             intake.gap = true;
-            return;
+            return SignalResult::Unknown;
         }
         let source = match &occurrence.source {
             Ok(source) => source.clone(),
             Err(error) => {
                 intake.invalid = Some(error.message());
-                return;
+                return SignalResult::Error(error.code());
             }
         };
         let cancel = watched.live.cancelling.child_token();
@@ -86,11 +129,11 @@ impl WorkflowDriver {
         };
         cancel.cancel();
         if !self.wait_signal_admission(watched, intake).await {
-            return;
+            return SignalResult::Unknown;
         }
-        if !executor.is_current(&occurrence) {
+        if !executor.is_current(occurrence) {
             intake.gap = true;
-            return;
+            return SignalResult::Unknown;
         }
         let items = match reply {
             Some(ScriptStepReply::Emitted { items }) => {
@@ -98,7 +141,7 @@ impl WorkflowDriver {
                     || !script_fits_encoded(&items, SCRIPT_MAX_EMITTED_BYTES)
                 {
                     intake.invalid = Some("The producer's signal batch exceeds the block limit.");
-                    return;
+                    return SignalResult::Error("SIGNAL_LIMIT_EXCEEDED");
                 }
                 items
             }
@@ -110,36 +153,36 @@ impl WorkflowDriver {
             {
                 intake.invalid =
                     Some("The producer's signal script did not evaluate successfully.");
-                return;
+                return SignalResult::Error("SIGNAL_EVALUATION_FAILED");
             }
             _ => {
                 intake.gap = true;
-                return;
+                return SignalResult::Unknown;
             }
         };
         if items.is_empty() {
-            return;
+            return SignalResult::Ok;
         }
         let Some(action) = spec.run.action(spec.action_index) else {
             intake.gap = true;
-            return;
+            return SignalResult::Unknown;
         };
         let mut batch = Vec::with_capacity(items.len());
         let mut bytes = 0;
         for item in items {
             let Ok(value) = serde_json::to_value(item.data) else {
                 intake.invalid = Some("The producer emitted invalid signal data.");
-                return;
+                return SignalResult::Error("SIGNAL_INVALID");
             };
             let serde_json::Value::Object(data) = value else {
                 intake.invalid = Some("The producer emitted invalid signal data.");
-                return;
+                return SignalResult::Error("SIGNAL_INVALID");
             };
             let data: WorkflowData = data.into_iter().collect();
             let Some(payload_bytes) = script_encoded_len(&data, WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES)
             else {
                 intake.invalid = Some("The producer emitted signal data over the payload limit.");
-                return;
+                return SignalResult::Error("SIGNAL_LIMIT_EXCEEDED");
             };
             if item.name != spec.signal
                 || garcon_workflows::check_signal(
@@ -154,7 +197,7 @@ impl WorkflowDriver {
                 intake.invalid = Some(
                     "The producer emitted a workflow signal that does not match its declaration.",
                 );
-                return;
+                return SignalResult::Error("SIGNAL_INVALID");
             }
             bytes += payload_bytes + item.name.len() + item.key.len();
             batch.push(SignalBatchItem {
@@ -167,7 +210,7 @@ impl WorkflowDriver {
             || intake.bytes + bytes > MAX_SIGNAL_BYTES_PER_TURN
         {
             intake.gap = true;
-            return;
+            return SignalResult::Unknown;
         }
         intake.items += batch.len();
         intake.bytes += bytes;
@@ -188,23 +231,30 @@ impl WorkflowDriver {
                     .any(|outcome| matches!(outcome, SignalOutcome::Recorded { .. })) =>
             {
                 self.wake(&watched.run_id);
+                SignalResult::Ok
             }
-            Ok(_) => {}
+            Ok(_) => SignalResult::Ok,
             Err(error) => {
                 if !self.wait_signal_admission(watched, intake).await {
-                    return;
+                    return SignalResult::Unknown;
                 }
-                if matches!(
-                    error.kind,
-                    WorkflowStoreErrorKind::Invalid
-                        | WorkflowStoreErrorKind::Conflict
-                        | WorkflowStoreErrorKind::LimitReached
-                ) {
-                    intake.invalid = Some(
-                        "The producer's signal batch conflicts with its declared intake or an accepted key.",
-                    );
-                } else {
-                    intake.gap = true;
+                match error.kind {
+                    WorkflowStoreErrorKind::Invalid | WorkflowStoreErrorKind::Conflict => {
+                        intake.invalid = Some(
+                            "The producer's signal batch conflicts with its declared intake or an accepted key.",
+                        );
+                        SignalResult::Error("SIGNAL_INVALID")
+                    }
+                    WorkflowStoreErrorKind::LimitReached => {
+                        intake.invalid = Some(
+                            "The producer's signal batch conflicts with its declared intake or an accepted key.",
+                        );
+                        SignalResult::Error("SIGNAL_LIMIT_EXCEEDED")
+                    }
+                    _ => {
+                        intake.gap = true;
+                        SignalResult::Unknown
+                    }
                 }
             }
         }

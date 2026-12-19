@@ -59,6 +59,7 @@ export interface ConversationVirtualFeedModel {
 	indexByKey: Map<string, number>;
 	indexByRowId: Map<string, number>;
 	rowIdByToolAnchorId: ReadonlyMap<string, string>;
+	rowAliasByRowId: ReadonlyMap<string, string>;
 	transcriptStartIndex: number;
 	transcriptEndIndex: number;
 }
@@ -69,6 +70,8 @@ export interface ConversationVirtualFeedInput {
 	showLaterBoundary: boolean;
 	surfaceIdentity: string;
 	transcriptItems: ConversationFeedRenderItem[];
+	rowAliases?: ReadonlyMap<string, string>;
+	domAnchorAliases?: ReadonlyMap<string, string>;
 	transcriptViewId: string;
 	pendingPermissions: PendingPermissionRequest[];
 	scriptApprovalId?: string;
@@ -95,9 +98,10 @@ export function resolveConversationVirtualTarget(
 	model: ConversationVirtualFeedModel,
 	target: ConversationViewportTarget,
 ): ConversationVirtualTarget | undefined {
-	const rowId = target.kind === 'dom-anchor'
+	const resolvedRowId = target.kind === 'dom-anchor'
 		? model.rowIdByToolAnchorId.get(target.id) ?? target.id
 		: target.id;
+	const rowId = model.rowAliasByRowId.get(resolvedRowId) ?? resolvedRowId;
 	const index = model.indexByRowId.get(rowId);
 	if (index === undefined) return undefined;
 	const item = model.items[index];
@@ -280,18 +284,30 @@ export function buildConversationVirtualFeedModel(
 		spacingAfter: 'none',
 	});
 
-	return indexConversationItems(items, transcriptStartIndex, transcriptEndIndex);
+	return indexConversationItems(items, transcriptStartIndex, transcriptEndIndex, {
+		rowAliases: input.rowAliases,
+		domAnchorAliases: input.domAnchorAliases,
+	});
+}
+
+interface ConversationItemIndexOptions {
+	previous?: ConversationVirtualFeedModel;
+	from?: number;
+	rowAliases?: ReadonlyMap<string, string>;
+	domAnchorAliases?: ReadonlyMap<string, string>;
 }
 
 function indexConversationItems(
 	items: ConversationVirtualFeedItem[],
 	transcriptStartIndex: number,
 	transcriptEndIndex: number,
-	tail?: { previous: ConversationVirtualFeedModel; from: number },
+	options?: ConversationItemIndexOptions,
 ): ConversationVirtualFeedModel {
-	const indexByKey = new Map(tail?.previous.indexByKey);
-	const indexByRowId = new Map(tail?.previous.indexByRowId);
-	const previousAliases = tail?.previous.rowIdByToolAnchorId;
+	const previous = options?.previous;
+	const from = options?.from ?? 0;
+	const indexByKey = new Map(previous?.indexByKey);
+	const indexByRowId = new Map(previous?.indexByRowId);
+	const previousAliases = previous?.rowIdByToolAnchorId;
 	let changedAliases: Map<string, string> | undefined;
 	function indexRow(item: ConversationFeedRenderItem, index: number): void {
 		indexByRowId.set(item.id, index);
@@ -301,12 +317,12 @@ function indexConversationItems(
 		changedAliases.delete(item.id);
 		if (alias !== undefined) changedAliases.set(alias, item.id);
 	}
-	if (tail) {
-		for (let index = tail.from; index < tail.previous.items.length; index++) {
-			indexByKey.delete(tail.previous.items[index].key);
+	if (previous) {
+		for (let index = from; index < previous.items.length; index++) {
+			indexByKey.delete(previous.items[index].key);
 		}
 	}
-	for (let index = tail?.from ?? 0; index < items.length; index++) {
+	for (let index = from; index < items.length; index++) {
 		const virtualItem = items[index];
 		if (indexByKey.has(virtualItem.key)) {
 			throw new Error(`Duplicate conversation feed key: ${virtualItem.key}`);
@@ -319,12 +335,28 @@ function indexConversationItems(
 			indexRow(virtualItem.item, index);
 		}
 	}
+	let rowAliasByRowId: ReadonlyMap<string, string>;
+	if (previous) {
+		rowAliasByRowId = previous.rowAliasByRowId;
+	} else {
+		const aliases = new Map<string, string>();
+		for (const [aliasRowId, ownerRowId] of options?.rowAliases ?? []) {
+			if (indexByRowId.has(ownerRowId)) aliases.set(aliasRowId, ownerRowId);
+		}
+		for (const [anchorId, ownerRowId] of options?.domAnchorAliases ?? []) {
+			if (!indexByRowId.has(ownerRowId)) continue;
+			changedAliases ??= new Map(previousAliases);
+			changedAliases.set(anchorId, ownerRowId);
+		}
+		rowAliasByRowId = aliases;
+	}
 
 	return {
 		items,
 		indexByKey,
 		indexByRowId,
 		rowIdByToolAnchorId: changedAliases ?? previousAliases ?? new Map(),
+		rowAliasByRowId,
 		transcriptStartIndex,
 		transcriptEndIndex,
 	};
@@ -339,7 +371,7 @@ function newTranscriptTail(
 	const seen = new Set<string>();
 	const tail: TranscriptVirtualFeedItem[] = [];
 	for (const item of appendedItems) {
-		if (model.indexByRowId.has(item.id) || seen.has(item.id)) return null;
+		if (model.indexByRowId.has(item.id) || model.rowAliasByRowId.has(item.id) || seen.has(item.id)) return null;
 		seen.add(item.id);
 		tail.push({
 			kind: 'transcript',

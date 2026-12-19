@@ -652,8 +652,8 @@ fn companion_script_examples_cover_correlated_results_and_explicit_removal() {
 #[test]
 fn companion_checkout_examples_and_results_match_the_contract() {
     use garcon_contract::script_result::{
-        ScriptResultEnvelope, ScriptResultStatus, parse_script_child_result_notice,
-        parse_script_result_notice,
+        ScriptResultEnvelope, ScriptResultStatus, parse_script_child_result_control,
+        parse_script_result_control,
     };
 
     let Some(root) = std::env::var_os("GARCON_COMPANION_SKILLS_FIXTURES") else {
@@ -694,8 +694,8 @@ fn companion_checkout_examples_and_results_match_the_contract() {
     };
     let result = json_example(&protocol);
     let notice = format!("<garcon-script-result>\n{result}\n</garcon-script-result>");
-    assert!(parse_script_result_notice(&notice).is_some());
-    assert!(parse_script_result_notice(&format!("quoted {notice}")).is_none());
+    assert!(parse_script_result_control(&notice).is_some());
+    assert!(parse_script_result_control(&format!("quoted {notice}")).is_none());
     let parsed = garcon_js::json::from_str::<ScriptResultEnvelope>(&result).unwrap();
     assert_eq!(parsed.status, ScriptResultStatus::Ok);
     assert_eq!(
@@ -712,9 +712,9 @@ fn companion_checkout_examples_and_results_match_the_contract() {
 
     let child = json_example(&task);
     let notice = format!("<garcon-child-result>\n{child}\n</garcon-child-result>");
-    assert!(parse_script_child_result_notice(&notice).is_some());
+    assert!(parse_script_child_result_control(&notice).is_some());
     assert!(
-        parse_script_child_result_notice(&notice.replace("\"callIndex\": 0", "\"callIndex\": 16"))
+        parse_script_child_result_control(&notice.replace("\"callIndex\": 0", "\"callIndex\": 16"))
             .is_none()
     );
 }

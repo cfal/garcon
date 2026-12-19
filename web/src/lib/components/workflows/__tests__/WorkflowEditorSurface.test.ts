@@ -1,5 +1,5 @@
 import { workflowSnippet } from '$lib/workflows/source/workflow-source-snippets.js';
-import { cleanup, render, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const scrollRegions = vi.hoisted(() => ({ registered: 0, released: 0 }));
@@ -19,6 +19,7 @@ import { workflowDraftStorageKey } from '$lib/utils/local-persistence.js';
 import { browserWorkflowDraftStorage, parsePersistedWorkflowDraft, type WorkflowDraftStorage } from '$lib/workflows/drafts/workflow-draft-storage.js';
 import { memoryRunReceiptStorage } from '$lib/workflows/runs/workflow-run-receipts.js';
 import { MemoryIntentReceiptStorage } from '$lib/workflows/__tests__/workflow-receipt-storage.js';
+import { validateResponse } from '$lib/workflows/__tests__/workflow-fixtures.js';
 import { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 import { workflowEditorSurface } from '$lib/workspace/surface-types.js';
 import WorkflowEditorSurfaceTestHost from './WorkflowEditorSurfaceTestHost.svelte';
@@ -29,6 +30,7 @@ function workspace(
 	loadEditorRuntime: () => Promise<typeof import('$lib/workflows/source/workflow-editor-runtime.js')> = () =>
 		import('$lib/workflows/source/workflow-editor-runtime.js'),
 	storage?: WorkflowDraftStorage,
+	overrides: Partial<ConstructorParameters<typeof WorkflowWorkspace>[0]> = {},
 ): WorkflowWorkspace {
 	const drafts = new Map<string, string>();
 	const draftStorage: WorkflowDraftStorage = storage ?? {
@@ -55,6 +57,7 @@ function workspace(
 		},
 		listRuns: never,
 		editorSettings: () => ({ wordWrap: false, showLineNumbers: true, fontSize: 12 }),
+		...overrides,
 	});
 	result.setOwner('owner');
 	return result;
@@ -72,6 +75,36 @@ describe('WorkflowEditorSurface', () => {
 		expect(draft.source.content).toBe(`step = agent(name="step", prompt="Write a summary.")\n${original}`);
 		expect(draft.editor?.run('undo')).toBe(true);
 		expect(draft.source.content).toBe(original);
+		workflows.destroy();
+	});
+
+	it('keeps the source editor keyboard save local to this device', async () => {
+		const publishDefinition = vi.fn(async () => {
+			throw new Error('Synthetic workspace save must not run');
+		});
+		const workflows = workspace(undefined, undefined, {
+			validate: async (request) => validateResponse({ draftRevision: request.draftRevision }),
+			publishDefinition,
+		});
+		const draft = workflows.createDraft();
+		draft.setTitle('Synthetic draft');
+		const rendered = render(WorkflowEditorSurfaceTestHost, {
+			workflows,
+			settings: createLocalSettingsStore(),
+			bridge: new SurfaceFrameBridge(),
+			draftId: draft.id,
+		});
+		await waitFor(() => expect(draft.editor?.isAttached).toBe(true), { timeout: 3000 });
+		await waitFor(() => expect(draft.canLaunch).toBe(true));
+		const persist = vi.spyOn(draft, 'persistNow');
+		const saveDefinition = vi.spyOn(draft, 'saveDefinition');
+		const content = rendered.container.querySelector('.cm-content');
+		if (!content) throw new Error('missing editor content');
+		draft.editor?.focus();
+		await fireEvent.keyDown(content, { key: 's', code: 'KeyS', keyCode: 83, ctrlKey: true });
+		await waitFor(() => expect(persist).toHaveBeenCalled());
+		expect(saveDefinition).not.toHaveBeenCalled();
+		expect(publishDefinition).not.toHaveBeenCalled();
 		workflows.destroy();
 	});
 

@@ -63,6 +63,7 @@ function scrollState(
 			later: { status: 'idle', error: null },
 		},
 		revealEarlierLoadedRows: vi.fn(() => false),
+		registerScriptRequestCoordinator: vi.fn(() => () => {}),
 		windowRevision: 0,
 		...overrides,
 	};

@@ -107,6 +107,21 @@ pub(crate) fn publish(
     })
 }
 
+pub(crate) fn retain_head(db: &Connection, definition_id: &str, revision: u32) -> FaultResult<()> {
+    let current: Option<(u32, Option<String>)> = db
+        .prepare_cached("SELECT head_revision, deleted_at FROM workflow_definitions WHERE id = ?")?
+        .query_row([definition_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    match current {
+        None => Err(conflict("The workflow definition does not exist.")),
+        Some((_, Some(_))) => Err(conflict("This definition was deleted.")),
+        Some((head, None)) if head == revision => Ok(()),
+        Some(_) => Err(conflict(
+            "The workflow definition changed since it was loaded.",
+        )),
+    }
+}
+
 pub(crate) fn delete_definition(
     db: &Connection,
     request: &DeleteDefinitionRequest,

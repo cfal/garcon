@@ -102,6 +102,16 @@ pub(crate) trait ManagedExecution {
         None
     }
 
+    fn start_signal_script(&self, _occurrence: &ManagedSignalScript) {}
+
+    fn record_signal_script(
+        &self,
+        _occurrence: &ManagedSignalScript,
+        _status: garcon_contract::script_result::ScriptResultStatus,
+        _code: Option<String>,
+    ) {
+    }
+
     async fn start(
         &self,
         request: ManagedChatStart,

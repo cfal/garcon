@@ -574,6 +574,62 @@ async fn tlv5_perm_04_core_unit_01_keeps_distinct_permission_occurrences_separat
 }
 
 #[tokio::test]
+async fn rejects_reserved_script_permission_requests_before_committing() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            fixture.begin(RUN);
+            let reserved_tool_id = "garcon-script:41a9eae5-d032-4acd-97d9-411408afc8ae";
+            for requested_tool in [
+                json!({
+                    "type": "garcon-script-tool-use",
+                    "timestamp": AT,
+                    "toolId": reserved_tool_id,
+                    "source": {"code": "return 1"},
+                    "kind": "ordinary",
+                }),
+                json!({
+                    "type": "bash-tool-use",
+                    "timestamp": AT,
+                    "toolId": reserved_tool_id,
+                    "command": "true",
+                }),
+            ] {
+                let event: AgentProducerEvent = serde_json::from_value(json!({
+                    "type": "permission",
+                    "runId": RUN,
+                    "lifecycle": {
+                        "kind": "requested",
+                        "permissionOccurrenceId": OCCURRENCE,
+                        "requestedTool": requested_tool,
+                        "options": [{"id": "allow", "label": "Allow"}],
+                    },
+                    "decision": {
+                        "permissionOccurrenceId": OCCURRENCE,
+                        "response": {
+                            "executorId": "local",
+                            "instanceId": "synthetic-executor",
+                            "integrationId": OWNER,
+                            "kind": "permission-response",
+                            "id": "synthetic-response",
+                        },
+                    },
+                }))
+                .unwrap();
+                let error = fixture.sink.publish(event).unwrap_err();
+                assert!(
+                    error
+                        .to_string()
+                        .contains("Reserved Garcon Script evidence"),
+                    "{error}"
+                );
+                assert_eq!(fixture.store.high_watermark(CHAT).unwrap().ordinal, 0);
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn tlv5_perm_05_core_unit_01_applies_a_delayed_cancellation_only_to_its_exact_reused_occurrence()
  {
     LocalSet::new()

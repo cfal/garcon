@@ -41,7 +41,7 @@ impl Fixture {
     fn with_change_target(change_target: Value) -> Self {
         let stamp = Rc::new(Cell::new(1));
         let invalidations = Rc::new(Cell::new(0));
-        let broker = ScriptApprovalBroker::new(
+        let broker = ScriptApprovalBroker::with_activities(
             Rc::new({
                 let stamp = stamp.clone();
                 move |_| {
@@ -80,6 +80,7 @@ impl Fixture {
                 move |_| invalidations.set(invalidations.get() + 1)
             }),
             Rc::new(ManualClock::new(300_000)),
+            garcon_chats::script_activities::ScriptActivityStore::no_notify(),
         );
         let origin = ScriptOrigin {
             chat_id: ChatId::parse_str("1700000000000000").unwrap(),
@@ -271,7 +272,7 @@ async fn revocation_fences_admitted_disclosure_and_approval_cannot_survive_resta
                 &signal
             )
             .await,
-        Err(ScriptPolicyError::PermissionDenied)
+        Err(ScriptPolicyError::PermissionDenied(_))
     ));
     let grant = f.broker.views(&f.origin, &policy.stamp).1.pop().unwrap();
     f.broker
@@ -365,7 +366,7 @@ async fn dropped_wait_is_removed_and_deny_precedes_any_ask() {
         f.broker
             .authorize(&policy, denied, Instant::now() + APPROVAL_WAIT, &signal)
             .await,
-        Err(ScriptPolicyError::PermissionDenied)
+        Err(ScriptPolicyError::PermissionDenied(_))
     ));
     assert_eq!(f.invalidations.get(), 2);
 }
@@ -531,7 +532,7 @@ async fn invalid_approval_presentation_is_refused_before_occupying_capacity() {
             );
         assert!(matches!(
             futures::poll!(&mut wait),
-            Poll::Ready(Err(ScriptPolicyError::PermissionDenied))
+            Poll::Ready(Err(ScriptPolicyError::PermissionDenied(_)))
         ));
     }
     assert!(f.broker.views(&f.origin, &policy.stamp).0.is_none());
@@ -671,7 +672,7 @@ async fn exact_target_refuses_denied_legacy_and_unattended_starts_but_resume_use
         ));
         assert!(matches!(
             futures::poll!(&mut start),
-            Poll::Ready(Err(ScriptPolicyError::PermissionDenied))
+            Poll::Ready(Err(ScriptPolicyError::PermissionDenied(_)))
         ));
         assert_eq!(f.invalidations.get(), 0);
         if profile == Unattended {
@@ -684,8 +685,82 @@ async fn exact_target_refuses_denied_legacy_and_unattended_starts_but_resume_use
             if value == Value::Allow {
                 f.broker.recheck(permit.unwrap(), &resume).unwrap();
             } else {
-                assert!(matches!(permit, Err(ScriptPolicyError::PermissionDenied)));
+                assert!(matches!(
+                    permit,
+                    Err(ScriptPolicyError::PermissionDenied(_))
+                ));
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn authorization_reports_exact_policy_denial_causes() {
+    use garcon_contract::script_permissions::ScriptRuleConstraint as Constraint;
+    for (rule, profile, expected) in [
+        (
+            EffectiveScriptRule {
+                value: Value::Deny,
+                global_value: Value::Allow,
+                constraint: Some(Constraint::WorkspaceDisabled),
+            },
+            ScriptTurnProfile::Interactive,
+            Some(DenialCause::WorkspaceDisabled),
+        ),
+        (
+            EffectiveScriptRule {
+                value: Value::Deny,
+                global_value: Value::Allow,
+                constraint: Some(Constraint::ExecutorLimit),
+            },
+            ScriptTurnProfile::Interactive,
+            Some(DenialCause::ExecutorLimit),
+        ),
+        (
+            EffectiveScriptRule {
+                value: Value::Allow,
+                global_value: Value::Allow,
+                constraint: None,
+            },
+            ScriptTurnProfile::EmitOnly,
+            Some(DenialCause::TurnProfile),
+        ),
+    ] {
+        let broker = ScriptApprovalBroker::with_activities(
+            Rc::new(move |_| {
+                Some(CurrentScriptPolicy {
+                    stamp: ScriptPolicyStamp {
+                        workspace_generation: "workspace-1".into(),
+                        executor_generation: "executor-1".into(),
+                        chat_generation: 1,
+                    },
+                    effective: [(Key::ReadChat, rule)].into_iter().collect(),
+                })
+            }),
+            Rc::new(|_| {}),
+            Rc::new(ManualClock::new(300_000)),
+            garcon_chats::script_activities::ScriptActivityStore::no_notify(),
+        );
+        let origin = ScriptOrigin {
+            chat_id: ChatId::parse_str("1700000000000000").unwrap(),
+            transcript_view_id: "view-a".into(),
+            agent_ownership_epoch: "owner-a".into(),
+            executor_id: "executor-a".into(),
+            turn_id: "turn-a".into(),
+            profile,
+            legacy: false,
+        };
+        let snapshot = broker.snapshot(&origin).unwrap();
+        let error = broker
+            .authorize(
+                &snapshot,
+                Fixture::operation(Key::ReadChat),
+                Instant::now() + std::time::Duration::from_secs(30),
+                &CancellationToken::new(),
+            )
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.denial_cause(), expected);
     }
 }

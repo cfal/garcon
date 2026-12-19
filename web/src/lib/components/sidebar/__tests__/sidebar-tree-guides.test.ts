@@ -7,15 +7,90 @@ import { DEFAULT_SIDEBAR_DISPLAY_OPTIONS } from '$lib/sidebar/display/sidebar-di
 import { buildSidebarRowModel } from '$lib/sidebar/display/sidebar-row-model';
 import { chat, delegated, projectionInput } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import {
+	SIDEBAR_WORKFLOW_BAND_KEY,
+	WORKFLOW_BAND_ROW_HEIGHT,
+	WORKFLOW_GROUP_ROW_HEIGHT,
 	estimateSidebarVirtualRowSize,
 	showsSidebarTreeGuides,
+	sidebarWorkflowGroupKey,
+	sidebarWorkflowRunKey,
 	type SidebarTreeContinuation,
 	type SidebarVirtualRow,
+	type SidebarVirtualWorkflowBandRow,
+	type SidebarVirtualWorkflowGroupRow,
+	type SidebarVirtualWorkflowRunRow,
 } from '$lib/sidebar/display/sidebar-virtual-chat-list';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 
 const row = buildSidebarRowModel(
 	projectionInput([chat('root'), delegated('child', 'root')]),
 ).rows.find((item) => item.key === 'chat:child')!;
+
+function workflowRun(id = 'run-1'): WorkflowSidebarRun {
+	return {
+		runId: id,
+		name: id,
+		status: 'running',
+		origin: { kind: 'manual' },
+		updatedAt: '2026-02-01T11:00:00.000Z',
+		journalVersion: 1,
+		attention: { running: 0, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+		hasUnresolvedAttempts: false,
+		links: [],
+		linksTruncated: false,
+	};
+}
+
+function workflowRunRow(
+	overrides: Partial<SidebarVirtualWorkflowRunRow> = {},
+): SidebarVirtualWorkflowRunRow {
+	return {
+		type: 'workflow-run',
+		key: sidebarWorkflowRunKey('run-1'),
+		depth: 1,
+		run: workflowRun(),
+		isCollapsed: false,
+		collapsible: true,
+		containsChat: () => false,
+		unread: 0,
+		processing: 0,
+		selected: false,
+		jumpChatIds: [],
+		...overrides,
+	};
+}
+
+function workflowGroupRow(
+	overrides: Partial<SidebarVirtualWorkflowGroupRow> = {},
+): SidebarVirtualWorkflowGroupRow {
+	return {
+		type: 'workflow-group',
+		key: sidebarWorkflowGroupKey('stable-group'),
+		depth: 1,
+		name: 'Routine runs',
+		count: 2,
+		isCollapsed: false,
+		containsChat: () => false,
+		unread: 0,
+		processing: 0,
+		selected: false,
+		...overrides,
+	};
+}
+
+function workflowBandRow(
+	overrides: Partial<SidebarVirtualWorkflowBandRow> = {},
+): SidebarVirtualWorkflowBandRow {
+	return {
+		type: 'workflow-band',
+		key: SIDEBAR_WORKFLOW_BAND_KEY,
+		depth: 1,
+		count: 2,
+		isCollapsed: false,
+		containsChat: () => false,
+		...overrides,
+	};
+}
 
 function renderGuides(row: SidebarVirtualRow, contentHeight: number): HTMLElement {
 	if (!showsSidebarTreeGuides(row, 'single-line'))
@@ -219,6 +294,128 @@ describe('sidebar tree guide geometry', () => {
 		const view = render(SidebarTreeGuides, props);
 		expect(view.container.querySelectorAll('[data-sidebar-tree-continuation]')).toHaveLength(26);
 		expect(view.container.querySelector('[data-sidebar-tree-incoming]')).toBeNull();
+		await view.rerender({ ...props, width: 152 });
+		expect(view.container.querySelectorAll('[data-sidebar-tree-continuation]')).toHaveLength(12);
+		expect(view.container.querySelector('[data-sidebar-tree-continuation="12"]')).toBeNull();
+	});
+
+	it('aligns workflow run arms to the disclosure inset and centers on the estimated row height', () => {
+		const workflowRow = workflowRunRow({
+			tree: { parentDepth: 0, delegationDepth: 1, isLastChild: true, continuations: null },
+		});
+		const height = estimateSidebarVirtualRowSize(workflowRow, 'single-line', false, 1);
+		const container = renderGuides(workflowRow, height);
+		const incoming = container.querySelector<HTMLElement>('[data-sidebar-tree-incoming]')!;
+		const arm = container.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!;
+		const outgoing = container.querySelector<HTMLElement>('[data-sidebar-tree-outgoing]')!;
+		expect(height).toBe(40);
+		expect(incoming.style.left).toBe('12px');
+		expect(incoming.style.height).toBe('21px');
+		expect(arm.style.left).toBe('13px');
+		expect(arm.style.top).toBe('20px');
+		expect(arm.style.width).toBe('9px');
+		expect(outgoing.style.left).toBe('24px');
+		expect(outgoing.style.top).toBe('21px');
+	});
+
+	it('draws workflow outgoing rails only for expanded parents with visible children', () => {
+		const tree = { parentDepth: 0, delegationDepth: 1, isLastChild: true, continuations: null };
+		for (const overrides of [
+			{ collapsible: false },
+			{ collapsible: true, isCollapsed: true },
+			{ collapsible: false, isCollapsed: true },
+		]) {
+			const container = renderGuides(workflowRunRow({ tree, ...overrides }), 40);
+			expect(container.querySelector('[data-sidebar-tree-outgoing]')).toBeNull();
+		}
+		for (const workflowRow of [
+			workflowGroupRow({ tree, count: 0 }),
+			workflowGroupRow({ tree, count: 2, isCollapsed: true }),
+			workflowBandRow({ tree, count: 0 }),
+			workflowBandRow({ tree, count: 2, isCollapsed: true }),
+		]) {
+			const height =
+				workflowRow.type === 'workflow-group'
+					? WORKFLOW_GROUP_ROW_HEIGHT
+					: WORKFLOW_BAND_ROW_HEIGHT;
+			const container = renderGuides(workflowRow, height);
+			expect(container.querySelector('[data-sidebar-tree-outgoing]')).toBeNull();
+		}
+	});
+
+	it('aligns workflow group and band arms and outgoing rails to their disclosure inset', () => {
+		const tree = { parentDepth: 0, delegationDepth: 1, isLastChild: true, continuations: null };
+		const group = workflowGroupRow({ tree, count: 2 });
+		const groupContainer = renderGuides(group, WORKFLOW_GROUP_ROW_HEIGHT);
+		expect(groupContainer.querySelector<HTMLElement>('[data-sidebar-tree-incoming]')!.style.height).toBe(
+			'17px',
+		);
+		expect(groupContainer.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!.style.top).toBe(
+			'16px',
+		);
+		expect(groupContainer.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!.style.width).toBe(
+			'9px',
+		);
+		expect(groupContainer.querySelector<HTMLElement>('[data-sidebar-tree-outgoing]')!.style.left).toBe(
+			'24px',
+		);
+		expect(groupContainer.querySelector<HTMLElement>('[data-sidebar-tree-outgoing]')!.style.top).toBe(
+			'17px',
+		);
+		const band = workflowBandRow({ tree, count: 2 });
+		const bandContainer = renderGuides(band, WORKFLOW_BAND_ROW_HEIGHT);
+		expect(bandContainer.querySelector<HTMLElement>('[data-sidebar-tree-incoming]')!.style.height).toBe(
+			'15px',
+		);
+		expect(bandContainer.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!.style.top).toBe(
+			'14px',
+		);
+		expect(bandContainer.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!.style.width).toBe(
+			'9px',
+		);
+		expect(bandContainer.querySelector<HTMLElement>('[data-sidebar-tree-outgoing]')!.style.top).toBe(
+			'15px',
+		);
+	});
+
+	it('aligns workflow arms at each delegated depth and preserves clipped continuations', async () => {
+		const nested = workflowRunRow({
+			depth: 2,
+			tree: {
+				parentDepth: 1,
+				delegationDepth: 1,
+				isLastChild: true,
+				continuations: { depth: 0, outer: null },
+			},
+		});
+		const nestedContainer = renderGuides(nested, 40);
+		expect(nestedContainer.querySelector<HTMLElement>('[data-sidebar-tree-continuation]')!.style.left).toBe(
+			'12px',
+		);
+		expect(nestedContainer.querySelector<HTMLElement>('[data-sidebar-tree-incoming]')!.style.left).toBe(
+			'6px',
+		);
+		expect(nestedContainer.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!.style.left).toBe(
+			'7px',
+		);
+		expect(nestedContainer.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!.style.width).toBe(
+			'9px',
+		);
+		expect(nestedContainer.querySelector<HTMLElement>('[data-sidebar-tree-outgoing]')!.style.left).toBe(
+			'18px',
+		);
+
+		let continuations: SidebarTreeContinuation | null = null;
+		for (let depth = 0; depth < 2000; depth++) continuations = { depth, outer: continuations };
+		const deep = {
+			...workflowRunRow({ depth: 2001 }),
+			tree: { parentDepth: 2000, delegationDepth: 2001, isLastChild: false, continuations },
+		};
+		const props = { row: deep, contentHeight: 40, width: 320 };
+		const view = render(SidebarTreeGuides, props);
+		expect(view.container.querySelectorAll('[data-sidebar-tree-continuation]')).toHaveLength(26);
+		expect(view.container.querySelector('[data-sidebar-tree-incoming]')).toBeNull();
+		expect(view.container.querySelector('[data-sidebar-tree-outgoing]')).toBeNull();
 		await view.rerender({ ...props, width: 152 });
 		expect(view.container.querySelectorAll('[data-sidebar-tree-continuation]')).toHaveLength(12);
 		expect(view.container.querySelector('[data-sidebar-tree-continuation="12"]')).toBeNull();

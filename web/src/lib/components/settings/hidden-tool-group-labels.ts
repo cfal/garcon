@@ -11,6 +11,7 @@ const HIDEABLE_TOOL_GROUP_LABELS: Record<HideableToolGroupId, () => string> = {
 	web: m.settings_chat_hidden_tool_web,
 	tasks: m.settings_chat_hidden_tool_tasks,
 	provider: m.settings_chat_hidden_tool_provider,
+	'garcon-script': m.settings_hidden_tool_garcon_script,
 };
 
 export function hideableToolGroupLabel(id: HideableToolGroupId): string {

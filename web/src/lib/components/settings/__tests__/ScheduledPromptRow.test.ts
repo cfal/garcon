@@ -1,12 +1,43 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
 	ScheduledPrompt,
 	ScheduledPromptRunLogEntry,
 	ScheduledPromptSchedule,
 } from '$shared/scheduled-prompts';
+import type { WorkflowDefinition } from '$shared/workflow-types';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
+import { WorkflowSaveHeads } from '$lib/workflows/triggers/workflow-save-heads.svelte.js';
 import ScheduledPromptRow from '../ScheduledPromptRow.svelte';
+
+let prompts: ScheduledPromptsStore;
+let workspace: { ownerReady: boolean; saveHeads: WorkflowSaveHeads };
+vi.mock('$lib/context', async (original) => ({
+	...await original<typeof import('$lib/context')>(),
+	getScheduledPrompts: () => prompts,
+	getWorkflowWorkspace: () => workspace,
+}));
+
+beforeEach(() => {
+	prompts = new ScheduledPromptsStore();
+	prompts.applySnapshot({ revision: 1, prompts: [], runLog: [] });
+	workspace = {
+		ownerReady: true,
+		saveHeads: new WorkflowSaveHeads({
+			list: async () => ({ definitions: [] }),
+			detail: async () => {
+				throw new Error('Offline');
+			},
+			bundle: async () => {
+				throw new Error('unused');
+			},
+			validate: async () => {
+				throw new Error('unused');
+			},
+		}),
+	};
+});
 
 function makePrompt(schedule: ScheduledPromptSchedule): ScheduledPrompt {
 	return {
@@ -378,4 +409,81 @@ it('keeps the saved switch value and blocks duplicate requests while saving', ()
   expect(toggle.disabled).toBe(true);
   expect(toggle.getAttribute('aria-busy')).toBe('true');
   expect(toggle.getAttribute('aria-checked')).toBe('true');
+});
+
+function workflowPrompt(remainingFirings = 2): ScheduledPrompt {
+	return {
+		...makePrompt({ type: 'once', nextRunAt: '2030-01-01T04:00:00.000Z' }),
+		id: 'schedule-1',
+		target: {
+			type: 'published-workflow',
+			definitionId: 'definition-1',
+			revision: 1,
+			target: { executorId: 'remote-test', agentId: 'shell', projectPath: '/synthetic' },
+			inputs: {},
+			budget: { maxLaunches: 1 },
+			remainingFirings,
+		},
+	};
+}
+
+function headRevision(revision: number): WorkflowDefinition {
+	return {
+		definitionId: 'definition-1',
+		name: 'Nightly review',
+		revision,
+		bundleDigest: `sha256:save-${revision}`,
+	};
+}
+
+function seedWorkflowRow(prompt: ScheduledPrompt, head?: WorkflowDefinition): void {
+	prompts.applySnapshot({ revision: 2, prompts: [prompt], runLog: [] });
+	if (head) workspace.saveHeads.prime([head]);
+}
+
+describe('ScheduledPromptRow workflow save status', () => {
+	it('shows an earlier save with review beside the workflow target', () => {
+		const prompt = workflowPrompt();
+		seedWorkflowRow(prompt, headRevision(2));
+		const { container } = renderRow(prompt, new Date('2030-01-01T00:00:00.000Z'));
+		expect(screen.getByText('Uses earlier save')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Review & update' })).toBeTruthy();
+		expect(container.querySelector('[data-slot="workflow-schedule-review"]')).not.toBeNull();
+		expect(screen.getByRole('switch')).toHaveProperty('disabled', false);
+	});
+
+	it('shows the latest save without a review action for current workflow rows', () => {
+		const prompt = workflowPrompt();
+		seedWorkflowRow(prompt, headRevision(1));
+		renderRow(prompt, new Date('2030-01-01T00:00:00.000Z'));
+		expect(screen.getByText('Uses latest save')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Review & update' })).toBeNull();
+	});
+
+	it('keeps a workflow schedule pausable while its save status is unavailable', async () => {
+		const prompt = workflowPrompt();
+		prompts.applySnapshot({ revision: 2, prompts: [prompt], runLog: [] });
+		renderRow(prompt, new Date('2030-01-01T00:00:00.000Z'));
+		expect(await screen.findByText("Couldn't check the latest save")).toBeTruthy();
+		expect(screen.queryByText('Uses latest save')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+		expect(screen.getByRole('switch')).toHaveProperty('disabled', false);
+	});
+
+	it('omits review for an exhausted workflow schedule', () => {
+		const prompt = workflowPrompt(0);
+		seedWorkflowRow(prompt, headRevision(2));
+		renderRow({ ...prompt, enabled: false }, new Date('2030-01-01T00:00:00.000Z'));
+		expect(screen.getByText('Uses earlier save')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Review & update' })).toBeNull();
+		expect(screen.getByRole('switch')).toHaveProperty('disabled', true);
+	});
+
+	it('does not render a workflow save status for chat prompt rows', () => {
+		const { container } = renderRow(
+			makePrompt({ type: 'once', nextRunAt: '2030-01-01T04:00:00.000Z' }),
+			new Date('2030-01-01T00:00:00.000Z'),
+		);
+		expect(container.querySelector('[data-slot="workflow-schedule-review"]')).toBeNull();
+	});
 });

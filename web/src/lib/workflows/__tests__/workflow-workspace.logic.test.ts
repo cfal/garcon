@@ -2,18 +2,49 @@ import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
 import { describe, expect, it, vi } from 'vitest';
 import { WORKFLOW_TEMPLATES } from '../simulation/workflow-templates.js';
 import type {
+	WorkflowBundle,
+	WorkflowDefinition,
+	WorkflowPublishRequest,
 	WorkflowRun,
 	WorkflowRunOriginKind,
 	WorkflowRunDetail,
 	WorkflowRunResponse,
 	WorkflowRunsResponse,
+	WorkflowSidebarResponse,
+	WorkflowSidebarRun,
 } from '$shared/workflow-types';
 import { ApiError } from '$lib/api/client.js';
 import type { WorkflowStartIntent } from '../launch/workflow-launch.svelte.js';
 import { WorkflowWorkspace } from '../workflow-workspace.svelte.js';
-import { outstanding } from './workflow-fixtures.js';
+import { outstanding, SYNTHETIC_DIGEST, validateResponse } from './workflow-fixtures.js';
 import { workflowEditorSurface, workflowRunSurface } from '$lib/workspace/surface-types.js';
 import { workflowWorkspaceHarness as harness } from './workflow-workspace-harness.js';
+
+async function flushMicrotasks(): Promise<void> {
+	for (let index = 0; index < 8; index += 1) await Promise.resolve();
+}
+
+function sidebarRun(runId: string): WorkflowSidebarRun {
+	return {
+		runId,
+		name: `Synthetic ${runId}`,
+		status: 'running',
+		origin: { kind: 'manual' },
+		updatedAt: '2026-12-11T00:00:00Z',
+		journalVersion: 1,
+		attention: { running: 1, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+		hasUnresolvedAttempts: false,
+		links: [],
+		linksTruncated: false,
+	};
+}
+
+function sidebarSnapshot(
+	revision: number,
+	runIds: readonly string[] = [],
+): WorkflowSidebarResponse {
+	return { revision, runs: runIds.map(sidebarRun), hasMoreTerminal: false };
+}
 
 describe('workflow workspace ownership', () => {
 	it('restores persisted drafts only after the owner is known and only for that owner', () => {
@@ -53,6 +84,336 @@ describe('workflow workspace ownership', () => {
 		expect(workspace.run('run-synthetic')).toBeNull();
 		expect(drafts.size).toBe(0);
 		expect(views.size).toBe(0);
+	});
+});
+
+function syntheticDefinition(
+	definitionId = 'definition-synthetic',
+	revision = 3,
+): WorkflowDefinition {
+	return {
+		definitionId,
+		name: 'Synthetic workflow',
+		revision,
+		bundleDigest: `sha256:${definitionId}-${revision}`,
+	};
+}
+
+function syntheticBundle(content = 'workflow(name="Synthetic", run=run)\n'): WorkflowBundle {
+	return {
+		semanticsVersion: WORKFLOW_SEMANTICS,
+		entry: 'workflow.py',
+		files: { 'workflow.py': content, 'lib/helper.py': 'return {}\n' },
+	};
+}
+
+const publishedIntent: WorkflowStartIntent = {
+	target: { executorId: 'local', projectPath: '/synthetic', agentId: 'shell' },
+	maxLaunches: 3,
+	previewDigest: 'sha256:preview',
+	confirmBypass: false,
+};
+
+describe('workflow workspace authority lifecycle', () => {
+	it('fences draft actions before the owner resolves without deleting stored drafts', () => {
+		const first = harness();
+		first.workspace.setOwner('owner-a');
+		const draft = first.workspace.createDraft();
+		draft.source.replaceContent('workflow(name="Stored synthetic", run=run)');
+		first.workspace.persistAll();
+		first.workspace.destroy();
+
+		const reload = new WorkflowWorkspace(first.deps);
+		const definition = syntheticDefinition();
+		const bundle = syntheticBundle();
+		expect(reload.ownerReady).toBe(false);
+		expect(reload.ownerEpoch).toBe(0);
+		expect(reload.saveEpoch).toBe(0);
+		expect(() => reload.createDraft()).toThrow();
+		expect(() =>
+			reload.createManifestDraft({
+				executorId: 'local',
+				projectPath: '/synthetic',
+				entry: 'workflow.py',
+				helpers: [],
+			}),
+		).toThrow();
+		expect(() => reload.createDraftFromDefinition(definition, bundle)).toThrow();
+		expect(() => reload.createDraftFromDefinition(definition, bundle, true)).toThrow();
+		expect(() => reload.createRestoreDraft(definition, bundle)).toThrow();
+		expect(() => reload.importDraft(bundle)).toThrow();
+		expect(reload.openDraft(draft.id)).toBeNull();
+		expect(reload.duplicateDraft(draft.id)).toBeNull();
+		expect(reload.removeClosedDraft(draft.id)).toBe(false);
+		reload.setOwner(null);
+		expect(reload.ownerReady).toBe(false);
+		expect(reload.ownerEpoch).toBe(0);
+		reload.restoreSurfaces([workflowEditorSurface(draft.id)]);
+		expect(reload.draft(draft.id)).toBeNull();
+		expect(first.drafts.has(draft.id)).toBe(true);
+
+		reload.setOwner('owner-a');
+		expect(reload.ownerReady).toBe(true);
+		expect(reload.ownerEpoch).toBe(1);
+		expect(reload.draft(draft.id)?.source.content).toBe('workflow(name="Stored synthetic", run=run)');
+		expect(first.drafts.has(draft.id)).toBe(true);
+		reload.destroy();
+		expect(() => reload.createDraft()).toThrow();
+		expect(reload.openDraft(draft.id)).toBeNull();
+		expect(reload.duplicateDraft(draft.id)).toBeNull();
+		expect(reload.removeClosedDraft(draft.id)).toBe(false);
+	});
+
+	it('fences a transient authority loss without purging drafts, runs or receipts', async () => {
+		const { workspace, deps, drafts, views, receipts } = harness();
+		const listRuns = vi.fn(async () => ({ runs: [listedRun('run-synthetic')] }));
+		deps.listRuns = listRuns;
+		workspace.setOwner('owner-a');
+		const draft = workspace.createDraft();
+		draft.source.replaceContent('workflow(name="Transient synthetic", run=run)');
+		workspace.persistAll();
+		workspace.restoreSurfaces([workflowRunSurface('run-synthetic')]);
+		const run = workspace.run('run-synthetic');
+		run?.traceView.select('op-1');
+		const receipt = workspace.publishedStartReceipt('definition-synthetic', 1);
+		const claim = receipt.claim('["sha256:preview",false]', null, () => publishedIntent);
+		if (!claim.ok) throw new Error('Synthetic claim refused');
+		const heads = workspace.saveHeads;
+		const headsDispose = vi.spyOn(heads, 'dispose');
+		const headsInvalidate = vi.spyOn(heads, 'invalidate');
+		const epoch = workspace.ownerEpoch;
+		const saveEpoch = workspace.saveEpoch;
+
+		workspace.setOwner(null);
+		expect(workspace.ownerReady).toBe(false);
+		expect(workspace.ownerEpoch).toBe(epoch + 1);
+		expect(workspace.saveEpoch).toBe(saveEpoch);
+		expect(workspace.saveHeads).toBe(heads);
+		expect(headsDispose).not.toHaveBeenCalled();
+		expect(headsInvalidate).not.toHaveBeenCalled();
+		expect(workspace.draft(draft.id)).toBe(draft);
+		expect(workspace.run('run-synthetic')).toBe(run);
+		expect(drafts.has(draft.id)).toBe(true);
+		expect(views.has('run-synthetic')).toBe(true);
+		expect(receipts.size).toBe(1);
+		expect(() => workspace.createDraft()).toThrow();
+		expect(() => workspace.createDraftFromDefinition(syntheticDefinition(), syntheticBundle())).toThrow();
+		expect(() => workspace.createRestoreDraft(syntheticDefinition(), syntheticBundle())).toThrow();
+		expect(workspace.openDraft(draft.id)).toBeNull();
+		expect(workspace.duplicateDraft(draft.id)).toBeNull();
+		expect(workspace.removeClosedDraft(draft.id)).toBe(false);
+		await workspace.refreshRunList();
+		expect(listRuns).not.toHaveBeenCalled();
+
+		workspace.setOwner('owner-a');
+		expect(workspace.ownerReady).toBe(true);
+		expect(workspace.ownerEpoch).toBe(epoch + 2);
+		expect(workspace.saveEpoch).toBe(saveEpoch + 1);
+		expect(headsInvalidate).toHaveBeenCalledOnce();
+		expect(workspace.saveHeads).toBe(heads);
+		expect(workspace.draft(draft.id)).toBe(draft);
+		expect(workspace.run('run-synthetic')).toBe(run);
+		expect(drafts.has(draft.id)).toBe(true);
+		expect(receipts.size).toBe(1);
+		expect(workspace.openDraft(draft.id)).toBe(draft);
+		expect(workspace.createDraft().id).not.toBe(draft.id);
+		workspace.destroy();
+	});
+
+	it('purges all owner-scoped storage on verified logout and confirmed owner changes', () => {
+		const { workspace, drafts, views, receipts } = harness();
+		workspace.setOwner('owner-a');
+		const draft = workspace.createDraft();
+		workspace.restoreSurfaces([workflowRunSurface('run-synthetic')]);
+		workspace.run('run-synthetic')?.traceView.select('op-1');
+		const receipt = workspace.publishedStartReceipt('definition-synthetic', 1);
+		const claim = receipt.claim('["sha256:preview",false]', null, () => publishedIntent);
+		if (!claim.ok) throw new Error('Synthetic claim refused');
+		const heads = workspace.saveHeads;
+		const headsDispose = vi.spyOn(heads, 'dispose');
+		const epoch = workspace.ownerEpoch;
+		const saveEpoch = workspace.saveEpoch;
+
+		workspace.setOwner(null, { verifiedLogout: true });
+		expect(workspace.ownerReady).toBe(false);
+		expect(workspace.ownerEpoch).toBe(epoch + 1);
+		expect(workspace.saveEpoch).toBe(saveEpoch + 1);
+		expect(workspace.draft(draft.id)).toBeNull();
+		expect(workspace.run('run-synthetic')).toBeNull();
+		expect(drafts.size).toBe(0);
+		expect(views.size).toBe(0);
+		expect(receipts.size).toBe(0);
+		expect(headsDispose).toHaveBeenCalledOnce();
+		expect(workspace.saveHeads).not.toBe(heads);
+		expect(() => workspace.createDraft()).toThrow();
+
+		workspace.setOwner('owner-a');
+		const firstEpoch = workspace.ownerEpoch;
+		const firstDraft = workspace.createDraft();
+		workspace.restoreSurfaces([workflowRunSurface('run-synthetic')]);
+		workspace.run('run-synthetic')?.traceView.select('op-1');
+		const firstHeads = workspace.saveHeads;
+		workspace.setOwner('owner-b');
+		expect(workspace.ownerReady).toBe(true);
+		expect(workspace.ownerEpoch).toBe(firstEpoch + 1);
+		expect(workspace.draft(firstDraft.id)).toBeNull();
+		expect(workspace.run('run-synthetic')).toBeNull();
+		expect(drafts.size).toBe(0);
+		expect(views.size).toBe(0);
+		expect(workspace.saveHeads).not.toBe(firstHeads);
+		const secondEpoch = workspace.ownerEpoch;
+		workspace.setOwner('owner-a');
+		expect(workspace.ownerEpoch).toBe(secondEpoch + 1);
+		expect(workspace.draft(firstDraft.id)).toBeNull();
+		expect(workspace.createDraft()).toBeDefined();
+		workspace.destroy();
+	});
+
+	it('creates linked, unlinked copy and restore drafts only for the current owner', () => {
+		const { workspace, deps, drafts } = harness();
+		const publishDefinition = vi.fn(
+			async (request: WorkflowPublishRequest): Promise<WorkflowDefinition> => ({
+				definitionId: request.definitionId,
+				name: request.name,
+				revision: 1,
+				bundleDigest: SYNTHETIC_DIGEST,
+			}),
+		);
+		deps.publishDefinition = publishDefinition;
+		workspace.setOwner('owner-a');
+		const definition = syntheticDefinition();
+		const bundle = syntheticBundle('workflow(name="Latest", run=run)\n');
+		const linked = workspace.createDraftFromDefinition(definition, bundle);
+		expect(linked.published).toEqual({
+			definitionId: definition.definitionId,
+			revision: definition.revision,
+			bundleDigest: definition.bundleDigest,
+		});
+		expect(linked.title).toBe(definition.name);
+		const copy = workspace.createDraftFromDefinition(definition, bundle, true);
+		expect(copy.published).toBeNull();
+		expect(copy.title).toBe(definition.name);
+		expect(copy.id).not.toBe(linked.id);
+		const earlier = syntheticBundle('workflow(name="Earlier", run=run)\n');
+		const restore = workspace.createRestoreDraft(definition, earlier);
+		expect(restore.published).toEqual({
+			definitionId: definition.definitionId,
+			revision: definition.revision,
+			bundleDigest: definition.bundleDigest,
+		});
+		expect(restore.title).toBe(definition.name);
+		expect(restore.source.content).toBe('workflow(name="Earlier", run=run)\n');
+		expect(restore.helpers).toEqual({ 'lib/helper.py': 'return {}\n' });
+		expect(restore.dirty).toBe(true);
+		expect(restore.canSave).toBe(false);
+		const stored = JSON.parse(drafts.get(restore.id)!);
+		expect(stored).toMatchObject({
+			ownerKey: 'owner-a',
+			published: {
+				definitionId: definition.definitionId,
+				revision: definition.revision,
+				bundleDigest: definition.bundleDigest,
+			},
+		});
+		expect(stored.baseline).not.toBe(stored.content);
+		const empty = workspace.createRestoreDraft(definition, {
+			semanticsVersion: WORKFLOW_SEMANTICS,
+			entry: 'workflow.py',
+			files: { 'workflow.py': '' },
+		});
+		expect(empty.source.content).toBe('');
+		expect(empty.dirty).toBe(true);
+		expect(publishDefinition).not.toHaveBeenCalled();
+		workspace.destroy();
+	});
+
+	it('invalidates the definition catalog on saves, reconnection and ownership changes', () => {
+		const { workspace } = harness();
+		const initialHeads = workspace.saveHeads;
+		const initialDispose = vi.spyOn(initialHeads, 'dispose');
+		const initialRefresh = vi.spyOn(initialHeads, 'refresh').mockResolvedValue(null);
+		const initialInvalidate = vi.spyOn(initialHeads, 'invalidate');
+		const definition = syntheticDefinition('definition-a', 1);
+		workspace.noteDefinitionSaved(definition);
+		workspace.invalidateDefinitionCatalog();
+		expect(workspace.saveEpoch).toBe(0);
+		expect(initialRefresh).not.toHaveBeenCalled();
+		expect(initialInvalidate).not.toHaveBeenCalled();
+
+		workspace.setOwner('owner-a');
+		expect(workspace.ownerEpoch).toBe(1);
+		expect(workspace.saveEpoch).toBe(1);
+		expect(initialDispose).toHaveBeenCalledOnce();
+		const heads = workspace.saveHeads;
+		expect(heads).not.toBe(initialHeads);
+		const refresh = vi.spyOn(heads, 'refresh').mockImplementation(async () => {
+			expect(heads.status('definition-a', 1)).toBe('current');
+			return null;
+		});
+		const prime = vi.spyOn(heads, 'prime');
+		const invalidate = vi.spyOn(heads, 'invalidate');
+		workspace.noteDefinitionSaved(definition);
+		expect(workspace.saveEpoch).toBe(2);
+		expect(prime).toHaveBeenCalledWith([definition]);
+		expect(refresh).toHaveBeenCalledWith('definition-a');
+		workspace.invalidateDefinitionCatalog();
+		expect(workspace.saveEpoch).toBe(3);
+		expect(invalidate).toHaveBeenCalledOnce();
+		workspace.resumeRequests();
+		expect(workspace.saveEpoch).toBe(4);
+		expect(invalidate).toHaveBeenCalledTimes(2);
+		workspace.destroy();
+		expect(workspace.saveEpoch).toBe(4);
+	});
+
+	it('notifies the catalog only for current saves and fences stale save completions', async () => {
+		const { workspace, deps } = harness();
+		deps.validationDelayMs = 0;
+		deps.validate = async (request) => validateResponse({ draftRevision: request.draftRevision });
+		const pending = Promise.withResolvers<WorkflowDefinition>();
+		let captured: WorkflowPublishRequest | undefined;
+		deps.publishDefinition = vi.fn((request: WorkflowPublishRequest) => {
+			captured = request;
+			return pending.promise;
+		});
+		workspace.setOwner('owner-a');
+		const draft = workspace.createDraft();
+		await vi.waitFor(() => expect(draft.canSave).toBe(true));
+		const refresh = vi.spyOn(workspace.saveHeads, 'refresh').mockResolvedValue(null);
+		const prime = vi.spyOn(workspace.saveHeads, 'prime');
+		const saveEpoch = workspace.saveEpoch;
+		const saving = draft.saveDefinition('Synthetic review', true);
+		await vi.waitFor(() => expect(captured).toBeDefined());
+		const saved: WorkflowDefinition = {
+			definitionId: captured!.definitionId,
+			name: captured!.name,
+			revision: 1,
+			bundleDigest: SYNTHETIC_DIGEST,
+		};
+		workspace.setOwner(null);
+		pending.resolve(saved);
+		expect(await saving).toEqual({ ok: true, definition: saved, current: false });
+		expect(workspace.saveEpoch).toBe(saveEpoch);
+		expect(prime).not.toHaveBeenCalled();
+		expect(refresh).not.toHaveBeenCalled();
+
+		workspace.setOwner('owner-a');
+		expect(workspace.draft(draft.id)).toBe(draft);
+		await vi.waitFor(() => expect(draft.canSave).toBe(true));
+		const savedEpoch = workspace.saveEpoch;
+		deps.publishDefinition = vi.fn(async (request: WorkflowPublishRequest) => ({
+			definitionId: request.definitionId,
+			name: request.name,
+			revision: 1,
+			bundleDigest: SYNTHETIC_DIGEST,
+		}));
+		const result = await draft.saveDefinition('Synthetic review', true);
+		expect(result).toMatchObject({ ok: true, current: true });
+		if (!result.ok) throw new Error('Expected save success');
+		expect(workspace.saveEpoch).toBe(savedEpoch + 1);
+		expect(prime).toHaveBeenCalledWith([result.definition]);
+		expect(refresh).toHaveBeenCalledWith(result.definition.definitionId);
+		workspace.destroy();
 	});
 });
 
@@ -119,7 +480,11 @@ function runListServer(total: number, activeIndex: number) {
 			}),
 		),
 	};
-	const listRuns = vi.fn(async (cursor: string | undefined, _signal: AbortSignal): Promise<WorkflowRunsResponse> => {
+	const listRuns = vi.fn(async (
+		cursor: string | undefined,
+		_signal: AbortSignal,
+		_origin?: WorkflowRunOriginKind,
+	): Promise<WorkflowRunsResponse> => {
 		const after = cursor === undefined ? -1 : state.runs.findIndex((run) => run.runId === cursor);
 		const older = state.runs.filter((run, index) => index > after && !run.archived);
 		const page = older.slice(0, 100);
@@ -212,6 +577,30 @@ describe('workflow workspace run list pages', () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(workspace.runList[0].runId).toBe('run-000');
 		expect(workspace.hasOlderRuns).toBe(true);
+		workspace.destroy();
+	});
+
+	it('ignores a late run list reply from a previous owner epoch', async () => {
+		const { workspace, deps } = harness();
+		const held = Promise.withResolvers<WorkflowRunsResponse>();
+		let first = true;
+		const listRuns = vi.fn((_cursor: string | undefined, _signal: AbortSignal) => {
+			if (first) {
+				first = false;
+				return held.promise;
+			}
+			return Promise.resolve({ runs: [listedRun('run-new')] });
+		});
+		deps.listRuns = listRuns;
+		workspace.setOwner('owner-a');
+		const pending = workspace.refreshRunList();
+		workspace.setOwner('owner-b');
+		workspace.setOwner('owner-a');
+		await workspace.refreshRunList();
+		held.resolve({ runs: [listedRun('run-stale')] });
+		await pending;
+		expect(workspace.runList.map((run) => run.runId)).toEqual(['run-new']);
+		expect(listRuns).toHaveBeenCalledTimes(2);
 		workspace.destroy();
 	});
 
@@ -474,5 +863,501 @@ describe('published revision start receipts', () => {
 		reloaded.setOwner('owner-b');
 		expect(first.receipts.size).toBe(0);
 		expect(reloaded.publishedStartReceipt('definition-a', 1).pending).toBeNull();
+	});
+});
+
+describe('workflow workspace sidebar lifecycle', () => {
+	it('delegates owner changes, transient loss and confirmed logout to the sidebar', async () => {
+		const reads: {
+			readonly signal: AbortSignal;
+			resolve: (value: WorkflowSidebarResponse) => void;
+		}[] = [];
+		const readSidebar = vi.fn(
+			(signal: AbortSignal) =>
+				new Promise<WorkflowSidebarResponse>((resolve) => reads.push({ signal, resolve })),
+		);
+		const { workspace } = harness({ readSidebar });
+		workspace.setOwner('owner-a');
+		workspace.sidebar.setVisible(true);
+		workspace.sidebar.setConnected(true);
+		expect(readSidebar).toHaveBeenCalledTimes(1);
+		const initial = sidebarSnapshot(5, ['run-a']);
+		reads[0].resolve(initial);
+		await vi.waitFor(() => expect(workspace.sidebar.snapshot).toBe(initial));
+		expect(workspace.sidebar.stale).toBe(false);
+
+		workspace.setOwner(null);
+		expect(workspace.ownerReady).toBe(false);
+		expect(workspace.sidebar.snapshot).toBe(initial);
+		expect(workspace.sidebar.stale).toBe(true);
+		expect(readSidebar).toHaveBeenCalledTimes(1);
+
+		workspace.setOwner('owner-a');
+		workspace.sidebar.setConnected(true);
+		expect(readSidebar).toHaveBeenCalledTimes(2);
+		const refreshed = sidebarSnapshot(6, ['run-a']);
+		reads[1].resolve(refreshed);
+		await vi.waitFor(() => expect(workspace.sidebar.snapshot).toBe(refreshed));
+		expect(workspace.sidebar.stale).toBe(false);
+
+		const generation = workspace.sidebar.generation;
+		workspace.setOwner('owner-b');
+		expect(workspace.sidebar.snapshot).toBeNull();
+		expect(workspace.sidebar.generation).toBe(generation + 1);
+		expect(readSidebar).toHaveBeenCalledTimes(3);
+		const replacement = sidebarSnapshot(2, ['run-b']);
+		reads[2].resolve(replacement);
+		await vi.waitFor(() => expect(workspace.sidebar.snapshot).toBe(replacement));
+
+		const nextGeneration = workspace.sidebar.generation;
+		workspace.setOwner(null, { verifiedLogout: true });
+		expect(workspace.sidebar.snapshot).toBeNull();
+		expect(workspace.sidebar.generation).toBe(nextGeneration + 1);
+		expect(workspace.sidebar.stale).toBe(false);
+		workspace.destroy();
+	});
+
+	it('coalesces workflow invalidations into the sidebar and visible Library page without resetting drafts', async () => {
+		vi.useFakeTimers();
+		let sidebarRevision = 1;
+		const readSidebar = vi.fn(async (): Promise<WorkflowSidebarResponse> =>
+			sidebarSnapshot(sidebarRevision, ['run-a']),
+		);
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			const draft = workspace.createDraft();
+			draft.source.replaceContent('workflow(name="Kept draft", run=run)');
+			workspace.persistAll();
+			const ownerEpoch = workspace.ownerEpoch;
+			const saveEpoch = workspace.saveEpoch;
+			const invalidateHeads = vi.spyOn(workspace.saveHeads, 'invalidate');
+			const markStale = vi.spyOn(workspace.saveHeads, 'markStale');
+			workspace.sidebar.setVisible(true);
+			workspace.sidebar.setConnected(true);
+			await flushMicrotasks();
+			expect(readSidebar).toHaveBeenCalledTimes(1);
+			expect(workspace.sidebar.snapshot?.revision).toBe(1);
+
+			await workspace.refreshRunList();
+			await workspace.showOlderRuns();
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+			expect(workspace.hasNewerRuns).toBe(true);
+			const pageCursor = server.listRuns.mock.calls.at(-1)?.[0];
+			expect(pageCursor).toBe('run-099');
+			server.listRuns.mockClear();
+
+			workspace.setLibraryVisible(true);
+			sidebarRevision = 4;
+			workspace.invalidate(2);
+			workspace.invalidate(3);
+			workspace.invalidate(4);
+			expect(server.listRuns).not.toHaveBeenCalled();
+			expect(readSidebar).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(99);
+			expect(server.listRuns).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(server.listRuns.mock.calls[0]?.[0]).toBe('run-099');
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(workspace.draft(draft.id)).toBe(draft);
+			expect(draft.source.content).toBe('workflow(name="Kept draft", run=run)');
+			expect(workspace.ownerEpoch).toBe(ownerEpoch);
+			expect(workspace.saveEpoch).toBe(saveEpoch);
+			expect(invalidateHeads).not.toHaveBeenCalled();
+			expect(markStale).toHaveBeenCalledTimes(3);
+			await flushMicrotasks();
+			expect(workspace.sidebar.snapshot?.revision).toBe(4);
+			expect(workspace.sidebar.stale).toBe(false);
+			server.listRuns.mockClear();
+			workspace.invalidate(4);
+			workspace.invalidate(3);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(server.listRuns).not.toHaveBeenCalled();
+			expect(readSidebar).toHaveBeenCalledTimes(2);
+			expect(markStale).toHaveBeenCalledTimes(3);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('defers hidden Library updates and refreshes the current cursor on reveal', async () => {
+		vi.useFakeTimers();
+		const readSidebar = vi.fn(async () => sidebarSnapshot(1));
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			await workspace.refreshRunList();
+			await workspace.showOlderRuns();
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+			server.listRuns.mockClear();
+
+			workspace.setLibraryVisible(false);
+			workspace.invalidate(2);
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(server.listRuns).not.toHaveBeenCalled();
+
+			workspace.setLibraryVisible(true);
+			expect(server.listRuns).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(server.listRuns.mock.calls[0]?.[0]).toBe('run-099');
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+			expect(workspace.hasNewerRuns).toBe(true);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('refreshes a visible Library page even when the sidebar snapshot already covers the hint', async () => {
+		vi.useFakeTimers();
+		const readSidebar = vi.fn(async () => sidebarSnapshot(5, ['run-a']));
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.sidebar.setVisible(true);
+			workspace.sidebar.setConnected(true);
+			await flushMicrotasks();
+			expect(workspace.sidebar.snapshot?.revision).toBe(5);
+			expect(workspace.sidebar.stale).toBe(false);
+
+			await workspace.refreshRunList();
+			await workspace.showOlderRuns();
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(server.listRuns.mock.calls.at(-1)?.[0]).toBe('run-099');
+			server.listRuns.mockClear();
+			workspace.setLibraryVisible(true);
+			const markStale = vi.spyOn(workspace.saveHeads, 'markStale');
+
+			workspace.invalidate(5);
+			expect(markStale).toHaveBeenCalledTimes(1);
+			expect(readSidebar).toHaveBeenCalledTimes(1);
+			expect(server.listRuns).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(server.listRuns.mock.calls[0]?.[0]).toBe('run-099');
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.sidebar.snapshot?.revision).toBe(5);
+
+			workspace.invalidate(5);
+			workspace.invalidate(4);
+			expect(markStale).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(readSidebar).toHaveBeenCalledTimes(1);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('resets invalidation deduplication on a new sidebar connection generation', async () => {
+		vi.useFakeTimers();
+		let sidebarRevision = 5;
+		const readSidebar = vi.fn(async () => sidebarSnapshot(sidebarRevision));
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.sidebar.setVisible(true);
+			workspace.sidebar.setConnected(true);
+			await flushMicrotasks();
+			workspace.setLibraryVisible(true);
+			const markStale = vi.spyOn(workspace.saveHeads, 'markStale');
+			workspace.invalidate(5);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(markStale).toHaveBeenCalledTimes(1);
+			server.listRuns.mockClear();
+
+			sidebarRevision = 2;
+			workspace.sidebar.setConnected(false);
+			workspace.sidebar.setConnected(true);
+			await flushMicrotasks();
+			expect(workspace.sidebar.snapshot?.revision).toBe(2);
+			workspace.invalidate(2);
+			expect(markStale).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			workspace.invalidate(2);
+			expect(markStale).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('deduplicates pending invalidations and marks heads stale only for new invalidation revisions', async () => {
+		vi.useFakeTimers();
+		const pending = Promise.withResolvers<WorkflowSidebarResponse>();
+		const readSidebar = vi.fn(() => pending.promise);
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.sidebar.setVisible(true);
+			workspace.sidebar.setConnected(true);
+			expect(readSidebar).toHaveBeenCalledTimes(1);
+			const markStale = vi.spyOn(workspace.saveHeads, 'markStale');
+			workspace.setLibraryVisible(true);
+			server.listRuns.mockClear();
+			workspace.invalidate(5);
+			workspace.invalidate(5);
+			workspace.invalidate(4);
+			expect(markStale).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			workspace.invalidate(5);
+			workspace.invalidate(6);
+			expect(markStale).toHaveBeenCalledTimes(2);
+			pending.resolve(sidebarSnapshot(6));
+			await flushMicrotasks();
+			expect(workspace.sidebar.snapshot?.revision).toBe(6);
+			workspace.invalidate(6);
+			expect(markStale).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(2);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('refreshes the visible Library current page with its origin and cursor', async () => {
+		vi.useFakeTimers();
+		const readSidebar = vi.fn(async () => sidebarSnapshot(1));
+		const server = runListServer(150, 120);
+		const listRuns = vi.fn(
+			(cursor: string | undefined, signal: AbortSignal, _origin?: WorkflowRunOriginKind) =>
+				server.listRuns(cursor, signal),
+		);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			await workspace.setRunOrigin('schedule');
+			await workspace.showOlderRuns();
+			expect(workspace.runOrigin).toBe('schedule');
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(listRuns.mock.calls.at(-1)?.[0]).toBe('run-099');
+			listRuns.mockClear();
+
+			workspace.setLibraryVisible(true);
+			workspace.invalidate(2);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(listRuns).toHaveBeenCalledTimes(1);
+			expect(listRuns.mock.calls[0]?.[0]).toBe('run-099');
+			expect(listRuns.mock.calls[0]?.[2]).toBe('schedule');
+			expect(workspace.runOrigin).toBe('schedule');
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('refreshes the visible Library current page after reconnect with its cursor and origin', async () => {
+		vi.useFakeTimers();
+		const readSidebar = vi.fn(async () => sidebarSnapshot(1));
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.setLibraryVisible(true);
+			await workspace.setRunOrigin('schedule');
+			await workspace.showOlderRuns();
+			expect(workspace.runList).toHaveLength(50);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(workspace.runOrigin).toBe('schedule');
+			expect(server.listRuns.mock.calls.at(-1)?.[0]).toBe('run-099');
+			server.listRuns.mockClear();
+
+			server.state.runs = server.state.runs.map((run) =>
+				run.runId === 'run-120' ? { ...run, archived: true, journalVersion: 4 } : run,
+			);
+			workspace.invalidateRunList();
+			workspace.invalidateRunList();
+			expect(server.listRuns).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(99);
+			expect(server.listRuns).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(server.listRuns.mock.calls[0]?.[0]).toBe('run-099');
+			expect(server.listRuns.mock.calls[0]?.[2]).toBe('schedule');
+			expect(workspace.runOrigin).toBe('schedule');
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(workspace.runList).toHaveLength(49);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(false);
+			expect(workspace.runList.some((run) => run.runId === 'run-100')).toBe(true);
+			expect(workspace.runList.some((run) => run.runId === 'run-000')).toBe(false);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('preserves reconnect dirtiness while the Library is hidden and refreshes once on reveal', async () => {
+		vi.useFakeTimers();
+		const readSidebar = vi.fn(async () => sidebarSnapshot(1));
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.setLibraryVisible(true);
+			await workspace.refreshRunList();
+			await workspace.showOlderRuns();
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(true);
+			workspace.setLibraryVisible(false);
+			server.listRuns.mockClear();
+
+			server.state.runs = server.state.runs.map((run) =>
+				run.runId === 'run-120' ? { ...run, archived: true, journalVersion: 4 } : run,
+			);
+			workspace.invalidateRunList();
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(server.listRuns).not.toHaveBeenCalled();
+
+			workspace.setLibraryVisible(true);
+			expect(server.listRuns).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(server.listRuns.mock.calls[0]?.[0]).toBe('run-099');
+			expect(workspace.hasNewerRuns).toBe(true);
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(false);
+			expect(workspace.runList.some((run) => run.runId === 'run-100')).toBe(true);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('coalesces reconnect and invalidation refreshes without duplicate requests', async () => {
+		vi.useFakeTimers();
+		const readSidebar = vi.fn(async () => sidebarSnapshot(1));
+		const server = runListServer(150, 120);
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = server.listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.setLibraryVisible(true);
+			await workspace.refreshRunList();
+			await workspace.showOlderRuns();
+			server.listRuns.mockClear();
+
+			server.state.runs = server.state.runs.map((run) =>
+				run.runId === 'run-120' ? { ...run, archived: true, journalVersion: 4 } : run,
+			);
+			workspace.invalidateRunList();
+			workspace.invalidate(5);
+			workspace.invalidate(5);
+			workspace.invalidate(4);
+			workspace.invalidateRunList();
+			await vi.advanceTimersByTimeAsync(100);
+			expect(server.listRuns).toHaveBeenCalledTimes(1);
+			expect(server.listRuns.mock.calls[0]?.[0]).toBe('run-099');
+			expect(workspace.runList.some((run) => run.runId === 'run-120')).toBe(false);
+
+			workspace.invalidate(5);
+			workspace.invalidateRunList();
+			await vi.advanceTimersByTimeAsync(200);
+			expect(server.listRuns).toHaveBeenCalledTimes(2);
+			expect(server.listRuns.mock.calls[1]?.[0]).toBe('run-099');
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('fences pending reconnect refresh results on authority loss and refreshes after restore', async () => {
+		vi.useFakeTimers();
+		const replies: PromiseWithResolvers<WorkflowRunsResponse>[] = [];
+		const signals: AbortSignal[] = [];
+		const listRuns = vi.fn((_cursor: string | undefined, signal: AbortSignal) => {
+			signals.push(signal);
+			const reply = Promise.withResolvers<WorkflowRunsResponse>();
+			replies.push(reply);
+			return reply.promise;
+		});
+		const { workspace, deps } = harness({ readSidebar: async () => sidebarSnapshot(1) });
+		deps.listRuns = listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.setLibraryVisible(true);
+			const initial = workspace.refreshRunList();
+			replies[0].resolve({ runs: [listedRun('run-a')] });
+			await initial;
+			workspace.invalidateRunList();
+			await vi.advanceTimersByTimeAsync(100);
+			expect(listRuns).toHaveBeenCalledTimes(2);
+
+			workspace.setOwner(null);
+			expect(signals[1].aborted).toBe(true);
+			replies[1].resolve({ runs: [listedRun('run-stale')] });
+			await flushMicrotasks();
+			expect(workspace.runList.map((run) => run.runId)).toEqual(['run-a']);
+			expect(workspace.runListLoading).toBe(false);
+
+			workspace.setOwner('owner-a');
+			await vi.advanceTimersByTimeAsync(100);
+			expect(listRuns).toHaveBeenCalledTimes(3);
+			replies[2].resolve({ runs: [listedRun('run-fresh')] });
+			await flushMicrotasks();
+			expect(workspace.runList.map((run) => run.runId)).toEqual(['run-fresh']);
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('disposes the sidebar and cancels coalesced Library refresh on destroy', async () => {
+		vi.useFakeTimers();
+		const readSidebar = vi.fn(async () => sidebarSnapshot(1));
+		const listRuns = vi.fn(async () => ({ runs: [listedRun('run-a')] }));
+		const { workspace, deps } = harness({ readSidebar });
+		deps.listRuns = listRuns;
+		try {
+			workspace.setOwner('owner-a');
+			workspace.setLibraryVisible(true);
+			workspace.sidebar.setVisible(true);
+			workspace.sidebar.setConnected(true);
+			await flushMicrotasks();
+			expect(readSidebar).toHaveBeenCalledTimes(1);
+			const dispose = vi.spyOn(workspace.sidebar, 'dispose');
+			workspace.invalidate(2);
+			expect(listRuns).not.toHaveBeenCalled();
+			workspace.destroy();
+			expect(dispose).toHaveBeenCalledOnce();
+			expect(workspace.sidebar.snapshot).toBeNull();
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(listRuns).not.toHaveBeenCalled();
+		} finally {
+			workspace.destroy();
+			vi.useRealTimers();
+		}
 	});
 });

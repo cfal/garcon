@@ -190,7 +190,7 @@ async fn projects_every_row_kind_through_the_ledger_consumer_folds() {
         .unwrap();
     assert_eq!(conversation(&history), [REPEATED, REPEATED, LATE, REPEATED]);
 
-    let frozen = frozen_conversation_drafts(&rows);
+    let frozen = frozen_conversation_drafts(&rows, &transcript_view_id(VIEW).unwrap());
     assert_eq!(
         frozen.iter().map(|draft| &draft.data).collect::<Vec<_>>(),
         [0, 1, 3, 4, 12, 13, 14].map(|index| &rows[index].data)
@@ -356,7 +356,7 @@ async fn keeps_discovery_notices_out_of_conversational_folds() {
     );
     assert_eq!(store.resend_candidates(CHAT).unwrap(), rows[3..4]);
     assert_eq!(
-        frozen_conversation_drafts(&rows)
+        frozen_conversation_drafts(&rows, &transcript_view_id(VIEW).unwrap())
             .into_iter()
             .map(|row| row.data)
             .collect::<Vec<_>>(),
@@ -437,7 +437,7 @@ async fn keeps_inter_agent_evidence_private_and_both_audit_notices_presentation_
             .is_empty()
     );
     assert!(store.resend_candidates(CHAT).unwrap().is_empty());
-    assert!(frozen_conversation_drafts(&rows).is_empty());
+    assert!(frozen_conversation_drafts(&rows, &transcript_view_id(VIEW).unwrap()).is_empty());
     let export = garcon_js::json::to_value(&fold_rows_for_export(CHAT, &rows)).unwrap();
     assert_eq!(export.as_array().unwrap().len(), 2);
     for (index, entry) in export.as_array().unwrap().iter().enumerate() {
@@ -577,7 +577,7 @@ async fn keeps_all_cli_row_styles_and_provider_errors_out_of_conversational_fold
     );
     assert_eq!(store.resend_candidates(CHAT).unwrap(), rows[..1]);
     assert_eq!(
-        frozen_conversation_drafts(&rows)
+        frozen_conversation_drafts(&rows, &transcript_view_id(VIEW).unwrap())
             .into_iter()
             .map(|row| row.data)
             .collect::<Vec<_>>(),

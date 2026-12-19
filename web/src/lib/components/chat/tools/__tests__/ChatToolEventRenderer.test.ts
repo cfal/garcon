@@ -19,6 +19,8 @@ import {
 	WaitToolUseMessage,
 	ExitPlanModeToolUseMessage,
 	ExternalToolUseMessage,
+	GarconScriptToolUseMessage,
+	GarconScriptUpdateMessage,
 	GlobToolUseMessage,
 	GrepToolUseMessage,
 	PiToolSearchToolUseMessage,
@@ -923,5 +925,184 @@ describe('tool result and jump behavior', () => {
 		});
 
 		expect(screen.getByText('Found 5 matches')).toBeTruthy();
+	});
+});
+
+describe('ChatToolEventRenderer Garcon Script', () => {
+	const view = '3502b645-222b-49d2-ac39-1c91f9fb1174';
+	const toolId = `garcon-script:${view}`;
+	const result = (content: Record<string, unknown>) => ({ content, isError: content.status === 'error' });
+
+	it('renders command source in a labelled garcon-script code block without Markdown interpolation', () => {
+		const { container } = render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: 'return "**not markdown**"' }, 'ordinary'),
+			mode: 'input',
+		});
+		expect(container.querySelector('[data-garcon-script-tool]')).toBeTruthy();
+		expect(container.querySelector('.markdown-code-block')?.textContent).toContain('garcon-script');
+		expect(container.textContent).toContain('return');
+		expect(container.textContent).toContain('not markdown');
+		expect(container.querySelector('strong')).toBeNull();
+	});
+
+	it('renders placeholders as displayable evidence', () => {
+		const redacted = render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { unavailable: 'redacted' }, 'ordinary'),
+			mode: 'input',
+		});
+		expect(redacted.container.textContent).toContain('Script source redacted');
+		expect(redacted.container.querySelector('.markdown-code-block')).toBeNull();
+		const rejected = render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage(
+				'', toolId, { unavailable: 'rejected', code: 'MIXED_SCRIPT_COMMANDS' }, 'ordinary',
+			),
+			mode: 'input',
+		});
+		expect(rejected.container.textContent).toContain('Script source unavailable (MIXED_SCRIPT_COMMANDS)');
+	});
+
+	it.each([
+		[{ status: 'ok', returnKind: 'value', effectCount: 0 }, 'Value returned'],
+		[{ status: 'ok', returnKind: 'silent', effectCount: 0 }, 'Ran silently'],
+		[{ status: 'ok', returnKind: 'none', effectCount: 0 }, 'Returned none'],
+		[{ status: 'unknown', returnKind: 'silent', effectCount: 1 }, 'Script outcome unknown'],
+	])('renders inline script results for %j', (fields, label) => {
+		const { container } = render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: 'return 1' }, 'ordinary'),
+			toolResult: result({
+				type: 'garcon-script-result', requestViewId: view, requestOrdinal: 2,
+				executorId: 'remote-1', ...fields,
+			}),
+			mode: 'input',
+		});
+		const summary = container.querySelector(`[data-garcon-script-result="${fields.status}"]`);
+		expect(summary?.textContent).toContain(label);
+		if (fields.status === 'unknown') {
+			expect(summary?.textContent).toContain('Effects may have happened.');
+			expect(summary?.textContent).toContain('Recorded effects: 1');
+		}
+		expect(container.textContent).toContain('garcon-script');
+	});
+
+	it('renders failed results with code, line, effects and the plain-language denial cause', () => {
+		const { container } = render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: 'return 1' }, 'ordinary'),
+			toolResult: result({
+				type: 'garcon-script-result', requestViewId: view, requestOrdinal: 2,
+				status: 'error', returnKind: 'silent', effectCount: 2, code: 'SYNTAX', line: 3,
+				denialCause: 'executor-limit', executorId: 'remote-1',
+			}),
+			mode: 'input',
+		});
+		const summary = container.querySelector('[data-garcon-script-result="error"]');
+		expect(summary?.textContent).toContain('Script failed');
+		expect(summary?.textContent).toContain('SYNTAX');
+		expect(summary?.textContent).toContain('Line 3');
+		expect(summary?.textContent).toContain('Recorded effects: 2');
+		expect(summary?.textContent).toContain('The originating executor does not allow workspace reads.');
+	});
+
+	it('shows paired child and watch updates alongside the command', () => {
+		const { container } = render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: 'return 1' }, 'ordinary'),
+			scriptUpdates: [
+				new GarconScriptUpdateMessage('', toolId, 'child:0', 'child', 'error', 1, view, 2, 'CHILD_INTERRUPTED'),
+				new GarconScriptUpdateMessage('', toolId, 'watch:1', 'watch', 'unknown', 3, view, 2),
+			],
+			mode: 'input',
+		});
+		const updates = container.querySelector('[data-garcon-script-updates]');
+		expect(updates?.textContent).toContain('Child update');
+		expect(updates?.textContent).toContain('CHILD_INTERRUPTED');
+		expect(updates?.textContent).toContain('Watch update');
+		expect(updates?.textContent).toContain('Count: 3');
+	});
+
+	it('lets a terminal result win over stale activity for an individual command', () => {
+		const { container } = render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: 'return 1' }, 'ordinary'),
+			toolResult: result({
+				type: 'garcon-script-result', requestViewId: view, requestOrdinal: 2,
+				status: 'ok', returnKind: 'value', effectCount: 0,
+			}),
+			scriptActivityState: {
+				status: 'fresh',
+				activities: [{ requestViewId: view, requestOrdinal: 2, toolId, phase: 'waiting' }],
+			},
+			scriptRequestViewId: view,
+			scriptRequestOrdinal: 2,
+			mode: 'input',
+		});
+		expect(container.querySelector('[data-garcon-script-result="ok"]')?.textContent).toContain('Value returned');
+		expect(screen.queryByText('Waiting for approval')).toBeNull();
+		expect(container.querySelector('[data-script-command-status]')).toBeNull();
+	});
+
+	it('shows current activity, pending refresh and unavailable status without indefinite running', () => {
+		const toolMessage = new GarconScriptToolUseMessage('', toolId, { code: 'return 1' }, 'ordinary');
+		const matched = render(ChatToolEventRenderer, {
+			toolMessage,
+			scriptActivityState: {
+				status: 'fresh',
+				activities: [{ requestViewId: view, requestOrdinal: 2, toolId, phase: 'running' }],
+			},
+			scriptRequestViewId: view,
+			scriptRequestOrdinal: 2,
+			mode: 'input',
+		});
+		expect(matched.container.querySelector('[data-script-command-status="running"]')?.textContent).toContain('Running');
+		matched.unmount();
+
+		const oldView = render(ChatToolEventRenderer, {
+			toolMessage,
+			scriptActivityState: {
+				status: 'fresh',
+				activities: [{ requestViewId: '11111111-1111-4111-8111-111111111111', requestOrdinal: 2, toolId, phase: 'running' }],
+			},
+			scriptRequestViewId: view,
+			scriptRequestOrdinal: 2,
+			mode: 'input',
+		});
+		expect(oldView.container.querySelector('[data-script-command-status="unavailable"]')?.textContent).toContain('Status unavailable');
+		expect(oldView.container.textContent).not.toContain('Running');
+		oldView.unmount();
+
+		const pending = render(ChatToolEventRenderer, {
+			toolMessage,
+			scriptActivityState: { status: 'pending-refresh' },
+			scriptRequestViewId: view,
+			scriptRequestOrdinal: 2,
+			mode: 'input',
+		});
+		expect(pending.container.querySelector('[data-script-command-status="pending-refresh"]')?.textContent).toContain('Checking status');
+		expect(pending.container.textContent).not.toContain('Running');
+		pending.unmount();
+
+		const unavailable = render(ChatToolEventRenderer, {
+			toolMessage,
+			scriptActivityState: { status: 'fresh', activities: [] },
+			scriptRequestViewId: view,
+			scriptRequestOrdinal: 2,
+			mode: 'input',
+		});
+		expect(unavailable.container.querySelector('[data-script-command-status="unavailable"]')?.textContent).toContain('Status unavailable');
+	});
+
+	it('announces script status changes without repeating the command source', () => {
+		const source = 'return "secret-source-token"';
+		render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: source }, 'ordinary'),
+			scriptActivityState: {
+				status: 'fresh',
+				activities: [{ requestViewId: view, requestOrdinal: 2, toolId, phase: 'waiting' }],
+			},
+			scriptRequestViewId: view,
+			scriptRequestOrdinal: 2,
+			mode: 'input',
+		});
+		const status = screen.getByRole('status');
+		expect(status.textContent).toContain('Waiting for approval');
+		expect(status.textContent).not.toContain(source);
+		expect(status.textContent).not.toContain('secret-source-token');
 	});
 });

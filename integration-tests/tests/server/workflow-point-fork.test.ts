@@ -3,10 +3,11 @@ import { expect, test } from 'bun:test';
 import { mkdir, realpath, symlink } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import type {
-  WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunResponse,
+  SidebarAttemptLink, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunResponse,
+  WorkflowSidebarResponse, WorkflowSidebarRun,
 } from '../../../contract/workflow-types.js';
 import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
-import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
@@ -25,6 +26,13 @@ async def run(wf, inputs):
             return draft["text"]
         draft = await wf.fork(fix, draft["checkpoint"], {"feedback": answer["feedback"]})
 workflow(name="Point-in-time revision", run=run)`;
+
+async function sidebarRun(fixture: IntegrationFixture, runId: string): Promise<WorkflowSidebarRun> {
+  const response = await fixture.client.get<WorkflowSidebarResponse>('/api/v1/workflows/runs/sidebar');
+  const run = response.runs.find(item => item.runId === runId);
+  if (!run) throw new Error('Missing sidebar run');
+  return run;
+}
 
 test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks the chosen completion in the approved %s folder', async (spelling) => {
   const env = await startScriptedClaudeTestEnvironment();
@@ -61,13 +69,32 @@ test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks 
       };
       let current = await pendingReview(0);
       const chats = new Set<string>();
+      const expectedLinks: SidebarAttemptLink[] = [];
+      const expectSidebar = async (status: 'awaiting-decision' | 'completed') => {
+        const entry = await sidebarRun(fixture, run.runId);
+        expect(entry).toMatchObject({
+          runId: run.runId,
+          status,
+          hasUnresolvedAttempts: false,
+          linksTruncated: false,
+          attention: status === 'completed'
+            ? { running: 0, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 }
+            : { running: 0, awaitingDecision: 1, failed: 0, unknown: 0, budgetLimited: 0 },
+        });
+        expect(entry.links).toEqual([...expectedLinks]);
+      };
       for (const pass of [0, 1]) {
         const parent = current.trace.find(op => pass === 0 ? op.kind === 'agent' : op.kind === 'fork' && op.occurrence === pass);
-        const chatId = parent?.attempts.at(-1)?.chatId;
-        if (!parent || !chatId) throw new Error('Missing confirmed draft attempt');
+        const parentAttempt = parent?.attempts.at(-1);
+        const chatId = parentAttempt?.chatId;
+        if (!parent || !parentAttempt || !chatId) throw new Error('Missing confirmed draft attempt');
         expect((await fixture.client.getChatSnapshot(chatId)).chat.projectPath).toBe(canonicalProjectPath);
         expect(parent.result).toMatchObject({ text: `DRAFT_POINT_${pass}` });
         chats.add(chatId);
+        if (pass === 0) {
+          expectedLinks.unshift({ operationId: parent.id, attempt: parentAttempt.number, chatId, attemptCount: 1 });
+          await expectSidebar('awaiting-decision');
+        }
         env.model.scriptTurn([claudeText(`UNRELATED_REPLY_${pass}`)]);
         const other = await fixture.client.runChat({
           chatId, command: `UNRELATED_INPUT_${pass}`, clientMessageId: crypto.randomUUID(), clientRequestId: crypto.randomUUID(),
@@ -83,11 +110,14 @@ test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks 
         const child = current.trace.find(op => op.kind === 'fork' && op.occurrence === pass + 1);
         expect(child?.forkFrom).toBe(parent.id);
         expect(child?.attempts).toHaveLength(1);
-        const childId = child?.attempts[0].chatId;
-        if (!childId) throw new Error('Missing confirmed point fork');
+        const childAttempt = child?.attempts[0];
+        const childId = childAttempt?.chatId;
+        if (!child || !childAttempt || !childId) throw new Error('Missing confirmed point fork');
         expect((await fixture.client.getChatSnapshot(childId)).chat.projectPath).toBe(canonicalProjectPath);
         expect(chats.has(childId)).toBe(false);
         chats.add(childId);
+        expectedLinks.unshift({ operationId: child.id, attempt: childAttempt.number, chatId: childId, attemptCount: 1 });
+        await expectSidebar('awaiting-decision');
         const requests = env.model.requestsSince(mark);
         expect(requests).toHaveLength(1);
         const input = claudeModelInputText(requests[0]);
@@ -104,6 +134,8 @@ test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks 
       expect(done.result).toBe('DRAFT_POINT_2');
       expect(chats.size).toBe(3);
       expect(done.budget).toEqual({ launchesUsed: 3, maxLaunches: 3 });
+      await expectSidebar('completed');
+      expect(expectedLinks.map(link => link.chatId)).toEqual([...chats].reverse());
       env.model.assertSettled();
     }, { projectRoots: 'separate', serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' } });
   } finally {
@@ -164,12 +196,29 @@ workflow(name="External checkpoint", inputs={"source_chat": "text"}, run=run)`;
       const done = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed' || d.run.status === 'needs-attention');
       const child = done.trace.find(op => op.kind === 'fork');
       expect(child?.attempts[0]?.reason).toBeUndefined();
-      const childChatId = child?.attempts[0]?.chatId;
-      if (!childChatId) throw new Error('Missing confirmed fork chat ID');
+      const childAttempt = child?.attempts[0];
+      const childChatId = childAttempt?.chatId;
+      if (!child || !childAttempt || !childChatId) throw new Error('Missing confirmed fork chat ID');
       expect(childChatId).not.toBe(sourceChatId);
       expect(child?.forkFrom).toBe(captured?.id);
       expect(done.result).toEqual({ chat_id: childChatId, text: 'SYNTHETIC_FORK_REPLY' });
       expect(done.budget.launchesUsed).toBe(1);
+      const sidebarEntry = await sidebarRun(fixture, run.runId);
+      expect(sidebarEntry).toMatchObject({
+        runId: run.runId,
+        status: 'completed',
+        attention: { running: 0, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+        hasUnresolvedAttempts: false,
+        linksTruncated: false,
+      });
+      expect(sidebarEntry.links).toEqual([{
+        operationId: child.id,
+        attempt: childAttempt.number,
+        chatId: childChatId,
+        attemptCount: 1,
+      }]);
+      expect(sidebarEntry.links.some(link => link.chatId === sourceChatId)).toBe(false);
+      expect(Object.hasOwn(sidebarEntry, 'definitionId')).toBe(false);
       const requests = env.model.requestsSince(mark);
       expect(requests).toHaveLength(1);
       const content = claudeModelInputText(requests[0]);
@@ -236,6 +285,23 @@ test.each(['reloaded', 'relocated'] as const)('a %s source refuses the point for
       expect(refused.run.status).toBe('needs-attention');
       expect(refused.pending).toEqual([]);
       expect(refused.budget.launchesUsed).toBe(2);
+      const sourceOperation = refused.trace.find(op => op.kind === 'agent');
+      const sourceAttempt = sourceOperation?.attempts.at(-1);
+      if (!sourceOperation || !sourceAttempt) throw new Error('Missing completed draft operation');
+      const sidebarEntry = await sidebarRun(fixture, run.runId);
+      expect(sidebarEntry).toMatchObject({
+        runId: run.runId,
+        status: 'needs-attention',
+        attention: { running: 0, awaitingDecision: 0, failed: 1, unknown: 0, budgetLimited: 0 },
+        hasUnresolvedAttempts: false,
+        linksTruncated: false,
+      });
+      expect(sidebarEntry.links).toEqual([{
+        operationId: sourceOperation.id,
+        attempt: sourceAttempt.number,
+        chatId: sourceChatId,
+        attemptCount: 1,
+      }]);
       env.model.assertSettled();
     }, { projectRoots: 'separate', serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' } });
   } finally {

@@ -159,7 +159,7 @@ impl Approval {
             executor_generation: "emitting-worker".into(),
             chat_generation: 1,
         };
-        let broker = Rc::new(ScriptApprovalBroker::new(
+        let broker = Rc::new(ScriptApprovalBroker::with_activities(
             Rc::new({
                 let stamp = stamp.clone();
                 move |_| {
@@ -180,6 +180,7 @@ impl Approval {
             }),
             Rc::new(|_| ()),
             Rc::new(ManualClock::new(300_000)),
+            garcon_chats::script_activities::ScriptActivityStore::no_notify(),
         ));
         let origin = ScriptOrigin {
             chat_id: ChatId::parse_str(SOURCE).unwrap(),

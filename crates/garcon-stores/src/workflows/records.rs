@@ -278,6 +278,40 @@ pub struct RunSummary {
     pub archived_at: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidebarSnapshot {
+    pub revision: u64,
+    pub runs: Vec<SidebarRun>,
+    pub has_more_terminal: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidebarRun {
+    pub run_id: String,
+    pub name: String,
+    pub status: RunStatus,
+    pub origin: WorkflowRunOrigin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition_id: Option<String>,
+    pub updated_at: String,
+    pub journal_version: u64,
+    pub attention: RunAttention,
+    pub has_unresolved_attempts: bool,
+    pub links: Vec<SidebarLink>,
+    pub links_truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidebarLink {
+    pub operation_id: String,
+    pub attempt: u32,
+    pub chat_id: String,
+    pub attempt_count: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",

@@ -5,7 +5,10 @@ use garcon_contract::{
     chat_view::{TranscriptPage, TranscriptReadPurpose},
     transcript_anchor_page::{TranscriptAnchorDirection, TranscriptAnchorRequest},
 };
-use garcon_ledger::view_reader::TranscriptAnchorRead;
+use garcon_ledger::{
+    presentation::PresentationAudience,
+    view_reader::{HistoryReadResult, TranscriptAnchorRead},
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::chat_message_reader::{TranscriptAnchorPageReader, TranscriptPageReader};
@@ -42,16 +45,39 @@ impl TranscriptPageReader for NativeActivityReaders {
         expected_transcript_view_id: Option<&str>,
         signal: &CancellationToken,
         purpose: Option<TranscriptReadPurpose>,
-    ) -> garcon_ledger::view_reader::HistoryReadResult<TranscriptPage> {
+    ) -> HistoryReadResult<TranscriptPage> {
+        self.page_for_audience(
+            chat_id,
+            limit,
+            before_ordinal,
+            expected_transcript_view_id,
+            signal,
+            purpose,
+            PresentationAudience::Redacted,
+        )
+        .await
+    }
+
+    async fn page_for_audience(
+        &self,
+        chat_id: &str,
+        limit: u64,
+        before_ordinal: Option<u64>,
+        expected_transcript_view_id: Option<&str>,
+        signal: &CancellationToken,
+        purpose: Option<TranscriptReadPurpose>,
+        audience: PresentationAudience,
+    ) -> HistoryReadResult<TranscriptPage> {
         let page = self
             .pages
-            .page(
+            .page_for_audience(
                 chat_id,
                 limit,
                 before_ordinal,
                 expected_transcript_view_id,
                 signal,
                 None,
+                audience,
             )
             .await?;
         if purpose == Some(TranscriptReadPurpose::Activation) && before_ordinal.is_none() {
@@ -67,8 +93,21 @@ impl TranscriptAnchorPageReader for NativeActivityReaders {
         &self,
         request: &TranscriptAnchorRequest,
         signal: &CancellationToken,
-    ) -> garcon_ledger::view_reader::HistoryReadResult<TranscriptAnchorRead> {
-        let page = self.anchors.anchor_page(request, signal).await?;
+    ) -> HistoryReadResult<TranscriptAnchorRead> {
+        self.anchor_page_for_audience(request, signal, PresentationAudience::Redacted)
+            .await
+    }
+
+    async fn anchor_page_for_audience(
+        &self,
+        request: &TranscriptAnchorRequest,
+        signal: &CancellationToken,
+        audience: PresentationAudience,
+    ) -> HistoryReadResult<TranscriptAnchorRead> {
+        let page = self
+            .anchors
+            .anchor_page_for_audience(request, signal, audience)
+            .await?;
         if request.purpose == Some(TranscriptReadPurpose::Activation)
             && request.direction == TranscriptAnchorDirection::Backward
             && request.cursor_ordinal.is_none()

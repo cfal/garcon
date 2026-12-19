@@ -3,7 +3,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 mod cli;
+mod profile;
+mod profile_request;
 pub use cli::*;
+pub use profile::*;
+pub use profile_request::*;
 
 use crate::chat_id::ChatId;
 
@@ -285,6 +289,62 @@ pub enum ScriptRuleConstraint {
     TurnProfile,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DenialCause {
+    WorkspaceDisabled,
+    ExecutorLimit,
+    TurnProfile,
+    Rule,
+}
+
+impl DenialCause {
+    pub fn from_constraint(constraint: Option<ScriptRuleConstraint>) -> Self {
+        match constraint {
+            Some(ScriptRuleConstraint::WorkspaceDisabled) => Self::WorkspaceDisabled,
+            Some(ScriptRuleConstraint::ExecutorLimit) => Self::ExecutorLimit,
+            Some(ScriptRuleConstraint::TurnProfile) => Self::TurnProfile,
+            None => Self::Rule,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::WorkspaceDisabled => "workspace-disabled",
+            Self::ExecutorLimit => "executor-limit",
+            Self::TurnProfile => "turn-profile",
+            Self::Rule => "rule",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "workspace-disabled" => Some(Self::WorkspaceDisabled),
+            "executor-limit" => Some(Self::ExecutorLimit),
+            "turn-profile" => Some(Self::TurnProfile),
+            "rule" => Some(Self::Rule),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScriptActivityPhase {
+    Queued,
+    Running,
+    Waiting,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScriptActivity {
+    pub request_view_id: String,
+    pub request_ordinal: u64,
+    pub tool_id: String,
+    pub phase: ScriptActivityPhase,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectiveScriptRule {
@@ -377,6 +437,26 @@ pub fn required_script_permission(
         .unwrap_or(ScriptPermissionValue::Deny)
 }
 
+pub fn script_policy_denial_cause(
+    policy: &EffectiveScriptPolicy,
+    keys: &[ScriptPermissionKey],
+) -> Option<DenialCause> {
+    if required_script_permission(policy, keys) != ScriptPermissionValue::Deny {
+        return None;
+    }
+    let cause = ScriptPermissionKey::ALL
+        .into_iter()
+        .filter(|key| keys.contains(key))
+        .find_map(|key| match policy.get(&key) {
+            Some(rule) if rule.value == ScriptPermissionValue::Deny => {
+                Some(DenialCause::from_constraint(rule.constraint))
+            }
+            None => Some(DenialCause::Rule),
+            _ => None,
+        });
+    Some(cause.unwrap_or(DenialCause::Rule))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetChatScriptPermissionsRequest {
@@ -425,6 +505,8 @@ pub struct PendingScriptApproval {
     pub allows_session: bool,
     pub expires_at: String,
     pub operation: ScriptApprovalPresentation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -445,6 +527,7 @@ pub struct ChatScriptPolicySnapshot {
     pub effective: EffectiveScriptPolicy,
     pub approval: Option<PendingScriptApproval>,
     pub session_grants: Vec<ScriptSessionGrant>,
+    pub activities: Vec<ScriptActivity>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

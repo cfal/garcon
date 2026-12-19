@@ -296,6 +296,25 @@ pub struct CreateWorkflowScheduleRequest {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewWorkflowScheduleUpdateRequest {
+    pub id: String,
+    pub expected_revision: JsSafeU64,
+    pub expected_workflow_revision: u32,
+    pub config: WorkflowScheduleConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateWorkflowScheduleRequest {
+    pub id: String,
+    pub expected_revision: JsSafeU64,
+    pub expected_workflow_revision: u32,
+    pub config: WorkflowScheduleConfig,
+    pub config_digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PublishedWorkflowScheduledPromptTarget {
     pub definition_id: String,
     pub revision: u32,
@@ -920,6 +939,130 @@ mod tests {
         let mut extra = config;
         extra["approvedBy"] = json!("invented");
         assert!(serde_json::from_value::<WorkflowScheduleConfig>(extra).is_err());
+    }
+
+    #[test]
+    fn workflow_schedule_update_requests_round_trip_with_exact_fields() {
+        let config = json!({
+            "definitionId": "synthetic", "revision": 2,
+            "target": {"executorId": "local", "agentId": "codex", "projectPath": "/synthetic"},
+            "inputs": {"topic": "synthetic"}, "budget": {"maxLaunches": 1},
+            "schedule": {"type": "once", "runAtUtc": "2030-01-01T09:00:00.000Z"}, "maxFirings": 1
+        });
+        let preview = json!({
+            "id": "synthetic-schedule",
+            "expectedRevision": 7,
+            "expectedWorkflowRevision": 1,
+            "config": config.clone()
+        });
+        let parsed: PreviewWorkflowScheduleUpdateRequest =
+            serde_json::from_value(preview.clone()).unwrap();
+        assert_eq!(parsed.id, "synthetic-schedule");
+        assert_eq!(parsed.expected_revision, JsSafeU64::new(7).unwrap());
+        assert_eq!(parsed.expected_workflow_revision, 1);
+        assert_eq!(parsed.config.definition_id, "synthetic");
+        assert_eq!(parsed.config.revision, 2);
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), preview);
+
+        let update = json!({
+            "id": "synthetic-schedule",
+            "expectedRevision": 7,
+            "expectedWorkflowRevision": 1,
+            "config": config,
+            "configDigest": "sha256:synthetic-config"
+        });
+        let parsed: UpdateWorkflowScheduleRequest = serde_json::from_value(update.clone()).unwrap();
+        assert_eq!(parsed.config_digest, "sha256:synthetic-config");
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), update);
+    }
+
+    #[test]
+    fn workflow_schedule_update_requests_refuse_unknown_and_malformed_fields() {
+        let config = json!({
+            "definitionId": "synthetic", "revision": 2,
+            "target": {"executorId": "local", "agentId": "codex", "projectPath": "/synthetic"},
+            "inputs": {"topic": "synthetic"}, "budget": {"maxLaunches": 1},
+            "schedule": {"type": "once", "runAtUtc": "2030-01-01T09:00:00.000Z"}, "maxFirings": 1
+        });
+        let preview = json!({
+            "id": "synthetic-schedule",
+            "expectedRevision": 7,
+            "expectedWorkflowRevision": 1,
+            "config": config.clone()
+        });
+        let update = json!({
+            "id": "synthetic-schedule",
+            "expectedRevision": 7,
+            "expectedWorkflowRevision": 1,
+            "config": config.clone(),
+            "configDigest": "sha256:synthetic-config"
+        });
+        for (field, value) in [
+            ("id", json!(7)),
+            ("id", json!(null)),
+            ("expectedRevision", json!(-1)),
+            ("expectedRevision", json!(1.5)),
+            ("expectedRevision", json!(9_007_199_254_740_992_u64)),
+            ("expectedRevision", json!("7")),
+            ("expectedWorkflowRevision", json!(-1)),
+            ("expectedWorkflowRevision", json!(u32::MAX as u64 + 1)),
+            ("expectedWorkflowRevision", json!("1")),
+        ] {
+            let mut request = preview.clone();
+            request[field] = value.clone();
+            assert!(
+                serde_json::from_value::<PreviewWorkflowScheduleUpdateRequest>(request).is_err(),
+                "{field} {value}"
+            );
+            let mut request = update.clone();
+            request[field] = value;
+            assert!(
+                serde_json::from_value::<UpdateWorkflowScheduleRequest>(request).is_err(),
+                "{field}"
+            );
+        }
+        for field in [
+            "id",
+            "expectedRevision",
+            "expectedWorkflowRevision",
+            "config",
+        ] {
+            let mut request = preview.clone();
+            assert!(request.as_object_mut().unwrap().remove(field).is_some());
+            assert!(
+                serde_json::from_value::<PreviewWorkflowScheduleUpdateRequest>(request).is_err()
+            );
+            let mut request = update.clone();
+            assert!(request.as_object_mut().unwrap().remove(field).is_some());
+            assert!(serde_json::from_value::<UpdateWorkflowScheduleRequest>(request).is_err());
+        }
+        let mut missing_digest = update.clone();
+        assert!(
+            missing_digest
+                .as_object_mut()
+                .unwrap()
+                .remove("configDigest")
+                .is_some()
+        );
+        assert!(serde_json::from_value::<UpdateWorkflowScheduleRequest>(missing_digest).is_err());
+        let mut preview_with_digest = preview.clone();
+        preview_with_digest["configDigest"] = json!("sha256:synthetic-config");
+        assert!(
+            serde_json::from_value::<PreviewWorkflowScheduleUpdateRequest>(preview_with_digest)
+                .is_err()
+        );
+        let mut update_with_extra = update.clone();
+        update_with_extra["approvedBy"] = json!("invented");
+        assert!(
+            serde_json::from_value::<UpdateWorkflowScheduleRequest>(update_with_extra).is_err()
+        );
+        let mut hidden_config = config;
+        hidden_config["approvedBy"] = json!("invented");
+        let mut preview_hidden = preview;
+        preview_hidden["config"] = hidden_config;
+        assert!(
+            serde_json::from_value::<PreviewWorkflowScheduleUpdateRequest>(preview_hidden).is_err()
+        );
     }
 
     #[test]

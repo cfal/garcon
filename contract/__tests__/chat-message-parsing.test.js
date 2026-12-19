@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { AssistantMessage, BashToolUseMessage, ErrorMessage, parseChatMessage, parseChatMessages } from '../chat-types.js';
+import {
+  AssistantMessage, BashToolUseMessage, ErrorMessage, GarconScriptToolUseMessage,
+  GarconScriptUpdateMessage, ToolResultMessage, TranscriptNoticeMessage, isGarconScriptResultContent,
+  parseChatMessage, parseChatMessages, parseGarconScriptResultContent,
+} from '../chat-types.js';
 import { parseTranscriptMessage } from '../chat-view.js';
+import { parseTranscriptNoticeDetail } from '../transcript-notice-details.js';
 import { parseServerWsMessage } from '../ws-events.js';
 
 const timestamp = '2026-01-01T00:00:00.000Z';
@@ -61,4 +66,130 @@ describe('unsupported chat message types', () => {
       ]);
     },
   );
+});
+
+describe('Garcon Script message contracts', () => {
+  const view = '3502b645-222b-49d2-ac39-1c91f9fb1174';
+  const toolId = `garcon-script:${view}`;
+
+  it('round-trips script tool use source variants and rejects malformed sources', () => {
+    for (const source of [
+      { code: 'return 1\n' },
+      { unavailable: 'redacted' },
+      { unavailable: 'unavailable' },
+      { unavailable: 'rejected' },
+      { unavailable: 'rejected', code: 'MIXED_SCRIPT_COMMANDS' },
+    ]) {
+      for (const kind of ['ordinary', 'signal']) {
+        const message = new GarconScriptToolUseMessage(timestamp, toolId, source, kind);
+        expect(parseChatMessage(JSON.parse(JSON.stringify(message)))).toEqual(message);
+      }
+    }
+    for (const source of [
+      null, {}, { code: 1 }, { code: 'x', extra: true },
+      { unavailable: 'redacted', code: 'INVALID_SCRIPT_FRAME' },
+      { unavailable: 'rejected', code: 'NOT_A_FRAME_CODE' },
+      { unavailable: 'rejected', code: null },
+      { unavailable: 'rejected', extra: true },
+      { unavailable: 'other' },
+    ]) {
+      expect(parseChatMessage({ type: 'garcon-script-tool-use', timestamp, toolId, source, kind: 'ordinary' })).toBeNull();
+    }
+    expect(parseChatMessage({
+      type: 'garcon-script-tool-use', timestamp, toolId: 'other', source: { code: 'x' }, kind: 'ordinary',
+    })).toBeNull();
+    expect(parseChatMessage({
+      type: 'garcon-script-tool-use', timestamp, toolId, source: { code: 'x' }, kind: 'other',
+    })).toBeNull();
+  });
+
+  it('round-trips script updates and rejects malformed counts, enums, and extra fields', () => {
+    const message = new GarconScriptUpdateMessage(timestamp, toolId, 'child:1', 'child', 'unknown', 2,
+      view, 4, 'CHILD_RESULT_UNAVAILABLE');
+    const wire = JSON.parse(JSON.stringify(message));
+    expect(parseChatMessage(wire)).toEqual(message);
+    const ok = new GarconScriptUpdateMessage(timestamp, toolId, 'watch:0', 'watch', 'ok', 0, view, 4);
+    expect(parseChatMessage(JSON.parse(JSON.stringify(ok)))).toEqual(ok);
+    for (const invalid of [
+      { ...wire, count: -1 }, { ...wire, count: 1.5 }, { ...wire, kind: 'parent' },
+      { ...wire, status: 'done' }, { ...wire, requestOrdinal: 0 }, { ...wire, requestViewId: 'view' },
+      { ...wire, updateId: 'bad id' }, { ...wire, timestamp: 1 }, { ...wire, toolId: null },
+      { ...wire, extra: true }, { ...ok, code: 'SYNTAX' }, { ...wire, code: null },
+    ]) {
+      expect(parseChatMessage(invalid)).toBeNull();
+    }
+  });
+
+  it('validates reserved script result content strictly through tool results', () => {
+    const content = {
+      type: 'garcon-script-result', requestViewId: view, requestOrdinal: 4,
+      status: 'error', returnKind: 'silent', effectCount: 2, code: 'SYNTAX', line: 3,
+      denialCause: 'executor-limit', executorId: 'local',
+    };
+    expect(parseGarconScriptResultContent(content)).toEqual(content);
+    expect(isGarconScriptResultContent(content)).toBe(true);
+    const message = new ToolResultMessage(timestamp, toolId, content, true);
+    expect(parseChatMessage(JSON.parse(JSON.stringify(message)))).toEqual(message);
+    const unknown = { ...content, status: 'unknown', denialCause: undefined };
+    delete unknown.denialCause;
+    expect(parseGarconScriptResultContent(unknown)).toEqual(unknown);
+    const okContent = {
+      type: 'garcon-script-result', requestViewId: view, requestOrdinal: 4,
+      status: 'ok', returnKind: 'value', effectCount: 0,
+    };
+    expect(parseGarconScriptResultContent(okContent)).toEqual(okContent);
+    expect(parseChatMessage({
+      type: 'tool-result', timestamp, toolId, isError: false, content: okContent,
+    })).toEqual(new ToolResultMessage(timestamp, toolId, okContent, false));
+    for (const invalid of [
+      { ...okContent, requestOrdinal: 0 }, { ...okContent, effectCount: -1 },
+      { ...okContent, status: 'accepted' }, { ...okContent, returnKind: 'silent2' },
+      { ...okContent, code: 'SYNTAX' }, { ...okContent, denialCause: 'rule' },
+      { ...okContent, denialCause: 'other' }, { ...okContent, extra: true },
+      { ...okContent, executorId: null }, { ...content, code: 'bad code' },
+      { ...content, line: 0 }, { ...okContent, denialCause: 'workspace-disabled' },
+    ]) {
+      expect(parseGarconScriptResultContent(invalid)).toBeNull();
+    }
+    expect(parseChatMessage({
+      type: 'tool-result', timestamp, toolId, isError: false, content,
+    })).toBeNull();
+    expect(parseChatMessage({
+      type: 'tool-result', timestamp, toolId, isError: true, content: okContent,
+    })).toBeNull();
+    expect(parseChatMessage({
+      type: 'tool-result', timestamp, toolId, isError: true, content: { type: 'garcon-script-result' },
+    })).toBeNull();
+    const historical = { ...okContent, returnKind: 'historical' };
+    expect(parseGarconScriptResultContent(historical)).toEqual(historical);
+    expect(parseChatMessage({
+      type: 'tool-result', timestamp, toolId, isError: false, content: historical,
+    })).toEqual(new ToolResultMessage(timestamp, toolId, historical, false));
+    for (const invalidToolId of ['ordinary-tool', 'garcon-script:', 'garcon-script:bad id']) {
+      expect(parseChatMessage({
+        type: 'tool-result', timestamp, toolId: invalidToolId, content: okContent, isError: false,
+      })).toBeNull();
+    }
+    for (const isError of [true, 'false', 'true', 0, 1, null, undefined]) {
+      expect(parseChatMessage({
+        type: 'tool-result', timestamp, toolId, content: okContent, ...(isError === undefined ? {} : { isError }),
+      })).toBeNull();
+    }
+    for (const isError of [false, 'true', 0, 1, null, undefined]) {
+      expect(parseChatMessage({
+        type: 'tool-result', timestamp, toolId, content, ...(isError === undefined ? {} : { isError }),
+      })).toBeNull();
+    }
+  });
+
+  it('drops removed public script outcome notice details', () => {
+    const detail = {
+      type: 'script-outcome', requestViewId: view, requestOrdinal: 4, status: 'error',
+      code: 'SYNTAX', line: 3, effectCount: 0,
+    };
+    expect(parseTranscriptNoticeDetail(detail)).toBeNull();
+    expect(parseChatMessage({
+      type: 'transcript-notice', timestamp, content: 'Script failed', detail,
+    })).toEqual(new TranscriptNoticeMessage(timestamp, 'Script failed'));
+  });
 });

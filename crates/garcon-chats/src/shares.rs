@@ -39,6 +39,31 @@ pub fn withhold_execution_context(mut message: Value) -> Value {
                 *cwd = serde_json::json!({"kind":"withheld"});
             }
         }
+        Some("garcon-script-tool-use") => {
+            object.insert(
+                "source".into(),
+                serde_json::json!({"unavailable":"redacted"}),
+            );
+        }
+        Some("tool-result") => {
+            if let Some(content) = object.get_mut("content").and_then(Value::as_object_mut)
+                && content.get("type").and_then(Value::as_str) == Some("garcon-script-result")
+            {
+                content.remove("executorId");
+            }
+        }
+        Some("permission-request") => {
+            if let Some(tool) = object
+                .get_mut("requestedTool")
+                .and_then(Value::as_object_mut)
+                && tool.get("type").and_then(Value::as_str) == Some("garcon-script-tool-use")
+            {
+                tool.insert(
+                    "source".into(),
+                    serde_json::json!({"unavailable":"redacted"}),
+                );
+            }
+        }
         _ => (),
     }
     message
@@ -167,4 +192,63 @@ fn check_cancelled(stop: &CancellationToken) -> Result<(), TaskFailure> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn withholding_redacts_presented_script_evidence() {
+        let tool = withhold_execution_context(json!({
+            "type": "garcon-script-tool-use",
+            "timestamp": "2026-11-28T09:00:00.000Z",
+            "toolId": "garcon-script:41a9eae5-d032-4acd-97d9-411408afc8ae",
+            "source": {"code": "return private_value"},
+            "kind": "ordinary"
+        }));
+        assert_eq!(tool["source"], json!({"unavailable":"redacted"}));
+        let result = withhold_execution_context(json!({
+            "type": "tool-result",
+            "timestamp": "2026-11-28T09:00:00.000Z",
+            "toolId": "garcon-script:41a9eae5-d032-4acd-97d9-411408afc8ae",
+            "content": {
+                "type": "garcon-script-result",
+                "requestViewId": "41a9eae5-d032-4acd-97d9-411408afc8ae",
+                "requestOrdinal": 2,
+                "status": "error",
+                "returnKind": "silent",
+                "effectCount": 0,
+                "code": "SYNTAX",
+                "denialCause": "executor-limit",
+                "executorId": "remote-1"
+            },
+            "isError": true
+        }));
+        assert!(result["content"].get("executorId").is_none());
+        assert_eq!(result["content"]["code"], "SYNTAX");
+        let permission = withhold_execution_context(json!({
+            "type": "permission-request",
+            "timestamp": "2026-11-28T09:00:00.000Z",
+            "permissionOccurrenceId": "occurrence",
+            "requestedTool": {
+                "type": "garcon-script-tool-use",
+                "timestamp": "2026-11-28T09:00:00.000Z",
+                "toolId": "garcon-script:41a9eae5-d032-4acd-97d9-411408afc8ae",
+                "source": {"code": "return private_value"},
+                "kind": "ordinary"
+            }
+        }));
+        assert_eq!(
+            permission["requestedTool"]["source"],
+            json!({"unavailable":"redacted"})
+        );
+        let ordinary = withhold_execution_context(json!({
+            "type": "transcript-notice",
+            "timestamp": "t",
+            "content": "kept"
+        }));
+        assert_eq!(ordinary["content"], "kept");
+    }
 }

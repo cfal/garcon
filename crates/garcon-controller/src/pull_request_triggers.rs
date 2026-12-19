@@ -5,7 +5,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::subscription::Subscription;
+use garcon_base::{reference_retention::ReferenceLease, subscription::Subscription};
 use garcon_contract::{
     error_codes::ErrorCode,
     pull_request_reviews::PullRequestReviewPost,
@@ -29,7 +29,7 @@ use garcon_pull_request_reviews::{
 use garcon_stores::{
     error::StoreResult,
     pull_request_reviews::{
-        database::{NormalPayload, ReviewDb},
+        database::{NormalPayload, ReviewDb, ReviewPermit},
         errors::{review_conflict, review_storage_unavailable},
         store::PullRequestReviewStore,
         trigger_policy::{
@@ -208,6 +208,43 @@ impl PullRequestTriggers {
     fn grant_actor_current(&self, grant: &PullRequestTriggerGrant) -> bool {
         self.authority
             .is_current(&grant.actor, grant.credential_revision)
+    }
+
+    async fn retain_replacement_definition_head(
+        &self,
+        previous: Option<&PullRequestTriggerGrant>,
+        config: &PullRequestTriggerConfig,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Option<ReferenceLease>> {
+        if previous.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(
+            self.workflows()?
+                .retain_definition_head(config.definition_id.clone(), config.revision, signal)
+                .await?,
+        ))
+    }
+
+    async fn settle_trigger_enable(
+        access: &ReviewRequest,
+        permit: ReviewPermit,
+        write: impl FnOnce(&PullRequestReviewStore) -> StoreResult<PullRequestTriggerView>
+        + Send
+        + 'static,
+        definition_head: Option<ReferenceLease>,
+        committed: impl FnOnce() + 'static,
+    ) -> ExecutorResult<PullRequestTriggerView> {
+        access
+            .workspace_write(async move {
+                let result = permit.write(write)?.await;
+                if result.is_ok() {
+                    committed();
+                }
+                drop(definition_head);
+                result.map_err(Into::into)
+            })
+            .await
     }
 
     async fn revoke_drifted_grant(
@@ -422,6 +459,13 @@ impl PullRequestTriggerRoutes for PullRequestTriggers {
         if previous.as_ref().is_some_and(|grant| grant.enabled) {
             return Err(review_conflict("Pause the current grant before replacing it.").into());
         }
+        let definition_head = self
+            .retain_replacement_definition_head(
+                previous.as_ref().map(|trigger| &trigger.grant),
+                &input.config,
+                access.signal(),
+            )
+            .await?;
         let reviews = self.reviews()?;
         let db = reviews.workflow_trigger_database()?;
         let permit = db
@@ -437,15 +481,18 @@ impl PullRequestTriggerRoutes for PullRequestTriggers {
             credential_revision: approver.credential_revision,
             posting_actor: preview.posting_actor,
         };
-        let view = permit
-            .write(move |store| {
+        Self::settle_trigger_enable(
+            access,
+            permit,
+            move |store| {
                 let trigger =
                     store.enable_pull_request_trigger(grant, input.expected_generation)?;
                 store.require_pull_request_trigger_view(&trigger.id)
-            })?
-            .await?;
-        reviews.request_workflow_baseline(&connection);
-        Ok(view)
+            },
+            definition_head,
+            move || reviews.request_workflow_baseline(&connection),
+        )
+        .await
     }
 
     async fn pause(

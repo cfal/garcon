@@ -10,7 +10,6 @@
 	import { page } from '$app/state';
 	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
 	import Sidebar from '../sidebar/Sidebar.svelte';
-	import WorkflowSidebarSection from '../workflows/WorkflowSidebarSection.svelte';
 	import ResizeHandle from './ResizeHandle.svelte';
 	import BottomTabBar from '$lib/components/workspace/BottomTabBar.svelte';
 	import WorkspaceRoot from '$lib/components/workspace/WorkspaceRoot.svelte';
@@ -41,6 +40,7 @@
 		getNotifications,
 		getSidebarSearch,
 		getWorkspaceCoordinator,
+		getWorkflowWorkspace,
 		setChatDrafts,
 		setNewChatPromptDrafts,
 	} from '$lib/context';
@@ -62,9 +62,11 @@
 		SearchResultSelection,
 	} from '$lib/sidebar/search/search-result-navigation-controller.js';
 	import { createAppShellSidebarOrder } from './app-shell-sidebar-order';
+	import { AppShellSidebarWorkflows } from './app-shell-sidebar-workflows.svelte.js';
 	import { createAppShellMobileDrawer } from './app-shell-mobile-drawer.js';
 	import SidebarDisplayDialog from '../sidebar/SidebarDisplayDialog.svelte';
-	import type { WorkspaceWindowEdge } from '$lib/workspace/surface-types.js';
+	import { workflowRunSurface, type WorkspaceWindowEdge } from '$lib/workspace/surface-types.js';
+	import { windowNodeById } from '$lib/workspace/window-tree';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 	import { NewChatPromptDraftStore } from '$lib/chat/new-chat/new-chat-prompt-draft.js';
@@ -81,6 +83,7 @@
 	const notifications = getNotifications();
 	const sidebarSearch = getSidebarSearch();
 	const workspace = getWorkspaceCoordinator();
+	const workflows = getWorkflowWorkspace();
 	const hoverCapability = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
 	const chatDrafts = new ChatDraftStore();
 	setChatDrafts(chatDrafts);
@@ -92,7 +95,15 @@
 	let sidebarDisplayOpen = $state(false);
 	let sidebarDisplayReturnFocus = $state<(() => void) | undefined>();
 	const sidebarOrder = createAppShellSidebarOrder();
-	const displayedSidebarChatIds = $derived(sidebarOrder.projection.rowModel.visibleChatIds);
+	const sidebarWorkflows = new AppShellSidebarWorkflows({
+		getChatProjection: () => sidebarOrder.projection.rowModel,
+		getSelectedRunId: activeWorkflowRunId,
+		openRun: openWorkflowRun,
+		openChat: openSidebarChat,
+		openLibrary: () => void openWorkflows(),
+	});
+	const sidebarProjection = $derived(sidebarWorkflows.projection);
+	const displayedSidebarChatIds = $derived(sidebarProjection.rowModel.visibleChatIds);
 	const mobileDrawer = createAppShellMobileDrawer(handleChatSelect);
 	const archiveUndo = new ArchiveUndoController(sessions, notifications);
 	$effect(() => archiveUndo.reconcile());
@@ -294,6 +305,10 @@
 		return untrack(() => wsConnectionNotifications.observe(status));
 	});
 
+	$effect(() => {
+		sidebarWorkflows.reconcile();
+	});
+
 	onMount(() => {
 		void sessions.refreshChats();
 	});
@@ -301,6 +316,33 @@
 	function handleChatSelect(chatId: string, drawerSelection?: DrawerComposerSelection): void {
 		cancelSearchResultNavigation();
 		void chatNavigation.showChatInCurrentWindow(chatId, { navigate: true, drawerSelection });
+	}
+
+	function activeWorkflowRunId(): string | null {
+		const snapshot = workspace.layout.snapshot;
+		const activeSurfaceId = workspace.isMobile
+			? snapshot.mobileActiveSurfaceId
+			: windowNodeById(snapshot.desktopRoot, workspace.currentWindowId)?.tabs.activeId;
+		const surface = activeSurfaceId ? snapshot.surfaces[activeSurfaceId] : null;
+		return surface?.type === 'workflow-run' ? surface.runId : null;
+	}
+
+	function openSidebarChat(chatId: string): void {
+		if (isMobile) mobileDrawer.selectChat(chatId);
+		else handleChatSelect(chatId);
+	}
+
+	function openWorkflowRun(runId: string): void {
+		const generation = workflows.sidebar.generation;
+		void (async () => {
+			if (isMobile) {
+				mobileDrawer.close();
+				await tick();
+			}
+			if (workflows.sidebar.generation !== generation) return;
+			workflows.openRun(runId);
+			await workspace.openWorkflowSurface(workflowRunSurface(runId));
+		})().catch(reportWorkspaceOpenError);
 	}
 
 	function cancelSearchResultNavigation(): void {
@@ -362,7 +404,7 @@
 		const targetId = resolveAdjacentChatId({
 			selectedChatId: sessions.selectedChatId,
 			displayedChatIds: sidebarMounted ? displayedSidebarChatIds : null,
-			displayedRows: sidebarMounted ? sidebarOrder.projection.rowModel.rows : undefined,
+			displayedRows: sidebarMounted ? sidebarProjection.rowModel.rows : undefined,
 			fallbackOrder: sessions.order,
 			offset,
 		});
@@ -585,6 +627,7 @@
 		onShowScheduledPrompts: () => appShell.openScheduledPrompts(),
 		onShowPreambles: () => appShell.openPreambles(),
 		onShowSnippets: () => appShell.openSnippets(),
+		onShowWorkflows: () => void openWorkflows(),
 		onShowUsage: () => void handleShowUsage(),
 		onShowSettings: () => appShell.openSettings(),
 	} satisfies Partial<ComponentProps<typeof Sidebar>>;
@@ -593,7 +636,8 @@
 {#snippet sidebarContent(isMobile: boolean, onChatSelect: (chatId: string) => void)}
 	<Sidebar
 		actionsHidden={!isMobile && desktopChatListHidden}
-		projection={sidebarOrder.projection}
+		projection={sidebarProjection}
+		workflowControls={sidebarWorkflows.controls}
 		reorder={sidebarOrder}
 		onShowDisplay={(returnFocus) => {
 			sidebarDisplayReturnFocus = returnFocus;
@@ -608,11 +652,7 @@
 		{...sidebarActions}
 		onOpenChatInNewWindow={isMobile ? undefined : handleOpenChatInNewWindow}
 		{newWindowEdges}
-		footer={workflowSidebarFooter}
 	/>
-{/snippet}
-{#snippet workflowSidebarFooter()}
-	<WorkflowSidebarSection onopenlibrary={() => void openWorkflows()} />
 {/snippet}
 {#if sidebarDisplayOpen}
 	<SidebarDisplayDialog

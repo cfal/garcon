@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{future::Future, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::errors::abort_error;
@@ -198,14 +198,26 @@ impl ReviewRequest {
         Ok(())
     }
 
+    pub async fn workspace_write<T: 'static>(
+        &self,
+        work: impl Future<Output = ExecutorResult<T>> + 'static,
+    ) -> ExecutorResult<T> {
+        self.context.workspace_write(work).await
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn testing() -> Self {
         Self {
             signal: CancellationToken::new(),
-            context: Rc::new(HttpRouteContext::new(
-                Some(crate::http_route_types::ServerPrincipal::Local),
-                ([127, 0, 0, 1], 0).into(),
-            )),
+            context: Rc::new(
+                HttpRouteContext::new(
+                    Some(crate::http_route_types::ServerPrincipal::Local),
+                    ([127, 0, 0, 1], 0).into(),
+                )
+                .with_workspace_writes(Some(
+                    crate::http_route_types::WorkspaceWriteFence::default(),
+                )),
+            ),
             mutation: true,
         }
     }

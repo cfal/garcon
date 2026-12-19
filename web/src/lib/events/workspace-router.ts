@@ -8,6 +8,7 @@ import type { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-st
 import type { SnippetsStore } from '$lib/snippets/snippets-store.svelte.js';
 import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
 import type { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub.js';
+import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 import type { WsPushEvents } from '$lib/ws/connection.svelte.js';
 
 interface WorkspaceEventTargets {
@@ -21,6 +22,7 @@ interface WorkspaceEventTargets {
 	scheduledPrompts: Pick<ScheduledPromptsStore, 'refreshIfLoaded'>;
 	snippets: Pick<SnippetsStore, 'refreshIfLoaded'>;
 	ticketsInvalidations: Pick<TicketsInvalidationHub, 'publish'>;
+	workflows: Pick<WorkflowWorkspace, 'invalidate'>;
 }
 
 export function subscribeWorkspaceEvents(
@@ -52,6 +54,9 @@ export function subscribeWorkspaceEvents(
 		ws.onMessageType('snippets-invalidated', () => void targets.snippets.refreshIfLoaded()),
 		ws.onMessageType('tickets-invalidated', ({ revision }) =>
 			targets.ticketsInvalidations.publish({ kind: 'collection', revision }),
+		),
+		ws.onMessageType('workflows-invalidated', ({ revision }) =>
+			targets.workflows.invalidate(revision),
 		),
 	];
 	return () => {

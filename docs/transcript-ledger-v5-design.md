@@ -931,7 +931,7 @@ by reload, continuation/fork seeding, and adoption.
 | Kind | Writer | Rendered |
 | --- | --- | --- |
 | `user-input` | core | yes |
-| `notice` | core, including `add-row`, chat-ID discovery, and accepted producer advisories | yes, except the ledger-private chat-ID request row |
+| `notice` | core, including `add-row`, chat-ID discovery, script evidence, and accepted producer advisories | yes, except the ledger-private chat-ID request row |
 | `agent-switch` | core | yes |
 | `permission-resolved` | core | specialized |
 | `provider-row` | integration | yes |
@@ -977,7 +977,8 @@ Kind semantics:
   do not enter search, preview, model context, resend, carryover, or fork seeds. Rendered
   `TranscriptNoticeMessage` and `ErrorMessage` instances own
   their optional top-level `title`; a rendered CLI row's detail is only the
-  `{type: 'cli-row'}` provenance marker.
+  `{type: 'cli-row'}` provenance marker. Garcon Script request, outcome and
+  update evidence uses the private typed notices in 3.3.2.
   A preamble application uses the fixed message `Preambles applied` and exact
   public detail `{type: 'preamble-application', preambles: [{id, title}, ...]}`.
   The ID/title pairs are immutable snapshots; no body, scope, path, catalog
@@ -1060,6 +1061,69 @@ The ledger-private detail
 idempotency and rendering metadata. Presentation maps its title to the shared
 message's top-level `title` and exposes only `{type: 'cli-row'}` as provenance;
 private submission and presentation fields never cross the ledger boundary.
+
+### 3.3.2 Garcon Script rows
+
+A committed assistant script frame becomes one ledger-private `script-request`
+notice in the same batch, with surrounding prose retained on the cleaned
+assistant row. The controller allocates a UUID `invocationId` once at
+publication or import and records the committed notice row's ordinal as
+`requestOrdinal`. Provider-supplied script tool identities, result tags,
+updates and nested script permission tools are rejected at publication and
+import trust boundaries. A Markdown example stays ordinary assistant text.
+
+The private detail is `{type: 'script-request', invocationId, source, kind}`.
+`kind` is `ordinary` or `signal`. The validated `source` arm is `{code}` with
+at most 65,536 UTF-8 bytes. Malformed, mixed, empty or oversized frames store
+`{unavailable: 'rejected', code?}` with the parser's `INVALID_SCRIPT_FRAME`,
+`MIXED_SCRIPT_COMMANDS` or `SCRIPT_TOO_LARGE` code and never retain the raw
+frame. Legacy source-free rows parse as `{type: 'script-request'}` and project
+with `{unavailable: 'unavailable'}`.
+
+Each live completion appends one `script-outcome` notice with `invocationId`,
+`requestViewId`, `requestOrdinal`, `status`, `returnKind`, `effectCount`, and
+optional bounded `code`, `line`, `denialCause` and `executorId`. `status` is
+`ok`, `error` or `unknown`. `returnKind` is `silent`, `value` or `none`, and
+older rows without `returnKind` project as `historical`. `denialCause` appears
+only on a proven policy denial and is one of `workspace-disabled`,
+`executor-limit`, `turn-profile` or `rule`. A request refused before execution
+commits one guarded error outcome with `code: 'PERMISSION_DENIED'`, the proven
+cause and no executor ID, without executing script code or dispatching a
+provider turn. Child and watch completions append distinct `script-update`
+notices with `invocationId`, `requestViewId`, `requestOrdinal`, stable
+`updateId` (`child:<call index>` or `watch:<call index>`), `kind` (`child` or
+`watch`), `status`, `count` and optional `code`. Updates attach to the command
+as secondary information and never form another completion or enter action
+counts.
+
+Imported native control echoes become `script-outcome` or `script-update`
+notices marked `nativeResultInput: true`. They preserve native activity
+evidence and never execute imported code, create a second terminal, append a
+duplicate completion or dispatch control input. Local updates carry no such
+marker and never advance native activity. Hot, sealed and legacy activity
+watermarks treat both notice types alike. Native reload reconstructs an
+assistant script frame as a `script-request` with a fresh invocation ID. A
+reconstructed request without a provable result has no paired outcome. No
+history rewrite, automatic retry or synthesized user input occurs.
+
+Presentation projects these typed details before the private-marker filter into
+`garcon-script-tool-use`, `tool-result` carrying `garcon-script-result`
+content, and `garcon-script-update` messages. `toolId` is
+`garcon-script:<invocationId>` for current rows and
+`garcon-script:legacy:<requestViewId>:<requestOrdinal>` for legacy rows.
+Requests are `tool-calls` entries, and outcomes and updates are `tool-results`
+entries. Projection is read-only.
+
+`PresentationAudience` defaults to `Redacted`. Redacted projection replaces
+every script source with `{unavailable: 'redacted'}` and omits `executorId`,
+including nested script permission request tools. Only authenticated
+interactive browser reads, live broadcasts, reload and reconnect replay use
+`InteractiveBrowser` projection. Private CLI, delegated CLI, read-window,
+shares, exports, handoff artifacts, previews and search use redacted
+projection or omit script evidence. Search omits all three script message
+forms. Seed tool summaries use the fixed `Garcon Script` text. Preview selects
+conversational rows only. Shares apply `withhold_execution_context` again to
+already presented messages.
 
 ### 3.4 Session authority and the content-start boundary
 
@@ -2253,9 +2317,10 @@ model context, carryover, or export.
 
 - **Rendering** shows conversational rows, public notices, provider errors,
   and specialized permission rows; the ledger-private chat-ID request notice
-  is filtered at this shared server boundary. Turn state derives from
-  `run-ended` rows and live execution state. Late content renders in observed
-  order.
+  is filtered at this shared server boundary. Typed Garcon Script notices
+  render as the shared script messages with the audience redaction in 3.3.2.
+  Turn state derives from `run-ended` rows and live execution state. Late
+  content renders in observed order.
 - **Search** indexes conversational content only, keyed
   `(chatId, transcriptViewId, ordinal)` with an appended-through
   watermark; normal appends index only the suffix; nothing is ever
@@ -2277,9 +2342,11 @@ model context, carryover, or export.
   most the 10,000 newest matching FTS rows plus one successor probe. A
   successor sets `resultsTruncated`; ranking, clause intersection, result
   counts, and snippets then describe that bounded recent sample rather than an
-  unbounded complete match set.
+  unbounded complete match set. Garcon Script requests, outcomes and updates
+  never enter the index.
 - **Preview** selects the latest conversational row; notices, provider errors,
-  and lifecycle state are separate UI signals, never preview text.
+  and lifecycle state are separate UI signals, never preview text. Garcon
+  Script notices never enter preview text.
   Cold list-cache repair is best effort: after readiness it samples bounded head
   and tail ordinal ranges rather than scanning the full ledger. Oversized tail
   payloads are skipped; an omitted head candidate defers repair unless a readable
@@ -2306,9 +2373,10 @@ model context, carryover, or export.
   is unaffected by reload or deletion of views. Share revocation policy
   is unchanged. Share artifacts withhold execution context the share
   never renders: command output carries a null context and a reported
-  working directory becomes `withheld`. The share index records the
-  renderer revision of each share's artifacts, and a read renders older
-  artifacts again from the stored snapshot before serving them.
+  working directory becomes `withheld`. Script requests carry the redacted
+  source placeholder, and script outcomes omit `executorId`. The share index
+  records the renderer revision of each share's artifacts, and a read renders
+  older artifacts again from the stored snapshot before serving them.
 - **Ordinary user export** captures the current view through one pinned
   watermark and folds raw ledger rows into export entries. It includes
   `user-input`, every rendered `provider-row`, every public `notice`,
@@ -2327,7 +2395,9 @@ model context, carryover, or export.
   `tool-calls`, `tool-results`, `reasoning`, `permissions`, `diagnostics`, and
   `handoffs`. User input, assistant text, compaction summaries, and
   carryover-quarantine disclosures have the non-excludable `conversation`
-  category. Original ordinals are never renumbered. The typed response records
+  category. Garcon Script requests are `tool-calls` entries, and script
+  outcomes and updates are `tool-results` entries. Export folds through the
+  redacted presentation. Original ordinals are never renumbered. The typed response records
   canonical exclusions plus per-category omitted row counts; Markdown carries
   only a compact summary of nonzero omissions. XML omits requested exclusions
   but, when at least one count is positive, emits one compact `<omitted .../>`
@@ -2535,7 +2605,11 @@ It is never automatic and is the sole full-transcript replacement path:
    sources. The projection also preserves the durable carryover
    quarantine and typed preamble-application notices, when present, because
    Reload cannot repair prior loss or discard immutable application title
-   snapshots from earlier bindings. The current-session `session` row (3.4)
+   snapshots from earlier bindings. It preserves typed Garcon Script request,
+   outcome and update notices and remaps outcome and update correlation only
+   when the copied view and invocation ID prove the request copy. Orphan
+   outcomes and updates keep their original view and ordinal. The
+   current-session `session` row (3.4)
    is placed at the staging view's `content_start_ordinal`, so the reloaded
    view still knows its bound native session. All other sessions, `run-ended`
    rows, notices, and permission rows are not carried.
@@ -2621,7 +2695,11 @@ control rather than user conversation and reconstructs a typed disclosure
 notice at its provider timestamp. It applies the same assistant request-marker
 canonicalization and reconstructs the ledger-private request row without
 dispatching control. A marker-only native entry therefore remains hidden
-provider evidence without fabricating an outcome.
+provider evidence without fabricating an outcome. Assistant script frames
+become `script-request` notices with fresh invocation IDs. Echoed script
+result and child control inputs become `script-outcome` and `script-update`
+notices marked `nativeResultInput: true` without dispatching them. A
+reconstructed request without a provable result has no paired outcome.
 Live success and failure notices start from the requesting provider row's
 timestamp and clamp forward to the current provider watermark so asynchronous
 delivery cannot regress it. A manual Reload reconstructs success from the exact
@@ -2636,10 +2714,13 @@ before handing off.
 
 Continuation, fork, and genesis adoption reuse the frozen projection defined
 above: a continuation/fork target's ledger begins with the frozen
-projection of the source's conversational fold, agent-switch boundaries, and
-carryover-quarantine notice at or below the captured watermark — copied into
+projection of the source's conversational fold, agent-switch boundaries,
+carryover-quarantine notice and typed Garcon Script notices at or below the
+captured watermark — copied into
 the target chat's database in bounded transactions under a staging view that
-one transaction promotes (4.2) — followed by a fresh binding.
+one transaction promotes (4.2) — followed by a fresh binding. Proven script
+correlation is remapped to the copied request ordinal, and invocation IDs
+remain stable across the copy.
 Target-chat creation builds the target ledger completely first and registers
 the chat last; startup removes unregistered target directories after the
 registry loads. A native-fidelity fork that

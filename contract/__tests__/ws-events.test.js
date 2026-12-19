@@ -12,6 +12,7 @@ import {
   TranscriptSearchStatusMessage,
 } from '../ws-events.ts';
 import { ChatReloadCancelRequest, parseClientWsMessage } from '../ws-requests.ts';
+import { WorkflowsInvalidatedMessage } from '../ws-revision-invalidations.ts';
 
 it('round-trips every chat activity status and rejects absent or unknown values', () => {
   for (const status of [null, 'working', 'complete', 'error', 'pending-user-action']) {
@@ -140,6 +141,26 @@ describe('parseServerWsMessage preambles-invalidated', () => {
       chatId: 'chat-1',
       revision: 0,
     })).toBeNull();
+  });
+});
+
+describe('parseServerWsMessage workflows-invalidated', () => {
+  it('round-trips only a safe nonnegative revision and rejects extra fields', () => {
+    for (const revision of [0, 3, 9007199254740991]) {
+      const event = new WorkflowsInvalidatedMessage(revision);
+      expect(parseServerWsMessage(JSON.parse(JSON.stringify(event)))).toEqual(event);
+    }
+    for (const invalid of [
+      { type: 'workflows-invalidated', revision: -1 },
+      { type: 'workflows-invalidated', revision: 0.5 },
+      { type: 'workflows-invalidated', revision: '3' },
+      { type: 'workflows-invalidated', revision: 9007199254740992 },
+      { type: 'workflows-invalidated', revision: null },
+      { type: 'workflows-invalidated' },
+      { type: 'workflows-invalidated', revision: 3, body: 'private' },
+    ]) {
+      expect(parseServerWsMessage(invalid)).toBeNull();
+    }
   });
 });
 

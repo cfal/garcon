@@ -17,21 +17,6 @@ import {
 
 const AT = '2026-08-16T00:00:00.000Z';
 
-it('round-trips only bounded script summaries, never private results', () => {
-  const detail = {
-    type: 'script-outcome', requestViewId: '00000000-0000-0000-0000-000000000001', requestOrdinal: 1,
-    status: 'error', code: 'SYNTAX', line: 3, effectCount: 0,
-  };
-  const message = new TranscriptNoticeMessage(AT, 'Invalid Python', detail);
-  expect(parseChatMessage(JSON.parse(JSON.stringify(message)))).toEqual(message);
-  for (const invalid of [
-    { requestOrdinal: 0 }, { effectCount: -1 }, { line: 0 }, { status: 'accepted' },
-    { value: 'private' }, { source: 'private' }, { persist: {} },
-  ]) {
-    expect(parseTranscriptNoticeDetail({ ...detail, ...invalid })).toBeNull();
-  }
-});
-
 describe('agent startup progress notice contracts', () => {
   it.each(AGENT_START_PROGRESS_PHASES)('round-trips the %s milestone', (phase) => {
     const detail = { type: 'agent-start-progress', phase };

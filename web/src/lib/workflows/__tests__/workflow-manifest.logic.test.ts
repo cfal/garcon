@@ -15,7 +15,11 @@ function document(
 	relativePath: string,
 	content: string,
 	overrides: Partial<WorkflowManifestDocument> = {},
-): WorkflowManifestDocument & { content: string } {
+): Omit<WorkflowManifestDocument, 'dirty' | 'loading'> & {
+	dirty: boolean;
+	loading: boolean;
+	content: string;
+} {
 	return {
 		executorId: 'local',
 		canonicalFileRootPath: ROOT,
@@ -235,9 +239,128 @@ describe('workflow manifest Files buffers', () => {
 		],
 	] as const)('refuses to capture over a %s buffer without contacting the executor', async (reason, documents) => {
 		const { manifest, requests } = harness([...documents]);
+		const epoch = manifest.captureEpoch;
 		expect(await manifest.capture()).toBe(false);
 		expect(requests).toHaveLength(0);
 		expect(manifest.failure).toEqual({ kind: 'buffer', reason, path: 'workflow.py' });
 		expect(manifest.captured).toBeNull();
+		expect(manifest.captureEpoch).toBeGreaterThan(epoch);
+	});
+});
+
+describe('workflow manifest capture epoch', () => {
+	it('invalidates captureEpoch on path changes', () => {
+		const { manifest } = harness([]);
+		const initial = manifest.captureEpoch;
+		expect(manifest.addHelper('../escape.py')).toBe('invalid');
+		expect(manifest.addHelper('helpers/a.py')).toBe('duplicate');
+		expect(manifest.captureEpoch).toBe(initial);
+		expect(manifest.addHelper('helpers/c.py')).toBeNull();
+		const added = manifest.captureEpoch;
+		expect(added).toBeGreaterThan(initial);
+		manifest.removeHelper('helpers/missing.py');
+		expect(manifest.captureEpoch).toBe(added);
+		manifest.removeHelper('helpers/c.py');
+		const removed = manifest.captureEpoch;
+		expect(removed).toBeGreaterThan(added);
+		manifest.entry = 'workflow.py';
+		expect(manifest.captureEpoch).toBe(removed);
+		manifest.entry = 'other.py';
+		const entryChanged = manifest.captureEpoch;
+		expect(entryChanged).toBeGreaterThan(removed);
+		const helpers = manifest.helpers;
+		manifest.helpers = helpers;
+		expect(manifest.captureEpoch).toBe(entryChanged);
+		manifest.helpers = [...manifest.helpers, 'helpers/d.py'];
+		expect(manifest.captureEpoch).toBeGreaterThan(entryChanged);
+	});
+
+	it('invalidates captureEpoch on failed and identical recaptures', async () => {
+		let fail = false;
+		const { manifest } = harness([], async (request) => {
+			if (fail) throw new ApiError(409, 'Synthetic conflict', 'FILE_REVISION_CONFLICT');
+			return response(request, { 'workflow.py': 'captured', 'helpers/a.py': 'a', 'helpers/b.py': 'b' });
+		});
+		const initial = manifest.captureEpoch;
+		expect(await manifest.capture()).toBe(true);
+		const first = manifest.captureEpoch;
+		expect(first).toBeGreaterThan(initial);
+		const digest = manifest.captured?.bundleDigest;
+		expect(await manifest.capture()).toBe(true);
+		expect(manifest.captured?.bundleDigest).toBe(digest);
+		const identical = manifest.captureEpoch;
+		expect(identical).toBeGreaterThan(first);
+		fail = true;
+		expect(await manifest.capture()).toBe(false);
+		expect(manifest.captureEpoch).toBeGreaterThan(identical);
+		expect(manifest.captured?.bundleDigest).toBe(digest);
+	});
+
+	it('keeps a capture stale when an open document changes during capture', async () => {
+		const started = Promise.withResolvers<WorkflowCaptureRequest>();
+		const reply = Promise.withResolvers<WorkflowCaptureResponse>();
+		const entry = document('workflow.py', 'first', { dirty: true });
+		const { manifest } = harness([entry], (request) => {
+			started.resolve(request);
+			return reply.promise;
+		});
+		const before = manifest.captureEpoch;
+		const capturing = manifest.capture();
+		expect(manifest.capturing).toBe(true);
+		expect(manifest.captureEpoch).toBeGreaterThan(before);
+		const request = await started.promise;
+		entry.content = 'second';
+		reply.resolve(
+			response(request, { 'workflow.py': 'first', 'helpers/a.py': 'a', 'helpers/b.py': 'b' }),
+		);
+		expect(await capturing).toBe(true);
+		expect(manifest.capturing).toBe(false);
+		expect(manifest.captureEpoch).toBeGreaterThan(before);
+		expect(manifest.changedSinceCapture).toEqual(['workflow.py']);
+		expect(manifest.stale).toBe(true);
+	});
+
+	it('keeps a capture stale while an open document is loading', async () => {
+		const started = Promise.withResolvers<WorkflowCaptureRequest>();
+		const reply = Promise.withResolvers<WorkflowCaptureResponse>();
+		const entry = document('workflow.py', 'first');
+		const { manifest } = harness([entry], (request) => {
+			started.resolve(request);
+			return reply.promise;
+		});
+		const capturing = manifest.capture();
+		const request = await started.promise;
+		entry.loading = true;
+		reply.resolve(
+			response(request, { 'workflow.py': 'first', 'helpers/a.py': 'a', 'helpers/b.py': 'b' }),
+		);
+		expect(await capturing).toBe(true);
+		expect(manifest.changedSinceCapture).toEqual([]);
+		expect(manifest.stale).toBe(true);
+		entry.loading = false;
+		expect(manifest.stale).toBe(false);
+	});
+
+	it('invalidates captureEpoch when disposed', async () => {
+		const started = Promise.withResolvers<WorkflowCaptureRequest>();
+		const reply = Promise.withResolvers<WorkflowCaptureResponse>();
+		const { manifest } = harness([], (request) => {
+			started.resolve(request);
+			return reply.promise;
+		});
+		const capturing = manifest.capture();
+		const startedEpoch = manifest.captureEpoch;
+		const request = await started.promise;
+		manifest.dispose();
+		const disposed = manifest.captureEpoch;
+		expect(disposed).toBeGreaterThan(startedEpoch);
+		reply.resolve(response(request, { 'workflow.py': 'captured', 'helpers/a.py': 'a', 'helpers/b.py': 'b' }));
+		expect(await capturing).toBe(false);
+		expect(manifest.capturing).toBe(false);
+		expect(manifest.captured).toBeNull();
+		expect(await manifest.capture()).toBe(false);
+		expect(manifest.captureEpoch).toBe(disposed);
+		manifest.dispose();
+		expect(manifest.captureEpoch).toBe(disposed);
 	});
 });

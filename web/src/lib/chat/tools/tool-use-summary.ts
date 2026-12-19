@@ -8,13 +8,15 @@ export interface ToolUseSummary {
 	label: string;
 }
 
-type ToolUseSummaryCategory = 'commands' | 'fileReads' | 'fileEdits' | 'other';
+type ToolUseSummaryCategory = 'commands' | 'fileReads' | 'fileEdits' | 'garconScripts' | 'other';
 
 function summaryCategory(message: ToolUseChatMessage): ToolUseSummaryCategory {
 	switch (message.type) {
 		case 'bash-tool-use':
 		case 'exec-tool-use':
 			return 'commands';
+		case 'garcon-script-tool-use':
+			return 'garconScripts';
 		case 'read-tool-use':
 		case 'list-tool-use':
 		case 'grep-tool-use':
@@ -37,6 +39,8 @@ function categoryClause(category: ToolUseSummaryCategory, count: number): string
 			return m.chat_tool_group_file_reads({ count });
 		case 'fileEdits':
 			return m.chat_tool_group_file_edits({ count });
+		case 'garconScripts':
+			return m.chat_tool_group_garcon_scripts({ count });
 		case 'other':
 			return m.chat_tool_group_other_actions({ count });
 	}
@@ -64,6 +68,7 @@ export function summarizeToolUses(
 		commands: 0,
 		fileReads: 0,
 		fileEdits: 0,
+		garconScripts: 0,
 		other: 0,
 	};
 	const categoryOrder: ToolUseSummaryCategory[] = [];

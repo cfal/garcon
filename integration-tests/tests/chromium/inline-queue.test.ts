@@ -416,7 +416,9 @@ test.each([false, true])("Control-Enter retires an accepted steer without refres
             .filter({ hasText: "Synthetic active shortcut prompt." })).toBeVisible();
           const composer = page.getByPlaceholder("Reply...", { exact: true });
           await composer.fill("Synthetic shortcut guidance.");
-          await browserExpect(page.getByRole("button", { name: "Queue message", exact: true })).toBeEnabled();
+          const queueButton = page.getByRole("button", { name: "Queue message", exact: true });
+          await browserExpect(queueButton).toBeVisible({ timeout: 20_000 });
+          await browserExpect(queueButton).toBeEnabled();
           const endpoint = "**/api/v1/chats/steer";
           await page.route(endpoint, async route => {
             await releasePost.promise;

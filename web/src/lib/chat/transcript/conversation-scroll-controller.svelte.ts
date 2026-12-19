@@ -11,6 +11,10 @@ import type {
 } from './transcript-row-navigation.js';
 import type { ConversationScrollControllerDeps } from '$lib/chat/transcript/conversation-scroll-controller-contract.js';
 import type {
+	ScriptRequestLoadStatus,
+	ScriptRequestTarget,
+} from '$lib/chat/transcript/transcript-anchor-demand.js';
+import type {
 	TranscriptPageApplicationGate,
 	TranscriptPageDirection,
 	TranscriptPageLoadResult,
@@ -69,6 +73,7 @@ export class ConversationScrollController {
 	#nativeScrollSettlement: ConversationNativeScrollSettlement;
 	#coverage: ConversationViewportCoverageController;
 	#pageMutationOwner: { direction: TranscriptPageDirection; manual: boolean } | null = null;
+	#unregisterScriptRequestCoordinator: (() => void) | null = null;
 	#releaseWindowNavigation: (() => void) | null = null;
 	#activeTargetNavigations = $state(0);
 	#resumeAutoFillAfterTargets = false;
@@ -96,6 +101,9 @@ export class ConversationScrollController {
 			mutatePage: (direction, mutate, policy) => this.#mutatePage(direction, mutate, policy, 'coverage'),
 			isCurrentViewportOperation: (chatId, epoch) => this.#isCurrentViewportOperation(chatId, epoch),
 		}, this.#nativeScrollSettlement);
+		this.#unregisterScriptRequestCoordinator = deps.chatState.registerScriptRequestCoordinator({
+			loadScriptRequest: (target, load) => this.#loadScriptRequest(target, load),
+		});
 		this.#lastObservedFeedChatId = deps.getChatId();
 		this.#lastObservedTranscriptViewId = deps.chatState.transcriptViewId;
 		this.#lastObservedFeedDataRevision = deps.chatState.feedMutationClock.dataRevision;
@@ -111,6 +119,8 @@ export class ConversationScrollController {
 	}
 
 	destroy(): void {
+		this.#unregisterScriptRequestCoordinator?.();
+		this.#unregisterScriptRequestCoordinator = null;
 		this.#coverage.destroy();
 		this.cancelNativeScroll();
 		this.#cancelViewportOperations();
@@ -653,6 +663,43 @@ export class ConversationScrollController {
 		const viewport = this.deps.getViewport();
 		viewport?.scrollBy(direction === 'later' ? half : -half);
 		if (viewport) this.#reconcileUserScroll(direction);
+	}
+
+	async #loadScriptRequest(
+		target: ScriptRequestTarget,
+		load: (applicationGate: TranscriptPageApplicationGate | undefined) => Promise<ScriptRequestLoadStatus>,
+	): Promise<ScriptRequestLoadStatus> {
+		const chatId = this.deps.getChatId();
+		const viewport = this.deps.getViewport();
+		if (!chatId || chatId !== target.chatId) return 'cancelled';
+		if (this.deps.chatState.transcriptViewId !== target.transcriptViewId) return 'view-changed';
+		if (!viewport || !this.#isViewportVisible || this.#activeTargetNavigations > 0) return 'cancelled';
+		if (this.#pageMutationOwner) return 'cancelled';
+		const operationEpoch = this.#beginViewportOperation();
+		const windowRevision = this.deps.chatState.windowRevision;
+		const transcriptViewId = this.deps.chatState.transcriptViewId;
+		const isCurrent = () => this.#isCurrentViewportOperation(chatId, operationEpoch)
+			&& this.deps.chatState.windowRevision === windowRevision
+			&& this.deps.chatState.transcriptViewId === transcriptViewId;
+		const owner = { direction: 'earlier' as const, manual: true };
+		this.#pageMutationOwner = owner;
+		const applicationGate = this.#coverage.applicationGate(
+			chatId,
+			operationEpoch,
+			'after-native-scroll',
+		);
+		try {
+			const result = await load(applicationGate);
+			if (result !== 'loaded') return result;
+			if (!isCurrent()) return 'cancelled';
+			const layout = await viewport.waitForLayout({
+				minimumDataRevision: this.deps.chatState.feedMutationClock.dataRevision,
+			});
+			if (!isCurrent()) return 'cancelled';
+			return layout === 'settled' ? 'loaded' : 'unavailable';
+		} finally {
+			if (this.#pageMutationOwner === owner) this.#pageMutationOwner = null;
+		}
 	}
 
 	async #mutatePage(

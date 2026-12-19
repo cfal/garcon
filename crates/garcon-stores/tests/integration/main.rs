@@ -5,4 +5,5 @@ mod ticket_mutations;
 mod ticket_records;
 mod ticket_service;
 mod tickets;
+mod workflow_definition_retention;
 mod workflow_journal;
