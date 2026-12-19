@@ -27,6 +27,7 @@ interface AutomationResponse {
 const FIXTURE = `<!doctype html><html><head><title>Browser fixture</title></head><body>
 <h1>Browser fixture</h1>
 <button onclick="document.title='Clicked'">Change title</button>
+<select aria-label="Fruit"><option>Apple</option><option>Cherry</option></select>
 <input aria-label="Name" oninput="this.value='changed';document.title='Inputs '+(++window.inputs)" onkeydown="if(event.key==='Enter')document.title='Submitted'">
 <script>window.inputs=0; if(location.pathname==='/dialogs') {prompt('Synthetic prompt','First');prompt('Synthetic prompt','Second')}</script>
 </body></html>`;
@@ -165,6 +166,16 @@ test.skipIf(!browserExecutablePath)(`agents drive browser tabs with garcon-cli (
       expect(partial.stderr).toContain('BROWSER_ACTION_PARTIAL');
       expect(partial.stderr).toContain('Inspect the tab');
       expect(await cli(['evaluate', tabId, 'document.title'])).toContain('Inputs 1');
+
+      const fruit = snapshot.split('\n').find(line => line.includes('combobox "Fruit"'))?.match(/\[ref=(e\d+)\]/)?.[1];
+      expect(fruit, snapshot).toBeString();
+      await cli(['click', tabId, fruit!]);
+      expect(await cli(['evaluate', tabId, `(() => {
+        const option = document.querySelector('select:open option:last-child');
+        const rect = option.getBoundingClientRect();
+        return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === option;
+      })()`])).toContain('true');
+      await cli(['press', tabId, 'Escape']);
 
       const screenshot = join(fixture.executionDirs.project, 'browser-screenshot.png');
       await cli(['screenshot', tabId, '--output', screenshot]);

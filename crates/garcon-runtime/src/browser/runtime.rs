@@ -53,7 +53,14 @@ const SCREENCAST_MAX_HEIGHT: f64 = 1200.0;
 const ISOLATED_WORLD: &str = "garcon";
 const TITLE_BINDING: &str = "garconTitleChanged";
 const MAX_TITLE_CHARS: usize = 500;
-const TITLE_WATCH_SCRIPT: &str = "(() => {
+const DOCUMENT_SETUP_SCRIPT: &str = r#"(() => {
+  if (!globalThis.garconDropdownSheet && CSS.supports('appearance', 'base-select')) {
+    const sheet = new CSSStyleSheet();
+    const dropdown = 'select:not([multiple]):is(:not([size]), [size="0"], [size="1"])';
+    sheet.replaceSync(`${dropdown}, ${dropdown}::picker(select) { appearance: base-select !important; }`);
+    document.adoptedStyleSheets.push(sheet);
+    globalThis.garconDropdownSheet = sheet;
+  }
   if (window.top !== window) return;
   let last;
   const report = () => {
@@ -70,7 +77,7 @@ const TITLE_WATCH_SCRIPT: &str = "(() => {
   } else {
     start();
   }
-})();";
+})();"#;
 
 pub struct BrowserRuntimeOptions {
     pub runtime_id: String,
@@ -681,7 +688,7 @@ impl BrowserRuntime {
             ),
             (
                 "Page.addScriptToEvaluateOnNewDocument",
-                json!({"source": TITLE_WATCH_SCRIPT, "worldName": ISOLATED_WORLD, "runImmediately": true}),
+                json!({"source": DOCUMENT_SETUP_SCRIPT, "worldName": ISOLATED_WORLD, "runImmediately": true}),
             ),
             (
                 "Emulation.setFocusEmulationEnabled",
@@ -1359,7 +1366,7 @@ impl BrowserRuntime {
             .call(
                 session,
                 "Runtime.evaluate",
-                json!({"expression": TITLE_WATCH_SCRIPT, "contextId": world["executionContextId"]}),
+                json!({"expression": DOCUMENT_SETUP_SCRIPT, "contextId": world["executionContextId"]}),
             )
             .await;
     }

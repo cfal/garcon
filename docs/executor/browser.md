@@ -155,6 +155,11 @@ the viewer keeps its last frame. Frames never fall back to primary. A fresh
 executor stream ID distinguishes each watch attempt, even on the same bulk
 session. A late notification cannot populate a replacement watch.
 
+Chromium omits native dropdown popups from the screencast. On browsers that
+support `appearance: base-select`, the executor styles single-choice dropdowns
+and their pickers to render inside the page. This can change their appearance.
+Multi-select controls and multi-row lists keep their original styles.
+
 Chromium's screencast is acknowledged no sooner than 50 ms apart, which caps a
 tab near 20 frames per second, and runs only while some connection watches the
 tab. Viewports are limited to 3840 by 2160 physical pixels, frames are scaled
