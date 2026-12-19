@@ -229,7 +229,7 @@ See the [configuration guide](https://docs.garconcode.com/configuration/) for se
 ## Windows Notes
 
 - The default config folder is `%USERPROFILE%\.garcon`. Garcon ignores `HOME` on Windows, so Git Bash, PowerShell, and scheduled tasks share one folder. Set `GARCON_CONFIG_DIR` only to use a different location.
-- Install Codex CLI 0.177.1 or newer on each executor that uses it. Docker and the scripted integration suite pin that exact version. Put the native `codex.exe` on the service's `PATH` or set `GARCON_CODEX_CLI` to its absolute path, particularly if your shell normally launches an npm shim.
+- Install Codex CLI 0.177.4 or newer on each executor that uses it. Docker and the scripted integration suite pin that exact version. Put the native `codex.exe` on the service's `PATH` or set `GARCON_CODEX_CLI` to its absolute path, particularly if your shell normally launches an npm shim.
 - Always run Garcon as the same non-administrator user. A copy started as administrator can leave files in the config folder that a normal-user copy cannot open.
 
 ## Troubleshooting

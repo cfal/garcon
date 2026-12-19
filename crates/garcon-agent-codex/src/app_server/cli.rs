@@ -39,7 +39,7 @@ pub fn resolve_codex_cli(override_value: Option<&str>) -> ExecutorResult<Resolve
 
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "Codex app-server requires Codex CLI 0.177.1 or newer. Upgrade it on this executor or set GARCON_CODEX_CLI."
+    "Codex app-server requires Codex CLI 0.177.4 or newer. Upgrade it on this executor or set GARCON_CODEX_CLI."
 )]
 pub struct IncompatibleCodex;
 
@@ -58,7 +58,7 @@ pub fn assert_compatible_codex(user_agent: &str) -> Result<(), IncompatibleCodex
             .map(|part| part.as_str().parse::<f64>().unwrap_or(f64::INFINITY))
             .ok_or(IncompatibleCodex)
     };
-    if [part(1)?, part(2)?, part(3)?] < [0.0, 177.0, 1.0] {
+    if [part(1)?, part(2)?, part(3)?] < [0.0, 177.0, 4.0] {
         Err(IncompatibleCodex)
     } else {
         Ok(())
@@ -71,10 +71,10 @@ mod tests {
 
     #[test]
     fn reads_the_user_agent_version_with_ecmascript_white_space() {
-        assert!(assert_compatible_codex("codex_cli_rs/0.177.1 (Linux)").is_ok());
-        assert!(assert_compatible_codex("codex_cli_rs/0.177.1\u{FEFF}").is_ok());
-        assert!(assert_compatible_codex("codex_cli_rs/0.177.0 (Linux)").is_err());
-        assert!(assert_compatible_codex("codex_cli_rs/0.177.1\u{85}").is_err());
-        assert!(assert_compatible_codex("codex\u{FEFF}cli/0.177.1").is_err());
+        assert!(assert_compatible_codex("codex_cli_rs/0.177.4 (Linux)").is_ok());
+        assert!(assert_compatible_codex("codex_cli_rs/0.177.4\u{FEFF}").is_ok());
+        assert!(assert_compatible_codex("codex_cli_rs/0.177.3 (Linux)").is_err());
+        assert!(assert_compatible_codex("codex_cli_rs/0.177.4\u{85}").is_err());
+        assert!(assert_compatible_codex("codex\u{FEFF}cli/0.177.4").is_err());
     }
 }
