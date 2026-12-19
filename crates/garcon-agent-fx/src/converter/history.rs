@@ -13,7 +13,10 @@ impl FxHistoryReplay {
     pub(crate) fn new(session_id: &str) -> Self {
         Self {
             session_id: session_id.to_owned(),
-            normalizer: EventNormalizer::new(true),
+            normalizer: EventNormalizer {
+                include_users: true,
+                ..EventNormalizer::default()
+            },
         }
     }
 

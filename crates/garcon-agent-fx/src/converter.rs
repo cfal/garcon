@@ -237,36 +237,21 @@ impl ToolState {
     }
 }
 
+#[derive(Default)]
 pub(super) struct EventNormalizer {
     include_users: bool,
-    pending: Option<PendingMessage>,
-    preceding: Vec<PendingMessage>,
+    pending: Vec<PendingMessage>,
     tools: IndexMap<String, ToolState>,
     continuation: bool,
 }
 
 impl EventNormalizer {
-    fn new(include_users: bool) -> Self {
-        Self {
-            include_users,
-            pending: None,
-            preceding: Vec::new(),
-            tools: IndexMap::new(),
-            continuation: false,
-        }
-    }
-
-    fn take_pending(&mut self, timestamp: &str, rows: &mut Vec<ChatMessage>) {
-        for pending in self.preceding.drain(..) {
-            if let Some(message) = pending.flush(timestamp) {
-                rows.push(message);
-            }
-        }
-        if let Some(pending) = self.pending.take()
-            && let Some(message) = pending.flush(timestamp)
-        {
-            rows.push(message);
-        }
+    fn flush_messages(&mut self, timestamp: &str, rows: &mut Vec<ChatMessage>) {
+        rows.extend(
+            self.pending
+                .drain(..)
+                .filter_map(|pending| pending.flush(timestamp)),
+        );
     }
 
     fn has_deferred_result(&self) -> bool {
@@ -284,7 +269,7 @@ impl EventNormalizer {
 
     fn flush_into(&mut self, timestamp: &str, rows: &mut Vec<ChatMessage>) {
         self.flush_deferred_results(timestamp, rows);
-        self.take_pending(timestamp, rows);
+        self.flush_messages(timestamp, rows);
     }
 
     fn flush(&mut self, timestamp: &str) -> Vec<ChatMessage> {
@@ -293,62 +278,43 @@ impl EventNormalizer {
         rows
     }
 
-    fn replace_pending(
+    fn start_message(
         &mut self,
-        pending: PendingMessage,
+        message: PendingMessage,
         timestamp: &str,
         rows: &mut Vec<ChatMessage>,
     ) {
-        if self.has_deferred_result() {
-            if let Some(pending) = self.pending.take() {
-                self.preceding.push(pending);
-            }
-        } else {
-            self.take_pending(timestamp, rows);
+        if !self.has_deferred_result() {
+            self.flush_messages(timestamp, rows);
         }
-        self.pending = Some(pending);
+        self.pending.push(message);
     }
 
-    fn append_text(
+    fn append_assistant(
         &mut self,
-        kind: &str,
-        id: Option<&str>,
-        text: &str,
+        update: &Map<String, Value>,
         timestamp: &str,
         rows: &mut Vec<ChatMessage>,
     ) {
-        match kind {
-            "agent_message" | "agent_message_chunk" => {
-                let joins = matches!(&self.pending, Some(PendingMessage::Assistant(assistant)) if assistant.id.as_deref() == id || assistant.id.is_none() || id.is_none());
-                if !joins {
-                    self.replace_pending(
-                        PendingMessage::Assistant(AssistantChunks {
-                            id: id.map(str::to_owned),
-                            text: String::new(),
-                        }),
-                        timestamp,
-                        rows,
-                    );
-                }
-                let Some(PendingMessage::Assistant(assistant)) = &mut self.pending else {
-                    return;
-                };
-                if assistant.id.is_none() {
-                    assistant.id = id.map(str::to_owned);
-                }
-                assistant.text.push_str(text);
+        let id = update.get("messageId").and_then(Value::as_str);
+        let text = acp_content_text(update.get("content").unwrap_or(&Value::Null));
+        if let Some(PendingMessage::Assistant(assistant)) = self.pending.last_mut()
+            && (assistant.id.is_none() || id.is_none() || assistant.id.as_deref() == id)
+        {
+            if assistant.id.is_none() {
+                assistant.id = id.map(str::to_owned);
             }
-            "agent_thought" | "agent_thought_chunk" => {
-                if !matches!(self.pending, Some(PendingMessage::Thinking(_))) {
-                    self.replace_pending(PendingMessage::Thinking(String::new()), timestamp, rows);
-                }
-                let Some(PendingMessage::Thinking(content)) = &mut self.pending else {
-                    return;
-                };
-                content.push_str(text);
-            }
-            _ => {}
+            assistant.text.push_str(&text);
+            return;
         }
+        self.start_message(
+            PendingMessage::Assistant(AssistantChunks {
+                id: id.map(str::to_owned),
+                text: text.into_owned(),
+            }),
+            timestamp,
+            rows,
+        );
     }
 
     fn append_user(
@@ -362,17 +328,18 @@ impl EventNormalizer {
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
             .ok_or("fx user message chunk has no messageId")?;
-        let joins = matches!(&self.pending, Some(PendingMessage::User(user)) if user.id == id);
+        let joins =
+            matches!(self.pending.last(), Some(PendingMessage::User(user)) if user.id == id);
         if !joins && !self.continuation {
             self.flush_into(timestamp, rows);
-            self.pending = Some(PendingMessage::User(UserChunks {
+            self.pending.push(PendingMessage::User(UserChunks {
                 id: id.to_owned(),
                 text: String::new(),
                 images: Vec::new(),
             }));
         }
         self.continuation = false;
-        let Some(PendingMessage::User(user)) = &mut self.pending else {
+        let Some(PendingMessage::User(user)) = self.pending.last_mut() else {
             return Err("fx history continuation did not resume a user message".into());
         };
         id.clone_into(&mut user.id);
@@ -588,7 +555,7 @@ impl EventNormalizer {
             .unwrap_or_default();
         if self.continuation
             && !(kind == "user_message_chunk"
-                && matches!(self.pending, Some(PendingMessage::User(_))))
+                && matches!(self.pending.last(), Some(PendingMessage::User(_))))
         {
             self.continuation = false;
             return Err("fx history continuation did not resume its user message".into());
@@ -599,14 +566,20 @@ impl EventNormalizer {
                 self.append_user(update, timestamp, &mut rows)?
             }
             "user_message_chunk" => self.flush_into(timestamp, &mut rows),
-            "agent_message" | "agent_message_chunk" | "agent_thought" | "agent_thought_chunk" => {
-                self.append_text(
-                    kind,
-                    update.get("messageId").and_then(Value::as_str),
-                    &acp_content_text(update.get("content").unwrap_or(&Value::Null)),
-                    timestamp,
-                    &mut rows,
-                );
+            "agent_message" | "agent_message_chunk" => {
+                self.append_assistant(update, timestamp, &mut rows);
+            }
+            "agent_thought" | "agent_thought_chunk" => {
+                let text = acp_content_text(update.get("content").unwrap_or(&Value::Null));
+                if let Some(PendingMessage::Thinking(content)) = self.pending.last_mut() {
+                    content.push_str(&text);
+                } else {
+                    self.start_message(
+                        PendingMessage::Thinking(text.into_owned()),
+                        timestamp,
+                        &mut rows,
+                    );
+                }
             }
             "tool_call" => self.tool_update(update, timestamp, true, &mut rows)?,
             "tool_call_update" => self.tool_update(update, timestamp, false, &mut rows)?,
@@ -616,14 +589,13 @@ impl EventNormalizer {
     }
 
     fn permission_tool(
-        &self,
+        session: Option<&Self>,
         raw: &Map<String, Value>,
         timestamp: &str,
     ) -> Option<ToolUseChatMessage> {
         let id = raw.get("toolCallId")?.as_str()?;
-        let mut snapshot = self
-            .tools
-            .get(id)
+        let mut snapshot = session
+            .and_then(|session| session.tools.get(id))
             .map(|tool| tool.snapshot.clone())
             .unwrap_or_default();
         Self::merge_snapshot(&mut snapshot, raw);
@@ -639,6 +611,13 @@ pub(crate) struct FxAcpEventConverter {
 }
 
 impl FxAcpEventConverter {
+    fn flush_session(&self, session_id: &str, timestamp: &str) -> Vec<ChatMessage> {
+        self.sessions
+            .borrow_mut()
+            .get_mut(session_id)
+            .map_or_else(Vec::new, |session| session.flush(timestamp))
+    }
+
     fn failure(
         converter: &mut EventNormalizer,
         timestamp: &str,
@@ -656,11 +635,8 @@ impl FxAcpEventConverter {
 impl AcpEventConverter for FxAcpEventConverter {
     fn begin_turn(&self, session_id: &str) {
         let mut sessions = self.sessions.borrow_mut();
-        let session = sessions
-            .entry(session_id.to_owned())
-            .or_insert_with(|| EventNormalizer::new(false));
-        session.pending = None;
-        session.preceding.clear();
+        let session = sessions.entry(session_id.to_owned()).or_default();
+        session.pending.clear();
         session.continuation = false;
     }
 
@@ -670,9 +646,7 @@ impl AcpEventConverter for FxAcpEventConverter {
         context: &AcpSessionUpdateContext,
     ) -> Vec<ChatMessage> {
         let mut sessions = self.sessions.borrow_mut();
-        let session = sessions
-            .entry(context.session_id.clone())
-            .or_insert_with(|| EventNormalizer::new(false));
+        let session = sessions.entry(context.session_id.clone()).or_default();
         match session.push(notification, &context.timestamp) {
             Ok(rows) => rows,
             Err(error) => Self::failure(session, &context.timestamp, error),
@@ -684,11 +658,11 @@ impl AcpEventConverter for FxAcpEventConverter {
         tool_call: &Map<String, Value>,
         context: &AcpSessionUpdateContext,
     ) -> Option<ToolUseChatMessage> {
-        self.sessions
-            .borrow_mut()
-            .entry(context.session_id.clone())
-            .or_insert_with(|| EventNormalizer::new(false))
-            .permission_tool(tool_call, &context.timestamp)
+        EventNormalizer::permission_tool(
+            self.sessions.borrow().get(&context.session_id),
+            tool_call,
+            &context.timestamp,
+        )
     }
 
     fn flush_pending(
@@ -696,17 +670,11 @@ impl AcpEventConverter for FxAcpEventConverter {
         context: &AcpSessionUpdateContext,
         _boundary: &AcpRuntimeBoundary,
     ) -> Vec<ChatMessage> {
-        self.sessions
-            .borrow_mut()
-            .get_mut(&context.session_id)
-            .map_or_else(Vec::new, |session| session.flush(&context.timestamp))
+        self.flush_session(&context.session_id, &context.timestamp)
     }
 
     fn end_turn(&self, session_id: &str, context: &AcpSessionUpdateContext) -> Vec<ChatMessage> {
-        self.sessions
-            .borrow_mut()
-            .get_mut(session_id)
-            .map_or_else(Vec::new, |session| session.flush(&context.timestamp))
+        self.flush_session(session_id, &context.timestamp)
     }
 
     fn release_session(&self, session_id: &str) {

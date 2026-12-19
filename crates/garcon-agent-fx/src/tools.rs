@@ -121,41 +121,6 @@ fn shell(
     }
 }
 
-fn monitor(
-    timestamp: String,
-    tool_id: String,
-    input: &Map<String, Value>,
-) -> Option<ToolUseChatMessage> {
-    Some(ToolUseChatMessage::FxMonitor {
-        timestamp,
-        tool_id,
-        action: FxMonitorAction::parse(input.get("action")?.as_str()?)?,
-        command: text(input, "command"),
-        label: text(input, "label"),
-        id: text(input, "id"),
-    })
-}
-
-fn subagent(
-    timestamp: String,
-    tool_id: String,
-    input: &Map<String, Value>,
-) -> Option<ToolUseChatMessage> {
-    Some(ToolUseChatMessage::FxSubagent {
-        timestamp,
-        tool_id,
-        action: FxSubagentAction::parse(input.get("action")?.as_str()?)?,
-        agent: text(input, "agent"),
-        agents: strings(input, "agents"),
-        message: text(input, "message"),
-        instructions: text(input, "instructions"),
-        report: text(input, "report"),
-        model: text(input, "model"),
-        effort: text(input, "effort"),
-        profile: text(input, "profile"),
-    })
-}
-
 fn question_array(value: &Value) -> Option<Cow<'_, [Value]>> {
     match value {
         Value::Array(entries) => Some(Cow::Borrowed(entries)),
@@ -320,8 +285,27 @@ fn builtin_tool(
             title: None,
             questions: questions(input)?,
         },
-        "monitor" => monitor(timestamp, tool_id, input)?,
-        "subagent" => subagent(timestamp, tool_id, input)?,
+        "monitor" => ToolUseChatMessage::FxMonitor {
+            timestamp,
+            tool_id,
+            action: FxMonitorAction::parse(input.get("action")?.as_str()?)?,
+            command: text(input, "command"),
+            label: text(input, "label"),
+            id: text(input, "id"),
+        },
+        "subagent" => ToolUseChatMessage::FxSubagent {
+            timestamp,
+            tool_id,
+            action: FxSubagentAction::parse(input.get("action")?.as_str()?)?,
+            agent: text(input, "agent"),
+            agents: strings(input, "agents"),
+            message: text(input, "message"),
+            instructions: text(input, "instructions"),
+            report: text(input, "report"),
+            model: text(input, "model"),
+            effort: text(input, "effort"),
+            profile: text(input, "profile"),
+        },
         "vision" => ToolUseChatMessage::FxVision {
             timestamp,
             tool_id,

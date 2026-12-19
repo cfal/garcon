@@ -307,14 +307,7 @@ fn live_and_replay_use_the_same_non_user_normalization() {
         tool_patch("call-1", Some("completed"), Some("done")),
         text("agent_message_chunk", "a3", "after"),
     ];
-    let converter = FxAcpEventConverter::default();
-    converter.begin_turn(SESSION);
-    let mut live = Vec::new();
-    for update in &updates {
-        live.extend(live_push(&converter, update, T1));
-    }
-    live.extend(live_finish(&converter));
-    let replayed = push_replay(&mut FxHistoryReplay::new(SESSION), &updates);
+    let [live, replayed] = live_and_replay(&updates);
     assert_eq!(
         serde_json::to_string(&live).unwrap(),
         serde_json::to_string(&replayed).unwrap()
@@ -469,7 +462,7 @@ fn a_tool_id_can_be_reused_only_by_a_new_start_after_the_terminal() {
 
 #[test]
 fn finalized_tools_are_evicted_before_an_early_pending_call_and_orphans_stay_unpaired() {
-    let mut normalizer = EventNormalizer::new(false);
+    let mut normalizer = EventNormalizer::default();
     let early = normalizer
         .push(&tool_start("early-pending", "read_file"), T1)
         .unwrap();
@@ -527,7 +520,7 @@ fn finalized_tools_are_evicted_before_an_early_pending_call_and_orphans_stay_unp
 
 #[test]
 fn the_unresolved_tool_limit_fails_before_any_active_call_is_lost() {
-    let mut normalizer = EventNormalizer::new(false);
+    let mut normalizer = EventNormalizer::default();
     for index in 0..MAX_TOOL_ENTRIES_PER_SESSION {
         let rows = normalizer
             .push(&tool_start(&format!("active-{index}"), "read_file"), T1)
@@ -787,7 +780,7 @@ fn provider_search_and_trimmed_tool_calls_keep_their_results_live_and_on_reload(
 
 #[test]
 fn sparse_tool_and_permission_updates_preserve_the_original_subagent_call() {
-    let mut converter = EventNormalizer::new(false);
+    let mut converter = EventNormalizer::default();
     converter.push(&tool_start("call", "subagent"), T1).unwrap();
     let patch = params(json!({
         "sessionUpdate": "tool_call_update", "toolCallId": "call",
@@ -798,7 +791,7 @@ fn sparse_tool_and_permission_updates_preserve_the_original_subagent_call() {
         "toolCallId": "call", "name": null, "rawInput": null, "rawOutput": null,
     });
     assert!(matches!(
-        converter.permission_tool(permission.as_object().unwrap(), T1),
+        EventNormalizer::permission_tool(Some(&converter), permission.as_object().unwrap(), T1),
         Some(ToolUseChatMessage::FxSubagent { agent: Some(agent), .. }) if agent == "synthetic-agent"
     ));
     let before = converter.tools["call"].snapshot.clone();
@@ -807,7 +800,7 @@ fn sparse_tool_and_permission_updates_preserve_the_original_subagent_call() {
         "rawInput": {"action": "message", "agent": "permission-only"}
     });
     assert!(matches!(
-        converter.permission_tool(permission.as_object().unwrap(), T1),
+        EventNormalizer::permission_tool(Some(&converter), permission.as_object().unwrap(), T1),
         Some(ToolUseChatMessage::FxSubagent { agent: Some(agent), .. }) if agent == "permission-only"
     ));
     assert_eq!(converter.tools["call"].snapshot, before);
