@@ -32,8 +32,13 @@ describe('on-demand project resolution', () => {
       const before = await fixture.client.getMessages(chatId);
       await fixture.client.waitForChatSearch(
         { query: 'synthetic unavailable', chatIds: [chatId] },
-        (response) => response.results.some((result) => result.chatId === chatId),
+        ({ index, results }) => index.indexedChatCount === 1
+          && results.some((result) => result.chatId === chatId),
       );
+      await fixture.client.waitForSearchPhase(['ready'], {
+        timeoutMs: 10_000,
+        matches: ({ chats }) => chats.indexed === 1,
+      });
       await fixture.client.put('/api/v1/chats/last-selected', { chatId });
       const requestCount = fixture.fakeProviders.openAi.requests().length;
 
