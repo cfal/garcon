@@ -17,6 +17,7 @@ import {
   fxNativeSession,
   fxSettings,
   fxSettingsPath,
+  scriptedFxEnvironment,
   scriptedFxRunRequest,
   scriptedFxStartRequest,
   setupScriptedFx,
@@ -69,6 +70,7 @@ async function writeLaunchRecorder(home: string): Promise<void> {
 
 function launchRecorderOptions(current: ScriptedFxTestEnvironment) {
   return {
+    ...current.fixtureOptions,
     serverEnvironment: { ...current.fixtureOptions.serverEnvironment, SCRIPTED_FX: FX_BINARY },
     resolveServerEnvironment: (dirs: IntegrationDirectories) => ({
       ...current.fixtureOptions.resolveServerEnvironment?.(dirs),
@@ -123,22 +125,34 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
   const startFx = setupScriptedFx(afterEach);
 
   test('reports signed-out authentication without treating catalog contents as evidence of sign-in', async () => {
-    await withIntegrationFixture('fx-signed-out', async ({ client }) => {
-      const fx = (await client.listAgentCatalog()).agents.find((agent) => agent.id === 'fx');
-      expect(fx).toBeDefined();
-      expect(fx?.models.some((model) => model.value === FX_TEST_MODEL)).toBe(false);
-      expect(await client.get<Record<string, AgentAuthStatus>>(fxAuthUrl(client.executorId)))
-        .toMatchObject({ fx: { authenticated: false, source: 'none' } });
-    }, {
-      serverEnvironment: {
-        GARCON_FX_BINARY: FX_BINARY,
-        FX_AUTO_UPGRADE: '0',
-        FX_SOUND: '0',
-        FX_GATEWAY_BASE_URL: 'http://127.0.0.1:9/unexpected-gateway',
+    const publicModel = 'public/synthetic-model';
+    const gateway = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch(request) {
+        if (new URL(request.url).pathname !== '/coding-agent/v1/models') {
+          return new Response('Unexpected gateway request', { status: 404 });
+        }
+        return Response.json({ data: [{ id: publicModel, type: 'language' }] });
       },
-      resolveServerEnvironment: (dirs) => ({ FX_HOME: join(dirs.home, '.fx') }),
-      prepareRemoteController: async (dirs) => ({ FX_HOME: join(dirs.home, '.fx') }),
     });
+    try {
+      await withIntegrationFixture('fx-signed-out', async ({ client }) => {
+        const fx = (await client.listAgentCatalog()).agents.find((agent) => agent.id === 'fx');
+        expect(fx?.models.map((model) => model.value)).toEqual(['default', publicModel]);
+        expect(await client.get<Record<string, AgentAuthStatus>>(fxAuthUrl(client.executorId)))
+          .toMatchObject({ fx: { authenticated: false, source: 'none' } });
+      }, {
+        serverEnvironment: scriptedFxEnvironment(`http://127.0.0.1:${gateway.port}`),
+        resolveServerEnvironment: (dirs) => ({ FX_HOME: join(dirs.home, '.fx') }),
+        prepareRemoteController: async (dirs) => ({
+          GARCON_FX_BINARY: join(dirs.home, 'missing-fx'),
+          FX_HOME: join(dirs.home, '.fx'),
+        }),
+      });
+    } finally {
+      gateway.stop(true);
+    }
   }, TURN_TIMEOUT_MS);
 
   test('lists the configured connection models and reports sign-in on the selected executor only', async () => {
@@ -231,6 +245,10 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
     const reply = marker('VERIFY_READER');
     env.model.scriptTurn([chatCompletionsText(reply)]);
     await withIntegrationFixture('fx-scripted-reader-identity', async (fixture) => {
+      if (fixture.client.executorId !== 'local') {
+        expect(await fixture.client.get<Record<string, AgentAuthStatus>>(fxAuthUrl('local')))
+          .toMatchObject({ fx: { authenticated: false } });
+      }
       const chatId = fixture.newChatId();
       const afterIndex = fixture.client.markEvents();
       const turn = await fixture.client.startChat(scriptedFxStartRequest({

@@ -48,6 +48,7 @@ export async function fxCliVersion(binary: string, home: string): Promise<string
     PATH: SYSTEM_PATH,
     TMPDIR: home,
     FX_AUTO_UPGRADE: '0',
+    FX_DISABLE_KEYCHAIN: '1',
     FX_SOUND: '0',
     NO_COLOR: '1',
   });
@@ -87,8 +88,8 @@ export async function installFxCli(cacheRoot: string, release: FxCliRelease = FX
     if (await fileSha256(staged) !== release.binarySha256) {
       throw new Error('The extracted fx CLI does not match its pinned SHA-256.');
     }
-    await assertVersion(staged, release.version);
     await chmod(staged, 0o755);
+    await assertVersion(staged, release.version);
     await rename(staged, binary);
   } finally {
     await rm(staging, { recursive: true, force: true });

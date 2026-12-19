@@ -36,7 +36,7 @@ async function releaseFixture(): Promise<ReleaseFixture> {
   await mkdir(source);
   const script = join(source, 'fx');
   await writeFile(script, `#!/bin/sh\necho '${FX_CLI_RELEASE.version}'\n`);
-  await chmod(script, 0o755);
+  await chmod(script, 0o644);
   await writeFile(join(source, 'LICENSE'), 'Synthetic license\n');
   await writeFile(join(source, 'THIRD_PARTY_NOTICES.md'), 'Synthetic notices\n');
   const packed = Bun.spawnSync(['tar', '-czf', archive, '-C', source, ...FX_CLI_RELEASE.members]);

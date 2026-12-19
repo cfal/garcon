@@ -278,6 +278,7 @@ export class FxAcpOwner {
       env: isolatedEnvironment(home, {
         FX_HOME: join(home, '.fx'),
         FX_AUTO_UPGRADE: '0',
+        FX_DISABLE_KEYCHAIN: '1',
         FX_SOUND: '0',
         FX_GATEWAY_BASE_URL: gatewayBaseUrl,
       }),

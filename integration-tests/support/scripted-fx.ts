@@ -75,6 +75,17 @@ export function fxSettings(
   };
 }
 
+export function scriptedFxEnvironment(gatewayBaseUrl: string) {
+  return {
+    GARCON_FX_BINARY: FX_BINARY,
+    PATH: SYSTEM_PATH,
+    FX_AUTO_UPGRADE: '0',
+    FX_DISABLE_KEYCHAIN: '1',
+    FX_SOUND: '0',
+    FX_GATEWAY_BASE_URL: gatewayBaseUrl,
+  };
+}
+
 export function startScriptedFxTestEnvironment(
   options: FxSettingsOptions = {},
 ): ScriptedFxTestEnvironment {
@@ -100,13 +111,7 @@ export function startScriptedFxTestEnvironment(
   return {
     model,
     fixtureOptions: {
-      serverEnvironment: {
-        GARCON_FX_BINARY: FX_BINARY,
-        PATH: SYSTEM_PATH,
-        FX_AUTO_UPGRADE: '0',
-        FX_SOUND: '0',
-        FX_GATEWAY_BASE_URL: `${model.baseUrl}/unexpected-gateway`,
-      },
+      serverEnvironment: scriptedFxEnvironment(`${model.baseUrl}/unexpected-gateway`),
       prepareWorkspace,
       resolveServerEnvironment: (directories) => ({
         FX_HOME: join(directories.home, '.fx'),
