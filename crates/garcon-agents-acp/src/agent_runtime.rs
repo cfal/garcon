@@ -380,6 +380,13 @@ impl AcpAgentRuntime {
         true
     }
 
+    pub fn retains_session(&self, chat_id: &str, id: &str) -> bool {
+        self.session(id).is_some_and(|session| {
+            let session = session.borrow();
+            session.chat_id == chat_id && !session.retired && session.client.is_connected()
+        })
+    }
+
     pub fn is_running(&self, id: &str) -> bool {
         self.session(id)
             .is_some_and(|session| is_busy(&session.borrow()))

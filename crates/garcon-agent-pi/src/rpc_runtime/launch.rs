@@ -39,13 +39,7 @@ impl PiRpcRuntime {
             };
             let reusable = {
                 let current = current.borrow();
-                current.state == SessionState::Idle
-                    && current
-                        .process
-                        .as_ref()
-                        .is_some_and(|proc| !proc.killed_flag().get())
-                    && current.client.is_some()
-                    && !current.native_run_open
+                current.can_reuse_process()
                     && current.model == model
                     && current.thinking == thinking
                     && (existing || !current.conversation_observed)
