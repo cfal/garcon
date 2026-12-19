@@ -43,6 +43,8 @@ describe('scripted Pi provider failures', () => {
     'servers are currently busy',
     'The pending stream has been canceled',
     'upstream_stream_read_error',
+    'Provider returned an empty response',
+    'The provider ended the response before it was complete',
     'stream disconnected before completion: stream closed before response.completed',
     'upstream response was cut short after the reply had begun',
     'request to https://synthetic.invalid/token failed, reason:',
@@ -82,6 +84,7 @@ describe('scripted Pi provider failures', () => {
   test.each([
     'request id abc503def exceeded 1520421 bytes',
     'subscription_sharing_workplace_individual_usage_limit_exceeded: rate limit',
+    'Monthly Google AI Ultra allowance reached: rate limit',
   ])('does not retry a non-transient error containing %s', async (message) => {
     const testEnvironment = requireEnvironment();
     const requestCursor = testEnvironment.model.markRequests();
