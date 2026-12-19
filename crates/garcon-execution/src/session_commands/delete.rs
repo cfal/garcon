@@ -8,7 +8,7 @@ use garcon_chats::agent_ownership_journal::AgentOwnershipJournal;
 use garcon_contract::{
     chat_command_contracts::DeleteChatCommandRequest, chat_id::ChatId, error_codes::ErrorCode,
 };
-use garcon_stores::settings::SettingsStore;
+use garcon_stores::{error::StoreResult, settings::SettingsStore};
 use serde::Serialize;
 
 use crate::{
@@ -129,17 +129,20 @@ impl SessionCommands {
                 return Err(error);
             }
             rollback.disarm();
-            logger.warn(&format!(
-                "deletion cleanup for {chat_id} will resume from the ownership journal: {error}"
-            ));
+            let _ = contain_sync("execution.deletion.log", || {
+                logger.warn(&format!(
+                    "deletion cleanup for {chat_id} will resume from the ownership journal: {error}"
+                ));
+            });
         }
         rollback.disarm();
         drop(rollback);
-        let _ = tokio::join!(
-            self.queue.delete_chat_queue_file(&chat_id),
-            settings.remove_from_all_order_lists(&chat_id),
-            settings.remove_session_name(&chat_id),
+        let (execution, order, name) = tokio::join!(
+            contain_cleanup(&logger, || self.queue.delete_chat_queue_file(&chat_id)),
+            contain_cleanup(&logger, || settings.remove_from_all_order_lists(&chat_id)),
+            contain_cleanup(&logger, || settings.remove_session_name(&chat_id)),
         );
+        report_cleanup_failures(&logger, &chat_id, execution, order, name);
         Ok(DeleteChatCommandResponse {
             success: true,
             chat_id,
@@ -172,5 +175,128 @@ impl SessionCommands {
                 ));
             }
         });
+    }
+}
+
+async fn contain_cleanup<E: From<String>>(
+    logger: &dyn Logger,
+    cleanup: impl AsyncFnOnce() -> Result<(), E>,
+) -> Result<(), E> {
+    contain_future("execution.deletion.cleanup", async { cleanup().await })
+        .await
+        .unwrap_or_else(|report| {
+            report.log(logger, "post-deletion cleanup panicked");
+            Err(report.summary().into())
+        })
+}
+
+fn report_cleanup_failures(
+    logger: &dyn Logger,
+    chat_id: &ChatId,
+    execution: ExecutionOperationResult<()>,
+    order: StoreResult<()>,
+    name: StoreResult<()>,
+) {
+    let warn = |operation: &str, error: &dyn std::fmt::Display| {
+        let _ = contain_sync("execution.deletion.log", || {
+            logger.warn(&format!(
+                "{operation} cleanup failed for deleted chat {chat_id}: {error}"
+            ));
+        });
+    };
+    if let Err(error) = execution {
+        warn("execution state", &error);
+    }
+    if let Err(error) = order {
+        warn("order list", &error);
+    }
+    if let Err(error) = name {
+        warn("session name", &error);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use garcon_base::log::{LogLevel, LogMethod, ScopedLogger, Sink};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Warnings(RefCell<Vec<String>>);
+
+    impl Sink for Warnings {
+        fn write(&self, method: LogMethod, line: &str) {
+            assert_eq!(method, LogMethod::Warn);
+            self.0.borrow_mut().push(line.to_owned());
+        }
+    }
+
+    #[test]
+    fn a_panicking_sink_does_not_interrupt_remaining_cleanup_warnings() {
+        struct FailFirst(RefCell<Vec<String>>);
+
+        impl Sink for FailFirst {
+            fn write(&self, _: LogMethod, line: &str) {
+                let mut attempts = self.0.borrow_mut();
+                attempts.push(line.to_owned());
+                if attempts.len() == 1 {
+                    panic!("synthetic sink failure");
+                }
+            }
+        }
+
+        let sink = FailFirst(RefCell::default());
+        let logger = ScopedLogger::with_sink("commands:sessions", LogLevel::Warn, &sink);
+        report_cleanup_failures(
+            &logger,
+            &"1783725900000000".parse().unwrap(),
+            Err("queue error".into()),
+            Err("order error".into()),
+            Err("name error".into()),
+        );
+        let attempts = sink.0.into_inner();
+        assert_eq!(attempts.len(), 3);
+        assert!(attempts[0].ends_with("queue error"));
+        assert!(attempts[1].ends_with("order error"));
+        assert!(attempts[2].ends_with("name error"));
+    }
+
+    #[test]
+    fn reports_each_failed_cleanup_once_with_the_deleted_chat_and_cause() {
+        let chat_id = "1783725900000000".parse().unwrap();
+        for failures in 0_u8..8 {
+            let warnings = Warnings::default();
+            let logger = ScopedLogger::with_sink("commands:sessions", LogLevel::Info, &warnings);
+            let result = |bit: u8, cause| {
+                if failures & bit == 0 {
+                    Ok(())
+                } else {
+                    Err(cause)
+                }
+            };
+            report_cleanup_failures(
+                &logger,
+                &chat_id,
+                result(1, "queue error").map_err(Into::into),
+                result(2, "order error").map_err(Into::into),
+                result(4, "name error").map_err(Into::into),
+            );
+            let expected = [
+                (1, "execution state", "queue error"),
+                (2, "order list", "order error"),
+                (4, "session name", "name error"),
+            ]
+            .into_iter()
+            .filter(|(bit, _, _)| failures & bit != 0)
+            .map(|(_, operation, cause)| {
+                format!(
+                    "[commands:sessions] {operation} cleanup failed for deleted chat {chat_id}: {cause}"
+                )
+            })
+            .collect::<Vec<_>>();
+            assert_eq!(warnings.0.into_inner(), expected);
+        }
     }
 }
