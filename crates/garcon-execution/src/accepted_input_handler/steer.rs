@@ -402,12 +402,13 @@ async fn settle_steer_outcome(
     command: &AcceptedExecutionCommand,
     outcome: &AcceptedSteerOutcome,
 ) -> ExecutionOperationResult<()> {
-    if outcome.duplicate {
-        settlement.settle_duplicate_input(command).await
-    } else {
-        settlement
-            .settle_steer_success(command, &outcome.turn_id)
-            .await
+    match outcome.acknowledgement {
+        Some(acknowledgement) => {
+            settlement
+                .settle_steer_success(command, &outcome.turn_id, acknowledgement)
+                .await
+        }
+        None => settlement.settle_duplicate_input(command).await,
     }
 }
 

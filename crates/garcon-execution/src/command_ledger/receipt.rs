@@ -1,5 +1,6 @@
 use garcon_contract::{
-    chat_command_contracts::SteerDeliveryOutcome, chat_stop::ChatStopOutcome,
+    chat_command_contracts::{SteerAcknowledgement, SteerDeliveryOutcome},
+    chat_stop::ChatStopOutcome,
     transcript_seed::NativeSeedReceipt,
 };
 use garcon_interface::{resources::AgentResourceScope, transcript::AgentNativeSessionRef};
@@ -141,6 +142,7 @@ macro_rules! record_details {
 record_details! {
     Error(String) => error, "error";
     ErrorCode(String) => error_code, "errorCode";
+    SteerAcknowledgement(SteerAcknowledgement) => steer_acknowledgement, "steerAcknowledgement";
     DeliveryOutcome(SteerDeliveryOutcome) => delivery_outcome, "deliveryOutcome";
     ForkPreparation(Box<ForkPreparationState>) => fork_preparation, "forkPreparation";
     StopOutcome(ChatStopOutcome) => stop_outcome, "stopOutcome";

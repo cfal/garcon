@@ -316,7 +316,7 @@ impl SteerCommands {
                 Ok(delivered_response(
                     record,
                     input.request.chat_id,
-                    result.outcome.turn_id,
+                    result.outcome,
                     &result.control,
                     Some(&result.control),
                     CommandStatus::Accepted,
@@ -405,10 +405,11 @@ impl SteerCommands {
         let control = chat_exists.then_some(&current);
         if record.status == CommandLedgerStatus::Finished {
             if let Some(turn) = record.turn_id.clone() {
+                let outcome = replayed_steer(&record, turn);
                 return Ok(delivered_response(
                     record,
                     chat,
-                    turn,
+                    outcome,
                     &current,
                     control,
                     CommandStatus::Duplicate,
@@ -586,13 +587,13 @@ fn queued_response(
 fn delivered_response(
     record: CommandLedgerRecord,
     chat: ChatId,
-    turn: String,
+    outcome: AcceptedSteerOutcome,
     current: &StoredChatExecutionControlState,
     control: Option<&StoredChatExecutionControlState>,
     status: CommandStatus,
 ) -> QueueEntrySteerResponse {
     QueueEntrySteerResponse::Delivered(DeliveredQueueEntrySteer {
-        accepted: delivered_ack(record, chat, turn, status),
+        accepted: delivered_ack(record, chat, outcome, status),
         server_instance_id: current.server_instance_id.clone(),
         control: control.map(to_client_chat_execution_control_state),
     })

@@ -782,7 +782,7 @@ async fn steer_reuses_the_turn_and_late_text_does_not_hide_native_failure() {
             .unwrap();
         assert!(matches!(
             result,
-            garcon_interface::services::AgentSteerResult::Accepted
+            garcon_interface::services::AgentSteerResult::Submitted
         ));
         let (_, rows) = ended(&mut events).await;
         assert!(rows.iter().any(|row| row["content"] == "First. Next."));

@@ -10,7 +10,7 @@ use std::{error::Error, fmt, future::Future, pin::Pin, rc::Rc};
 use async_trait::async_trait;
 use garcon_contract::{
     async_user_questions::AsyncQuestionReply,
-    chat_command_contracts::{QueueEntryPlacement, SteerDeliveryOutcome},
+    chat_command_contracts::{QueueEntryPlacement, SteerAcknowledgement, SteerDeliveryOutcome},
     script_permissions::ScriptTurnProfile,
     user_message_presentation::UserMessagePresentation,
     ws_requests::AgentCommandImage,
@@ -397,6 +397,7 @@ pub trait CommandSettlementPort {
         &self,
         command: &AcceptedExecutionCommand,
         turn_id: &str,
+        acknowledgement: SteerAcknowledgement,
     ) -> ExecutionOperationResult<()>;
     async fn settle_steer_failure(
         &self,
@@ -618,7 +619,7 @@ pub struct AcceptedQueueEntrySteer {
 #[serde(rename_all = "camelCase")]
 pub struct AcceptedSteerOutcome {
     pub turn_id: String,
-    pub duplicate: bool,
+    pub acknowledgement: Option<SteerAcknowledgement>,
 }
 
 #[derive(Debug, Serialize)]

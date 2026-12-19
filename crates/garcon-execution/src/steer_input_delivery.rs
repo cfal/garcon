@@ -1,7 +1,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::{chat_command_contracts::SteerAcknowledgement, error_codes::ErrorCode};
 use garcon_interface::{
     domain_error::DomainError, errors::executor_disconnect::as_agent_call_error,
 };
@@ -173,17 +173,21 @@ impl SteerInputDelivery {
                     },
                 )
                 .await?;
-            if inserted {
+            let acknowledgement = if inserted {
                 after_pending_registered(target.turn_id.clone()).await?;
                 if let Some(guard) = guard {
                     guard.check()?;
                 }
-                self.deliver_to_provider(chat_id, provider_content, &options, target, guard)
-                    .await?;
-            }
+                Some(
+                    self.deliver_to_provider(chat_id, provider_content, &options, target, guard)
+                        .await?,
+                )
+            } else {
+                None
+            };
             Ok(AcceptedSteerOutcome {
                 turn_id: target.turn_id.clone(),
-                duplicate: !inserted,
+                acknowledgement,
             })
         }
         .await;
@@ -235,6 +239,7 @@ impl SteerInputDelivery {
             None,
         )
         .await
+        .map(drop)
     }
 
     pub(crate) async fn deliver_script_control(
@@ -260,6 +265,7 @@ impl SteerInputDelivery {
             Some(guard),
         )
         .await
+        .map(drop)
     }
 
     async fn deliver_to_provider(
@@ -269,7 +275,7 @@ impl SteerInputDelivery {
         options: &AgentSteerOptions,
         target: &CapturedSteerTarget,
         guard: Option<&crate::control_state::ScriptControlCheck>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<SteerAcknowledgement> {
         self.assert_target(chat_id, target)?;
         let prepared = Cell::new(false);
         let result = self
@@ -294,13 +300,18 @@ impl SteerInputDelivery {
             )
             .await;
         match result {
-            Ok(AgentSteerResult::Accepted) if prepared.get() => Ok(()),
-            Ok(AgentSteerResult::Accepted) => Err(Box::new(SteerDeliveryError::new(
-                Box::new(std::io::Error::other(
-                    "Agent accepted steering without preparing delivery",
-                )),
-                SteerDeliveryFailureOutcome::Unknown,
-            ))),
+            Ok(AgentSteerResult::Submitted) if prepared.get() => {
+                Ok(SteerAcknowledgement::Submitted)
+            }
+            Ok(AgentSteerResult::Accepted) if prepared.get() => Ok(SteerAcknowledgement::Confirmed),
+            Ok(AgentSteerResult::Submitted | AgentSteerResult::Accepted) => {
+                Err(Box::new(SteerDeliveryError::new(
+                    Box::new(std::io::Error::other(
+                        "Agent accepted steering without preparing delivery",
+                    )),
+                    SteerDeliveryFailureOutcome::Unknown,
+                )))
+            }
             Ok(AgentSteerResult::Rejected { reason, .. }) => {
                 Err(Box::new(steer_rejection_error(reason)))
             }

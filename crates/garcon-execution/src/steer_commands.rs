@@ -49,7 +49,7 @@ use crate::{
     },
     types::{
         AcceptedExecutionCommand, AcceptedQueueSteerCreate, AcceptedSteerInput,
-        CapturedSteerTarget, ChatExecutionCommands, CommandSettlementPort,
+        AcceptedSteerOutcome, CapturedSteerTarget, ChatExecutionCommands, CommandSettlementPort,
         ExecutionOperationResult,
     },
 };
@@ -433,12 +433,12 @@ impl SteerCommands {
                 settlement: self.settlement.clone(),
             })
             .await?;
-        Ok(delivered(
+        Ok(SteerResponse::Delivered(delivered_ack(
             record,
             input.chat_id,
-            result.turn_id,
+            result,
             CommandStatus::Accepted,
-        ))
+        )))
     }
 
     async fn queueable_target(
@@ -533,7 +533,13 @@ impl SteerCommands {
     ) -> ExecutionOperationResult<SteerResponse> {
         if record.status == CommandLedgerStatus::Finished {
             if let Some(turn) = record.turn_id.clone() {
-                return Ok(delivered(record, chat, turn, CommandStatus::Duplicate));
+                let outcome = replayed_steer(&record, turn);
+                return Ok(SteerResponse::Delivered(delivered_ack(
+                    record,
+                    chat,
+                    outcome,
+                    CommandStatus::Duplicate,
+                )));
             }
             if let Some(entry) = record.entry_id.clone() {
                 let control = self
@@ -658,28 +664,27 @@ fn status(duplicate: bool) -> CommandStatus {
     }
 }
 
-fn delivered(
-    record: CommandLedgerRecord,
-    chat: ChatId,
-    turn: String,
-    status: CommandStatus,
-) -> SteerResponse {
-    SteerResponse::Delivered(delivered_ack(record, chat, turn, status))
+fn replayed_steer(record: &CommandLedgerRecord, turn_id: String) -> AcceptedSteerOutcome {
+    AcceptedSteerOutcome {
+        turn_id,
+        acknowledgement: record.steer_acknowledgement().copied(),
+    }
 }
 
 fn delivered_ack(
     record: CommandLedgerRecord,
     chat: ChatId,
-    turn: String,
+    outcome: AcceptedSteerOutcome,
     status: CommandStatus,
 ) -> SteerCommandResponse {
     SteerCommandResponse {
+        steer_acknowledgement: outcome.acknowledgement,
         accepted: AgentTurnAcknowledgement {
             success: true,
             command_type: SteerCommandType::Steer,
             client_request_id: record.client_request_id,
             chat_id: chat,
-            turn_id: turn,
+            turn_id: outcome.turn_id,
             status,
             accepted_at: record.accepted_at,
             tag_mutation: None,

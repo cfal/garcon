@@ -35,7 +35,7 @@ async fn folds_an_accepted_steer_into_the_running_turn_which_ends_when_the_steer
         h.agent.end_prompt("end_turn", None);
         wait_for(|| !run_ended(&h.events).is_empty()).await;
 
-        assert_eq!(steer_json(&steered), json!({ "kind": "accepted" }));
+        assert_eq!(steer_json(&steered), json!({ "kind": "submitted" }));
         assert_eq!(
             published_pairs(&h.events),
             [
@@ -83,7 +83,7 @@ async fn delivers_a_steer_whose_turn_finished_while_the_steer_was_being_prepared
         wait_for(|| !run_ended(&h.events).is_empty()).await;
 
         assert_eq!(ended_before_delivery, 0);
-        assert_eq!(steer_json(&steered), json!({ "kind": "accepted" }));
+        assert_eq!(steer_json(&steered), json!({ "kind": "submitted" }));
         assert_eq!(h.agent.requests("session/prompt").len(), 2);
         assert_eq!(
             published_pairs(&h.events),
@@ -130,7 +130,7 @@ async fn begins_preparing_a_steer_in_its_callers_step_and_runs_nothing_past_its_
         );
 
         let steered = steering.await.unwrap();
-        assert_eq!(steer_json(&steered), json!({ "kind": "accepted" }));
+        assert_eq!(steer_json(&steered), json!({ "kind": "submitted" }));
         assert_eq!(h.agent.requests("session/prompt").len(), 2);
         h.runtime.shutdown().await.unwrap();
     })
@@ -232,7 +232,7 @@ async fn resumes_steering_after_a_timed_out_overlap(refused: bool) {
         .steer(steer_request(&h.runtime, &started.agent_session_id))
         .await
         .unwrap();
-    assert_eq!(steered, AgentSteerResult::Accepted);
+    assert_eq!(steered, AgentSteerResult::Submitted);
     h.agent.end_prompt("end_turn", None);
     wait_ended(&h.events, 1).await;
     assert_eq!(outcomes(&h.events), ["finished"]);
@@ -558,7 +558,7 @@ async fn keeps_deferred_tools_in_order_and_preserves_the_trailing_markdown_acros
         });
         assert_eq!(
             steer_json(&joined(steering).await.unwrap()),
-            json!({ "kind": "accepted" })
+            json!({ "kind": "submitted" })
         );
         turn.wait_for_drain().await;
         let messages = published_messages(&turn.h.events);
@@ -638,7 +638,7 @@ async fn a_refused_steer_cannot_supersede_its_predecessor_in_the_same_pipe_read(
             pick(&steer_json(&result), &["kind", "reason"]),
             json!({ "kind": "rejected", "reason": "turn-not-steerable" })
         );
-        assert_eq!(joined(queued).await.unwrap(), AgentSteerResult::Accepted);
+        assert_eq!(joined(queued).await.unwrap(), AgentSteerResult::Submitted);
         agent.batch_output(|| {
             turn.update("Second.");
             agent.reply_to_prompt(2, natural());

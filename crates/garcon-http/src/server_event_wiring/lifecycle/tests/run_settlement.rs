@@ -138,6 +138,7 @@ impl CommandSettlementPort for HoldFailureSettlement {
         &self,
         _: &AcceptedExecutionCommand,
         _: &str,
+        _: garcon_contract::chat_command_contracts::SteerAcknowledgement,
     ) -> ExecutorResult<()> {
         unreachable!("no steer")
     }

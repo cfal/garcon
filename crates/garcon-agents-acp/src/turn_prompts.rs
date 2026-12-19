@@ -85,7 +85,7 @@ impl Overlap {
     fn acknowledge(&self) {
         self.acknowledged.set(true);
         if self.written.get() {
-            self.decision.resolve(AgentSteerResult::Accepted);
+            self.decision.resolve(AgentSteerResult::Submitted);
         }
     }
 }
@@ -373,7 +373,7 @@ impl AcpTurnPrompts {
                     .as_ref()
                     .is_none_or(|overlap| overlap.acknowledged.get())
                 {
-                    decision.resolve(AgentSteerResult::Accepted);
+                    decision.resolve(AgentSteerResult::Submitted);
                 }
                 Ok(())
             }

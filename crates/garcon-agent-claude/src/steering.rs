@@ -467,7 +467,7 @@ impl ClaudeSteeringController {
                 ],
             )),
         );
-        Ok(AgentSteerResult::Accepted)
+        Ok(AgentSteerResult::Submitted)
     }
 
     fn validate_target(

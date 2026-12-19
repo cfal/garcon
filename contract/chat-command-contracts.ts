@@ -387,10 +387,13 @@ export interface SteerCommandRequest {
   whenTurnUnavailable?: SteerUnavailableTurnPolicy;
 }
 
+export type SteerAcknowledgement = 'submitted' | 'confirmed';
+
 export interface SteerCommandResponse extends CommandAcceptedResponse, Partial<ChatRelationships> {
   commandType: 'steer';
   chatId: string;
   turnId: string;
+  steerAcknowledgement?: SteerAcknowledgement;
   delivery?: never;
 }
 

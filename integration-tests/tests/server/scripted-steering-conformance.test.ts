@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { AgentRunCommandRequest, StartChatCommandResponse } from '../../../contract/chat-command-contracts.js';
+import type { AgentRunCommandRequest, StartChatCommandResponse, SteerAcknowledgement } from '../../../contract/chat-command-contracts.js';
 import type { ChatMessagesMessage, ChatSessionStoppedMessage } from '../../../contract/ws-events.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
@@ -53,6 +53,7 @@ interface HeldModelTurn {
 
 interface SteeringContractDriver {
   readonly id: string;
+  readonly acknowledgement: SteerAcknowledgement;
   readonly serverEnvironment?: Record<string, string>;
   readonly resolveServerEnvironment?: (
     directories: IntegrationDirectories,
@@ -153,8 +154,8 @@ function defineSteeringConformance(
           const steered = await fixture.client.steerQueued(request);
           const duplicate = await fixture.client.steerQueued(request);
 
-          expect(steered).toMatchObject({ status: 'accepted', turnId: active.turnId });
-          expect(duplicate).toMatchObject({ status: 'duplicate', turnId: active.turnId });
+          expect(steered).toMatchObject({ status: 'accepted', turnId: active.turnId, steerAcknowledgement: driver.acknowledgement });
+          expect(duplicate).toMatchObject({ status: 'duplicate', turnId: active.turnId, steerAcknowledgement: driver.acknowledgement });
           expect(steered.control?.queue.entries.map((entry) => entry.content)).toEqual([futurePrompt]);
           expect(steered.control?.queue.pause).toEqual(paused.control.queue.pause);
           expect(steered.control?.queue.recentlyDispatched).toContainEqual(expect.objectContaining({
@@ -249,7 +250,7 @@ function defineSteeringConformance(
             clientMessageId: crypto.randomUUID(),
             chatId,
             content: steerPrompt,
-          })).toMatchObject({ status: 'accepted', turnId: active.turnId });
+          })).toMatchObject({ status: 'accepted', turnId: active.turnId, steerAcknowledgement: driver.acknowledgement });
           let deliverLateSteer: (() => Promise<void>) | undefined;
           if (lateSteerHeld) {
             const cancelledCursor = fixture.client.markEvents();
@@ -354,6 +355,7 @@ defineSteeringConformance('Claude', async () => {
   return {
     driver: {
       id: 'claude',
+      acknowledgement: 'submitted',
       serverEnvironment: environment.serverEnvironment,
       startChat: (client, input) => client.startChat(liveClaudeStartRequest(input)),
       runRequest: liveClaudeRunRequest,
@@ -374,6 +376,7 @@ defineSteeringConformance('Codex', async () => {
   return {
     driver: {
       id: 'codex',
+      acknowledgement: 'confirmed',
       serverEnvironment: environment.serverEnvironment,
       prepareWorkspace: environment.prepareWorkspace,
       startChat: (client, input) => startAndObserveStartupPreferences(client, liveCodexStartRequest(input)),
@@ -397,6 +400,7 @@ if (process.platform === 'linux') {
       driver: {
         ...environment,
         id: 'opencode',
+        acknowledgement: 'confirmed',
         emitsTurnTerminalOnStop: false,
         startChat: (client, input) => client.startChat(scriptedOpenCodeStartRequest(input)),
         runRequest: scriptedOpenCodeRunRequest,
@@ -419,6 +423,7 @@ if (ANTIGRAVITY_BINARY) {
     return {
       driver: {
         id: 'antigravity',
+        acknowledgement: 'submitted',
         serverEnvironment: environment.serverEnvironment,
         prepareWorkspace: environment.prepareWorkspace,
         startChat: async (client, input) => {

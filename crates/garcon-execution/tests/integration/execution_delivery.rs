@@ -494,7 +494,10 @@ async fn refuses_a_turn_that_cannot_take_steering_yet_before_admitting_the_input
 #[tokio::test]
 async fn admits_the_input_before_delivering_it_to_a_steerable_turn() {
     let trace = steer_trace(&json!({"deadline":122.5})).await;
-    assert_eq!(trace["result"], json!({"turnId":TURN,"duplicate":false}));
+    assert_eq!(
+        trace["result"],
+        json!({"turnId":TURN,"acknowledgement":"confirmed"})
+    );
     assert_eq!(
         effect_names(&trace),
         [

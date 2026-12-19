@@ -53,12 +53,13 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       }));
       await held.requested;
 
-      const results = await Promise.all([firstSteer, secondSteer].map((content) => fixture.client.steer({
+      const requestsToSteer = [firstSteer, secondSteer].map((content) => ({
         clientRequestId: crypto.randomUUID(),
         clientMessageId: crypto.randomUUID(),
         chatId,
         content,
-      })));
+      }));
+      const results = await Promise.all(requestsToSteer.map(request => fixture.client.steer(request)));
       held.release();
       expectFinished((await fixture.client.waitForTurnTerminal(chatId, first.turnId, {
         afterIndex: eventCursor,
@@ -66,9 +67,12 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       })).type);
 
       expect(results).toMatchObject([
-        { status: 'accepted', turnId: first.turnId },
-        { status: 'accepted', turnId: first.turnId },
+        { status: 'accepted', turnId: first.turnId, steerAcknowledgement: 'submitted' },
+        { status: 'accepted', turnId: first.turnId, steerAcknowledgement: 'submitted' },
       ]);
+      expect(await fixture.client.steer(requestsToSteer[0]!)).toMatchObject({
+        status: 'duplicate', turnId: first.turnId, steerAcknowledgement: 'submitted',
+      });
       const transcript = (await fixture.client.getMessages(chatId)).messages;
       const users = userContents(transcript);
       expect(users).toHaveLength(3);
@@ -123,8 +127,12 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
           await waitForSteerProbeMarker(executionDirs.home, 'agy-original-reply', LIVE_TURN_TIMEOUT_MS);
           await release();
         }
-        expect(await result).toMatchObject(outcome === 'success without usage' || outcome === 'before timeout'
-          ? { ack: { status: 'accepted' } } : { error: { body: { errorCode: 'STEER_OUTCOME_UNKNOWN' } } });
+        if (outcome === 'success without usage' || outcome === 'before timeout') {
+          const steerAcknowledgement = outcome === 'before timeout' ? 'confirmed' : 'submitted';
+          expect(await result).toMatchObject({ ack: { status: 'accepted', steerAcknowledgement } });
+        } else {
+          expect(await result).toMatchObject({ error: { body: { errorCode: 'STEER_OUTCOME_UNKNOWN' } } });
+        }
       } finally {
         await release();
       }

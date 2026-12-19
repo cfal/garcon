@@ -53,7 +53,7 @@ async fn captures_only_a_started_input_and_prepares_before_one_next_priority_wri
         assert_eq!(fixture.fake.user_messages().len(), 1);
 
         preparation.release();
-        assert_eq!(steer_outcome(steering.await.unwrap()), json!({"kind":"accepted"}));
+        assert_eq!(steer_outcome(steering.await.unwrap()), json!({"kind":"submitted"}));
         let frame = fixture.fake.user_messages().pop().unwrap();
         assert!(matches(&frame, &json!({
             "priority":"next","session_id":SESSION,
@@ -114,7 +114,7 @@ async fn settles_deferred_provider_idle_after_steering_completes_without_a_new_s
         preparation.release();
         assert_eq!(
             steer_outcome(steering.await.unwrap()),
-            json!({"kind":"accepted"})
+            json!({"kind":"submitted"})
         );
         let native_id = fixture.fake.user_messages().pop().unwrap()["uuid"]
             .as_str()
@@ -161,11 +161,11 @@ async fn keeps_two_native_steering_uuids_fenced_through_their_terminal_lifecycle
         let second = steer(&fixture.runtime, request);
         assert_eq!(
             steer_outcome(first.await.unwrap()),
-            json!({"kind":"accepted"})
+            json!({"kind":"submitted"})
         );
         assert_eq!(
             steer_outcome(second.await.unwrap()),
-            json!({"kind":"accepted"})
+            json!({"kind":"submitted"})
         );
         let messages = fixture.fake.user_messages();
         let (first_frame, second_frame) = (&messages[1], &messages[2]);
@@ -230,7 +230,7 @@ async fn fails_and_retires_when_accepted_steering_remains_idle_without_starting(
                     .await
                     .unwrap()
             ),
-            json!({"kind":"accepted"})
+            json!({"kind":"submitted"})
         );
 
         enqueue_assistant_and_result(
@@ -338,7 +338,7 @@ async fn fails_a_replay_that_was_never_accepted_into_claude_command_lifecycle() 
         let turn = start(&fixture.runtime, start_request(SESSION, published.operation("run-replayed-steer")));
         let original = enqueue_input_started(&fixture.fake).await;
         let target = capture_target(&fixture.runtime).await;
-        assert_eq!(steer_outcome(steer(&fixture.runtime, steer_request(Some(target), prepared())).await.unwrap()), json!({"kind":"accepted"}));
+        assert_eq!(steer_outcome(steer(&fixture.runtime, steer_request(Some(target), prepared())).await.unwrap()), json!({"kind":"submitted"}));
         let steering_frame = fixture.fake.user_messages().pop().unwrap();
 
         enqueue_assistant_and_result(&fixture.fake, original["uuid"].as_str().unwrap(), "initial reply");
@@ -368,7 +368,7 @@ async fn removes_queued_steering_input_from_the_interrupt_receipt_before_stoppin
                     .await
                     .unwrap()
             ),
-            json!({"kind":"accepted"})
+            json!({"kind":"submitted"})
         );
         let steering_frame = fixture.fake.user_messages().pop().unwrap();
 

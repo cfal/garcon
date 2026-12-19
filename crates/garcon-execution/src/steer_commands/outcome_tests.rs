@@ -175,7 +175,13 @@ async fn duplicate_steer_receipt_preserves_the_chat_id_bytes() {
     ledger.accept(&input).await.unwrap();
     let (record, duplicate) = accepted_record(ledger.accept(&input).await.unwrap()).unwrap();
     assert!(duplicate);
-    let receipt = delivered(record, chat, "turn".into(), CommandStatus::Duplicate);
+    let outcome = replayed_steer(&record, "turn".into());
+    let receipt = SteerResponse::Delivered(delivered_ack(
+        record,
+        chat,
+        outcome,
+        CommandStatus::Duplicate,
+    ));
     assert_eq!(
         serde_json::to_vec(&receipt).unwrap(),
         br#"{"success":true,"commandType":"steer","clientRequestId":"request","chatId":"1700000000000001","turnId":"turn","status":"duplicate","acceptedAt":"1970-01-01T00:00:00.000Z"}"#

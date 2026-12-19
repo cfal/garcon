@@ -387,7 +387,11 @@ async fn command_settlement_trace(command_type: &str, steps: &Value) -> Value {
             ),
             "settleSteerSuccess" => outcome(
                 settle
-                    .settle_steer_success(&command, step[1].as_str().unwrap())
+                    .settle_steer_success(
+                        &command,
+                        step[1].as_str().unwrap(),
+                        garcon_contract::chat_command_contracts::SteerAcknowledgement::Confirmed,
+                    )
                     .await,
             ),
             "settleDuplicateInput" => outcome(settle.settle_duplicate_input(&command).await),
