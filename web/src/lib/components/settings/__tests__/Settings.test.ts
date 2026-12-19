@@ -68,9 +68,15 @@ describe('Settings', () => {
 		const props = { appShell, remoteSettings: new RemoteSettingsStore() };
 		let rendered = render(SettingsTestHost, props);
 		try {
-			const alignment = screen.getByRole<HTMLSelectElement>('combobox', { name: 'User message alignment' });
+			const alignment = screen.getByRole<HTMLSelectElement>('combobox', {
+				name: 'User message alignment',
+			});
 			expect(alignment.value).toBe('left');
-			expect(within(alignment).getAllByRole('option').map(option => option.textContent)).toEqual(['Left', 'Right']);
+			expect(
+				within(alignment)
+					.getAllByRole('option')
+					.map((option) => option.textContent),
+			).toEqual(['Left', 'Right']);
 			await fireEvent.change(alignment, { target: { value: 'right' } });
 			expect(JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings)!)).toMatchObject({
 				userMessageAlignment: 'right',
@@ -119,7 +125,11 @@ describe('Settings', () => {
 			['Project path', 'composerStatusBarProjectPath', true],
 			['Git branch', 'composerStatusBarGitBranch', true],
 			['Commit button with diff', 'composerStatusBarCommit', true],
-			['Always show scheduled tasks button in tray', 'composerStatusBarAlwaysShowScheduledTasks', false],
+			[
+				'Always show scheduled tasks button in tray',
+				'composerStatusBarAlwaysShowScheduledTasks',
+				false,
+			],
 		] as const;
 		let rendered = render(SettingsTestHost, props);
 		try {
@@ -192,9 +202,7 @@ describe('Settings', () => {
 			const mono = screen.getByRole('button', { name: /^Chat Code & Commands Font:/ });
 			async function chooseFont(button: HTMLElement) {
 				await fireEvent.click(button);
-				const picker = within(
-					await screen.findByRole('dialog', { name: / Font$/ }),
-				);
+				const picker = within(await screen.findByRole('dialog', { name: / Font$/ }));
 				await fireEvent.click(picker.getByRole('radio', { name: 'Departure Mono' }));
 				await fireEvent.click(picker.getByRole('button', { name: 'Apply' }));
 			}
@@ -389,50 +397,17 @@ describe('Settings', () => {
 		});
 	});
 
-	it('finds fullscreen sidebar coverage and preserves it while auto-hide disables the control', async () => {
+	it('opens the delegated chat section directly from settings search', async () => {
 		const appShell = createAppShellStore();
-		appShell.openSettings('appearance');
-		const onLocalToggle = vi.fn();
-		const rendered = render(SettingsTestHost, {
-			appShell,
-			remoteSettings: new RemoteSettingsStore(),
-			onLocalToggle,
-		});
-		try {
-			const search = screen.getByRole('searchbox', { name: 'Search settings' });
-			await fireEvent.input(search, { target: { value: 'cover sidebar' } });
-			await fireEvent.click(
-				screen.getByRole('button', {
-					name: 'Always cover chat sidebar in fullscreen Appearance',
-				}),
-			);
-			const control = screen.getByRole('switch', {
-				name: 'Always cover chat sidebar in fullscreen',
-			});
-			expect(control.getAttribute('aria-checked')).toBe('true');
-			await fireEvent.click(control);
-			expect(onLocalToggle).toHaveBeenCalledExactlyOnceWith('fullscreenCoversSidebar');
-			expect(control.getAttribute('aria-checked')).toBe('false');
-			const settingsKey = LOCAL_STORAGE_KEYS.localSettings;
-			const saved = JSON.parse(localStorage.getItem(settingsKey) ?? '{}');
-			expect(saved.fullscreenCoversSidebar).toBe(false);
-			for (const chatListAutohide of [true, false]) {
-				const newValue = JSON.stringify({ ...saved, chatListAutohide });
-				localStorage.setItem(settingsKey, newValue);
-				window.dispatchEvent(
-					new StorageEvent('storage', { key: settingsKey, newValue, storageArea: localStorage }),
-				);
-				await waitFor(() => expect(control.hasAttribute('disabled')).toBe(chatListAutohide));
-				expect(control.getAttribute('aria-checked')).toBe('false');
-				if (chatListAutohide) {
-					expect(screen.getByText('Disabled while sidebar auto-hide is enabled.')).toBeTruthy();
-					await fireEvent.click(control);
-					expect(onLocalToggle).toHaveBeenCalledOnce();
-				}
-			}
-		} finally {
-			rendered.unmount();
-		}
+		appShell.openSettings('behavior');
+		render(SettingsTestHost, { appShell, remoteSettings: new RemoteSettingsStore() });
+		const search = screen.getByRole('searchbox', { name: 'Search settings' });
+		await fireEvent.input(search, { target: { value: 'collapse delegated' } });
+		await fireEvent.click(screen.getByRole('button', { name: /Collapse delegated chat trees/ }));
+		const dialog = within(screen.getByRole('dialog', { name: 'Configure sidebar' }));
+		expect(dialog.getByRole('combobox', { name: 'Show idle chats' })).toBeTruthy();
+		await fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+		expect(search).toHaveProperty('value', 'collapse delegated');
 	});
 
 	function stubHoverCapability(canHover: boolean): void {
@@ -453,81 +428,39 @@ describe('Settings', () => {
 		);
 	}
 
-	it.each([true, false])(
-		'places chat sidebar auto-hide and docking under Appearance with hover %s',
-		async (canHover) => {
-			stubHoverCapability(canHover);
-			localStorage.removeItem(LOCAL_STORAGE_KEYS.localSettings);
-			const appShell = createAppShellStore();
-			appShell.openSettings('behavior');
-			const onLocalSet = vi.fn();
-			const onLocalToggle = vi.fn();
-			const rendered = render(SettingsTestHost, {
-				appShell,
-				remoteSettings: new RemoteSettingsStore(),
-				onLocalSet,
-				onLocalToggle,
-			});
-			try {
-				const search = screen.getByRole('searchbox', { name: 'Search settings' });
-				await fireEvent.input(search, { target: { value: 'chat sidebar' } });
-				expect(
-					screen.getByRole('button', { name: 'Dock chat sidebar on the right Appearance' }),
-				).toBeTruthy();
-				await fireEvent.click(
-					screen.getByRole('button', { name: 'Auto-hide chat sidebar Appearance' }),
-				);
-				const autohide = screen.getByRole('switch', { name: 'Auto-hide chat sidebar' });
-				const dock = screen.getByRole('switch', { name: 'Dock chat sidebar on the right' });
-				expect(autohide.getAttribute('aria-checked')).toBe('false');
-				expect(dock.getAttribute('aria-checked')).toBe('false');
-
-				await fireEvent.click(autohide);
-				expect(autohide.hasAttribute('disabled')).toBe(!canHover);
-				expect(screen.queryByText('Requires a pointer that can hover.') !== null).toBe(!canHover);
-				if (canHover) {
-					expect(onLocalToggle).toHaveBeenCalledExactlyOnceWith('chatListAutohide');
-					expect(autohide.getAttribute('aria-checked')).toBe('true');
-				} else {
-					expect(onLocalToggle).not.toHaveBeenCalled();
-				}
-
-				await fireEvent.click(dock);
-				expect(onLocalSet).toHaveBeenLastCalledWith('chatListDock', 'right');
-				expect(dock.getAttribute('aria-checked')).toBe('true');
-				await fireEvent.click(dock);
-				expect(onLocalSet).toHaveBeenLastCalledWith('chatListDock', 'left');
-				expect(dock.getAttribute('aria-checked')).toBe('false');
-			} finally {
-				rendered.unmount();
-				vi.unstubAllGlobals();
-			}
-		},
-	);
-
-	it('lets a client without hover turn off an enabled auto-hide', async () => {
-		stubHoverCapability(false);
-		localStorage.setItem(
-			LOCAL_STORAGE_KEYS.localSettings,
-			JSON.stringify({ chatListAutohide: true }),
-		);
+	it.each([true, false])('opens desktop position settings with hover %s', async (canHover) => {
+		stubHoverCapability(canHover);
+		localStorage.removeItem(LOCAL_STORAGE_KEYS.localSettings);
 		const appShell = createAppShellStore();
-		appShell.openSettings('appearance');
-		const onLocalToggle = vi.fn();
+		appShell.openSettings('behavior');
 		const rendered = render(SettingsTestHost, {
 			appShell,
 			remoteSettings: new RemoteSettingsStore(),
-			onLocalToggle,
 		});
 		try {
-			const autohide = screen.getByRole('switch', { name: 'Auto-hide chat sidebar' });
-			expect(autohide.getAttribute('aria-checked')).toBe('true');
-			expect(screen.getByText('Requires a pointer that can hover.')).toBeTruthy();
-
-			await fireEvent.click(autohide);
-			expect(onLocalToggle).toHaveBeenCalledExactlyOnceWith('chatListAutohide');
-			expect(autohide.getAttribute('aria-checked')).toBe('false');
-			expect(autohide.hasAttribute('disabled')).toBe(true);
+			const search = screen.getByRole('searchbox', { name: 'Search settings' });
+			await fireEvent.input(search, { target: { value: 'chat sidebar' } });
+			expect(screen.getByRole('button', { name: /Dock chat sidebar on the right/ })).toBeTruthy();
+			await fireEvent.click(screen.getByRole('button', { name: /Auto-hide chat sidebar/ }));
+			const dialog = within(screen.getByRole('dialog', { name: 'Configure sidebar' }));
+			const autohide = dialog.getByRole('switch', { name: 'Auto-hide chat sidebar' });
+			const cover = dialog.getByRole('switch', { name: 'Always cover chat sidebar in fullscreen' });
+			expect(autohide.hasAttribute('disabled')).toBe(!canHover);
+			expect(dialog.queryByText('Requires a pointer that can hover.') !== null).toBe(!canHover);
+			await fireEvent.click(cover);
+			if (canHover) {
+				await fireEvent.click(autohide);
+				expect(cover.hasAttribute('disabled')).toBe(true);
+				expect(dialog.getByText('Disabled while sidebar auto-hide is enabled.')).toBeTruthy();
+				await fireEvent.click(autohide);
+				expect(cover.hasAttribute('disabled')).toBe(false);
+				expect(cover.getAttribute('aria-checked')).toBe('false');
+			}
+			await fireEvent.click(dialog.getByRole('radio', { name: 'Right' }));
+			await fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+			const saved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}');
+			expect(saved.chatListDock).toBe('right');
+			expect(saved.fullscreenCoversSidebar).toBe(false);
 		} finally {
 			rendered.unmount();
 			vi.unstubAllGlobals();
@@ -1000,7 +933,9 @@ describe('Settings', () => {
 		const appShell = createAppShellStore();
 		appShell.openSettings('providers');
 		const rendered = render(SettingsTestHost, {
-			appShell, remoteSettings: new RemoteSettingsStore(), executors: [localExecutor],
+			appShell,
+			remoteSettings: new RemoteSettingsStore(),
+			executors: [localExecutor],
 		});
 		try {
 			await fireEvent.click(await screen.findByRole('button', { name: /Claude OAuth/ }));
@@ -1008,14 +943,23 @@ describe('Settings', () => {
 			const address = await screen.findByLabelText('Proxy for HTTP destinations');
 			await fireEvent.input(address, { target: { value: saved.httpProxy } });
 			await fireEvent.submit(address.closest('form')!);
-			await waitFor(() => expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull());
+			await waitFor(() =>
+				expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull(),
+			);
 			expect(proxyApi.getAgentProxies).toHaveBeenCalledTimes(2);
 			await fireEvent.click(screen.getByText('Configure proxy (Custom)'));
 			const reopened = await screen.findByLabelText('Proxy for HTTP destinations');
 			expect((reopened as HTMLInputElement).value).toBe(saved.httpProxy);
 			await fireEvent.submit(reopened.closest('form')!);
-			expect(proxyApi.updateAgentProxy).toHaveBeenLastCalledWith(localExecutor.id, 'claude', saved, saved);
-			await waitFor(() => expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull());
+			expect(proxyApi.updateAgentProxy).toHaveBeenLastCalledWith(
+				localExecutor.id,
+				'claude',
+				saved,
+				saved,
+			);
+			await waitFor(() =>
+				expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull(),
+			);
 			refresh.resolve({ byAgent: { claude: original } });
 			await refresh.promise;
 			await fireEvent.click(screen.getByText('Configure proxy (Custom)'));

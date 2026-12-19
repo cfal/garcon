@@ -16,26 +16,17 @@
 		type InlineMermaidThumbnailSize,
 		type UserMessageAlignment,
 	} from '$lib/stores/local-settings.svelte.js';
-	import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout';
 	import { MOBILE_NAVIGATION_EXTRA_VALUES } from '$lib/layout/mobile-navigation';
 	import { MOBILE_NAVIGATION_EXTRA_LABELS } from '$lib/components/workspace/mobile-workspace-tabs';
-	import { hidesIdleDelegatedChats } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import * as m from '$lib/paraglide/messages.js';
-	import { MediaQuery } from 'svelte/reactivity';
+	import { Button } from '$lib/components/ui/button';
 	import ThemeSettingsCard from './ThemeSettingsCard.svelte';
 	import TypographySettings from './TypographySettings.svelte';
 	interface SettingRowOptions {
-		disabled?: boolean;
 		description?: string;
 	}
+	let { onConfigureSidebar }: { onConfigureSidebar: () => void } = $props();
 	const ls = getLocalSettings();
-	const collapseDefaultIgnored = $derived(
-		hidesIdleDelegatedChats({
-			nestDelegatedChats: ls.sidebarNestDelegatedChats,
-			hideIdleDelegatedChats: ls.sidebarHideIdleDelegatedChats,
-		}),
-	);
-	const hoverCapability = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
 	const chatMaxWidthOptions: Array<{ value: ChatMaxWidth; label: () => string }> = [
 		{ value: 'none', label: m.settings_chat_max_width_none },
 		{ value: 'large', label: m.settings_chat_max_width_large },
@@ -91,14 +82,7 @@
 				<div class="mt-0.5 text-xs text-muted-foreground">{options.description}</div>
 			{/if}
 		</div>
-		<Switch
-			{checked}
-			disabled={options.disabled}
-			onCheckedChange={() => {
-				if (!options.disabled) onToggle();
-			}}
-			aria-label={label}
-		/>
+		<Switch {checked} onCheckedChange={onToggle} aria-label={label} />
 	</div>
 {/snippet}
 
@@ -128,41 +112,14 @@
 			{@render settingRow(m.settings_highlight_active_window(), ls.highlightActiveWindow, () =>
 				ls.toggle('highlightActiveWindow'),
 			)}
-			{@render settingRow(
-				m.settings_collapse_delegated_chats_by_default(),
-				ls.collapseDelegatedChatsByDefault,
-				() => ls.toggle('collapseDelegatedChatsByDefault'),
-				{
-					description: collapseDefaultIgnored
-						? m.settings_collapse_delegated_chats_ignored()
-						: undefined,
-				},
-			)}
-			{@render settingRow(
-				m.settings_autohide_sidebar(),
-				ls.chatListAutohide,
-				() => ls.toggle('chatListAutohide'),
-				{
-					disabled: !hoverCapability.current && !ls.chatListAutohide,
-					description: hoverCapability.current
-						? undefined
-						: m.settings_autohide_sidebar_requires_hover(),
-				},
-			)}
-			{@render settingRow(m.settings_dock_sidebar_right(), ls.chatListDock === 'right', () =>
-				ls.set('chatListDock', ls.chatListDock === 'right' ? 'left' : 'right'),
-			)}
-			{@render settingRow(
-				m.settings_fullscreen_covers_sidebar(),
-				ls.fullscreenCoversSidebar,
-				() => ls.toggle('fullscreenCoversSidebar'),
-				{
-					disabled: ls.chatListAutohide,
-					description: ls.chatListAutohide
-						? m.settings_fullscreen_covers_sidebar_autohide()
-						: undefined,
-				},
-			)}
+			<Button
+				variant="outline"
+				class="my-2 min-h-11"
+				aria-haspopup="dialog"
+				onclick={onConfigureSidebar}
+			>
+				{m.sidebar_display_configure()}
+			</Button>
 		</div>
 		<div
 			class="flex flex-col gap-2 border-t border-border py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4"

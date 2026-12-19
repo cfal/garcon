@@ -1,232 +1,253 @@
+<script lang="ts" module>
+	export type SidebarSection = 'grouping' | 'delegation';
+</script>
+
 <script lang="ts">
-	import { tick } from 'svelte';
-	import ArrowUp from '@lucide/svelte/icons/arrow-up';
-	import ArrowDown from '@lucide/svelte/icons/arrow-down';
-	import { Button } from '$lib/components/ui/button';
-	import { SIDEBAR_INACTIVITY_DURATION_VALUES } from '$lib/stores/local-settings.svelte';
-	import type { SidebarGroupingField } from '$lib/sidebar/display/sidebar-preferences';
-	import type { SidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
+	import { untrack } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import Layers from '@lucide/svelte/icons/layers';
+	import GitFork from '@lucide/svelte/icons/git-fork';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import { Switch } from '$lib/components/ui/switch';
+	import { getAppShell, getLocalSettings, getRemoteSettings } from '$lib/context';
+	import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout';
+	import { enabledSidebarGroupingFields } from '$lib/sidebar/display/sidebar-preferences';
 	import {
-		hidesIdleDelegatedChats,
-		IDLE_DELEGATE_VISIBILITY_OPTIONS,
-	} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+		sidebarDisplayOptions,
+		type SidebarDisplayPreferences,
+	} from '$lib/sidebar/display/sidebar-display-options';
+	import { IDLE_DELEGATE_VISIBILITY_OPTIONS } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+	import { typographyScale } from '$lib/theme/typography';
 	import { idleDelegateLabels } from './sidebar-idle-delegate-labels';
+	import SidebarGroupingFields, { groupLabels } from './SidebarGroupingFields.svelte';
+	import SidebarDisplayPreview from './SidebarDisplayPreview.svelte';
 	import * as m from '$lib/paraglide/messages.js';
 
 	let {
 		value,
 		onChange,
+		initialSection = null,
 	}: {
 		value: SidebarDisplayPreferences;
 		onChange: (value: SidebarDisplayPreferences) => void;
+		initialSection?: SidebarSection | null;
 	} = $props();
-	const fieldsId = $props.id();
-	const canChooseIdleDelegateVisibility = $derived(
-		hidesIdleDelegatedChats({
-			nestDelegatedChats: value.sidebarNestDelegatedChats,
-			hideIdleDelegatedChats: value.sidebarHideIdleDelegatedChats,
+	const appShell = getAppShell();
+	const settings = getLocalSettings();
+	const remote = getRemoteSettings();
+	const preview = $derived(
+		sidebarDisplayOptions(value, {
+			sortMode: settings.sidebarSortMode,
+			pinnedInsertPosition: remote.snapshot?.ui?.pinnedInsertPosition ?? 'top',
+			chatFontScale: typographyScale('chat-list', settings.chatListFontSize),
 		}),
 	);
-	let announcement = $state('');
-	const labels: Record<SidebarGroupingField, () => string> = {
-		executor: m.sidebar_group_executor,
-		project: m.sidebar_group_project,
-		activity: m.sidebar_group_activity,
-		status: m.sidebar_group_status,
-	};
-	const durations = {
-		'2-days': m.settings_sidebar_inactivity_duration_2_days,
-		'3-days': m.settings_sidebar_inactivity_duration_3_days,
-		'4-days': m.settings_sidebar_inactivity_duration_4_days,
-		'5-days': m.settings_sidebar_inactivity_duration_5_days,
-		'1-week': m.settings_sidebar_inactivity_duration_1_week,
-		'2-weeks': m.settings_sidebar_inactivity_duration_2_weeks,
-		'1-month': m.settings_sidebar_inactivity_duration_1_month,
-		'2-months': m.settings_sidebar_inactivity_duration_2_months,
-		'3-months': m.settings_sidebar_inactivity_duration_3_months,
-	};
+	const hover = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
+	const fieldsId = $props.id();
+	let expanded = $state(untrack(() => initialSection));
+	const fields = $derived(enabledSidebarGroupingFields(value.sidebarGroupingFields));
+	const grouping = $derived(
+		fields.map((field) => groupLabels[field]()).join(' → ') || m.sidebar_group_none(),
+	);
+	const delegation = $derived.by(() => {
+		if (!value.sidebarNestDelegatedChats) return m.sidebar_delegates_flat();
+		if (!value.sidebarHideIdleDelegatedChats) {
+			return m.sidebar_delegates_nested({
+				visibility: value.collapseDelegatedChatsByDefault
+					? m.sidebar_delegates_collapsed()
+					: m.sidebar_delegates_all(),
+			});
+		}
+		const mode = value.sidebarIdleDelegateVisibility;
+		return m.sidebar_delegates_nested({
+			visibility: mode === 'never' ? m.sidebar_delegates_hidden() : idleDelegateLabels[mode](),
+		});
+	});
 	const layouts = [
 		{ value: 'single-line', label: m.settings_sidebar_chat_item_layout_single_line },
 		{ value: 'compact', label: m.settings_sidebar_compact_chat_items },
 		{ value: 'detailed', label: m.settings_sidebar_chat_item_layout_detailed },
 	] as const;
-	async function move(index: number, offset: number, button: HTMLElement) {
-		const fields = [...value.sidebarGroupingFields];
-		const target = index + offset;
-		if (target < 0 || target >= fields.length) return;
-		[fields[index], fields[target]] = [fields[target], fields[index]];
-		onChange({ ...value, sidebarGroupingFields: fields });
-		announcement = m.sidebar_group_moved({
-			field: labels[fields[target].field](),
-			position: target + 1,
+	const positions = [
+		{ value: 'left', label: m.sidebar_position_left },
+		{ value: 'right', label: m.sidebar_position_right },
+	] as const;
+
+	function setIdleVisibility(next: string) {
+		const mode = IDLE_DELEGATE_VISIBILITY_OPTIONS.find((option) => option === next);
+		onChange({
+			...value,
+			sidebarHideIdleDelegatedChats: !!mode,
+			sidebarIdleDelegateVisibility: mode ?? value.sidebarIdleDelegateVisibility,
 		});
-		await tick();
-		if (button.hasAttribute('disabled'))
-			button.closest('[data-grouping-field]')?.querySelector<HTMLInputElement>('input')?.focus();
-		else button.focus();
 	}
 </script>
 
-<div class="min-w-0 space-y-5">
-	<div>
-		<label class="flex min-h-11 items-center gap-3 text-sm">
-			<input
-				type="checkbox"
-				class="size-4"
-				checked={value.sidebarNestDelegatedChats}
-				onchange={(event) =>
-					onChange({ ...value, sidebarNestDelegatedChats: event.currentTarget.checked })}
-			/>
-			{m.sidebar_nest_delegated_chats()}
-		</label>
-		<label class="flex min-h-11 items-center gap-3 pl-7 text-sm">
-			<input
-				type="checkbox"
-				class="size-4"
-				disabled={!value.sidebarNestDelegatedChats}
-				checked={value.sidebarSeparateArchivedBranches}
-				onchange={(event) =>
-					onChange({ ...value, sidebarSeparateArchivedBranches: event.currentTarget.checked })}
-			/>
-			{m.sidebar_separate_archived_branches()}
-		</label>
-		<label class="flex min-h-11 items-center gap-3 pl-7 text-sm">
-			<input
-				type="checkbox"
-				class="size-4"
-				disabled={!value.sidebarNestDelegatedChats}
-				checked={value.sidebarHideIdleDelegatedChats}
-				onchange={(event) =>
-					onChange({ ...value, sidebarHideIdleDelegatedChats: event.currentTarget.checked })}
-			/>
-			{m.sidebar_hide_idle_delegated_chats()}
-		</label>
-		<fieldset class="mt-2 min-w-0 pl-7 text-sm">
-			<legend class="font-medium">{m.sidebar_idle_delegate_visibility()}</legend>
-			{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
-				<label class="flex min-h-10 items-center gap-3">
-					<input
-						type="radio"
-						class="size-4 shrink-0"
-						name={`${fieldsId}-idle-delegate-visibility`}
-						value={mode}
-						disabled={!canChooseIdleDelegateVisibility}
-						checked={value.sidebarIdleDelegateVisibility === mode}
-						onchange={() => onChange({ ...value, sidebarIdleDelegateVisibility: mode })}
-					/>
-					{idleDelegateLabels[mode]()}
-				</label>
-			{/each}
-		</fieldset>
-	</div>
-	<fieldset>
-		<legend class="mb-2 text-sm font-medium">{m.sidebar_group_heading()}</legend>
-		{#each value.sidebarGroupingFields as entry, index (entry.field)}
-			<div
-				class="flex min-h-11 items-center gap-2 border-b border-border/60"
-				data-grouping-field={entry.field}
+{#snippet choice(
+	group: string,
+	option: string,
+	label: string,
+	selected: string,
+	onSelect: () => void,
+)}
+	<label
+		class="relative flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md px-1 text-center text-[13px] font-medium text-muted-foreground has-checked:bg-background has-checked:text-foreground has-checked:shadow-sm has-focus-visible:ring-2 has-focus-visible:ring-ring"
+	>
+		<input
+			class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+			type="radio"
+			name={`${fieldsId}-${group}`}
+			value={option}
+			checked={selected === option}
+			onchange={onSelect}
+		/>
+		{label}
+	</label>
+{/snippet}
+
+{#snippet toggle(
+	label: string,
+	checked: boolean,
+	change: (next: boolean) => void,
+	disabled = false,
+	hint?: string,
+)}
+	<label class="flex min-h-11 cursor-pointer items-center justify-between gap-3 py-2">
+		<span
+			>{label}
+			{#if hint}<span class="mt-0.5 block text-xs text-muted-foreground">{hint}</span>{/if}
+		</span>
+		<Switch {checked} {disabled} aria-label={label} onCheckedChange={change} />
+	</label>
+{/snippet}
+
+{#snippet disclosure(section: SidebarSection, label: string, summary: string)}
+	<button
+		class="flex min-h-16 w-full items-center gap-3 rounded-sm py-3 text-left focus-visible:ring-2 focus-visible:ring-ring"
+		aria-expanded={expanded === section}
+		aria-label={label}
+		aria-describedby={`${fieldsId}-${section}`}
+		onclick={() => (expanded = expanded === section ? null : section)}
+	>
+		{#if section === 'grouping'}<Layers class="size-4 shrink-0 text-muted-foreground" />
+		{:else}<GitFork class="size-4 shrink-0 text-muted-foreground" />{/if}
+		<span class="min-w-0 flex-1 font-medium"
+			>{label}
+			<span
+				id={`${fieldsId}-${section}`}
+				class="mt-0.5 block text-xs font-normal text-muted-foreground">{summary}</span
 			>
-				<label class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-sm">
-					<input
-						type="checkbox"
-						class="size-4"
-						checked={entry.enabled}
-						onchange={(event) =>
-							onChange({
-								...value,
-								sidebarGroupingFields: value.sidebarGroupingFields.map((field) =>
-									field.field === entry.field
-										? { ...field, enabled: event.currentTarget.checked }
-										: field,
-								),
-							})}
-					/>
-					<span class="w-4 text-right tabular-nums text-muted-foreground" aria-hidden="true"
-						>{index + 1}</span
-					>
-					<span>{labels[entry.field]()}</span>
-				</label>
-				<Button
-					variant="ghost"
-					size="icon"
-					disabled={index === 0}
-					aria-label={m.sidebar_group_move_up({ field: labels[entry.field]() })}
-					title={m.sidebar_group_move_up({ field: labels[entry.field]() })}
-					onclick={(event) => move(index, -1, event.currentTarget)}
-					><ArrowUp class="size-4" /></Button
-				>
-				<Button
-					variant="ghost"
-					size="icon"
-					disabled={index === value.sidebarGroupingFields.length - 1}
-					aria-label={m.sidebar_group_move_down({ field: labels[entry.field]() })}
-					title={m.sidebar_group_move_down({ field: labels[entry.field]() })}
-					onclick={(event) => move(index, 1, event.currentTarget)}
-					><ArrowDown class="size-4" /></Button
-				>
-			</div>
-		{/each}
-		<label class="mt-3 flex min-h-11 items-center gap-3 text-sm">
-			<input
-				type="checkbox"
-				class="size-4"
-				disabled={!value.sidebarGroupingFields.some(
-					(field) => field.field === 'project' && field.enabled,
-				)}
-				checked={value.sidebarGroupNestedProjectPaths}
-				onchange={(event) =>
-					onChange({ ...value, sidebarGroupNestedProjectPaths: event.currentTarget.checked })}
-			/>
-			{m.settings_sidebar_group_nested_project_paths()}
-		</label>
-		<label class="mt-2 flex flex-col gap-2 text-sm">
-			{m.settings_sidebar_inactivity_duration()}
-			<select
-				class="select-native select-native-surface h-11 w-full text-base"
-				disabled={!value.sidebarGroupingFields.some(
-					(field) => field.field === 'activity' && field.enabled,
-				)}
-				value={value.sidebarInactivityDuration}
-				onchange={(event) => {
-					const duration = SIDEBAR_INACTIVITY_DURATION_VALUES.find(
-						(duration) => duration === event.currentTarget.value,
-					);
-					if (duration) onChange({ ...value, sidebarInactivityDuration: duration });
-				}}
-			>
-				{#each SIDEBAR_INACTIVITY_DURATION_VALUES as duration (duration)}<option value={duration}
-						>{durations[duration]()}</option
-					>{/each}
-			</select>
-		</label>
-	</fieldset>
-	<fieldset>
-		<legend class="mb-2 text-sm font-medium">{m.settings_sidebar_chat_item_layout_heading()}</legend
-		>
-		<div class="flex rounded-md border border-input p-1">
-			{#each layouts as layout (layout.value)}
-				<label
-					class="relative flex min-h-10 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-sm px-2 text-sm has-checked:bg-accent has-checked:text-accent-foreground has-focus-visible:ring-2 has-focus-visible:ring-ring"
-				>
-					<input
-						type="radio"
-						class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-						name={`${fieldsId}-sidebar-display-layout`}
-						checked={value.sidebarChatItemLayout === layout.value}
-						onchange={() => onChange({ ...value, sidebarChatItemLayout: layout.value })}
-					/>{layout.label()}
-				</label>
-			{/each}
+		</span>
+		<ChevronDown class={['size-4 text-muted-foreground', expanded === section && 'rotate-180']} />
+	</button>
+{/snippet}
+
+<div class="grid min-w-0 items-start gap-3 md:grid-cols-2 md:gap-6">
+	<div class="min-w-0 divide-y divide-border text-sm">
+		<div class="pb-1">
+			<fieldset>
+				<legend class="mb-2 font-medium">{m.settings_sidebar_chat_item_layout_heading()}</legend>
+				<div class="flex rounded-lg bg-muted p-1">
+					{#each layouts as layout (layout.value)}
+						{@render choice(
+							'layout',
+							layout.value,
+							layout.label(),
+							value.sidebarChatItemLayout,
+							() => onChange({ ...value, sidebarChatItemLayout: layout.value }),
+						)}
+					{/each}
+				</div>
+			</fieldset>
+			{@render toggle(
+				m.settings_sidebar_show_project_path(),
+				value.sidebarShowProjectPath,
+				(checked) => onChange({ ...value, sidebarShowProjectPath: checked }),
+			)}
 		</div>
-		<label class="mt-2 flex min-h-11 items-center gap-3 text-sm"
-			><input
-				type="checkbox"
-				class="size-4"
-				checked={value.sidebarShowProjectPath}
-				onchange={(event) =>
-					onChange({ ...value, sidebarShowProjectPath: event.currentTarget.checked })}
-			/>{m.settings_sidebar_show_project_path()}</label
-		>
-	</fieldset>
+		<div>
+			{@render disclosure('grouping', m.sidebar_group_heading(), grouping)}
+			{#if expanded === 'grouping'}
+				<div class="pb-4">
+					<SidebarGroupingFields {fields} {value} {onChange} />
+				</div>
+			{/if}
+		</div>
+		<div>
+			{@render disclosure('delegation', m.delegated_chats(), delegation)}
+			{#if expanded === 'delegation'}
+				<div class="pb-2">
+					{@render toggle(
+						m.sidebar_nest_delegated_chats(),
+						value.sidebarNestDelegatedChats,
+						(checked) => onChange({ ...value, sidebarNestDelegatedChats: checked }),
+					)}
+					{#if value.sidebarNestDelegatedChats}
+						<label class="grid gap-2 py-2">
+							{m.sidebar_idle_delegate_visibility()}
+							<select
+								class="select-native select-native-surface h-11 w-full text-base"
+								value={value.sidebarHideIdleDelegatedChats
+									? value.sidebarIdleDelegateVisibility
+									: 'all'}
+								onchange={(event) => setIdleVisibility(event.currentTarget.value)}
+							>
+								<option value="all">{m.sidebar_idle_delegate_all()}</option>
+								{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
+									<option value={mode}>{idleDelegateLabels[mode]()}</option>
+								{/each}
+							</select>
+						</label>
+						{@render toggle(
+							m.sidebar_separate_archived_branches(),
+							value.sidebarSeparateArchivedBranches,
+							(checked) => onChange({ ...value, sidebarSeparateArchivedBranches: checked }),
+						)}
+						{#if !value.sidebarHideIdleDelegatedChats}
+							{@render toggle(
+								m.settings_collapse_delegated_chats_by_default(),
+								value.collapseDelegatedChatsByDefault,
+								(checked) => onChange({ ...value, collapseDelegatedChatsByDefault: checked }),
+							)}
+						{/if}
+					{/if}
+				</div>
+			{/if}
+		</div>
+		{#if !appShell.isMobile}
+			<div class="pt-4">
+				<fieldset class="mb-1">
+					<legend class="mb-2 font-medium">{m.sidebar_position()}</legend>
+					<div class="flex rounded-lg bg-muted p-1">
+						{#each positions as position (position.value)}
+							{@render choice(
+								'position',
+								position.value,
+								position.label(),
+								value.chatListDock,
+								() => onChange({ ...value, chatListDock: position.value }),
+							)}
+						{/each}
+					</div>
+				</fieldset>
+				{@render toggle(
+					m.settings_autohide_sidebar(),
+					value.chatListAutohide,
+					(checked) => onChange({ ...value, chatListAutohide: checked }),
+					!hover.current && !value.chatListAutohide,
+					hover.current ? undefined : m.settings_autohide_sidebar_requires_hover(),
+				)}
+				{@render toggle(
+					m.settings_fullscreen_covers_sidebar(),
+					value.fullscreenCoversSidebar,
+					(checked) => onChange({ ...value, fullscreenCoversSidebar: checked }),
+					value.chatListAutohide,
+					value.chatListAutohide ? m.settings_fullscreen_covers_sidebar_autohide() : undefined,
+				)}
+			</div>
+		{/if}
+	</div>
+	<div class="order-first min-w-0 md:sticky md:top-0 md:order-last">
+		<SidebarDisplayPreview options={preview} width={settings.sidebarWidth} />
+	</div>
 </div>
-<span class="sr-only" aria-live="polite">{announcement}</span>

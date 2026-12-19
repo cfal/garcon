@@ -24,6 +24,7 @@ async function openDisplay(): Promise<void> {
 	expect(menu.queryByRole('menuitemradio', { name: 'Unread with errors' })).toBeNull();
 	await fireEvent.click(menu.getByRole('menuitem', { name: 'Configure sidebar' }));
 	await screen.findByRole('dialog');
+	await fireEvent.click(screen.getByRole('button', { name: 'Delegated chats' }));
 }
 
 async function applyDisplay(): Promise<void> {
@@ -57,7 +58,7 @@ it('gives active branches the same indentation when one has a hidden inactive de
 		expect(row(container, id)?.getAttribute('data-sidebar-row-depth')).toBe('2');
 	}
 	await openDisplay();
-	await fireEvent.click(screen.getByRole('checkbox', { name: hideIdleLabel }));
+	await fireEvent.change(screen.getByRole('combobox', { name: 'Show idle chats' }), { target: { value: 'all' } });
 	await applyDisplay();
 	await waitFor(() => expect(row(container, 'old')).toBeTruthy());
 	expect(sections()).toEqual(['active', 'active', 'inactive']);
@@ -82,16 +83,15 @@ it('hides idle delegates but keeps idle top-level chats, toggled from Sidebar di
 	expect(row(container, 'working')).toBeTruthy();
 	expect(row(container, 'idle')).toBeNull();
 	await openDisplay();
-	const toggle = screen.getByRole('checkbox', { name: hideIdleLabel });
-	expect(toggle).toHaveProperty('checked', true);
-	await fireEvent.click(toggle);
+	const visibility = screen.getByRole('combobox', { name: 'Show idle chats' });
+	expect(visibility).toHaveProperty('value', 'unread');
+	await fireEvent.change(visibility, { target: { value: 'all' } });
 	await applyDisplay();
 	await waitFor(() => expect(row(container, 'idle')).toBeTruthy());
 	await openDisplay();
-	const unread = screen.getByRole('radio', { name: 'Unread' });
-	expect(unread).toHaveProperty('disabled', true);
-	expect(unread).toHaveProperty('checked', true);
-	await fireEvent.click(screen.getByRole('checkbox', { name: hideIdleLabel }));
+	const next = screen.getByRole('combobox', { name: 'Show idle chats' });
+	expect(next).toHaveProperty('value', 'all');
+	await fireEvent.change(next, { target: { value: 'unread' } });
 	await applyDisplay();
 	await waitFor(() => expect(row(container, 'idle')).toBeNull());
 	expect(row(container, 'finished')).toBeTruthy();
@@ -112,13 +112,20 @@ it('changes which unread delegates are listed from Sidebar display', async () =>
 	expect(row(container, 'failed')?.querySelector('[data-status="error"]')).toBeTruthy();
 	expect(row(container, 'finished')).toBeNull();
 	await openDisplay();
-	await fireEvent.click(screen.getByRole('radio', { name: 'Unread' }));
+	await fireEvent.change(screen.getByRole('combobox', { name: 'Show idle chats' }), {
+		target: { value: 'unread' },
+	});
 	await applyDisplay();
 	await waitFor(() => expect(row(container, 'finished')).toBeTruthy());
 	expect(row(container, 'failed')).toBeTruthy();
 	await openDisplay();
-	expect(screen.getByRole('radio', { name: 'Unread' })).toHaveProperty('checked', true);
-	await fireEvent.click(screen.getByRole('radio', { name: 'Never' }));
+	expect(screen.getByRole('combobox', { name: 'Show idle chats' })).toHaveProperty(
+		'value',
+		'unread',
+	);
+	await fireEvent.change(screen.getByRole('combobox', { name: 'Show idle chats' }), {
+		target: { value: 'never' },
+	});
 	await applyDisplay();
 	await waitFor(() => expect(row(container, 'failed')).toBeNull());
 	expect(row(container, 'finished')).toBeNull();
@@ -128,7 +135,7 @@ it('changes which unread delegates are listed from Sidebar display', async () =>
 	).toContain('2 unread');
 });
 
-it('disables the display toggle without the nested layout', async () => {
+it('hides the idle selector without the nested layout', async () => {
 	const { container } = render(SidebarHost, {
 		chats: [chat('parent'), delegated('idle', 'parent')],
 		sidebarHideIdleDelegatedChats: true,
@@ -136,7 +143,7 @@ it('disables the display toggle without the nested layout', async () => {
 	});
 	expect(row(container, 'idle')).toBeTruthy();
 	await openDisplay();
-	expect(screen.getByRole('checkbox', { name: hideIdleLabel })).toHaveProperty('disabled', true);
+	expect(screen.queryByRole('combobox', { name: 'Show idle chats' })).toBeNull();
 });
 
 it('disables the branch toggle when every delegated chat is hidden', async () => {

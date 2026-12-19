@@ -98,6 +98,9 @@
 	untrack(() => setExecutorsTestContext(executors ?? [localExecutor]));
 
 	setAppShell({
+		get isMobile() {
+			return isMobile;
+		},
 		onSidebarRecenterRequested() {
 			return () => {};
 		},
@@ -160,6 +163,7 @@
 			return sidebarIdleDelegateVisibility;
 		},
 		setSidebarDisplay(value: SidebarDisplayPreferences) {
+			collapseDelegatedChatsByDefault = value.collapseDelegatedChatsByDefault;
 			sidebarGroupingFields = value.sidebarGroupingFields;
 			sidebarNestDelegatedChats = value.sidebarNestDelegatedChats;
 			sidebarSeparateArchivedBranches = value.sidebarSeparateArchivedBranches;

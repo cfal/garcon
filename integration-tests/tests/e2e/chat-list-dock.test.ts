@@ -14,11 +14,16 @@ describe('Lightpanda chat-list docking', () => {
 
       await waitForDock(fixture.page, 'left');
       await app.clickButton('More actions');
-      await app.waitForMenuItemEnabled('Settings');
-      await app.clickMenuItem('Settings');
-      await app.waitForDialogButtonEnabled('Appearance');
-      await app.clickButton('Appearance');
-      await clickSwitch(fixture.page, 'Dock chat sidebar on the right');
+      await app.waitForMenuItemEnabled('Configure sidebar');
+      await app.clickMenuItem('Configure sidebar');
+      const radios = '[role="dialog"] input[type="radio"]';
+      await fixture.page.waitForSelector(radios);
+      await fixture.page.$$eval(radios, (inputs) => {
+        const right = inputs.find((input) => input.closest('label')?.textContent?.trim() === 'Right');
+        if (!right) throw new Error('Missing Right position');
+        (right as HTMLInputElement).click();
+      });
+      await app.clickDialogButton('Apply');
       await waitForDock(fixture.page, 'right');
       expect(await persistedDock(fixture.page)).toBe('right');
 
@@ -55,12 +60,6 @@ async function waitForDock(page: Page, expected: 'left' | 'right'): Promise<void
     { timeout: 20_000 },
     expected,
   );
-}
-
-async function clickSwitch(page: Page, name: string): Promise<void> {
-  const selector = `[role="dialog"] [role="switch"][aria-label="${name}"]`;
-  await page.waitForSelector(selector, { timeout: 20_000 });
-  await page.$eval(selector, (element) => (element as HTMLButtonElement).click());
 }
 
 async function persistedDock(page: Page): Promise<unknown> {

@@ -9,16 +9,49 @@ import { MOBILE_NAVIGATION_EXTRA_VALUES } from '$lib/layout/mobile-navigation.js
 import { MOBILE_NAVIGATION_EXTRA_LABELS } from '$lib/components/workspace/mobile-workspace-tabs.js';
 import { CONFIGURABLE_SHORTCUTS, SLASH_COMMANDS } from './keyboard-shortcut-entries';
 import { hideableToolGroupLabel } from './hidden-tool-group-labels';
+import type { SidebarSection } from '../sidebar/SidebarDisplayFields.svelte';
 import type { SettingsTab } from '$lib/stores/app-shell.svelte';
 
 export interface SettingsSearchEntry {
 	readonly tab: SettingsTab;
 	readonly label: string;
 	readonly section: string;
+	readonly sidebar?: SidebarSection | null;
 }
 
-export function settingsSearchEntries(): SettingsSearchEntry[] {
+export function settingsSearchEntries(isMobile = false): SettingsSearchEntry[] {
+	const sidebar = (
+		label: string,
+		section: SidebarSection | null = null,
+		...path: string[]
+	): SettingsSearchEntry => ({
+		tab: 'appearance',
+		label,
+		section: [m.sidebar_display_configure(), ...path].join(' › '),
+		sidebar: section,
+	});
 	return [
+		sidebar(m.settings_sidebar_chat_item_layout_heading()),
+		sidebar(m.settings_sidebar_show_project_path()),
+		sidebar(m.sidebar_group_heading(), 'grouping'),
+		sidebar(m.settings_sidebar_inactivity_duration(), 'grouping', m.sidebar_group_activity()),
+		sidebar(m.settings_sidebar_group_nested_project_paths(), 'grouping', m.sidebar_group_project()),
+		sidebar(m.sidebar_nest_delegated_chats(), 'delegation'),
+		sidebar(m.sidebar_idle_delegate_visibility(), 'delegation'),
+		sidebar(m.sidebar_separate_archived_branches(), 'delegation'),
+		sidebar(
+			m.settings_collapse_delegated_chats_by_default(),
+			'delegation',
+			m.sidebar_idle_delegate_visibility(),
+			m.sidebar_idle_delegate_all(),
+		),
+		...(isMobile
+			? []
+			: [
+					sidebar(m.settings_autohide_sidebar()),
+					sidebar(m.settings_dock_sidebar_right()),
+					sidebar(m.settings_fullscreen_covers_sidebar()),
+				]),
 		...[
 			m.settings_tab_authentication(),
 			m.auth_logout(),
@@ -36,10 +69,6 @@ export function settingsSearchEntries(): SettingsSearchEntry[] {
 			m.settings_typography(),
 			m.settings_model_controls_left(),
 			m.settings_highlight_active_window(),
-			m.settings_collapse_delegated_chats_by_default(),
-			m.settings_autohide_sidebar(),
-			m.settings_dock_sidebar_right(),
-			m.settings_fullscreen_covers_sidebar(),
 			m.settings_workspace_titlebar_size(),
 			m.settings_chat_max_width(),
 			m.settings_user_message_alignment(),

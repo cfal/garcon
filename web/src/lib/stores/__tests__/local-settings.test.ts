@@ -92,9 +92,13 @@ describe('LocalSettingsStore', () => {
 		const draft = store.snapshot();
 		store.set('sidebarSortMode', 'manual');
 		store.toggle('sidebarNestDelegatedChats');
-		store.set('chatListDock', 'right');
+		store.set('chatListFontSize', '16');
 		store.setSidebarDisplay({
 			...draft,
+			chatListDock: 'right',
+			chatListAutohide: true,
+			fullscreenCoversSidebar: false,
+			collapseDelegatedChatsByDefault: true,
 			sidebarSeparateArchivedBranches: false,
 			sidebarHideIdleDelegatedChats: false,
 			sidebarIdleDelegateVisibility: 'never',
@@ -115,6 +119,10 @@ describe('LocalSettingsStore', () => {
 			sidebarHideIdleDelegatedChats: false,
 			sidebarIdleDelegateVisibility: 'never',
 			chatListDock: 'right',
+			chatListAutohide: true,
+			fullscreenCoversSidebar: false,
+			collapseDelegatedChatsByDefault: true,
+			chatListFontSize: '16',
 			sidebarInactivityDuration: '1-week',
 			sidebarGroupNestedProjectPaths: true,
 			sidebarChatItemLayout: 'compact',

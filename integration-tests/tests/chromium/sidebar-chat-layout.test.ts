@@ -22,14 +22,18 @@ async function openSidebar(page: Page): Promise<void> {
 async function openSidebarDisplay(page: Page): Promise<Locator> {
   await page.getByRole('button', { name: 'More actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Configure sidebar', exact: true }).click();
-  return page.getByRole('dialog', { name: 'Sidebar display', exact: true });
+  return page.getByRole('dialog', { name: 'Configure sidebar', exact: true });
 }
 
 async function setSidebarGrouping(page: Page, grouping: 'No grouping' | 'Project'): Promise<void> {
   const dialog = await openSidebarDisplay(page);
-  const enabled = grouping === 'Project' ? ['Executor', 'Project path'] : [];
-  for (const name of ['Executor', 'Project path', 'Activity', 'Status']) {
-    await dialog.getByRole('checkbox', { name, exact: true }).setChecked(enabled.includes(name));
+  await dialog.getByRole('button', { name: 'Grouping', exact: true }).click();
+  const remove = dialog.getByRole('button', { name: /^Remove .* grouping$/ });
+  for (let remaining = await remove.count(); remaining > 0; remaining--) await remove.first().click();
+  if (grouping === 'Project') {
+    const add = dialog.getByRole('combobox', { name: 'Add grouping' });
+    await add.selectOption('executor');
+    await add.selectOption('project');
   }
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 }
@@ -37,7 +41,7 @@ async function setSidebarGrouping(page: Page, grouping: 'No grouping' | 'Project
 async function setChatItemLayout(page: Page, name: 'Single-line' | 'Compact' | 'Detailed'): Promise<void> {
   const dialog = await openSidebarDisplay(page);
   await dialog.getByRole('radio', { name, exact: true }).check();
-  await browserExpect(dialog.locator('[data-slot="sidebar-chat-summary"]')).toHaveCount(5);
+  await browserExpect(dialog.locator('[data-slot="sidebar-chat-summary"]')).toHaveCount(6);
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 }
 
@@ -47,7 +51,10 @@ async function setDisplayCheckbox(
   enabled: boolean,
 ): Promise<void> {
   const dialog = await openSidebarDisplay(page);
-  await dialog.getByRole('checkbox', { name, exact: true }).setChecked(enabled);
+  if (name === 'Separate archived branches') {
+    await dialog.getByRole('button', { name: 'Delegated chats', exact: true }).click();
+  }
+  await dialog.getByRole('switch', { name, exact: true }).setChecked(enabled);
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 }
 
@@ -292,14 +299,14 @@ test('archive separation preserves archived subtrees through dialog apply and re
       await openSidebar(page);
       for (const separate of [true, false]) {
         const dialog = await openSidebarDisplay(page);
-        const separation = dialog.getByRole('checkbox', { name: 'Separate archived branches', exact: true });
+        await dialog.getByRole('button', { name: 'Delegated chats', exact: true }).click();
+        const separation = dialog.getByRole('switch', { name: 'Separate archived branches', exact: true });
         await separation.setChecked(separate);
-        await dialog.getByRole('checkbox', { name: 'Nest delegated chats', exact: true }).uncheck();
-        await browserExpect(separation).toBeDisabled();
+        await dialog.getByRole('switch', { name: 'Nest delegated chats', exact: true }).uncheck();
+        await browserExpect(separation).toHaveCount(0);
+        await dialog.getByRole('switch', { name: 'Nest delegated chats', exact: true }).check();
         await browserExpect(separation).toBeChecked({ checked: separate });
-        await dialog.getByRole('checkbox', { name: 'Nest delegated chats', exact: true }).check();
-        await browserExpect(separation).toBeEnabled();
-        await browserExpect(dialog.locator('[data-sidebar-tree-guides]')).toHaveCount(separate ? 2 : 3);
+        await browserExpect(dialog.locator('[data-sidebar-tree-guides]')).toHaveCount(separate ? 3 : 4);
         await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
         await browserExpect(rowButton(a1)).toHaveCSS('padding-left', separate ? '12px' : '24px');
         await browserExpect(rowButton(a2)).toHaveCSS('padding-left', '24px');
@@ -464,8 +471,10 @@ test('an idle delegated chat read in another tab leaves the sidebar', async () =
     await browserExpect(child).toHaveCount(0);
     await browserExpect(sibling).toHaveCount(0);
     const dialog = await openSidebarDisplay(page);
-    await browserExpect(dialog.getByRole('radio', { name: 'Unread with errors' })).toBeChecked();
-    await dialog.getByRole('radio', { name: 'Unread', exact: true }).check();
+    await dialog.getByRole('button', { name: 'Delegated chats', exact: true }).click();
+    const visibility = dialog.getByRole('combobox', { name: 'Show idle chats' });
+    await browserExpect(visibility).toHaveValue('unread-errors');
+    await visibility.selectOption('unread');
     await dialog.getByRole('button', { name: 'Apply' }).click();
     await browserExpect(child).toBeVisible();
     await page.reload();
@@ -541,7 +550,7 @@ for (const executionBackend of ['local', 'remote-controller-dials'] as const) {
         await browserExpect(menuTrigger).toBeFocused();
         for (const action of ['Apply', 'Close', 'Escape']) {
           const dialog = await openSidebarDisplay(page);
-          await dialog.getByRole('checkbox', { name: 'Project path', exact: true }).focus();
+          await dialog.getByRole('button', { name: 'Grouping', exact: true }).focus();
           if (action === 'Escape') await page.keyboard.press('Escape');
           else await dialog.getByRole('button', { name: action, exact: true }).click();
           await browserExpect(dialog).toHaveCount(0);

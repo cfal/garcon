@@ -1,6 +1,6 @@
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 
-export const IDLE_DELEGATE_VISIBILITY_OPTIONS = ['never', 'unread-errors', 'unread'] as const;
+export const IDLE_DELEGATE_VISIBILITY_OPTIONS = ['unread', 'unread-errors', 'never'] as const;
 export type IdleDelegateVisibility = (typeof IDLE_DELEGATE_VISIBILITY_OPTIONS)[number];
 export const DEFAULT_IDLE_DELEGATE_VISIBILITY: IdleDelegateVisibility = 'unread-errors';
 

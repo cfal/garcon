@@ -96,6 +96,7 @@
 	});
 
 	setAppShell({
+		isMobile: true,
 		onSidebarRecenterRequested() {
 			return () => {};
 		},
