@@ -1,6 +1,6 @@
 # Google Antigravity Agent
 
-Garcon hosts Google's Antigravity CLI (`agy`) as the `antigravity` agent through the Agent Client Protocol (ACP). The pinned test CLI is `agy` 1.6.0 (linux_amd64, SHA-512 `213ec476...a843`). The behavior below was verified against `agy` 1.5.13 (linux_amd64, SHA-512 `014b3738...c68f`), `agy` 1.5.25 where noted, and `agy` 1.6.0 for native session load, fork, and close, driven by a scripted Gemini model.
+Garcon hosts Google's Antigravity CLI (`agy`) as the `antigravity` agent through the Agent Client Protocol (ACP). The pinned test CLI is `agy` 1.6.1 (linux_amd64, archive SHA-512 `30b9f46b...f2c0`). The behavior below was verified against `agy` 1.5.13 (linux_amd64, SHA-512 `014b3738...c68f`), `agy` 1.5.25 where noted, and `agy` 1.6.0 for native session load, fork, and close, driven by a scripted Gemini model.
 
 Gemini models remain separately reachable without an agent through the `gemini` API-provider preset (`contract/api-provider-templates.ts`). This document covers only the agent.
 
