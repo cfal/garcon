@@ -16,7 +16,7 @@ use garcon_interface::{
     native_fork::{AgentNativeForkOutcome, AgentNativeForkRequest},
     native_history::{AgentHistoryImportRequest, AgentImportedTranscriptRow},
     producer::AgentEstablishedSession,
-    transcript::AgentChatReference,
+    transcript::{AgentChatReference, AgentNativeSessionRef},
 };
 use garcon_js::json::Opaque;
 use garcon_test_doubles::conformance_host;
@@ -223,6 +223,49 @@ async fn discard_session(
             None,
         )
         .await
+}
+
+#[tokio::test]
+async fn availability_requires_a_consistent_canonical_binding_and_an_open_runtime() {
+    use garcon_interface::native_history::NativeSessionAvailability::Unknown;
+
+    bounded(async {
+        let peer = Peer::new(json!({}));
+        let integration = peer.integration();
+        integration.lifecycle.start().await.unwrap();
+        let probe = integration.native_availability.as_ref().unwrap();
+        let bound = |session_id: &str, path_id: &str| {
+            let mut request = history_request(&peer, Some(session_id), None);
+            let path = format!("!antigravity:{path_id}");
+            request.chat.native_session = Some(AgentNativeSessionRef {
+                owner_id: "antigravity".into(),
+                schema_version: 1,
+                value: json!({"path": path, "agentSessionId": session_id}).into(),
+            });
+            request
+        };
+
+        let mut mismatched = bound(PARENT, PARENT);
+        mismatched.chat.agent_session_id = Some(CHILD.into());
+        for request in [
+            history_request(&peer, None, None),
+            mismatched,
+            bound(PARENT, "other"),
+            bound(NON_CANONICAL_CHILD, NON_CANONICAL_CHILD),
+            bound("../other", "../other"),
+        ] {
+            assert_eq!(probe.availability(request).await.unwrap(), Unknown);
+        }
+
+        let cancelled = bound(PARENT, PARENT);
+        cancelled.signal.cancel();
+        assert!(probe.availability(cancelled).await.is_err());
+        integration.lifecycle.stop().await.unwrap();
+        let stopped = bound(PARENT, PARENT);
+        assert!(probe.availability(stopped).await.is_err());
+        assert!(peer.methods().is_empty());
+    })
+    .await;
 }
 
 #[tokio::test]

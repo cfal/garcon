@@ -3,7 +3,7 @@ import { NATIVE_AGENT_IDS, OTHER_AGENT_IDS, parseProviderProxy } from '../provid
 
 it('restricts settings to native and other agents', () => {
   expect([...NATIVE_AGENT_IDS, ...OTHER_AGENT_IDS]).toEqual([
-    'claude', 'codex', 'antigravity', 'amp', 'cursor', 'factory', 'opencode', 'pi',
+    'claude', 'codex', 'antigravity', 'amp', 'cursor', 'factory', 'fx', 'opencode', 'pi',
   ]);
 });
 

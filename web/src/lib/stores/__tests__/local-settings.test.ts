@@ -1375,6 +1375,20 @@ describe('LocalSettingsStore', () => {
 		restored.destroy();
 	});
 
+	it.each([
+		['bash', ['fx-shell-tool-use', 'fx-monitor-tool-use']],
+		['tasks', ['fx-subagent-tool-use']],
+		['provider', ['fx-vision-tool-use', 'fx-install-skill-tool-use']],
+	] as const)('toggles fx tools with the %s group', (id, types) => {
+		const store = createLocalSettingsStore();
+		const group = HIDEABLE_TOOL_GROUPS.find(group => group.id === id)!;
+		store.setToolTypesHidden(group.toolTypes, true);
+		for (const type of types) expect(store.hiddenToolTypes).toContain(type);
+		store.setToolTypesHidden(group.toolTypes, false);
+		for (const type of types) expect(store.hiddenToolTypes).not.toContain(type);
+		store.destroy();
+	});
+
 	it('groups Claude Monitor with shell tools', () => {
 		expect(HIDEABLE_TOOL_GROUPS.find((group) => group.id === 'bash')?.toolTypes).toContain(
 			'claude-monitor-tool-use',

@@ -1,11 +1,15 @@
 use std::{error::Error, io, sync::LazyLock};
 
 use futures::{TryStreamExt, pin_mut};
-use garcon_agents_common::shared::history_loader_utils::{
-    JsonlLineReadOptions, read_jsonl_line_entries,
+use garcon_agents_common::{
+    chats::artificial_native_path::create_artificial_native_path,
+    shared::history_loader_utils::{JsonlLineReadOptions, read_jsonl_line_entries},
 };
 use garcon_base::errors::ErrorInput;
-use garcon_interface::{diagnostics::has_node_error_code, resources::ExecutorResult};
+use garcon_interface::{
+    diagnostics::has_node_error_code, native_history::NativeSessionAvailability,
+    resources::ExecutorResult,
+};
 use garcon_js::{
     json::{from_str, is_truthy},
     path::native,
@@ -127,6 +131,41 @@ pub(crate) async fn canonical_existing_pi_session_path(
     match file {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         file => file.map_err(Into::into),
+    }
+}
+
+pub(crate) async fn session_availability(
+    path: &str,
+    session_id: &str,
+    project_path: &str,
+    config: &PiConfig,
+) -> NativeSessionAvailability {
+    use NativeSessionAvailability::{Missing, Present, Unknown};
+
+    if project_path.is_empty() {
+        return Unknown;
+    }
+    if native::is_absolute(path) {
+        match fs::symlink_metadata(path).await {
+            Ok(metadata) if metadata.is_file() => {
+                return match read_session_header(path).await {
+                    Ok(header) if matches_session(&header, session_id) => Present,
+                    _ => Unknown,
+                };
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            _ => return Unknown,
+        }
+    } else if create_artificial_native_path(Some(crate::ID), Some(session_id)).as_deref()
+        != Some(path)
+    {
+        return Unknown;
+    }
+
+    match find_pi_session_file_by_session_id(session_id, project_path, config).await {
+        Ok(Some(_)) => Present,
+        Ok(None) => Missing,
+        Err(_) => Unknown,
     }
 }
 
@@ -277,6 +316,10 @@ async fn read_session_header(file: &str) -> ExecutorResult<Value> {
 #[error("Pi transcript header could not be read")]
 struct UnreadablePiHeader(#[source] Box<dyn Error>);
 
+fn matches_session(header: &Value, session_id: &str) -> bool {
+    header["type"] == "session" && header["id"] == session_id
+}
+
 async fn find_in_directory(
     directory: &str,
     session_id: &str,
@@ -309,7 +352,7 @@ async fn find_in_directory(
             Err(error) if named => return Err(UnreadablePiHeader(error).into()),
             Err(_) => continue,
         };
-        if header["type"] != "session" || header["id"] != session_id {
+        if !matches_session(&header, session_id) {
             if named {
                 return Err("Pi transcript header does not match the selected session".into());
             }

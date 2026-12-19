@@ -202,7 +202,7 @@ impl AgentIntegrationDefinition for AntigravityAgentIntegration {
             endpoints: None,
             single_query: Some(Rc::new(AntigravitySingleQuery(config))),
             native_history_import: Some(sessions.clone()),
-            native_availability: None,
+            native_availability: Some(sessions.clone()),
             native_activity: None,
             native_sessions: Some(sessions),
             configuration_validation: None,
@@ -274,16 +274,8 @@ impl AgentNativeSessionAccess for NativeSessions {
         let Some(id) = self.session_id(&request.chat)?.filter(|id| !id.is_empty()) else {
             return Ok(None);
         };
-        let home = std::env::home_dir().ok_or("Could not resolve the executor's home directory")?;
-        let path = garcon_js::path::native::join(&[
-            &home.to_string_lossy(),
-            ".gemini",
-            "antigravity-cli",
-            "conversations",
-            &format!("{id}.db"),
-        ]);
         Ok(Some(AgentTranscriptSourceLocation::FilesystemPath {
-            value: path,
+            value: native::conversation_path(&id)?,
         }))
     }
 

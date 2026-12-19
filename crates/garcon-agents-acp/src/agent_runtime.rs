@@ -13,7 +13,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::{AgentSteerRejectionReason as Rejection, AgentSteerResult};
 use garcon_js::clock::{Clock, SystemClock};
 use indexmap::IndexMap;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, spawn_local};
 use tokio_util::sync::CancellationToken;
@@ -27,14 +27,13 @@ use garcon_agents_common::shared::idle_session_purger::{
 };
 use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
 
-use super::client::{
-    AcpClient, AcpClientOptions, AcpLoadSessionParams, AcpNewSessionParams, AcpPromptSessionParams,
-};
+use super::client::{AcpClient, AcpClientOptions, AcpLoadSessionParams, AcpNewSessionParams};
 use super::errors::plain_error;
 use super::event_converter::{AcpEventConverter, AcpRetireReason};
 use super::json_values::member;
 use super::policy::{
-    AcpAbortStrategy, AcpAgentPolicy, child_environment_for, native_path_for, prompt_for,
+    AcpAbortStrategy, AcpAgentPolicy, AcpResumeStrategy, child_environment_for, native_path_for,
+    prompt_for,
 };
 use super::protocol::garcon_initialize_params;
 use super::reconnect_policy::reconnect_acp_session;
@@ -90,7 +89,7 @@ struct RuntimeState {
     sessions: IndexMap<String, SessionRef>,
     restores: IndexMap<String, InFlightRestore>,
     pending_resumes: Vec<Rc<PendingResume>>,
-    agent_default_models: IndexMap<String, String>,
+    agent_default_models: IndexMap<sessions::ModelScope, String>,
     pending_permissions: Vec<Rc<PendingPermissionRequest>>,
 }
 
@@ -111,8 +110,22 @@ struct RuntimeInner {
 #[derive(Clone)]
 pub struct AcpAgentRuntime(Rc<RuntimeInner>);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcpSessionRelease {
+    Released,
+    NotHeld,
+}
+
 impl AcpAgentRuntime {
     pub fn new(policy: AcpAgentPolicy, options: AcpAgentRuntimeOptions) -> Self {
+        Self::new_with_shutdown(policy, options, AcpShutdown::default())
+    }
+
+    pub fn new_with_shutdown(
+        policy: AcpAgentPolicy,
+        options: AcpAgentRuntimeOptions,
+        shutdown: AcpShutdown,
+    ) -> Self {
         Self(Rc::new(RuntimeInner {
             policy,
             converter: options.converter,
@@ -131,7 +144,7 @@ impl AcpAgentRuntime {
                 .unwrap_or_else(|| Rc::new(|| uuid::Uuid::new_v4().to_string())),
             state: RefCell::default(),
             idle_purger: IdleSessionPurger::default(),
-            shutdown: AcpShutdown::default(),
+            shutdown,
         }))
     }
 
@@ -319,6 +332,66 @@ impl AcpAgentRuntime {
         }
     }
 
+    pub async fn release_idle_session(
+        &self,
+        chat_id: &str,
+        agent_session_id: &str,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<AcpSessionRelease> {
+        garcon_agents_common::execution::admission::check_signal(Some(signal))?;
+        if agent_session_id.is_empty() {
+            return Ok(AcpSessionRelease::NotHeld);
+        }
+        let busy = |message: String| {
+            AgentIntegrationError::new(
+                AgentIntegrationErrorCode::SESSION_BUSY,
+                message,
+                false,
+                None,
+            )
+        };
+        let (restoring, session) = {
+            let state = self.0.state.borrow();
+            (
+                state.restores.contains_key(agent_session_id)
+                    || state.pending_resumes.iter().any(|pending| {
+                        pending.chat_id == chat_id && pending.session_id == agent_session_id
+                    }),
+                state.sessions.get(agent_session_id).cloned(),
+            )
+        };
+        if restoring {
+            return Err(busy(format!("Session {agent_session_id} is being restored")).into());
+        }
+        let owned = |session: &SessionRef| {
+            let session = session.borrow();
+            session.chat_id == chat_id && !session.retired
+        };
+        let release = if let Some(session) = session.filter(owned) {
+            let idle = {
+                let session = session.borrow();
+                !is_busy(&session)
+                    && session
+                        .source_turn
+                        .as_ref()
+                        .is_none_or(|turn| turn.borrow().pending_permissions.is_empty())
+            };
+            if !idle {
+                return Err(busy(format!("Session {agent_session_id} is already running")).into());
+            }
+            self.retire_session(&session, AcpRetireReason::SessionComplete, false);
+            AcpSessionRelease::Released
+        } else {
+            AcpSessionRelease::NotHeld
+        };
+        wait_unless_aborted(
+            self.0.shutdown.wait_for_retiring_session(agent_session_id),
+            Some(signal),
+        )
+        .await?;
+        Ok(release)
+    }
+
     pub fn abort(&self, id: &str) -> bool {
         let Some(session) = self.session(id) else {
             return false;
@@ -378,6 +451,13 @@ impl AcpAgentRuntime {
             ));
         }
         true
+    }
+
+    pub fn retains_session(&self, chat_id: &str, id: &str) -> bool {
+        self.session(id).is_some_and(|session| {
+            let session = session.borrow();
+            session.chat_id == chat_id && !session.retired && session.client.is_connected()
+        })
     }
 
     pub fn is_running(&self, id: &str) -> bool {

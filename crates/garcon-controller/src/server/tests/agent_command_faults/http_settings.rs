@@ -51,13 +51,19 @@ pub(super) fn persistent_provider() -> Rc<Provider> {
     provider
 }
 
+fn generation_provider() -> Rc<Provider> {
+    let provider = persistent_provider();
+    provider.single_query_enabled.set(true);
+    provider
+}
+
 #[tokio::test]
 async fn generation_settings_reject_a_literal_routed_model_with_persistent_effort() {
     use super::http_runs::request_json_at;
 
     LocalSet::new()
         .run_until(async {
-            let f = Fixture::open_using(false, persistent_provider()).await;
+            let f = Fixture::open_using(false, generation_provider()).await;
             let route = "/app/settings";
             let mut selection = json!({
                 "agentId":AGENT,"model":ASTRA,"apiProviderId":PROFILE,
@@ -93,7 +99,7 @@ async fn generation_settings_answer_an_unexposed_model_with_the_selection_reply(
 
     LocalSet::new()
         .run_until(async {
-            let f = Fixture::open_using(false, persistent_provider()).await;
+            let f = Fixture::open_using(false, generation_provider()).await;
             let file = f._root.path().join("workspace/project-settings.json");
             let before = tokio::fs::read(&file).await.ok();
             let patch = json!({"ui":{"chatTitle":{

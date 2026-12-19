@@ -634,6 +634,11 @@ function extractLegacyToolDetail(message: ToolUseChatMessage): string {
     case 'web-search-tool-use': return message.query;
     case 'web-fetch-tool-use': return message.url;
     case 'task-tool-use': return message.description || message.prompt || message.subagentType || '';
+    case 'fx-shell-tool-use': return `${message.action} ${message.sessionId}`;
+    case 'fx-monitor-tool-use': return message.label || message.command || message.id || message.action;
+    case 'fx-subagent-tool-use': return message.agent || message.message || message.action;
+    case 'fx-vision-tool-use': return message.focus;
+    case 'fx-install-skill-tool-use': return message.source;
     case 'external-tool-use': return message.name;
     case 'mcp-tool-use': return `${message.server}/${message.tool}`;
     case 'unknown-tool-use': return message.rawName;
@@ -643,22 +648,11 @@ function extractLegacyToolDetail(message: ToolUseChatMessage): string {
 
 function extractToolDetail(message: ToolUseChatMessage): string {
   switch (message.type) {
-    case 'bash-tool-use': return message.description || message.command;
     case 'exec-tool-use': return message.code;
     case 'pi-tool-search-tool-use':
     case 'claude-tool-search-tool-use': return message.query;
     case 'claude-monitor-tool-use': return message.description || message.command || message.webSocketUrl || '';
     case 'write-stdin-tool-use': return stringifyToolPayload(message.input);
-    case 'read-tool-use':
-    case 'write-tool-use': return message.filePath;
-    case 'edit-tool-use':
-    case 'apply-patch-tool-use': return message.filePath ?? '';
-    case 'list-tool-use': return message.path ?? '';
-    case 'grep-tool-use':
-    case 'glob-tool-use': return message.pattern ?? '';
-    case 'web-search-tool-use': return message.query;
-    case 'web-fetch-tool-use': return message.url;
-    case 'task-tool-use': return message.description || message.prompt || message.subagentType || '';
     case 'codex-subagent-tool-use': return message.action;
     case 'antigravity-enter-plan-mode-tool-use': return message.reason;
     case 'antigravity-exit-plan-mode-tool-use': return message.plan;
@@ -668,10 +662,8 @@ function extractToolDetail(message: ToolUseChatMessage): string {
     case 'ask-user-question-tool-use':
       return message.title || message.questions.map((prompt) => prompt.prompt).join('; ');
     case 'wait-tool-use': return message.executionId;
-    case 'external-tool-use': return message.name;
     case 'mcp-tool-use': return message.server ? `${message.server}/${message.tool}` : message.tool;
-    case 'unknown-tool-use': return message.rawName;
-    default: return '';
+    default: return extractLegacyToolDetail(message);
   }
 }
 

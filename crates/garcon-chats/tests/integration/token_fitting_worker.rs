@@ -10,10 +10,14 @@ use garcon_base::{
     task_worker::{TaskFailure, TaskWorker},
 };
 use garcon_chats::token_fitting::{
-    carryover::CompactionDestination,
+    budget::estimate_handoff_tokens,
+    carryover::{CompactionBudget, CompactionDestination},
     client::{TokenFitting, TokenFittingWorker},
 };
-use garcon_contract::{chat_types::parse_chat_messages, error_codes::ErrorCode};
+use garcon_contract::{
+    chat_types::parse_chat_messages, error_codes::ErrorCode,
+    handoff_sizing::usable_handoff_token_budget, transcript_seed::create_carryover_transcript,
+};
 use garcon_interface::domain_error::{DomainError, as_domain_error};
 use garcon_js::json;
 use serde_json::Value;
@@ -206,12 +210,12 @@ async fn rejects_running_queued_and_later_tasks_once_closed() {
 }
 
 #[tokio::test]
-async fn worker_assessment_prompt_and_projection_match_bun_bytes() {
+async fn worker_preserves_assessment_and_projects_the_turns_selected_for_the_prompt() {
     LocalSet::new()
         .run_until(async {
             let probes: Vec<Value> = json::from_str(include_str!("../fixtures/token-fitting-worker.json")).unwrap();
             let worker = TokenFittingWorker::new();
-            for (probe, (turns, words)) in probes.into_iter().zip([(2, 10), (150, 80), (20, 320), (30, 20)]) {
+            for (probe, (turns, words, kept)) in probes.into_iter().zip([(2, 10, 1), (150, 80, 3), (20, 320, 1), (30, 20, 3)]) {
                 let timestamp = "2026-01-01T00:00:00.000Z";
                 let mut input = vec![serde_json::json!({"type":"transcript-notice", "timestamp":timestamp, "content":"Synthetic output lost", "detail":{"type":"publication-gap"}})];
                 for index in 0..turns {
@@ -231,6 +235,9 @@ async fn worker_assessment_prompt_and_projection_match_bun_bytes() {
                     format!("{:x}", Sha256::digest(serde_json::to_vec(&assessment).unwrap())),
                     probe["assessmentSha256"].as_str().unwrap()
                 );
+                let window = probe["window"].as_f64().unwrap();
+                let maximum = probe["maximumEntryBudget"].as_f64();
+                let budget = maximum.map_or(CompactionBudget::Initial, CompactionBudget::ReducedHistory);
                 let fitted = worker
                     .fit_compaction_prompt(
                         Arc::clone(&messages),
@@ -239,28 +246,31 @@ async fn worker_assessment_prompt_and_projection_match_bun_bytes() {
                             model: destination["model"].as_str().unwrap().into(),
                             prompt: destination["prompt"].as_str().map(str::to_owned),
                         },
-                        probe["window"].as_f64().unwrap(),
-                        probe["maximumEntryBudget"].as_f64(),
+                        window,
+                        budget,
                         None,
                     )
                     .await
+                    .unwrap()
                     .unwrap();
-                assert_eq!(
-                    format!("{:x}", Sha256::digest(serde_json::to_vec(&fitted).unwrap())),
-                    probe["fittedSha256"].as_str().unwrap()
-                );
-                let projection = worker
-                    .project_compacted_carryover(
-                        messages,
-                        probe["summary"].as_str().unwrap().into(),
-                        None,
-                    )
-                    .await
-                    .unwrap();
-                assert_eq!(
-                    format!("{:x}", Sha256::digest(serde_json::to_vec(&projection).unwrap())),
-                    probe["projectionSha256"].as_str().unwrap()
-                );
+                let usable = usable_handoff_token_budget(window);
+                assert!(estimate_handoff_tokens(&fitted.prompt) as f64 <= usable);
+                assert!(fitted.prompt.contains("Their next instruction is: <Keep> going"));
+                if let Some(maximum) = maximum {
+                    assert!(fitted.entry_budget_tokens <= maximum);
+                }
+                if let Some((_, recent)) = fitted.prompt.split_once("<recent-context>\n") {
+                    let recent = recent.strip_suffix("\n</recent-context>").unwrap();
+                    assert_eq!(recent, fitted.recent.prefix());
+                } else {
+                    assert_eq!(turns, 20);
+                }
+                let summary = probe["summary"].as_str().unwrap();
+                let projection = fitted.recent.with_summary(summary).unwrap();
+                let retained = &messages[messages.len() - kept * 3..];
+                let expected: Vec<_> = messages[..1].iter().chain(retained).cloned().collect();
+                let context = create_carryover_transcript(&expected, 0.0, Some(summary)).unwrap().unwrap();
+                assert_eq!(projection, context);
             }
             worker.close();
         })

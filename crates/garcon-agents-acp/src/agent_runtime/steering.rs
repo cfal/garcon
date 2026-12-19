@@ -1,4 +1,18 @@
+use async_trait::async_trait;
+use garcon_agents_common::execution::control_adapters::RuntimeSteering;
+
 use super::*;
+
+#[async_trait(?Send)]
+impl RuntimeSteering for AcpAgentRuntime {
+    fn capture_target(&self, id: &str) -> Option<RuntimeSteerTarget> {
+        self.capture_steer_target(id)
+    }
+
+    async fn steer(&self, request: RuntimeSteerRequest) -> ExecutorResult<AgentSteerResult> {
+        AcpAgentRuntime::steer(self, request).await
+    }
+}
 
 impl AcpAgentRuntime {
     pub fn capture_steer_target(&self, id: &str) -> Option<RuntimeSteerTarget> {
@@ -42,6 +56,7 @@ impl AcpAgentRuntime {
         }
         let prompts = turn.borrow().prompts.clone();
         let runtime = self.clone();
+        let delivery = self.0.policy.steering_delivery.clone();
         prompts
             .clone()
             .with_steer_slot(move || async move {
@@ -56,18 +71,24 @@ impl AcpAgentRuntime {
                     let session = session.borrow();
                     (session.id.clone(), Rc::clone(&session.client))
                 };
-                let prompt = [json!({"type": "text", "text": request.input})];
+                let mut prompt = Map::from_iter([
+                    ("sessionId".to_owned(), json!(id)),
+                    (
+                        "prompt".to_owned(),
+                        json!([{"type": "text", "text": request.input}]),
+                    ),
+                ]);
+                if let Some(delivery) = &delivery {
+                    delivery.mark_steering(&mut prompt);
+                }
                 let decision = prompts.steer_with_timeout(
-                    |on_sent, on_reply| {
-                        client.prompt_session(
-                            AcpPromptSessionParams {
-                                session_id: &id,
-                                prompt: &prompt,
-                                config: None,
-                            },
+                    |write| {
+                        client.send_prompt(
+                            prompt,
                             AcpRequestOptions {
-                                on_sent: Some(on_sent),
-                                on_reply: Some(on_reply),
+                                on_sent: Some(write.on_sent),
+                                on_reply: Some(write.on_reply),
+                                on_request_id: Some(write.on_request_id),
                                 output_during_write: Some(AcpOutputDuringWrite::Stream),
                                 ..Default::default()
                             },
@@ -85,7 +106,7 @@ impl AcpAgentRuntime {
         session: &SessionRef,
         turn: &TurnRef,
     ) -> Option<AgentSteerResult> {
-        if self.0.policy.steering.is_none() {
+        if self.0.policy.steering.is_none() && self.0.policy.steering_delivery.is_none() {
             return Some(rejected_steer(
                 Rejection::TurnNotSteerable,
                 format!("{} does not take steering input", self.0.policy.agent_id),
@@ -96,6 +117,7 @@ impl AcpAgentRuntime {
         let turn = turn.borrow();
         if turn.completed
             || turn.prompts.closed()
+            || (self.0.policy.steering_delivery.is_some() && !turn.prompts.turn_prompt_open())
             || turn.aborted
             || turn.source_retired
             || session.retired

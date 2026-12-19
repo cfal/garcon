@@ -143,7 +143,7 @@ Workspace-wide CLI access is a separate grant, off by default. See [executor set
 
 ## Works With
 
-[Coding agents](https://docs.garconcode.com/agents/) include Claude Code (2.1.238+), Codex (0.177.1+), Cursor Agent, Google Antigravity, OpenCode, Amp, Factory Droid and Pi. See [agent CLI updates](docs/agent-cli-updates.md) for Claude Code and Codex.
+[Coding agents](https://docs.garconcode.com/agents/) include Claude Code (2.1.238+), Codex (0.177.1+), Cursor Agent, Google Antigravity, OpenCode, Amp, Factory Droid, Pi and [Vercel fx](docs/fx.md). See [agent CLI updates](docs/agent-cli-updates.md) for Claude Code and Codex.
 
 Connect [local models](https://docs.garconcode.com/local-models/) or hosted endpoints compatible with Anthropic Messages, OpenAI Responses or OpenAI Chat Completions. Use [Shell](https://docs.garconcode.com/shell/) to run commands without a model.
 
@@ -192,7 +192,7 @@ On later runs, start the controller directly from the checkout. Keep the executo
 docker pull ghcr.io/cfal/garcon:main
 ```
 
-The image bundles Claude Code, Codex, Cursor Agent, Google Antigravity, OpenCode, Amp, Factory Droid, Pi, Git, SSH, and the GitHub CLI. Agents, terminals, and Git run inside the container, so your host's agent logins and language toolchains are not visible there. See the [Docker guide](docs/docker.md) for compose setup, volumes, agent login, and toolchains.
+The image bundles Claude Code, Codex, Cursor Agent, Google Antigravity, OpenCode, Amp, Factory Droid, Pi, Vercel fx, Git, SSH, and the GitHub CLI. Agents, terminals, and Git run inside the container, so your host's agent logins and language toolchains are not visible there. See the [Docker guide](docs/docker.md) for compose setup, volumes, agent login, and toolchains.
 
 ### Release downloads
 

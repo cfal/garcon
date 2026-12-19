@@ -50,6 +50,7 @@ pub struct AcpBlockingRequestToolUse {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AcpRuntimeBoundary {
     Stderr,
+    SteeringDelivery,
     PermissionRequest { tool_call_id: String },
     PermissionSettlement { tool_call_id: String },
 }

@@ -7,7 +7,7 @@ export function nativeCatalogAgent(id: string, models: ModelOption[] = []): Agen
 	return {
 		id, label: id, kind: 'agent', executionPolicy: 'conversation', selectionLabel: 'Model', inputFormatByModel: {},
 		supportsCompact: false, supportsFork: true, supportsForkAtMessage: true, supportsForkWhileRunning: true,
-		supportsUpdateProjectPath: false, supportsSteering: false, supportsImages: true,
+		supportsUpdateProjectPath: false, supportsSteering: false, supportsSingleQuery: true, supportsImages: true,
 		fileAttachmentMimeTypes: [], acceptsApiProviderEndpoints: false, supportedProtocols: [],
 		authLoginSupported: true, supportedPermissionModes: [...PERMISSION_MODE_VALUES], supportedThinkingModes: [],
 		settings: [], defaultSettings: { ownerId: id, schemaVersion: 1, values: {} },

@@ -76,6 +76,18 @@ pub(crate) struct PiRpcSession {
     pub exit_promise: Option<SharedProbe<()>>,
 }
 
+impl PiRpcSession {
+    pub(crate) fn can_reuse_process(&self) -> bool {
+        self.state == PiRpcSessionState::Idle
+            && self
+                .process
+                .as_ref()
+                .is_some_and(|process| !process.killed_flag().get())
+            && self.client.is_some()
+            && !self.native_run_open
+    }
+}
+
 pub(crate) struct CapturedPiSteerTarget {
     pub scope: Weak<()>,
     pub session: Session,

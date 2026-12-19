@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chmod, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AgentSettingsEnvelope } from '../../../contract/agent-integration.js';
@@ -12,7 +12,7 @@ import {
   CARRYOVER_INJECTION_MAX_CHARS,
   createCarryoverTranscript,
 } from '../../../contract/transcript-seed.js';
-import { messagesOfType } from '../../support/chat-assertions.js';
+import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import type { ConfiguredDirectTestAgent } from '../../support/garcon-client.js';
 import {
   type IntegrationDirectories,
@@ -128,6 +128,36 @@ describe('agent switch compaction', () => {
     });
   }, 120_000);
 
+  test('makes room for the summary when three recent turns nearly fill the fresh session', async () => {
+    await withIntegrationFixture('compaction-recent-budget', async (fixture) => {
+      const source = fixture.directAgents.openAi;
+      const target = fixture.directAgents.anthropic;
+      const turns = [...largeTurns(1), ...['earlier', 'middle', 'latest'].map(
+        (label) => `${label} ${'&'.repeat(8_000)}`,
+      )];
+      const chatId = await seedDirectHistory(fixture, source, turns);
+      await enableCompaction(fixture, source);
+      await commitPromptlessHandoff(fixture, chatId, target);
+      const compactor = fixture.fakeProviders.openAi.holdNext({ model: source.provider.model });
+      const destination = fixture.fakeProviders.anthropic.holdNext({ model: target.provider.model });
+      const prompt = 'continue after correction';
+      const accepted = await fixture.client.runDirectChat({ chatId, content: prompt, agent: target });
+      const request = (await compactor.received).lastUserText;
+      const [older, recent] = request.split('<recent-context>');
+      expect(older).toContain('earlier &amp;');
+      expect(recent).toContain('middle &amp;');
+      expect(recent).toContain('latest &amp;');
+      const summary = `Decision: ${'&'.repeat(3_000)}`;
+      expect(compactor.releaseText(`<summary>${summary}</summary>`)).toBeTrue();
+      const seeded = (await destination.received).lastUserText;
+      expect(seeded).toBe(expectedCompactedInput(turns.slice(-2), summary, prompt));
+      expect(seeded.length - prompt.length).toBeLessThanOrEqual(CARRYOVER_INJECTION_MAX_CHARS);
+      expect(destination.releaseText('done')).toBeTrue();
+      await fixture.client.waitForTurnTerminal(chatId, accepted.turnId);
+      assertOneHandoffNotice(await fixture.client.getMessages(chatId), summary, prompt);
+    });
+  }, 120_000);
+
   test('reports missing compaction configuration on Send without reverting a promptless selection', async () => {
     await withIntegrationFixture('compaction-promptless-disabled', async (fixture) => {
       const source = fixture.directAgents.openAi;
@@ -201,6 +231,19 @@ describe('agent switch compaction', () => {
         SUMMARY,
         'carry on after retry',
       );
+    });
+  }, 120_000);
+
+  test('requests a shorter summary with identical evidence when XML escaping exceeds the carryover budget', async () => {
+    await withIntegrationFixture('compaction-oversized-summary', async (fixture) => {
+      const turns = largeTurns(12);
+      const chatId = await seedDirectHistory(fixture, fixture.directAgents.openAi, turns);
+      const prompt = 'resume verification';
+      const { request, seeded } = await handoffWithOversizedSummaryRetry(
+        fixture, chatId, prompt, '&'.repeat(42_000),
+      );
+      expect(request).toContain('under 8000 characters');
+      expect(seeded).toBe(expectedCompactedInput(turns, SUMMARY, prompt));
     });
   }, 120_000);
 
@@ -335,6 +378,43 @@ describe('agent switch compaction', () => {
     });
   }, 120_000);
 
+  test('retries an oversized summary of one dense turn and strips its excerpt on Reload', async () => {
+    await withIntegrationFixture('compaction-dense-turn', async (fixture) => {
+      const { client, dirs, executionDirs } = fixture;
+      const claude = (await client.listAgentCatalog()).agents.find((agent) => agent.id === 'claude');
+      if (!claude) throw new Error('Claude integration is required.');
+      const original = 'check the latest results';
+      const chatId = await seedClaudeHistory(fixture, claude, [original]);
+      const binding = await waitForPersistedNativeSession({ directories: dirs, chatId, agentId: 'claude' });
+      const path = binding.nativeSession?.value.path;
+      if (typeof path !== 'string') throw new Error('Claude native transcript path is missing.');
+      const replies = Array.from({ length: 10 }, (_, index) => JSON.stringify({
+        type: 'assistant',
+        sessionId: binding.agentSessionId,
+        uuid: crypto.randomUUID(),
+        cwd: executionDirs.project,
+        timestamp: new Date(Date.UTC(2099, 0, 1, 0, 0, index)).toISOString(),
+        message: { role: 'assistant', content: [{ type: 'text', text: `Result ${index} ${'\u2705,'.repeat(3_900)}` }] },
+      }));
+      await appendFile(path, `${replies.join('\n')}\n`);
+      await client.reloadChat(chatId);
+
+      const content = 'continue verification';
+      const { request, seeded } = await handoffWithOversizedSummaryRetry(
+        fixture, chatId, content, 'x'.repeat(65_537),
+      );
+      expect(request).not.toContain('<recent-context>');
+      expect(request).toContain('Result 0 ');
+      expect(request).toContain('Result 9 ');
+      expect(seeded).toContain('<earlier-turns-truncated/>');
+      expect(seeded).toContain(original);
+      expect(seeded).not.toContain('Result 0 ');
+      expect(seeded).toContain('Result 9 ');
+      const reloaded = await client.reloadChat(chatId);
+      expect(userContents(reloaded.messages)).toEqual([original, content]);
+    }, fakeClaudeOptions({}));
+  }, 120_000);
+
   test('compacts a large native-to-Direct handoff', async () => {
     const environment: Record<string, string> = {};
     await withIntegrationFixture('compaction-native-to-direct', async (fixture) => {
@@ -451,6 +531,35 @@ async function commitPromptlessHandoff(
   expect(response.chat.agentOwnershipEpoch).not.toBe(before.agentOwnershipEpoch);
   expect(response).not.toHaveProperty('turnId');
   return response;
+}
+
+async function handoffWithOversizedSummaryRetry(
+  fixture: IntegrationFixture,
+  chatId: string,
+  content: string,
+  oversizedSummary: string,
+) {
+  const { client, directAgents, fakeProviders } = fixture;
+  const compactor = directAgents.openAi;
+  const agent = directAgents.anthropic;
+  await enableCompaction(fixture, compactor);
+  const first = fakeProviders.openAi.holdNext({ model: compactor.provider.model });
+  const retry = fakeProviders.openAi.holdNext({ model: compactor.provider.model });
+  const target = fakeProviders.anthropic.holdNext({ model: agent.provider.model });
+  const handoff = client.handoffDirectChat({ chatId, content, agent });
+
+  const request = (await first.received).lastUserText;
+  expect(first.releaseText(`<summary>${oversizedSummary}</summary>`)).toBeTrue();
+  const retried = (await retry.received).lastUserText;
+  expect(retried).toBe(request.replace('under 8000 characters', 'under 4000 characters'));
+  expect(retry.releaseText(`<summary>${SUMMARY}</summary>`)).toBeTrue();
+
+  const seeded = (await target.received).lastUserText;
+  expect(target.releaseText('verified')).toBeTrue();
+  const accepted = await handoff;
+  await client.waitForTurnTerminal(chatId, accepted.turnId);
+  assertOneHandoffNotice(await client.getMessages(chatId), SUMMARY, content);
+  return { request, seeded };
 }
 
 async function seedDirectHistory(

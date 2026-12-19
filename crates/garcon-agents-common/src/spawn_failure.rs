@@ -24,6 +24,36 @@ struct LaunchDiagnostic {
     error: io::Error,
 }
 
+#[cfg(unix)]
+pub fn unlaunchable_binary_reason(error: &io::Error) -> Option<&'static str> {
+    let errno = error.raw_os_error()?;
+    let detail = match errno {
+        libc::ENOENT => "ENOENT: no such file or directory",
+        libc::EACCES => "EACCES: permission denied",
+        libc::ENOTDIR => "ENOTDIR: not a directory",
+        libc::EISDIR => "EISDIR: illegal operation on a directory",
+        libc::ELOOP => "ELOOP: too many symbolic links encountered",
+        libc::ENAMETOOLONG => "ENAMETOOLONG: name too long",
+        libc::EPERM => "EPERM: operation not permitted",
+        libc::ENOEXEC => "ENOEXEC: exec format error",
+        #[cfg(target_os = "linux")]
+        libc::ELIBBAD => "ELIBBAD: accessing a corrupted shared library",
+        #[cfg(target_os = "macos")]
+        libc::EBADARCH => "EBADARCH: bad CPU type in executable",
+        #[cfg(target_os = "macos")]
+        libc::EBADEXEC => "EBADEXEC: bad executable",
+        #[cfg(target_os = "macos")]
+        libc::EBADMACHO => "EBADMACHO: malformed Mach-O file",
+        _ => return None,
+    };
+    Some(detail)
+}
+
+#[cfg(not(unix))]
+pub fn unlaunchable_binary_reason(_: &io::Error) -> Option<&'static str> {
+    None
+}
+
 pub fn spawn_failure(binary: impl AsRef<OsStr>, error: io::Error) -> io::Error {
     let path = std::env::var_os("PATH");
     spawn_failure_in(binary, path.as_deref(), error)

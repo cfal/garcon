@@ -551,7 +551,7 @@ describe('remote settings sections', () => {
 		await waitFor(() => expect(selector.disabled).toBe(false));
 	});
 
-	it('keeps direct agents available in title and commit generation selectors', async () => {
+	it('offers direct agents and excludes chat-only agents for title and commit generation', async () => {
 		const store = new RemoteSettingsStore();
 		store.applySnapshot(
 			makeRemoteSettingsSnapshot({
@@ -577,6 +577,7 @@ describe('remote settings sections', () => {
 			document.querySelectorAll<HTMLElement>('[data-slot="model-selector-agent-group"]'),
 		);
 		expect(groupHeaders.map((header) => header.textContent?.trim())).toEqual(['Direct', 'Agents']);
+		expect(screen.queryByRole('button', { name: 'Vercel fx' })).toBeNull();
 		expect(screen.getByRole('button', { name: 'Chat Completions' })).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Responses' })).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Anthropic' })).toBeTruthy();
@@ -591,6 +592,7 @@ describe('remote settings sections', () => {
 			document.querySelectorAll<HTMLElement>('[data-slot="model-selector-agent-group"]'),
 		);
 		expect(groupHeaders.map((header) => header.textContent?.trim())).toEqual(['Direct', 'Agents']);
+		expect(screen.queryByRole('button', { name: 'Vercel fx' })).toBeNull();
 	});
 
 	it('tests title, commit, and prompt-refinement models independently', async () => {

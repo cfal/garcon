@@ -136,6 +136,88 @@ mod claude {
     }
 }
 
+mod fx {
+    use super::*;
+
+    fn calls() -> Vec<Value> {
+        vec![
+            json!({"type":"fx-shell-tool-use","timestamp":"","toolId":"shell","action":"interact","sessionId":"shell-1","chars":"next\n","yieldTimeMs":250,"force":false}),
+            json!({"type":"fx-monitor-tool-use","timestamp":"","toolId":"monitor","action":"start","command":"printf watch","label":"Synthetic watch","id":"monitor-1"}),
+            json!({"type":"fx-subagent-tool-use","timestamp":"","toolId":"subagent","action":"message","agent":"reviewer","agents":["reviewer"],"message":"Inspect","instructions":"Stay focused","report":"every_turn","model":"synthetic-model","effort":"low","profile":"review"}),
+            json!({"type":"fx-vision-tool-use","timestamp":"","toolId":"vision","imageIds":[1,2],"paths":["images/a.png"],"focus":"Compare images"}),
+            json!({"type":"fx-install-skill-tool-use","timestamp":"","toolId":"install","source":"example/synthetic@skill","skill":"skill"}),
+        ]
+    }
+
+    #[test]
+    fn round_trips_every_explicit_variant_and_nested_permission_requests() {
+        for call in calls() {
+            let kind = call["type"].as_str().unwrap().to_owned();
+            let parsed = round_trip(call);
+            assert!(is_tool_use_message(&parsed));
+            assert_eq!(tool(&parsed).message_type(), kind);
+        }
+        let request = round_trip(json!({
+            "type":"permission-request","timestamp":"","permissionOccurrenceId":"permission-fx",
+            "requestedTool":calls()[2],
+        }));
+        assert!(matches!(
+            request,
+            ChatMessage::PermissionRequest(request)
+                if matches!(request.requested_tool, ToolUseChatMessage::FxSubagent { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_missing_required_fields_and_unknown_actions() {
+        for call in [
+            json!({"type":"fx-shell-tool-use","action":"interact"}),
+            json!({"type":"fx-shell-tool-use","action":"run","sessionId":"shell-1"}),
+            json!({"type":"fx-monitor-tool-use","action":"watch"}),
+            json!({"type":"fx-subagent-tool-use","action":"spawn"}),
+            json!({"type":"fx-vision-tool-use","imageIds":[1]}),
+            json!({"type":"fx-install-skill-tool-use","skill":"skill"}),
+        ] {
+            assert_eq!(parse_chat_message(&call), Ok(None), "{call}");
+        }
+    }
+
+    #[test]
+    fn carries_meaningful_native_arguments_into_seed_summaries() {
+        let expected = [
+            "interact shell-1",
+            "Synthetic watch",
+            "reviewer",
+            "Compare images",
+            "example/synthetic@skill",
+        ];
+        for (call, expected) in calls().into_iter().zip(expected) {
+            let message = round_trip(call);
+            assert_eq!(
+                project_tool_use_summary(tool(&message), None).text,
+                expected
+            );
+            let rendered = render_transcript_seed(&[message], None, None);
+            assert!(rendered.contains(expected), "{rendered}");
+        }
+        for (call, expected) in [
+            (
+                json!({"type":"fx-monitor-tool-use","timestamp":"","toolId":"monitor","action":"list"}),
+                "list",
+            ),
+            (
+                json!({"type":"fx-subagent-tool-use","timestamp":"","toolId":"subagent","action":"wait"}),
+                "wait",
+            ),
+        ] {
+            assert_eq!(
+                project_tool_use_summary(tool(&round_trip(call)), None).text,
+                expected
+            );
+        }
+    }
+}
+
 mod pi {
     use super::*;
 

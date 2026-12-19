@@ -59,10 +59,12 @@ driver establishes provider-native barriers and translates provider requests;
 it does not choose an oracle.
 
 The reference scripted drivers are Claude, Codex, OpenCode, Pi, Antigravity,
-and the three Direct integrations. OpenCode's real-binary tier is Linux-only.
-Antigravity registers only when `ANTIGRAVITY_BIN` names the pinned `agy`
-binary, which CI installs; it exercises native history import and native
-forking through the pinned CLI. New
+Vercel fx, and the three Direct integrations. OpenCode's real-binary tier is
+Linux-only. CI installs the pinned binaries for Antigravity and fx.
+Antigravity registers when `ANTIGRAVITY_BIN` names the pinned `agy` binary and
+exercises native history import and native forking. Vercel fx registers when
+`FX_BIN` names the pinned binary. It supports native history import and uses
+ledger-seeded handoffs for whole and point forks. New
 reference-tier integrations register in `drivers.ts`, after which every shared
 case runs automatically.
 

@@ -148,6 +148,7 @@ const PROXY_AGENT_IDS: &[&str] = &[
     "amp",
     "cursor",
     "factory",
+    "fx",
     "opencode",
     "pi",
 ];

@@ -1,4 +1,5 @@
 use garcon_agent_pi::lazy_runtime::PiRuntime;
+use garcon_interface::native_history::NativeSessionAvailability::{Present, Unknown};
 use serde_json::json;
 use tokio::{fs, task::LocalSet};
 
@@ -123,6 +124,30 @@ async fn handled_prompt_with_independent_work(independent: &'static str) {
 }
 
 #[tokio::test]
+async fn defers_file_probes_during_an_initial_turn_before_pi_writes_history() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::new(None).await;
+            let runtime = harness.runtime();
+            let (request, published) = harness.start(ExecutionOptions::default());
+            let started = runtime.start_session(request).await.unwrap();
+            let id = &started.agent_session_id;
+            harness.wait_for_active(id).await;
+            assert!(!fs::try_exists(started.native_path.unwrap()).await.unwrap());
+            assert_eq!(runtime.session_availability("chat-1", id), Some(Unknown));
+            let fake = harness.fake(0).await;
+            fake.push_event(assistant("reply")).await;
+            published.wait_for_events(1).await;
+            assert_eq!(runtime.session_availability("chat-1", id), Some(Unknown));
+            fake.push_event(settled()).await;
+            wait_until("finish the initial turn", || !runtime.is_running(id)).await;
+            assert_eq!(runtime.session_availability("chat-1", id), None);
+            runtime.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn reuses_a_handled_only_initial_session_before_pi_writes_its_first_conversation() {
     LocalSet::new()
         .run_until(async {
@@ -133,24 +158,33 @@ async fn reuses_a_handled_only_initial_session_before_pi_writes_its_first_conver
                 ..Default::default()
             });
             let started = runtime.start_session(request).await.unwrap();
+            let id = &started.agent_session_id;
             let fake = harness.fake(0).await;
             wait_until("finish the handled initial turn", || {
-                !runtime.is_running(&started.agent_session_id)
+                !runtime.is_running(id)
             })
             .await;
+            assert_eq!(runtime.session_availability("chat-1", id), Some(Present));
+            assert_eq!(runtime.session_availability("chat-2", id), None);
 
             fake.set_behavior(json!({ "promptDisposition": "started" }))
                 .await;
             let (request, _next) = harness.resume(
-                ExecutionOptions::default(),
-                &started.agent_session_id,
-                started.native_path.clone(),
+                ExecutionOptions {
+                    chat_id: Some("chat-2"),
+                    ..Default::default()
+                },
+                id,
+                started.native_path,
             );
             let next = spawn_turn(runtime.clone(), request);
-            harness.wait_for_active(&started.agent_session_id).await;
+            harness.wait_for_active(id).await;
+            assert_eq!(runtime.session_availability("chat-2", id), Some(Unknown));
             assert_eq!(harness.spawn_count(), 1);
+            fake.push_event(assistant("reply")).await;
             fake.push_event(settled()).await;
             joined(next).await.unwrap();
+            assert_eq!(runtime.session_availability("chat-2", id), None);
             runtime.shutdown().await.unwrap();
         })
         .await;

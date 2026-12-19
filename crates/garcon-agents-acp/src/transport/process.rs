@@ -23,7 +23,7 @@ pub trait AcpProcess {
     fn kill(&mut self, signal: AcpSignal);
 }
 
-type ProcessExit = Shared<LocalBoxFuture<'static, Result<i32, Rc<dyn Error>>>>;
+pub(super) type ProcessExit = Shared<LocalBoxFuture<'static, Result<i32, Rc<dyn Error>>>>;
 
 const EXIT_SITE: &str = "acp.transport.exit";
 
@@ -31,7 +31,7 @@ const EXIT_OBSERVE_SITE: &str = "acp.transport.exit.observe";
 
 pub(super) struct TransportProcess {
     process: RefCell<Box<dyn AcpProcess>>,
-    exit: ProcessExit,
+    pub(super) exit: ProcessExit,
 }
 
 impl TransportProcess {

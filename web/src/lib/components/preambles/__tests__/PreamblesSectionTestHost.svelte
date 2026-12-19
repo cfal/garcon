@@ -38,7 +38,7 @@
 			supportsForkAtMessage: false,
 			supportsForkWhileRunning: false,
 			supportsUpdateProjectPath: false,
-			supportsSteering: false,
+			supportsSteering: false, supportsSingleQuery: true,
 			supportsImages: false,
 			fileAttachmentMimeTypes: [],
 			acceptsApiProviderEndpoints: false,
