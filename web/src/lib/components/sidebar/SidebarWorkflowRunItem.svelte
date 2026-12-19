@@ -529,6 +529,9 @@
 		</button>
 	</div>
 {:else}
+	{@const bandAttention = row.isCollapsed && row.actionableCount
+		? m.sidebar_workflow_item_band_attention({ count: row.actionableCount })
+		: null}
 	{@const countLabel = m.sidebar_workflow_item_run_count({ count: row.count })}
 	<div
 		class="group relative flex h-full min-h-0 w-full items-stretch overflow-hidden bg-card focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
@@ -546,7 +549,7 @@
 			aria-expanded={!row.isCollapsed}
 			aria-disabled={row.searchForcedOpen === true ? 'true' : undefined}
 			aria-label={row.isCollapsed
-				? m.sidebar_workflow_item_expand_band()
+				? [m.sidebar_workflow_item_expand_band(), bandAttention].filter(Boolean).join(', ')
 				: m.sidebar_workflow_item_collapse_band()}
 			disabled={row.searchForcedOpen === true}
 			data-sidebar-workflow-band={row.key}
@@ -573,6 +576,16 @@
 				<span class="sr-only">{countLabel}</span>
 				<span aria-hidden="true">{row.count}</span>
 			</span>
+			{#if bandAttention}
+				<span
+					class="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold tabular-nums text-status-warning"
+					title={bandAttention}
+					data-sidebar-workflow-band-attention
+				>
+					<CircleAlert class="size-3.5" aria-hidden="true" />
+					{row.actionableCount}
+				</span>
+			{/if}
 			{#if controls.stale}
 				<span class="shrink-0 text-[10px] leading-4 text-status-warning" data-sidebar-workflow-stale-label
 					>{m.sidebar_workflow_item_stale()}</span

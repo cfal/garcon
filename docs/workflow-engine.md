@@ -305,6 +305,12 @@ Executors own provider sessions, files and Shell. Local is a managed worker and 
 
 ## Unified sidebar
 
+When the **Runs** section is collapsed, its header counts the runs that need
+attention. Each run counts once, including a run waiting for a decision while
+other steps continue. A stopped run still counts while an attempt has an
+unresolved outcome. Historical step failures alone do not keep a resolved
+run in the count. Updates leave the section collapsed.
+
 The sidebar combines the chat list and workflow runs under one **All | Chats | Workflows** radio chip group next to the normal list controls. **All** is the default and shows both. **Chats** shows the ordinary chat projection, including workflow-owned chats in their original positions. **Workflows** shows runs with their linked chats as expandable context. The chip group is independent of text search. Local list search matches run names, run IDs and origins when runs are shown. Transcript search, saved transcript searches, tag, agent and chat filters and search navigation remain chat-only, and a matching nested chat keeps its run as context. A chat-only filter hides unrelated runs and keeps chat result order.
 
 In **All** with recent ungrouped ordering, run rows interleave with regular unpinned active chat root branches by descending activity. A run uses its updated time for recency with a stable tie-break that keeps tied chats in their original order and orders tied runs by ID. A branch moves as one unit. Pinned, draft and archived chat bands and chat-to-chat order keep their places. With manual sort or any enabled executor, project, activity or status grouping, runs appear in a compact disclosable **Runs** band before the normal rows. The band links to existing chats and the actual chat rows stay under their original groups. **Workflows** mode always permits nesting runs and linked chats.

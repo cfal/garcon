@@ -170,6 +170,7 @@ export interface SidebarVirtualWorkflowGroupRow {
 
 export interface SidebarVirtualWorkflowBandRow {
 	type: 'workflow-band';
+	actionableCount?: number;
 	key: string;
 	depth: number;
 	tree?: SidebarTreeGuide;

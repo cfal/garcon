@@ -1958,6 +1958,7 @@
 	"sidebar_workflow_item_attention_unknown": "{count} unknown",
 	"sidebar_workflow_item_child_processing": "{count} working",
 	"sidebar_workflow_item_child_unread": "{count} unread",
+	"sidebar_workflow_item_band_attention": "Runs needing attention ({count})",
 	"sidebar_workflow_item_collapse_band": "Collapse runs",
 	"sidebar_workflow_item_collapse_group": "Collapse run group {name}",
 	"sidebar_workflow_item_collapse_run": "Collapse run {name}",

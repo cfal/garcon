@@ -268,6 +268,24 @@ function groupLayoutNode(
 	};
 }
 
+function needsRunAttention({ run }: SidebarWorkflowRunData): boolean {
+	switch (run.status) {
+		case 'awaiting-decision':
+		case 'needs-attention':
+		case 'failed':
+			return true;
+		case 'running': {
+			const { awaitingDecision, failed, unknown, budgetLimited } = run.attention;
+			return awaitingDecision > 0 || failed > 0 || unknown > 0 || budgetLimited > 0;
+		}
+		case 'stopped':
+			return run.hasUnresolvedAttempts;
+		case 'completed':
+		case 'abandoned':
+			return false;
+	}
+}
+
 function bandLayoutNode(
 	units: readonly SidebarWorkflowUnit[],
 	input: SidebarWorkflowInput,
@@ -283,12 +301,14 @@ function bandLayoutNode(
 			)
 		: [];
 	const count = dataModel.runData.length;
+	const actionableCount = expanded ? 0 : dataModel.runData.filter(needsRunAttention).length;
 	return {
 		kind: 'workflow-band',
 		children,
 		build: (depth, tree) => ({
 			type: 'workflow-band',
 			key: SIDEBAR_WORKFLOW_BAND_KEY,
+			...(actionableCount > 0 ? { actionableCount } : {}),
 			depth,
 			tree,
 			count,

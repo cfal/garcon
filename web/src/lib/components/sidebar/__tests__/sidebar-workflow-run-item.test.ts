@@ -658,6 +658,22 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(onOpenLibrary).toHaveBeenCalledTimes(1);
 	});
 
+	it('updates the collapsed band count and accessible name as runs need attention and resolve', async () => {
+		const row = makeBandRow({ isCollapsed: true });
+		const view = render(SidebarWorkflowRunItemHost, { row });
+		const button = screen.getByRole('button', { name: 'Expand runs' });
+		const badge = () => button.querySelector('[data-sidebar-workflow-band-attention]');
+		expect(badge()).toBeNull();
+		await view.rerender({ row: { ...row, actionableCount: 2 }, stale: true });
+		expect(screen.getByRole('button', { name: 'Expand runs, Runs needing attention (2)' })).toBe(button);
+		expect(badge()?.textContent?.trim()).toBe('2');
+		expect(button.textContent).toContain('Outdated');
+		expect(button.getAttribute('aria-expanded')).toBe('false');
+		await view.rerender({ row, stale: false });
+		expect(badge()).toBeNull();
+		expect(screen.getByRole('button', { name: 'Expand runs' })).toBe(button);
+	});
+
 	it('omits band retry and library actions when unavailable and shows expand label', () => {
 		const view = render(SidebarWorkflowRunItemHost, {
 			row: makeBandRow({ isCollapsed: true }),

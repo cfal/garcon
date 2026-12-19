@@ -1045,6 +1045,80 @@ describe('sidebar workflow search-forced expansion', () => {
 		expect(groupRow(cleared).searchForcedOpen).toBeUndefined();
 	});
 
+	it('counts actionable runs once while collapsed and clears resolved decisions', () => {
+		const running = { ...manualRun().attention, running: 1 };
+		const project = (runs: WorkflowSidebarRun[], stale = false) => {
+			const model = buildModel([], {
+				runs,
+				input: { stale, useBand: true, collapsedKeys: new Set(['workflow-band']) },
+			});
+			expect(keys(model)).toEqual(['workflow-band']);
+			return bandRow(model);
+		};
+		const active = manualRun({ attention: running });
+		const waiting = manualRun({ attention: { ...running, awaitingDecision: 2, failed: 1 } });
+		expect(project([active]).actionableCount).toBeUndefined();
+		expect(project([waiting])).toMatchObject({ count: 1, actionableCount: 1, isCollapsed: true });
+		expect(project([waiting], true).actionableCount).toBe(1);
+		expect(project([active]).actionableCount).toBeUndefined();
+	});
+
+	it('flags unresolved stopped attempts until resolution without flagging active claims', () => {
+		const project = (run: WorkflowSidebarRun) =>
+			bandRow(
+				buildModel([], {
+					runs: [run],
+					input: { useBand: true, collapsedKeys: new Set(['workflow-band']) },
+				}),
+			);
+		const active = manualRun({
+			hasUnresolvedAttempts: true,
+			attention: { ...manualRun().attention, running: 1 },
+		});
+		const stopped = manualRun({ status: 'stopped', hasUnresolvedAttempts: true });
+		expect(project(active).actionableCount).toBeUndefined();
+		expect(project(stopped)).toMatchObject({ count: 1, actionableCount: 1, isCollapsed: true });
+		const resolved = project({ ...stopped, hasUnresolvedAttempts: false });
+		expect(resolved).toMatchObject({ count: 1, isCollapsed: true });
+		expect(resolved.actionableCount).toBeUndefined();
+	});
+
+	it.each(['completed', 'stopped', 'abandoned'] as const)(
+		'clears historical failures and unknowns when a run becomes %s',
+		(status) => {
+			const attention = { ...manualRun().attention, failed: 1, unknown: 1 };
+			const project = (run: WorkflowSidebarRun) =>
+				bandRow(
+					buildModel([], {
+						runs: [run],
+						input: { useBand: true, collapsedKeys: new Set(['workflow-band']) },
+					}),
+				);
+			const live = manualRun({ attention, hasUnresolvedAttempts: true });
+			expect(project(live).actionableCount).toBe(1);
+			const resolved = project({ ...live, status, hasUnresolvedAttempts: status === 'abandoned' });
+			expect(resolved).toMatchObject({ count: 1, isCollapsed: true });
+			expect(resolved.actionableCount).toBeUndefined();
+		},
+	);
+
+	it('includes blocked and failed runs and each actionable attention category', () => {
+		const runs = [
+			manualRun({ runId: 'blocked', status: 'needs-attention' }),
+			manualRun({ runId: 'failed-run', status: 'failed' }),
+			manualRun({ runId: 'decision', status: 'awaiting-decision' }),
+			...['awaitingDecision', 'failed', 'unknown', 'budgetLimited'].map((runId) =>
+				manualRun({ runId, attention: { ...manualRun().attention, running: 1, [runId]: 1 } }),
+			),
+			manualRun(),
+		];
+		const model = buildModel([], {
+			runs,
+			input: { useBand: true, collapsedKeys: new Set(['workflow-band']) },
+		});
+		expect(bandRow(model)).toMatchObject({ count: 8, actionableCount: 7, isCollapsed: true });
+	});
+
 	it('forces the runs band open during search and preserves collapse when cleared', () => {
 		const chats = [chat('root')];
 		const run = scheduledRun({ runId: 'run-1', name: 'Nightly', links: [link('root')] });
