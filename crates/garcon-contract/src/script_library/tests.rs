@@ -322,65 +322,179 @@ fn bounds_shared_guidance_and_function_expansion() {
 }
 
 #[test]
-fn manager_example_isolates_the_member_from_roster_and_parent_operations() -> Result<(), String> {
-    let library = parse_library(include_str!("../../../../docs/examples/garcon-manager.py"))?;
+fn bundled_manager_isolates_the_member_from_roster_and_parent_operations() -> Result<(), String> {
+    let library = parse_library(include_str!(
+        "../../../garcon-stores/src/preambles/bundled/garcon-manager.py"
+    ))?;
     assert_eq!(library.name, "Garcon Manager");
     assert!(library.groups["default"].requires_persist);
-    assert!(!library.groups["member"].requires_persist);
+    assert_eq!(
+        library.groups["default"].signatures,
+        [
+            "garcon_manager_init()",
+            "add_agent(label, task, *, role=..., description=..., agent_id=..., provider_id=..., executor_id=..., model=..., reasoning_effort=..., permission_mode=...)",
+            "describe_agent(label, description)",
+            "message_team(label, body, *, notify=...)",
+            "watch_agents(labels, *, ref=...)",
+            "read_agent_turn(label, *, turn_id=..., offset=..., max_pages=...)",
+            "agent_status(label)",
+            "export_agent(label, *, cursor=..., limit_bytes=..., output_format=..., exclude=...)",
+            "discover_agents()",
+            "remove_agent(label)",
+        ]
+    );
     let manager = library.select("team", "default")?;
     assert_eq!(
         manager.exports,
         [
             "garcon_manager_init",
             "add_agent",
+            "describe_agent",
             "message_team",
-            "remove_agent"
+            "watch_agents",
+            "read_agent_turn",
+            "agent_status",
+            "export_agent",
+            "discover_agents",
+            "remove_agent",
         ]
     );
-    assert!(manager.source.contains("team:member"));
+    for group in [
+        "member",
+        "find",
+        "report",
+        "review",
+        "architect",
+        "implement",
+    ] {
+        assert!(manager.source.contains(&format!("team:{group}")), "{group}");
+    }
     assert!(manager.source.contains("persist"));
     assert!(manager.source.contains("garcon_manager_roster"));
     assert!(!manager.source.contains("reply_parent"));
-    let member = library.select("team", "member")?;
-    assert_eq!(member.exports, ["message_manager"]);
-    assert_eq!(
-        library.groups["member"].signatures,
-        ["message_manager(body)"]
-    );
-    assert!(member.source.contains("reply_parent(body)"));
-    for private in [
-        "garcon_manager_init",
-        "ROSTER",
-        "garcon_manager_roster",
-        "persist",
-        "start_chat",
-        "resume_chat",
-        "retire_child",
+    for (group, heading) in [
+        ("member", "Own the assigned work."),
+        ("find", "# Find"),
+        ("report", "# Report"),
+        ("review", "# Review"),
+        ("architect", "# Architect"),
+        ("implement", "# Implement"),
     ] {
-        assert!(!member.source.contains(private), "{private}");
+        assert!(!library.groups[group].requires_persist, "{group}");
+        assert!(
+            library.groups[group].guidance.contains(heading),
+            "{group}: missing {heading}"
+        );
+        let member = library.select("team", group)?;
+        assert_eq!(member.exports, ["message_manager"], "{group}");
+        assert_eq!(
+            library.groups[group].signatures,
+            ["message_manager(body)"],
+            "{group}"
+        );
+        assert!(member.source.contains("reply_parent(body)"), "{group}");
+        for private in [
+            "garcon_manager_init",
+            "ROSTER",
+            "garcon_manager_roster",
+            "persist",
+            "start_chat",
+            "resume_chat",
+            "retire_child",
+        ] {
+            assert!(!member.source.contains(private), "{group}/{private}");
+        }
     }
     Ok(())
 }
 
 #[test]
-fn amp_example_uses_a_private_specialist() -> Result<(), String> {
-    let library = parse_library(include_str!("../../../../docs/examples/garcon-amp.py"))?;
+fn bundled_amp_uses_a_private_specialist() -> Result<(), String> {
+    let library = parse_library(include_str!(
+        "../../../garcon-stores/src/preambles/bundled/garcon-amp.py"
+    ))?;
     assert_eq!(library.name, "Garcon Amp");
     let amp = library.select("amp", "default")?;
-    assert_eq!(amp.exports, ["consult", "read_answer"]);
+    assert_eq!(amp.exports, ["consult", "review_diff", "read_answer"]);
     assert_eq!(
         library.groups["default"].signatures,
         [
-            "consult(batch, task)",
-            "read_answer(child_id, accepted_turn, *, offset=...)"
+            "consult(batch, task, *, roles=..., review=..., archive=..., targets=...)",
+            "review_diff(batch, task, *, archive=..., targets=...)",
+            "read_answer(child_id, accepted_turn, *, offset=..., max_pages=...)",
         ]
     );
-    for included in ["def specialist(", "watch_turns(", "get_turn("] {
+    for included in [
+        "def specialist(",
+        "watch_turns(",
+        "get_turn(",
+        "ASSIGNMENT_HEADER",
+        "ASSIGNMENT_SEPARATOR",
+        "# Oracle",
+        "# Completed-diff review protocol",
+        "# Finder",
+        "# Librarian",
+        "# Reporter",
+    ] {
         assert!(amp.source.contains(included), "{included}");
     }
     assert!(!amp.source.contains("preamble("));
     Ok(())
 }
+
+#[test]
+fn bundled_captain_exposes_control_room_helpers() -> Result<(), String> {
+    let library = parse_library(include_str!(
+        "../../../garcon-stores/src/preambles/bundled/garcon-captain.py"
+    ))?;
+    assert_eq!(library.name, "Garcon Captain");
+    assert_eq!(library.version.as_deref(), Some("1.0"));
+    assert_eq!(library.groups.len(), 1);
+    let captain = library.select("captain", "default")?;
+    assert_eq!(
+        captain.exports,
+        [
+            "find_chats",
+            "search_chats",
+            "inspect_chat",
+            "read_turn",
+            "export_transcript",
+        ]
+    );
+    assert_eq!(
+        library.groups["default"].signatures,
+        [
+            "find_chats(filter=..., *, limit=..., offset=..., max_pages=...)",
+            "search_chats(query, *, filter=..., sort=..., limit=..., offset=..., snippet_limit=..., verify=..., before=..., after=..., include=...)",
+            "inspect_chat(target_id, *, limit=..., include=...)",
+            "read_turn(target_id, turn_id, *, offset=..., max_pages=...)",
+            "export_transcript(target_id, *, output_format=..., exclude=..., cursor=..., max_pages=...)",
+        ]
+    );
+    assert!(!library.groups["default"].requires_persist);
+    assert!(
+        library.groups["default"]
+            .guidance
+            .contains(CAPTAIN_GUIDANCE_PREFIX)
+    );
+    for included in [
+        "def find_chats(",
+        "def search_chats(",
+        "def inspect_chat(",
+        "def read_turn(",
+        "def export_transcript(",
+        "def coverage_warnings(",
+        "coverage_warnings",
+        "verification_stopped",
+    ] {
+        assert!(captain.source.contains(included), "{included}");
+    }
+    assert!(!captain.source.contains("preamble("));
+    Ok(())
+}
+
+const CAPTAIN_GUIDANCE_PREFIX: &str =
+    "You have Garcon Captain, the user's control room for Garcon chats.";
 
 #[test]
 fn validates_nested_code_even_outside_the_export_graph() {

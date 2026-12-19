@@ -90,7 +90,9 @@ async fn installs_missing_bundled_preambles_in_one_revision_and_makes_restart_re
                 store.install_bundled(&definitions, at, None).await.unwrap(),
                 BundledPreambleInstallResult {
                     installed: 2,
-                    deferred: 0
+                    deferred: 0,
+                    deferred_retirements: 0,
+                    revision_exhausted: false
                 }
             );
             let expected = snapshot(1, vec![installed(A), installed(B)]);
@@ -104,7 +106,9 @@ async fn installs_missing_bundled_preambles_in_one_revision_and_makes_restart_re
                     .unwrap(),
                 BundledPreambleInstallResult {
                     installed: 0,
-                    deferred: 0
+                    deferred: 0,
+                    deferred_retirements: 0,
+                    revision_exhausted: false
                 }
             );
             assert_eq!(reopened.snapshot(), expected);
@@ -138,7 +142,9 @@ async fn preserves_active_bundled_edits_and_retired_bundled_ids_while_appending_
                 result,
                 BundledPreambleInstallResult {
                     installed: 1,
-                    deferred: 0
+                    deferred: 0,
+                    deferred_retirements: 0,
+                    revision_exhausted: false
                 }
             );
             let expected = vec![edited, installed(C)];

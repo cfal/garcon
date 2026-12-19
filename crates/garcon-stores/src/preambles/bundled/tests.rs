@@ -3,7 +3,10 @@ use std::collections::HashSet;
 use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage},
     garcon_commands::extract_garcon_commands,
-    preambles::{normalize_preamble, normalize_preamble_definition_input, render_preamble_content},
+    preambles::{
+        PREAMBLE_COMBINED_MAX_LENGTH, PREAMBLE_CONTENT_MAX_LENGTH, normalize_preamble,
+        normalize_preamble_definition_input, render_preamble_content,
+    },
     template_tokens::{RuntimeTemplateValues, TEMPLATE_VALIDATION_VALUES},
     ticket_commands::TICKET_ACTIONS,
 };
@@ -53,8 +56,9 @@ fn example_commands(title: &str) -> Vec<Value> {
 }
 
 #[test]
-fn defines_six_valid_unique_disabled_global_entries_within_the_shared_budget() {
-    let entries = definitions().unwrap();
+fn bundled_entries_are_unique_disabled_global_and_within_the_shared_budget() {
+    let mut entries = definitions().unwrap();
+    entries.extend(script_definitions().unwrap());
     assert!(
         entries
             .iter()
@@ -65,6 +69,9 @@ fn defines_six_valid_unique_disabled_global_entries_within_the_shared_budget() {
                 "Garcon: Delegated agents",
                 "Garcon: Scheduled prompts",
                 "Garcon: Tickets",
+                "Garcon: Script (overlap)",
+                "Garcon: Manager",
+                "Garcon: Amp",
                 "Garcon: Captain",
             ])
     );
@@ -76,24 +83,109 @@ fn defines_six_valid_unique_disabled_global_entries_within_the_shared_budget() {
             .len(),
         entries.len()
     );
-    let enabled: Vec<_> = entries.into_iter().map(|entry| {
-        let definition = serde_json::to_value(&entry.definition).unwrap();
-        assert_eq!(definition, json!({
-            "enabled":false, "title":entry.definition.title, "content":entry.definition.content,
-            "scope":{"type":"global"}, "agentIds":[], "tagFilter":{"mode":"any","tags":[]},
-        }));
-        assert_eq!(normalize_preamble_definition_input(&definition), Some(entry.definition.clone()));
-        let mut payload = definition;
-        payload["id"] = json!(entry.id);
-        payload["createdAt"] = json!(AT);
-        payload["updatedAt"] = json!(AT);
-        let mut parsed = normalize_preamble(&payload).unwrap();
-        assert_eq!(parsed.definition, entry.definition);
-        assert_eq!(parsed.id, entry.id);
-        parsed.definition.enabled = true;
-        parsed
-    }).collect();
+    let enabled: Vec<_> = entries
+        .into_iter()
+        .map(|entry| {
+            let definition = serde_json::to_value(&entry.definition).unwrap();
+            let mut expected = json!({
+                "enabled":false, "title":entry.definition.title, "content":entry.definition.content,
+                "scope":{"type":"global"}, "agentIds":[], "tagFilter":{"mode":"any","tags":[]},
+            });
+            if let Some(script) = &entry.definition.script {
+                expected["script"] = json!(script);
+            }
+            assert_eq!(definition, expected);
+            assert_eq!(
+                normalize_preamble_definition_input(&definition),
+                Some(entry.definition.clone())
+            );
+            let mut payload = definition;
+            payload["id"] = json!(entry.id);
+            payload["createdAt"] = json!(AT);
+            payload["updatedAt"] = json!(AT);
+            let mut parsed = normalize_preamble(&payload).unwrap();
+            assert_eq!(parsed.definition, entry.definition);
+            assert_eq!(parsed.id, entry.id);
+            parsed.definition.enabled = true;
+            parsed
+        })
+        .collect();
     assert!(composition_violation(&enabled).unwrap().is_none());
+}
+
+#[test]
+fn bundled_amp_guidance_ends_the_turn_for_the_ordered_aggregate_callback() {
+    let entries = script_definitions().unwrap();
+    let amp = entries
+        .iter()
+        .find(|entry| entry.definition.title == "Garcon: Amp")
+        .unwrap();
+    let library = amp.definition.script.as_ref().unwrap().library();
+    let guidance = super::super::scripts::guidance(&library.groups["default"]);
+    let guidance = guidance.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(guidance.contains("The receipt only confirms launch"));
+    assert!(guidance.contains("Continue only independent work on stable targets"));
+    assert!(guidance.contains("End the current turn once independent work runs out"));
+    assert!(guidance.contains("The callback can arrive during work or start a new turn"));
+    assert!(guidance.contains("Never sleep or poll to keep the turn open"));
+    assert!(guidance.contains("Match the one ordered aggregate by watch_id"));
+}
+
+#[test]
+fn bundled_script_guidance_fits_individual_and_combined_utf16_limits() {
+    let entries = script_definitions().unwrap();
+    let scripts: Vec<_> = entries
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry.definition.title.as_str(),
+                "Garcon: Manager" | "Garcon: Amp" | "Garcon: Captain"
+            )
+        })
+        .collect();
+    assert_eq!(scripts.len(), 3);
+    let mut combined = 0;
+    for entry in scripts {
+        let library = entry.definition.script.as_ref().unwrap().library();
+        for (id, group) in &library.groups {
+            let content = super::super::scripts::guidance(group);
+            assert!(garcon_js::utf16::len(&content) <= PREAMBLE_CONTENT_MAX_LENGTH);
+            if id == "default" {
+                combined += garcon_js::utf16::len(&content);
+            }
+        }
+    }
+    assert!(combined <= PREAMBLE_COMBINED_MAX_LENGTH);
+}
+
+#[test]
+fn bundled_script_selected_code_fits_the_combined_selected_limit() {
+    use garcon_contract::script_library::{MAX_LIBRARY_BYTES, MAX_SELECTED_BYTES};
+    let entries = script_definitions().unwrap();
+    let scripts: Vec<_> = entries
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry.definition.title.as_str(),
+                "Garcon: Manager" | "Garcon: Amp" | "Garcon: Captain"
+            )
+        })
+        .collect();
+    assert_eq!(scripts.len(), 3);
+    let mut combined = 0;
+    for entry in scripts {
+        let selected = entry
+            .definition
+            .script
+            .as_ref()
+            .unwrap()
+            .library()
+            .select(&entry.id, "default")
+            .unwrap();
+        assert!(selected.source.len() <= MAX_LIBRARY_BYTES);
+        combined += selected.source.len();
+    }
+    assert!(combined <= MAX_SELECTED_BYTES);
 }
 
 #[test]

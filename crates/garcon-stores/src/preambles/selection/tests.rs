@@ -89,7 +89,7 @@ fn applies_explicitly_selected_disabled_entries_while_retaining_missing_ids() {
 
 #[test]
 fn script_marker_requires_explicit_selection_and_renders_only_current_guidance() {
-    let marker = bundled::script_definition();
+    let [marker, ..] = bundled::script_definitions().unwrap();
     let mut original = preamble(
         &marker.id,
         &marker.definition.title,

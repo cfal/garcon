@@ -71,7 +71,7 @@ use garcon_stores::{
     api_providers::service::ApiProviderService,
     chat_boards::{service::ChatBoardService, setup::initialize_chat_board_service},
     executors::config_store::ExecutorConfigStore,
-    preambles::{setup::install_opt_in_script_preamble, store::PreambleStore},
+    preambles::{setup::install_opt_in_script_preambles, store::PreambleStore},
     settings::SettingsStore,
     tickets::setup::TicketRuntime,
 };
@@ -274,7 +274,7 @@ pub(crate) async fn start_chat_surface(
     let configured = settings
         .script_policy()
         .is_some_and(|policy| policy.master_enabled && policy.scripts_enabled);
-    if let Err(error) = install_opt_in_script_preamble(
+    if let Err(error) = install_opt_in_script_preambles(
         &preambles,
         clock.as_ref(),
         configured,
