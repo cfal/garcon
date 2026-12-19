@@ -438,11 +438,11 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
     }, withScriptedAntigravity());
   }, TURN_TIMEOUT_MS);
 
-  test('delivers a queued image on the next turn', async () => {
+  test.each(['with text', 'without text'])('delivers a queued image %s on the next turn', async (variant) => {
     const { model } = requireEnvironment();
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOod9ACAAIrAOpAC706AAAAAElFTkSuQmCC';
     const firstPrompt = marker('FIRST_INPUT');
-    const queuedPrompt = marker('IMAGE_INPUT');
+    const queuedPrompt = variant === 'with text' ? marker('IMAGE_INPUT') : '';
     const held = model.scriptHeldTurn([geminiText('First reply')]);
     model.scriptTurn([geminiText('Image reply')]);
 
@@ -471,7 +471,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       expect(successor.turnId).not.toBe(first.turnId);
       const requests = model.requests();
       expect(requests).toHaveLength(2);
-      expect(requests[1]?.userTexts.join('\n')).toContain(queuedPrompt);
+      if (queuedPrompt) expect(requests[1]?.userTexts.join('\n')).toContain(queuedPrompt);
       expect(requests[1]?.body.contents).toEqual(expect.arrayContaining([
         expect.objectContaining({
           role: 'user',
@@ -787,7 +787,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
     }, { ...withScriptedAntigravity(), executorReadiness: 'primary-and-bulk' });
   }, TURN_TIMEOUT_MS);
 
-  test('refuses a project path update, which agy would not apply', async () => {
+  test('keeps the original project path when a move is refused', async () => {
     const testEnvironment = requireEnvironment();
     const reply = marker('PATH_REPLY');
     testEnvironment.model.scriptTurn([geminiText(reply)]);

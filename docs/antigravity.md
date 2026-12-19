@@ -1,6 +1,6 @@
 # Google Antigravity Agent
 
-Garcon hosts Google's Antigravity CLI (`agy`) as the `antigravity` agent through the Agent Client Protocol (ACP). The pinned test CLI is `agy` 1.6.0 (linux_amd64, SHA-512 `213ec476...a843`). The behavior below was verified against `agy` 1.5.13 (linux_amd64, SHA-512 `014b3738...c68f`), `agy` 1.5.25 where noted, and `agy` 1.6.0 for native session load, fork, and close, driven by a scripted Gemini model.
+Garcon hosts Google's Antigravity CLI (`agy`) as the `antigravity` agent through the Agent Client Protocol (ACP). The pinned test CLI is `agy` 1.6.1 (linux_amd64, archive SHA-512 `30b9f46b...f2c0`). The behavior below was verified against `agy` 1.5.13 (linux_amd64, SHA-512 `014b3738...c68f`), `agy` 1.5.25 where noted, and `agy` 1.6.0 for native session load, fork, and close, driven by a scripted Gemini model.
 
 Gemini models remain separately reachable without an agent through the `gemini` API-provider preset (`contract/api-provider-templates.ts`). This document covers only the agent.
 
@@ -53,7 +53,7 @@ ACP calls:
 | `session/fork` | Creates a native fork from the tip or from a completed turn selected by nested `_meta.jetbrains.air.fork.messageId`. |
 | `session/set_model` | Selects a model before a prompt when the request differs from the session's current model. |
 | `session/set_config_option` (`mode`) | Sets the mapped permission mode before every prompt and checks the mode in the reply. A missing or different mode stops the prompt. The agent can change its own mode, so a cached value is not confirmation. |
-| `session/prompt` | Text, plus inline base64 `image` blocks; `promptCapabilities.image` is true. |
+| `session/prompt` | Text, inline base64 `image` blocks, or both. Image-only prompts reach the model, but `session/load` can omit the entire input. |
 | `session/cancel` | A notification, per the ACP specification. The open prompt resolves with `stopReason: "cancelled"`, so Antigravity aborts cooperatively and keeps its process. Cursor keeps `process-restart`. |
 
 The prompt RPC determines the turn outcome. Closing stdout fails unanswered requests, but does not undo a final reply. Closing stderr alone has no effect on the turn. After transport loss, the next turn resumes the same native session on a new process and sends only its own input; Garcon does not retry the previous prompt.
@@ -84,7 +84,7 @@ Once the runtime starts preparing a steer, it holds the Garcon run open. If the 
 
 If the permission or question arrives after steering has started, agy's explicit refusal means that turn could not be steered. An embedded Garcon command reply can then use the normal hidden follow-up after the emitting turn settles. An unknown outcome still cannot trigger a follow-up.
 
-A chat's project path cannot change. agy keeps the working directory recorded with the conversation and ignores the `cwd` that `session/resume` passes, even in a new process started in the new directory, so a moved chat would keep reading and editing the old one. The descriptor therefore declares `supportsProjectPathUpdate: false`, and the scripted tier asserts that Garcon refuses the move.
+Garcon disables project path changes for Antigravity chats (`supportsProjectPathUpdate: false`). With a new `cwd` on `session/resume` or `session/load`, `agy` 1.6.0 ran shell commands in the original directory. Version 1.6.1 uses the requested directory. The scripted CLI pin does not impose a minimum version on executor installations.
 
 ### Message And Thought Text
 
@@ -138,6 +138,8 @@ For a standalone worker, put the project, location, and container credential pat
 ## Models And Modes
 
 `agy models` prints `<id>\t<label>` lines such as `gemini-4-neon-high	Gemini 4 Neon (High)`. Each ID encodes the model family and its thinking level. Like Codex and Claude, Garcon lists one catalog model per family (`gemini-4-neon`, label `Gemini 4 Neon`) and offers the thinking level as the agent's thinking mode: none, low, medium, high, and xhigh. IDs without a level suffix, such as `gemini-pro-orchestrator-neon`, are listed as they are. Discovery runs no session, so it leaves no empty conversation in the user's history.
+
+[Gemini Helium](https://antigravity.google/docs/models/) appears as one model (`gemini-helium`) when `agy models` lists it for the executor's account and sign-in method. Choose `low`, `medium`, `high` (default), or `xhigh` (Google's **Extra**) in the thinking selector.
 
 Before each turn, Garcon sets the family through the ACP `model` config option and the level through `thought_level`, as [t3code](https://github.com/pingdotgg/t3code/blob/797fc4471c1cffa7e78329e5451d072d374ff737/apps/server/src/provider/acp/AntigravityAcpSupport.ts#L271-L351) does. Verified against agy 1.5.25:
 
@@ -220,7 +222,7 @@ An interactive permission releases calls older than its target, or all waiting c
 - **Scripted-model tier** (`integration-tests/tests/server/antigravity-scripted-model.test.ts`) runs the real pinned `agy` behind `FakeGeminiModel`, the Gemini sibling of `FakeClaudeModel` and `FakeCodexModel`, in all three execution lanes with an isolated `HOME`. agy honors `GOOGLE_GEMINI_BASE_URL` with the `gemini-api-key` auth method and streams `POST /v1beta/models/<model>:streamGenerateContent?alt=sse`. Requests without tool declarations are auxiliary (title generation, web-search grounding) and get a canned reply outside the script. The suite covers catalog discovery, command approval and denial, file edits in accept-edits mode, and model switching on resume. It also covers Stop, upstream API errors, resume after a server restart, and the refused project path update.
   - agy keeps a model-supplied `functionCall.id` as the ACP `toolCallId`, so tool IDs are deterministic.
   - Task listing, checking an absent task, and messaging an absent recipient verify use/result pairing, including empty successes and failures. The pinned Gemini API-key fixture does not advertise `update_steps`; synthetic ACP frames exercise checklist normalization and sparse updates.
-  - With no discovered models, the suite starts a chat with the catalog's Default and checks the actual Gemini model and thinking budget. While a turn is held, a queued image must arrive only in the next turn.
+  - With no discovered models, the suite starts a chat with the catalog's Default and checks the actual Gemini model and thinking budget. A queued image must reach the model only on the next turn, both with and without accompanying text.
   - A nonzero command exit fails the tool, not the turn. A rejected model request fails that turn, not the next one. A disposable title query must not execute a requested command or publish its tool or reply to the chat. Stop must abort the held model request and retain the same agy process for the follow-up.
   - Scripted calls must satisfy agy's tool schema; for example, `run_command` requires `toolSummary` and `WaitMsBeforeAsync`. Otherwise the CLI rejects them without emitting a tool call. agy's own rules also auto-approve some commands, such as `touch`.
   - The shared scripted steering conformance suite (`scripted-steering-conformance.test.ts`) runs the same binary: queued guidance becomes same-turn input exactly once, and accepted guidance survives Stop.

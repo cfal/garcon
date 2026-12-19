@@ -359,6 +359,7 @@ async fn selects_model_families_and_clamps_thinking_levels_through_config_option
             ("third", "gemini-test-orchestrator", ThinkingMode::Medium),
             ("fourth", "gemini-test-medium", ThinkingMode::None),
             ("fifth", "gemini-test", ThinkingMode::None),
+            ("sixth", "gemini-test", ThinkingMode::Xhigh),
         ] {
             runtime
                 .run_turn(resume(request(run, model, thinking_mode)))
@@ -382,6 +383,8 @@ async fn selects_model_families_and_clamps_thinking_levels_through_config_option
                 option("thought_level", "medium"),
                 option("mode", "default"),
                 option("thought_level", "high"),
+                option("mode", "default"),
+                option("thought_level", "xhigh"),
                 option("mode", "default"),
             ]
         );
