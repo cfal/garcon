@@ -5,6 +5,7 @@ import type { ChatExecutionControlUpdatedMessage, ChatMessagesMessage } from '..
 import { antigravityLedgerProbeOptions, antigravityObservation, watchAntigravityLedger } from '../../support/antigravity-ledger-probe.js';
 import { antigravityPermissionRaceEnvironment, antigravitySteerProbeEnvironment, waitForSteerProbeMarker, writeAntigravitySteerProbe } from '../../support/antigravity-steer-probe.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
+import { runCli, withCliFixture } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { geminiFunctionCall, geminiText } from '../../support/fake-gemini-model.js';
 import { forkAtMessageWhenPersisted } from '../../support/fork-test-support.js';
@@ -90,6 +91,46 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       serverEnvironment: environment.serverEnvironment,
       prepareWorkspace: environment.prepareWorkspace,
     }).finally(() => {
+      held.release();
+      model.reset();
+    });
+  }, 120_000);
+
+  test.each(['plain', 'json'])('reports an unconfirmed steer through resume-async (%s)', async (format) => {
+    if (!environment) throw new Error('Scripted Antigravity environment was not initialized.');
+    const { model, serverEnvironment, prepareWorkspace } = environment;
+    const guidance = marker('CLI_STEER');
+    const held = model.scriptHeldTurn([geminiText('Original answer.')]);
+    model.scriptTurn([geminiText('Steered answer.')]);
+
+    await withCliFixture('antigravity-cli-steer', async (fixture) => {
+      const { client, executionDirs } = fixture;
+      const chatId = fixture.newChatId();
+      const afterIndex = client.markEvents();
+      await waitForScriptedFixtureSettings(client);
+      const { turnId } = await startAndObserveStartupPreferences(client, scriptedAntigravityStartRequest({
+        chatId, projectPath: executionDirs.project, command: 'Answer first.',
+      }));
+      await withTimeout(held.requested, LIVE_TURN_TIMEOUT_MS, () => 'agy did not start the first request');
+      const args = ['resume-async', chatId, '--allow-steer'];
+      if (format === 'json') args.push('--json');
+      const result = await runCli(fixture, [...args, guidance]);
+      held.release();
+      expect(result, result.stderr).toMatchObject({ exitCode: 0, stderr: '' });
+      if (format === 'json') {
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          command: 'resume-async', delivery: 'steer', steerAcknowledgement: 'submitted',
+          receipt: { chatId, turnId, status: 'accepted' },
+        });
+      } else {
+        expect(result.stdout).toBe(`chat id: ${chatId}\ndelivery: steer\nturn id: ${turnId}\nsteering submitted, agent receipt unconfirmed\n`);
+      }
+      expectFinished((await client.waitForTurnTerminal(chatId, turnId, {
+        afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+      })).type);
+      expect(userContents((await client.getMessages(chatId)).messages)).toEqual(['Answer first.', guidance]);
+      model.assertSettled();
+    }, { serverEnvironment, prepareWorkspace }).finally(() => {
       held.release();
       model.reset();
     });

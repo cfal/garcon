@@ -81,6 +81,26 @@ fn writes_the_stable_turn_delivery_and_stop_blocks() {
 }
 
 #[test]
+fn confirmed_and_absent_steer_receipts_keep_the_plain_delivery_block() {
+    for acknowledgement in [Some(SteerAcknowledgement::Confirmed), None] {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        CliOutput::new(&mut stdout, &mut stderr, false)
+            .sent(
+                "1785337200123456",
+                AsyncDelivery::Steer(acknowledgement),
+                "turn-active",
+            )
+            .unwrap();
+        assert_eq!(
+            stdout,
+            b"chat id: 1785337200123456\ndelivery: steer\nturn id: turn-active\n"
+        );
+        assert!(stderr.is_empty());
+    }
+}
+
+#[test]
 fn tty_sanitizes_final_text_but_not_machine_output_or_documents() {
     for tty in [false, true] {
         let mut stdout = Vec::new();

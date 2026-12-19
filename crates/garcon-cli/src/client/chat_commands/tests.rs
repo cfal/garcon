@@ -1,6 +1,7 @@
 use garcon_contract::chat_command_contracts::{
     AgentRunCommandRequest, AgentStopCommandRequest, ForkChatCommandRequest, ForkRunCommandRequest,
-    PermissionDecisionCommandRequest, StartChatCommandRequest, SteerCommandRequest,
+    PermissionDecisionCommandRequest, StartChatCommandRequest, SteerAcknowledgement,
+    SteerCommandRequest,
 };
 use http::Method;
 use serde_json::{Value, json};
@@ -11,7 +12,7 @@ use crate::{
         GarconClientError,
         fake_runtime::{
             CHAT_ID, FakeRuntime, INSTANCE_ID, Reply, acceptance, chat_entry, control, failure,
-            fork_lineage,
+            fork_lineage, repeated,
         },
     },
     errors::{CliErrorPhase, CliExitCode},
@@ -240,7 +241,7 @@ async fn steers_and_resends_only_after_an_uncoded_server_failure() {
             client.steer_chat(&request, None),
         )
         .await;
-    assert!(result.is_ok());
+    assert_eq!(result.unwrap().1, None);
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].target, "/api/v1/chats/steer");
     assert_eq!(requests[0].body, serde_json::to_value(&request).unwrap());
@@ -250,6 +251,43 @@ async fn steers_and_resends_only_after_an_uncoded_server_failure() {
         .await;
     assert_eq!(requests.len(), 1);
     assert!(matches!(result, Err(GarconClientError::Http(_))));
+}
+
+#[tokio::test]
+async fn decodes_only_recognized_steering_acknowledgements() {
+    let request = steer_request();
+    let mut runtime = FakeRuntime::start().await;
+    let client = runtime.client().await;
+    let mut accepted = acceptance("steer", "request-1");
+    for (value, expected) in [
+        ("submitted", SteerAcknowledgement::Submitted),
+        ("confirmed", SteerAcknowledgement::Confirmed),
+    ] {
+        accepted["steerAcknowledgement"] = json!(value);
+        let (result, requests) = runtime
+            .serve(
+                [Reply::ok(accepted.clone())],
+                client.steer_chat(&request, None),
+            )
+            .await;
+        assert_eq!(requests.len(), 1);
+        assert_eq!(result.unwrap().1, Some(expected));
+    }
+    for invalid in [Value::Null, json!("unexpected"), json!(true)] {
+        accepted["steerAcknowledgement"] = invalid;
+        let (result, requests) = runtime
+            .serve(repeated(3, &accepted), client.steer_chat(&request, None))
+            .await;
+        assert_eq!(requests.len(), 3);
+        let Err(GarconClientError::Cli(error)) = result else {
+            panic!("expected a recovery error, got {result:?}");
+        };
+        assert_eq!(error.phase, CliErrorPhase::TransportRecovery);
+        assert_eq!(
+            error.cause.unwrap().to_string(),
+            "server returned an invalid steering acknowledgement"
+        );
+    }
 }
 
 #[tokio::test]
