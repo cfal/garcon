@@ -602,7 +602,7 @@ async fn failed_settings_cleanup_warns_and_preserves_the_successor() -> Executio
                 .next()
                 .unwrap_or_else(|| panic!("missing cleanup panic report in {stderr}"));
             assert!(reports.next().is_none(), "{stderr}");
-            let fields: Value = serde_json::from_str(report)?;
+            let fields: Value = garcon_js::json::from_str(report)?;
             assert_eq!(
                 fields["error"],
                 "execution.deletion.cleanup panicked: synthetic order listener failure"
@@ -625,7 +625,7 @@ async fn failed_settings_cleanup_warns_and_preserves_the_successor() -> Executio
                 .lines()
                 .find_map(|line| line.strip_prefix("[queue] chat execution failed "))
                 .unwrap_or_else(|| panic!("missing queue panic report in {stderr}"));
-            let fields: Value = serde_json::from_str(report)?;
+            let fields: Value = garcon_js::json::from_str(report)?;
             assert_eq!(
                 fields["error"],
                 format!(
