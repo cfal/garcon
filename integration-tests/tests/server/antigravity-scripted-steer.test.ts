@@ -7,6 +7,7 @@ import { antigravityPermissionRaceEnvironment, antigravitySteerProbeEnvironment,
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { geminiFunctionCall, geminiText } from '../../support/fake-gemini-model.js';
+import { forkAtMessageWhenPersisted } from '../../support/fork-test-support.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { expectFinished, LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
@@ -143,12 +144,9 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
         expectFinished(terminal.type);
         const answers = assistantContents(transcript);
         if (outcome === 'before timeout') {
-          const point = {
-            sourceChatId: chatId, chatId: fixture.newChatId(), transcriptViewId,
-            upToOrdinal: transcript.at(-1)!.ordinal,
-          };
-          await client.forkChat(point);
-          const child = await client.getMessages(point.chatId);
+          const childId = fixture.newChatId();
+          await forkAtMessageWhenPersisted(fixture, chatId, childId, transcript.at(-1)!.ordinal);
+          const child = await client.getMessages(childId);
           expect(userContents(child.messages)).toEqual(['Answer first.', steer]);
           expect(assistantContents(child.messages)).toEqual(['Original answer.', reply]);
         } else if (outcome === 'original success') {
