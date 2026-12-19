@@ -24,6 +24,8 @@ export interface SidebarDisplayOptions {
 	pinnedInsertPosition: PinnedInsertPosition;
 }
 
+export type SidebarDisplaySection = 'overview' | 'grouping' | 'delegation';
+
 export interface SidebarDisplayPreferences {
 	chatListDock: ChatListDock;
 	chatListAutohide: boolean;
@@ -60,11 +62,13 @@ export function pickSidebarDisplayPreferences(
 	};
 }
 
-export function defaultSidebarDisplayPreferences(): SidebarDisplayPreferences {
+export function defaultSidebarDisplayPreferences(
+	preserveDesktopFrom?: SidebarDisplayPreferences,
+): SidebarDisplayPreferences {
 	return {
-		chatListDock: DEFAULT_CHAT_LIST_DOCK,
-		chatListAutohide: false,
-		fullscreenCoversSidebar: true,
+		chatListDock: preserveDesktopFrom?.chatListDock ?? DEFAULT_CHAT_LIST_DOCK,
+		chatListAutohide: preserveDesktopFrom?.chatListAutohide ?? false,
+		fullscreenCoversSidebar: preserveDesktopFrom?.fullscreenCoversSidebar ?? true,
 		collapseDelegatedChatsByDefault: false,
 		sidebarGroupingFields: defaultSidebarGroupingFields(),
 		sidebarNestDelegatedChats: true,

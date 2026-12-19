@@ -1,5 +1,5 @@
 import { migrateSidebarGrouping } from '$lib/sidebar/display/sidebar-preferences';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SidebarHost from './SidebarHost.svelte';
@@ -305,8 +305,7 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('button', { name: 'Grouping' }));
+		await openDisplay('Grouping');
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove Project path grouping' }));
 		expect(document.querySelector('[data-sidebar-project-header="/tmp/project-a"]')).toBeTruthy();
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
@@ -343,8 +342,7 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('button', { name: 'Grouping' }));
+		await openDisplay('Grouping');
 		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
 			target: { value: 'activity' },
 		});
@@ -368,8 +366,7 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('button', { name: 'Grouping' }));
+		await openDisplay('Grouping');
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove Project path grouping' }));
 		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
 			target: { value: 'status' },
@@ -427,15 +424,13 @@ describe('sidebar search dialog flow', () => {
 				row.getAttribute('data-sidebar-virtual-row'),
 			);
 		expect(order()).toEqual(['child', 'parent']);
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('button', { name: 'Delegated chats' }));
+		await openDisplay('Delegated chats');
 		await fireEvent.click(screen.getByRole('switch', { name: 'Nest delegated chats' }));
 		expect(order()).toEqual(['child', 'parent']);
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() => expect(order()).toEqual(['parent', 'child']));
 		expect(document.querySelector('[data-sidebar-virtual-row-content] > button')).toBeNull();
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('button', { name: 'Grouping' }));
+		await openDisplay('Grouping');
 		expect(
 			screen.getByRole('switch', { name: 'Combine nested paths' }).getAttribute('aria-checked'),
 		).toBe('false');
@@ -456,8 +451,7 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('button', { name: 'Grouping' }));
+		await openDisplay('Grouping');
 		await fireEvent.click(screen.getByRole('switch', { name: 'Combine nested paths' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
@@ -639,8 +633,9 @@ describe('sidebar back-to-top control', () => {
 	});
 });
 
-async function openDisplay() {
+async function openDisplay(section?: 'Grouping' | 'Delegated chats') {
 	await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
 	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Configure sidebar' }));
-	await screen.findByRole('dialog');
+	const dialog = await screen.findByRole('dialog');
+	if (section) await fireEvent.click(within(dialog).getByRole('button', { name: section }));
 }

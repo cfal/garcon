@@ -22,9 +22,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import ThemeSettingsCard from './ThemeSettingsCard.svelte';
 	import TypographySettings from './TypographySettings.svelte';
-	interface SettingRowOptions {
-		description?: string;
-	}
+
 	let { onConfigureSidebar }: { onConfigureSidebar: () => void } = $props();
 	const ls = getLocalSettings();
 	const chatMaxWidthOptions: Array<{ value: ChatMaxWidth; label: () => string }> = [
@@ -69,17 +67,12 @@
 	}
 </script>
 
-{#snippet settingRow(
-	label: string,
-	checked: boolean,
-	onToggle: () => void,
-	options: SettingRowOptions = {},
-)}
+{#snippet settingRow(label: string, checked: boolean, onToggle: () => void, description?: string)}
 	<div class="flex items-center justify-between gap-4 py-2">
 		<div class="min-w-0">
 			<div class="text-sm font-medium text-foreground">{label}</div>
-			{#if options.description}
-				<div class="mt-0.5 text-xs text-muted-foreground">{options.description}</div>
+			{#if description}
+				<div class="mt-0.5 text-xs text-muted-foreground">{description}</div>
 			{/if}
 		</div>
 		<Switch {checked} onCheckedChange={onToggle} aria-label={label} />
@@ -221,7 +214,7 @@
 			m.settings_overlay_backdrop_effects(),
 			ls.overlayBackdropEffects,
 			() => ls.toggle('overlayBackdropEffects'),
-			{ description: m.settings_overlay_backdrop_effects_description() },
+			m.settings_overlay_backdrop_effects_description(),
 		)}
 
 		{@render settingRow(m.settings_chat_reduce_motion(), ls.reduceMotion, () =>

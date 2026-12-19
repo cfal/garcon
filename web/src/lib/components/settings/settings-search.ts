@@ -9,20 +9,20 @@ import { MOBILE_NAVIGATION_EXTRA_VALUES } from '$lib/layout/mobile-navigation.js
 import { MOBILE_NAVIGATION_EXTRA_LABELS } from '$lib/components/workspace/mobile-workspace-tabs.js';
 import { CONFIGURABLE_SHORTCUTS, SLASH_COMMANDS } from './keyboard-shortcut-entries';
 import { hideableToolGroupLabel } from './hidden-tool-group-labels';
-import type { SidebarSection } from '../sidebar/SidebarDisplayFields.svelte';
+import type { SidebarDisplaySection } from '$lib/sidebar/display/sidebar-display-options';
 import type { SettingsTab } from '$lib/stores/app-shell.svelte';
 
 export interface SettingsSearchEntry {
 	readonly tab: SettingsTab;
 	readonly label: string;
 	readonly section: string;
-	readonly sidebar?: SidebarSection | null;
+	readonly sidebar?: SidebarDisplaySection;
 }
 
 export function settingsSearchEntries(isMobile = false): SettingsSearchEntry[] {
 	const sidebar = (
 		label: string,
-		section: SidebarSection | null = null,
+		section: SidebarDisplaySection = 'overview',
 		...path: string[]
 	): SettingsSearchEntry => ({
 		tab: 'appearance',

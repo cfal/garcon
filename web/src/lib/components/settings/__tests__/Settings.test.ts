@@ -68,15 +68,9 @@ describe('Settings', () => {
 		const props = { appShell, remoteSettings: new RemoteSettingsStore() };
 		let rendered = render(SettingsTestHost, props);
 		try {
-			const alignment = screen.getByRole<HTMLSelectElement>('combobox', {
-				name: 'User message alignment',
-			});
+			const alignment = screen.getByRole<HTMLSelectElement>('combobox', { name: 'User message alignment' });
 			expect(alignment.value).toBe('left');
-			expect(
-				within(alignment)
-					.getAllByRole('option')
-					.map((option) => option.textContent),
-			).toEqual(['Left', 'Right']);
+			expect(within(alignment).getAllByRole('option').map(option => option.textContent)).toEqual(['Left', 'Right']);
 			await fireEvent.change(alignment, { target: { value: 'right' } });
 			expect(JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings)!)).toMatchObject({
 				userMessageAlignment: 'right',
@@ -125,11 +119,7 @@ describe('Settings', () => {
 			['Project path', 'composerStatusBarProjectPath', true],
 			['Git branch', 'composerStatusBarGitBranch', true],
 			['Commit button with diff', 'composerStatusBarCommit', true],
-			[
-				'Always show scheduled tasks button in tray',
-				'composerStatusBarAlwaysShowScheduledTasks',
-				false,
-			],
+			['Always show scheduled tasks button in tray', 'composerStatusBarAlwaysShowScheduledTasks', false],
 		] as const;
 		let rendered = render(SettingsTestHost, props);
 		try {
@@ -202,7 +192,9 @@ describe('Settings', () => {
 			const mono = screen.getByRole('button', { name: /^Chat Code & Commands Font:/ });
 			async function chooseFont(button: HTMLElement) {
 				await fireEvent.click(button);
-				const picker = within(await screen.findByRole('dialog', { name: / Font$/ }));
+				const picker = within(
+					await screen.findByRole('dialog', { name: / Font$/ }),
+				);
 				await fireEvent.click(picker.getByRole('radio', { name: 'Departure Mono' }));
 				await fireEvent.click(picker.getByRole('button', { name: 'Apply' }));
 			}
@@ -400,14 +392,18 @@ describe('Settings', () => {
 	it('opens the delegated chat section directly from settings search', async () => {
 		const appShell = createAppShellStore();
 		appShell.openSettings('behavior');
-		render(SettingsTestHost, { appShell, remoteSettings: new RemoteSettingsStore() });
-		const search = screen.getByRole('searchbox', { name: 'Search settings' });
-		await fireEvent.input(search, { target: { value: 'collapse delegated' } });
-		await fireEvent.click(screen.getByRole('button', { name: /Collapse delegated chat trees/ }));
-		const dialog = within(screen.getByRole('dialog', { name: 'Configure sidebar' }));
-		expect(dialog.getByRole('combobox', { name: 'Show idle chats' })).toBeTruthy();
-		await fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
-		expect(search).toHaveProperty('value', 'collapse delegated');
+		const rendered = render(SettingsTestHost, { appShell, remoteSettings: new RemoteSettingsStore() });
+		try {
+			const search = screen.getByRole('searchbox', { name: 'Search settings' });
+			await fireEvent.input(search, { target: { value: 'collapse delegated' } });
+			await fireEvent.click(screen.getByRole('button', { name: /Collapse delegated chat trees/ }));
+			const dialog = within(screen.getByRole('dialog', { name: 'Configure sidebar' }));
+			expect(dialog.getByRole('combobox', { name: 'Show idle chats' })).toBeTruthy();
+			await fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+			expect(search).toHaveProperty('value', 'collapse delegated');
+		} finally {
+			rendered.unmount();
+		}
 	});
 
 	function stubHoverCapability(canHover: boolean): void {
@@ -448,10 +444,13 @@ describe('Settings', () => {
 			expect(autohide.hasAttribute('disabled')).toBe(!canHover);
 			expect(dialog.queryByText('Requires a pointer that can hover.') !== null).toBe(!canHover);
 			await fireEvent.click(cover);
+			await fireEvent.click(autohide);
+			expect(autohide.getAttribute('aria-checked')).toBe(String(canHover));
 			if (canHover) {
-				await fireEvent.click(autohide);
 				expect(cover.hasAttribute('disabled')).toBe(true);
 				expect(dialog.getByText('Disabled while sidebar auto-hide is enabled.')).toBeTruthy();
+				await fireEvent.click(cover);
+				expect(cover.getAttribute('aria-checked')).toBe('false');
 				await fireEvent.click(autohide);
 				expect(cover.hasAttribute('disabled')).toBe(false);
 				expect(cover.getAttribute('aria-checked')).toBe('false');
@@ -460,6 +459,7 @@ describe('Settings', () => {
 			await fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
 			const saved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}');
 			expect(saved.chatListDock).toBe('right');
+			expect(saved.chatListAutohide).toBe(false);
 			expect(saved.fullscreenCoversSidebar).toBe(false);
 		} finally {
 			rendered.unmount();
@@ -933,9 +933,7 @@ describe('Settings', () => {
 		const appShell = createAppShellStore();
 		appShell.openSettings('providers');
 		const rendered = render(SettingsTestHost, {
-			appShell,
-			remoteSettings: new RemoteSettingsStore(),
-			executors: [localExecutor],
+			appShell, remoteSettings: new RemoteSettingsStore(), executors: [localExecutor],
 		});
 		try {
 			await fireEvent.click(await screen.findByRole('button', { name: /Claude OAuth/ }));
@@ -943,23 +941,14 @@ describe('Settings', () => {
 			const address = await screen.findByLabelText('Proxy for HTTP destinations');
 			await fireEvent.input(address, { target: { value: saved.httpProxy } });
 			await fireEvent.submit(address.closest('form')!);
-			await waitFor(() =>
-				expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull(),
-			);
+			await waitFor(() => expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull());
 			expect(proxyApi.getAgentProxies).toHaveBeenCalledTimes(2);
 			await fireEvent.click(screen.getByText('Configure proxy (Custom)'));
 			const reopened = await screen.findByLabelText('Proxy for HTTP destinations');
 			expect((reopened as HTMLInputElement).value).toBe(saved.httpProxy);
 			await fireEvent.submit(reopened.closest('form')!);
-			expect(proxyApi.updateAgentProxy).toHaveBeenLastCalledWith(
-				localExecutor.id,
-				'claude',
-				saved,
-				saved,
-			);
-			await waitFor(() =>
-				expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull(),
-			);
+			expect(proxyApi.updateAgentProxy).toHaveBeenLastCalledWith(localExecutor.id, 'claude', saved, saved);
+			await waitFor(() => expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull());
 			refresh.resolve({ byAgent: { claude: original } });
 			await refresh.promise;
 			await fireEvent.click(screen.getByText('Configure proxy (Custom)'));

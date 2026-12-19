@@ -1,7 +1,3 @@
-<script lang="ts" module>
-	export type SidebarSection = 'grouping' | 'delegation';
-</script>
-
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -15,6 +11,7 @@
 	import {
 		sidebarDisplayOptions,
 		type SidebarDisplayPreferences,
+		type SidebarDisplaySection,
 	} from '$lib/sidebar/display/sidebar-display-options';
 	import { IDLE_DELEGATE_VISIBILITY_OPTIONS } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import { typographyScale } from '$lib/theme/typography';
@@ -26,11 +23,11 @@
 	let {
 		value,
 		onChange,
-		initialSection = null,
+		initialSection = 'overview',
 	}: {
 		value: SidebarDisplayPreferences;
 		onChange: (value: SidebarDisplayPreferences) => void;
-		initialSection?: SidebarSection | null;
+		initialSection?: SidebarDisplaySection;
 	} = $props();
 	const appShell = getAppShell();
 	const settings = getLocalSettings();
@@ -45,23 +42,28 @@
 	const hover = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
 	const fieldsId = $props.id();
 	let expanded = $state(untrack(() => initialSection));
-	const fields = $derived(enabledSidebarGroupingFields(value.sidebarGroupingFields));
 	const grouping = $derived(
-		fields.map((field) => groupLabels[field]()).join(' → ') || m.sidebar_group_none(),
+		enabledSidebarGroupingFields(value.sidebarGroupingFields)
+			.map((field) => groupLabels[field]())
+			.join(' → ') || m.sidebar_group_none(),
+	);
+	const idleVisibility = $derived(
+		value.sidebarHideIdleDelegatedChats ? value.sidebarIdleDelegateVisibility : 'all',
 	);
 	const delegation = $derived.by(() => {
 		if (!value.sidebarNestDelegatedChats) return m.sidebar_delegates_flat();
-		if (!value.sidebarHideIdleDelegatedChats) {
-			return m.sidebar_delegates_nested({
-				visibility: value.collapseDelegatedChatsByDefault
-					? m.sidebar_delegates_collapsed()
-					: m.sidebar_delegates_all(),
-			});
+
+		let visibility: string;
+		if (idleVisibility === 'all') {
+			visibility = value.collapseDelegatedChatsByDefault
+				? m.sidebar_delegates_collapsed()
+				: m.sidebar_delegates_all();
+		} else if (idleVisibility === 'never') {
+			visibility = m.sidebar_delegates_hidden();
+		} else {
+			visibility = idleDelegateLabels[idleVisibility]();
 		}
-		const mode = value.sidebarIdleDelegateVisibility;
-		return m.sidebar_delegates_nested({
-			visibility: mode === 'never' ? m.sidebar_delegates_hidden() : idleDelegateLabels[mode](),
-		});
+		return m.sidebar_delegates_nested({ visibility });
 	});
 	const layouts = [
 		{ value: 'single-line', label: m.settings_sidebar_chat_item_layout_single_line },
@@ -73,11 +75,20 @@
 		{ value: 'right', label: m.sidebar_position_right },
 	] as const;
 
+	type ToggleKey = {
+		[K in keyof SidebarDisplayPreferences]: SidebarDisplayPreferences[K] extends boolean
+			? K
+			: never;
+	}[keyof SidebarDisplayPreferences];
+
+	function update(changes: Partial<SidebarDisplayPreferences>) {
+		onChange({ ...value, ...changes });
+	}
+
 	function setIdleVisibility(next: string) {
 		const mode = IDLE_DELEGATE_VISIBILITY_OPTIONS.find((option) => option === next);
-		onChange({
-			...value,
-			sidebarHideIdleDelegatedChats: !!mode,
+		update({
+			sidebarHideIdleDelegatedChats: mode !== undefined,
 			sidebarIdleDelegateVisibility: mode ?? value.sidebarIdleDelegateVisibility,
 		});
 	}
@@ -105,29 +116,29 @@
 	</label>
 {/snippet}
 
-{#snippet toggle(
-	label: string,
-	checked: boolean,
-	change: (next: boolean) => void,
-	disabled = false,
-	hint?: string,
-)}
+{#snippet toggle(key: ToggleKey, label: string, disabled = false, hint?: string)}
 	<label class="flex min-h-11 cursor-pointer items-center justify-between gap-3 py-2">
 		<span
 			>{label}
 			{#if hint}<span class="mt-0.5 block text-xs text-muted-foreground">{hint}</span>{/if}
 		</span>
-		<Switch {checked} {disabled} aria-label={label} onCheckedChange={change} />
+		<Switch
+			checked={value[key]}
+			{disabled}
+			aria-label={label}
+			onCheckedChange={(checked) => update({ [key]: checked })}
+		/>
 	</label>
 {/snippet}
 
-{#snippet disclosure(section: SidebarSection, label: string, summary: string)}
+{#snippet disclosure(section: SidebarDisplaySection, label: string, summary: string)}
 	<button
+		type="button"
 		class="flex min-h-16 w-full items-center gap-3 rounded-sm py-3 text-left focus-visible:ring-2 focus-visible:ring-ring"
 		aria-expanded={expanded === section}
 		aria-label={label}
 		aria-describedby={`${fieldsId}-${section}`}
-		onclick={() => (expanded = expanded === section ? null : section)}
+		onclick={() => (expanded = expanded === section ? 'overview' : section)}
 	>
 		{#if section === 'grouping'}<Layers class="size-4 shrink-0 text-muted-foreground" />
 		{:else}<GitFork class="size-4 shrink-0 text-muted-foreground" />{/if}
@@ -154,22 +165,18 @@
 							layout.value,
 							layout.label(),
 							value.sidebarChatItemLayout,
-							() => onChange({ ...value, sidebarChatItemLayout: layout.value }),
+							() => update({ sidebarChatItemLayout: layout.value }),
 						)}
 					{/each}
 				</div>
 			</fieldset>
-			{@render toggle(
-				m.settings_sidebar_show_project_path(),
-				value.sidebarShowProjectPath,
-				(checked) => onChange({ ...value, sidebarShowProjectPath: checked }),
-			)}
+			{@render toggle('sidebarShowProjectPath', m.settings_sidebar_show_project_path())}
 		</div>
 		<div>
 			{@render disclosure('grouping', m.sidebar_group_heading(), grouping)}
 			{#if expanded === 'grouping'}
 				<div class="pb-4">
-					<SidebarGroupingFields {fields} {value} {onChange} />
+					<SidebarGroupingFields {value} onChange={update} />
 				</div>
 			{/if}
 		</div>
@@ -177,19 +184,13 @@
 			{@render disclosure('delegation', m.delegated_chats(), delegation)}
 			{#if expanded === 'delegation'}
 				<div class="pb-2">
-					{@render toggle(
-						m.sidebar_nest_delegated_chats(),
-						value.sidebarNestDelegatedChats,
-						(checked) => onChange({ ...value, sidebarNestDelegatedChats: checked }),
-					)}
+					{@render toggle('sidebarNestDelegatedChats', m.sidebar_nest_delegated_chats())}
 					{#if value.sidebarNestDelegatedChats}
 						<label class="grid gap-2 py-2">
 							{m.sidebar_idle_delegate_visibility()}
 							<select
 								class="select-native select-native-surface h-11 w-full text-base"
-								value={value.sidebarHideIdleDelegatedChats
-									? value.sidebarIdleDelegateVisibility
-									: 'all'}
+								value={idleVisibility}
 								onchange={(event) => setIdleVisibility(event.currentTarget.value)}
 							>
 								<option value="all">{m.sidebar_idle_delegate_all()}</option>
@@ -199,15 +200,13 @@
 							</select>
 						</label>
 						{@render toggle(
+							'sidebarSeparateArchivedBranches',
 							m.sidebar_separate_archived_branches(),
-							value.sidebarSeparateArchivedBranches,
-							(checked) => onChange({ ...value, sidebarSeparateArchivedBranches: checked }),
 						)}
-						{#if !value.sidebarHideIdleDelegatedChats}
+						{#if idleVisibility === 'all'}
 							{@render toggle(
+								'collapseDelegatedChatsByDefault',
 								m.settings_collapse_delegated_chats_by_default(),
-								value.collapseDelegatedChatsByDefault,
-								(checked) => onChange({ ...value, collapseDelegatedChatsByDefault: checked }),
 							)}
 						{/if}
 					{/if}
@@ -225,22 +224,20 @@
 								position.value,
 								position.label(),
 								value.chatListDock,
-								() => onChange({ ...value, chatListDock: position.value }),
+								() => update({ chatListDock: position.value }),
 							)}
 						{/each}
 					</div>
 				</fieldset>
 				{@render toggle(
+					'chatListAutohide',
 					m.settings_autohide_sidebar(),
-					value.chatListAutohide,
-					(checked) => onChange({ ...value, chatListAutohide: checked }),
 					!hover.current && !value.chatListAutohide,
 					hover.current ? undefined : m.settings_autohide_sidebar_requires_hover(),
 				)}
 				{@render toggle(
+					'fullscreenCoversSidebar',
 					m.settings_fullscreen_covers_sidebar(),
-					value.fullscreenCoversSidebar,
-					(checked) => onChange({ ...value, fullscreenCoversSidebar: checked }),
 					value.chatListAutohide,
 					value.chatListAutohide ? m.settings_fullscreen_covers_sidebar_autohide() : undefined,
 				)}

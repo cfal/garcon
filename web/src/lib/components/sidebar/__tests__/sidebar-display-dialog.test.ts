@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte';
 import {
 	defaultSidebarDisplayPreferences,
@@ -10,22 +10,31 @@ import SidebarDisplayDialogHost from './SidebarDisplayDialogHost.svelte';
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 
-function setup(isMobile = false) {
+function createSettings() {
 	const settings = createLocalSettingsStore();
+	onTestFinished(() => settings.destroy());
+	return settings;
+}
+
+function setup() {
+	const settings = createSettings();
 	const apply = vi.spyOn(settings, 'setSidebarDisplay');
-	render(SidebarDisplayDialogHost, { settings, isMobile });
+	render(SidebarDisplayDialogHost, { settings });
 	return { settings, apply };
 }
 
 function button(name: string) {
 	return screen.getByRole('button', { name });
 }
+
 function toggle(name: string) {
 	return screen.getByRole('switch', { name });
 }
+
 function select(name: string, value: string) {
 	return fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } });
 }
+
 function summary() {
 	return document.querySelector('[data-sidebar-display-preview] > span.sr-only')?.textContent;
 }
@@ -51,7 +60,6 @@ it('previews nested drafts without writes and discards Cancel', async () => {
 	await fireEvent.click(button('Cancel'));
 	expect(screen.queryByRole('dialog')).toBeNull();
 	expect(pickSidebarDisplayPreferences(settings)).toEqual(defaultSidebarDisplayPreferences());
-	settings.destroy();
 });
 
 it('orders only active groups, keeps keyboard focus and preserves dependent choices', async () => {
@@ -90,7 +98,6 @@ it('orders only active groups, keeps keyboard focus and preserves dependent choi
 	]);
 	expect(settings.sidebarGroupNestedProjectPaths).toBe(true);
 	expect(settings.sidebarSortMode).toBe('manual');
-	settings.destroy();
 });
 
 it('previews each idle filter and shows the collapse default only for unfiltered trees', async () => {
@@ -109,6 +116,8 @@ it('previews each idle filter and shows the collapse default only for unfiltered
 	expect(summary()).not.toContain('Failed build');
 	await select('Show idle chats', 'unread-errors');
 	expect(summary()).toContain('Failed build');
+	await select('Show idle chats', 'unread');
+	expect(summary()).toContain('Investigate failing tests');
 	await select('Show idle chats', 'all');
 	expect(toggle(collapse).getAttribute('aria-checked')).toBe('true');
 	await fireEvent.click(toggle('Separate archived branches'));
@@ -120,17 +129,15 @@ it('previews each idle filter and shows the collapse default only for unfiltered
 	expect(toggle('Separate archived branches').getAttribute('aria-checked')).toBe('false');
 	expect(settings.collapseDelegatedChatsByDefault).toBe(false);
 	await fireEvent.click(button('Apply'));
-	const restored = createLocalSettingsStore();
+	const restored = createSettings();
 	expect(restored.sidebarSeparateArchivedBranches).toBe(false);
 	expect(restored.sidebarHideIdleDelegatedChats).toBe(false);
-	expect(restored.sidebarIdleDelegateVisibility).toBe('unread-errors');
+	expect(restored.sidebarIdleDelegateVisibility).toBe('unread');
 	expect(restored.collapseDelegatedChatsByDefault).toBe(true);
-	restored.destroy();
-	settings.destroy();
 });
 
 it.each(['Escape', 'Apply'])('resets the draft only until Apply (%s)', async (action) => {
-	const settings = createLocalSettingsStore();
+	const settings = createSettings();
 	settings.set('chatListDock', 'right');
 	settings.set('chatListAutohide', true);
 	settings.set('fullscreenCoversSidebar', false);
@@ -146,11 +153,10 @@ it.each(['Escape', 'Apply'])('resets the draft only until Apply (%s)', async (ac
 	expect(pickSidebarDisplayPreferences(settings)).toEqual(
 		action === 'Apply' ? defaultSidebarDisplayPreferences() : original,
 	);
-	settings.destroy();
 });
 
 it('excludes desktop options from mobile display and reset', async () => {
-	const settings = createLocalSettingsStore();
+	const settings = createSettings();
 	settings.set('chatListDock', 'right');
 	settings.set('chatListAutohide', true);
 	settings.set('fullscreenCoversSidebar', false);
@@ -162,12 +168,9 @@ it('excludes desktop options from mobile display and reset', async () => {
 	expect(settings.chatListDock).toBe('right');
 	expect(settings.chatListAutohide).toBe(true);
 	expect(settings.fullscreenCoversSidebar).toBe(false);
-	settings.destroy();
 });
 
-it('lets non-hover devices disable an existing auto-hide preference', async ({
-	onTestFinished,
-}) => {
+it('lets non-hover devices disable an existing auto-hide preference', async () => {
 	vi.stubGlobal(
 		'matchMedia',
 		(media: string) =>
@@ -184,7 +187,7 @@ it('lets non-hover devices disable an existing auto-hide preference', async ({
 	onTestFinished(() => {
 		vi.unstubAllGlobals();
 	});
-	const settings = createLocalSettingsStore();
+	const settings = createSettings();
 	settings.set('chatListAutohide', true);
 	render(SidebarDisplayDialogHost, { settings });
 	const auto = toggle('Auto-hide chat sidebar');
@@ -193,5 +196,4 @@ it('lets non-hover devices disable an existing auto-hide preference', async ({
 	expect(auto.hasAttribute('disabled')).toBe(true);
 	await fireEvent.click(button('Apply'));
 	expect(settings.chatListAutohide).toBe(false);
-	settings.destroy();
 });

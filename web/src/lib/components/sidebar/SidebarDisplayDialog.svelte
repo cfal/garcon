@@ -3,12 +3,14 @@
 	import { getAppShell, getLocalSettings } from '$lib/context';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
-	import SidebarDisplayFields, { type SidebarSection } from './SidebarDisplayFields.svelte';
+	import SidebarDisplayFields from './SidebarDisplayFields.svelte';
 	import {
 		defaultSidebarDisplayPreferences,
 		pickSidebarDisplayPreferences,
+		type SidebarDisplaySection,
 	} from '$lib/sidebar/display/sidebar-display-options';
 	import * as m from '$lib/paraglide/messages.js';
+
 	let {
 		onClose,
 		returnFocus,
@@ -16,30 +18,32 @@
 	}: {
 		onClose: () => void;
 		returnFocus?: () => void;
-		initialSection?: SidebarSection | null;
+		initialSection?: SidebarDisplaySection;
 	} = $props();
 	const appShell = getAppShell();
-	function close(): void {
-		onClose();
-		void tick().then(() => returnFocus?.());
-	}
 	const settings = getLocalSettings();
-	let draft = $state($state.snapshot(pickSidebarDisplayPreferences(settings)));
+	let draft = $state.raw($state.snapshot(pickSidebarDisplayPreferences(settings)));
+
+	async function close() {
+		onClose();
+		await tick();
+		returnFocus?.();
+	}
+
 	function reset() {
-		const defaults = defaultSidebarDisplayPreferences();
-		if (appShell.isMobile) {
-			defaults.chatListDock = draft.chatListDock;
-			defaults.chatListAutohide = draft.chatListAutohide;
-			defaults.fullscreenCoversSidebar = draft.fullscreenCoversSidebar;
-		}
-		draft = defaults;
+		draft = defaultSidebarDisplayPreferences(appShell.isMobile ? draft : undefined);
+	}
+
+	function apply() {
+		settings.setSidebarDisplay(draft);
+		void close();
 	}
 </script>
 
 <Dialog.Root
 	open
 	onOpenChange={(open) => {
-		if (!open) close();
+		if (!open) void close();
 	}}
 >
 	<Dialog.Content
@@ -59,13 +63,7 @@
 			<Button variant="outline" class="min-h-11" onclick={close}
 				>{m.sidebar_actions_cancel()}</Button
 			>
-			<Button
-				class="min-h-11"
-				onclick={() => {
-					settings.setSidebarDisplay(draft);
-					close();
-				}}>{m.sidebar_display_apply()}</Button
-			>
+			<Button class="min-h-11" onclick={apply}>{m.sidebar_display_apply()}</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

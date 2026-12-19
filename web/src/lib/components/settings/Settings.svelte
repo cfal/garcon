@@ -33,7 +33,7 @@
 	import NotificationsSettingsSection from './NotificationsSettingsSection.svelte';
 	import ExecutorsSection from '../executors/ExecutorsSection.svelte';
 	import SidebarDisplayDialog from '../sidebar/SidebarDisplayDialog.svelte';
-	import type { SidebarSection } from '../sidebar/SidebarDisplayFields.svelte';
+	import type { SidebarDisplaySection } from '$lib/sidebar/display/sidebar-display-options';
 	import AppearanceSettingsSection from './AppearanceSettingsSection.svelte';
 	import BehaviorSettingsSection from './BehaviorSettingsSection.svelte';
 	import MousePointer from '@lucide/svelte/icons/mouse-pointer';
@@ -45,7 +45,7 @@
 	const remoteSettings = getRemoteSettings();
 	const executors = getExecutors();
 	let searchQuery = $state('');
-	let sidebarSection = $state<SidebarSection | null>();
+	let sidebarSection = $state<SidebarDisplaySection>();
 	const searchEntries = $derived(settingsSearchEntries(appShell.isMobile));
 	const searchResults = $derived(searchSettings(searchEntries, searchQuery));
 	let scrollContainer = $state<HTMLDivElement | null>(null);
@@ -99,7 +99,7 @@
 	}
 
 	async function openSearchResult({ tab, sidebar }: SettingsSearchEntry): Promise<void> {
-		if (sidebar !== undefined) {
+		if (sidebar) {
 			sidebarSection = sidebar;
 			return;
 		}
@@ -207,7 +207,7 @@
 					<Tabs.Content value="appearance" class="mt-0 space-y-6">
 						{#if appShell.settingsTab === 'appearance'}
 							<p class="text-sm text-muted-foreground">{m.settings_scope_local_description()}</p>
-							<AppearanceSettingsSection onConfigureSidebar={() => (sidebarSection = null)} />
+							<AppearanceSettingsSection onConfigureSidebar={() => (sidebarSection = 'overview')} />
 						{/if}
 					</Tabs.Content>
 
@@ -284,7 +284,7 @@
 			</div>
 		</Tabs.Root>
 	</Dialog.Content>
-	{#if sidebarSection !== undefined}
+	{#if sidebarSection}
 		<SidebarDisplayDialog
 			initialSection={sidebarSection}
 			onClose={() => (sidebarSection = undefined)}

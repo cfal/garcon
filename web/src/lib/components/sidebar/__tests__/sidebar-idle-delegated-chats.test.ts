@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 const working = { isProcessing: true, processingPhase: 'running' } as const;
-const hideIdleLabel = 'Hide idle delegated chats';
+const idleLabel = 'Show idle chats';
 
 function row(container: HTMLElement, id: string): HTMLElement | null {
 	return container.querySelector<HTMLElement>(`[data-sidebar-virtual-row="${id}"]`);
@@ -20,14 +20,18 @@ function row(container: HTMLElement, id: string): HTMLElement | null {
 async function openDisplay(): Promise<void> {
 	await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
 	const menu = within(await screen.findByRole('menu'));
-	expect(menu.queryByRole('menuitemcheckbox', { name: hideIdleLabel })).toBeNull();
-	expect(menu.queryByRole('menuitemradio', { name: 'Unread with errors' })).toBeNull();
+	expect(menu.queryByRole('menuitemcheckbox', { name: idleLabel })).toBeNull();
+	expect(menu.queryByRole('menuitemradio', { name: 'Unread errors only' })).toBeNull();
 	await fireEvent.click(menu.getByRole('menuitem', { name: 'Configure sidebar' }));
 	await screen.findByRole('dialog');
 	await fireEvent.click(screen.getByRole('button', { name: 'Delegated chats' }));
 }
 
-async function applyDisplay(): Promise<void> {
+async function changeIdleVisibility(from: string, to: string): Promise<void> {
+	await openDisplay();
+	const visibility = screen.getByRole('combobox', { name: idleLabel });
+	expect(visibility).toHaveProperty('value', from);
+	await fireEvent.change(visibility, { target: { value: to } });
 	await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 }
@@ -57,9 +61,7 @@ it('gives active branches the same indentation when one has a hidden inactive de
 	for (const id of ['first-task', 'second-task']) {
 		expect(row(container, id)?.getAttribute('data-sidebar-row-depth')).toBe('2');
 	}
-	await openDisplay();
-	await fireEvent.change(screen.getByRole('combobox', { name: 'Show idle chats' }), { target: { value: 'all' } });
-	await applyDisplay();
+	await changeIdleVisibility('unread-errors', 'all');
 	await waitFor(() => expect(row(container, 'old')).toBeTruthy());
 	expect(sections()).toEqual(['active', 'active', 'inactive']);
 });
@@ -82,17 +84,9 @@ it('hides idle delegates but keeps idle top-level chats, toggled from Sidebar di
 	expect(row(container, 'solo')).toBeTruthy();
 	expect(row(container, 'working')).toBeTruthy();
 	expect(row(container, 'idle')).toBeNull();
-	await openDisplay();
-	const visibility = screen.getByRole('combobox', { name: 'Show idle chats' });
-	expect(visibility).toHaveProperty('value', 'unread');
-	await fireEvent.change(visibility, { target: { value: 'all' } });
-	await applyDisplay();
+	await changeIdleVisibility('unread', 'all');
 	await waitFor(() => expect(row(container, 'idle')).toBeTruthy());
-	await openDisplay();
-	const next = screen.getByRole('combobox', { name: 'Show idle chats' });
-	expect(next).toHaveProperty('value', 'all');
-	await fireEvent.change(next, { target: { value: 'unread' } });
-	await applyDisplay();
+	await changeIdleVisibility('all', 'unread');
 	await waitFor(() => expect(row(container, 'idle')).toBeNull());
 	expect(row(container, 'finished')).toBeTruthy();
 });
@@ -111,22 +105,10 @@ it('changes which unread delegates are listed from Sidebar display', async () =>
 	});
 	expect(row(container, 'failed')?.querySelector('[data-status="error"]')).toBeTruthy();
 	expect(row(container, 'finished')).toBeNull();
-	await openDisplay();
-	await fireEvent.change(screen.getByRole('combobox', { name: 'Show idle chats' }), {
-		target: { value: 'unread' },
-	});
-	await applyDisplay();
+	await changeIdleVisibility('unread-errors', 'unread');
 	await waitFor(() => expect(row(container, 'finished')).toBeTruthy());
 	expect(row(container, 'failed')).toBeTruthy();
-	await openDisplay();
-	expect(screen.getByRole('combobox', { name: 'Show idle chats' })).toHaveProperty(
-		'value',
-		'unread',
-	);
-	await fireEvent.change(screen.getByRole('combobox', { name: 'Show idle chats' }), {
-		target: { value: 'never' },
-	});
-	await applyDisplay();
+	await changeIdleVisibility('unread', 'never');
 	await waitFor(() => expect(row(container, 'failed')).toBeNull());
 	expect(row(container, 'finished')).toBeNull();
 	expect(row(container, 'working')).toBeTruthy();
@@ -143,7 +125,7 @@ it('hides the idle selector without the nested layout', async () => {
 	});
 	expect(row(container, 'idle')).toBeTruthy();
 	await openDisplay();
-	expect(screen.queryByRole('combobox', { name: 'Show idle chats' })).toBeNull();
+	expect(screen.queryByRole('combobox', { name: idleLabel })).toBeNull();
 });
 
 it('disables the branch toggle when every delegated chat is hidden', async () => {
