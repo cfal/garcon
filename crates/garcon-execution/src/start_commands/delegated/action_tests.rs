@@ -78,7 +78,7 @@ fn catalog_entry() -> AgentCatalogEntry {
         "selectionLabel": "Model", "inputFormatByModel": {},
         "supportsCompact": false, "supportsFork": false, "supportsForkAtMessage": false,
         "supportsForkWhileRunning": false, "supportsUpdateProjectPath": false,
-        "supportsSteering": false, "supportsImages": false, "authLoginSupported": false,
+        "supportsSteering": false, "supportsSingleQuery": false, "supportsImages": false, "authLoginSupported": false,
         "supportedPermissionModes": ["default", "bypassPermissions"],
         "supportedThinkingModes": ["none", "high"], "supportedProtocols": [],
         "acceptsApiProviderEndpoints": false, "requiresStrictModelDiscovery": true,

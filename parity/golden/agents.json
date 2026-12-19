@@ -108,6 +108,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -260,6 +261,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -314,6 +316,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -368,6 +371,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -423,6 +427,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -477,6 +482,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -539,6 +545,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -583,6 +590,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -626,6 +634,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -754,6 +763,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": false
               },
@@ -798,6 +808,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -838,6 +849,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": false,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -892,6 +904,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": false,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               }
@@ -1020,6 +1033,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -1172,6 +1186,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -1226,6 +1241,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -1280,6 +1296,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -1335,6 +1352,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -1389,6 +1407,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -1451,6 +1470,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -1495,6 +1515,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -1538,6 +1559,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -1666,6 +1688,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": false
               },
@@ -1710,6 +1733,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -1750,6 +1774,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": false,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -1804,6 +1829,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": false,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               }
@@ -3359,7 +3385,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "14590",
+          "content-length": "14943",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -3498,6 +3524,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -3650,6 +3677,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -3704,6 +3732,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -3758,6 +3787,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -3813,6 +3843,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -3867,6 +3898,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -3929,6 +3961,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -3973,6 +4006,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -4016,6 +4050,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -4144,6 +4179,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": false
               },
@@ -4188,6 +4224,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -4228,6 +4265,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": false,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -4282,6 +4320,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": false,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               }
@@ -4450,6 +4489,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -4602,6 +4642,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -4656,6 +4697,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -4710,6 +4752,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -4765,6 +4808,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -4819,6 +4863,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -4881,6 +4926,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -4925,6 +4971,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -4968,6 +5015,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -5096,6 +5144,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": false
               },
@@ -5140,6 +5189,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -5180,6 +5230,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": false,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -5234,6 +5285,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": false,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               }
@@ -5314,7 +5366,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "14590",
+          "content-length": "14943",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -5537,6 +5589,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -5689,6 +5742,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -5743,6 +5797,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -5797,6 +5852,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -5852,6 +5908,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -5906,6 +5963,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -5968,6 +6026,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -6012,6 +6071,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               },
@@ -6055,6 +6115,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": true,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -6183,6 +6244,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": false
               },
@@ -6227,6 +6289,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": true,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": true
               },
@@ -6267,6 +6330,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": false,
                 "supportsSteering": true,
                 "supportsUpdateProjectPath": false
               },
@@ -6321,6 +6385,7 @@
                 "supportsForkAtMessage": true,
                 "supportsForkWhileRunning": true,
                 "supportsImages": false,
+                "supportsSingleQuery": false,
                 "supportsSteering": false,
                 "supportsUpdateProjectPath": true
               }

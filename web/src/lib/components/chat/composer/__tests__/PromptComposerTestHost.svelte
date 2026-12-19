@@ -402,7 +402,7 @@
 			supportsFork: agentId !== 'amp',
 			supportsForkAtMessage: agentId !== 'amp',
 			supportsForkWhileRunning: agentId !== 'amp',
-			supportsSteering: agentId === 'codex',
+			supportsSteering: agentId === 'codex', supportsSingleQuery: true,
 			supportsUpdateProjectPath: true,
 			supportsImages: true,
 			acceptsApiProviderEndpoints: true,

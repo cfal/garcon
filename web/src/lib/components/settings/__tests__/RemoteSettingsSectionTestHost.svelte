@@ -44,6 +44,7 @@
 		DIRECT_ANTHROPIC_COMPATIBLE_AGENT_ID,
 		'claude',
 		'codex',
+		'fx',
 	];
 
 	function modelForAgent(agentId: string): { value: string; label: string } {
@@ -76,6 +77,7 @@
 				label: agentLabelFor(agentId),
 				description: '',
 				supportsFork: true,
+				supportsSingleQuery: agentId !== 'fx',
 				supportsUpdateProjectPath: true,
 				supportsImages: true,
 				acceptsApiProviderEndpoints: true,

@@ -56,6 +56,7 @@ export interface AgentMetadata extends Pick<
 	supportsForkWhileRunning: boolean;
 	supportsUpdateProjectPath: boolean;
 	supportsSteering: boolean;
+	supportsSingleQuery: boolean;
 	supportsImages: boolean;
 	fileAttachmentMimeTypes: FileAttachmentMimeTypes;
 	acceptsApiProviderEndpoints: boolean;
@@ -81,7 +82,7 @@ interface ModelCatalogSnapshot {
 	lastValidatedAt: number | null;
 }
 
-const SNAPSHOT_SCHEMA_VERSION = 2;
+const SNAPSHOT_SCHEMA_VERSION = 3;
 
 function normalizeModelOption(value: unknown): ModelOption | null {
 	if (!value || typeof value !== 'object') return null;
@@ -304,6 +305,7 @@ function normalizeAgentMetadataMap(agentMetadata: AgentMetadataMap): AgentMetada
 						supportsForkWhileRunning: metadata.supportsForkWhileRunning === true,
 						supportsUpdateProjectPath: metadata.supportsUpdateProjectPath === true,
 						supportsSteering: metadata.supportsSteering === true,
+						supportsSingleQuery: metadata.supportsSingleQuery === true,
 						label: metadata.label ?? id,
 						supportedPermissionModes: normalizePermissionModes(metadata.supportedPermissionModes),
 						supportedThinkingModes: normalizeThinkingModes(metadata.supportedThinkingModes),
@@ -350,6 +352,7 @@ export function parseCatalogResponse(data: unknown): {
 			supportsForkWhileRunning: Boolean(entry.supportsForkWhileRunning),
 			supportsUpdateProjectPath: Boolean(entry.supportsUpdateProjectPath),
 			supportsSteering: Boolean(entry.supportsSteering),
+			supportsSingleQuery: entry.supportsSingleQuery === true,
 			supportsImages: Boolean(entry.supportsImages),
 			fileAttachmentMimeTypes: normalizeFileAttachmentMimeTypes(entry.fileAttachmentMimeTypes),
 			acceptsApiProviderEndpoints: Boolean(entry.acceptsApiProviderEndpoints),

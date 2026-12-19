@@ -93,7 +93,7 @@ function makeCatalog(options: { multiEndpointProvider?: boolean } = {}) {
 			supportsForkAtMessage: false,
 			supportsForkWhileRunning: false,
 			supportsUpdateProjectPath: true,
-			supportsSteering: false,
+			supportsSteering: false, supportsSingleQuery: true,
 			supportsImages: true,
 			fileAttachmentMimeTypes: [],
 			acceptsApiProviderEndpoints: true,

@@ -83,6 +83,11 @@
 			: DEFAULT_COMMIT_MESSAGE_PROMPT,
 	);
 
+	function generationAgents(executorId: string) {
+		const catalog = modelCatalog.forExecutor(executorId);
+		return catalog.getSelectableAgents().filter((id) => catalog.getAgent(id)?.supportsSingleQuery);
+	}
+
 	async function savePrompt(customPrompt: string) {
 		const result = await cardState.persistPrompt(customPrompt);
 		if (result.ok) promptDialogOpen = false;
@@ -161,6 +166,7 @@
 				<SettingsModelSelector
 					value={cardState.selectorValue}
 					mode={selectorMode}
+					getSelectableAgentIds={generationAgents}
 					onChange={(next) => cardState.persistSelection(next)}
 					align="end"
 					side="bottom"

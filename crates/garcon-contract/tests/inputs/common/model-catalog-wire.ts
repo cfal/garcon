@@ -10,7 +10,7 @@ const populated: ModelCatalogResponse = {
       executionPolicy: 'literal', selectionLabel: 'Select fixture model',
       inputFormatByModel: { fixture: 'markdown' },
       supportsCompact: false, supportsFork: true, supportsForkAtMessage: false,
-      supportsForkWhileRunning: false, supportsUpdateProjectPath: false, supportsSteering: true,
+      supportsForkWhileRunning: false, supportsUpdateProjectPath: false, supportsSteering: true, supportsSingleQuery: false,
       supportsImages: true, acceptsApiProviderEndpoints: true, supportedProtocols: ['openai-compatible'],
       authLoginSupported: false, supportedPermissionModes: ['default'], supportedThinkingModes: ['none'],
       settings: [], defaultSettings: {

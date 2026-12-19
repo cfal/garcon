@@ -112,6 +112,7 @@ pub struct AgentCatalogEntry {
     pub supports_fork_while_running: bool,
     pub supports_update_project_path: bool,
     pub supports_steering: bool,
+    pub supports_single_query: bool,
     pub supports_images: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_attachment_mime_types: Option<FileAttachmentMimeTypes>,
@@ -303,6 +304,7 @@ mod tests {
             "supportsForkWhileRunning": false,
             "supportsUpdateProjectPath": false,
             "supportsSteering": true,
+            "supportsSingleQuery": true,
             "supportsImages": true,
             "acceptsApiProviderEndpoints": true,
             "supportedProtocols": ["anthropic-messages"],
@@ -338,6 +340,7 @@ mod tests {
             "supportsForkWhileRunning": false,
             "supportsUpdateProjectPath": true,
             "supportsSteering": false,
+            "supportsSingleQuery": false,
             "supportsImages": false,
             "fileAttachmentMimeTypes": "any",
             "acceptsApiProviderEndpoints": false,
@@ -362,7 +365,7 @@ mod tests {
             [
                 r#"{"id":"shell","label":"Shell","description":"Runs commands","kind":"agent","executionPolicy":"literal","#,
                 r#""selectionLabel":"Shell","inputFormatByModel":{"shell":"markdown"},"supportsCompact":false,"supportsFork":false,"#,
-                r#""supportsForkAtMessage":false,"supportsForkWhileRunning":false,"supportsUpdateProjectPath":true,"supportsSteering":false,"#,
+                r#""supportsForkAtMessage":false,"supportsForkWhileRunning":false,"supportsUpdateProjectPath":true,"supportsSteering":false,"supportsSingleQuery":false,"#,
                 r#""supportsImages":false,"fileAttachmentMimeTypes":"any","acceptsApiProviderEndpoints":false,"supportedProtocols":[],"#,
                 r#""authLoginSupported":false,"supportedPermissionModes":["default"],"supportedThinkingModes":[],"settings":[],"#,
                 r#""defaultSettings":{"ownerId":"chat","schemaVersion":1,"values":{}},"requiresStrictModelDiscovery":true,"#,

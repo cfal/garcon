@@ -164,6 +164,7 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
       expect(fx.defaultModel).toBe('default');
       expect(fx.models.map((model) => model.value)).toEqual(['default', FX_TEST_MODEL]);
       expect(fx.supportsSteering).toBe(true);
+      expect(fx.supportsSingleQuery).toBe(false);
       expect(fx.supportsFork).toBe(true);
       expect(fx.supportsForkAtMessage).toBe(true);
       expect(fx.supportsForkWhileRunning).toBe(true);

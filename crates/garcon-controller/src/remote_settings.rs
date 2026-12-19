@@ -143,10 +143,33 @@ impl AppSettingsHost for WorkspaceSettings {
         read_effective_generation_settings(&self.settings, self.discovery.as_ref()).await
     }
 
-    async fn assert_thinking_modes_supported(
+    async fn assert_generation_selections_supported(
         &self,
         patch: &Map<String, Value>,
     ) -> ExecutorResult<()> {
+        for key in GENERATION_UI_SETTING_KEYS {
+            let Some(selection) = patch.get(key) else {
+                continue;
+            };
+            let Some(agent_id) = selection["agentId"].as_str() else {
+                continue;
+            };
+            let executor_id = parse_executor_id(&selection["executorId"])
+                .ok_or_else(|| DomainError::new_validation("Invalid executor ID"))?;
+            if self
+                .directory
+                .get(agent_id, Some(&executor_id))
+                .is_some_and(|integration| integration.single_query.is_none())
+            {
+                return Err(DomainError::new(
+                    ErrorCode::VALIDATION_FAILED,
+                    format!("{agent_id} does not support one-shot generation"),
+                    422,
+                    false,
+                )
+                .into());
+            }
+        }
         let saved = self.settings.ui_settings();
         let selections: Vec<_> = GENERATION_UI_SETTING_KEYS
             .iter()

@@ -139,7 +139,7 @@ describe('ModelCatalogStore', () => {
 			{ selectionLabel: undefined }, { selectionLabel: '', inputFormatByModel: {} },
 		])('rejects incomplete HTTP and persisted metadata: %j', async missing => {
 			const entry = agentEntry('sample', missing);
-			const cached = { schemaVersion: 2, owner: 'test-owner', agentMetadata: { sample: entry },
+			const cached = { schemaVersion: 3, owner: 'test-owner', agentMetadata: { sample: entry },
 				agentModels: { sample: [{ value: 'cached', label: 'Cached' }] }, apiProviderCatalog: [],
 				etag: 'old-etag', lastFetchedAt: Date.now(), lastValidatedAt: Date.now() };
 			localStorage.setItem(executorId === 'local' ? STORAGE_KEY : LOCAL_STORAGE_KEYS.modelCatalogExecutors,
@@ -326,7 +326,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 2, owner: 'test-owner',
+				schemaVersion: 3, owner: 'test-owner',
 				agentModels: { sample: [{ value: 'sample-model', label: 'Sample Model' }] },
 				agentMetadata: {
 					sample: agentEntry('sample', {
@@ -434,7 +434,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 2, owner: 'test-owner',
+				schemaVersion: 3, owner: 'test-owner',
 				agentModels: { sample: [{ value: 'cached', label: 'Cached' }] },
 				agentMetadata: { sample: agentEntry('sample', { defaultModel: 'cached' }) },
 				apiProviderCatalog: [],
@@ -500,7 +500,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 2, owner: 'test-owner', instanceId: localExecutor.instanceId,
+				schemaVersion: 3, owner: 'test-owner', instanceId: localExecutor.instanceId,
 				agentModels: { sample: [{ value: 'cached', label: 'Cached' }] },
 				agentMetadata: { sample: agentEntry('sample', { defaultModel: 'cached' }) },
 				apiProviderCatalog: [],
@@ -524,7 +524,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 2, owner: 'test-owner',
+				schemaVersion: 3, owner: 'test-owner',
 				agentModels: { stale: [{ value: 'stale', label: 'Stale' }] },
 				agentMetadata: { stale: agentEntry('stale', { defaultModel: 'stale' }) },
 				apiProviderCatalog: [],
@@ -537,7 +537,7 @@ describe('ModelCatalogStore', () => {
 						label: 'Sample Agent',
 						supportsFork: true,
 						supportsForkAtMessage: true,
-						supportsSteering: true,
+						supportsSteering: true, supportsSingleQuery: true,
 						supportsUpdateProjectPath: true,
 						supportsImages: true,
 						supportedPermissionModes: ['default', 'plan'],
@@ -569,6 +569,7 @@ describe('ModelCatalogStore', () => {
 		expect(store.supportsFork('sample-agent')).toBe(true);
 		expect(store.supportsForkAtMessage('sample-agent')).toBe(true);
 		expect(store.supportsSteering('sample-agent')).toBe(true);
+		expect(store.getAgent('sample-agent')?.supportsSingleQuery).toBe(true);
 		expect(store.supportsUpdateProjectPath('sample-agent')).toBe(true);
 		expect(store.supportsImages('sample-agent')).toBe(true);
 		expect(store.getPermissionModes('sample-agent')).toEqual(['default', 'plan']);
@@ -597,7 +598,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 2, owner: 'test-owner',
+				schemaVersion: 3, owner: 'test-owner',
 				agentModels: { sample: [{ value: 'cached', label: 'Cached' }] },
 				agentMetadata: { sample: agentEntry('sample', { defaultModel: 'cached' }) },
 				apiProviderCatalog: [],
@@ -708,7 +709,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 2, owner: 'test-owner',
+				schemaVersion: 3, owner: 'test-owner',
 				agentModels: {
 					sample: [
 						{ value: 'sol', label: 'Sol' },
@@ -766,7 +767,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 2, owner: 'test-owner',
+				schemaVersion: 3, owner: 'test-owner',
 				agentModels: { 'Bad Id': [{ value: 'bad', label: 'Bad' }] },
 				agentMetadata: { 'Bad Id': agentEntry('Bad Id', { defaultModel: 'bad' }) },
 				apiProviderCatalog: [],
