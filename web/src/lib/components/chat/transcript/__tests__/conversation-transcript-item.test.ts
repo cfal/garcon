@@ -2,10 +2,38 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatDisplayRow } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import type { PendingPermissionRequest } from '$lib/types/chat';
-import { BashToolUseMessage, PermissionRequestMessage, UserMessage } from '$shared/chat-types';
+import {
+	BashToolUseMessage,
+	PermissionRequestMessage,
+	ToolResultMessage,
+	UserMessage,
+} from '$shared/chat-types';
 import ConversationTranscriptItemTestHost from './ConversationTranscriptItemTestHost.svelte';
 
 const PERMISSION_TIMESTAMP = '2026-07-22T00:00:02.000Z';
+const SCRIPT_VIEW = '3502b645-222b-49d2-ac39-1c91f9fb1174';
+const OTHER_SCRIPT_VIEW = '99999999-222b-49d2-ac39-1c91f9fb1174';
+
+function orphanScriptResultRow(id: string, requestViewId: string): ChatDisplayRow {
+	return {
+		kind: 'message',
+		id,
+		ordinal: 20,
+		message: new ToolResultMessage(
+			PERMISSION_TIMESTAMP,
+			`garcon-script:${requestViewId}`,
+			{
+				type: 'garcon-script-result',
+				requestViewId,
+				requestOrdinal: 4,
+				status: 'ok',
+				returnKind: 'value',
+				effectCount: 0,
+			},
+			false,
+		),
+	};
+}
 
 function permissionRow(permissionOccurrenceId: string): ChatDisplayRow {
 	return {
@@ -106,5 +134,23 @@ describe('ConversationTranscriptItem', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: /allow once/i }));
 		expect(onPermissionDecision).toHaveBeenCalledWith('active-incarnation', { allow: true });
+	});
+
+	it('shows an orphan script result request as unavailable when the rendered view differs', () => {
+		render(ConversationTranscriptItemTestHost, {
+			rows: [orphanScriptResultRow(`${OTHER_SCRIPT_VIEW}:20`, SCRIPT_VIEW)],
+		});
+
+		expect(screen.getByText('Script source unavailable')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Load request' })).toBeNull();
+	});
+
+	it('offers Load request for an orphan script result when the rendered view matches', () => {
+		render(ConversationTranscriptItemTestHost, {
+			rows: [orphanScriptResultRow(`${SCRIPT_VIEW}:20`, SCRIPT_VIEW)],
+		});
+
+		expect(screen.getByRole('button', { name: 'Load request' })).toBeTruthy();
+		expect(screen.queryByText('Script source unavailable')).toBeNull();
 	});
 });

@@ -2,7 +2,7 @@
 	import type { SidebarRowActions } from './sidebar-row-actions.js';
 	import type { NewChatProjectTarget } from '$lib/chat/new-chat/new-chat-seed';
 	import { typographyScale } from '$lib/theme/typography.js';
-	import { tick, untrack, type Snippet } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import SidebarContent from './SidebarContent.svelte';
 	import SidebarSearchDock from './search/SidebarSearchDock.svelte';
 	import SidebarSelectionBar from './SidebarSelectionBar.svelte';
@@ -35,12 +35,14 @@
 	import { workingChatIdsForTiling } from '$lib/workspace/workspace-chat-tiling.js';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import type { SavedChatSearch } from '$lib/api/settings';
+	import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
 
 	interface SidebarProps {
 		reorder: SidebarOrderController;
 		onShowDisplay: (returnFocus: () => void) => void;
 		chats: ChatSessionRecord[];
 		projection: SidebarChatListProjection;
+		workflowControls?: SidebarWorkflowControls;
 		selectedChatId: string | null;
 		isLoading: boolean;
 		rosterReady: boolean;
@@ -67,10 +69,10 @@
 		onShowScheduledPrompts: () => void;
 		onShowPreambles: () => void;
 		onShowSnippets: () => void;
+		onShowWorkflows: () => void;
 		onShowUsage: () => void;
 		onShowSettings: () => void;
 		newWindowEdges: WorkspaceSplitAdmissions;
-		footer?: Snippet;
 	}
 
 	let {
@@ -78,6 +80,7 @@
 		onShowDisplay,
 		chats,
 		projection,
+		workflowControls,
 		selectedChatId,
 		isLoading,
 		rosterReady,
@@ -104,10 +107,10 @@
 		onShowScheduledPrompts,
 		onShowPreambles,
 		onShowSnippets,
+		onShowWorkflows,
 		onShowUsage,
 		onShowSettings,
 		newWindowEdges,
-		footer,
 	}: SidebarProps = $props();
 	const appShell = getAppShell();
 	const notifications = getNotifications();
@@ -171,6 +174,7 @@
 	);
 	const canApplySortPreset = $derived(
 		displayOptions.sortMode === 'manual' &&
+			workflowControls?.filter !== 'workflows' &&
 			!reorder.busy &&
 			!isLoading &&
 			!selection.isActive &&
@@ -179,15 +183,21 @@
 	let collapseDelegatedChatsByDefault = $derived(
 		sidebarCollapsesDelegatedChatsByDefault(displayOptions),
 	);
+	let actionableChatIds = $derived(projection.rowModel.actionableChatIds);
+	let actionableChatIdSet = $derived(new Set(actionableChatIds));
+	let chatOnlyView = $derived(workflowControls === undefined || workflowControls.filter === 'chats');
 	let visibleUnreadChatIds = $derived.by(() =>
 		sidebarSearch.filteredChats
-			.filter((chat) => chat.isUnread && Boolean(chat.lastActivityAt))
+			.filter(
+				(chat) =>
+					chat.isUnread &&
+					Boolean(chat.lastActivityAt) &&
+					(chatOnlyView || actionableChatIdSet.has(chat.id)),
+			)
 			.map((chat) => chat.id),
 	);
 	const workingChatIds = $derived(workingChatIdsForTiling(chats));
 	const canTileWorkingChats = $derived(rosterReady && !isLoading && workingChatIds.length > 0);
-	let actionableChatIds = $derived(projection.rowModel.actionableChatIds);
-	let actionableChatIdSet = $derived(new Set(actionableChatIds));
 
 	function handleChatClick(chatId: string) {
 		onChatSelect(chatId);
@@ -213,6 +223,7 @@
 	}
 
 	async function handleApplySortPreset(sortKey: ChatOrderSortKey): Promise<void> {
+		if (workflowControls?.filter === 'workflows') return;
 		if (await reorder.sort(sortKey)) {
 			notifications.info(m.notifications_reorder_chats_applied());
 			appShell.requestSidebarRecenterToSelected();
@@ -422,6 +433,7 @@
 			{onShowScheduledPrompts}
 			{onShowPreambles}
 			{onShowSnippets}
+			{onShowWorkflows}
 			{onShowUsage}
 			{onShowSettings}
 		/>
@@ -441,9 +453,10 @@
 		</div>
 	{/if}
 
-	<div class="order-2 flex min-h-0 flex-1">
+	<div class="order-2 flex min-h-0 flex-1 flex-col">
 		<SidebarContent
 			{projection}
+			{workflowControls}
 			{reorder}
 			{selectedChatId}
 			{isLoading}
@@ -461,10 +474,6 @@
 			{newWindowEdges}
 		/>
 	</div>
-
-	{#if footer}
-		<div class="order-3 flex-shrink-0">{@render footer()}</div>
-	{/if}
 
 	{#if selection.isActive}
 		<SidebarSelectionBar

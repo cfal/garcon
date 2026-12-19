@@ -14,6 +14,7 @@ use garcon_contract::{
     chat_types::{ChatMessage, CommandOutputChannel},
     command_output::{CommandCapture, CommandOutcome, CommandOutcomeKind},
     executors::effective_executor_id,
+    script_result::{ScriptOutcomeStored, ScriptResultStatus, ScriptReturnKind},
     transcript_notice_details::is_publication_gap_notice_detail,
 };
 use garcon_interface::producer::{AgentFinalResponse, AgentRunFailureDetail};
@@ -21,8 +22,9 @@ use garcon_js::utf16;
 use garcon_ledger::{
     contracts::{
         LedgerNoticeDetail, LedgerRow, LedgerRowData, RunOrigin, RunOutcome,
-        is_presentation_only_provider_row,
+        is_presentation_only_provider_row, transcript_view_id,
     },
+    garcon_command_publication::CommittedScript,
     service::{
         ProviderRowsCommitEvent, TranscriptCommitEvent, TranscriptCommitWork,
         TranscriptLedgerService, TranscriptRunRef,
@@ -224,9 +226,12 @@ impl ManagedTurnObserver {
             .map(|(_, watch)| watch)
             .collect();
         for watch in watches {
-            watch.settle(ManagedTurnEvidence::Unknown {
-                reason: ManagedUnknownReason::ObserverClosed,
-            });
+            self.settle_watch(
+                &watch,
+                ManagedTurnEvidence::Unknown {
+                    reason: ManagedUnknownReason::ObserverClosed,
+                },
+            );
         }
     }
 
@@ -340,52 +345,155 @@ impl ManagedTurnObserver {
         else {
             return;
         };
-        let mut state = watch.state.borrow_mut();
-        let command_overflowed = state.command.overflowed;
-        for row in event.rows {
-            observe_turn_row(&mut state, row);
-        }
-        if state.command.overflowed && !command_overflowed {
-            self.limit_exceeded(&watch.key, "command output", MAX_COMMAND_OUTPUT_BYTES);
-        }
-        if !event.emit_only || watch.intake == ManagedSignalIntake::None || state.gap.is_some() {
-            return;
-        }
-        state.signal_rejected |= event.workflow_signal_rejected;
-        if state.signal_rejected {
-            return;
-        }
-        for script in &event.scripts {
-            let ordinal = script.request_ordinal;
-            let bytes = script.source.as_ref().map_or(0, |source| source.len());
-            if state.signal_limit_exceeded
-                || state.signals >= MAX_SIGNALS_PER_TURN
-                || state.signal_bytes + bytes > MAX_SIGNAL_BYTES_PER_TURN
-            {
-                if !state.signal_limit_exceeded {
-                    state.signal_limit_exceeded = true;
-                    self.limit_exceeded(&watch.key, "workflow signals", MAX_SIGNAL_BYTES_PER_TURN);
-                }
-                break;
+        let mut finalize = Vec::new();
+        {
+            let mut state = watch.state.borrow_mut();
+            let command_overflowed = state.command.overflowed;
+            for row in event.rows {
+                observe_turn_row(&mut state, row);
+            }
+            if state.command.overflowed && !command_overflowed {
+                self.limit_exceeded(&watch.key, "command output", MAX_COMMAND_OUTPUT_BYTES);
+            }
+            if !event.emit_only {
+                return;
             }
             let view_id = event.view_id.as_str().to_owned();
-            let Some(chat) = self.chats.get_chat(watch.key.chat_id.as_str()) else {
-                state.gap = Some(ManagedUnknownReason::PublicationGap);
-                break;
+            let chat = self.chats.get_chat(watch.key.chat_id.as_str()).map(|chat| {
+                (
+                    chat.agent_ownership_epoch.clone(),
+                    effective_executor_id(chat.executor_id.as_deref()),
+                )
+            });
+            let occurrence = |script: &CommittedScript<'_>| {
+                chat.as_ref()
+                    .map(|(epoch, executor_id)| ManagedSignalScript {
+                        turn: watch.key.clone(),
+                        invocation_id: script.invocation_id.to_owned(),
+                        transcript_view_id: view_id.clone(),
+                        request_ordinal: script.request_ordinal,
+                        agent_ownership_epoch: epoch.clone(),
+                        executor_id: executor_id.clone(),
+                        source: script.source.map(str::to_owned),
+                    })
             };
-            let event = ManagedTurnEvent::SignalScript {
-                occurrence: ManagedSignalScript {
-                    turn: watch.key.clone(),
-                    transcript_view_id: view_id,
-                    request_ordinal: ordinal,
-                    agent_ownership_epoch: chat.agent_ownership_epoch,
-                    executor_id: effective_executor_id(chat.executor_id.as_deref()),
-                    source: script.source.map(str::to_owned),
-                },
-            };
-            state.signals += 1;
-            state.signal_bytes += bytes;
-            state.pending_signals.insert(ordinal, event);
+            if watch.intake == ManagedSignalIntake::None || state.gap.is_some() {
+                for script in &event.scripts {
+                    if let Some(occurrence) = occurrence(script) {
+                        finalize.push((occurrence, ScriptResultStatus::Unknown, None));
+                    }
+                }
+            } else {
+                let newly_rejected = event.workflow_signal_rejected;
+                state.signal_rejected |= newly_rejected;
+                if state.signal_rejected {
+                    for script in &event.scripts {
+                        if let Some(occurrence) = occurrence(script) {
+                            if newly_rejected {
+                                let code = script
+                                    .source
+                                    .as_ref()
+                                    .err()
+                                    .map(|error| error.code().to_owned())
+                                    .or_else(|| Some(MALFORMED_WORKFLOW_SIGNAL_CODE.to_owned()));
+                                finalize.push((occurrence, ScriptResultStatus::Error, code));
+                            } else {
+                                finalize.push((occurrence, ScriptResultStatus::Unknown, None));
+                            }
+                        }
+                    }
+                } else {
+                    let mut exceeded = state.signal_limit_exceeded;
+                    for (index, script) in event.scripts.iter().enumerate() {
+                        let ordinal = script.request_ordinal;
+                        let bytes = script.source.as_ref().map_or(0, |source| source.len());
+                        if exceeded
+                            || state.signals >= MAX_SIGNALS_PER_TURN
+                            || state.signal_bytes + bytes > MAX_SIGNAL_BYTES_PER_TURN
+                        {
+                            if !state.signal_limit_exceeded {
+                                state.signal_limit_exceeded = true;
+                                self.limit_exceeded(
+                                    &watch.key,
+                                    "workflow signals",
+                                    MAX_SIGNAL_BYTES_PER_TURN,
+                                );
+                            }
+                            exceeded = true;
+                            if let Some(occurrence) = occurrence(script) {
+                                let code = script
+                                    .source
+                                    .as_ref()
+                                    .err()
+                                    .map(|error| error.code().to_owned())
+                                    .or_else(|| Some("SIGNAL_LIMIT_EXCEEDED".to_owned()));
+                                finalize.push((occurrence, ScriptResultStatus::Error, code));
+                            }
+                            continue;
+                        }
+                        let Some(occurrence) = occurrence(script) else {
+                            state.gap = Some(ManagedUnknownReason::PublicationGap);
+                            for remaining in &event.scripts[index..] {
+                                if let Some(occurrence) = occurrence(remaining) {
+                                    finalize.push((occurrence, ScriptResultStatus::Unknown, None));
+                                }
+                            }
+                            break;
+                        };
+                        let event = ManagedTurnEvent::SignalScript {
+                            occurrence: occurrence.clone(),
+                        };
+                        state.signals += 1;
+                        state.signal_bytes += bytes;
+                        state.pending_signals.insert(ordinal, event);
+                    }
+                }
+            }
+        }
+        for (occurrence, status, code) in finalize {
+            self.record_signal_terminal(&occurrence, status, code);
+        }
+    }
+
+    fn record_signal_terminal(
+        &self,
+        occurrence: &ManagedSignalScript,
+        status: ScriptResultStatus,
+        code: Option<String>,
+    ) {
+        let chat_id = occurrence.turn.chat_id.as_str();
+        let Some(chat) = self.chats.get_chat(chat_id) else {
+            return;
+        };
+        if chat.agent_ownership_epoch != occurrence.agent_ownership_epoch
+            || effective_executor_id(chat.executor_id.as_deref()) != occurrence.executor_id
+        {
+            return;
+        }
+        let Ok(view_id) = transcript_view_id(&occurrence.transcript_view_id) else {
+            return;
+        };
+        let stored = ScriptOutcomeStored {
+            invocation_id: Some(occurrence.invocation_id.clone()),
+            request_view_id: occurrence.transcript_view_id.clone(),
+            request_ordinal: occurrence.request_ordinal,
+            status,
+            return_kind: ScriptReturnKind::Silent,
+            effect_count: 0,
+            code,
+            line: None,
+            denial_cause: None,
+            executor_id: Some(occurrence.executor_id.clone()),
+            native_result_input: false,
+        };
+        if let Err(error) = self
+            .ledger
+            .append_script_outcome(chat_id, &view_id, &stored)
+        {
+            self.logger.warn(&format!(
+                "Managed turn {}/{} could not record a signal script outcome: {error}",
+                occurrence.turn.chat_id, occurrence.turn.turn_id
+            ));
         }
     }
 
@@ -411,7 +519,7 @@ impl ManagedTurnObserver {
             return;
         };
         match certainty {
-            DirectDispatchCertainty::Definite => watch.settle(failed(Some(failure))),
+            DirectDispatchCertainty::Definite => self.settle_watch(&watch, failed(Some(failure))),
             DirectDispatchCertainty::Unknown => {
                 let mut state = watch.state.borrow_mut();
                 if !state.uncertain {
@@ -427,24 +535,39 @@ impl ManagedTurnObserver {
 
     fn run_abandoned(&self, run: &TranscriptRunRef) {
         if let Some(watch) = self.exact(&run.chat_id, &run.run_id) {
-            watch.settle(ManagedTurnEvidence::Unknown {
-                reason: ManagedUnknownReason::TranscriptAbandoned,
-            });
+            self.settle_watch(
+                &watch,
+                ManagedTurnEvidence::Unknown {
+                    reason: ManagedUnknownReason::TranscriptAbandoned,
+                },
+            );
         }
+    }
+
+    fn settle_watch(&self, watch: &Watch, evidence: ManagedTurnEvidence) {
+        for occurrence in drain_pending_signals(watch) {
+            self.record_signal_terminal(&occurrence, ScriptResultStatus::Unknown, None);
+        }
+        watch.settle(evidence);
     }
 
     fn transcript_committed(&self, event: &TranscriptCommitEvent) {
         match event {
             TranscriptCommitEvent::Rows { chat_id, rows, .. } => {
                 if let Some(watch) = self.pending(chat_id) {
-                    release_committed_signals(&watch, rows);
+                    for occurrence in release_committed_signals(&watch, rows) {
+                        self.record_signal_terminal(&occurrence, ScriptResultStatus::Unknown, None);
+                    }
                 }
             }
             TranscriptCommitEvent::ViewReplaced { chat_id, .. } => {
                 if let Some(watch) = self.pending(chat_id) {
-                    watch.settle(ManagedTurnEvidence::Unknown {
-                        reason: ManagedUnknownReason::ViewReplaced,
-                    });
+                    self.settle_watch(
+                        &watch,
+                        ManagedTurnEvidence::Unknown {
+                            reason: ManagedUnknownReason::ViewReplaced,
+                        },
+                    );
                 }
             }
             TranscriptCommitEvent::RunEnded {
@@ -486,7 +609,7 @@ impl ManagedTurnObserver {
                     ) {
                         self.limit_exceeded(&watch.key, "agent result", MAX_AGENT_RESULT_BYTES);
                     }
-                    watch.settle(evidence);
+                    self.settle_watch(&watch, evidence);
                 }
             }
             TranscriptCommitEvent::Permission {
@@ -524,21 +647,45 @@ impl ManagedTurnObserver {
     }
 }
 
-fn release_committed_signals(watch: &Watch, rows: &[LedgerRow]) {
+fn drain_pending_signals(watch: &Watch) -> Vec<ManagedSignalScript> {
+    std::mem::take(&mut watch.state.borrow_mut().pending_signals)
+        .into_values()
+        .filter_map(|event| match event {
+            ManagedTurnEvent::SignalScript { occurrence } => Some(occurrence),
+            _ => None,
+        })
+        .collect()
+}
+
+fn release_committed_signals(watch: &Watch, rows: &[LedgerRow]) -> Vec<ManagedSignalScript> {
     let mut state = watch.state.borrow_mut();
+    let mut emitted = Vec::new();
+    let mut dropped = Vec::new();
     for row in rows {
         if state.gap.is_some() {
-            state.pending_signals.clear();
-            return;
+            dropped.extend(
+                std::mem::take(&mut state.pending_signals)
+                    .into_values()
+                    .filter_map(|event| match event {
+                        ManagedTurnEvent::SignalScript { occurrence } => Some(occurrence),
+                        _ => None,
+                    }),
+            );
+            break;
         }
         if is_publication_gap_row(row) {
             state.gap = Some(ManagedUnknownReason::PublicationGap);
             continue;
         }
         if let Some(event) = state.pending_signals.remove(&row.ordinal) {
-            watch.emit(event);
+            emitted.push(event);
         }
     }
+    drop(state);
+    for event in emitted {
+        watch.emit(event);
+    }
+    dropped
 }
 
 fn is_publication_gap_row(row: &LedgerRow) -> bool {

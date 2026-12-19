@@ -14,6 +14,7 @@ import type {
 	CodeEditorController,
 	EditorPresentationSettings,
 } from '$lib/files/editor/code-editor-controller.svelte.js';
+import { ApiError } from '$lib/api/client.js';
 import { WorkflowSourceView } from '../source/workflow-source-view.svelte.js';
 import {
 	WorkflowIntentReceipt,
@@ -72,12 +73,33 @@ export interface WorkflowPublishIntent {
 }
 
 export type WorkflowPublishResult =
-	| { readonly ok: true; readonly definition: WorkflowDefinition }
+	| { readonly ok: true; readonly definition: WorkflowDefinition; readonly current: boolean }
 	| {
 			readonly ok: false;
 			readonly message: string;
 			readonly refusal: WorkflowIntentRefusal | null;
+			readonly conflict?: boolean;
 	  };
+
+interface WorkflowManifestIdentity {
+	readonly executorId: string;
+	readonly projectPath: string;
+	readonly rootPath: string | null;
+	readonly entry: string;
+	readonly helpers: readonly string[];
+}
+
+interface WorkflowSavedManifest {
+	readonly identity: WorkflowManifestIdentity;
+	readonly digest: string;
+	readonly captureEpoch: number;
+}
+
+function isWorkflowConflict(error: unknown): boolean {
+	return (
+		error instanceof ApiError && error.status === 409 && error.errorCode === 'WORKFLOW_CONFLICT'
+	);
+}
 
 function parsePublishIntent(value: unknown): WorkflowPublishIntent | null {
 	if (typeof value !== 'object' || value === null) return null;
@@ -116,6 +138,8 @@ export interface WorkflowDraftSessionDeps {
 	loadEditorRuntime(): Promise<WorkflowEditorRuntimeModule>;
 	validationDelayMs?: number;
 	persistDelayMs?: number;
+	isCurrent?(): boolean;
+	onDefinitionSaved?(definition: WorkflowDefinition): void;
 }
 
 export class WorkflowDraftSession {
@@ -129,6 +153,7 @@ export class WorkflowDraftSession {
 	sourceRatio = $state(0.5);
 	published = $state.raw<WorkflowPublishedLink | null>(null);
 	persistResult = $state<WorkflowDraftWriteResult>('saved');
+	persistPending = $state(false);
 	publishing = $state(false);
 	readonly startReceipt: WorkflowStartReceipt;
 	readonly publishReceipt: WorkflowIntentReceipt<WorkflowPublishIntent>;
@@ -142,6 +167,8 @@ export class WorkflowDraftSession {
 	#persistTimer: ReturnType<typeof setTimeout> | null = null;
 	#lastSaved: PersistedWorkflowDraft | null;
 	#lastLocalSnapshot: PersistedWorkflowDraft | null;
+	#savedTitle = $state<string | null>(null);
+	#savedManifest = $state.raw<WorkflowSavedManifest | null>(null);
 	#disposed = false;
 	readonly #unsubscribeSource: () => void;
 
@@ -159,6 +186,12 @@ export class WorkflowDraftSession {
 		this.pane = record.pane;
 		this.sourceRatio = record.sourceRatio;
 		this.published = record.published;
+		this.#savedTitle =
+			record.savedTitle !== undefined
+				? record.savedTitle
+				: record.published && lastSaved === null
+					? record.title
+					: null;
 		this.source = new WorkflowSourceBuffer(record.entry, record.content);
 		this.source.baseline = record.baseline;
 		this.source.dirty = record.baseline !== record.content;
@@ -180,10 +213,18 @@ export class WorkflowDraftSession {
 						onChange: () => this.schedulePersist(),
 					})
 				: null;
+		if (record.published && this.manifest) {
+			const identity = this.#manifestIdentity();
+			const digest = record.published.bundleDigest ?? null;
+			this.#savedManifest =
+				identity && digest && this.manifest.captured?.bundleDigest === digest
+					? { identity, digest, captureEpoch: this.manifest.captureEpoch }
+					: null;
+		}
 		this.view = new WorkflowSourceView(this.source, {
 			loadEditorRuntime: deps.loadEditorRuntime,
 			editorSettings: deps.editorSettings,
-			onSave: () => this.save(),
+			onSave: () => this.persistNow(),
 			markers: () => this.#markers(),
 		});
 		const persist = () => this.schedulePersist();
@@ -282,6 +323,132 @@ export class WorkflowDraftSession {
 		);
 	}
 
+	get canSave(): boolean {
+		return (
+			!this.#disposed &&
+			this.#isCurrent() &&
+			!this.publishing &&
+			this.deps.publishDefinition !== undefined &&
+			this.canLaunch
+		);
+	}
+
+	get hasUnsavedChanges(): boolean {
+		const published = this.published;
+		if (published === null) return true;
+		const savedTitle = this.#savedTitle;
+		if (savedTitle === null || this.title !== savedTitle) return true;
+		const savedDigest = published.bundleDigest;
+		if (!savedDigest) return true;
+		if (this.source.dirty) return true;
+		const manifest = this.manifest;
+		if (manifest) {
+			if (manifest.capturing || manifest.bundle === null || manifest.stale) return true;
+			const saved = this.#savedManifest;
+			if (!saved) return true;
+			if (manifest.captureEpoch !== saved.captureEpoch) return true;
+			if (manifest.captured?.bundleDigest !== saved.digest) return true;
+			if (saved.digest !== savedDigest) return true;
+			const identity = this.#manifestIdentity();
+			return identity === null || !this.#sameManifestIdentity(identity, saved.identity);
+		}
+		if (this.#savedManifest !== null) return true;
+		const validation = this.validation.result;
+		return (
+			validation === null ||
+			validation.response.bundleDigest !== savedDigest ||
+			!this.validation.isCurrent(this.bundle)
+		);
+	}
+
+	#isCurrent(): boolean {
+		return this.deps.isCurrent?.() ?? true;
+	}
+
+	#manifestIdentity(): WorkflowManifestIdentity | null {
+		const manifest = this.manifest;
+		if (!manifest) return null;
+		return {
+			executorId: manifest.executorId,
+			projectPath: manifest.projectPath,
+			rootPath: manifest.rootPath,
+			entry: manifest.entry,
+			helpers: [...manifest.helpers],
+		};
+	}
+
+	#sameManifestIdentity(
+		left: WorkflowManifestIdentity,
+		right: WorkflowManifestIdentity,
+	): boolean {
+		return (
+			left.executorId === right.executorId &&
+			left.projectPath === right.projectPath &&
+			left.rootPath === right.rootPath &&
+			left.entry === right.entry &&
+			left.helpers.length === right.helpers.length &&
+			left.helpers.every((path, index) => path === right.helpers[index])
+		);
+	}
+
+	#captureManifestSnapshot(): WorkflowSavedManifest | null {
+		const manifest = this.manifest;
+		const identity = this.#manifestIdentity();
+		const digest = manifest?.captured?.bundleDigest;
+		if (!manifest || !identity || !digest) return null;
+		return { identity, digest, captureEpoch: manifest.captureEpoch };
+	}
+
+	#manifestMatchesSnapshot(captured: WorkflowSavedManifest | null): boolean {
+		const manifest = this.manifest;
+		if (captured === null) return manifest === null;
+		if (!manifest || manifest.capturing || manifest.stale) return false;
+		if (manifest.captureEpoch !== captured.captureEpoch) return false;
+		if (manifest.captured?.bundleDigest !== captured.digest) return false;
+		const identity = this.#manifestIdentity();
+		return identity !== null && this.#sameManifestIdentity(identity, captured.identity);
+	}
+
+	#acknowledgeSource(content: string): void {
+		if (this.source.editorRuntime) {
+			this.source.editorRuntime.acceptBaseline(content);
+			return;
+		}
+		this.source.baseline = content;
+		this.source.dirty = this.source.content !== content;
+	}
+
+	#acknowledgeSave(
+		definition: WorkflowDefinition,
+		savedName: string,
+		captured: {
+			readonly title: string;
+			readonly sourceContent: string;
+			readonly manifest: WorkflowSavedManifest | null;
+		},
+	): void {
+		this.published = {
+			definitionId: definition.definitionId,
+			revision: definition.revision,
+			bundleDigest: definition.bundleDigest,
+		};
+		this.#savedTitle = savedName;
+		if (this.manifest) {
+			this.#savedManifest = captured.manifest
+				? {
+						identity: captured.manifest.identity,
+						digest: definition.bundleDigest,
+						captureEpoch: captured.manifest.captureEpoch,
+					}
+				: null;
+		} else {
+			this.#savedManifest = null;
+		}
+		if (this.title === captured.title) this.setTitle(savedName);
+		this.#acknowledgeSource(captured.sourceContent);
+		this.persistNow();
+	}
+
 	get editor(): CodeEditorController | null {
 		return this.view.editor;
 	}
@@ -317,15 +484,53 @@ export class WorkflowDraftSession {
 		return this.publishReceipt.matches(this.#publishKey(name, asNew)) ? 'retry' : 'blocked';
 	}
 
-	async publish(name: string, asNew: boolean): Promise<WorkflowPublishResult> {
+	async saveDefinition(name: string, asNew: boolean): Promise<WorkflowPublishResult> {
 		const publishDefinition = this.deps.publishDefinition;
 		const digest = this.validation.result?.response.bundleDigest;
 		const key = this.#publishKey(name, asNew);
-		if (this.publishing || !publishDefinition || !digest || key === null) {
+		if (
+			this.#disposed ||
+			!this.#isCurrent() ||
+			this.publishing ||
+			!publishDefinition ||
+			!digest ||
+			key === null
+		) {
+			return { ok: false, message: '', refusal: null };
+		}
+		if (
+			!asNew &&
+			this.published &&
+			this.#savedTitle !== null &&
+			name === this.#savedTitle &&
+			!this.hasUnsavedChanges &&
+			this.publishReceipt.pending === null
+		) {
+			const link = this.published;
+			return {
+				ok: true,
+				definition: {
+					definitionId: link.definitionId,
+					name: this.#savedTitle,
+					revision: link.revision,
+					bundleDigest: link.bundleDigest ?? digest,
+				},
+				current: this.canLaunch,
+			};
+		}
+		const capturedManifest = this.#captureManifestSnapshot();
+		if (this.manifest && !capturedManifest) {
 			return { ok: false, message: '', refusal: null };
 		}
 		const existing = asNew ? null : this.published;
 		const bundle = this.bundle;
+		const captured = {
+			title: this.title,
+			bufferVersion: this.source.bufferVersion,
+			sourceContent: this.source.content,
+			digest,
+			manifest: capturedManifest,
+		};
 		const shown = this.publishReceipt.pending?.requestId ?? null;
 		const claim = this.publishReceipt.claim(key, shown, () => ({
 			definitionId: existing?.definitionId ?? createRandomId(),
@@ -346,16 +551,33 @@ export class WorkflowDraftSession {
 				name: receipt.intent.name,
 				bundle,
 			});
+			if (this.#disposed || !this.#isCurrent()) {
+				this.publishReceipt.retainForRetry(receipt);
+				return { ok: true, definition, current: false };
+			}
 			this.publishReceipt.settle(receipt);
-			this.setTitle(name);
-			this.setPublished({ definitionId: definition.definitionId, revision: definition.revision, bundleDigest: definition.bundleDigest });
-			return { ok: true, definition };
+			const validation = this.validation.result;
+			const unchanged =
+				this.title === captured.title &&
+				this.source.bufferVersion === captured.bufferVersion &&
+				definition.bundleDigest === captured.digest &&
+				validation !== null &&
+				validation.response.bundleDigest === captured.digest &&
+				this.validation.isCurrent(this.bundle) &&
+				this.validation.status === 'idle' &&
+				this.validation.errorCount === 0 &&
+				this.#manifestMatchesSnapshot(captured.manifest);
+			const current = unchanged && this.canLaunch;
+			this.#acknowledgeSave(definition, receipt.intent.name, captured);
+			this.deps.onDefinitionSaved?.(definition);
+			return { ok: true, definition, current };
 		} catch (error) {
 			this.publishReceipt.settle(receipt, error);
 			return {
 				ok: false,
 				message: error instanceof Error ? error.message : String(error),
 				refusal: null,
+				...(isWorkflowConflict(error) ? { conflict: true } : {}),
 			};
 		} finally {
 			this.publishing = false;
@@ -364,11 +586,18 @@ export class WorkflowDraftSession {
 
 	setPublished(link: WorkflowPublishedLink): void {
 		this.published = link;
+		this.#savedTitle = this.title;
+		const manifest = this.manifest;
+		if (manifest) {
+			const identity = this.#manifestIdentity();
+			this.#savedManifest =
+				identity && link.bundleDigest
+					? { identity, digest: link.bundleDigest, captureEpoch: manifest.captureEpoch }
+					: null;
+		} else {
+			this.#savedManifest = null;
+		}
 		this.source.markBaseline();
-		this.persistNow();
-	}
-
-	save(): void {
 		this.persistNow();
 	}
 
@@ -399,6 +628,7 @@ export class WorkflowDraftSession {
 	schedulePersist(): void {
 		if (this.#disposed) return;
 		if (this.#persistTimer) clearTimeout(this.#persistTimer);
+		this.persistPending = true;
 		this.#persistTimer = setTimeout(() => {
 			this.#persistTimer = null;
 			this.persistNow();
@@ -409,6 +639,7 @@ export class WorkflowDraftSession {
 		if (this.#disposed) return;
 		if (this.#persistTimer) clearTimeout(this.#persistTimer);
 		this.#persistTimer = null;
+		this.persistPending = false;
 		const snapshot = boundedDraft(this.record());
 		if (sameDraftSnapshot(snapshot, this.#lastLocalSnapshot)) {
 			this.persistResult = 'saved';
@@ -428,6 +659,7 @@ export class WorkflowDraftSession {
 			draftId: this.id,
 			ownerKey: this.ownerKey,
 			title: this.title,
+			savedTitle: this.#savedTitle,
 			entry: this.entry,
 			semanticsVersion: this.semanticsVersion,
 			helpers: this.helpers,

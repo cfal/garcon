@@ -18,7 +18,12 @@ import {
 	type SidebarVirtualChatRow,
 	type SidebarVirtualProjectHeaderRow,
 	type SidebarVirtualRow,
+	type SidebarVirtualWorkflowBandRow,
+	type SidebarVirtualWorkflowGroupRow,
+	type SidebarVirtualWorkflowRunRow,
 } from '../../../sidebar/display/sidebar-virtual-chat-list';
+import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
 import {
 	buildSidebarRowModel,
@@ -147,6 +152,97 @@ function makeProjectHeader(
 		count,
 		containsChat: (chatId) => chatIds.includes(chatId),
 		isCollapsed,
+	};
+}
+
+function makeSidebarRun(overrides: Partial<WorkflowSidebarRun> = {}): WorkflowSidebarRun {
+	return {
+		runId: 'run-1',
+		name: 'Release check',
+		status: 'running',
+		origin: { kind: 'manual' },
+		definitionId: 'definition-1',
+		updatedAt: '2025-01-01T00:00:00.000Z',
+		journalVersion: 1,
+		attention: { running: 1, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+		hasUnresolvedAttempts: true,
+		links: [],
+		linksTruncated: false,
+		...overrides,
+	};
+}
+
+function makeWorkflowRunRow(
+	run: WorkflowSidebarRun = makeSidebarRun(),
+	overrides: Partial<SidebarVirtualWorkflowRunRow> = {},
+): SidebarVirtualWorkflowRunRow {
+	return {
+		type: 'workflow-run',
+		key: `run:${run.runId}`,
+		depth: 0,
+		run,
+		isCollapsed: false,
+		collapsible: true,
+		containsChat: () => false,
+		unread: 0,
+		processing: 0,
+		selected: false,
+		jumpChatIds: [],
+		...overrides,
+	};
+}
+
+function makeWorkflowGroupRow(
+	overrides: Partial<SidebarVirtualWorkflowGroupRow> = {},
+): SidebarVirtualWorkflowGroupRow {
+	return {
+		type: 'workflow-group',
+		key: 'run-group:definition-1:schedule:schedule-1',
+		depth: 0,
+		name: 'Nightly release checks',
+		count: 3,
+		isCollapsed: true,
+		containsChat: () => false,
+		unread: 0,
+		processing: 0,
+		selected: false,
+		...overrides,
+	};
+}
+
+function makeWorkflowBandRow(
+	overrides: Partial<SidebarVirtualWorkflowBandRow> = {},
+): SidebarVirtualWorkflowBandRow {
+	return {
+		type: 'workflow-band',
+		key: 'workflow-band',
+		depth: 0,
+		count: 4,
+		isCollapsed: false,
+		containsChat: () => false,
+		...overrides,
+	};
+}
+
+function makeWorkflowControls(
+	overrides: Partial<SidebarWorkflowControls> = {},
+): SidebarWorkflowControls {
+	const noop = () => {};
+	return {
+		filter: 'all',
+		loading: false,
+		failed: false,
+		stale: false,
+		hasSnapshot: false,
+		hasMoreTerminal: false,
+		setFilter: noop,
+		toggle: noop,
+		openRun: noop,
+		openChat: noop,
+		chatTitle: () => '',
+		openLibrary: noop,
+		retry: noop,
+		...overrides,
 	};
 }
 
@@ -1815,6 +1911,86 @@ describe('SidebarVirtualSortableChatList', () => {
 		expect(anchoredRow.parentElement?.style.transform).toContain('translateY(104px)');
 	});
 
+	it('keeps the top visible row and its pixel offset when rows are pushed above it', async () => {
+		const displayOptions = { chatItemLayout: 'detailed' as const, showProjectPath: false };
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows: makeRows(60),
+			displayOptions,
+		});
+		const viewport = document.querySelector<HTMLElement>(
+			'[data-testid="virtual-sidebar-viewport"]',
+		)!;
+		viewport.scrollTop = 10 * 76 + 30;
+		viewport.dispatchEvent(new Event('scroll'));
+		await tick();
+		const pushed: SidebarVirtualRow[] = Array.from({ length: 3 }, (_, index) => {
+			const chat = makeChat(100 + index);
+			return {
+				type: 'chat',
+				key: `normal:${chat.id}`,
+				depth: 0,
+				chat,
+				list: 'normal',
+				isPinned: false,
+				isArchived: false,
+				reorderScopeKey: 'normal:all',
+				reorderScopeIds: [],
+			};
+		});
+		await view.rerender({ rows: [...pushed, ...makeRows(60)], displayOptions });
+		await waitFor(() => expect(viewport.scrollTop).toBe(10 * 76 + 30 + 3 * 76));
+		viewport.dispatchEvent(new Event('scroll'));
+		await tick();
+		const anchor = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-10"]');
+		expect(anchor?.parentElement?.style.transform).toContain(`translateY(${13 * 76}px)`);
+	});
+
+	it('keeps the top visible row pixel offset when a sibling above is removed', async () => {
+		const displayOptions = { chatItemLayout: 'detailed' as const, showProjectPath: false };
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows: makeRows(60),
+			displayOptions,
+		});
+		const viewport = document.querySelector<HTMLElement>(
+			'[data-testid="virtual-sidebar-viewport"]',
+		)!;
+		viewport.scrollTop = 10 * 76 + 30;
+		viewport.dispatchEvent(new Event('scroll'));
+		await tick();
+		await view.rerender({
+			rows: makeRows(60).filter((row) => row.chat.id !== 'chat-9'),
+			displayOptions,
+		});
+		await waitFor(() => expect(viewport.scrollTop).toBe(10 * 76 + 30 - 76));
+		viewport.dispatchEvent(new Event('scroll'));
+		await tick();
+		const anchor = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-10"]');
+		expect(anchor?.parentElement?.style.transform).toContain(`translateY(${9 * 76}px)`);
+	});
+
+	it('anchors to a surviving sibling when the top visible row is removed', async () => {
+		const displayOptions = { chatItemLayout: 'detailed' as const, showProjectPath: false };
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows: makeRows(60),
+			displayOptions,
+		});
+		const viewport = document.querySelector<HTMLElement>(
+			'[data-testid="virtual-sidebar-viewport"]',
+		)!;
+		viewport.scrollTop = 10 * 76 + 30;
+		viewport.dispatchEvent(new Event('scroll'));
+		await tick();
+		await view.rerender({
+			rows: makeRows(60).filter((row) => row.chat.id !== 'chat-10'),
+			displayOptions,
+		});
+		await waitFor(() => expect(viewport.scrollTop).toBe(10 * 76 + 30 - 76));
+		viewport.dispatchEvent(new Event('scroll'));
+		await tick();
+		const sibling = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-11"]');
+		expect(sibling?.parentElement?.style.transform).toContain(`translateY(${10 * 76}px)`);
+	});
+
 	it('keeps the bottom-most chat row visible when the list shrinks', async () => {
 		const view = render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(60),
@@ -2372,6 +2548,84 @@ describe('SidebarVirtualSortableChatList', () => {
 		vi.advanceTimersByTime(17);
 		await tick();
 		expect(registered.reorder?.activeList).toBeNull();
+	});
+
+	it('cancels an active native drag when the row presentation changes', async () => {
+		vi.useFakeTimers();
+		const persist = vi.fn();
+		const workspaceDragEnd = vi.fn();
+		const registered = {
+			reorder: null as SidebarOrderController | null,
+			windowDnd: null as WorkspaceWindowDndController | null,
+		};
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows: makeRows(20),
+			rowHeight,
+			onRegisterReorder: (value) => (registered.reorder = value),
+			onRegisterWindowDnd: (value) => (registered.windowDnd = value),
+			onPersistReorder: persist,
+			onWorkspaceDragEnd: workspaceDragEnd,
+		});
+		await tick();
+		const row2 = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-2"]');
+		if (!row2) throw new Error('expected source row to be rendered');
+		const dataTransfer = new DataTransfer();
+		await fireEvent.dragStart(row2, { clientX: 20, clientY: rowHeight * 2 + 44, dataTransfer });
+		vi.advanceTimersByTime(17);
+		await tick();
+		expect(registered.reorder?.activeChatId).toBe('chat-2');
+		expect(row2.className).toContain('opacity-45');
+
+		await view.rerender({
+			rows: makeRows(20).filter((row) => row.chat.id !== 'chat-5'),
+			rowHeight,
+		});
+		await tick();
+
+		expect(registered.reorder?.activeChatId).toBeNull();
+		await fireEvent.drop(window, { dataTransfer });
+		vi.advanceTimersByTime(17);
+		await tick();
+		expect(persist).not.toHaveBeenCalled();
+		expect(workspaceDragEnd).toHaveBeenCalledWith('chat-2');
+		expect(registered.windowDnd?.payload).toBeNull();
+	});
+
+	it('cancels an active touch drag when the row presentation changes', async () => {
+		vi.useFakeTimers();
+		const persist = vi.fn();
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows: makeRows(20),
+			isMobile: true,
+			rowHeight,
+			onPersistReorder: persist,
+		});
+		await tick();
+		const row2 = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-2"]');
+		if (!row2) throw new Error('expected source row to be rendered');
+		await fireEvent.touchStart(row2, {
+			touches: [touchAt(1, 20, rowHeight * 2 + 44)],
+			changedTouches: [touchAt(1, 20, rowHeight * 2 + 44)],
+		});
+		vi.advanceTimersByTime(370);
+		await tick();
+		expect(row2.className).toContain('opacity-45');
+		expect(document.body.style.getPropertyValue('user-select')).toBe('none');
+
+		await view.rerender({
+			rows: makeRows(20).filter((row) => row.chat.id !== 'chat-5'),
+			rowHeight,
+		});
+		await tick();
+
+		expect(document.querySelector('.opacity-45')).toBeNull();
+		expect(document.body.style.getPropertyValue('user-select')).toBe('');
+		await fireEvent.touchEnd(window, {
+			touches: [],
+			changedTouches: [touchAt(1, 20, rowHeight * 2 + 44)],
+		});
+		await tick();
+		expect(persist).not.toHaveBeenCalled();
 	});
 
 	it('ignores a touch start while another chat owns a native drag', async () => {
@@ -3230,6 +3484,537 @@ describe('SidebarVirtualSortableChatList', () => {
 
 		expect(document.querySelector('[data-sidebar-virtual-list]')).toBeTruthy();
 		expect(screen.getByText('Chat 0')).toBeTruthy();
+	});
+});
+
+describe('workflow rows in the virtual sidebar list', () => {
+	it('renders workflow rows only when workflow controls are provided', async () => {
+		const controls = makeWorkflowControls();
+		const rows: SidebarVirtualRow[] = [
+			makeProjectHeader('/tmp/project', 1, ['chat-0']),
+			makeWorkflowBandRow(),
+			makeWorkflowGroupRow(),
+			makeWorkflowRunRow(),
+			...makeRows(1),
+		];
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows,
+			workflowControls: controls,
+			displayOptions: { chatItemLayout: 'single-line' },
+		});
+		expect(document.querySelector('[data-sidebar-project-collapse-key]')).toBeTruthy();
+		expect(document.querySelector('[data-sidebar-workflow-key="workflow-band"]')).toBeTruthy();
+		expect(
+			document.querySelector(
+				'[data-sidebar-workflow-key="run-group:definition-1:schedule:schedule-1"]',
+			),
+		).toBeTruthy();
+		expect(document.querySelector('[data-sidebar-workflow-key="run:run-1"]')).toBeTruthy();
+		expect(document.querySelector('[data-sidebar-workflow-run="run-1"]')).toBeTruthy();
+		expect(document.querySelector('[data-sidebar-virtual-row="chat-0"]')).toBeTruthy();
+		expect(
+			document.querySelector<HTMLElement>('[data-sidebar-virtual-item="workflow-band"]')?.style
+				.height,
+		).toBe('28px');
+		expect(
+			document.querySelector<HTMLElement>('[data-sidebar-virtual-item="workflow-group"]')?.style
+				.height,
+		).toBe('32px');
+		expect(
+			document.querySelector<HTMLElement>('[data-sidebar-virtual-item="workflow-run"]')?.style
+				.height,
+		).toBe('40px');
+
+		await view.rerender({
+			rows,
+			workflowControls: controls,
+			displayOptions: { chatItemLayout: 'detailed' },
+		});
+		expect(
+			document.querySelector<HTMLElement>('[data-sidebar-virtual-item="workflow-run"]')?.style
+				.height,
+		).toBe('76px');
+
+		await view.rerender({
+			rows,
+			workflowControls: undefined,
+			displayOptions: { chatItemLayout: 'single-line' },
+		});
+		expect(document.querySelector('[data-sidebar-workflow-key]')).toBeNull();
+		expect(document.querySelector('[data-sidebar-virtual-row="chat-0"]')).toBeTruthy();
+	});
+
+	it('does not expose chat drag, bulk or menu affordances on workflow rows', async () => {
+		vi.useFakeTimers();
+		const onEnterMultiSelect = vi.fn();
+		const openRun = vi.fn();
+		const toggle = vi.fn();
+		const controls = makeWorkflowControls({ openRun, toggle });
+		const registered = {
+			reorder: null as SidebarOrderController | null,
+			windowDnd: null as WorkspaceWindowDndController | null,
+		};
+		render(SidebarVirtualSortableChatListHost, {
+			rows: [makeWorkflowRunRow(), ...makeRows(4)],
+			workflowControls: controls,
+			isMobile: true,
+			isMultiSelectMode: true,
+			rowHeight,
+			onEnterMultiSelect,
+			onRegisterReorder: (value) => (registered.reorder = value),
+			onRegisterWindowDnd: (value) => (registered.windowDnd = value),
+		});
+		await tick();
+		const runRow = document.querySelector<HTMLElement>('[data-sidebar-workflow-key="run:run-1"]');
+		if (!runRow) throw new Error('expected workflow run row to be rendered');
+		expect(runRow.closest('[data-sidebar-virtual-row]')).toBeNull();
+		expect(runRow.querySelector('[role="checkbox"]')).toBeNull();
+		expect(runRow.querySelector('[data-sidebar-touch-drag-ignore]')).toBeNull();
+		expect(
+			document
+				.querySelector('[data-sidebar-virtual-row="chat-0"]')
+				?.querySelector('[role="checkbox"]'),
+		).toBeTruthy();
+		const runAction = runRow.querySelector<HTMLElement>('[data-sidebar-workflow-run="run-1"]');
+		if (!runAction) throw new Error('expected workflow run action');
+		await fireEvent.touchStart(runAction, {
+			touches: [touchAt(1, 20, 20)],
+			changedTouches: [touchAt(1, 20, 20)],
+		});
+		vi.advanceTimersByTime(370);
+		await tick();
+		expect(onEnterMultiSelect).not.toHaveBeenCalled();
+		expect(document.querySelector('.opacity-45')).toBeNull();
+		await fireEvent.touchCancel(window, { touches: [], changedTouches: [touchAt(1, 20, 20)] });
+		const dataTransfer = new DataTransfer();
+		await fireEvent.dragStart(runAction, { clientX: 20, clientY: 20, dataTransfer });
+		vi.advanceTimersByTime(17);
+		await tick();
+		expect(registered.reorder?.activeChatId).toBeNull();
+		expect(registered.windowDnd?.payload).toBeNull();
+		await fireEvent.click(runAction);
+		expect(openRun).toHaveBeenCalledWith('run-1');
+		const disclosure = runRow.querySelector<HTMLElement>('[data-sidebar-workflow-disclosure]');
+		if (!disclosure) throw new Error('expected workflow run disclosure');
+		await fireEvent.click(disclosure);
+		expect(toggle).toHaveBeenCalledWith('run:run-1');
+	});
+
+	it('keeps the anchor row and pixel offset when a workflow row is pushed above', async () => {
+		const controls = makeWorkflowControls();
+		const displayOptions = { chatItemLayout: 'detailed' as const, showProjectPath: false };
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows: makeRows(20),
+			workflowControls: controls,
+			displayOptions,
+		});
+		const viewport = document.querySelector<HTMLElement>(
+			'[data-testid="virtual-sidebar-viewport"]',
+		)!;
+		viewport.scrollTop = 5 * 76 + 20;
+		viewport.dispatchEvent(new Event('scroll'));
+		await tick();
+		await view.rerender({
+			rows: [makeWorkflowRunRow(), ...makeRows(20)],
+			workflowControls: controls,
+			displayOptions,
+		});
+		await waitFor(() => expect(viewport.scrollTop).toBe(5 * 76 + 20 + 76));
+		viewport.dispatchEvent(new Event('scroll'));
+		await tick();
+		const anchor = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-5"]');
+		expect(anchor?.parentElement?.style.transform).toContain(`translateY(${6 * 76}px)`);
+	});
+
+	it('anchors a removed workflow run row to a surviving sibling', async () => {
+		const controls = makeWorkflowControls();
+		const displayOptions = { chatItemLayout: 'detailed' as const, showProjectPath: false };
+		const base = makeRows(20);
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows: [...base.slice(0, 5), makeWorkflowRunRow(), ...base.slice(5)],
+			workflowControls: controls,
+			displayOptions,
+		});
+		const viewport = document.querySelector<HTMLElement>(
+			'[data-testid="virtual-sidebar-viewport"]',
+		)!;
+		viewport.scrollTop = 5 * 76 + 20;
+		viewport.dispatchEvent(new Event('scroll'));
+		await tick();
+		expect(document.querySelector('[data-sidebar-workflow-key="run:run-1"]')).toBeTruthy();
+		await view.rerender({ rows: makeRows(20), workflowControls: controls, displayOptions });
+		await waitFor(() => expect(viewport.scrollTop).toBe(5 * 76 + 20 - 76));
+		viewport.dispatchEvent(new Event('scroll'));
+		await tick();
+		const sibling = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-5"]');
+		expect(sibling?.parentElement?.style.transform).toContain(`translateY(${5 * 76}px)`);
+	});
+
+	it('keeps a workflow run anchor pixel offset when a sibling chat above is removed', async () => {
+		const controls = makeWorkflowControls();
+		const displayOptions = { chatItemLayout: 'detailed' as const, showProjectPath: false };
+		const base = makeRows(20);
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows: [...base.slice(0, 5), makeWorkflowRunRow(), ...base.slice(5)],
+			workflowControls: controls,
+			displayOptions,
+		});
+		const viewport = document.querySelector<HTMLElement>(
+			'[data-testid="virtual-sidebar-viewport"]',
+		)!;
+		viewport.scrollTop = 5 * 76 + 20;
+		viewport.dispatchEvent(new Event('scroll'));
+		await tick();
+		await view.rerender({
+			rows: [...base.slice(0, 4), makeWorkflowRunRow(), ...base.slice(5)],
+			workflowControls: controls,
+			displayOptions,
+		});
+		await waitFor(() => expect(viewport.scrollTop).toBe(5 * 76 + 20 - 76));
+		viewport.dispatchEvent(new Event('scroll'));
+		await tick();
+		const wrapper = document.querySelector<HTMLElement>(
+			'[data-sidebar-virtual-item="workflow-run"]',
+		);
+		expect(wrapper?.style.transform).toContain(`translateY(${4 * 76}px)`);
+	});
+
+	it('keeps workflow and chat identities distinct when raw ids collide', async () => {
+		const openRun = vi.fn();
+		const controls = makeWorkflowControls({ openRun });
+		const run = makeSidebarRun({ runId: 'shared' });
+		const chatRow = makeRows(1)[0];
+		const sharedChatRow: SidebarVirtualChatRow = {
+			...chatRow,
+			key: 'chat:shared',
+			chat: { ...chatRow.chat, id: 'shared', title: 'Shared chat' },
+			reorderScopeIds: ['shared'],
+		};
+		render(SidebarVirtualSortableChatListHost, {
+			rows: [makeWorkflowRunRow(run, { key: 'run:shared' }), sharedChatRow],
+			workflowControls: controls,
+			selectedChatId: 'shared',
+		});
+		await tick();
+		expect(document.querySelector('[data-sidebar-workflow-key="run:shared"]')).toBeTruthy();
+		expect(document.querySelector('[data-sidebar-virtual-row="shared"]')).toBeTruthy();
+		expect(
+			document
+				.querySelector('[data-sidebar-virtual-list-selected-background]')
+				?.getAttribute('data-sidebar-virtual-list-selected-background'),
+		).toBe('chat:shared');
+		expect(document.querySelector('[data-sidebar-workflow-selected]')).toBeNull();
+		const runAction = document.querySelector<HTMLElement>('[data-sidebar-workflow-run="shared"]');
+		if (!runAction) throw new Error('expected workflow run action');
+		await fireEvent.click(runAction);
+		expect(openRun).toHaveBeenCalledWith('shared');
+	});
+
+	it('scrolls to a collapsed workflow run containing the selected chat on recenter', async () => {
+		const callbacks: Array<() => void> = [];
+		const controls = makeWorkflowControls();
+		const rows: SidebarVirtualRow[] = [
+			...makeRows(100),
+			makeWorkflowRunRow(makeSidebarRun({ runId: 'run-1' }), {
+				isCollapsed: true,
+				containsChat: (chatId) => chatId === 'hidden-chat',
+			}),
+		];
+		render(SidebarVirtualSortableChatListHost, {
+			rows,
+			workflowControls: controls,
+			selectedChatId: 'hidden-chat',
+			rowHeight,
+			onRegisterRecenter: (callback: () => void) => callbacks.push(callback),
+		});
+		await tick();
+		for (const callback of callbacks) callback();
+		await tick();
+		const viewport = screen.getByTestId('virtual-sidebar-viewport');
+		expect(viewport.scrollTop).toBeGreaterThan(rowHeight * 80);
+	});
+
+	it('cancels an active drag when a workflow row changes the presentation', async () => {
+		vi.useFakeTimers();
+		const persist = vi.fn();
+		const workspaceDragEnd = vi.fn();
+		const registered = {
+			reorder: null as SidebarOrderController | null,
+			windowDnd: null as WorkspaceWindowDndController | null,
+		};
+		const controls = makeWorkflowControls();
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows: makeRows(20),
+			workflowControls: controls,
+			rowHeight,
+			onRegisterReorder: (value) => (registered.reorder = value),
+			onRegisterWindowDnd: (value) => (registered.windowDnd = value),
+			onPersistReorder: persist,
+			onWorkspaceDragEnd: workspaceDragEnd,
+		});
+		await tick();
+		const row2 = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-2"]');
+		if (!row2) throw new Error('expected source row to be rendered');
+		const dataTransfer = new DataTransfer();
+		await fireEvent.dragStart(row2, { clientX: 20, clientY: rowHeight * 2 + 44, dataTransfer });
+		vi.advanceTimersByTime(17);
+		await tick();
+		expect(registered.reorder?.activeChatId).toBe('chat-2');
+		await view.rerender({
+			rows: [makeWorkflowRunRow(), ...makeRows(20)],
+			workflowControls: controls,
+			rowHeight,
+		});
+		await tick();
+		expect(registered.reorder?.activeChatId).toBeNull();
+		await fireEvent.drop(window, { dataTransfer });
+		vi.advanceTimersByTime(17);
+		await tick();
+		expect(persist).not.toHaveBeenCalled();
+		expect(workspaceDragEnd).toHaveBeenCalledWith('chat-2');
+	});
+
+	it('keeps an active drag when workflow run state changes without changing the row structure', async () => {
+		vi.useFakeTimers();
+		const controls = makeWorkflowControls();
+		const registered = { reorder: null as SidebarOrderController | null };
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows: [makeWorkflowRunRow(makeSidebarRun({ status: 'running' })), ...makeRows(20)],
+			workflowControls: controls,
+			rowHeight,
+			onRegisterReorder: (value) => (registered.reorder = value),
+		});
+		await tick();
+		const row2 = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-2"]');
+		if (!row2) throw new Error('expected source row to be rendered');
+		const dataTransfer = new DataTransfer();
+		await fireEvent.dragStart(row2, { clientX: 20, clientY: rowHeight * 2 + 44, dataTransfer });
+		vi.advanceTimersByTime(17);
+		await tick();
+		expect(registered.reorder?.activeChatId).toBe('chat-2');
+		await view.rerender({
+			rows: [
+				makeWorkflowRunRow(makeSidebarRun({ status: 'completed', name: 'Release check complete' })),
+				...makeRows(20),
+			],
+			workflowControls: controls,
+			rowHeight,
+		});
+		await tick();
+		expect(registered.reorder?.activeChatId).toBe('chat-2');
+		expect(
+			document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-2"]')?.className,
+		).toContain('opacity-45');
+		await fireEvent.dragEnd(document.body, { dataTransfer });
+	});
+});
+
+describe('manual reorder across workflow projections', () => {
+	it('hides manual reorder menu actions in the workflows projection', async () => {
+		const persist = vi.fn();
+		const hidden = chat('chat-hidden', { projectPath: '/tmp/project' });
+		const visible = chat('chat-0', { projectPath: '/tmp/project' });
+		render(SidebarVirtualSortableChatListHost, {
+			rows: [
+				makeWorkflowRunRow(),
+				makeScopedRow(0, '/tmp/project', ['chat-hidden', 'chat-0']),
+			],
+			reorderChats: [hidden, visible],
+			workflowControls: makeWorkflowControls({ filter: 'workflows' }),
+			onPersistReorder: persist,
+		});
+		const row = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-0"]');
+		if (!row) throw new Error('expected linked chat row');
+		await fireEvent.click(
+			row.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]')!,
+		);
+		expect(await screen.findByRole('menuitem', { name: 'Pin' })).toBeTruthy();
+		expect(screen.queryByRole('menuitem', { name: /Move/ })).toBeNull();
+		expect(persist).not.toHaveBeenCalled();
+	});
+
+	it.each(['chats', 'all'] as const)(
+		'keeps manual menu reorder available in the %s projection',
+		async (filter) => {
+			const persist = vi.fn();
+			const rows = [
+				makeScopedRow(0, '/tmp/project', ['chat-0', 'chat-1']),
+				makeScopedRow(1, '/tmp/project', ['chat-0', 'chat-1']),
+			];
+			render(SidebarVirtualSortableChatListHost, {
+				rows,
+				workflowControls: makeWorkflowControls({ filter }),
+				onPersistReorder: persist,
+			});
+			const row = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-1"]');
+			if (!row) throw new Error('expected second chat row');
+			await fireEvent.click(
+				row.querySelector<HTMLButtonElement>('button[aria-label="Chat actions"]')!,
+			);
+			await fireEvent.click(await screen.findByRole('menuitem', { name: 'Move up' }));
+			expect(persist).toHaveBeenCalledWith(
+				expect.objectContaining({
+					chatId: 'chat-1',
+					placement: { kind: 'relative', referenceChatId: 'chat-0', position: 'before' },
+				}),
+			);
+		},
+	);
+
+	it('does not persist a native drag reorder in the workflows projection', async () => {
+		vi.useFakeTimers();
+		const persist = vi.fn();
+		const workspaceDragEnd = vi.fn();
+		const registered = {
+			reorder: null as SidebarOrderController | null,
+			windowDnd: null as WorkspaceWindowDndController | null,
+		};
+		const scope = ['chat-hidden', 'chat-0', 'chat-1'];
+		render(SidebarVirtualSortableChatListHost, {
+			rows: [makeScopedRow(0, '/tmp/project', scope), makeScopedRow(1, '/tmp/project', scope)],
+			workflowControls: makeWorkflowControls({ filter: 'workflows' }),
+			rowHeight,
+			onRegisterReorder: (value) => (registered.reorder = value),
+			onRegisterWindowDnd: (value) => (registered.windowDnd = value),
+			onPersistReorder: persist,
+			onWorkspaceDragEnd: workspaceDragEnd,
+		});
+		await tick();
+		const source = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-0"]');
+		const target = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-1"]');
+		if (!source || !target) throw new Error('expected source and target rows');
+		const dataTransfer = new DataTransfer();
+		await fireEvent.dragStart(source, { clientX: 20, clientY: 44, dataTransfer });
+		vi.advanceTimersByTime(17);
+		await tick();
+		expect(registered.reorder?.activeChatId).toBeNull();
+		expect(registered.windowDnd?.payload).toEqual({
+			kind: 'chat',
+			chatId: 'chat-0',
+			source: 'chat-list',
+		});
+		await fireEvent.drop(target, { clientX: 20, clientY: rowHeight + 44, dataTransfer });
+		vi.advanceTimersByTime(17);
+		await tick();
+		expect(persist).not.toHaveBeenCalled();
+		expect(document.querySelector('[data-sidebar-branch-drop-indicator]')).toBeNull();
+		expect(workspaceDragEnd).toHaveBeenCalledWith('chat-0');
+	});
+
+	it('does not start a touch reorder drag in the workflows projection', async () => {
+		vi.useFakeTimers();
+		const persist = vi.fn();
+		const scope = ['chat-hidden', 'chat-0', 'chat-1'];
+		render(SidebarVirtualSortableChatListHost, {
+			rows: [makeScopedRow(0, '/tmp/project', scope), makeScopedRow(1, '/tmp/project', scope)],
+			workflowControls: makeWorkflowControls({ filter: 'workflows' }),
+			isMobile: true,
+			rowHeight,
+			onPersistReorder: persist,
+		});
+		await tick();
+		const { row0, row1 } = installTouchGeometry();
+		vi.spyOn(document, 'elementFromPoint').mockReturnValue(row1);
+		await fireEvent.touchStart(row0, {
+			touches: [touchAt(1, 20, 44)],
+			changedTouches: [touchAt(1, 20, 44)],
+		});
+		vi.advanceTimersByTime(370);
+		await tick();
+		expect(document.querySelector('.opacity-45')).toBeNull();
+		await fireEvent.touchMove(window, {
+			touches: [touchAt(1, 20, rowHeight + 44)],
+			changedTouches: [touchAt(1, 20, rowHeight + 44)],
+		});
+		await fireEvent.touchEnd(window, {
+			touches: [],
+			changedTouches: [touchAt(1, 20, rowHeight + 44)],
+		});
+		await tick();
+		expect(persist).not.toHaveBeenCalled();
+		expect(document.querySelector('[data-sidebar-branch-drop-indicator]')).toBeNull();
+	});
+
+	it('cancels an active native reorder drag when switching into the workflows projection', async () => {
+		vi.useFakeTimers();
+		const persist = vi.fn();
+		const workspaceDragEnd = vi.fn();
+		const registered = {
+			reorder: null as SidebarOrderController | null,
+			windowDnd: null as WorkspaceWindowDndController | null,
+		};
+		const scope = ['chat-hidden', 'chat-0', 'chat-1'];
+		const rows = [makeScopedRow(0, '/tmp/project', scope), makeScopedRow(1, '/tmp/project', scope)];
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows,
+			workflowControls: makeWorkflowControls({ filter: 'all' }),
+			rowHeight,
+			onRegisterReorder: (value) => (registered.reorder = value),
+			onRegisterWindowDnd: (value) => (registered.windowDnd = value),
+			onPersistReorder: persist,
+			onWorkspaceDragEnd: workspaceDragEnd,
+		});
+		await tick();
+		const source = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-0"]');
+		if (!source) throw new Error('expected source row');
+		const dataTransfer = new DataTransfer();
+		await fireEvent.dragStart(source, { clientX: 20, clientY: 44, dataTransfer });
+		vi.advanceTimersByTime(17);
+		await tick();
+		expect(registered.reorder?.activeChatId).toBe('chat-0');
+		await view.rerender({
+			rows,
+			workflowControls: makeWorkflowControls({ filter: 'workflows' }),
+			rowHeight,
+		});
+		await tick();
+		expect(registered.reorder?.activeChatId).toBeNull();
+		await fireEvent.drop(window, { dataTransfer });
+		vi.advanceTimersByTime(17);
+		await tick();
+		expect(persist).not.toHaveBeenCalled();
+		expect(workspaceDragEnd).toHaveBeenCalledWith('chat-0');
+	});
+
+	it('cancels an active touch reorder drag when switching into the workflows projection', async () => {
+		vi.useFakeTimers();
+		const persist = vi.fn();
+		const registered = { reorder: null as SidebarOrderController | null };
+		const scope = ['chat-hidden', 'chat-0', 'chat-1'];
+		const rows = [makeScopedRow(0, '/tmp/project', scope), makeScopedRow(1, '/tmp/project', scope)];
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows,
+			workflowControls: makeWorkflowControls({ filter: 'all' }),
+			isMobile: true,
+			rowHeight,
+			onRegisterReorder: (value) => (registered.reorder = value),
+			onPersistReorder: persist,
+		});
+		await tick();
+		const { row0 } = installTouchGeometry();
+		await fireEvent.touchStart(row0, {
+			touches: [touchAt(1, 20, 44)],
+			changedTouches: [touchAt(1, 20, 44)],
+		});
+		vi.advanceTimersByTime(370);
+		await tick();
+		expect(registered.reorder?.activeChatId).toBe('chat-0');
+		expect(row0.className).toContain('opacity-45');
+		await view.rerender({
+			rows,
+			workflowControls: makeWorkflowControls({ filter: 'workflows' }),
+			isMobile: true,
+			rowHeight,
+		});
+		await tick();
+		expect(registered.reorder?.activeChatId).toBeNull();
+		expect(document.querySelector('.opacity-45')).toBeNull();
+		await fireEvent.touchEnd(window, {
+			touches: [],
+			changedTouches: [touchAt(1, 20, 44)],
+		});
+		await tick();
+		expect(persist).not.toHaveBeenCalled();
 	});
 });
 

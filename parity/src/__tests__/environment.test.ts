@@ -293,4 +293,9 @@ describe('startServer', () => {
     expect(provisioned.credentials.password).not.toBe('');
     expect(JSON.parse(await readFile(join(provisioned.dirs.configDir, 'auth.json'), 'utf8'))).toMatchObject({ username: 'parity' });
   });
+
+  test('leaves workflow evaluation disabled unless a scenario opts in', async () => {
+    const server = await start({ account: 'none' });
+    expect(await (await fetch(`${server.baseUrl}/api/v1/workflow-live`)).json()).toEqual({ live: null, automatic: null });
+  });
 });

@@ -16,6 +16,8 @@ use tempfile::TempDir;
 use super::writer::{ScheduledPromptWriter, ScheduledPromptsFile};
 use super::*;
 
+mod workflow_update;
+
 const CLAIM_TIME: i64 = 1_893_499_200_000;
 const FIRST: &str = "2030-01-01T23:59:00.000Z";
 const SECOND: &str = "2030-01-02T00:00:00.000Z";

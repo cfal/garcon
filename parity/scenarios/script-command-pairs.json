@@ -1,0 +1,35 @@
+{
+  "name": "script-command-pairs",
+  "description": "Garcon Script command pairs, updates, audience redaction, export and share withholding, replay and idle script activities.",
+  "server": {
+    "transcriptFixture": "script-pairs",
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"direct-openai-compatible\",\"agentOwnershipEpoch\":\"fixture-epoch\",\"agentSettingsById\":{},\"model\":\"fixture-model\",\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null}}}"
+    }
+  },
+  "steps": [
+    { "name": "rows", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1000000000000001" } },
+    { "name": "script-policy", "http": { "method": "GET", "path": "/api/v1/chats/script-permissions?chatId=1000000000000001" } },
+    { "name": "messages-newest-split", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=3" } },
+    { "name": "messages-middle-split", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=4&beforeOrdinal={{messages-newest-split.body.nextBeforeOrdinal}}&transcriptViewId={{rows.body.transcriptViewId}}" } },
+    { "name": "messages-oldest-split", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=10&beforeOrdinal={{messages-middle-split.body.nextBeforeOrdinal}}&transcriptViewId={{rows.body.transcriptViewId}}" } },
+    { "name": "snapshot-script-pairs", "http": { "method": "GET", "path": "/api/v1/chats/snapshot?chatId=1000000000000001&limit=14" } },
+    { "name": "combined-script-request", "http": { "method": "POST", "path": "/api/v1/chats/combined-messages", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{rows.body.transcriptViewId}}", "direction": "backward", "cursorOrdinal": 4, "watermarkOrdinal": 14, "anchorsRemaining": 2 } } },
+    { "name": "combined-forward-at-fixed-watermark", "http": { "method": "POST", "path": "/api/v1/chats/combined-messages", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{rows.body.transcriptViewId}}", "direction": "forward", "cursorOrdinal": 2, "watermarkOrdinal": 14, "anchorsRemaining": 4 } } },
+    { "name": "read-window-redacted", "http": { "method": "POST", "path": "/api/v1/chats/read-window", "json": { "chatId": "1000000000000001", "ordinal": 3, "before": 2, "after": 10, "includedCategories": ["tool-calls", "tool-results"], "transcriptViewId": "{{rows.body.transcriptViewId}}" } } },
+    { "name": "subscribe-replay", "ws": { "path": "/ws", "send": [{ "type": "chat-subscribe", "clientRequestId": "script-pairs-replay", "chatId": "1000000000000001", "transcriptViewId": "{{rows.body.transcriptViewId}}", "afterOrdinal": 2, "throughOrdinal": 12 }], "frames": 1 } },
+    { "name": "export-markdown", "http": { "method": "GET", "path": "/api/v1/chats/export?chatId=1000000000000001" } },
+    { "name": "export-xml", "http": { "method": "GET", "path": "/api/v1/chats/export?chatId=1000000000000001&format=xml" } },
+    { "name": "publish-share", "http": { "method": "POST", "path": "/api/v1/chats/share", "json": { "chatId": "1000000000000001" } } },
+    { "name": "shared-snapshot", "http": { "method": "GET", "path": "/api/v1/shared?token={{publish-share.body.shareToken}}", "auth": "none" } },
+    { "name": "restart", "restart": true },
+    { "name": "rows-after-restart", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1000000000000001" } },
+    { "name": "snapshot-after-restart", "http": { "method": "GET", "path": "/api/v1/chats/snapshot?chatId=1000000000000001&limit=14" } },
+    { "name": "script-policy-after-restart", "http": { "method": "GET", "path": "/api/v1/chats/script-permissions?chatId=1000000000000001" } },
+    { "name": "read-window-after-restart", "http": { "method": "POST", "path": "/api/v1/chats/read-window", "json": { "chatId": "1000000000000001", "ordinal": 3, "before": 2, "after": 10, "includedCategories": ["tool-calls", "tool-results"], "transcriptViewId": "{{rows-after-restart.body.transcriptViewId}}" } } },
+    { "name": "shared-snapshot-after-restart", "http": { "method": "GET", "path": "/api/v1/shared?token={{publish-share.body.shareToken}}", "auth": "none" } }
+  ]
+}

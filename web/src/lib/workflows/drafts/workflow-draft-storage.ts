@@ -41,6 +41,7 @@ export interface PersistedWorkflowDraft {
 	readonly draftId: string;
 	readonly ownerKey: string | null;
 	readonly title: string;
+	readonly savedTitle?: string | null;
 	readonly entry: string;
 	readonly semanticsVersion: WorkflowSemanticsVersion;
 	readonly helpers: Readonly<Record<string, string>>;
@@ -114,6 +115,7 @@ export function parsePersistedWorkflowDraft(
 			draftId,
 			ownerKey: typeof value.ownerKey === 'string' ? value.ownerKey : null,
 			title: typeof value.title === 'string' ? value.title : '',
+			savedTitle: typeof value.savedTitle === 'string' ? value.savedTitle : null,
 			entry,
 			semanticsVersion,
 			helpers: parseHelpers(value.helpers, entry),

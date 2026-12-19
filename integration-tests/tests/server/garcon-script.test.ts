@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowStartRequest } from '../../../contract/workflow-types.js';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { effectiveExecutorId, parseExecutors } from '../../../contract/executors.js';
@@ -32,11 +33,19 @@ function directScripts(fixture: IntegrationFixture, chatId: string) {
   return async (source: string, pending?: () => Promise<void>) => {
     const result = await run(source, pending);
     const transcript = await fixture.client.getMessages(chatId);
-    const notices = transcript.messages.filter(({ message }) => message.type === 'transcript-notice'
-      && message.detail?.type === 'script-outcome' && message.detail.requestViewId === result.requestViewId
-      && message.detail.requestOrdinal === result.requestOrdinal);
-    expect(notices).toHaveLength(1);
-    expect(notices[0]!.message).toMatchObject({ detail: { status: result.status, effectCount: (result.effects as unknown[]).length } });
+    const results = transcript.messages.flatMap(({ message }) => {
+      if (message.type !== 'tool-result') return [];
+      const content = parseGarconScriptResultContent(message.content);
+      return content && content.requestViewId === result.requestViewId
+        && content.requestOrdinal === result.requestOrdinal ? [message] : [];
+    });
+    expect(results).toHaveLength(1);
+    const content = parseGarconScriptResultContent(results[0]!.content)!;
+    expect(content).toMatchObject({ status: result.status, effectCount: (result.effects as unknown[]).length });
+    const uses = transcript.messages.filter(({ message }) =>
+      message.type === 'garcon-script-tool-use' && message.toolId === results[0]!.toolId);
+    expect(uses).toHaveLength(1);
+    expect(uses[0]!.message).toMatchObject({ source: { code: source } });
     return result;
   };
 }
@@ -519,14 +528,16 @@ test('committed assistant script returns its captured chat ID to the next provid
       expect((await fixture.client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
       const event = await fixture.client.waitForEvent(
         (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
-          && event.messages.some(({ message }) => message.type === 'transcript-notice'
-            && message.detail?.type === 'script-outcome'),
-        'correlated script outcome', { afterIndex: eventIndex },
+          && event.messages.some(({ message }) => message.type === 'tool-result'
+            && parseGarconScriptResultContent(message.content) !== null),
+        'correlated script result', { afterIndex: eventIndex },
       );
-      const notice = event.messages.find(({ message }) => message.type === 'transcript-notice'
-        && message.detail?.type === 'script-outcome')?.message;
-      if (notice?.type !== 'transcript-notice' || notice.detail?.type !== 'script-outcome') {
-        throw new Error('Missing script outcome notice');
+      const resultMessage = event.messages.find(({ message }) => message.type === 'tool-result'
+        && parseGarconScriptResultContent(message.content) !== null)?.message;
+      const content = resultMessage?.type === 'tool-result'
+        ? parseGarconScriptResultContent(resultMessage.content) : null;
+      if (!content) {
+        throw new Error('Missing script result message');
       }
       await fixture.client.waitForEvent(
         (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
@@ -535,14 +546,14 @@ test('committed assistant script returns its captured chat ID to the next provid
         'script follow-up assistant response', { afterIndex: eventIndex },
       );
       expect(result).toEqual({
-        requestViewId: notice.detail.requestViewId,
-        requestOrdinal: notice.detail.requestOrdinal,
+        requestViewId: content.requestViewId,
+        requestOrdinal: content.requestOrdinal,
         status: 'ok',
         value: chatId,
         effects: [],
         persistStatus: 'unchanged',
       });
-      expect(notice.detail).toMatchObject({ status: 'ok', effectCount: 0 });
+      expect(content).toMatchObject({ status: 'ok', returnKind: 'value', effectCount: 0 });
       expect(environment.model.requests()).toHaveLength(2);
       environment.model.assertSettled();
     }, {
@@ -584,15 +595,18 @@ for (const sample of cases) {
         expect((await fixture.client.waitForTurnTerminal(chatId, accepted.turnId)).type).toBe('agent-run-finished');
         const event = await fixture.client.waitForEvent(
           (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
-            && event.messages.some(({ message }) => message.type === 'transcript-notice' && message.detail?.type === 'script-outcome'),
-          'script outcome', { afterIndex: cursor },
+            && event.messages.some(({ message }) => message.type === 'tool-result'
+              && parseGarconScriptResultContent(message.content) !== null),
+          'script result', { afterIndex: cursor },
         );
-        const notice = event.messages.find(({ message }) => message.type === 'transcript-notice'
-          && message.detail?.type === 'script-outcome')?.message;
-        if (notice?.type !== 'transcript-notice' || notice.detail?.type !== 'script-outcome') {
-          throw new Error('Missing script outcome notice');
+        const resultMessage = event.messages.find(({ message }) => message.type === 'tool-result'
+          && parseGarconScriptResultContent(message.content) !== null)?.message;
+        const content = resultMessage?.type === 'tool-result'
+          ? parseGarconScriptResultContent(resultMessage.content) : null;
+        if (!content) {
+          throw new Error('Missing script result message');
         }
-        expect(notice.detail.effectCount).toBe(0);
+        expect(content.effectCount).toBe(0);
         if (expectedFollowUp) {
           await fixture.client.waitForEvent(
             (next): next is ChatMessagesMessage => next.type === 'chat-messages' && next.chatId === chatId
@@ -600,8 +614,8 @@ for (const sample of cases) {
             'script model response', { afterIndex: cursor },
           );
           expect(actual).toMatchObject({
-            requestViewId: notice.detail.requestViewId,
-            requestOrdinal: notice.detail.requestOrdinal,
+            requestViewId: content.requestViewId,
+            requestOrdinal: content.requestOrdinal,
             effects: [],
           });
           if ('code' in sample) {

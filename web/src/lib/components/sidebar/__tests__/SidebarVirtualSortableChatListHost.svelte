@@ -12,6 +12,7 @@
 		DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
 		type SidebarDisplayOptions,
 	} from '../../../sidebar/display/sidebar-display-options';
+	import type { SidebarWorkflowControls } from '../../../sidebar/display/sidebar-workflow-controls';
 	import type { SidebarChatReorderRequest } from '$lib/sidebar/display/sidebar-order-controller.svelte';
 	import { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte.js';
 	import {
@@ -20,9 +21,11 @@
 	} from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 	import { createWorkspaceLayoutStore } from '$lib/workspace/workspace-layout.svelte.js';
 	import type { ExecutorSnapshot } from '$shared/executors';
+	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 
 	interface SidebarVirtualSortableChatListHostProps {
 		rows: SidebarVirtualRow[];
+		reorderChats?: ChatSessionRecord[];
 		executors?: readonly ExecutorSnapshot[];
 		pendingChatIds?: string[];
 		selectedChatId?: string | null;
@@ -42,10 +45,12 @@
 		onToggleProjectCollapsed?: (projectKey: string) => void;
 		onEnterMultiSelect?: (chatId: string) => void;
 		onChatSelect?: (chatId: string) => void;
+		workflowControls?: SidebarWorkflowControls;
 	}
 
 	let {
 		rows,
+		reorderChats,
 		executors,
 		pendingChatIds = [],
 		selectedChatId = null,
@@ -65,6 +70,7 @@
 		onToggleProjectCollapsed,
 		onEnterMultiSelect,
 		onChatSelect = () => {},
+		workflowControls,
 	}: SidebarVirtualSortableChatListHostProps = $props();
 	untrack(() => setExecutorsTestContext(executors));
 
@@ -84,7 +90,7 @@
 	const reorder = new SidebarOrderController({
 		get input() {
 			return {
-				allChats: rows.filter(isChatRow).map((row) => row.chat),
+				allChats: reorderChats ?? rows.filter(isChatRow).map((row) => row.chat),
 				...displayOptions,
 				currentTime: new Date('2025-01-01T03:00:00.000Z'),
 			};
@@ -152,6 +158,7 @@
 		{reorder}
 		{onPersistReorder}
 		{onToggleProjectCollapsed}
+		{workflowControls}
 		newWindowEdges={workspaceSplitAdmissions()}
 		actions={{
 			onEnterMultiSelect,

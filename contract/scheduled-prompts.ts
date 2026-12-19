@@ -186,6 +186,17 @@ export interface CreateWorkflowScheduleRequest {
   expectedRevision: number;
 }
 
+export interface PreviewWorkflowScheduleUpdateRequest {
+  id: string;
+  expectedRevision: number;
+  expectedWorkflowRevision: number;
+  config: WorkflowScheduleConfig;
+}
+
+export interface UpdateWorkflowScheduleRequest extends PreviewWorkflowScheduleUpdateRequest {
+  configDigest: string;
+}
+
 export interface PublishedWorkflowScheduledPromptTarget {
   type: 'published-workflow';
   definitionId: string;

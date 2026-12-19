@@ -29,8 +29,8 @@ use garcon_contract::{
     public_refusal::PublicRefusal,
     scheduled_prompts::{
         SCHEDULED_PROMPT_CHAT_ID_MAX_BYTES, SCHEDULED_PROMPT_MAX_COUNT, ScheduledPrompt,
-        ScheduledPromptCounts, ScheduledPromptSchedule, ScheduledPromptTarget,
-        ScheduledPromptsSummary, normalize_scheduled_prompt,
+        ScheduledPromptCounts, ScheduledPromptSchedule, ScheduledPromptScheduleInput,
+        ScheduledPromptTarget, ScheduledPromptsSummary, normalize_scheduled_prompt,
     },
 };
 use garcon_js::{
@@ -807,6 +807,24 @@ impl ScheduledPromptStore {
             .await
     }
 
+    pub async fn update_workflow(
+        &self,
+        prompt: ScheduledPrompt,
+        expected_revision: u64,
+        expected_workflow_revision: u32,
+        grant: WorkflowScheduleGrant,
+        admit: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        self.mutate(Some(expected_revision), &[], &[], |draft| {
+            let index = check_workflow_update(draft, &prompt, expected_workflow_revision, &grant)?;
+            admit()?;
+            draft.workflow_grants.insert(prompt.id.clone(), grant);
+            draft.prompts[index] = prompt;
+            Ok((true, ()))
+        })
+        .await
+    }
+
     async fn create_entry(
         &self,
         prompt: ScheduledPrompt,
@@ -1349,6 +1367,96 @@ fn workflow_consent_error() -> ScheduledPromptDomainError {
         "Workflow schedules require a valid, finite stored browser consent.",
         400,
     )
+}
+
+fn workflow_update_error() -> ScheduledPromptDomainError {
+    ScheduledPromptDomainError::new(
+        "WORKFLOW_VALIDATION_FAILED",
+        "Workflow schedule updates must preserve the stored identity, cadence, firing allowance, and outstanding anchor.",
+        400,
+    )
+}
+
+fn workflow_update_conflict() -> ScheduledPromptDomainError {
+    let mut error = ScheduledPromptDomainError::new(
+        "SCHEDULED_PROMPT_REVISION_CONFLICT",
+        "The scheduled workflow save changed; refresh and try again",
+        409,
+    );
+    error.retryable = true;
+    error
+}
+
+fn workflow_update_pending() -> ScheduledPromptDomainError {
+    ScheduledPromptDomainError::new(
+        "WORKFLOW_CONFLICT",
+        "The workflow schedule has a pending firing; wait for it to settle before updating",
+        409,
+    )
+}
+
+fn check_workflow_update(
+    file: &writer::ScheduledPromptsFile,
+    prompt: &ScheduledPrompt,
+    expected_workflow_revision: u32,
+    grant: &WorkflowScheduleGrant,
+) -> Result<usize> {
+    let (index, stored) = file
+        .prompts
+        .iter()
+        .enumerate()
+        .find(|(_, entry)| entry.id == prompt.id)
+        .ok_or_else(not_found)?;
+    let prior = file
+        .workflow_grants
+        .get(&prompt.id)
+        .ok_or_else(workflow_consent_error)?;
+    if !prior.matches(stored) {
+        return Err(workflow_consent_error().into());
+    }
+    let ScheduledPromptTarget::PublishedWorkflow(stored_target) = &stored.target else {
+        return Err(workflow_consent_error().into());
+    };
+    if stored_target.revision != expected_workflow_revision {
+        return Err(workflow_update_conflict().into());
+    }
+    if prior.pending_slot.is_some() {
+        return Err(workflow_update_pending().into());
+    }
+    let ScheduledPromptTarget::PublishedWorkflow(target) = &prompt.target else {
+        return Err(workflow_update_error().into());
+    };
+    if prompt.created_at != stored.created_at
+        || prompt.enabled != stored.enabled
+        || prompt.name != stored.name
+        || prompt.prompt != stored.prompt
+        || prompt.schedule != stored.schedule
+        || target.definition_id != stored_target.definition_id
+        || target.remaining_firings != stored_target.remaining_firings
+        || target.remaining_firings == 0
+        || target.remaining_firings != grant.config.max_firings
+        || matches!(stored.schedule, ScheduledPromptSchedule::Once(_))
+            && target.remaining_firings != 1
+    {
+        return Err(workflow_update_error().into());
+    }
+    if grant.pending_slot.is_some() || !grant.matches(prompt) {
+        return Err(workflow_consent_error().into());
+    }
+    let anchor_matches = match (&grant.config.schedule, &stored.schedule) {
+        (ScheduledPromptScheduleInput::Once(approved), ScheduledPromptSchedule::Once(saved)) => {
+            approved.run_at_utc == saved.next_run_at
+        }
+        (
+            ScheduledPromptScheduleInput::Recurring(approved),
+            ScheduledPromptSchedule::Recurring(saved),
+        ) => approved.first_run_at_utc == saved.next_run_at,
+        _ => false,
+    };
+    if !anchor_matches {
+        return Err(workflow_update_error().into());
+    }
+    Ok(index)
 }
 
 fn check_replacement_grant(

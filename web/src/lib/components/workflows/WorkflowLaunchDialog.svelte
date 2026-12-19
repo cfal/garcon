@@ -29,6 +29,7 @@
 		initialTarget,
 		initialBudget,
 		lastSimulationDigest = null,
+		earlier = false,
 		receipt,
 		onstarted,
 		onclose,
@@ -40,6 +41,7 @@
 		initialTarget?: WorkflowTarget;
 		initialBudget?: number;
 		lastSimulationDigest?: string | null;
+		earlier?: boolean;
 		receipt: WorkflowStartReceipt;
 		onstarted: (run: WorkflowRun) => void;
 		onclose: () => void;
@@ -72,6 +74,15 @@
 	const preview = $derived(launch.preview?.response ?? null);
 	const noLivePreview = $derived(preview !== null && !preview.previewDigest.trim());
 	const inputsResult = $derived(currentInputs());
+	const draftSource = $derived('draft' in source());
+	const launchContext = $derived(draftSource ? 'draft' : earlier ? 'earlier' : 'saved');
+	const description = $derived(
+		draftSource
+			? m.workflow_saved_launch_draft_description()
+			: earlier
+				? m.workflow_saved_launch_earlier_description()
+				: m.workflow_launch_description(),
+	);
 
 	async function start(): Promise<void> {
 		const run = await launch.start();
@@ -106,7 +117,7 @@
 	<Dialog.Content class="max-h-[90vh] overflow-auto sm:max-w-3xl">
 		<Dialog.Header>
 			<Dialog.Title>{title}</Dialog.Title>
-			<Dialog.Description>{m.workflow_launch_description()}</Dialog.Description>
+			<Dialog.Description data-workflow-launch-context={launchContext}>{description}</Dialog.Description>
 		</Dialog.Header>
 		<div class="space-y-3 text-xs" data-workflow-launch>
 			<WorkflowTargetFields
@@ -199,6 +210,10 @@
 					{m.workflow_launch_starting()}
 				{:else if launch.recovery === 'retry'}
 					{m.workflow_launch_retry()}
+				{:else if draftSource}
+					{m.workflow_saved_launch_draft_start()}
+				{:else if earlier}
+					{m.workflow_saved_launch_earlier_start()}
 				{:else}
 					{m.workflow_launch_start()}
 				{/if}

@@ -5,7 +5,7 @@ use garcon_contract::{
         CHAT_ID_DISCOVERY_NOTICE_TITLE, chat_id_disclosure_notice_content, parse_chat_id_disclosure,
     },
     chat_message_coercion::ChatContentMode,
-    chat_types::{ChatMessage, UserMessage},
+    chat_types::{ChatMessage, UserMessage, is_reserved_script_evidence},
     garcon_command_envelope::GARCON_ELEMENT_PREFIX,
     garcon_command_rejection::{garcon_command_rejection_notice, parse_garcon_command_rejection},
     garcon_command_results::{
@@ -15,8 +15,11 @@ use garcon_contract::{
     garcon_ticket_result::{
         parse_garcon_ticket_result, parse_ticket_command_outcome, ticket_command_outcome,
     },
-    script_frame::extract_script,
-    script_result::{parse_script_child_result_notice, parse_script_result_notice},
+    script_frame::{ScriptKind, ScriptSource, extract_script},
+    script_result::{
+        ScriptOutcomeStored, ScriptUpdateKind, ScriptUpdateStored,
+        parse_script_child_result_control, parse_script_result_control,
+    },
     ticket_command_notice::ticket_command_notice_text,
 };
 use garcon_js::json::Opaque;
@@ -25,7 +28,10 @@ use serde_json::{Value, json};
 use crate::{
     contracts::{LedgerRowData, LedgerRowDraft, LedgerUserInputDetail},
     garcon_command_publication::message_timestamp,
-    garcon_command_request::{notice, request_notice, script_request_notice},
+    garcon_command_request::{
+        notice, request_notice, script_outcome_notice, script_outcome_summary,
+        script_request_notice, script_update_notice,
+    },
     sqlite_operations::LedgerResult,
     store::TranscriptReadSignal,
 };
@@ -44,13 +50,26 @@ pub async fn imported_drafts(
     steps: &mut EventLoopSteps,
     signal: Option<TranscriptReadSignal<'_>>,
 ) -> LedgerResult<Vec<LedgerRowDraft>> {
+    imported_drafts_with_ids(rows, now, steps, signal, || {
+        uuid::Uuid::new_v4().to_string()
+    })
+    .await
+}
+
+pub async fn imported_drafts_with_ids(
+    rows: impl IntoIterator<Item = ImportedRow>,
+    now: &impl Fn() -> LedgerResult<String>,
+    steps: &mut EventLoopSteps,
+    signal: Option<TranscriptReadSignal<'_>>,
+    mut new_id: impl FnMut() -> String,
+) -> LedgerResult<Vec<LedgerRowDraft>> {
     let mut drafts = Vec::new();
     steps
         .try_for_each(rows, |row| {
             if let Some(signal) = signal {
                 signal.check()?;
             }
-            drafts.extend(imported_draft_for(row, now)?);
+            drafts.extend(imported_draft_for(row, now, &mut new_id)?);
             Ok::<_, Box<dyn std::error::Error>>(())
         })
         .await?;
@@ -60,12 +79,16 @@ pub async fn imported_drafts(
 fn imported_draft_for(
     row: ImportedRow,
     now: &impl Fn() -> LedgerResult<String>,
+    new_id: &mut dyn FnMut() -> String,
 ) -> LedgerResult<Vec<LedgerRowDraft>> {
     let ImportedRow {
         message,
         provider_meta,
         preamble_application,
     } = row;
+    if is_reserved_script_evidence(&message) {
+        return Err(reserved_script_error());
+    }
     let at = draft_timestamp(&message, now)?;
     let content = match &message {
         ChatMessage::User(user) => Some(user.content.as_str()),
@@ -86,7 +109,17 @@ fn imported_draft_for(
                     provider_meta,
                 ));
             }
-            drafts.push(script_request_notice(&at));
+            let invocation_id = new_id();
+            let source = match frame.source {
+                Ok(code) => ScriptSource::Code(code.to_owned()),
+                Err(error) => ScriptSource::rejected(error),
+            };
+            drafts.push(script_request_notice(
+                &at,
+                &invocation_id,
+                &source,
+                ScriptKind::Ordinary,
+            ));
             return Ok(drafts);
         }
         if let Some(transform) = extract_garcon_commands(&message) {
@@ -165,13 +198,40 @@ fn imported_control_input(
                 .collect(),
         ));
     }
-    if let Some((summary, outcome)) =
-        parse_script_result_notice(content).or_else(|| parse_script_child_result_notice(content))
-    {
-        let mut detail = serde_json::to_value(outcome)?;
-        detail["nativeResultInput"] = Value::Bool(true);
-        detail["title"] = json!("Script");
-        return Ok(Some(vec![notice(at, summary, detail)]));
+    if let Some(control) = parse_script_result_control(content) {
+        let stored = ScriptOutcomeStored {
+            invocation_id: None,
+            request_view_id: control.request_view_id,
+            request_ordinal: control.request_ordinal,
+            status: control.status,
+            return_kind: control.return_kind,
+            effect_count: control.effect_count,
+            code: control.code,
+            line: control.line,
+            denial_cause: None,
+            executor_id: None,
+            native_result_input: true,
+        };
+        let summary = script_outcome_summary(stored.status);
+        return Ok(Some(vec![script_outcome_notice(at, &stored, summary)]));
+    }
+    if let Some(control) = parse_script_child_result_control(content) {
+        let stored = ScriptUpdateStored {
+            invocation_id: None,
+            request_view_id: control.request_view_id,
+            request_ordinal: control.request_ordinal,
+            update_id: format!("child:{}", control.call_index),
+            kind: ScriptUpdateKind::Child,
+            status: control.status,
+            count: control.count,
+            code: control.code,
+            native_result_input: true,
+        };
+        return Ok(Some(vec![script_update_notice(
+            at,
+            &stored,
+            "Script update recorded.",
+        )]));
     }
     if let Some(result) = parse_garcon_ticket_result(content) {
         let outcome = ticket_command_outcome(&serde_json::to_value(result)?);
@@ -285,4 +345,13 @@ fn provider_draft(at: &str, message: ChatMessage, provider_meta: Option<Opaque>)
         provider_meta,
         data: LedgerRowData::ProviderRow { message },
     }
+}
+
+fn reserved_script_error() -> Box<dyn std::error::Error> {
+    garcon_base::errors::NamedError {
+        name: "Error".into(),
+        message: "Imported rows cannot contain reserved Garcon Script evidence".into(),
+        code: None,
+    }
+    .into()
 }

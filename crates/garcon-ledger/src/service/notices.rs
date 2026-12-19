@@ -1,6 +1,7 @@
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
     chat_row_contracts::{parse_chat_row_content, parse_chat_row_title},
+    script_result::{ScriptOutcomeStored, ScriptResultStatus, ScriptUpdateStored},
     transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_js::{clock::to_iso_string, date_parse::date_parse, json::Opaque};
@@ -83,6 +84,54 @@ impl TranscriptLedgerService {
         self.append_internal_notice(chat_id, view_id, normalize_notice(input)?)
     }
 
+    pub fn append_script_outcome(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        detail: &ScriptOutcomeStored,
+    ) -> LedgerResult<LedgerRow> {
+        let notice = private_notice(
+            script_outcome_summary(detail.status),
+            detail.to_detail_value(),
+            None,
+        )?;
+        self.append_internal_notice(chat_id, view_id, notice)
+    }
+
+    pub fn append_script_outcomes(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        details: &[ScriptOutcomeStored],
+    ) -> LedgerResult<Vec<LedgerRow>> {
+        if details.is_empty() {
+            return Ok(Vec::new());
+        }
+        let at = self.notice_at(chat_id, None)?;
+        let drafts = details
+            .iter()
+            .map(|detail| {
+                let notice = private_notice(
+                    script_outcome_summary(detail.status),
+                    detail.to_detail_value(),
+                    None,
+                )?;
+                Ok(notice_draft(at.clone(), notice))
+            })
+            .collect::<LedgerResult<Vec<_>>>()?;
+        self.append_notice_drafts(chat_id, view_id, drafts)
+    }
+
+    pub fn append_script_update(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        detail: &ScriptUpdateStored,
+    ) -> LedgerResult<LedgerRow> {
+        let notice = private_notice("Script update recorded.", detail.to_detail_value(), None)?;
+        self.append_internal_notice(chat_id, view_id, notice)
+    }
+
     pub async fn append_carryover_notice(
         &self,
         chat_id: &str,
@@ -145,13 +194,8 @@ impl TranscriptLedgerService {
         self.append_internal_notice(chat_id, view_id, notice)
     }
 
-    fn append_internal_notice(
-        &self,
-        chat_id: &str,
-        view_id: &TranscriptViewId,
-        input: NormalizedNotice<'_>,
-    ) -> LedgerResult<LedgerRow> {
-        let at = match input.at {
+    fn notice_at(&self, chat_id: &str, at: Option<&str>) -> LedgerResult<String> {
+        let at = match at {
             None => to_iso_string(self.clock.now_ms())?,
             Some(at) => {
                 let activity = self.store.native_activity_state(chat_id)?;
@@ -165,26 +209,73 @@ impl TranscriptLedgerService {
                 .to_owned()
             }
         };
-        let mut rows = self.store.append(
-            chat_id,
-            view_id,
-            &[LedgerRowDraft {
-                at,
-                provider_meta: None,
-                data: LedgerRowData::Notice {
-                    message: input.content.into(),
-                    detail: LedgerNoticeDetail::Other(input.detail),
-                },
-            }],
-        )?;
+        Ok(at)
+    }
+
+    fn append_notice_drafts(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        drafts: Vec<LedgerRowDraft>,
+    ) -> LedgerResult<Vec<LedgerRow>> {
+        let rows = self.store.append(chat_id, view_id, &drafts)?;
+        if !rows.is_empty() {
+            self.notifications.notify(TranscriptCommitEvent::Rows {
+                chat_id: chat_id.into(),
+                view_id: view_id.clone(),
+                rows: rows.clone(),
+                queued_input: false,
+            });
+        }
+        Ok(rows)
+    }
+
+    fn append_internal_notice(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        input: NormalizedNotice<'_>,
+    ) -> LedgerResult<LedgerRow> {
+        let at = self.notice_at(chat_id, input.at)?;
+        let mut rows =
+            self.append_notice_drafts(chat_id, view_id, vec![notice_draft(at, input)])?;
         let row = rows.pop().expect("materialized notice");
-        self.notifications.notify(TranscriptCommitEvent::Rows {
-            chat_id: chat_id.into(),
-            view_id: view_id.clone(),
-            rows: vec![row.clone()],
-            queued_input: false,
-        });
         Ok(row)
+    }
+}
+
+fn script_outcome_summary(status: ScriptResultStatus) -> &'static str {
+    match status {
+        ScriptResultStatus::Ok => "Script completed.",
+        ScriptResultStatus::Error => "Script failed.",
+        ScriptResultStatus::Unknown => "Script outcome is unknown.",
+    }
+}
+
+fn private_notice<'a>(
+    content: &'a str,
+    detail: Value,
+    at: Option<&'a str>,
+) -> LedgerResult<NormalizedNotice<'a>> {
+    parse_chat_row_content(&Value::String(content.into()))?;
+    let Value::Object(detail) = detail else {
+        return Err("Transcript notice detail must be an object".into());
+    };
+    Ok(NormalizedNotice {
+        content,
+        detail: Value::Object(detail).into(),
+        at,
+    })
+}
+
+fn notice_draft(at: String, notice: NormalizedNotice<'_>) -> LedgerRowDraft {
+    LedgerRowDraft {
+        at,
+        provider_meta: None,
+        data: LedgerRowData::Notice {
+            message: notice.content.into(),
+            detail: LedgerNoticeDetail::Other(notice.detail),
+        },
     }
 }
 

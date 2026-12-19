@@ -14,7 +14,9 @@ use garcon_base::{
     reference_retention::{ReferenceLease, RetainReferences},
     subscription::Subscription,
 };
-use garcon_contract::script_permissions::WorkspaceScriptPermissions;
+use garcon_contract::script_permissions::{
+    ScriptPermissionProfile, WorkspaceScriptPermissions, validate_script_profiles,
+};
 use garcon_contract::settings::{
     AGENT_COMMAND_SETTING_KEYS, DEFAULT_REMOTE_FEATURE_SETTINGS, GENERATION_UI_SETTING_KEYS,
     default_execution_defaults, normalize_remote_feature_settings,
@@ -38,6 +40,7 @@ type BoxError = Box<dyn Error>;
 type ChangeListener = dyn Fn(&SettingsChange) -> Result<(), BoxError>;
 
 const WRITE_LOCK: &str = "project-settings";
+const INVALID_PROFILES: &str = "Invalid scriptPermissionProfiles in project-settings.json. Check profile identifiers, names and rules before retrying.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsChange {
@@ -67,12 +70,22 @@ pub struct SettingsStore {
     writer: Rc<dyn AtomicJsonWriter<ProjectSettings>>,
     options: SettingsStoreOptions,
     pending: RefCell<Option<PendingDurability>>,
+    active_writes: Cell<usize>,
+    pub(super) cli_defaults_leases: Rc<()>,
     listeners: ListenerSet<ChangeListener>,
 }
 
 struct PendingDurability {
     notifications: Vec<SettingsChange>,
     providers: HashSet<String>,
+}
+
+struct ActiveWrite<'a>(&'a Cell<usize>);
+
+impl Drop for ActiveWrite<'_> {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() - 1);
+    }
 }
 
 fn retain(
@@ -88,6 +101,18 @@ fn retain(
 impl SettingsStore {
     pub(super) fn confirmed_snapshot(&self) -> Option<Rc<ProjectSettings>> {
         self.pending.borrow().is_none().then(|| self.snapshot())
+    }
+
+    pub(super) fn settled_confirmed_snapshot(&self) -> Option<Rc<ProjectSettings>> {
+        if self.active_writes.get() > 0 || !self.catalog_mutations.is_empty() {
+            return None;
+        }
+        self.confirmed_snapshot()
+    }
+
+    fn begin_write(&self) -> ActiveWrite<'_> {
+        self.active_writes.set(self.active_writes.get() + 1);
+        ActiveWrite(&self.active_writes)
     }
 
     pub fn persistence(&self) -> Persistence {
@@ -120,6 +145,8 @@ impl SettingsStore {
             writer,
             options,
             pending: RefCell::new(None),
+            active_writes: Cell::new(0),
+            cli_defaults_leases: Rc::new(()),
             listeners: ListenerSet::default(),
         });
         if migrated {
@@ -159,10 +186,12 @@ impl SettingsStore {
     }
 
     pub async fn reload(&self) -> StoreResult<Rc<ProjectSettings>> {
+        let _active = self.begin_write();
         self.persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
                 let (settings, migrated) = read(&self.file_path).await?;
                 let settings = Rc::new(settings);
+                self.check_cli_defaults_change(&settings)?;
                 self.replace_settings(Rc::clone(&settings));
                 self.pending.replace(None);
                 if migrated {
@@ -175,12 +204,14 @@ impl SettingsStore {
     }
 
     pub async fn confirm_durability(&self) -> StoreResult<()> {
+        let _active = self.begin_write();
         self.persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || self.confirm_pending())
             .await?
     }
 
     pub async fn confirm_archive_state(&self, chat_id: &str) -> StoreResult<bool> {
+        let _active = self.begin_write();
         self.persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
                 self.confirm_pending().await?;
@@ -194,6 +225,7 @@ impl SettingsStore {
     }
 
     pub async fn save_settings(&self, raw: &Value) -> StoreResult<()> {
+        let _active = self.begin_write();
         self.persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
                 let mut candidate = sanitize_project_settings(raw)?.0;
@@ -202,6 +234,9 @@ impl SettingsStore {
                 candidate
                     .script_permissions
                     .clone_from(&current.script_permissions);
+                candidate
+                    .script_permission_profiles
+                    .clone_from(&current.script_permission_profiles);
                 candidate.script_policy_configured = current.script_policy_configured;
                 candidate.features.agent_commands.scripts_enabled =
                     current.features.agent_commands.scripts_enabled;
@@ -228,6 +263,7 @@ impl SettingsStore {
         &self,
         change: impl FnOnce(&mut ProjectSettings) -> StoreResult<Mutation<T>>,
     ) -> StoreResult<T> {
+        let _active = self.begin_write();
         self.persistence
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
                 let confirmed = self.confirm_pending().await;
@@ -266,6 +302,7 @@ impl SettingsStore {
         notifications: Vec<SettingsChange>,
     ) -> StoreResult<()> {
         let previous = self.snapshot();
+        self.check_cli_defaults_change(&candidate)?;
         let _executors = retain(
             self.options.retain_executor_references.as_ref(),
             &generation_references(&candidate, "executorId"),
@@ -361,6 +398,7 @@ fn empty_settings() -> ProjectSettings {
     ProjectSettings {
         features: DEFAULT_REMOTE_FEATURE_SETTINGS,
         script_permissions: None,
+        script_permission_profiles: Vec::new(),
         script_policy_configured: None,
         ui: empty_object(),
         paths: empty_object(),
@@ -427,6 +465,19 @@ fn sanitize_project_settings(raw: &Value) -> StoreResult<(ProjectSettings, bool)
         .map(|value| serde_json::from_value::<WorkspaceScriptPermissions>(value.clone()))
         .transpose()
         .map_err(|_| "Invalid scriptPermissions in project-settings.json. Check permission keys and values before retrying.")?;
+    let script_permission_profiles = match raw.get("scriptPermissionProfiles") {
+        Some(value) => {
+            let profiles = serde_json::from_value::<Vec<ScriptPermissionProfile>>(value.clone())
+                .map_err(|_| INVALID_PROFILES)?;
+            if !validate_script_profiles(&profiles) {
+                return Err(INVALID_PROFILES.into());
+            }
+            migrated |= value.as_array().is_some_and(Vec::is_empty)
+                || serde_json::to_value(&profiles).ok().as_ref() != Some(value);
+            profiles
+        }
+        None => Vec::new(),
+    };
     let mut features = normalize_remote_feature_settings(features);
     features.agent_commands.script_policy_configured = false;
     features.agent_commands.scripts_enabled = script_permissions
@@ -483,6 +534,7 @@ fn sanitize_project_settings(raw: &Value) -> StoreResult<(ProjectSettings, bool)
         ProjectSettings {
             features,
             script_permissions,
+            script_permission_profiles,
             script_policy_configured,
             ui: normalize_ui_settings(&raw["ui"]).into(),
             paths: paths.into(),

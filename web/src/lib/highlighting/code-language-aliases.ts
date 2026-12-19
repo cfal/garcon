@@ -6,6 +6,7 @@ const codeFenceLanguageOverrides: Record<string, string> = {
 	csharp: 'c#',
 	cs: 'c#',
 	cxx: 'cpp',
+	'garcon-script': 'python',
 	golang: 'go',
 	h: 'cpp',
 	hpp: 'cpp',

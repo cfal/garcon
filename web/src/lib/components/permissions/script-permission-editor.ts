@@ -2,22 +2,22 @@ import * as m from '$lib/paraglide/messages.js';
 import type {
 	EffectiveScriptPolicy,
 	EffectiveScriptRule,
-	ScriptDefaults,
 	ScriptPermissionKey,
+	ScriptPermissionProfile,
 	ScriptPermissionValue,
 	ScriptPermissions,
+	ScriptProfileRules,
 	ScriptRuleOverride,
 } from '$shared/script-permissions';
-import {
-	SCRIPT_PERMISSION_BUILT_INS,
-	scriptPermissionSupportsAsk,
-} from '$shared/script-permission-parsing';
+import { SCRIPT_PERMISSION_KEYS } from '$shared/script-permissions';
+import { scriptPermissionSupportsAsk } from '$shared/script-permission-parsing';
 import {
 	permissionEditorGroups,
 	type PermissionEditorGroup,
 	type PermissionGroupLabels,
 	type PermissionOption,
 } from './permission-editor-types';
+import { compareUnconstrainedAccess, unconstrainedValue, type ScriptAccessChange } from './stale-chat-policy-review';
 
 export type ScriptMode = ScriptPermissions['mode'];
 
@@ -79,6 +79,17 @@ const scriptGroups = [
 	},
 ] as const satisfies readonly PermissionGroupLabels<ScriptPermissionKey>[];
 
+const scriptRuleLabels = new Map<ScriptPermissionKey, () => string>();
+for (const group of scriptGroups) {
+	for (const [key, label] of Object.entries(group.rows) as [ScriptPermissionKey, () => string][]) {
+		scriptRuleLabels.set(key, label);
+	}
+}
+
+export function scriptPermissionRuleLabel(id: ScriptPermissionKey): string {
+	return scriptRuleLabels.get(id)?.() ?? id;
+}
+
 export function scriptPermissionModeLabel(mode: ScriptMode): string {
 	switch (mode) {
 		case 'global': return m.permission_mode_global();
@@ -89,13 +100,15 @@ export function scriptPermissionModeLabel(mode: ScriptMode): string {
 }
 
 export function scriptPermissionModes(): PermissionOption<ScriptMode>[] {
-	return (['global', 'bypass', 'custom', 'off'] as const).map((value) => ({
-		value,
-		label: scriptPermissionModeLabel(value),
-	}));
+	return [
+		{ value: 'global', label: m.permission_profile_chat_mode_follow_workspace() },
+		{ value: 'custom', label: m.permission_mode_custom() },
+		{ value: 'off', label: m.permission_mode_off() },
+		{ value: 'bypass', label: m.permission_profile_chat_mode_auto_allow_ask() },
+	];
 }
 
-function label(value: ScriptPermissionValue): string {
+export function scriptPermissionValueLabel(value: ScriptPermissionValue): string {
 	switch (value) {
 		case 'allow': return m.permission_rule_allow();
 		case 'ask': return m.permission_rule_ask();
@@ -106,7 +119,7 @@ function label(value: ScriptPermissionValue): string {
 function choices(id: ScriptPermissionKey): PermissionOption<ScriptPermissionValue>[] {
 	const values: ScriptPermissionValue[] = scriptPermissionSupportsAsk(id)
 		? ['allow', 'ask', 'deny'] : ['allow', 'deny'];
-	return values.map((value) => ({ value, label: label(value) }));
+	return values.map((value) => ({ value, label: scriptPermissionValueLabel(value) }));
 }
 
 function constraintLabel(constraint: EffectiveScriptRule['constraint']): string | undefined {
@@ -127,17 +140,14 @@ export function scriptPermissionGroups(
 	return permissionEditorGroups<ScriptPermissionKey, ScriptRuleOverride>(scriptGroups, (id) => {
 		const { value, globalValue: inherited, constraint } = policy[id];
 		const choice = rules?.[id] ?? 'global';
-		const saved = mode === 'custom' && choice !== 'global' ? choice : inherited;
-		const effective =
-			constraint || mode === 'off' ? 'deny'
-				: mode === 'bypass' && saved === 'ask' ? 'allow' : saved;
+		const effective = constraint ? 'deny' : unconstrainedValue(mode, rules, policy, id);
 		return {
-			effective: label(preview ? effective : value),
+			effective: scriptPermissionValueLabel(preview ? effective : value),
 			lockReason: constraintLabel(constraint),
 			selection: mode === 'custom' ? {
 				value: choice,
 				options: [
-					{ value: 'global', label: m.permission_rule_global({ value: label(inherited) }) },
+					{ value: 'global', label: m.permission_rule_global({ value: scriptPermissionValueLabel(inherited) }) },
 					...choices(id),
 				],
 			} : undefined,
@@ -146,10 +156,46 @@ export function scriptPermissionGroups(
 }
 
 export function scriptDefaultGroups(
-	rules: ScriptDefaults,
+	rules: ScriptProfileRules,
 ): PermissionEditorGroup<ScriptPermissionKey, ScriptPermissionValue>[] {
 	return permissionEditorGroups<ScriptPermissionKey, ScriptPermissionValue>(scriptGroups, (id) => {
-		const value = rules[id] ?? SCRIPT_PERMISSION_BUILT_INS[id];
-		return { effective: label(value), selection: { value, options: choices(id) } };
+		const value = rules[id];
+		return { effective: scriptPermissionValueLabel(value), selection: { value, options: choices(id) } };
 	});
+}
+
+export function patchScriptRules(
+	rules: ScriptPermissions['rules'],
+	patch: Partial<Record<ScriptPermissionKey, ScriptRuleOverride>>,
+	locked: (id: ScriptPermissionKey) => boolean = () => false,
+): NonNullable<ScriptPermissions['rules']> {
+	const next: NonNullable<ScriptPermissions['rules']> = { ...rules };
+	for (const key of SCRIPT_PERMISSION_KEYS) {
+		if (!Object.hasOwn(patch, key)) continue;
+		const value = patch[key];
+		if (value === undefined || locked(key)) continue;
+		if (value === 'ask' && !scriptPermissionSupportsAsk(key)) continue;
+		if (value === 'global') delete next[key];
+		else next[key] = value;
+	}
+	return next;
+}
+
+export interface ScriptProfileStage {
+	readonly rules: NonNullable<ScriptPermissions['rules']>;
+	readonly changes: readonly ScriptAccessChange[];
+	readonly widening: boolean;
+	readonly skipped: readonly ScriptPermissionKey[];
+}
+
+export function stageScriptProfile(
+	mode: ScriptMode,
+	rules: ScriptPermissions['rules'],
+	policy: EffectiveScriptPolicy,
+	profile: ScriptPermissionProfile,
+): ScriptProfileStage {
+	const skipped = SCRIPT_PERMISSION_KEYS.filter((key) => policy[key].constraint);
+	const next = patchScriptRules(rules, profile.rules, (key) => !!policy[key].constraint);
+	const changes = compareUnconstrainedAccess({ mode, rules }, { mode: 'custom', rules: next }, policy);
+	return { rules: next, changes, widening: changes.some((change) => change.widening), skipped };
 }

@@ -9,8 +9,10 @@ use garcon_base::errors::abort_error;
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
     workflows::{
-        WorkflowBudgetUsage, WorkflowBundle, WorkflowObservation, WorkflowRunOutstanding,
-        WorkflowRunStatus, WorkflowSimulationKind, WorkflowSimulationStatus,
+        SidebarAttemptLink, WorkflowBudgetUsage, WorkflowBundle, WorkflowObservation,
+        WorkflowRunOrigin, WorkflowRunOutstanding, WorkflowRunStatus, WorkflowSidebarAttention,
+        WorkflowSidebarResponse, WorkflowSidebarRun, WorkflowSimulationKind,
+        WorkflowSimulationStatus,
     },
 };
 use http::{Request, header::CONTENT_TYPE};
@@ -42,6 +44,9 @@ struct Recorder {
     completed: RefCell<Vec<String>>,
     bundle_bytes: std::cell::Cell<usize>,
     intents: RefCell<Vec<(String, Option<String>)>>,
+    sidebar: RefCell<Option<WorkflowSidebarResponse>>,
+    sidebar_error: RefCell<Option<DomainError>>,
+    sidebar_signal: RefCell<Option<CancellationToken>>,
 }
 
 impl Recorder {
@@ -145,6 +150,37 @@ fn run(run_id: &str) -> WorkflowRun {
         is_draft_test: false,
         created_at: "2026-01-01T00:00:00.000Z".into(),
         updated_at: "2026-01-01T00:00:00.000Z".into(),
+    }
+}
+
+fn sidebar_response() -> WorkflowSidebarResponse {
+    WorkflowSidebarResponse {
+        revision: JsSafeU64::new(12).unwrap(),
+        runs: vec![WorkflowSidebarRun {
+            run_id: "run-synthetic".into(),
+            name: "Synthetic run".into(),
+            status: WorkflowRunStatus::Running,
+            origin: WorkflowRunOrigin::Manual,
+            definition_id: Some("synthetic-definition".into()),
+            updated_at: "2026-12-11T00:00:00.000Z".into(),
+            journal_version: JsSafeU64::new(7).unwrap(),
+            attention: WorkflowSidebarAttention {
+                running: 1,
+                awaiting_decision: 2,
+                failed: 0,
+                unknown: 0,
+                budget_limited: 0,
+            },
+            has_unresolved_attempts: true,
+            links: vec![SidebarAttemptLink {
+                operation_id: "run/run-synthetic/0".into(),
+                attempt: 1,
+                chat_id: "1700000000000001".into(),
+                attempt_count: 2,
+            }],
+            links_truncated: false,
+        }],
+        has_more_terminal: false,
     }
 }
 
@@ -256,6 +292,27 @@ impl WorkflowRuns for Recorder {
             runs: vec![run("run-a")],
             next_cursor: None,
         })
+    }
+
+    async fn sidebar_runs(
+        &self,
+        request: &WorkflowRequest,
+    ) -> ExecutorResult<WorkflowSidebarResponse> {
+        self.record(request, "sidebar".into())?;
+        *self.sidebar_signal.borrow_mut() = Some(request.signal().clone());
+        self.entered.notify_one();
+        let gate = self.gate.borrow().clone();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
+        if let Some(error) = self.sidebar_error.borrow_mut().take() {
+            return Err(error.into());
+        }
+        Ok(self
+            .sidebar
+            .borrow()
+            .clone()
+            .unwrap_or_else(sidebar_response))
     }
 
     async fn run_detail(
@@ -1001,4 +1058,5 @@ async fn refuses_oversized_workflow_payloads_before_the_service() {
     assert!(recorder.calls.borrow().is_empty());
 }
 
+mod sidebar;
 mod transport;

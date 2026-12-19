@@ -364,6 +364,8 @@ macro_rules! chat_event_messages {
             TicketsInvalidated,
             #[serde(rename = "pull-request-reviews-invalidated")]
             PullRequestReviewsInvalidated,
+            #[serde(rename = "workflows-invalidated")]
+            WorkflowsInvalidated,
             #[serde(rename = "transcript-search-status")]
             TranscriptSearchStatus,
         }
@@ -387,6 +389,7 @@ macro_rules! chat_event_messages {
                     Self::Session(SessionWsMessage::ClientRequestError(_)) => EventKey::ClientRequestError,
                     Self::RevisionInvalidation(RevisionInvalidationMessage::TicketsInvalidated(_)) => EventKey::TicketsInvalidated,
                     Self::RevisionInvalidation(RevisionInvalidationMessage::PullRequestReviewsInvalidated(_)) => EventKey::PullRequestReviewsInvalidated,
+                    Self::RevisionInvalidation(RevisionInvalidationMessage::WorkflowsInvalidated(_)) => EventKey::WorkflowsInvalidated,
                     Self::TranscriptSearchStatus(_) => EventKey::TranscriptSearchStatus,
                 }
             }
@@ -935,7 +938,7 @@ pub fn parse_server_ws_message(
             };
             Message::ChatBoardsInvalidated(ChatBoardsInvalidatedMessage::new(revision, reason))
         }
-        "tickets-invalidated" | "pull-request-reviews-invalidated" => {
+        "tickets-invalidated" | "pull-request-reviews-invalidated" | "workflows-invalidated" => {
             Message::RevisionInvalidation(take!(parse_revision_invalidation(data)))
         }
         SettingsChangedMessage::TYPE => {

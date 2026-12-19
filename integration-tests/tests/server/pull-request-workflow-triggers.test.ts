@@ -21,6 +21,7 @@ import type {
 } from '../../../contract/pull-request-trigger.js';
 import type { WorkflowDefinition, WorkflowRunsResponse } from '../../../contract/workflow-types.js';
 import { FAKE_GH_CLI, initializeFixtureRepository } from '../../support/git-fixture.js';
+import type { GarconTestClient } from '../../support/garcon-client.js';
 import { type IntegrationFixtureOptions, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
@@ -59,6 +60,39 @@ async function waitFor<T>(read: () => Promise<T>, accept: (value: T) => boolean)
 async function ghCalls(project: string): Promise<string[][]> {
   return (await readFile(join(project, 'gh-calls.jsonl'), 'utf8'))
     .trim().split('\n').map(line => JSON.parse(line));
+}
+
+async function publishTriggerWorkflow(
+  client: GarconTestClient,
+  definitionId: string,
+  name: string,
+  output: string,
+  expectedRevision?: number,
+): Promise<WorkflowDefinition> {
+  return client.post<WorkflowDefinition>(workflows + '/definitions/publish', {
+    requestId: crypto.randomUUID(), definitionId, name,
+    ...(expectedRevision === undefined ? {} : { expectedRevision }),
+    bundle: {
+      entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS,
+      files: { 'main.py': `async def run(wf, inputs):\n    return ${JSON.stringify(output)}\nworkflow(name=${JSON.stringify(name)}, inputs={ "sha": "text" }, run=run)` },
+    },
+  });
+}
+
+function triggerConfig(
+  connectionId: string,
+  executorId: string,
+  projectPath: string,
+  definitionId: string,
+  revision: number,
+): PullRequestTriggerConfig {
+  return {
+    connectionId, definitionId, revision,
+    target: { executorId, projectPath, agentId: 'shell' },
+    budget: { maxLaunches: 1 }, fixedInputs: {}, eventInputs: { sha: 'observedHead' },
+    filters: { skipDrafts: true, trustedAuthorsOnly: true, onlyWhenReviewRequested: false },
+    debounceMinutes: 0, dailyLimit: 2, maxFirings: 2,
+  };
 }
 
 test('newly eligible heads, interrupted claims and pause preserve exactly the admitted workflow runs', async () => {
@@ -629,3 +663,139 @@ workflow(name="Synthetic post consent", inputs={ "sha": "text" }, run=run)` } },
     }, fixtureOptions);
   }, 100_000);
 }
+
+test('rejects a replacement approved for a save superseded before enable and enables the latest reviewed save', async () => {
+  await withIntegrationFixture('pull-request-workflow-replacement-head', async fixture => {
+    const { client, executionDirs } = fixture;
+    const projectPath = executionDirs.project;
+    await initializeFixtureRepository(projectPath);
+    await writeFile(join(projectPath, 'gh-fixture.json'), JSON.stringify({
+      label: 'synthetic-replacement', pulls: [{ number: 7, headRefOid: head, isDraft: true }],
+    }));
+    const { connection } = await client.post<PullRequestConnectionResponse>(browser + '/connections', {
+      executorId: client.executorId, projectPath,
+    });
+    const query = '?connectionId=' + encodeURIComponent(connection.id);
+    const status = () => fixture.client.get<PullRequestTriggerResponse>(triggers + query);
+    const list = () => fixture.client.get<PullRequestBrowserList>(browser + '/list' + query);
+    const runs = () => fixture.client.get<WorkflowRunsResponse>(workflows + '/runs?origin=pullRequest');
+    const scan = async () => {
+      const before = (await list()).connection.scan.scannedAt;
+      await fixture.client.post(browser + '/scan', { connectionId: connection.id });
+      return waitFor(list, snapshot => snapshot.connection.scan.status === 'ok'
+        && snapshot.connection.scan.scannedAt !== before);
+    };
+    await scan();
+    const definitionId = crypto.randomUUID();
+    const name = 'Synthetic replacement trigger';
+    const first = await publishTriggerWorkflow(client, definitionId, name, 'synthetic first save');
+    expect(first.revision).toBe(1);
+    const initialConfig = triggerConfig(connection.id, client.executorId, projectPath, definitionId, first.revision);
+    const initialPreview = await client.post<PullRequestTriggerPreviewResponse>(triggers + '/preview', initialConfig);
+    const { trigger: enrolled } = await client.post<PullRequestTriggerResponse>(triggers + '/enable', {
+      config: initialConfig, configDigest: initialPreview.configDigest,
+    });
+    if (!enrolled) throw new Error('Missing approved trigger');
+    await waitFor(status, response => response.trigger?.baselineEstablished === true);
+    const { trigger: paused } = await client.post<PullRequestTriggerResponse>(triggers + '/pause', {
+      triggerId: enrolled.id, expectedGeneration: enrolled.generation,
+    });
+    if (!paused || paused.enabled) throw new Error('Missing paused trigger');
+    expect(paused).toMatchObject({ enabled: false, generation: enrolled.generation, config: initialConfig });
+
+    const second = await publishTriggerWorkflow(client, definitionId, name, 'synthetic reviewed save', first.revision);
+    expect(second).toMatchObject({ definitionId, revision: 2 });
+    const reviewedConfig = triggerConfig(connection.id, client.executorId, projectPath, definitionId, second.revision);
+    const reviewedPreview = await client.post<PullRequestTriggerPreviewResponse>(triggers + '/preview', reviewedConfig);
+    const third = await publishTriggerWorkflow(client, definitionId, name, 'synthetic reviewed save', second.revision);
+    expect(third).toMatchObject({ definitionId, revision: 3 });
+    expect(third.bundleDigest).toBe(second.bundleDigest);
+    expect(third.bundleDigest).not.toBe(first.bundleDigest);
+    expect(await rejectionOf(client.post(triggers + '/enable', {
+      config: reviewedConfig, configDigest: reviewedPreview.configDigest,
+      expectedGeneration: paused.generation,
+    }))).toMatchObject({ status: 409, body: { errorCode: 'WORKFLOW_CONFLICT' } });
+    expect((await status()).trigger).toMatchObject({
+      id: paused.id, enabled: false, generation: paused.generation, config: initialConfig,
+      remainingFirings: paused.remainingFirings,
+    });
+    expect((await runs()).runs).toEqual([]);
+
+    const latestConfig = triggerConfig(connection.id, client.executorId, projectPath, definitionId, third.revision);
+    const latestPreview = await client.post<PullRequestTriggerPreviewResponse>(triggers + '/preview', latestConfig);
+    expect(latestPreview.preview.bundleDigest).toBe(third.bundleDigest);
+    const { trigger: updated } = await client.post<PullRequestTriggerResponse>(triggers + '/enable', {
+      config: latestConfig, configDigest: latestPreview.configDigest,
+      expectedGeneration: paused.generation,
+    });
+    expect(updated).toMatchObject({
+      id: paused.id, enabled: true, generation: paused.generation + 1, config: latestConfig,
+    });
+    if (!updated) throw new Error('Missing updated trigger');
+    await waitFor(status, response => response.trigger?.baselineEstablished === true);
+    const { trigger: pausedAgain } = await client.post<PullRequestTriggerResponse>(triggers + '/pause', {
+      triggerId: updated.id, expectedGeneration: updated.generation,
+    });
+    if (!pausedAgain || pausedAgain.enabled) throw new Error('Missing paused replacement');
+    expect(pausedAgain).toMatchObject({ enabled: false, generation: updated.generation, config: latestConfig });
+
+    const otherDefinitionId = crypto.randomUUID();
+    const otherName = 'Synthetic other replacement trigger';
+    const otherFirst = await publishTriggerWorkflow(client, otherDefinitionId, otherName, 'synthetic other save');
+    const otherConfig = triggerConfig(connection.id, client.executorId, projectPath, otherDefinitionId, otherFirst.revision);
+    const otherPreview = await client.post<PullRequestTriggerPreviewResponse>(triggers + '/preview', otherConfig);
+    const otherSecond = await publishTriggerWorkflow(client, otherDefinitionId, otherName, 'synthetic other save', otherFirst.revision);
+    expect(otherSecond.revision).toBe(2);
+    expect(otherSecond.bundleDigest).toBe(otherFirst.bundleDigest);
+    expect(await rejectionOf(client.post(triggers + '/enable', {
+      config: otherConfig, configDigest: otherPreview.configDigest,
+      expectedGeneration: pausedAgain.generation,
+    }))).toMatchObject({ status: 409, body: { errorCode: 'WORKFLOW_CONFLICT' } });
+    expect((await status()).trigger).toMatchObject({
+      id: pausedAgain.id, enabled: false, generation: pausedAgain.generation, config: latestConfig,
+    });
+    expect((await runs()).runs).toEqual([]);
+
+    const otherLatestConfig = triggerConfig(connection.id, client.executorId, projectPath, otherDefinitionId, otherSecond.revision);
+    const otherLatestPreview = await client.post<PullRequestTriggerPreviewResponse>(triggers + '/preview', otherLatestConfig);
+    const { trigger: switched } = await client.post<PullRequestTriggerResponse>(triggers + '/enable', {
+      config: otherLatestConfig, configDigest: otherLatestPreview.configDigest,
+      expectedGeneration: pausedAgain.generation,
+    });
+    expect(switched).toMatchObject({
+      id: pausedAgain.id, enabled: true, generation: pausedAgain.generation + 1, config: otherLatestConfig,
+    });
+    await waitFor(status, response => response.trigger?.baselineEstablished === true);
+  }, fixtureOptions);
+}, 100_000);
+
+test('allows initial trigger enrollment to deliberately pin an earlier saved revision', async () => {
+  await withIntegrationFixture('pull-request-workflow-earlier-enrollment', async fixture => {
+    const { client, executionDirs } = fixture;
+    const projectPath = executionDirs.project;
+    await initializeFixtureRepository(projectPath);
+    await writeFile(join(projectPath, 'gh-fixture.json'), JSON.stringify({
+      label: 'synthetic-earlier', pulls: [{ number: 7, headRefOid: head, isDraft: true }],
+    }));
+    const { connection } = await client.post<PullRequestConnectionResponse>(browser + '/connections', {
+      executorId: client.executorId, projectPath,
+    });
+    const query = '?connectionId=' + encodeURIComponent(connection.id);
+    const status = () => fixture.client.get<PullRequestTriggerResponse>(triggers + query);
+    const definitionId = crypto.randomUUID();
+    const name = 'Synthetic earlier enrollment';
+    const first = await publishTriggerWorkflow(client, definitionId, name, 'synthetic first save');
+    const second = await publishTriggerWorkflow(client, definitionId, name, 'synthetic second save', first.revision);
+    expect(second.revision).toBe(2);
+    const earlierConfig = triggerConfig(connection.id, client.executorId, projectPath, definitionId, first.revision);
+    const preview = await client.post<PullRequestTriggerPreviewResponse>(triggers + '/preview', earlierConfig);
+    expect(preview.preview.bundleDigest).toBe(first.bundleDigest);
+    const { trigger } = await client.post<PullRequestTriggerResponse>(triggers + '/enable', {
+      config: earlierConfig, configDigest: preview.configDigest,
+    });
+    expect(trigger).toMatchObject({
+      enabled: true, generation: 1, config: { definitionId, revision: first.revision },
+    });
+    await waitFor(status, response => response.trigger?.baselineEstablished === true);
+  }, fixtureOptions);
+}, 100_000);

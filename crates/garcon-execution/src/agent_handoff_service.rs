@@ -40,7 +40,7 @@ use garcon_js::{OptionalNullable, json};
 use garcon_ledger::{
     contracts::{LedgerAgentSwitchDetail, LedgerRowData, TranscriptViewId, transcript_view_id},
     errors::{LedgerError, transcript_failure_metadata},
-    projection::frozen_conversation_drafts,
+    projection::FrozenConversationDrafts,
     service::TranscriptLedgerService,
     store::{
         InitializeViewInput, LedgerAdmissionError, LedgerKey, LedgerPin, ProspectReservationError,

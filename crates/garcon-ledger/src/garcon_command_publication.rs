@@ -1,13 +1,13 @@
 use garcon_base::errors::NamedError;
 use garcon_contract::{
     chat_id::ChatId,
-    chat_types::ChatMessage,
+    chat_types::{ChatMessage, is_reserved_script_evidence},
     garcon_command_rejection::{GarconCommandIssue, garcon_command_rejection_notice},
     garcon_commands::{
         GarconCommandTransform, GarconEdgeCommand, INTER_AGENT_MESSAGE_NOTICE_TITLE,
         extract_garcon_commands,
     },
-    script_frame::{ScriptFrameError, extract_script},
+    script_frame::{ScriptFrameError, ScriptKind, ScriptSource, extract_script},
 };
 use garcon_interface::producer::AgentProducedRow;
 use garcon_js::json::Opaque;
@@ -31,13 +31,17 @@ pub struct ProducerPublication {
 
 struct PendingScript {
     index: usize,
+    invocation_id: String,
     source: Result<String, ScriptFrameError>,
+    kind: ScriptKind,
 }
 
 pub struct CommittedScript<'a> {
     pub request_ordinal: u64,
+    pub invocation_id: &'a str,
     pub at: &'a str,
     pub source: Result<&'a str, ScriptFrameError>,
+    pub kind: ScriptKind,
 }
 
 pub struct CommittedLegacyCommand<'a> {
@@ -77,8 +81,10 @@ impl ProducerPublication {
                     .ok_or_else(|| missing_evidence("Committed script notice is missing"))?;
                 Ok(CommittedScript {
                     request_ordinal: row.ordinal,
+                    invocation_id: &item.invocation_id,
                     at: &row.at,
                     source: item.source.as_deref().map_err(|error| *error),
+                    kind: item.kind,
                 })
             })
             .collect()
@@ -109,18 +115,33 @@ pub struct PendingGarconCommandRejection {
 pub fn canonicalize_garcon_producer_rows(
     rows: Vec<AgentProducedRow>,
 ) -> LedgerResult<ProducerPublication> {
-    canonicalize(rows, false)
+    canonicalize_garcon_producer_rows_with_ids(rows, || uuid::Uuid::new_v4().to_string())
+}
+
+pub fn canonicalize_garcon_producer_rows_with_ids(
+    rows: Vec<AgentProducedRow>,
+    mut new_id: impl FnMut() -> String,
+) -> LedgerResult<ProducerPublication> {
+    canonicalize(rows, false, &mut new_id)
 }
 
 pub fn canonicalize_managed_producer_rows(
     rows: Vec<AgentProducedRow>,
 ) -> LedgerResult<ProducerPublication> {
-    canonicalize(rows, true)
+    canonicalize_managed_producer_rows_with_ids(rows, || uuid::Uuid::new_v4().to_string())
+}
+
+pub fn canonicalize_managed_producer_rows_with_ids(
+    rows: Vec<AgentProducedRow>,
+    mut new_id: impl FnMut() -> String,
+) -> LedgerResult<ProducerPublication> {
+    canonicalize(rows, true, &mut new_id)
 }
 
 fn canonicalize(
     rows: Vec<AgentProducedRow>,
     accepts_workflow_signals: bool,
+    new_id: &mut dyn FnMut() -> String,
 ) -> LedgerResult<ProducerPublication> {
     let mut publication = ProducerPublication {
         drafts: Vec::with_capacity(rows.len()),
@@ -135,6 +156,12 @@ fn canonicalize(
         provider_meta,
     } in rows
     {
+        if is_reserved_script_evidence(&message) {
+            return Err(missing_evidence(
+                "Provider rows cannot contain reserved Garcon Script evidence",
+            )
+            .into());
+        }
         let at = message_timestamp(&message).to_owned();
         if let ChatMessage::Assistant(assistant) = &message
             && let Some(frame) = extract_script(assistant)
@@ -150,11 +177,28 @@ fn canonicalize(
                     provider_meta,
                 });
             }
+            let invocation_id = new_id();
+            let kind = if accepts_workflow_signals {
+                ScriptKind::Signal
+            } else {
+                ScriptKind::Ordinary
+            };
+            let source = match frame.source {
+                Ok(code) => ScriptSource::Code(code.to_owned()),
+                Err(error) => ScriptSource::rejected(error),
+            };
             publication.scripts.push(PendingScript {
                 index: publication.drafts.len(),
-                source: frame.source.map(str::to_owned),
+                invocation_id: invocation_id.clone(),
+                source: match frame.source {
+                    Ok(code) => Ok(code.to_owned()),
+                    Err(error) => Err(error),
+                },
+                kind,
             });
-            publication.drafts.push(script_request_notice(&at));
+            publication
+                .drafts
+                .push(script_request_notice(&at, &invocation_id, &source, kind));
             continue;
         }
         canonicalize_message(&mut publication, message, provider_meta)?;
@@ -351,5 +395,6 @@ pub(crate) fn message_timestamp(message: &ChatMessage) -> &str {
         PermissionExpired(value) => &value.timestamp,
         Compaction(value) => &value.timestamp,
         AgentSwitch(value) => &value.timestamp,
+        GarconScriptUpdate(value) => &value.timestamp,
     }
 }

@@ -155,6 +155,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) parents: Rc<ChatParentMutationService>,
     pub(crate) preamble_selection: Rc<ChatPreambleSelectionService>,
     pub(crate) script_permissions: Rc<crate::script_permissions::ScriptPermissionService>,
+    pub(crate) script_activities: Rc<garcon_chats::script_activities::ScriptActivityStore>,
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
@@ -435,6 +436,14 @@ pub(crate) async fn start_chat_surface(
         on_selection_committed: super::preamble_changes::publish_partial(&wiring),
         clock: clock.clone(),
     });
+    let script_activities = garcon_chats::script_activities::ScriptActivityStore::new(Rc::new({
+        let wiring = Rc::downgrade(&wiring);
+        move |chat| {
+            if let Some(wiring) = wiring.upgrade() {
+                wiring.notify_chat_script_permissions_invalidated(chat);
+            }
+        }
+    }));
     let script_permissions = crate::script_permissions::ScriptPermissionService::new(
         crate::script_permissions::ScriptPermissionServiceDeps {
             chats: chats.clone(),
@@ -445,6 +454,7 @@ pub(crate) async fn start_chat_surface(
             wiring: &wiring,
             chat_lock: opened.chat_mutation_lock.clone(),
             clock: clock.clone(),
+            activities: script_activities.clone(),
         },
     );
     let checkpoint_chats = Rc::new(garcon_base::reference_retention::ReferenceWrites::default());
@@ -576,6 +586,7 @@ pub(crate) async fn start_chat_surface(
         parents,
         preamble_selection,
         script_permissions,
+        script_activities,
         chats,
         ownership: opened.ownership,
         ledger,
@@ -631,6 +642,7 @@ impl StartedChatSurface {
                 providers,
                 preambles: self.preambles.clone(),
                 script_approvals: self.script_permissions.broker.clone(),
+                script_activities: self.script_activities.clone(),
                 script_search: self.search.index.clone(),
                 services: self.script_services.clone(),
                 forks: self.fork_handoff.fork.clone(),

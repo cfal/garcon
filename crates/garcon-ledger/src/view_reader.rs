@@ -25,7 +25,9 @@ use crate::{
     codec::StoredLedgerRow,
     contracts::{TranscriptView, TranscriptViewId},
     errors::LedgerError,
-    presentation::{ledger_row_to_message, ledger_rows_to_transcript_messages},
+    presentation::{
+        PresentationAudience, ledger_row_to_message_for, ledger_rows_to_transcript_messages_for,
+    },
     sqlite_operations::LedgerResult,
     store::{
         LedgerAdmissionError, LedgerKey, LedgerKeyError, LedgerPin, PinAcquireError,
@@ -173,6 +175,26 @@ impl TranscriptViewReader {
         expected_view_id: Option<&str>,
         signal: Option<TranscriptReadSignal<'_>>,
     ) -> HistoryReadResult<TranscriptPage> {
+        self.page_with_audience(
+            chat_id,
+            limit,
+            before_ordinal,
+            expected_view_id,
+            signal,
+            PresentationAudience::Redacted,
+        )
+        .await
+    }
+
+    pub async fn page_with_audience(
+        &self,
+        chat_id: &str,
+        limit: u64,
+        before_ordinal: Option<u64>,
+        expected_view_id: Option<&str>,
+        signal: Option<TranscriptReadSignal<'_>>,
+        audience: PresentationAudience,
+    ) -> HistoryReadResult<TranscriptPage> {
         if !(1..=1000).contains(&limit) {
             return Err(type_error(
                 "Transcript page limit must be between 1 and 1000",
@@ -194,8 +216,14 @@ impl TranscriptViewReader {
         }
         let pin = self.pin_current_view(&key, &view.view_id, signal).await?;
         check_signal(signal).map_err(TranscriptHistoryReadError::Cancelled)?;
-        self.store
-            .read_pinned_transcript_page(&key, &pin, &view.view_id, limit, before_ordinal)
+        self.store.read_pinned_transcript_page_for(
+            &key,
+            &pin,
+            &view.view_id,
+            limit,
+            before_ordinal,
+            audience,
+        )
     }
 
     pub async fn replay(
@@ -205,6 +233,26 @@ impl TranscriptViewReader {
         after_ordinal: u64,
         through_ordinal: Option<u64>,
         signal: Option<TranscriptReadSignal<'_>>,
+    ) -> LedgerResult<TranscriptReplayResult> {
+        self.replay_with_audience(
+            chat_id,
+            view_id,
+            after_ordinal,
+            through_ordinal,
+            signal,
+            PresentationAudience::Redacted,
+        )
+        .await
+    }
+
+    pub async fn replay_with_audience(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        after_ordinal: u64,
+        through_ordinal: Option<u64>,
+        signal: Option<TranscriptReadSignal<'_>>,
+        audience: PresentationAudience,
     ) -> LedgerResult<TranscriptReplayResult> {
         let result = async {
             check_signal(signal)?;
@@ -249,7 +297,7 @@ impl TranscriptViewReader {
                     transcript_view_id: view_id.to_string(),
                     first_ordinal: Number((after + 1) as f64),
                     last_ordinal: Number(next as f64),
-                    messages: ledger_rows_to_transcript_messages(chat_id, &rows),
+                    messages: ledger_rows_to_transcript_messages_for(chat_id, &rows, audience),
                 },
                 next_after_ordinal: Number(next as f64),
                 through_ordinal: Number(through as f64),
@@ -264,6 +312,16 @@ impl TranscriptViewReader {
         &self,
         request: &TranscriptAnchorRequest,
         caller: Option<TranscriptReadSignal<'_>>,
+    ) -> HistoryReadResult<TranscriptAnchorRead> {
+        self.anchor_page_with_audience(request, caller, PresentationAudience::Redacted)
+            .await
+    }
+
+    pub async fn anchor_page_with_audience(
+        &self,
+        request: &TranscriptAnchorRequest,
+        caller: Option<TranscriptReadSignal<'_>>,
+        audience: PresentationAudience,
     ) -> HistoryReadResult<TranscriptAnchorRead> {
         let read = self.shutdown.begin(caller);
         let abort_reason = || read.reason(caller);
@@ -337,7 +395,7 @@ impl TranscriptViewReader {
         let mut steps = EventLoopSteps::new("anchor-window-projection");
         let mut messages = Vec::new();
         for row in rows {
-            if let Some(message) = ledger_row_to_message(chat_id, &row) {
+            if let Some(message) = ledger_row_to_message_for(chat_id, &row, audience) {
                 messages.push(TranscriptMessage {
                     ordinal: Number(row.ordinal as f64),
                     message,
@@ -501,6 +559,25 @@ impl TranscriptLedgerStore {
         limit: u64,
         before: Option<u64>,
     ) -> HistoryReadResult<TranscriptPage> {
+        self.read_pinned_transcript_page_for(
+            key,
+            pin,
+            expected_view_id,
+            limit,
+            before,
+            PresentationAudience::Redacted,
+        )
+    }
+
+    pub fn read_pinned_transcript_page_for(
+        &self,
+        key: &LedgerKey,
+        pin: &LedgerPin,
+        expected_view_id: &TranscriptViewId,
+        limit: u64,
+        before: Option<u64>,
+        audience: PresentationAudience,
+    ) -> HistoryReadResult<TranscriptPage> {
         let chat_id = key.chat_id();
         let current = self.current_view_for_pin(key, pin)?.ok_or_else(|| {
             LedgerError::ViewNotInitialized {
@@ -511,7 +588,7 @@ impl TranscriptLedgerStore {
         let high = self.read_watermark(chat_id)?.ordinal;
         let before = before.map_or(high + 1, |ordinal| ordinal.min(high + 1));
         let raw = self.page(chat_id, expected_view_id, limit, Some(before))?;
-        let messages = ledger_rows_to_transcript_messages(chat_id, &raw.rows);
+        let messages = ledger_rows_to_transcript_messages_for(chat_id, &raw.rows, audience);
         Ok(TranscriptPage {
             transcript_view_id: expected_view_id.to_string(),
             page_oldest_ordinal: messages.first().map_or(0, |entry| entry.ordinal.0 as u64),

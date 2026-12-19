@@ -5,6 +5,10 @@ use garcon_js::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::script_result::{
+    ScriptResultContent, ScriptResultStatus, parse_script_result_content, parse_script_tool_id,
+};
+
 pub struct ToolTextPart<'a> {
     pub text: &'a str,
     pub raw: &'a Map<String, Value>,
@@ -97,6 +101,49 @@ impl ToolResultMessage {
         let is_error = data.get("isError").is_some_and(is_truthy);
         Self::new(timestamp, tool_id, content, is_error, primary_text_items)
     }
+
+    pub fn parse_from_data(data: &Map<String, Value>) -> Option<Self> {
+        let message = Self::from_data(data);
+        if is_reserved_script_result_content(message.content.as_value()) {
+            parse_script_tool_id(&message.tool_id)?;
+            let content = parse_script_result_content(message.content.as_value())?;
+            let is_error = data.get("isError").and_then(Value::as_bool)?;
+            if is_error != (content.status == ScriptResultStatus::Error) {
+                return None;
+            }
+        }
+        Some(message)
+    }
+
+    pub fn script_result(
+        timestamp: String,
+        tool_id: String,
+        content: &ScriptResultContent,
+    ) -> Option<Self> {
+        let value = serde_json::to_value(content).ok()?;
+        let is_error = content.status == ScriptResultStatus::Error;
+        let content = Opaque::from_ref(&value);
+        let mut message = Self::new(timestamp, tool_id, content, is_error, None);
+        message.content = Opaque::from_value(value);
+        Some(message)
+    }
+
+    pub fn script_result_content(&self) -> Option<ScriptResultContent> {
+        let value = self.content.as_value();
+        if !is_reserved_script_result_content(value) {
+            return None;
+        }
+        let content = parse_script_result_content(value)?;
+        (self.is_error == (content.status == ScriptResultStatus::Error)).then_some(content)
+    }
+}
+
+pub fn is_reserved_script_result_content(content: &Value) -> bool {
+    content
+        .as_object()
+        .and_then(|object| object.get("type"))
+        .and_then(Value::as_str)
+        == Some("garcon-script-result")
 }
 
 fn parse_primary_text_items(
@@ -164,5 +211,60 @@ mod tests {
             serde_json::to_string(&message).unwrap(),
             r#"{"timestamp":"time","toolId":"tool","content":1e+21,"isError":true,"type":"tool-result"}"#,
         );
+    }
+
+    #[test]
+    fn script_result_requires_a_script_tool_id_and_exact_is_error() {
+        let view = "41a9eae5-d032-4acd-97d9-411408afc8ae";
+        let tool_id = format!("garcon-script:{view}");
+        let ok = json!({
+            "type": "garcon-script-result",
+            "requestViewId": view,
+            "requestOrdinal": 2,
+            "status": "ok",
+            "returnKind": "historical",
+            "effectCount": 0,
+        });
+        let error = json!({
+            "type": "garcon-script-result",
+            "requestViewId": view,
+            "requestOrdinal": 2,
+            "status": "error",
+            "returnKind": "silent",
+            "effectCount": 0,
+            "code": "SYNTAX",
+        });
+        let parse = |tool_id: &str, content: &Value, is_error: Value| {
+            let mut data = json!({
+                "timestamp": "time",
+                "toolId": tool_id,
+                "content": content,
+                "isError": is_error,
+            });
+            if is_error.is_null() {
+                data.as_object_mut().unwrap().remove("isError");
+            }
+            ToolResultMessage::parse_from_data(data.as_object().unwrap())
+        };
+        assert!(parse(&tool_id, &ok, json!(false)).is_some());
+        assert!(parse(&tool_id, &error, json!(true)).is_some());
+        for (id, content, is_error) in [
+            ("tool-1", &ok, json!(false)),
+            ("garcon-script:", &ok, json!(false)),
+            ("garcon-script:bad id", &ok, json!(false)),
+            (&tool_id, &ok, json!(true)),
+            (&tool_id, &ok, json!(null)),
+            (&tool_id, &ok, json!("false")),
+            (&tool_id, &ok, json!(0)),
+            (&tool_id, &error, json!(false)),
+            (&tool_id, &error, json!(null)),
+            (&tool_id, &error, json!("true")),
+            (&tool_id, &error, json!(1)),
+        ] {
+            assert!(
+                parse(id, content, is_error.clone()).is_none(),
+                "{id} {content} {is_error}"
+            );
+        }
     }
 }

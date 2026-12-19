@@ -12,6 +12,7 @@ import { garconCommandResultContent, parseGarconCommandResult, type AgentCommand
 import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { FakeOpenAiServer } from '../../support/fake-openai-server.js';
+import { workspacePolicyRequest } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 import { INTEGRATION_OPENAI_API_KEY } from '../../support/openai-test-contract.js';
@@ -104,17 +105,17 @@ describe('assistant start and schedule commands', () => {
       await waitForAssistantTerminal(fixture, legacy.chatId, `echo:${garconCommandResultContent(created)}`, legacy.cursor);
       expect(await scheduledIds()).toEqual([created.scheduleId]);
 
-      const { masterEnabled, scriptPolicyConfigured, ...policy } =
-        await client.get<WorkspaceScriptPolicySnapshot>(path);
-      expect(masterEnabled).toBe(true);
-      expect(scriptPolicyConfigured).toBe(false);
+      const snapshot = await client.get<WorkspaceScriptPolicySnapshot>(path);
+      expect(snapshot.masterEnabled).toBe(true);
+      expect(snapshot.scriptPolicyConfigured).toBe(false);
+      const policy = workspacePolicyRequest(snapshot);
       expect(policy.scriptsEnabled).toBe(false);
       expect(policy.scriptDefaults.write_tickets).toBe('deny');
       const saved = await client.put<WorkspaceScriptPolicySnapshot>(path, {
         ...policy, configureScriptPolicy: true,
       });
-      expect(saved).toEqual({ ...policy, masterEnabled, scriptPolicyConfigured: true, policyRevision: saved.policyRevision });
-      expect(saved.policyRevision).not.toBe(policy.policyRevision);
+      expect(saved).toEqual({ ...snapshot, scriptPolicyConfigured: true, policyRevision: saved.policyRevision });
+      expect(saved.policyRevision).not.toBe(snapshot.policyRevision);
       expect(await client.get<WorkspaceScriptPolicySnapshot>(path)).toEqual(saved);
 
       await expectChatIdReply(await dispatch('Synthetic Chat ID after exact save', chatIdTag));
@@ -151,11 +152,11 @@ describe('assistant start and schedule commands', () => {
         const agent = directAgents.openAi;
         const target = await client.createOpenAiProvider(alternate.baseUrl);
         const workspacePath = '/api/v1/script-permissions/workspace';
-        const { masterEnabled, scriptPolicyConfigured, ...policy } = await client.get<WorkspaceScriptPolicySnapshot>(workspacePath);
-        expect(masterEnabled).toBe(true);
-        expect(scriptPolicyConfigured).toBe(false);
+        const snapshot = await client.get<WorkspaceScriptPolicySnapshot>(workspacePath);
+        expect(snapshot.masterEnabled).toBe(true);
+        expect(snapshot.scriptPolicyConfigured).toBe(false);
         const saved = await client.put<WorkspaceScriptPolicySnapshot>(workspacePath, {
-          ...policy, configureScriptPolicy: true,
+          ...workspacePolicyRequest(snapshot), configureScriptPolicy: true,
         });
         expect(saved).toMatchObject({ scriptPolicyConfigured: true, scriptsEnabled: false });
 

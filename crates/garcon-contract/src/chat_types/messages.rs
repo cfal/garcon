@@ -23,6 +23,10 @@ use crate::command_output::{
     CommandOutcome, CommandOutputContext, command_outcome_text, is_command_output_data,
     parse_command_outcome, parse_command_output_context,
 };
+use crate::script_result::{
+    ScriptResultStatus, ScriptUpdateKind, parse_count, parse_ordinal, parse_script_tool_id,
+    parse_status, parse_token,
+};
 use crate::tool_result_message::ToolResultMessage;
 use crate::transcript_notice_details::{TranscriptNoticeDetail, parse_transcript_notice_detail};
 use crate::user_message_presentation::{UserMessagePresentation, parse_user_message_presentation};
@@ -152,6 +156,18 @@ message_structs! {
         #[serde(skip_serializing_if = "Option::is_none")]
         to_executor_id: Option<String>,
     }
+    GarconScriptUpdateMessage("garcon-script-update") {
+        timestamp: String,
+        tool_id: String,
+        update_id: String,
+        kind: ScriptUpdateKind,
+        status: ScriptResultStatus,
+        count: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+        request_view_id: String,
+        request_ordinal: u64,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -226,10 +242,33 @@ pub enum ChatMessage {
     PermissionExpired(PermissionExpiredMessage),
     Compaction(CompactionMessage),
     AgentSwitch(AgentSwitchMessage),
+    GarconScriptUpdate(GarconScriptUpdateMessage),
 }
 
 pub fn is_tool_use_message(message: &ChatMessage) -> bool {
     matches!(message, ChatMessage::ToolUse(_))
+}
+
+pub fn is_reserved_script_tool_use(tool: &ToolUseChatMessage) -> bool {
+    matches!(tool, ToolUseChatMessage::GarconScript { .. })
+        || tool.tool_id().starts_with("garcon-script:")
+}
+
+pub fn is_reserved_script_evidence(message: &ChatMessage) -> bool {
+    match message {
+        ChatMessage::ToolUse(tool) => is_reserved_script_tool_use(tool),
+        ChatMessage::GarconScriptUpdate(_) => true,
+        ChatMessage::ToolResult(result) => {
+            result.tool_id.starts_with("garcon-script:")
+                || crate::tool_result_message::is_reserved_script_result_content(
+                    result.content.as_value(),
+                )
+        }
+        ChatMessage::PermissionRequest(request) => {
+            is_reserved_script_tool_use(&request.requested_tool)
+        }
+        _ => false,
+    }
 }
 
 fn durable_cli_presentation_wire(value: &Value) -> Opaque {
@@ -313,7 +352,12 @@ pub fn parse_chat_message(data: &Value) -> Result<Option<ChatMessage>, InvalidAs
             timestamp: timestamp(),
             content: content(),
         }),
-        Some("tool-result") => Message::ToolResult(ToolResultMessage::from_data(raw)),
+        Some("tool-result") => {
+            let Some(result) = ToolResultMessage::parse_from_data(raw) else {
+                return Ok(None);
+            };
+            Message::ToolResult(result)
+        }
         Some(ErrorMessage::TYPE) => Message::Error(ErrorMessage {
             timestamp: timestamp(),
             content: content(),
@@ -401,6 +445,60 @@ pub fn parse_chat_message(data: &Value) -> Result<Option<ChatMessage>, InvalidAs
             from_executor_id: as_optional_string(&data["fromExecutorId"]).map(str::to_owned),
             to_executor_id: as_optional_string(&data["toExecutorId"]).map(str::to_owned),
         }),
+        Some(GarconScriptUpdateMessage::TYPE) => {
+            let parsed = (|| -> Option<GarconScriptUpdateMessage> {
+                let timestamp = raw.get("timestamp")?.as_str()?.to_owned();
+                let tool_id = raw.get("toolId")?.as_str()?.to_owned();
+                parse_script_tool_id(&tool_id)?;
+                let update_id = parse_token(raw.get("updateId")?)?;
+                let kind = ScriptUpdateKind::parse(raw.get("kind")?.as_str()?)?;
+                let status = parse_status(raw.get("status")?)?;
+                let count = parse_count(raw.get("count")?)?;
+                let code = match raw.get("code") {
+                    None => None,
+                    Some(value) => Some(parse_token(value)?),
+                };
+                let request_view_id = raw
+                    .get("requestViewId")?
+                    .as_str()
+                    .filter(|value| crate::garcon_command_results::is_command_uuid(value))?
+                    .to_owned();
+                let request_ordinal = parse_ordinal(raw.get("requestOrdinal")?)?;
+                if raw.keys().any(|key| {
+                    !matches!(
+                        key.as_str(),
+                        "type"
+                            | "timestamp"
+                            | "toolId"
+                            | "updateId"
+                            | "kind"
+                            | "status"
+                            | "count"
+                            | "code"
+                            | "requestViewId"
+                            | "requestOrdinal"
+                    )
+                }) || status == ScriptResultStatus::Ok && code.is_some()
+                {
+                    return None;
+                }
+                Some(GarconScriptUpdateMessage {
+                    timestamp,
+                    tool_id,
+                    update_id,
+                    kind,
+                    status,
+                    count,
+                    code,
+                    request_view_id,
+                    request_ordinal,
+                })
+            })();
+            let Some(update) = parsed else {
+                return Ok(None);
+            };
+            Message::GarconScriptUpdate(update)
+        }
         _ => return Ok(None),
     }))
 }
@@ -432,5 +530,128 @@ fn json_truthy(value: &Value) -> bool {
         Value::String(value) => !value.is_empty(),
         Value::Number(_) => as_number(value).is_some_and(|value| value != 0.0 && !value.is_nan()),
         Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn parsed(value: Value) -> ChatMessage {
+        parse_chat_message(&value).unwrap().unwrap()
+    }
+
+    #[test]
+    fn reserved_script_evidence_covers_tool_ids_and_nested_permission_tools() {
+        let view = "41a9eae5-d032-4acd-97d9-411408afc8ae";
+        let reserved_tool_id = format!("garcon-script:{view}");
+        let mut reserved: Vec<ChatMessage> = [
+            json!({
+                "type": "garcon-script-tool-use",
+                "timestamp": "t",
+                "toolId": reserved_tool_id,
+                "source": {"code": "return 1"},
+                "kind": "ordinary",
+            }),
+            json!({
+                "type": "bash-tool-use",
+                "timestamp": "t",
+                "toolId": reserved_tool_id,
+                "command": "true",
+            }),
+            json!({
+                "type": "tool-result",
+                "timestamp": "t",
+                "toolId": reserved_tool_id,
+                "content": "result",
+                "isError": false,
+            }),
+            json!({
+                "type": "permission-request",
+                "timestamp": "t",
+                "permissionOccurrenceId": "occurrence",
+                "requestedTool": {
+                    "type": "garcon-script-tool-use",
+                    "timestamp": "t",
+                    "toolId": reserved_tool_id,
+                    "source": {"code": "return 1"},
+                    "kind": "ordinary",
+                },
+            }),
+            json!({
+                "type": "permission-request",
+                "timestamp": "t",
+                "permissionOccurrenceId": "occurrence",
+                "requestedTool": {
+                    "type": "bash-tool-use",
+                    "timestamp": "t",
+                    "toolId": reserved_tool_id,
+                    "command": "true",
+                },
+            }),
+            json!({
+                "type": "garcon-script-update",
+                "timestamp": "t",
+                "toolId": reserved_tool_id,
+                "updateId": "child:0",
+                "kind": "child",
+                "status": "ok",
+                "count": 1,
+                "requestViewId": view,
+                "requestOrdinal": 2,
+            }),
+        ]
+        .into_iter()
+        .map(parsed)
+        .collect();
+        reserved.push(ChatMessage::ToolResult(ToolResultMessage::new(
+            "t".into(),
+            "ordinary-tool".into(),
+            Opaque::from_value(json!({
+                "type": "garcon-script-result",
+                "requestViewId": view,
+                "requestOrdinal": 2,
+                "status": "ok",
+                "returnKind": "silent",
+                "effectCount": 0,
+            })),
+            false,
+            None,
+        )));
+        for message in reserved {
+            assert!(is_reserved_script_evidence(&message), "{message:?}");
+        }
+        for ordinary in [
+            json!({
+                "type": "bash-tool-use",
+                "timestamp": "t",
+                "toolId": "ordinary-tool",
+                "command": "true",
+            }),
+            json!({
+                "type": "tool-result",
+                "timestamp": "t",
+                "toolId": "ordinary-tool",
+                "content": "result",
+                "isError": false,
+            }),
+            json!({
+                "type": "permission-request",
+                "timestamp": "t",
+                "permissionOccurrenceId": "occurrence",
+                "requestedTool": {
+                    "type": "bash-tool-use",
+                    "timestamp": "t",
+                    "toolId": "ordinary-tool",
+                    "command": "true",
+                },
+            }),
+        ] {
+            assert!(
+                !is_reserved_script_evidence(&parsed(ordinary.clone())),
+                "{ordinary}"
+            );
+        }
     }
 }

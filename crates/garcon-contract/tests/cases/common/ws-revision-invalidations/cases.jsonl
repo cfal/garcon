@@ -119,3 +119,20 @@
 {"id":"isRevisionInvalidationType#32","fn":"isRevisionInvalidationType","args":[{}],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/ws-revision-invalidations.jsonl:7"}
 {"id":"isRevisionInvalidationType#33","fn":"isRevisionInvalidationType","args":[null],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/ws-revision-invalidations.jsonl:8"}
 {"id":"new PullRequestReviewsInvalidatedMessage#0","fn":"new PullRequestReviewsInvalidatedMessage","args":[2],"result":{"$":"instance","name":"PullRequestReviewsInvalidatedMessage","fields":{"revision":2,"type":"pull-request-reviews-invalidated"}},"origin":"rust/garcon-contract/tests/inputs/common/ws-revision-invalidations.jsonl:30"}
+{"id":"new WorkflowsInvalidatedMessage#0","fn":"new WorkflowsInvalidatedMessage","args":[5],"result":{"$":"instance","name":"WorkflowsInvalidatedMessage","fields":{"revision":5,"type":"workflows-invalidated"}},"origin":"test"}
+{"id":"new WorkflowsInvalidatedMessage#1","fn":"new WorkflowsInvalidatedMessage","args":[0],"result":{"$":"instance","name":"WorkflowsInvalidatedMessage","fields":{"revision":0,"type":"workflows-invalidated"}},"origin":"trap:zero@$.args[0]"}
+{"id":"parseRevisionInvalidation#83","fn":"parseRevisionInvalidation","args":[{"type":"workflows-invalidated","revision":0}],"result":{"$":"instance","name":"WorkflowsInvalidatedMessage","fields":{"revision":0,"type":"workflows-invalidated"}},"origin":"test"}
+{"id":"parseRevisionInvalidation#84","fn":"parseRevisionInvalidation","args":[{"type":"workflows-invalidated","revision":1}],"result":{"$":"instance","name":"WorkflowsInvalidatedMessage","fields":{"revision":1,"type":"workflows-invalidated"}},"origin":"test"}
+{"id":"parseRevisionInvalidation#85","fn":"parseRevisionInvalidation","args":[{"type":"workflows-invalidated","revision":9007199254740991}],"result":{"$":"instance","name":"WorkflowsInvalidatedMessage","fields":{"revision":9007199254740991,"type":"workflows-invalidated"}},"origin":"test"}
+{"id":"parseRevisionInvalidation#86","fn":"parseRevisionInvalidation","args":[{"type":"workflows-invalidated","revision":-1}],"result":null,"origin":"test"}
+{"id":"parseRevisionInvalidation#87","fn":"parseRevisionInvalidation","args":[{"type":"workflows-invalidated","revision":1.5}],"result":null,"origin":"test"}
+{"id":"parseRevisionInvalidation#88","fn":"parseRevisionInvalidation","args":[{"type":"workflows-invalidated","revision":"3"}],"result":null,"origin":"test"}
+{"id":"parseRevisionInvalidation#89","fn":"parseRevisionInvalidation","args":[{"type":"workflows-invalidated","revision":9007199254740992}],"result":null,"origin":"test"}
+{"id":"parseRevisionInvalidation#90","fn":"parseRevisionInvalidation","args":[{"type":"workflows-invalidated","revision":null}],"result":null,"origin":"test"}
+{"id":"parseRevisionInvalidation#91","fn":"parseRevisionInvalidation","args":[{"type":"workflows-invalidated"}],"result":null,"origin":"test"}
+{"id":"parseRevisionInvalidation#92","fn":"parseRevisionInvalidation","args":[{"type":"workflows-invalidated","revision":1,"body":"private"}],"result":null,"origin":"test"}
+{"id":"parseRevisionInvalidation#93","fn":"parseRevisionInvalidation","args":[{"type":"Workflows-invalidated","revision":1}],"result":null,"origin":"test"}
+{"id":"parseRevisionInvalidation#94","fn":"parseRevisionInvalidation","args":[{"type":"workflows-invalidated ","revision":1}],"result":null,"origin":"test"}
+{"id":"isRevisionInvalidationType#34","fn":"isRevisionInvalidationType","args":["workflows-invalidated"],"result":true,"origin":"test"}
+{"id":"isRevisionInvalidationType#35","fn":"isRevisionInvalidationType","args":["Workflows-invalidated"],"result":false,"origin":"test"}
+{"id":"isRevisionInvalidationType#36","fn":"isRevisionInvalidationType","args":["workflows-invalidated "],"result":false,"origin":"test"}

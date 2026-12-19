@@ -83,6 +83,44 @@ fn policy_errors_identify_the_denied_operation() {
 }
 
 #[test]
+fn preflight_reports_exact_denial_causes() {
+    use ScriptPermissionKey as Key;
+    use ScriptPermissionValue::{Allow, Ask, Deny};
+    use garcon_contract::script_permissions::ScriptRuleConstraint as Constraint;
+    let fixture = PolicyFixture::with_constraints(&[
+        (Key::ReadChat, Deny, Some(Constraint::WorkspaceDisabled)),
+        (Key::DeleteChat, Deny, Some(Constraint::ExecutorLimit)),
+        (Key::SendMessage, Ask, None),
+        (Key::StartChat, Allow, None),
+    ]);
+    let cause = |origin: &ScriptOrigin, rules: &[ScriptPermissionKey]| {
+        preflight_policy(&fixture.broker, origin, rules)
+            .unwrap_err()
+            .denial_cause()
+    };
+    assert_eq!(
+        cause(&fixture.origin, &[Key::ReadChat]),
+        Some(DenialCause::WorkspaceDisabled)
+    );
+    assert_eq!(
+        cause(&fixture.origin, &[Key::DeleteChat]),
+        Some(DenialCause::ExecutorLimit)
+    );
+    let mut unattended = fixture.origin.clone();
+    unattended.profile = ScriptTurnProfile::Unattended;
+    assert_eq!(
+        cause(&unattended, &[Key::SendMessage]),
+        Some(DenialCause::TurnProfile)
+    );
+    let mut emit_only = fixture.origin.clone();
+    emit_only.profile = ScriptTurnProfile::EmitOnly;
+    assert_eq!(
+        cause(&emit_only, &[Key::StartChat]),
+        Some(DenialCause::TurnProfile)
+    );
+}
+
+#[test]
 fn delete_can_be_requested_when_stop_is_denied() {
     use ScriptPermissionKey as Key;
     use ScriptPermissionValue::{Ask, Deny};
@@ -97,10 +135,10 @@ fn delete_can_be_requested_when_stop_is_denied() {
     let target = || ScriptChildTarget {
         chat_id: id("1796000000000002"),
     };
-    assert_eq!(
+    assert!(matches!(
         check(ScriptCall::StopChat(target())),
-        Err(ScriptPolicyError::PermissionDenied)
-    );
+        Err(ScriptPolicyError::PermissionDenied(_))
+    ));
     assert!(check(ScriptCall::DeleteChat(target())).is_ok());
 }
 
@@ -113,6 +151,20 @@ struct PolicyFixture {
 
 impl PolicyFixture {
     fn new(rules: &[(ScriptPermissionKey, ScriptPermissionValue)]) -> Self {
+        let constrained: Vec<_> = rules
+            .iter()
+            .map(|&(key, value)| (key, value, None))
+            .collect();
+        Self::with_constraints(&constrained)
+    }
+
+    fn with_constraints(
+        rules: &[(
+            ScriptPermissionKey,
+            ScriptPermissionValue,
+            Option<garcon_contract::script_permissions::ScriptRuleConstraint>,
+        )],
+    ) -> Self {
         let stamp = ScriptPolicyStamp {
             workspace_generation: "workspace-1".into(),
             executor_generation: "executor-1".into(),
@@ -120,19 +172,19 @@ impl PolicyFixture {
         };
         let effective: garcon_contract::script_permissions::EffectiveScriptPolicy = rules
             .iter()
-            .map(|&(key, value)| {
+            .map(|&(key, value, constraint)| {
                 (
                     key,
                     EffectiveScriptRule {
                         value,
                         global_value: value,
-                        constraint: None,
+                        constraint,
                     },
                 )
             })
             .collect();
         let notices = Rc::new(Cell::new(0));
-        let broker = ScriptApprovalBroker::new(
+        let broker = ScriptApprovalBroker::with_activities(
             Rc::new({
                 let stamp = stamp.clone();
                 move |_| {
@@ -147,6 +199,7 @@ impl PolicyFixture {
                 move |_| notices.set(notices.get() + 1)
             }),
             Rc::new(ManualClock::new(300_000)),
+            garcon_chats::script_activities::ScriptActivityStore::no_notify(),
         );
         Self {
             broker,
@@ -194,22 +247,22 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
         &[Key::ReadTickets],
         &[Key::WriteTickets],
     ] {
-        assert_eq!(
+        assert!(matches!(
             check(&fixture, rules),
-            Err(ScriptPolicyError::PermissionDenied)
-        );
+            Err(ScriptPolicyError::PermissionDenied(_))
+        ));
     }
     fixture.origin.profile = ScriptTurnProfile::Unattended;
     assert!(check(&fixture, &[Key::StartChat]).is_ok());
-    assert_eq!(
+    assert!(matches!(
         check(&fixture, &[Key::StopChat]),
-        Err(ScriptPolicyError::PermissionDenied)
-    );
+        Err(ScriptPolicyError::PermissionDenied(_))
+    ));
     fixture.origin.profile = ScriptTurnProfile::EmitOnly;
-    assert_eq!(
+    assert!(matches!(
         check(&fixture, &[Key::StartChat]),
-        Err(ScriptPolicyError::PermissionDenied)
-    );
+        Err(ScriptPolicyError::PermissionDenied(_))
+    ));
     assert_eq!(fixture.notices.get(), 0);
     assert!(
         fixture
@@ -375,7 +428,7 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
         executor_generation: "executor-1".into(),
         chat_generation: 1,
     };
-    let broker = ScriptApprovalBroker::new(
+    let broker = ScriptApprovalBroker::with_activities(
         Rc::new({
             let stamp = stamp.clone();
             move |_| {
@@ -396,6 +449,7 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
         }),
         Rc::new(|_| {}),
         Rc::new(ManualClock::new(300_000)),
+        garcon_chats::script_activities::ScriptActivityStore::no_notify(),
     );
     let mut origin = ScriptOrigin {
         chat_id: sender.clone(),
@@ -466,6 +520,6 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
         broker
             .authorize(&policy, operation, Instant::now(), &signal)
             .await,
-        Err(ScriptPolicyError::PermissionDenied)
+        Err(ScriptPolicyError::PermissionDenied(_))
     ));
 }

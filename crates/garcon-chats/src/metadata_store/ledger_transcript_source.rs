@@ -135,6 +135,7 @@ fn preview_message_text(message: &ChatMessage) -> &str {
         ChatMessage::PermissionExpired(_) => PermissionExpiredMessage::TYPE,
         ChatMessage::Compaction(_) => CompactionMessage::TYPE,
         ChatMessage::AgentSwitch(_) => AgentSwitchMessage::TYPE,
+        ChatMessage::GarconScriptUpdate(_) => GarconScriptUpdateMessage::TYPE,
     }
 }
 

@@ -49,6 +49,7 @@ pub(crate) fn timestamp(message: &ChatMessage) -> &str {
         ChatMessage::PermissionExpired(message) => &message.timestamp,
         ChatMessage::Compaction(message) => &message.timestamp,
         ChatMessage::AgentSwitch(message) => &message.timestamp,
+        ChatMessage::GarconScriptUpdate(message) => &message.timestamp,
     }
 }
 

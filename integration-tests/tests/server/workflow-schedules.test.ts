@@ -1,8 +1,9 @@
 import { WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
 import { expect, test } from 'bun:test';
 import type {
-  CreateScheduledPromptResponse, CreateWorkflowScheduleRequest, ScheduledPromptRunLogEntry,
-  WorkflowScheduleConfig, WorkflowSchedulePreviewResponse,
+  CreateScheduledPromptResponse, CreateWorkflowScheduleRequest,
+  PreviewWorkflowScheduleUpdateRequest, ScheduledPromptRunLogEntry,
+  UpdateWorkflowScheduleRequest, WorkflowScheduleConfig, WorkflowSchedulePreviewResponse,
 } from '../../../contract/scheduled-prompts.js';
 import type {
   WorkflowDefinition, WorkflowPublishRequest, WorkflowRunDetail, WorkflowRunsResponse,
@@ -80,5 +81,35 @@ test('a browser-enrolled schedule starts its exact published revision and retain
     const runs = await client.get<WorkflowRunsResponse>('/api/v1/workflows/runs?origin=schedule');
     expect(runs.runs).toHaveLength(1);
     expect(runs.runs[0]).toMatchObject({ runId: starts[0]?.workflowRunId, origin: { kind: 'schedule', scheduleId: scheduledPrompt.id, slotUtc } });
+    const settled = await client.getScheduledPrompts();
+    const exhaustedConfig: WorkflowScheduleConfig = {
+      ...config, revision: replacement.revision, maxFirings: 1,
+    };
+    expect(await rejectionOf(client.post(`${path}/update-preview`, {
+      id: scheduledPrompt.id, expectedRevision: settled.revision,
+      expectedWorkflowRevision: definition.revision, config: exhaustedConfig,
+    } satisfies PreviewWorkflowScheduleUpdateRequest))).toMatchObject({
+      status: 400, body: { errorCode: 'SCHEDULED_PROMPT_VALIDATION_FAILED' },
+    });
+    expect(await rejectionOf(client.put(path, {
+      id: scheduledPrompt.id, expectedRevision: settled.revision,
+      expectedWorkflowRevision: definition.revision, config: exhaustedConfig, configDigest,
+    } satisfies UpdateWorkflowScheduleRequest))).toMatchObject({
+      status: 400, body: { errorCode: 'SCHEDULED_PROMPT_VALIDATION_FAILED' },
+    });
+    expect(await client.getScheduledPrompts()).toEqual(settled);
+    expect(settled.runLog.filter(isScheduledStart)).toHaveLength(1);
+    await fixture.restartGarcon();
+    const restarted = await fixture.client.getScheduledPrompts();
+    expect(restarted.revision).toBe(settled.revision);
+    expect(restarted.prompts).toEqual(settled.prompts);
+    expect(restarted.runLog).toEqual([]);
+    expect(restarted.prompts).toContainEqual(expect.objectContaining({
+      id: scheduledPrompt.id, enabled: false, createdAt: scheduledPrompt.createdAt,
+      target: expect.objectContaining({ type: 'published-workflow', remainingFirings: 0 }),
+    }));
+    const restartedRuns = await fixture.client.get<WorkflowRunsResponse>('/api/v1/workflows/runs?origin=schedule');
+    expect(restartedRuns.runs).toHaveLength(1);
+    expect(restartedRuns.runs[0]).toMatchObject({ runId: starts[0]?.workflowRunId, origin: { kind: 'schedule', scheduleId: scheduledPrompt.id, slotUtc } });
   }, { projectRoots: 'separate', serverEnvironment: { GARCON_WORKFLOW_LIVE: '1', GARCON_WORKFLOW_AUTOMATIC: '1' } });
-}, 135_000);
+}, 160_000);

@@ -43,7 +43,7 @@ use garcon_contract::{
 use garcon_interface::execution::AgentExecutionAdmission;
 use garcon_ledger::{
     contracts::{LedgerRowDraft, TranscriptViewId},
-    projection::frozen_conversation_drafts,
+    projection::FrozenConversationDrafts,
     service::TranscriptLedgerService,
     store::{LedgerKey, LedgerPin, TranscriptReadSignal, TranscriptWatermark},
 };
@@ -454,6 +454,7 @@ impl StartSnapshot {
     pub(super) async fn frozen_rows(
         &self,
         store: &Rc<TranscriptLedgerStore>,
+        target_view_id: &TranscriptViewId,
         signal: &CancellationToken,
     ) -> ExecutionOperationResult<Vec<LedgerRowDraft>> {
         let _pin = self.pin_source(store).await?;
@@ -467,16 +468,16 @@ impl StartSnapshot {
             1,
             Some(TranscriptReadSignal::new(signal)),
         ));
-        let mut drafts = Vec::new();
+        let mut frozen_copy = FrozenConversationDrafts::new(target_view_id.clone());
         let mut steps = EventLoopSteps::new("freeze delegated start snapshot");
         while let Some(rows) = pages.try_next().await? {
             for row in rows {
                 check_signal(Some(signal))?;
-                drafts.extend(frozen_conversation_drafts(std::slice::from_ref(&row)));
+                frozen_copy.push(&row);
                 steps.next().await;
             }
         }
-        Ok(drafts)
+        Ok(frozen_copy.into_drafts())
     }
 }
 

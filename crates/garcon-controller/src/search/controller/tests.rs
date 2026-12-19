@@ -371,7 +371,7 @@ async fn tlv5_adopt_05_preserves_quarantine_in_frozen_history_but_not_context_se
                 .with_pin_for_test("first", |pinned| pinned.current_rows("first"))
                 .await
                 .unwrap();
-            let frozen = frozen_conversation_drafts(&rows);
+            let frozen = frozen_conversation_drafts(&rows, &view.view_id);
             assert_eq!(frozen.len(), 2);
             assert_eq!(frozen[0].data, rows[0].data);
             assert_eq!(frozen[1].data, quarantine.data);

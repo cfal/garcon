@@ -3,6 +3,7 @@ import * as events from '$shared/ws-events';
 import type { RemoteSettingsSnapshot } from '$shared/settings';
 import { openPushFixture } from '$lib/ws/__tests__/push-fixture';
 import { createDrainCursor } from '$lib/ws/drain';
+import { WsConnection } from '$lib/ws/connection.svelte.js';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub';
@@ -78,6 +79,7 @@ describe('workspace event routing over the socket', () => {
 			scheduledPrompts: { refreshIfLoaded: vi.fn() },
 			snippets: { refreshIfLoaded: vi.fn() },
 			ticketsInvalidations,
+			workflows: { invalidate: vi.fn() },
 		} satisfies Parameters<typeof subscribeWorkspaceEvents>[1];
 		const unsubscribe = subscribeWorkspaceEvents(fixture.ws, targets);
 		const cursor = createDrainCursor(fixture.ws);
@@ -101,6 +103,10 @@ describe('workspace event routing over the socket', () => {
 			{ type: 'tickets-invalidated', revision: 4 },
 			{ type: 'tickets-invalidated', revision: -1 },
 			{ type: 'tickets-invalidated', revision: 5, content: 'unexpected body' },
+			{ type: 'workflows-invalidated', revision: 8 },
+			{ type: 'workflows-invalidated', revision: -1 },
+			{ type: 'workflows-invalidated', revision: 1.5 },
+			{ type: 'workflows-invalidated', revision: 9, extra: true },
 			{ type: 'settings-changed', settings: snapshot },
 			{ type: 'settings-changed', settings: {} },
 			{ type: 'transcript-search-status', status: {} },
@@ -129,6 +135,7 @@ describe('workspace event routing over the socket', () => {
 			expect(targets.scheduledPrompts.refreshIfLoaded).toHaveBeenCalledOnce();
 			expect(targets.snippets.refreshIfLoaded).toHaveBeenCalledOnce();
 			expect(receivedTicket).toHaveBeenCalledExactlyOnceWith({ kind: 'collection', revision: 4 });
+			expect(targets.workflows.invalidate).toHaveBeenCalledExactlyOnceWith(8);
 			ticketsInvalidations.publishReconnect();
 			expect(receivedTicket).toHaveBeenLastCalledWith({ kind: 'reconnect' });
 			expect(onStatus).not.toHaveBeenCalled();
@@ -141,7 +148,9 @@ describe('workspace event routing over the socket', () => {
 
 			unsubscribe();
 			fixture.send({ type: 'snippets-invalidated', reason: 'updated' });
+			fixture.send({ type: 'workflows-invalidated', revision: 11 });
 			expect(targets.snippets.refreshIfLoaded).toHaveBeenCalledOnce();
+			expect(targets.workflows.invalidate).toHaveBeenCalledOnce();
 		} finally {
 			unsubscribe();
 			unsubscribeTicket();
@@ -149,6 +158,97 @@ describe('workspace event routing over the socket', () => {
 			status.destroy();
 			fixture.close();
 			parsed.mockRestore();
+		}
+	});
+});
+
+describe('workspace workflow invalidation socket ordering', () => {
+	it('delivers workflows-invalidated only from the current socket', () => {
+		const original = globalThis.WebSocket;
+		const sockets: TestSocket[] = [];
+		class TestSocket extends EventTarget {
+			static readonly CONNECTING = 0;
+			static readonly OPEN = 1;
+			static readonly CLOSED = 3;
+			readyState = TestSocket.CONNECTING;
+			onopen: (() => void) | null = null;
+			onclose: ((event: { code: number; reason: string; wasClean: boolean }) => void) | null =
+				null;
+			onerror: (() => void) | null = null;
+			onmessage: ((event: MessageEvent) => void) | null = null;
+
+			constructor() {
+				super();
+				sockets.push(this);
+			}
+
+			open(): void {
+				this.readyState = TestSocket.OPEN;
+				this.onopen?.();
+			}
+
+			message(data: unknown): void {
+				this.onmessage?.(new MessageEvent('message', { data: JSON.stringify(data) }));
+			}
+
+			send(): void {}
+
+			close(): void {
+				this.readyState = TestSocket.CLOSED;
+			}
+		}
+		Object.defineProperty(globalThis, 'WebSocket', {
+			configurable: true,
+			writable: true,
+			value: TestSocket,
+		});
+		const ws = new WsConnection();
+		const invalidate = vi.fn();
+		const unsubscribe = subscribeWorkspaceEvents(ws, {
+			apiProviders: { invalidate: () => undefined },
+			chatBoardInvalidations: { publish: () => undefined },
+			executors: { applySnapshot: () => undefined },
+			preambles: { refreshIfLoaded: async () => undefined },
+			preambleSelections: { publish: () => undefined },
+			pullRequestReviews: { invalidate: () => undefined },
+			remoteSettings: { applySnapshot: (snapshot) => snapshot },
+			scheduledPrompts: { refreshIfLoaded: async () => undefined },
+			snippets: { refreshIfLoaded: async () => undefined },
+			ticketsInvalidations: { publish: () => undefined },
+			workflows: { invalidate },
+		});
+		try {
+			ws.connect(null, true);
+			sockets[0].open();
+			const staleMessage = sockets[0].onmessage;
+			sockets[0].message({ type: 'workflows-invalidated', revision: 3 });
+			expect(invalidate).toHaveBeenCalledExactlyOnceWith(3);
+
+			ws.connect(null, true);
+			sockets[1].open();
+			staleMessage?.(
+				new MessageEvent('message', {
+					data: JSON.stringify({ type: 'workflows-invalidated', revision: 4 }),
+				}),
+			);
+			sockets[0].message({ type: 'workflows-invalidated', revision: 5 });
+			expect(invalidate).toHaveBeenCalledTimes(1);
+
+			sockets[1].message({ type: 'workflows-invalidated', revision: 6 });
+			expect(invalidate).toHaveBeenCalledTimes(2);
+			expect(invalidate).toHaveBeenLastCalledWith(6);
+
+			unsubscribe();
+			sockets[1].message({ type: 'workflows-invalidated', revision: 7 });
+			expect(invalidate).toHaveBeenCalledTimes(2);
+		} finally {
+			unsubscribe();
+			ws.disconnect();
+			Object.defineProperty(globalThis, 'WebSocket', {
+				configurable: true,
+				writable: true,
+				value: original,
+			});
 		}
 	});
 });

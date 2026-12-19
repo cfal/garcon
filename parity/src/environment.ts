@@ -6,7 +6,7 @@ import { FakeChatCompletionsModel, chatCompletionsText, type HeldChatCompletions
 import { fixtureAuthToken, prepareFixtureAuth } from '../../integration-tests/support/fixture-auth.js';
 import { isolatedEnvironment, pumpLines } from '../../integration-tests/support/garcon-process.js';
 import { runFixtureGit, runFixtureGitAt } from '../../integration-tests/support/git-fixture.js';
-import { seedClaudeDrift, seedReplayPages, seedTranscriptViews } from './ledger-fixture.js';
+import { seedClaudeDrift, seedReplayPages, seedScriptPairs, seedTranscriptViews } from './ledger-fixture.js';
 
 const READY_PATTERN = /Started at (http:\/\/[^\s]+)/;
 const STARTUP_TIMEOUT_MS = 60_000;
@@ -26,6 +26,11 @@ export const PROJECT_FIXTURES = ['git', 'gh', 'git-empty', 'git-remote'] as cons
 export type ProjectFixture = typeof PROJECT_FIXTURES[number];
 export const MODEL_FIXTURES = ['openai-sse', 'openai-sse-git', 'openai-sse-ledger', 'openai-sse-terminal-order'] as const;
 export type ModelFixture = typeof MODEL_FIXTURES[number];
+export const WORKFLOW_LIVE_FIXTURES = ['automatic'] as const;
+export type WorkflowLiveFixture = typeof WORKFLOW_LIVE_FIXTURES[number];
+const WORKFLOW_LIVE_ENVIRONMENT: Record<WorkflowLiveFixture, Record<string, string>> = {
+  automatic: { GARCON_WORKFLOW_LIVE: '1', GARCON_WORKFLOW_AUTOMATIC: '1' },
+};
 
 export interface ParityDirectories {
   root: string;
@@ -71,7 +76,7 @@ export interface ServerOptions {
   basePath?: string;
   files?: Record<string, string>;
   transcriptViews?: Record<string, string>;
-  transcriptFixture?: 'claude-drift' | 'replay-pages';
+  transcriptFixture?: 'claude-drift' | 'replay-pages' | 'script-pairs';
   projectFixture?: ProjectFixture;
   terminalFixture?: 'quiet-shell';
   agentCliFixture?: 'fail-start';
@@ -80,6 +85,7 @@ export interface ServerOptions {
   prepare?(dirs: ParityDirectories): Promise<void>;
   onReady?(pid: number): void;
   environment?: Record<string, string>;
+  workflowLive?: WorkflowLiveFixture;
   account?: 'provisioned' | 'none';
   auth?: 'enabled' | 'disabled';
 }
@@ -299,6 +305,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
     if (options.transcriptViews) await seedTranscriptViews(dirs, options.transcriptViews);
     if (options.transcriptFixture === 'claude-drift') await seedClaudeDrift(dirs);
     if (options.transcriptFixture === 'replay-pages') await seedReplayPages(dirs);
+    if (options.transcriptFixture === 'script-pairs') await seedScriptPairs(dirs);
     await options.prepare?.(dirs);
     if (options.modelFixture) {
       model = FakeChatCompletionsModel.start();
@@ -340,6 +347,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
           ? { GARCON_WEB_BUILD_FILE: options.webBuildFile }
           : { GARCON_WEB_BUILD_DIR: join(repoRoot, WEB_BUILD_FIXTURE) }),
         ...options.environment,
+        ...(options.workflowLive ? WORKFLOW_LIVE_ENVIRONMENT[options.workflowLive] : {}),
         PATH: path,
         ...(options.terminalFixture === 'quiet-shell' ? { GARCON_TERMINAL_SHELL: join(path, 'quiet-terminal') } : {}),
         ...(options.projectFixture ? FIXTURE_GIT_ENV : {}),

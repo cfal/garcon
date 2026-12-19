@@ -127,9 +127,18 @@ export async function surfaceIds(page: Page, selector: string, attribute: string
     elements.map((element) => element.getAttribute(name) ?? ''), attribute);
 }
 
+export async function openWorkflowLibrary(page: Page): Promise<Locator> {
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Workflows', exact: true }).click();
+  const library = page.locator('[data-workflow-library]').filter({ visible: true });
+  await expect(library).toBeVisible();
+  return library;
+}
+
 export async function openNewWorkflow(page: Page): Promise<string> {
+  const library = await openWorkflowLibrary(page);
   const before = new Set(await surfaceIds(page, '[data-workflow-editor-surface]', 'data-workflow-editor-surface'));
-  await page.locator('[data-workflow-new]').click();
+  await library.locator('[data-workflow-new]').click();
   let opened = '';
   await expect.poll(async () => {
     opened = (await surfaceIds(page, '[data-workflow-editor-surface]', 'data-workflow-editor-surface'))
@@ -388,10 +397,10 @@ export async function openLiveRun(page: Page): Promise<string> {
 }
 
 export async function openLiveRunById(page: Page, runId: string): Promise<string> {
-  const sidebar = page.locator('[data-workflow-sidebar]');
-  const toggle = sidebar.locator('button[aria-expanded]').first();
-  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-  await sidebar.locator(`[data-workflow-run-link="${runId}"]`).click();
+  const library = await openWorkflowLibrary(page);
+  const row = library.locator(`[data-workflow-library-run="${runId}"]`);
+  await expect(row).toBeVisible();
+  await row.click();
   const surfaceId = `workflow-run:${runId}`;
   await expect(page.locator(`[data-workflow-run-surface="${surfaceId}"]`)).toBeVisible();
   return surfaceId;

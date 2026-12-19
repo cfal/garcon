@@ -1,6 +1,9 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { MODEL_FIXTURES, PROJECT_FIXTURES, type ModelFixture, type ProjectFixture } from './environment.js';
+import {
+  MODEL_FIXTURES, PROJECT_FIXTURES, WORKFLOW_LIVE_FIXTURES,
+  type ModelFixture, type ProjectFixture, type WorkflowLiveFixture,
+} from './environment.js';
 import { isObject, type Json } from './wildcard.js';
 
 export type RequestAuth = 'token' | 'none' | 'forged';
@@ -55,11 +58,12 @@ export interface Scenario {
     basePath?: string;
     files?: Record<string, string>;
     transcriptViews?: Record<string, string>;
-    transcriptFixture?: 'claude-drift' | 'replay-pages';
+    transcriptFixture?: 'claude-drift' | 'replay-pages' | 'script-pairs';
     projectFixture?: ProjectFixture;
     terminalFixture?: 'quiet-shell';
     agentCliFixture?: 'fail-start';
     modelFixture?: ModelFixture;
+    workflowLive?: WorkflowLiveFixture;
     account?: 'provisioned' | 'none';
     auth?: 'enabled' | 'disabled';
   };
@@ -74,6 +78,12 @@ export function assertScenario(value: unknown, file: string): asserts value is S
   if (typeof scenario?.name !== 'string' || !Array.isArray(scenario.steps)) {
     throw new Error(`${file}: a scenario needs a name and steps`);
   }
+  if (typeof scenario.server === 'object' && scenario.server !== null && Object.hasOwn(scenario.server, 'environment')) {
+    throw new Error(`${file}: server.environment is not supported; use workflowLive`);
+  }
+  if (scenario.server?.workflowLive !== undefined && !WORKFLOW_LIVE_FIXTURES.includes(scenario.server.workflowLive)) {
+    throw new Error(`${file}: server.workflowLive must be one of ${WORKFLOW_LIVE_FIXTURES.join(', ')}`);
+  }
   if (scenario.server?.account !== undefined && scenario.server.account !== 'provisioned' && scenario.server.account !== 'none') {
     throw new Error(`${file}: server.account is "provisioned" or "none"`);
   }
@@ -86,8 +96,8 @@ export function assertScenario(value: unknown, file: string): asserts value is S
     throw new Error(`${file}: server.transcriptViews must map chat IDs to non-empty view IDs`);
   }
   const transcriptFixture = scenario.server?.transcriptFixture;
-  if (transcriptFixture !== undefined && transcriptFixture !== 'claude-drift' && transcriptFixture !== 'replay-pages') {
-    throw new Error(`${file}: server.transcriptFixture is "claude-drift" or "replay-pages"`);
+  if (transcriptFixture !== undefined && transcriptFixture !== 'claude-drift' && transcriptFixture !== 'replay-pages' && transcriptFixture !== 'script-pairs') {
+    throw new Error(`${file}: server.transcriptFixture is "claude-drift", "replay-pages" or "script-pairs"`);
   }
   const fixture = scenario.server?.projectFixture;
   if (fixture !== undefined && !PROJECT_FIXTURES.includes(fixture)) {

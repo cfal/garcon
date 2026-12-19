@@ -12,11 +12,13 @@ import {
 } from '$shared/transcript-anchor-page';
 import { countTranscriptAnchors, loadTranscriptAnchorChunk, type TranscriptAnchorSnapshot } from './transcript-anchor-demand.js';
 import {
+	consumeTranscriptRawFetch,
 	idlePageState,
 	type TranscriptPageApplicationGate,
 	type TranscriptPageDirection,
 	type TranscriptPageLoadResult,
 	type TranscriptPageState,
+	type TranscriptRawFetchBudget,
 } from './transcript-page-progress.js';
 
 interface TranscriptPageHost {
@@ -51,6 +53,8 @@ export interface TranscriptPageLoadOptions {
 	applicationGate?: TranscriptPageApplicationGate;
 	shouldContinue?: () => Promise<boolean>;
 	preempt?: boolean;
+	rawFetchBudget?: TranscriptRawFetchBudget;
+	targetOrdinal?: number;
 }
 
 export class TranscriptPageLoader {
@@ -240,7 +244,11 @@ export class TranscriptPageLoader {
 			anchorsRemaining: TRANSCRIPT_ANCHOR_TARGET,
 		};
 		this.#pending[direction] = request;
+		let progressedAny = false;
 		while (isCurrent()) {
+			if (!consumeTranscriptRawFetch(options.rawFetchBudget)) {
+				return progressedAny ? 'loaded' : 'exhausted';
+			}
 			if (options.shouldContinue && !(await options.shouldContinue())) return 'invalidated';
 			if (!isCurrent() || boundary() !== request.cursorOrdinal) return 'invalidated';
 			const result = await loadTranscriptAnchorChunk(request, isCurrent, { knownHeads });
@@ -273,8 +281,17 @@ export class TranscriptPageLoader {
 				this.host.hasLaterMessages = this.host.loadedThroughOrdinal < this.host.lastOrdinal;
 				if (progressed) this.host.entries = [...this.host.entries, ...page.messages];
 			}
+			if (progressed) progressedAny = true;
 			this.#pending[direction] = transcriptAnchorContinuation(page);
 			if (progressed) this.options.onPageApplied(direction, page.messages);
+			if (
+				direction === 'earlier'
+				&& options.targetOrdinal !== undefined
+				&& page.startOrdinal <= options.targetOrdinal
+				&& options.targetOrdinal < page.endOrdinal
+			) {
+				return 'loaded';
+			}
 			if (!this.#pending[direction]) {
 				return progressed || page.pageStatus === 'complete' ? 'loaded' : 'exhausted';
 			}
@@ -298,6 +315,8 @@ export class TranscriptPageLoader {
 			beforeOrdinal: requestBeforeOrdinal,
 			visibleLimit: this.options.pageSize,
 			isCurrent: () => this.#isCurrent(chatId, transcriptViewId, operationEpoch),
+			rawFetchBudget: options.rawFetchBudget,
+			targetOrdinal: options.targetOrdinal,
 			onPageValidated: (request, page) => {
 				if (request.beforeOrdinal === undefined) {
 					throw new Error('Earlier transcript request has no raw boundary');
@@ -344,6 +363,7 @@ export class TranscriptPageLoader {
 			throughOrdinal: lastOrdinal,
 			visibleLimit: this.options.pageSize,
 			isCurrent: () => this.#isCurrent(chatId, transcriptViewId, operationEpoch),
+			rawFetchBudget: options.rawFetchBudget,
 		});
 		if (demand.kind === 'invalidated') return 'invalidated';
 		if (

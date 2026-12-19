@@ -66,6 +66,7 @@ function projection(
 			['tail', items.length - 1],
 		]),
 		rowIdByToolAnchorId: new Map(),
+		rowAliasByRowId: new Map(),
 		transcriptStartIndex: 0,
 		transcriptEndIndex: items.length,
 	};

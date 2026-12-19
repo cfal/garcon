@@ -11,6 +11,24 @@ export type ScriptPermissionKey = (typeof SCRIPT_PERMISSION_KEYS)[number];
 export type ScriptPermissionValue = 'allow' | 'ask' | 'deny';
 export type ScriptRuleOverride = 'global' | ScriptPermissionValue;
 export type ScriptDefaults = Partial<Record<ScriptPermissionKey, ScriptPermissionValue>>;
+export type ScriptProfileRules = Record<ScriptPermissionKey, ScriptPermissionValue>;
+
+export interface ScriptPermissionProfile {
+	id: string;
+	name: string;
+	rules: ScriptProfileRules;
+}
+
+export type ScriptPermissionProfileChange =
+	| { kind: 'create'; profile: ScriptPermissionProfile }
+	| { kind: 'update'; profile: ScriptPermissionProfile }
+	| { kind: 'delete'; id: string };
+
+export interface SetScriptPermissionProfileRequest {
+	policyRevision: string;
+	change: ScriptPermissionProfileChange;
+}
+
 export type ScriptPermissions =
 	| { mode: 'global' | 'bypass' | 'off'; rules?: never }
 	| { mode: 'custom'; rules?: Partial<Record<ScriptPermissionKey, ScriptRuleOverride>> };
@@ -77,11 +95,23 @@ export interface ScriptApprovalPresentation {
 	details: string[];
 }
 
+export type DenialCause = 'workspace-disabled' | 'executor-limit' | 'turn-profile' | 'rule';
+
+export type ScriptActivityPhase = 'queued' | 'running' | 'waiting';
+
+export interface ScriptActivity {
+	requestViewId: string;
+	requestOrdinal: number;
+	toolId: string;
+	phase: ScriptActivityPhase;
+}
+
 export interface PendingScriptApproval {
 	approvalId: string;
 	allowsSession: boolean;
 	expiresAt: string;
 	operation: ScriptApprovalPresentation;
+	toolId?: string;
 }
 
 export interface ScriptSessionGrant {
@@ -93,6 +123,7 @@ export interface ChatScriptPolicySnapshot extends SetChatScriptPermissionsReques
 	effective: EffectiveScriptPolicy;
 	approval: PendingScriptApproval | null;
 	sessionGrants: ScriptSessionGrant[];
+	activities: ScriptActivity[];
 }
 
 interface WorkspaceScriptPolicyFields {
@@ -110,16 +141,23 @@ export interface SetWorkspaceScriptPermissionsRequest extends WorkspaceScriptPol
 export interface WorkspaceScriptPolicySnapshot extends WorkspaceScriptPolicyFields {
 	masterEnabled: boolean;
 	scriptPolicyConfigured: boolean;
+	builtInProfiles: ScriptPermissionProfile[];
+	profiles: ScriptPermissionProfile[];
+	resolvedScriptDefaults: Record<ScriptPermissionKey, ScriptPermissionValue>;
 }
 
-export interface SetExecutorScriptPermissionsRequest {
+interface ExecutorScriptPolicy {
 	policyRevision: string;
 	scriptLimits: ExecutorScriptLimits;
 	cliPermissions: CliPermissions;
 	allowExecutorManagement: boolean;
 }
 
-export interface ExecutorScriptPolicySnapshot extends SetExecutorScriptPermissionsRequest {
+export interface SetExecutorScriptPermissionsRequest extends ExecutorScriptPolicy {
+	reviewedCliDefaults?: CliDefaults;
+}
+
+export interface ExecutorScriptPolicySnapshot extends ExecutorScriptPolicy {
 	executorId: string;
 	effectiveCliPermissions: EffectiveCliPermissions;
 }

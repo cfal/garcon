@@ -69,6 +69,7 @@ describe('HiddenToolCallsSetting', () => {
 			'File changes',
 			'Web searches and fetches',
 			'Tasks and plans',
+			'Garcon Scripts',
 			'Provider and MCP tools',
 		]);
 
@@ -81,7 +82,7 @@ describe('HiddenToolCallsSetting', () => {
 			screen.getByRole('menuitemcheckbox', { name: 'Web searches and fetches' }),
 		);
 		expect(store.areToolTypesHidden(toolTypesOf('web'))).toBe(true);
-		expect(menuTrigger().textContent).toContain('2 of 7 hidden');
+		expect(menuTrigger().textContent).toContain('2 of 8 hidden');
 		expect(
 			screen.getByRole('switch', { name: 'Hide all tool call types' }).getAttribute('aria-checked'),
 		).toBe('false');
@@ -89,12 +90,23 @@ describe('HiddenToolCallsSetting', () => {
 		const hideAll = screen.getByRole('switch', { name: 'Hide all tool call types' });
 		const describedBy = hideAll.getAttribute('aria-describedby')!.split(' ');
 		expect(describedBy.map((id) => document.getElementById(id)?.textContent?.trim())).toContain(
-			'2 of 7 hidden',
+			'2 of 8 hidden',
 		);
 
 		await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Bash' }));
 		expect(store.areToolTypesHidden(toolTypesOf('bash'))).toBe(false);
 		expect(store.areToolTypesHidden(toolTypesOf('web'))).toBe(true);
+	});
+
+	it('keeps the Garcon Scripts hide group independent from Bash', async () => {
+		const store = renderSetting();
+		await fireEvent.click(menuTrigger());
+		const scripts = screen.getByRole('menuitemcheckbox', { name: 'Garcon Scripts' });
+		await fireEvent.click(scripts);
+		expect(store.areToolTypesHidden(toolTypesOf('garcon-script'))).toBe(true);
+		expect(store.areToolTypesHidden(toolTypesOf('bash'))).toBe(false);
+		expect(menuTrigger().textContent).toContain('1 of 8 hidden');
+		expect(scripts.getAttribute('aria-checked')).toBe('true');
 	});
 
 	it('reflects selections applied outside the control', async () => {

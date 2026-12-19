@@ -2,7 +2,11 @@ use std::path::Path;
 
 use rusqlite::{Connection, types::Value};
 
-use super::{WORKFLOW_SCHEMA, open};
+use super::super::schema::schema_for_version;
+use super::open;
+use crate::workflows::limits::{WORKFLOW_SCHEMA_VERSION, WORKFLOW_SCHEMA_VERSION_V3};
+
+mod schema_migration;
 
 const EVIDENCE: &str = "
 INSERT INTO workflow_meta VALUES (1, 'fixture-store', 38);
@@ -34,13 +38,16 @@ INSERT INTO workflow_deliveries VALUES ('run', 'producer', 'finding', 'F1', 'sub
 UPDATE sqlite_sequence SET seq = 31 WHERE name = 'workflow_attempts';
 ";
 
-fn seed(path: &Path) -> Connection {
-    let sql = WORKFLOW_SCHEMA.join(";\n");
+fn seed(path: &Path, version: i64) -> Connection {
+    let schema = schema_for_version(version).unwrap();
+    let sql = schema.join(";\n");
 
     let database = Connection::open(path).unwrap();
     database.execute_batch("PRAGMA foreign_keys=ON").unwrap();
     database.execute_batch(&sql).unwrap();
-    database.pragma_update(None, "user_version", 3).unwrap();
+    database
+        .pragma_update(None, "user_version", version)
+        .unwrap();
     database.execute_batch(EVIDENCE).unwrap();
     database
 }
@@ -82,65 +89,94 @@ fn retained_rows(database: &Connection) -> Vec<Vec<Vec<Value>>> {
 
 #[test]
 fn reopening_retains_all_evidence_and_sequence_counters() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("fixture.sqlite");
-    let database = seed(&path);
-    let before = retained_rows(&database);
-    drop(database);
+    for seeded in [WORKFLOW_SCHEMA_VERSION_V3, WORKFLOW_SCHEMA_VERSION] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fixture.sqlite");
+        let database = seed(&path, seeded);
+        let before = retained_rows(&database);
+        drop(database);
 
-    for _ in 0..2 {
-        let (database, store_id) = open(&path, None).unwrap();
-        assert_eq!(store_id, "fixture-store");
-        assert_eq!(retained_rows(&database), before);
-        assert_eq!(
-            database
-                .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
-                .unwrap(),
-            3
-        );
-        assert_eq!(
-            database
-                .query_row("SELECT origin_kind FROM workflow_runs", [], |row| {
-                    row.get::<_, String>(0)
-                })
-                .unwrap(),
-            "manual"
-        );
-        assert_eq!(
-            database
-                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
-                    row.get::<_, u32>(0)
-                })
-                .unwrap(),
-            0
-        );
+        for _ in 0..2 {
+            let (database, store_id) = open(&path, None).unwrap();
+            assert_eq!(store_id, "fixture-store");
+            assert_eq!(retained_rows(&database), before);
+            assert_eq!(
+                database
+                    .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                    .unwrap(),
+                WORKFLOW_SCHEMA_VERSION
+            );
+            assert_eq!(
+                database
+                    .query_row("SELECT origin_kind FROM workflow_runs", [], |row| {
+                        row.get::<_, String>(0)
+                    })
+                    .unwrap(),
+                "manual"
+            );
+            assert_eq!(
+                database
+                    .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                        row.get::<_, u32>(0)
+                    })
+                    .unwrap(),
+                0
+            );
+        }
     }
 }
 
 #[test]
 fn a_foreign_key_violation_is_refused_without_changes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("fixture.sqlite");
-    let database = seed(&path);
-    database
-        .execute_batch("PRAGMA foreign_keys=OFF; DELETE FROM workflow_checkpoints;")
-        .unwrap();
-    drop(database);
-    let before = std::fs::read(&path).unwrap();
-    assert!(open(&path, None).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), before);
+    for seeded in [WORKFLOW_SCHEMA_VERSION_V3, WORKFLOW_SCHEMA_VERSION] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fixture.sqlite");
+        let database = seed(&path, seeded);
+        database
+            .execute_batch("PRAGMA foreign_keys=OFF; DELETE FROM workflow_checkpoints;")
+            .unwrap();
+        drop(database);
+        let before = std::fs::read(&path).unwrap();
+        assert!(open(&path, None).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
 }
 
 #[test]
 fn a_schema_mismatch_is_refused_without_changes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("fixture.sqlite");
-    let database = seed(&path);
-    database
-        .execute_batch("DROP INDEX workflow_attempts_unknown")
-        .unwrap();
-    drop(database);
-    let before = std::fs::read(&path).unwrap();
-    assert!(open(&path, None).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), before);
+    for seeded in [WORKFLOW_SCHEMA_VERSION_V3, WORKFLOW_SCHEMA_VERSION] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fixture.sqlite");
+        let database = seed(&path, seeded);
+        database
+            .execute_batch("DROP INDEX workflow_attempts_unknown")
+            .unwrap();
+        drop(database);
+        let before = std::fs::read(&path).unwrap();
+        assert!(open(&path, None).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+}
+
+impl super::WorkflowStore {
+    pub(in crate::workflows) fn trace_statements(
+        &self,
+        observe: impl Fn(&str) + Send + Sync + 'static,
+    ) {
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+
+        self.database
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .trace_v2(
+                TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |event: TraceEvent<'_>| {
+                    if let TraceEvent::Stmt(_, sql) = event {
+                        observe(sql);
+                    }
+                }),
+            )
+            .unwrap();
+    }
 }

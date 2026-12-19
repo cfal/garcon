@@ -50,6 +50,8 @@ function hasEmptyRequiredInput(tool: ToolUseChatMessage | undefined): boolean {
 			return tool.source === '';
 		case 'exec-tool-use':
 			return tool.code === '';
+		case 'garcon-script-tool-use':
+			return !('unavailable' in tool.source) && tool.source.code === '';
 		case 'read-tool-use':
 		case 'write-tool-use':
 		case 'edit-tool-use':

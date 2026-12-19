@@ -8,6 +8,8 @@ import {
 	CommandOutputMessage,
 	CommandResultMessage,
 	BashToolUseMessage,
+	GarconScriptToolUseMessage,
+	GarconScriptUpdateMessage,
 	ReadToolUseMessage,
 	ToolResultMessage,
 	UserMessage,
@@ -260,5 +262,65 @@ describe('ConversationFeedRenderModelController', () => {
 		expect(unchanged.model).toBe(first.model);
 		expect(switched.change.kind).toBe('rebuilt');
 		expect(switched.model.items.map((item) => item.id)).toEqual(['generation-1:1']);
+	});
+});
+
+describe('ConversationFeedRenderModelController Garcon Scripts', () => {
+	it('binds script results and updates on tail append without mutating previous maps', () => {
+		const view = '3502b645-222b-49d2-ac39-1c91f9fb1174';
+		const toolId = `garcon-script:${view}`;
+		const rowAt = (ordinal: number, message: ChatMessage) => ({
+			kind: 'message' as const, id: `${view}:${ordinal}`, ordinal, message,
+		});
+		const tool = rowAt(1, new GarconScriptToolUseMessage(TS, toolId, { code: 'return 1' }, 'ordinary'));
+		const result = rowAt(2, new ToolResultMessage(TS, toolId, {
+			type: 'garcon-script-result', requestViewId: view, requestOrdinal: 1,
+			status: 'error', returnKind: 'silent', effectCount: 0, code: 'SYNTAX',
+		}, true));
+		const update = rowAt(3, new GarconScriptUpdateMessage(
+			TS, toolId, 'watch:0', 'watch', 'unknown', 2, view, 1,
+		));
+		const binding = { chatId: 'chat-1', transcriptViewId: view };
+		const controller = new ConversationFeedRenderModelController();
+		const first = controller.reconcile('surface', [tool], binding);
+		const second = controller.reconcileDetailed('surface', [tool, result], binding);
+		expect(second.change.kind).toBe('tail-appended');
+		expect(second.model.toolResultByUseRowId.get(`${view}:1`)).toBe(result.message);
+		expect(first.toolResultByUseRowId.size).toBe(0);
+		const third = controller.reconcileDetailed('surface', [tool, result, update], binding);
+		expect(third.change.kind).toBe('tail-appended');
+		expect(third.model.scriptUpdatesByUseRowId.get(`${view}:1`)).toEqual([update.message]);
+		expect(third.model.scriptUpdateRowIdsByUseRowId.get(`${view}:1`)).toEqual([`${view}:3`]);
+		expect(second.model.scriptUpdatesByUseRowId.size).toBe(0);
+		expect(third.model).toEqual(buildConversationFeedRenderModel([tool, result, update], undefined, binding));
+	});
+
+	it('rebuilds when the binding changes and keeps same-binding appends paired', () => {
+		const view = '3502b645-222b-49d2-ac39-1c91f9fb1174';
+		const toolId = `garcon-script:${view}`;
+		const rowAt = (ordinal: number, message: ChatMessage) => ({
+			kind: 'message' as const, id: `shared:${ordinal}`, ordinal, message,
+		});
+		const tool = rowAt(4, new GarconScriptToolUseMessage(TS, toolId, { code: 'return 1' }, 'ordinary'));
+		const wrongOrdinal = rowAt(5, new ToolResultMessage(TS, toolId, {
+			type: 'garcon-script-result', requestViewId: view, requestOrdinal: 1,
+			status: 'ok', returnKind: 'value', effectCount: 0,
+		}, false));
+		const matching = rowAt(6, new ToolResultMessage(TS, toolId, {
+			type: 'garcon-script-result', requestViewId: view, requestOrdinal: 4,
+			status: 'ok', returnKind: 'value', effectCount: 0,
+		}, false));
+		const controller = new ConversationFeedRenderModelController();
+		const binding = { chatId: 'chat-1', transcriptViewId: view };
+		const first = controller.reconcile('surface', [tool], binding);
+		expect(first.toolResultByUseRowId.size).toBe(0);
+		const appended = controller.reconcileDetailed('surface', [tool, wrongOrdinal, matching], binding);
+		expect(appended.change.kind).toBe('tail-appended');
+		expect(appended.model.toolResultByUseRowId.get(tool.id)).toBe(matching.message);
+		const changed = controller.reconcileDetailed('surface', [tool, matching], {
+			chatId: 'chat-1', transcriptViewId: 'other-view',
+		});
+		expect(changed.change.kind).toBe('rebuilt');
+		expect(changed.model.toolResultByUseRowId.size).toBe(0);
 	});
 });

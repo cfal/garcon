@@ -59,12 +59,13 @@ fn snapshot_routes(
 ) -> RouteMap<Route> {
     let deps = Rc::clone(deps);
     let log_error = Rc::new(log_error);
-    let get = Route::shared(Default::default(), move |request, _| {
+    let get = Route::shared(Default::default(), move |request, context| {
         let deps = Rc::clone(&deps);
         let log_error = log_error.clone();
+        let audience = context.transcript_presentation_audience();
         async move {
             let mut reply = match parse_snapshot_query(&request) {
-                Ok(query) => match deps.snapshot(&query).await {
+                Ok(query) => match deps.snapshot(&query, audience).await {
                     Ok(reply) => Ok(reply),
                     Err(error) => {
                         log_error(&format!(
@@ -87,7 +88,11 @@ fn snapshot_routes(
 }
 
 impl ChatSnapshotRoutes {
-    async fn snapshot(&self, query: &SnapshotQuery) -> RouteResult {
+    async fn snapshot(
+        &self,
+        query: &SnapshotQuery,
+        audience: garcon_ledger::presentation::PresentationAudience,
+    ) -> RouteResult {
         let observed_at = to_iso_string(self.clock.now_ms())?;
         let Some(summary) = self.summaries.build_summary(&query.chat_id)? else {
             return route_failure(Box::new(DomainError::new(
@@ -102,7 +107,8 @@ impl ChatSnapshotRoutes {
         let control = self.execution.read_chat_execution_control(chat_id).await?;
         let control = to_client_chat_execution_control_state(&control);
         let transcript =
-            read_snapshot_transcript(self.pages.as_ref(), chat_id, query.message_limit).await?;
+            read_snapshot_transcript(self.pages.as_ref(), chat_id, query.message_limit, audience)
+                .await?;
         let view_id =
             snapshot_transcript_view(&transcript, &summary.chat.agent_ownership_epoch, || {
                 self.feeds
@@ -166,6 +172,7 @@ async fn read_snapshot_transcript(
     pages: &dyn TranscriptPageReader,
     chat_id: &str,
     limit: u64,
+    audience: garcon_ledger::presentation::PresentationAudience,
 ) -> Result<ChatSnapshotTranscript, Box<dyn Error>> {
     use ChatSnapshotTranscript::{Available, NotRequested, Unavailable};
 
@@ -173,7 +180,10 @@ async fn read_snapshot_transcript(
         return Ok(NotRequested);
     }
     let request = CancellationToken::new();
-    match pages.page(chat_id, limit, None, None, &request, None).await {
+    match pages
+        .page_for_audience(chat_id, limit, None, None, &request, None, audience)
+        .await
+    {
         Ok(page) => Ok(Available(page)),
         Err(error) => {
             let error: Box<dyn Error> = error.into();
@@ -256,7 +266,14 @@ mod tests {
         use ChatSnapshotTranscript::{NotRequested, Unavailable};
         let pages = PageReply(RefCell::new(None));
         assert_eq!(
-            read_snapshot_transcript(&pages, "chat", 0).await.unwrap(),
+            read_snapshot_transcript(
+                &pages,
+                "chat",
+                0,
+                garcon_ledger::presentation::PresentationAudience::Redacted,
+            )
+            .await
+            .unwrap(),
             NotRequested
         );
         pages
@@ -268,7 +285,14 @@ mod tests {
             )
             .into())));
         assert_eq!(
-            read_snapshot_transcript(&pages, "chat", 1).await.unwrap(),
+            read_snapshot_transcript(
+                &pages,
+                "chat",
+                1,
+                garcon_ledger::presentation::PresentationAudience::Redacted,
+            )
+            .await
+            .unwrap(),
             Unavailable(UnavailableChatSnapshotTranscript {
                 error_code: "LEDGER_FENCED".into(),
                 retryable: false,
@@ -279,10 +303,15 @@ mod tests {
             DomainError::new_validation("other failure").into()
         )));
         assert_eq!(
-            read_snapshot_transcript(&pages, "chat", 1)
-                .await
-                .unwrap_err()
-                .to_string(),
+            read_snapshot_transcript(
+                &pages,
+                "chat",
+                1,
+                garcon_ledger::presentation::PresentationAudience::Redacted,
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
             "other failure"
         );
     }

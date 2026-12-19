@@ -6,7 +6,7 @@ use garcon_contract::{
 use garcon_js::{Number, json::from_slice};
 use garcon_ledger::{
     codec::{EncodedLedgerDraft, StoredLedgerRow, decode_ledger_row, encode_ledger_draft},
-    contracts::LedgerRow,
+    contracts::{LedgerRow, transcript_view_id},
     export_fold::{filter_transcript_export_entries, fold_rows_for_export},
     presentation::{
         ledger_row_to_message, ledger_rows_to_messages, ledger_rows_to_transcript_messages,
@@ -83,7 +83,10 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
                 #[serde(flatten)]
                 encoded: EncodedLedgerDraft,
             }
-            let drafts = frozen_conversation_drafts(&rows(0)?);
+            let drafts = frozen_conversation_drafts(
+                &rows(0)?,
+                &transcript_view_id("presentation-fixture").unwrap(),
+            );
             let encoded = drafts
                 .iter()
                 .map(|draft| {

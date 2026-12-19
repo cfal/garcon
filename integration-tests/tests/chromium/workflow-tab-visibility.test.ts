@@ -25,6 +25,7 @@ import {
   mockWorkflowRun,
   openLiveRunById,
   openNewWorkflow,
+  openWorkflowLibrary,
   openWorkspace,
   panGraph,
   paintedGraph,
@@ -54,6 +55,31 @@ test('a new workflow draft mounts its source editor on first open', async () => 
     await openWorkspace(page, integration);
     const draftId = await openNewWorkflow(page);
     await expect(editorSurface(page, draftId).locator('[data-workflow-source-editor] .cm-content')).toBeVisible({ timeout: 10_000 });
+    assertNoBrowserErrors();
+  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+}, 120_000);
+
+test('More actions opens the Workflows Library with its actions and catalog without a sidebar footer', async () => {
+  await withChromiumFixture('workflow-library-entry', async ({ page, integration, assertNoBrowserErrors }) => {
+    const definition = await integration.client.post<WorkflowDefinition>('/api/v1/workflows/definitions/publish', {
+      requestId: crypto.randomUUID(), definitionId: crypto.randomUUID(), name: 'Synthetic library entry',
+      bundle: singleFileWorkflowBundle('async def run(wf, inputs):\n    return "synthetic"\nworkflow(name="Synthetic library entry", run=run)\n'),
+    });
+    await mockWorkflowRun(page);
+    await openWorkspace(page, integration);
+    await expect(page.locator('[data-workflow-sidebar]')).toHaveCount(0);
+    await expect(page.locator('[data-workflow-new], [data-workflow-from-files-open], [data-workflow-import], [data-workflow-run-link], [data-workflow-library-open]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await expect(page.getByRole('menuitem', { name: 'Workflows', exact: true })).toBeVisible();
+    await page.getByRole('menuitem', { name: 'Workflows', exact: true }).click();
+    const library = page.locator('[data-workflow-library]').filter({ visible: true });
+    await expect(library).toBeVisible();
+    await expect(library.getByRole('button', { name: 'New', exact: true })).toBeVisible();
+    await expect(library.getByRole('button', { name: 'From files', exact: true })).toBeVisible();
+    await expect(library.getByRole('button', { name: 'Import', exact: true })).toBeVisible();
+    await expect(library.locator(`[data-workflow-library-definition="${definition.definitionId}"]`)).toBeVisible();
+    await expect(library.locator(`[data-workflow-library-run="${LIVE_RUN_ID}"]`)).toBeVisible();
+    await expect(page.locator('[data-workflow-sidebar]')).toHaveCount(0);
     assertNoBrowserErrors();
   }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
 }, 120_000);
@@ -129,6 +155,7 @@ test('[fixture trace] graph visibility follows each split pane, not global focus
     await page.locator(`[data-workspace-window-menu="${chatWindow}"] [data-workspace-window-tab-action="move-new-right"]`).click();
     await expect.poll(() => windowIdOf(page, graphId)).not.toBe(chatWindow);
     const graphWindow = await windowIdOf(page, graphId);
+    await selectTab(page, chatSurface);
     await expect(tabFor(page, chatSurface)).toHaveAttribute('aria-selected', 'true');
     await showSimulationPane(graphSurface);
     await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
@@ -238,13 +265,8 @@ test('[fixture run] a live run graph hides with its tab while simulation exposes
     await expect(simulation.locator('[data-workflow-stop], [data-workflow-live-actions], [data-workflow-run-status]')).toHaveCount(0);
     await expect(simulation.getByRole('button', { name: 'Open chat', exact: true })).toHaveCount(0);
 
-    const sidebar = page.locator('[data-workflow-sidebar]');
-    const toggle = sidebar.locator('button[aria-expanded]').first();
-    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-    await sidebar.locator(`[data-workflow-run-link="${LIVE_RUN_ID}"]`).click();
-    const runElement = page.locator('[data-workflow-run-surface]');
-    await expect(runElement).toBeVisible();
-    const runId = (await runElement.getAttribute('data-workflow-run-surface'))!;
+    await expect(page.locator('[data-workflow-sidebar]')).toHaveCount(0);
+    const runId = await openLiveRunById(page, LIVE_RUN_ID);
     const run = runSurface(page, runId);
     await expect(run.locator('[data-workflow-run-status="awaiting-decision"]')).toBeVisible();
     await expect(run.locator('[data-workflow-stop]')).toBeVisible();
@@ -407,14 +429,25 @@ test('workflow source import and export round-trip exact bytes into a new local 
   await withChromiumFixture('workflow-source-import-export', async ({ page, integration, assertNoBrowserErrors }) => {
     await openWorkspace(page, integration);
     const workflowRequests: string[] = [];
+    let captureWorkflowRequests = false;
     page.on('request', (request) => {
+      if (!captureWorkflowRequests) return;
       const url = new URL(request.url());
       if (url.pathname.startsWith('/api/v1/workflows')) workflowRequests.push(`${request.method()} ${url.pathname}`);
     });
     const chatsBefore = (await integration.client.listChats()).sessions.length;
-    const input = page.locator('[data-workflow-import-input]');
+    const openImportLibrary = async () => {
+      captureWorkflowRequests = false;
+      const library = await openWorkflowLibrary(page);
+      await expect(library.locator('[data-workflow-library-refresh]')).toBeEnabled();
+      captureWorkflowRequests = true;
+      return library;
+    };
     const importText = async (name: string, text: string) => {
-      await input.setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(text, 'utf8') });
+      const library = await openImportLibrary();
+      await library.locator('[data-workflow-import-input]').setInputFiles({
+        name, mimeType: 'application/json', buffer: Buffer.from(text, 'utf8'),
+      });
     };
 
     const editorsBefore = await page.locator('[data-workflow-editor-surface]').count();
@@ -474,6 +507,7 @@ const CRLF_SOURCE = {
 test('an imported CRLF entry keeps its exact bytes for validation and export until it is edited', async () => {
   await withChromiumFixture('workflow-source-crlf-entry', async ({ page, integration, assertNoBrowserErrors }) => {
     await openWorkspace(page, integration);
+    const library = await openWorkflowLibrary(page);
     const expected = await integration.client.post<WorkflowValidateResponse>('/api/v1/workflows/validate', { draftRevision: 1, bundle: CRLF_SOURCE });
     const validations: { bundle: WorkflowBundle; digest: string }[] = [];
     page.on('response', async (response) => {
@@ -481,7 +515,7 @@ test('an imported CRLF entry keeps its exact bytes for validation and export unt
       const request = response.request().postDataJSON() as WorkflowValidateRequest;
       validations.push({ bundle: request.bundle, digest: ((await response.json()) as WorkflowValidateResponse).bundleDigest });
     });
-    await page.locator('[data-workflow-import-input]').setInputFiles({
+    await library.locator('[data-workflow-import-input]').setInputFiles({
       name: 'crlf.workflow.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(CRLF_SOURCE), 'utf8'),
     });
     const draft = page.locator('[data-workflow-editor-surface]').last();

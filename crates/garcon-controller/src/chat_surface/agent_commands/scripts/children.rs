@@ -7,7 +7,11 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_id::ChatId,
-    script_result::{ScriptChildKind, ScriptChildResult, parse_script_child_result_notice},
+    script_result::{
+        ScriptChildKind, ScriptChildResult, ScriptResultStatus, ScriptUpdateKind,
+        ScriptUpdateStored, parse_script_child_result_control,
+    },
+    transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_execution::{
     chat_execution_coordinator::ChatExecutionCoordinator, command_ledger::CommandLedger,
@@ -25,14 +29,26 @@ mod collection;
 
 pub(super) use binding::TurnBinding;
 
-type ReplyContent = (
-    &'static str,
-    String,
-    garcon_contract::transcript_notice_details::TranscriptNoticeDetail,
-    String,
-);
+#[derive(Clone)]
+pub(super) struct UpdateFacts {
+    pub(super) kind: ScriptUpdateKind,
+    pub(super) update_id: String,
+    pub(super) status: ScriptResultStatus,
+    pub(super) count: u32,
+    pub(super) code: Option<String>,
+}
 
-type WatchRenderer = Rc<dyn Fn() -> Option<(ReplyContent, ScriptDisclosureGuard)>>;
+type LegacyNotice = (&'static str, String, TranscriptNoticeDetail, String);
+
+pub(super) enum ReplyContent {
+    Notice(Box<LegacyNotice>),
+    Update {
+        content: String,
+        update: UpdateFacts,
+    },
+}
+
+type WatchRenderer = Rc<dyn Fn() -> Option<(String, UpdateFacts, ScriptDisclosureGuard)>>;
 
 enum Reply {
     Fixed(Option<Box<ReplyContent>>),
@@ -105,13 +121,10 @@ impl ChildReplies {
         );
         let owner = self.clone();
         let at = request.invocation.at.clone();
+        let invocation_id = request.invocation.invocation_id.clone();
+        let request_ordinal = request.invocation.ordinal;
         let legacy = request.legacy_child.cloned();
-        let (child, turn, ordinal, index) = (
-            child.to_string(),
-            turn.to_owned(),
-            request.invocation.ordinal,
-            request.index,
-        );
+        let (child, turn, index) = (child.to_string(), turn.to_owned(), request.index);
         Some(Box::new(move || {
             let tasks = owner.tasks.clone();
             tasks.spawn_local(async move {
@@ -129,7 +142,7 @@ impl ChildReplies {
                 };
                 let result = ScriptChildResult {
                     request_view_id: origin.view_id.to_string(),
-                    request_ordinal: ordinal,
+                    request_ordinal,
                     call_index: index,
                     kind,
                     turn_id: turn,
@@ -137,22 +150,46 @@ impl ChildReplies {
                     outcome: terminal_outcome(receipt, child),
                 };
                 let output = match legacy {
-                    Some(legacy) => super::legacy::child_terminal(&result, legacy),
+                    Some(legacy) => super::legacy::child_terminal(&result, legacy)
+                        .map(|notice| Box::new(ReplyContent::Notice(Box::new(notice)))),
                     None => result.to_control_input().and_then(|content| {
-                        let (summary, detail) = parse_script_child_result_notice(&content)?;
-                        Some(("Garcon Script child", summary, detail, content))
+                        let control = parse_script_child_result_control(&content)?;
+                        Some(Box::new(ReplyContent::Update {
+                            content,
+                            update: UpdateFacts {
+                                kind: ScriptUpdateKind::Child,
+                                update_id: format!("child:{index}"),
+                                status: control.status,
+                                count: control.count,
+                                code: control.code,
+                            },
+                        }))
                     }),
                 };
                 owner
-                    .deliver(origin, Reply::Fixed(output.map(Box::new)), at, signal, disclosure)
+                    .deliver(
+                        origin,
+                        invocation_id,
+                        request_ordinal,
+                        Reply::Fixed(output),
+                        at,
+                        signal,
+                        disclosure,
+                    )
                     .await;
             });
         }))
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "completion delivers one child or watch reply bound to its invocation"
+    )]
     async fn deliver(
         &self,
         origin: ScriptInvocationOrigin,
+        invocation_id: String,
+        request_ordinal: u64,
         reply: Reply,
         at: String,
         signal: CancellationToken,
@@ -181,31 +218,64 @@ impl ChildReplies {
             suppress(ScriptFollowUpSuppression::Stale);
             return;
         }
-        let (output, refresh) = match reply {
+        let (output, watch) = match reply {
             Reply::Fixed(output) => (output.map(|reply| *reply), None),
-            Reply::Watch(render) => (render().map(|(output, _)| output), Some(render)),
+            Reply::Watch(render) => match render() {
+                Some((content, update, _)) => {
+                    (Some(ReplyContent::Update { content, update }), Some(render))
+                }
+                None => (None, None),
+            },
         };
-        let Some((title, summary, detail, content)) = output else {
+        let Some(output) = output else {
             suppress(ScriptFollowUpSuppression::Unavailable);
             return;
         };
-        if self
-            .ledger
-            .append_notice(
-                chat,
-                &origin.view_id,
-                TranscriptNoticeInput {
-                    title: Some(title),
-                    content: &summary,
-                    detail: Some(&detail),
-                    at: None,
-                },
-            )
-            .is_err()
-        {
-            suppress(ScriptFollowUpSuppression::Unavailable);
-            return;
-        }
+        let content = match output {
+            ReplyContent::Notice(notice) => {
+                let (title, summary, detail, content) = *notice;
+                if self
+                    .ledger
+                    .append_notice(
+                        chat,
+                        &origin.view_id,
+                        TranscriptNoticeInput {
+                            title: Some(title),
+                            content: &summary,
+                            detail: Some(&detail),
+                            at: None,
+                        },
+                    )
+                    .is_err()
+                {
+                    suppress(ScriptFollowUpSuppression::Unavailable);
+                    return;
+                }
+                content
+            }
+            ReplyContent::Update { content, update } => {
+                let stored = ScriptUpdateStored {
+                    invocation_id: Some(invocation_id),
+                    request_view_id: origin.view_id.to_string(),
+                    request_ordinal,
+                    update_id: update.update_id,
+                    kind: update.kind,
+                    status: update.status,
+                    count: update.count,
+                    code: update.code,
+                    native_result_input: false,
+                };
+                if self
+                    .ledger
+                    .append_script_update(chat, &origin.view_id, &stored)
+                    .is_err()
+                {
+                    suppress(ScriptFollowUpSuppression::Unavailable);
+                    return;
+                }
+                content
+            }
+        };
         drop(pin);
         if !origin.reply_chain.reserve_follow_up() {
             suppress(ScriptFollowUpSuppression::Limit);
@@ -232,10 +302,10 @@ impl ChildReplies {
             token: &signal,
             reason: &reason,
         };
-        let delivered = match refresh {
+        let delivered = match watch {
             Some(render) => {
                 let guard = guard.with_reply_refresh(move || {
-                    let ((_, _, _, content), current) = render()?;
+                    let (content, _, current) = render()?;
                     Some((content, current))
                 });
                 self.coordinator

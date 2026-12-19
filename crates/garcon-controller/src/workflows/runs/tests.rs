@@ -5,15 +5,16 @@ use garcon_contract::workflows::workflow_data_digest;
 use garcon_contract::{
     chat_modes::PermissionMode,
     js_safe_u64::JsSafeU64,
-    workflows::{WorkflowBundle, WorkflowData},
+    workflows::{WorkflowBundle, WorkflowData, WorkflowRunStatus},
 };
 use garcon_http::routes::workflows::BoundedPayload;
 use garcon_js::ManualClock;
 use garcon_stores::workflows::{
     WorkflowJournalOptions,
     records::{
-        AttemptOutcome, AttemptReservation, CheckpointCapture, ClaimRequest, ConfirmLinkRequest,
-        DeleteDefinitionRequest, JournalCommit, NewOperation, SettleRequest, Settlement,
+        AttemptOutcome, AttemptReservation, CheckpointCapture, ClaimOutcome, ClaimRequest,
+        ConfirmLinkRequest, DeleteDefinitionRequest, JournalCommit, NewOperation, SettleRequest,
+        Settlement,
     },
     store::WorkflowStoreOptions,
 };
@@ -1140,6 +1141,531 @@ async fn reads_published_revisions_and_replayed_runs_by_key() {
             let error = service.start(&browser(), intent(fresh)).await.unwrap_err();
             assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);
             assert_eq!(run_count(service).await, 1);
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn schedule_update_head_retention_rejects_a_save_superseded_by_identical_content() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            for (request_id, revision, expected) in
+                [("publish-a", 1, None), ("publish-b", 2, Some(1))]
+            {
+                service
+                    .publish(
+                        &browser(),
+                        intent(WorkflowPublishRequest {
+                            request_id: request_id.into(),
+                            definition_id: "definition-a".into(),
+                            expected_revision: expected,
+                            name: "Synthetic".into(),
+                            bundle: revision_bundle(revision),
+                        }),
+                    )
+                    .await
+                    .unwrap();
+            }
+            let identical = revision_bundle(2);
+            let identical_digest = identical.digest();
+            service
+                .publish(
+                    &browser(),
+                    intent(WorkflowPublishRequest {
+                        request_id: "publish-c".into(),
+                        definition_id: "definition-a".into(),
+                        expected_revision: Some(2),
+                        name: "Synthetic".into(),
+                        bundle: identical,
+                    }),
+                )
+                .await
+                .unwrap();
+            let signal = CancellationToken::new();
+            let head = service
+                .retain_definition_head("definition-a".into(), 3, &signal)
+                .await
+                .unwrap();
+            let error = match service
+                .retain_definition_head("definition-a".into(), 2, &signal)
+                .await
+            {
+                Ok(_) => panic!("a superseded save must not retain the definition head"),
+                Err(error) => error,
+            };
+            assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);
+            let preview = service
+                .preview_triggered(
+                    TriggeredWorkflowPreview {
+                        definition_id: "definition-a".into(),
+                        revision: 2,
+                        target: target(),
+                        inputs: inputs("synthetic"),
+                        budget: WorkflowBudget { max_launches: 1 },
+                    },
+                    &signal,
+                )
+                .await
+                .unwrap();
+            assert_eq!(preview.bundle_digest, identical_digest);
+            let cancelled = CancellationToken::new();
+            cancelled.cancel();
+            let error = match service
+                .retain_definition_head("definition-a".into(), 3, &cancelled)
+                .await
+            {
+                Ok(_) => panic!("a cancelled admission must not retain the definition head"),
+                Err(error) => error,
+            };
+            assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);
+            drop(head);
+            harness.close().await;
+        })
+        .await;
+}
+
+fn sidebar_chat(suffix: u32) -> String {
+    format!("178700000000000{suffix}")
+}
+
+fn sidebar_operation(
+    run_id: &str,
+    sequence: u32,
+    action_id: &str,
+    kind: WorkflowOperationKind,
+) -> NewOperation {
+    NewOperation {
+        id: operation_id(run_id, &[], sequence),
+        branch_path: Vec::new(),
+        sequence,
+        action_id: action_id.into(),
+        occurrence: 1,
+        kind,
+        intent_digest: format!("sha256:sidebar-{sequence}"),
+        data: WorkflowData::new(),
+        fork_source: None,
+        causes: vec![garcon_contract::workflows::WorkflowCause::Entry],
+        source: None,
+    }
+}
+
+fn sidebar_reservation(chat_id: Option<&str>, request: &str) -> AttemptReservation {
+    AttemptReservation {
+        executor_id: "local".into(),
+        chat_id: chat_id.map(str::to_owned),
+        request_id: format!("request-{request}"),
+        turn_id: format!("turn-{request}"),
+        client_message_id: format!("message-{request}"),
+    }
+}
+
+async fn sidebar_claim(
+    service: &WorkflowRunService,
+    run_id: &str,
+    operation: &str,
+    request: &str,
+    chat_id: Option<String>,
+) -> u32 {
+    match service
+        .journal
+        .claim(ClaimRequest {
+            run_id: run_id.into(),
+            operation_id: operation.into(),
+            reservation: sidebar_reservation(chat_id.as_deref(), request),
+        })
+        .await
+        .unwrap()
+    {
+        ClaimOutcome::Claimed { attempt } => attempt.number,
+        ClaimOutcome::BudgetLimited { .. } => panic!("sidebar fixture has enough launch budget"),
+    }
+}
+
+#[tokio::test]
+async fn sidebar_read_projects_mixed_activity_and_confirmed_attempt_links() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let preview = service
+                .preview(&browser(), intent(preview_request(4)))
+                .await
+                .unwrap();
+            let run = service
+                .start(
+                    &browser(),
+                    intent(start_request("start-sidebar", 4, &preview.preview_digest)),
+                )
+                .await
+                .unwrap();
+            let run_id = run.run_id.clone();
+            let shell = operation_id(&run_id, &[], 0);
+            let probe = operation_id(&run_id, &[], 2);
+            let running = operation_id(&run_id, &[], 3);
+            service
+                .journal
+                .commit(
+                    run_id.clone(),
+                    JournalCommit {
+                        expected_version: run.journal_version.get(),
+                        operations: vec![
+                            sidebar_operation(&run_id, 0, "write", WorkflowOperationKind::Shell),
+                            sidebar_operation(
+                                &run_id,
+                                1,
+                                "review",
+                                WorkflowOperationKind::UserDecision,
+                            ),
+                            sidebar_operation(&run_id, 2, "probe", WorkflowOperationKind::Agent),
+                            sidebar_operation(&run_id, 3, "probe", WorkflowOperationKind::Agent),
+                        ],
+                        subscriptions: Vec::new(),
+                        deliveries: Vec::new(),
+                        terminal: None,
+                    },
+                )
+                .await
+                .unwrap();
+            let first =
+                sidebar_claim(service, &run_id, &shell, "shell-1", Some(sidebar_chat(1))).await;
+            service
+                .journal
+                .confirm_link(ConfirmLinkRequest {
+                    run_id: run_id.clone(),
+                    operation_id: shell.clone(),
+                    attempt: first,
+                    chat_id: sidebar_chat(1),
+                })
+                .await
+                .unwrap();
+            service
+                .journal
+                .settle(SettleRequest {
+                    run_id: run_id.clone(),
+                    operation_id: shell.clone(),
+                    attempt: first,
+                    outcome: AttemptOutcome::Settled {
+                        settlement: Settlement::Failed {
+                            reason: "Synthetic failure.".into(),
+                        },
+                    },
+                })
+                .await
+                .unwrap();
+            service
+                .journal
+                .retry(RetryRequest {
+                    receipt: Receipt {
+                        actor: "browser:local".into(),
+                        operation_id: "retry-sidebar".into(),
+                        intent_digest: "sha256:retry-sidebar".into(),
+                    },
+                    run_id: run_id.clone(),
+                    operation_id: shell.clone(),
+                    attempt: first,
+                })
+                .await
+                .unwrap();
+            let second =
+                sidebar_claim(service, &run_id, &shell, "shell-2", Some(sidebar_chat(1))).await;
+            assert_eq!(second, 2);
+            service
+                .journal
+                .confirm_link(ConfirmLinkRequest {
+                    run_id: run_id.clone(),
+                    operation_id: shell.clone(),
+                    attempt: second,
+                    chat_id: sidebar_chat(1),
+                })
+                .await
+                .unwrap();
+            service
+                .journal
+                .settle(SettleRequest {
+                    run_id: run_id.clone(),
+                    operation_id: shell.clone(),
+                    attempt: second,
+                    outcome: AttemptOutcome::Settled {
+                        settlement: Settlement::Failed {
+                            reason: "Synthetic failure.".into(),
+                        },
+                    },
+                })
+                .await
+                .unwrap();
+            let probe_attempt =
+                sidebar_claim(service, &run_id, &probe, "probe-1", Some(sidebar_chat(2))).await;
+            service
+                .journal
+                .settle(SettleRequest {
+                    run_id: run_id.clone(),
+                    operation_id: probe.clone(),
+                    attempt: probe_attempt,
+                    outcome: AttemptOutcome::Unknown {
+                        reason: "The executor disconnected.".into(),
+                    },
+                })
+                .await
+                .unwrap();
+            sidebar_claim(
+                service,
+                &run_id,
+                &running,
+                "running-1",
+                Some(sidebar_chat(3)),
+            )
+            .await;
+            let snapshot = service.sidebar_runs(&browser()).await.unwrap();
+            assert_eq!(snapshot.revision.get(), service.journal.revision());
+            assert!(!snapshot.has_more_terminal);
+            assert_eq!(snapshot.runs.len(), 1);
+            let view = &snapshot.runs[0];
+            assert_eq!(view.run_id, run_id);
+            assert_eq!(view.status, WorkflowRunStatus::NeedsAttention);
+            assert_eq!(view.attention.running, 1);
+            assert_eq!(view.attention.awaiting_decision, 1);
+            assert_eq!(view.attention.failed, 1);
+            assert_eq!(view.attention.unknown, 1);
+            assert_eq!(view.attention.budget_limited, 0);
+            assert!(view.has_unresolved_attempts);
+            assert!(!view.links_truncated);
+            assert_eq!(view.links.len(), 1);
+            assert_eq!(view.links[0].operation_id, shell);
+            assert_eq!(view.links[0].attempt, 2);
+            assert_eq!(view.links[0].chat_id, sidebar_chat(1));
+            assert_eq!(view.links[0].attempt_count, 2);
+            assert_eq!(view.definition_id, None);
+            let detail = service.journal.run(run_id.clone()).await.unwrap().unwrap();
+            assert_eq!(view.journal_version.get(), detail.summary.journal_version);
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn sidebar_read_rejects_a_cancelled_request_without_fencing_the_journal() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let preview = service
+                .preview(&browser(), intent(preview_request(2)))
+                .await
+                .unwrap();
+            let run = service
+                .start(
+                    &browser(),
+                    intent(start_request("start-cancel", 2, &preview.preview_digest)),
+                )
+                .await
+                .unwrap();
+            let cancelled =
+                WorkflowRequest::new(CancellationToken::new(), WorkflowPrincipal::LocalBrowser);
+            cancelled.signal().cancel();
+            let error = service.sidebar_runs(&cancelled).await.unwrap_err();
+            let refusal = error.downcast_ref::<DomainError>().unwrap();
+            assert_eq!(refusal.code, ErrorCode::REQUEST_CANCELLED);
+            assert_eq!(refusal.status, 499);
+            assert!(!refusal.retryable);
+            let snapshot = service.sidebar_runs(&browser()).await.unwrap();
+            assert_eq!(snapshot.runs.len(), 1);
+            assert_eq!(snapshot.runs[0].run_id, run.run_id);
+            assert_eq!(run_count(service).await, 1);
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn sidebar_read_storage_failure_returns_unavailable_and_fences_the_journal() {
+    LocalSet::new()
+        .run_until(async {
+            let fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let armed = fail.clone();
+            let options = WorkflowStoreOptions {
+                after_database_open: None,
+                before_commit: None,
+                before_read: Some(Box::new(move || {
+                    if armed.load(std::sync::atomic::Ordering::SeqCst) {
+                        Err("synthetic sidebar read failure".into())
+                    } else {
+                        Ok(())
+                    }
+                })),
+            };
+            let harness = Harness::open_with(tempfile::tempdir().unwrap(), options).await;
+            let service = &harness.service;
+            let preview = service
+                .preview(&browser(), intent(preview_request(2)))
+                .await
+                .unwrap();
+            service
+                .start(
+                    &browser(),
+                    intent(start_request("start-fault", 2, &preview.preview_digest)),
+                )
+                .await
+                .unwrap();
+            fail.store(true, std::sync::atomic::Ordering::SeqCst);
+            let error = service.sidebar_runs(&browser()).await.unwrap_err();
+            let refusal = error.downcast_ref::<DomainError>().unwrap();
+            assert_eq!(refusal.code, ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE);
+            assert_eq!(refusal.status, 503);
+            assert!(refusal.retryable);
+            let error = service.sidebar_runs(&browser()).await.unwrap_err();
+            assert_eq!(
+                code(error.as_ref()),
+                ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE
+            );
+            harness.close().await;
+        })
+        .await;
+}
+
+#[derive(Clone)]
+struct HeldRead {
+    armed: Arc<std::sync::atomic::AtomicBool>,
+    entered: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    released: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+}
+
+impl HeldRead {
+    fn new() -> Self {
+        Self {
+            armed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            entered: Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())),
+            released: Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())),
+        }
+    }
+
+    fn options(&self) -> WorkflowStoreOptions {
+        let armed = self.armed.clone();
+        let entered = self.entered.clone();
+        let released = self.released.clone();
+        WorkflowStoreOptions {
+            after_database_open: None,
+            before_commit: None,
+            before_read: Some(Box::new(move || {
+                if armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    let (entered_lock, entered_condvar) = &*entered;
+                    *entered_lock.lock().unwrap() = true;
+                    entered_condvar.notify_all();
+                    let (lock, condvar) = &*released;
+                    let mut done = lock.lock().unwrap();
+                    while !*done {
+                        done = condvar.wait(done).unwrap();
+                    }
+                }
+                Ok(())
+            })),
+        }
+    }
+
+    fn arm(&self) {
+        self.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn wait_entered(&self) {
+        let (lock, condvar) = &*self.entered;
+        let mut entered = lock.lock().unwrap();
+        while !*entered {
+            entered = condvar.wait(entered).unwrap();
+        }
+    }
+
+    fn release(&self) {
+        let (lock, condvar) = &*self.released;
+        *lock.lock().unwrap() = true;
+        condvar.notify_all();
+    }
+}
+
+#[tokio::test]
+async fn sidebar_read_cancelled_after_admission_leaves_the_journal_usable() {
+    LocalSet::new()
+        .run_until(async {
+            let held = HeldRead::new();
+            let harness = Harness::open_with(tempfile::tempdir().unwrap(), held.options()).await;
+            let service = &harness.service;
+            let preview = service
+                .preview(&browser(), intent(preview_request(2)))
+                .await
+                .unwrap();
+            let run = service
+                .start(
+                    &browser(),
+                    intent(start_request(
+                        "start-held-cancel",
+                        2,
+                        &preview.preview_digest,
+                    )),
+                )
+                .await
+                .unwrap();
+            held.arm();
+            let request =
+                WorkflowRequest::new(CancellationToken::new(), WorkflowPrincipal::LocalBrowser);
+            let mut read = Box::pin(service.sidebar_runs(&request));
+            assert!(futures::poll!(read.as_mut()).is_pending());
+            held.wait_entered();
+            request.signal().cancel();
+            held.release();
+            let error = read.await.unwrap_err();
+            let refusal = error.downcast_ref::<DomainError>().unwrap();
+            assert_eq!(refusal.code, ErrorCode::REQUEST_CANCELLED);
+            assert_eq!(refusal.status, 499);
+            assert!(!refusal.retryable);
+            let snapshot = service.sidebar_runs(&browser()).await.unwrap();
+            assert_eq!(snapshot.runs.len(), 1);
+            assert_eq!(snapshot.runs[0].run_id, run.run_id);
+            assert_eq!(run_count(service).await, 1);
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn dropped_sidebar_read_leaves_worker_accounting_and_journal_intact() {
+    LocalSet::new()
+        .run_until(async {
+            let held = HeldRead::new();
+            let harness = Harness::open_with(tempfile::tempdir().unwrap(), held.options()).await;
+            let service = &harness.service;
+            let preview = service
+                .preview(&browser(), intent(preview_request(2)))
+                .await
+                .unwrap();
+            let run = service
+                .start(
+                    &browser(),
+                    intent(start_request("start-drop", 2, &preview.preview_digest)),
+                )
+                .await
+                .unwrap();
+            held.arm();
+            let request = browser();
+            let mut read = Box::pin(service.sidebar_runs(&request));
+            assert!(futures::poll!(read.as_mut()).is_pending());
+            held.wait_entered();
+            drop(read);
+            held.release();
+            let snapshot = service.sidebar_runs(&browser()).await.unwrap();
+            assert_eq!(snapshot.runs.len(), 1);
+            assert_eq!(snapshot.runs[0].run_id, run.run_id);
+            let second = service
+                .start(
+                    &browser(),
+                    intent(start_request("start-drop-2", 2, &preview.preview_digest)),
+                )
+                .await
+                .unwrap();
+            assert_ne!(second.run_id, run.run_id);
+            assert_eq!(run_count(service).await, 2);
+            let snapshot = service.sidebar_runs(&browser()).await.unwrap();
+            assert_eq!(snapshot.runs.len(), 2);
             harness.close().await;
         })
         .await;

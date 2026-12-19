@@ -4,6 +4,7 @@ import {
 	closestEdgeForRow,
 	mountedRowAtPoint,
 	mountedVirtualItemAtPoint,
+	mountedWorkflowRowAtPoint,
 	pointIsInsideViewport,
 } from './sidebar-chat-list-dom';
 import {
@@ -32,7 +33,11 @@ export function sidebarPointDropContext(
 	if (!viewport || !pointIsInsideViewport(viewport, clientX, clientY)) return { kind: 'outside' };
 	const virtualItem = mountedVirtualItemAtPoint(clientX, clientY);
 	const row = mountedRowAtPoint(clientX, clientY);
-	if (!row) return virtualItem ? { kind: 'blocked-item' } : { kind: 'empty' };
+	if (!row) {
+		if (mountedWorkflowRowAtPoint(clientX, clientY)) return { kind: 'blocked-row' };
+		return virtualItem ? { kind: 'blocked-item' } : { kind: 'empty' };
+	}
+	if (row.hasAttribute('data-sidebar-workflow-key')) return { kind: 'blocked-row' };
 	const chatId = row.dataset.sidebarVirtualRow;
 	const list = row.dataset.sidebarVirtualListRow;
 	const reorderScopeKey = row.dataset.sidebarVirtualReorderScope;

@@ -25,6 +25,7 @@ function snapshot(policyRevision: string, approvalId?: string): ChatScriptPolicy
 			operation: { summary: 'Start a child', details: [] },
 		} : null,
 		sessionGrants: [],
+		activities: [],
 	};
 }
 

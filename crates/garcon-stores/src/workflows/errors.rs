@@ -12,6 +12,7 @@ pub enum WorkflowStoreErrorKind {
     IdempotencyConflict,
     LimitReached,
     Invalid,
+    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +40,13 @@ impl WorkflowStoreError {
         Self::new(
             WorkflowStoreErrorKind::Unavailable,
             "Workflow storage is unavailable. Restart the server or restore a valid database.",
+        )
+    }
+
+    pub(crate) fn cancelled() -> Self {
+        Self::new(
+            WorkflowStoreErrorKind::Cancelled,
+            "The workflow request was cancelled.",
         )
     }
 }
@@ -121,4 +129,8 @@ pub(crate) fn idempotency_conflict() -> Fault {
         "This operation ID was already used for a different request.",
     )
     .into()
+}
+
+pub(crate) fn cancelled() -> Fault {
+    WorkflowStoreError::cancelled().into()
 }

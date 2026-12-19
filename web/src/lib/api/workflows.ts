@@ -10,6 +10,7 @@ import type {
 	WorkflowRetryRequest,
 	WorkflowRunCommand,
 	WorkflowRunOriginKind,
+	WorkflowSidebarResponse,
 	WorkflowSimulateRequest,
 	WorkflowStartRequest,
 	WorkflowValidateRequest,
@@ -26,6 +27,7 @@ import {
 	decodeRunDetail,
 	decodeRunResponse,
 	decodeRunsResponse,
+	decodeSidebarResponse,
 	decodeSimulateResponse,
 	decodeValidateResponse,
 } from './workflow-decoders.js';
@@ -110,6 +112,10 @@ export async function getWorkflowRun(runId: string, cursor?: string, signal?: Ab
 	return decodeRunDetail(
 		await apiGet<unknown>(`${endpoint}/runs/detail${query({ runId, cursor })}`, { signal }),
 	);
+}
+
+export async function getWorkflowSidebar(signal: AbortSignal): Promise<WorkflowSidebarResponse> {
+	return decodeSidebarResponse(await apiGet<unknown>(`${endpoint}/runs/sidebar`, { signal }));
 }
 
 export async function previewWorkflowBudget(request: WorkflowBudgetPreviewRequest, signal?: AbortSignal) {

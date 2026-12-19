@@ -1,7 +1,10 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { Button } from '$lib/components/ui/button';
-	import { revokeScriptGrant, setChatScriptPermissions } from '$lib/api/script-permissions';
-	import type { ScriptPermissions } from '$shared/script-permissions';
+	import { getAppShell, getChatSessions } from '$lib/context';
+	import { getWorkspaceScriptPolicy, revokeScriptGrant, setChatScriptPermissions } from '$lib/api/script-permissions';
+	import { effectiveExecutorId, isExecutorId } from '$shared/executors';
+	import type { ScriptPermissions, WorkspaceScriptPolicySnapshot } from '$shared/script-permissions';
 	import type {
 		ScriptPolicySession,
 		ScriptPolicyTarget,
@@ -10,16 +13,97 @@
 	import ScriptPermissionsDialog from './ScriptPermissionsDialog.svelte';
 	import ScriptPolicyScope from './ScriptPolicyScope.svelte';
 
-	let { target, chatTitle, onClose, onSave, getFocusReturnTarget }: {
+	let { target, chatTitle, executorId: providedExecutorId, onClose, onSave, getFocusReturnTarget }: {
 		target: ScriptPolicyTarget;
 		chatTitle: string;
+		executorId?: string;
 		onClose: () => void;
 		onSave: () => void;
 		getFocusReturnTarget: () => HTMLElement | null;
 	} = $props();
 
+	const appShell = getAppShell();
+	const sessions = getChatSessions();
 	let current = $state.raw<ScriptPolicySession | null>(null);
 	let revokeError = $state<string | null>(null);
+	let catalog = $state.raw<WorkspaceScriptPolicySnapshot>();
+	let catalogError = $state<string | null>(null);
+	let catalogLoading = $state(false);
+	let catalogRequest: AbortController | null = null;
+	let catalogLoadedKey: string | undefined;
+
+	const chatRevision = $derived(current?.snapshot?.policyRevision);
+	const catalogLoadKey = $derived(
+		chatRevision
+			? `${chatRevision}:${target.chatId}:${target.transcriptViewId ?? ''}:${target.agentOwnershipEpoch}`
+			: '',
+	);
+	const policyIdentity = $derived(
+		current
+			? `${current.target.chatId}:${current.target.transcriptViewId ?? ''}:${current.target.agentOwnershipEpoch}`
+			: '',
+	);
+	const executorId = $derived.by(() => {
+		if (providedExecutorId) return isExecutorId(providedExecutorId) ? providedExecutorId : undefined;
+		const chat = sessions.byId[target.chatId];
+		if (!chat) return undefined;
+		const id = effectiveExecutorId(chat.executorId);
+		return isExecutorId(id) ? id : undefined;
+	});
+
+	$effect(() => {
+		const key = catalogLoadKey;
+		if (!key || catalogLoadedKey === key) return;
+		catalogLoadedKey = key;
+		untrack(() => loadCatalog());
+	});
+
+	$effect(() => () => {
+		catalogRequest?.abort();
+		catalogRequest = null;
+	});
+
+	function loadCatalog(): void {
+		const captured = {
+			chatId: target.chatId,
+			transcriptViewId: target.transcriptViewId,
+			agentOwnershipEpoch: target.agentOwnershipEpoch,
+		};
+		catalogRequest?.abort();
+		const request = new AbortController();
+		catalogRequest = request;
+		catalogLoading = true;
+		catalogError = null;
+		void getWorkspaceScriptPolicy(request.signal).then((snapshot) => {
+			if (catalogRequest !== request || request.signal.aborted) return;
+			if (target.chatId !== captured.chatId || target.transcriptViewId !== captured.transcriptViewId ||
+				target.agentOwnershipEpoch !== captured.agentOwnershipEpoch) return;
+			catalog = snapshot;
+		}).catch((cause: unknown) => {
+			if (catalogRequest !== request || request.signal.aborted) return;
+			if (target.chatId !== captured.chatId || target.transcriptViewId !== captured.transcriptViewId ||
+				target.agentOwnershipEpoch !== captured.agentOwnershipEpoch) return;
+			catalog = undefined;
+			catalogError = cause instanceof Error ? cause.message : m.permission_profile_chat_catalog_unavailable();
+		}).finally(() => {
+			if (catalogRequest === request) {
+				catalogRequest = null;
+				catalogLoading = false;
+			}
+		});
+	}
+
+	function refresh(): void {
+		void current?.refresh();
+		loadCatalog();
+	}
+
+	function reviewExecutor(): void {
+		const id = executorId;
+		if (!id || !current?.fresh || current.writing) return;
+		onClose();
+		appShell.openSettings('permissions', { section: 'executors', executorId: id });
+	}
 
 	async function save(policy: ScriptPermissions, signal: AbortSignal, revision?: string): Promise<void> {
 		if (!current) throw new Error(m.script_permissions_policy_unavailable());
@@ -61,9 +145,15 @@
 	saved={current?.snapshot?.scriptPermissions}
 	effective={current?.snapshot?.effective}
 	policyRevision={current?.snapshot?.policyRevision}
+	{policyIdentity}
+	catalog={catalog}
+	catalogError={catalogError}
+	catalogLoading={catalogLoading}
+	onRefreshCatalog={loadCatalog}
+	onReviewRule={executorId ? reviewExecutor : undefined}
 	unavailable={!current?.fresh || current.writing}
 	loadError={current && !current.connected ? m.script_permissions_policy_unavailable() : current?.error}
-	onRefresh={current?.connected ? () => void current?.refresh() : undefined}
+	onRefresh={current?.connected ? refresh : undefined}
 	onSave={save}
 	{onClose}
 	{getFocusReturnTarget}

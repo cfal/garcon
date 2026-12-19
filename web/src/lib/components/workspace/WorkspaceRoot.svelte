@@ -27,6 +27,7 @@
 		getGitBranchActions,
 		getGitQuickSummary,
 		getExecutors,
+		getAppShell,
 		getChatProcessingReconciler,
 		getModelCatalog,
 		getLocalSettings,
@@ -63,6 +64,10 @@
 		type ConversationPanelDescriptor,
 	} from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 	import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
+	import {
+		ScriptPermissionDenialNavigationController,
+		setScriptPermissionDenialNavigation,
+	} from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
 	import type { GitQuickProjectLease } from '$lib/git/surface/git-quick-summary.svelte.js';
 	import { composerStatusBarNeedsGit } from '$lib/chat/composer/composer-status-bar.js';
 	import {
@@ -116,6 +121,10 @@
 	const gitBranchActions = getGitBranchActions();
 	const gitQuickSummary = getGitQuickSummary();
 	const executors = getExecutors();
+	const appShell = getAppShell();
+	setScriptPermissionDenialNavigation(
+		new ScriptPermissionDenialNavigationController({ appShell, executors }),
+	);
 	const processingReconciler = getChatProcessingReconciler();
 	const chatTranscriptCache = new ChatTranscriptCache({ limit: INITIAL_VISIBLE_MESSAGES });
 	const pullRequestReviews = getPullRequestReviews();

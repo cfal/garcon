@@ -10,7 +10,7 @@ use garcon_interface::{diagnostics::error_metadata, native_history::AgentImporte
 use garcon_js::json::from_slice;
 use garcon_ledger::{
     codec::{EncodedLedgerDraft, encode_ledger_draft},
-    imported_drafts::{ImportedRow, PreambleHistoryEvidence, imported_drafts},
+    imported_drafts::{ImportedRow, PreambleHistoryEvidence, imported_drafts_with_ids},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -92,7 +92,12 @@ async fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
                     }
                 }),
             });
-            imported_drafts(rows, &now, &mut steps, None).await
+            let mut next_id = 0_u32;
+            imported_drafts_with_ids(rows, &now, &mut steps, None, || {
+                next_id += 1;
+                format!("00000000-0000-4000-8000-{next_id:012}")
+            })
+            .await
         }
         _ => return Err(CaseError::unhandled(function)),
     }

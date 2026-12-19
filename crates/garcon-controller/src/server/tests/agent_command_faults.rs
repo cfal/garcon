@@ -19,6 +19,7 @@ mod registry_session_cache;
 mod resend_restart;
 mod review_storage;
 mod scheduled_start;
+mod script_policy_denials;
 #[cfg(any(target_os = "linux", windows))]
 mod storage_decision_gate;
 mod tickets;

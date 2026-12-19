@@ -14,6 +14,11 @@
 	import type { TranscriptPageState } from '$lib/chat/transcript/transcript-page-progress.js';
 	import type { ConversationFeedRenderModel } from '$lib/chat/transcript/conversation-feed-items.js';
 	import type { ConversationVirtualFeedItem } from './conversation-feed-virtual-items.js';
+	import type { ScriptActivityState } from './script-command-status.js';
+	import type {
+		ScriptRequestLoadStatus,
+		ScriptRequestTarget,
+	} from '$lib/chat/transcript/transcript-anchor-demand.js';
 	import type { ConversationFeedItemState } from './ConversationFeedItemState.svelte.js';
 
 	interface PermissionDecision {
@@ -46,6 +51,8 @@
 		itemState: ConversationFeedItemState;
 		acquireTransientActivity: (close: () => void) => () => void;
 		onToggleToolGroup?: (memberIds: readonly string[], expanded: boolean) => void;
+		scriptActivityState?: ScriptActivityState;
+		onLoadScriptRequest?: (target: ScriptRequestTarget) => Promise<ScriptRequestLoadStatus>;
 	}
 
 	let {
@@ -71,6 +78,8 @@
 		itemState,
 		acquireTransientActivity,
 		onToggleToolGroup = () => {},
+		scriptActivityState,
+		onLoadScriptRequest,
 	}: Props = $props();
 
 	function permissionRequestMessage(request: PendingPermissionRequest): PermissionRequestMessage {
@@ -136,7 +145,7 @@
 		{/if}
 	</div>
 {:else if item.kind === 'tool-group'}
-	<ConversationToolGroupRow {item} onToggle={onToggleToolGroup} />
+	<ConversationToolGroupRow {item} onToggle={onToggleToolGroup} {renderModel} {scriptActivityState} />
 {:else}
 	<div class="flow-root">
 		<ConversationTranscriptItem
@@ -155,6 +164,8 @@
 			{canForkAtMessageNow}
 			{itemState}
 			{acquireTransientActivity}
+			{scriptActivityState}
+			{onLoadScriptRequest}
 		/>
 		{#if item.spacingAfter === 'transcript'}
 			<div aria-hidden="true" class="h-2 sm:h-3"></div>

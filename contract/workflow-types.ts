@@ -314,6 +314,37 @@ export interface WorkflowRun {
 }
 export interface WorkflowRunResponse { run: WorkflowRun }
 export interface WorkflowRunsResponse { runs: WorkflowRun[]; nextCursor?: string }
+export interface SidebarAttemptLink {
+  operationId: string;
+  attempt: number;
+  chatId: string;
+  attemptCount: number;
+}
+export interface WorkflowSidebarAttention {
+  running: number;
+  awaitingDecision: number;
+  failed: number;
+  unknown: number;
+  budgetLimited: number;
+}
+export interface WorkflowSidebarRun {
+  runId: string;
+  name: string;
+  status: WorkflowRunStatus;
+  origin: WorkflowRunOrigin;
+  definitionId?: string;
+  updatedAt: string;
+  journalVersion: number;
+  attention: WorkflowSidebarAttention;
+  hasUnresolvedAttempts: boolean;
+  links: SidebarAttemptLink[];
+  linksTruncated: boolean;
+}
+export interface WorkflowSidebarResponse {
+  revision: number;
+  runs: WorkflowSidebarRun[];
+  hasMoreTerminal: boolean;
+}
 export interface WorkflowRunDetail extends WorkflowRunResponse {
   diagnostic?: WorkflowDiagnostic;
   inputs: JsonObject;

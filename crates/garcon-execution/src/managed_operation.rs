@@ -93,6 +93,7 @@ pub enum ManagedTurnEvidence {
 #[serde(rename_all = "camelCase")]
 pub struct ManagedSignalScript {
     pub turn: ManagedTurnKey,
+    pub invocation_id: String,
     pub transcript_view_id: String,
     pub request_ordinal: u64,
     pub agent_ownership_epoch: String,

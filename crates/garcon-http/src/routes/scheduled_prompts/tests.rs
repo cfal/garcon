@@ -2,11 +2,13 @@ use std::{cell::Cell, future::Future, time::Duration};
 
 use super::*;
 use bytes::Bytes;
+use garcon_base::reference_retention::ReferenceLease;
 use garcon_contract::{
     agents::AgentExecutionPolicy,
     project_resolution::{ProjectResolution, ProjectUnavailableReason},
     scheduled_prompts::{
         NewChatScheduledPromptTarget, ScheduledPrompt, ScheduledPromptExecutionSelection,
+        ScheduledPromptTarget,
     },
 };
 use garcon_execution::scheduled_prompts::{
@@ -20,7 +22,9 @@ use garcon_execution::scheduled_prompts::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::OptionalNullable;
 use garcon_js::{clock::ManualClock, date_parse::date_parse};
-use garcon_stores::scheduled_prompts::store::{ScheduledPromptDomainError, ScheduledPromptStore};
+use garcon_stores::scheduled_prompts::store::{
+    ScheduledPromptDomainError, ScheduledPromptStore, WorkflowScheduleGrant,
+};
 use http::{Request, Response};
 use serde_json::json;
 use tokio::{sync::Notify, task::LocalSet};
@@ -31,7 +35,7 @@ use crate::{
     http_route::{HttpRouteOptions, HttpRouter},
     http_route_types::{
         AuthenticateHttpRequest, FileRouteResult, HttpRouteContext, RouteBody, RouteFuture,
-        RouteResponse, ServerPrincipal,
+        RouteResponse, ServerPrincipal, WorkspaceWriteFence,
     },
     listener::RequestBody,
 };
@@ -266,6 +270,12 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_workflow(Rc::new(SyntheticWorkflow)).await
+    }
+
+    async fn with_workflow(
+        workflow: Rc<dyn garcon_execution::scheduled_prompts::scheduler::ScheduledWorkflowDispatch>,
+    ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let clock = Rc::new(ManualClock::new(
             date_parse("2030-01-01T08:00:00.000Z").unwrap(),
@@ -290,7 +300,7 @@ impl Fixture {
             cron: Rc::new(TokioCronRuntime(clock.clone())),
             clock: clock.clone(),
         });
-        assert!(scheduler.bind_workflow_dispatch(Rc::new(SyntheticWorkflow)));
+        assert!(scheduler.bind_workflow_dispatch(workflow));
         scheduler.start(clock.now_ms()).await.unwrap();
         let routes = create_scheduled_prompt_routes(
             &scheduler,
@@ -311,6 +321,103 @@ impl Fixture {
             .map(|prompt| prompt.id)
             .collect()
     }
+}
+
+struct Account {
+    saved: garcon_stores::auth::store::AuthAccount,
+    session: garcon_stores::auth::sessions::AuthBrowserSession,
+}
+
+async fn register_account(f: &Fixture) -> Account {
+    let saved = garcon_stores::auth::store::AuthAccount {
+        owner_key: "synthetic-owner".into(),
+        username: "synthetic-user".into(),
+        credential_revision: 7,
+        password_hash: "synthetic".into(),
+        created_at: None,
+    };
+    let session = garcon_stores::auth::sessions::AuthBrowserSession {
+        owner_key: saved.owner_key.clone(),
+        session_id: "c".repeat(64),
+        expires_at_ms: u64::MAX,
+    };
+    let snapshot = f.auth.snapshot().await.unwrap();
+    f.auth
+        .register(&snapshot, || Ok((saved.clone(), session.clone(), ())))
+        .await
+        .unwrap();
+    Account { saved, session }
+}
+
+fn account_context(account: &Account) -> HttpRouteContext {
+    HttpRouteContext::new(
+        Some(ServerPrincipal::Authenticated {
+            owner_key: account.saved.owner_key.clone(),
+            username: account.saved.username.clone(),
+            expires_at_ms: account.session.expires_at_ms,
+            credential_revision: account.saved.credential_revision,
+            session_id: account.session.session_id.clone(),
+        }),
+        "127.0.0.1:1".parse().unwrap(),
+    )
+}
+
+fn workflow_config(revision: u32, input: &str, max_launches: u32) -> Value {
+    json!({
+        "definitionId":"synthetic-workflow", "revision":revision,
+        "target":{"executorId":"local","projectPath":"/synthetic","agentId":"synthetic"},
+        "inputs":{"word":input}, "budget":{"maxLaunches":max_launches},
+        "schedule":{"type":"once","runAtUtc":FIRST}, "maxFirings":1,
+    })
+}
+
+fn update_request(
+    id: &str,
+    expected_revision: u64,
+    expected_workflow_revision: u32,
+    config: &Value,
+) -> Value {
+    json!({
+        "id": id,
+        "expectedRevision": expected_revision,
+        "expectedWorkflowRevision": expected_workflow_revision,
+        "config": config,
+    })
+}
+
+async fn enroll_workflow(f: &Fixture, account: &Account, config: &Value) -> (String, String) {
+    let preview_path = "/api/v1/scheduled-prompts/workflows/preview";
+    let create_path = "/api/v1/scheduled-prompts/workflows";
+    let (status, preview) = call_as(
+        &f.routes,
+        Method::POST,
+        preview_path,
+        Some(config),
+        account_context(account),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let request = json!({
+        "config": config,
+        "configDigest": preview["configDigest"],
+        "expectedRevision": f.store.revision(),
+    });
+    let (status, receipt) = call_as(
+        &f.routes,
+        Method::POST,
+        create_path,
+        Some(&request),
+        account_context(account),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{receipt}");
+    (
+        receipt["scheduledPrompt"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+        preview["configDigest"].as_str().unwrap().to_owned(),
+    )
 }
 
 fn definition() -> Value {
@@ -377,6 +484,23 @@ async fn exchange(
         .unwrap()
 }
 
+fn synthetic_preview(
+    config: &WorkflowScheduleConfig,
+) -> garcon_contract::workflows::WorkflowPreviewResponse {
+    garcon_contract::workflows::WorkflowPreviewResponse {
+        preview_digest: "synthetic-plan".into(),
+        bundle_digest: "synthetic-bundle".into(),
+        inputs_digest: "synthetic-inputs".into(),
+        semantics_version: garcon_contract::workflows::WorkflowSemanticsVersion::Monty
+            .as_str()
+            .into(),
+        actions: vec![],
+        requires_bypass_confirmation: false,
+        budget: config.budget.clone(),
+        diagnostics: vec![],
+    }
+}
+
 struct SyntheticWorkflow;
 
 #[async_trait::async_trait(?Send)]
@@ -392,18 +516,7 @@ impl garcon_execution::scheduled_prompts::scheduler::ScheduledWorkflowDispatch
         config: &WorkflowScheduleConfig,
         _: &CancellationToken,
     ) -> ExecutorResult<garcon_contract::workflows::WorkflowPreviewResponse> {
-        Ok(garcon_contract::workflows::WorkflowPreviewResponse {
-            preview_digest: "synthetic-plan".into(),
-            bundle_digest: "synthetic-bundle".into(),
-            inputs_digest: "synthetic-inputs".into(),
-            semantics_version: garcon_contract::workflows::WorkflowSemanticsVersion::Monty
-                .as_str()
-                .into(),
-            actions: vec![],
-            requires_bypass_confirmation: false,
-            budget: config.budget.clone(),
-            diagnostics: vec![],
-        })
+        Ok(synthetic_preview(config))
     }
 
     async fn start(
@@ -424,41 +537,74 @@ impl garcon_execution::scheduled_prompts::scheduler::ScheduledWorkflowDispatch
     ) -> ExecutorResult<Option<String>> {
         panic!("workflow enrollment must not recover a run");
     }
+
+    async fn retain_update_head(
+        &self,
+        _: &WorkflowScheduleConfig,
+        _: &CancellationToken,
+    ) -> ExecutorResult<ReferenceLease> {
+        Ok(ReferenceLease::new(|| {}))
+    }
+}
+
+struct GatedWorkflow {
+    block: Cell<bool>,
+    entered: Notify,
+    proceed: Notify,
+}
+
+#[async_trait::async_trait(?Send)]
+impl garcon_execution::scheduled_prompts::scheduler::ScheduledWorkflowDispatch for GatedWorkflow {
+    fn assert_approver(&self, _: &str, _: Option<u64>) -> ExecutorResult<()> {
+        Ok(())
+    }
+
+    async fn preview(
+        &self,
+        config: &WorkflowScheduleConfig,
+        _: &CancellationToken,
+    ) -> ExecutorResult<garcon_contract::workflows::WorkflowPreviewResponse> {
+        if self.block.get() {
+            self.entered.notify_one();
+            self.proceed.notified().await;
+        }
+        Ok(synthetic_preview(config))
+    }
+
+    async fn start(
+        &self,
+        _: garcon_stores::scheduled_prompts::store::WorkflowScheduleGrant,
+        _: String,
+        _: String,
+        _: &CancellationToken,
+    ) -> ExecutorResult<String> {
+        panic!("workflow enrollment must not start a run");
+    }
+
+    async fn close_interrupted(
+        &self,
+        _: &garcon_stores::scheduled_prompts::store::WorkflowScheduleGrant,
+        _: &str,
+        _: &str,
+    ) -> ExecutorResult<Option<String>> {
+        panic!("workflow enrollment must not recover a run");
+    }
+
+    async fn retain_update_head(
+        &self,
+        _: &WorkflowScheduleConfig,
+        _: &CancellationToken,
+    ) -> ExecutorResult<ReferenceLease> {
+        Ok(ReferenceLease::new(|| {}))
+    }
 }
 
 #[tokio::test]
 async fn workflow_enrollment_is_bounded_browser_only_and_pins_the_authenticated_account() {
     run(|| async {
         let f = Fixture::new().await;
-        let saved = garcon_stores::auth::store::AuthAccount {
-            owner_key: "synthetic-owner".into(),
-            username: "synthetic-user".into(),
-            credential_revision: 7,
-            password_hash: "synthetic".into(),
-            created_at: None,
-        };
-        let session = garcon_stores::auth::sessions::AuthBrowserSession {
-            owner_key: saved.owner_key.clone(),
-            session_id: "c".repeat(64),
-            expires_at_ms: u64::MAX,
-        };
-        let snapshot = f.auth.snapshot().await.unwrap();
-        f.auth
-            .register(&snapshot, || Ok((saved.clone(), session.clone(), ())))
-            .await
-            .unwrap();
-        let account = || {
-            HttpRouteContext::new(
-                Some(ServerPrincipal::Authenticated {
-                    owner_key: saved.owner_key.clone(),
-                    username: saved.username.clone(),
-                    expires_at_ms: session.expires_at_ms,
-                    credential_revision: saved.credential_revision,
-                    session_id: session.session_id.clone(),
-                }),
-                "127.0.0.1:1".parse().unwrap(),
-            )
-        };
+        let account = register_account(&f).await;
+        let context = || account_context(&account);
         let preview_path = "/api/v1/scheduled-prompts/workflows/preview";
         let create_path = "/api/v1/scheduled-prompts/workflows";
         let config = json!({
@@ -485,7 +631,7 @@ async fn workflow_enrollment_is_bounded_browser_only_and_pins_the_authenticated_
             Method::POST,
             preview_path,
             Some(&oversized),
-            account(),
+            context(),
         )
         .await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
@@ -494,7 +640,7 @@ async fn workflow_enrollment_is_bounded_browser_only_and_pins_the_authenticated_
             Method::POST,
             preview_path,
             Some(&config),
-            account(),
+            context(),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{preview}");
@@ -508,7 +654,7 @@ async fn workflow_enrollment_is_bounded_browser_only_and_pins_the_authenticated_
             Method::POST,
             create_path,
             Some(&forged),
-            account(),
+            context(),
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -517,7 +663,7 @@ async fn workflow_enrollment_is_bounded_browser_only_and_pins_the_authenticated_
             Method::POST,
             create_path,
             Some(&request),
-            account(),
+            context(),
         )
         .await;
         assert_eq!(status, StatusCode::CREATED, "{receipt}");
@@ -552,11 +698,405 @@ async fn workflow_enrollment_is_bounded_browser_only_and_pins_the_authenticated_
             Method::PUT,
             enable_path,
             Some(&enable),
-            account(),
+            context(),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(f.store.workflow_grant(id).unwrap().actor, grant.actor);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn workflow_schedule_updates_are_bounded_browser_only_strict_and_require_confirmed_digest() {
+    run(|| async {
+        let f = Fixture::new().await;
+        let account = register_account(&f).await;
+        let original = workflow_config(1, "test", 1);
+        let (id, create_digest) = enroll_workflow(&f, &account, &original).await;
+        let before_revision = f.store.revision();
+        let before_prompt = f.store.get(&id).unwrap();
+        let before_grant = f.store.workflow_grant(&id).unwrap();
+        let updated = workflow_config(2, "updated", 2);
+        let preview_path = "/api/v1/scheduled-prompts/workflows/update-preview";
+        let update_path = "/api/v1/scheduled-prompts/workflows";
+        let preview_body = update_request(&id, before_revision, 1, &updated);
+        let mut update_body = preview_body.clone();
+        update_body["configDigest"] = json!("sha256:synthetic-update-digest");
+
+        for (method, path, body) in [
+            (Method::POST, preview_path, &preview_body),
+            (Method::PUT, update_path, &update_body),
+        ] {
+            let (status, reply) = call_as(
+                &f.routes,
+                method,
+                path,
+                Some(body),
+                HttpRouteContext::private_cli(None),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{reply}");
+            assert_eq!(reply["errorCode"], "WORKFLOW_BROWSER_REQUIRED");
+        }
+
+        let mut preview_with_digest = preview_body.clone();
+        preview_with_digest["configDigest"] = json!("sha256:unexpected");
+        let mut preview_unknown = preview_body.clone();
+        preview_unknown["actor"] = json!("browser:local");
+        let mut preview_unknown_config = preview_body.clone();
+        preview_unknown_config["config"]["approvedBy"] = json!("invented");
+        let mut update_unknown = update_body.clone();
+        update_unknown["approvedBy"] = json!("invented");
+        let mut update_unknown_config = update_body.clone();
+        update_unknown_config["config"]["approvedBy"] = json!("invented");
+        let mut strict_cases = vec![
+            (Method::POST, preview_path, Value::Null),
+            (Method::POST, preview_path, json!([])),
+            (Method::POST, preview_path, json!("text")),
+            (Method::POST, preview_path, preview_with_digest),
+            (Method::POST, preview_path, preview_unknown),
+            (Method::POST, preview_path, preview_unknown_config),
+            (Method::PUT, update_path, Value::Null),
+            (Method::PUT, update_path, json!([])),
+            (Method::PUT, update_path, json!("text")),
+            (Method::PUT, update_path, preview_body.clone()),
+            (Method::PUT, update_path, update_unknown),
+            (Method::PUT, update_path, update_unknown_config),
+        ];
+        for (field, value) in [
+            ("id", json!(7)),
+            ("id", json!(null)),
+            ("expectedRevision", json!(-1)),
+            ("expectedRevision", json!(1.5)),
+            ("expectedRevision", json!(9_007_199_254_740_992_u64)),
+            ("expectedRevision", json!("1")),
+            ("expectedWorkflowRevision", json!(-1)),
+            ("expectedWorkflowRevision", json!(u32::MAX as u64 + 1)),
+            ("expectedWorkflowRevision", json!("1")),
+        ] {
+            let mut body = preview_body.clone();
+            body[field] = value.clone();
+            strict_cases.push((Method::POST, preview_path, body));
+            let mut body = update_body.clone();
+            body[field] = value;
+            strict_cases.push((Method::PUT, update_path, body));
+        }
+        for field in [
+            "id",
+            "expectedRevision",
+            "expectedWorkflowRevision",
+            "config",
+        ] {
+            let mut body = preview_body.clone();
+            assert!(body.as_object_mut().unwrap().remove(field).is_some());
+            strict_cases.push((Method::POST, preview_path, body));
+            let mut body = update_body.clone();
+            assert!(body.as_object_mut().unwrap().remove(field).is_some());
+            strict_cases.push((Method::PUT, update_path, body));
+        }
+        for value in [json!(null), json!(7), json!(["digest"])] {
+            let mut body = update_body.clone();
+            body["configDigest"] = value;
+            strict_cases.push((Method::PUT, update_path, body));
+        }
+        for (method, path, body) in strict_cases {
+            let (status, reply) = call_as(
+                &f.routes,
+                method,
+                path,
+                Some(&body),
+                account_context(&account),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path} {body}: {reply}");
+            assert_eq!(
+                reply["errorCode"], "WORKFLOW_VALIDATION_FAILED",
+                "{path} {body}: {reply}"
+            );
+            assert_eq!(reply["retryable"], false);
+            assert_eq!(f.store.revision(), before_revision);
+            assert_eq!(f.store.get(&id).unwrap(), before_prompt);
+            assert_eq!(f.store.workflow_grant(&id).unwrap(), before_grant);
+        }
+
+        let mut oversized = update_body.clone();
+        oversized["config"]["inputs"]["word"] = json!("x".repeat(WORKFLOW_SCHEDULE_BODY.bytes));
+        for (method, path) in [(Method::POST, preview_path), (Method::PUT, update_path)] {
+            let (status, reply) = call_as(
+                &f.routes,
+                method,
+                path,
+                Some(&oversized),
+                account_context(&account),
+            )
+            .await;
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{reply}");
+            assert_eq!(f.store.revision(), before_revision);
+        }
+
+        let (status, preview) = call_as(
+            &f.routes,
+            Method::POST,
+            preview_path,
+            Some(&preview_body),
+            account_context(&account),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        let update_digest = preview["configDigest"].as_str().unwrap().to_owned();
+        assert!(!update_digest.is_empty());
+        assert_ne!(update_digest, create_digest);
+        assert_eq!(preview["preview"]["previewDigest"], "synthetic-plan");
+        assert_eq!(preview["preview"]["budget"]["maxLaunches"], 2);
+        assert_eq!(f.store.revision(), before_revision);
+        assert_eq!(f.store.get(&id).unwrap(), before_prompt);
+        assert_eq!(f.store.workflow_grant(&id).unwrap(), before_grant);
+
+        let mut stale_collection = preview_body.clone();
+        stale_collection["expectedRevision"] = json!(0);
+        let mut stale_workflow = preview_body.clone();
+        stale_workflow["expectedWorkflowRevision"] = json!(0);
+        let mut locked = updated.clone();
+        locked["schedule"]["runAtUtc"] = json!("2030-01-01T10:00:00.000Z");
+        let locked_body = update_request(&id, before_revision, 1, &locked);
+        for body in [stale_collection, stale_workflow] {
+            let (status, reply) = call_as(
+                &f.routes,
+                Method::POST,
+                preview_path,
+                Some(&body),
+                account_context(&account),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+            assert_eq!(reply["errorCode"], "SCHEDULED_PROMPT_REVISION_CONFLICT");
+            assert_eq!(reply["retryable"], true);
+        }
+        let (status, reply) = call_as(
+            &f.routes,
+            Method::POST,
+            preview_path,
+            Some(&locked_body),
+            account_context(&account),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+        assert_eq!(reply["errorCode"], SCHEDULED_PROMPT_VALIDATION_FAILED);
+        for (method, path, mut unknown) in [
+            (
+                Method::POST,
+                preview_path,
+                update_request("missing-schedule", before_revision, 1, &updated),
+            ),
+            (Method::PUT, update_path, update_body.clone()),
+        ] {
+            unknown["id"] = json!("missing-schedule");
+            let (status, reply) = call_as(
+                &f.routes,
+                method,
+                path,
+                Some(&unknown),
+                account_context(&account),
+            )
+            .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{reply}");
+            assert_eq!(reply["errorCode"], "SCHEDULED_PROMPT_NOT_FOUND");
+        }
+        assert_eq!(f.store.revision(), before_revision);
+        assert_eq!(f.store.get(&id).unwrap(), before_prompt);
+        assert_eq!(f.store.workflow_grant(&id).unwrap(), before_grant);
+
+        let mut replayed = update_body.clone();
+        replayed["configDigest"] = json!(create_digest);
+        let (status, reply) = call_as(
+            &f.routes,
+            Method::PUT,
+            update_path,
+            Some(&replayed),
+            account_context(&account),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+        assert_eq!(reply["errorCode"], SCHEDULED_PROMPT_VALIDATION_FAILED);
+        assert_eq!(f.store.revision(), before_revision);
+        assert_eq!(f.store.get(&id).unwrap(), before_prompt);
+        assert_eq!(f.store.workflow_grant(&id).unwrap(), before_grant);
+
+        let mut update = preview_body.clone();
+        update["configDigest"] = json!(update_digest);
+        let (status, receipt) = call_as(
+            &f.routes,
+            Method::PUT,
+            update_path,
+            Some(&update),
+            account_context(&account),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{receipt}");
+        assert_eq!(receipt["success"], true);
+        assert_eq!(receipt["scheduledPrompt"]["id"].as_str(), Some(id.as_str()));
+        assert_eq!(
+            receipt["scheduledPrompt"]["target"]["type"],
+            "published-workflow"
+        );
+        assert_eq!(
+            receipt["scheduledPrompt"]["target"]["definitionId"],
+            "synthetic-workflow"
+        );
+        assert_eq!(receipt["scheduledPrompt"]["target"]["revision"], 2);
+        assert_eq!(
+            receipt["scheduledPrompt"]["target"]["inputs"],
+            updated["inputs"]
+        );
+        assert_eq!(
+            receipt["scheduledPrompt"]["target"]["budget"],
+            updated["budget"]
+        );
+        assert_eq!(receipt["scheduledPrompt"]["target"]["remainingFirings"], 1);
+        assert_eq!(receipt["scheduledPrompt"]["enabled"], true);
+        assert_eq!(
+            receipt["scheduledPrompt"]["createdAt"].as_str(),
+            Some(before_prompt.created_at.as_str())
+        );
+        assert_eq!(receipt["scheduledPrompt"]["schedule"]["type"], "once");
+        assert_eq!(receipt["scheduledPrompt"]["schedule"]["nextRunAt"], FIRST);
+        assert_eq!(receipt["snapshot"]["revision"], before_revision + 1);
+        assert_eq!(
+            receipt["snapshot"]["prompts"][0]["id"],
+            receipt["scheduledPrompt"]["id"]
+        );
+
+        assert_eq!(f.store.revision(), before_revision + 1);
+        let stored = f.store.get(&id).unwrap();
+        assert_eq!(stored.id, id);
+        assert!(stored.enabled);
+        assert_eq!(stored.created_at, before_prompt.created_at);
+        let ScheduledPromptTarget::PublishedWorkflow(target) = &stored.target else {
+            panic!("updated schedule must keep its published workflow target");
+        };
+        assert_eq!(target.definition_id, "synthetic-workflow");
+        assert_eq!(target.revision, 2);
+        assert_eq!(target.inputs["word"], "updated");
+        assert_eq!(target.budget.max_launches, 2);
+        assert_eq!(target.remaining_firings, 1);
+        let grant = f.store.workflow_grant(&id).unwrap();
+        assert_eq!(grant.actor, "account:synthetic-owner");
+        assert_eq!(grant.username.as_deref(), Some("synthetic-user"));
+        assert_eq!(grant.credential_revision, Some(7));
+        assert_eq!(grant.config.revision, 2);
+        assert_eq!(
+            grant.config_digest,
+            WorkflowScheduleGrant::digest(&grant.config, &grant.plan_digest)
+        );
+        assert_ne!(grant.config_digest, update_digest);
+        assert_eq!(grant.plan_digest, "synthetic-plan");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn workflow_schedule_update_put_obeys_the_workspace_write_fence_while_preview_stays_read_only()
+ {
+    run(|| async {
+        let f = Fixture::new().await;
+        let account = register_account(&f).await;
+        let original = workflow_config(1, "test", 1);
+        let (id, _) = enroll_workflow(&f, &account, &original).await;
+        let before_revision = f.store.revision();
+        let before_prompt = f.store.get(&id).unwrap();
+        let before_grant = f.store.workflow_grant(&id).unwrap();
+        let updated = workflow_config(2, "updated", 2);
+        let preview_path = "/api/v1/scheduled-prompts/workflows/update-preview";
+        let update_path = "/api/v1/scheduled-prompts/workflows";
+        let preview_body = update_request(&id, before_revision, 1, &updated);
+        let closed = WorkspaceWriteFence::default();
+        closed.close();
+        let (status, preview) = call_as(
+            &f.routes,
+            Method::POST,
+            preview_path,
+            Some(&preview_body),
+            account_context(&account).with_workspace_writes(Some(closed.clone())),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        assert_eq!(f.store.revision(), before_revision);
+        assert_eq!(f.store.get(&id).unwrap(), before_prompt);
+        assert_eq!(f.store.workflow_grant(&id).unwrap(), before_grant);
+
+        let mut update = preview_body;
+        update["configDigest"] = preview["configDigest"].clone();
+        let (status, reply) = call_as(
+            &f.routes,
+            Method::PUT,
+            update_path,
+            Some(&update),
+            account_context(&account).with_workspace_writes(Some(closed)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{reply}");
+        assert_eq!(reply["errorCode"], "SERVER_SHUTTING_DOWN");
+        assert_eq!(reply["retryable"], true);
+        assert_eq!(f.store.revision(), before_revision);
+        assert_eq!(f.store.get(&id).unwrap(), before_prompt);
+        assert_eq!(f.store.workflow_grant(&id).unwrap(), before_grant);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn workflow_schedule_update_rechecks_browser_authority_at_admission() {
+    run(|| async {
+        let workflow = Rc::new(GatedWorkflow {
+            block: Cell::new(false),
+            entered: Notify::new(),
+            proceed: Notify::new(),
+        });
+        let f = Fixture::with_workflow(workflow.clone()).await;
+        let account = register_account(&f).await;
+        let original = workflow_config(1, "test", 1);
+        let (id, _) = enroll_workflow(&f, &account, &original).await;
+        let before_revision = f.store.revision();
+        let before_prompt = f.store.get(&id).unwrap();
+        let before_grant = f.store.workflow_grant(&id).unwrap();
+        let updated = workflow_config(2, "updated", 2);
+        let preview_path = "/api/v1/scheduled-prompts/workflows/update-preview";
+        let update_path = "/api/v1/scheduled-prompts/workflows";
+        let preview_body = update_request(&id, before_revision, 1, &updated);
+        let (status, preview) = call_as(
+            &f.routes,
+            Method::POST,
+            preview_path,
+            Some(&preview_body),
+            account_context(&account),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        let mut update = preview_body;
+        update["configDigest"] = preview["configDigest"].clone();
+        workflow.block.set(true);
+        let routes = f.routes.clone();
+        let context = account_context(&account);
+        let writing = tokio::task::spawn_local(async move {
+            exchange(&routes, Method::PUT, update_path, Some(&update), context).await
+        });
+        workflow.entered.notified().await;
+        let snapshot = f.auth.snapshot().await.unwrap();
+        let mut changed = account.saved.clone();
+        changed.credential_revision += 1;
+        f.auth
+            .commit(&snapshot, || Ok((changed, ())))
+            .await
+            .unwrap();
+        workflow.block.set(false);
+        workflow.proceed.notify_one();
+        let (status, reply) = json_body(writing.await.unwrap());
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{reply}");
+        assert_eq!(reply["errorCode"], "AUTH_SESSION_INVALID");
+        assert_eq!(f.store.revision(), before_revision);
+        assert_eq!(f.store.get(&id).unwrap(), before_prompt);
+        assert_eq!(f.store.workflow_grant(&id).unwrap(), before_grant);
     })
     .await;
 }

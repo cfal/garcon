@@ -1,4 +1,4 @@
-use garcon_contract::script_permissions::WorkspaceScriptPermissions;
+use garcon_contract::script_permissions::{ScriptPermissionProfile, WorkspaceScriptPermissions};
 use garcon_contract::settings::{
     RecentAgentSetting, RemoteExecutionDefaults, RemoteFeatureSettings,
 };
@@ -11,6 +11,8 @@ pub struct ProjectSettings {
     pub features: RemoteFeatureSettings,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub script_permissions: Option<WorkspaceScriptPermissions>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub script_permission_profiles: Vec<ScriptPermissionProfile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) script_policy_configured: Option<bool>,
     pub ui: Opaque,

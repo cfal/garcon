@@ -81,6 +81,7 @@ impl Ports {
                     hide_sender,
                     body,
                 };
+                let denial = RefCell::new(None);
                 let request = ScriptHostRequest {
                     invocation,
                     call: ScriptCall::SendMessage(message.clone()),
@@ -89,6 +90,7 @@ impl Ports {
                     signal,
                     prior_disclosure: Rc::new(|| true),
                     legacy_child: None,
+                    denial: &denial,
                 };
                 let (results, disclosure) =
                     match self.operations.send_checked(&request, &message).await {
@@ -200,6 +202,7 @@ impl Ports {
                     .await;
             }
         };
+        let denial = RefCell::new(None);
         let request = ScriptHostRequest {
             invocation,
             call,
@@ -208,6 +211,7 @@ impl Ports {
             signal,
             prior_disclosure: Rc::new(|| true),
             legacy_child: legacy_child.as_ref(),
+            denial: &denial,
         };
         let correlation = AgentCommandCorrelation {
             request_view_id: invocation.origin.view_id.to_string(),
@@ -324,6 +328,7 @@ impl Ports {
                 payload: write.payload.clone(),
             },
         };
+        let denial = RefCell::new(None);
         let result = self
             .operations
             .call(ScriptHostRequest {
@@ -334,6 +339,7 @@ impl Ports {
                 signal,
                 prior_disclosure: Rc::new(|| true),
                 legacy_child: None,
+                denial: &denial,
             })
             .await;
         let outcome = result
