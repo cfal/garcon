@@ -9,7 +9,7 @@ use super::panic_sites::{
 
 const TEST_SEAM_KINDS: [&str; 3] = ["cfg(test)", "cfg(not(test))", "test-support"];
 
-const TEST_SEAMS: [(&str, [usize; 3]); 37] = [
+const TEST_SEAMS: [(&str, [usize; 3]); 38] = [
     ("garcon-agent-amp", [0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 0]),
     ("garcon-agent-claude", [3, 0, 0]),
@@ -17,6 +17,7 @@ const TEST_SEAMS: [(&str, [usize; 3]); 37] = [
     ("garcon-agent-cursor", [0, 0, 0]),
     ("garcon-agent-direct", [0, 0, 0]),
     ("garcon-agent-factory", [0, 0, 0]),
+    ("garcon-agent-fx", [0, 0, 0]),
     ("garcon-agent-opencode", [0, 0, 0]),
     ("garcon-agent-pi", [0, 0, 0]),
     ("garcon-agent-shell", [0, 0, 0]),

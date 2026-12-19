@@ -17,10 +17,37 @@ function hasEmptyRequiredInput(tool: ToolUseChatMessage | undefined): boolean {
 	switch (tool?.type) {
 		case 'bash-tool-use':
 			return tool.command === '';
+		case 'glob-tool-use':
+		case 'grep-tool-use':
+			return tool.pattern === '';
+		case 'web-fetch-tool-use':
+			return tool.url === '';
+		case 'web-search-tool-use':
 		case 'claude-tool-search-tool-use':
 			return tool.query === '';
 		case 'claude-monitor-tool-use':
 			return tool.description === '';
+		case 'fx-shell-tool-use':
+			return tool.sessionId === '';
+		case 'fx-monitor-tool-use':
+			return (tool.action === 'start' && !tool.command) || (tool.action === 'stop' && !tool.id);
+		case 'fx-subagent-tool-use':
+			switch (tool.action) {
+				case 'message':
+					return !tool.agent || !tool.message;
+				case 'close':
+					return !tool.agent && !tool.agents?.length;
+				case 'stop':
+				case 'approve':
+				case 'deny':
+					return !tool.agent;
+				default:
+					return false;
+			}
+		case 'fx-vision-tool-use':
+			return tool.focus === '' || (!tool.imageIds?.length && !tool.paths?.length);
+		case 'fx-install-skill-tool-use':
+			return tool.source === '';
 		case 'exec-tool-use':
 			return tool.code === '';
 		case 'read-tool-use':

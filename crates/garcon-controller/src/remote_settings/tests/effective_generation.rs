@@ -77,7 +77,10 @@ impl AppSettingsHost for Fixture {
         read_effective_generation_settings(&self.settings, self).await
     }
 
-    async fn assert_thinking_modes_supported(&self, _: &Map<String, Value>) -> ExecutorResult<()> {
+    async fn assert_generation_selections_supported(
+        &self,
+        _: &Map<String, Value>,
+    ) -> ExecutorResult<()> {
         panic!("the effective route does not validate a mutation")
     }
 

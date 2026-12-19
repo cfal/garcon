@@ -16,6 +16,11 @@ import {
 	CodexSubagentToolUseMessage,
 	EditToolUseMessage,
 	ExecToolUseMessage,
+	FxShellToolUseMessage,
+	FxMonitorToolUseMessage,
+	FxSubagentToolUseMessage,
+	FxVisionToolUseMessage,
+	FxInstallSkillToolUseMessage,
 	WaitToolUseMessage,
 	ExitPlanModeToolUseMessage,
 	ExternalToolUseMessage,
@@ -285,6 +290,22 @@ describe('ChatToolEventRenderer', () => {
 		new BashToolUseMessage('', 'invalid-bash', ''),
 		new ClaudeToolSearchToolUseMessage('', 'invalid-search', ''),
 		new ClaudeMonitorToolUseMessage('', 'invalid-monitor', ''),
+		new FxShellToolUseMessage('', 'fx-shell-no-session', 'stop', ''),
+		new FxMonitorToolUseMessage('', 'fx-monitor-start', 'start'),
+		new FxMonitorToolUseMessage('', 'fx-monitor-stop', 'stop'),
+		new FxSubagentToolUseMessage('', 'fx-missing-agent', 'message', undefined, undefined, 'Inspect'),
+		new FxSubagentToolUseMessage('', 'fx-missing-message', 'message', 'reviewer'),
+		new FxSubagentToolUseMessage('', 'fx-subagent-stop', 'stop'),
+		new FxSubagentToolUseMessage('', 'fx-subagent-approve', 'approve'),
+		new FxSubagentToolUseMessage('', 'fx-subagent-deny', 'deny'),
+		new FxSubagentToolUseMessage('', 'fx-subagent-close', 'close', undefined, []),
+		new FxVisionToolUseMessage('', 'fx-vision-no-images', 'Read caption', [], []),
+		new FxVisionToolUseMessage('', 'fx-vision-no-focus', '', [1]),
+		new FxInstallSkillToolUseMessage('', 'fx-install-no-source', ''),
+		new GlobToolUseMessage('', 'invalid-glob', ''),
+		new GrepToolUseMessage('', 'invalid-grep', ''),
+		new WebFetchToolUseMessage('', 'invalid-fetch', ''),
+		new WebSearchToolUseMessage('', 'missing-query', ''),
 		new UpdatePlanToolUseMessage('', 'invalid-plan', [{ content: 'Check', status: 'pending' }]),
 		new BackgroundTaskToolUseMessage('', 'missing-task', 'status', 'job-1'),
 		new AgentMessageToolUseMessage('', 'failed-send', 'agent-2', 'Hello'),
@@ -297,7 +318,7 @@ describe('ChatToolEventRenderer', () => {
 		const diagnostic = 'Invalid arguments for tool "synthetic"\nReceived arguments:\n{"invalid":.5}';
 		const { container } = render(ChatToolEventRenderer, {
 			toolMessage, mode: 'result',
-			toolResult: { content: { items: [{ type: 'text', text: diagnostic }] }, isError: true },
+			toolResult: { content: { items: [{ type: 'content', content: { type: 'text', text: diagnostic } }] }, isError: true },
 			autoExpandTools: true,
 		});
 		expect(screen.getByText('Error')).toBeTruthy();
@@ -367,6 +388,20 @@ describe('ChatToolEventRenderer', () => {
 		expect(container.textContent).toContain('synthetic-events');
 		expect(container.textContent).toContain('"persistent": true');
 		expect(container.textContent).toContain('synthetic.invalid');
+	});
+
+	it.each([
+		[new FxShellToolUseMessage('', 'fx-shell', 'stop', 'shell-1', undefined, undefined, true), 'Shell', 'shell-1'],
+		[new FxMonitorToolUseMessage('', 'fx-monitor', 'start', 'printf watch', 'Synthetic watch'), 'Monitor', 'Synthetic watch'],
+		[new FxSubagentToolUseMessage('', 'fx-subagent', 'message', 'reviewer', undefined, 'Inspect'), 'Subagent', 'reviewer'],
+		[new FxVisionToolUseMessage('', 'fx-vision', 'Compare images', [1, 2]), 'Vision', 'Compare images'],
+		[new FxInstallSkillToolUseMessage('', 'fx-install', 'example/synthetic@skill'), 'Install skill', 'example/synthetic@skill'],
+	] as const)('renders %s through its explicit typed fx contract', (toolMessage, label, value) => {
+		const { container } = render(ChatToolEventRenderer, {
+			toolMessage, mode: 'input', autoExpandTools: true,
+		});
+		expect(screen.getByText(label)).toBeTruthy();
+		expect(container.textContent).toContain(value);
 	});
 
 	it('keeps Edit collapsed when autoExpandTools is disabled and defaultOpen is false', () => {

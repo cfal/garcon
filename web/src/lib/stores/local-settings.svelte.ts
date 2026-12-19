@@ -117,7 +117,7 @@ export type ForkOpenPlacementPreference = (typeof FORK_OPEN_PLACEMENT_VALUES)[nu
 export const HIDEABLE_TOOL_GROUPS = [
 	{
 		id: 'bash',
-		toolTypes: ['bash-tool-use', 'write-stdin-tool-use', 'claude-monitor-tool-use'],
+		toolTypes: ['bash-tool-use', 'write-stdin-tool-use', 'claude-monitor-tool-use', 'fx-shell-tool-use', 'fx-monitor-tool-use'],
 	},
 	{
 		id: 'exec',
@@ -145,6 +145,7 @@ export const HIDEABLE_TOOL_GROUPS = [
 			'schedule-tool-use',
 			'agent-message-tool-use',
 			'codex-subagent-tool-use',
+			'fx-subagent-tool-use',
 			'update-plan-tool-use',
 			'enter-plan-mode-tool-use',
 			'antigravity-enter-plan-mode-tool-use',
@@ -165,6 +166,8 @@ export const HIDEABLE_TOOL_GROUPS = [
 			'amp-look-at-tool-use',
 			'amp-find-thread-tool-use',
 			'amp-read-thread-tool-use',
+			'fx-vision-tool-use',
+			'fx-install-skill-tool-use',
 			'external-tool-use',
 			'mcp-tool-use',
 			'pi-tool-search-tool-use',

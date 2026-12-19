@@ -147,7 +147,7 @@ pub(super) async fn apply(
         }
     };
     if let Some(ui) = &ui {
-        host.assert_thinking_modes_supported(ui).await?;
+        host.assert_generation_selections_supported(ui).await?;
     }
     let features = SettingsFeaturePatch {
         transcript_search: None,

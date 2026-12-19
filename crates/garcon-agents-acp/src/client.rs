@@ -1,6 +1,8 @@
 use std::cell::RefCell;
 use std::future::Future;
 
+use futures::future::Either;
+use garcon_agents_common::lifecycle::process_exit_fence::UnconfirmedProcessExit;
 use garcon_base::event_loop::microtask_hop;
 use garcon_base::subscription::Subscription;
 use garcon_interface::resources::ExecutorResult;
@@ -155,11 +157,38 @@ impl AcpClient {
             .request("session/load", Some(load_params(params)), options)
     }
 
+    pub fn load_session_with_meta(
+        &self,
+        params: &AcpLoadSessionParams<'_>,
+        meta: &Map<String, Value>,
+        options: AcpRequestOptions,
+    ) -> impl Future<Output = ExecutorResult<AcpSessionLoadResult>> + use<> {
+        self.bind_session(params.session_id);
+        let mut normalized = load_params(params);
+        normalized["_meta"] = Value::Object(meta.clone());
+        self.transport
+            .request("session/load", Some(normalized), options)
+    }
+
     pub fn resume_session(
         &self,
         params: &AcpLoadSessionParams<'_>,
     ) -> impl Future<Output = ExecutorResult<AcpSessionLoadResult>> + use<> {
         self.request("session/resume", load_params(params))
+    }
+
+    pub fn provider_request(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> impl Future<Output = ExecutorResult<Value>> + use<> {
+        if method.starts_with('_') {
+            Either::Left(self.request(method, params))
+        } else {
+            Either::Right(std::future::ready(Err(plain_error(format!(
+                "ACP provider requests accept only extension methods: {method}"
+            )))))
+        }
     }
 
     pub fn fork_session(
@@ -236,6 +265,10 @@ impl AcpClient {
             .notify("session/cancel", Some(json!({"sessionId": session_id})))
     }
 
+    pub fn initialize_result(&self) -> Option<AcpInitializeResult> {
+        self.initialize_result.borrow().clone()
+    }
+
     pub fn get_advertised_capabilities(&self) -> AcpAdvertisedCapabilities {
         let result = self.initialize_result.borrow();
         let caps = result
@@ -298,8 +331,18 @@ impl AcpClient {
         self.transport.respond_error(id, code, message, data)
     }
 
+    pub(crate) fn bind_session(&self, id: &str) {
+        self.transport.bind_session(id);
+    }
+
     pub fn close(&self) {
         self.transport.close();
+    }
+
+    pub fn close_confirmed(
+        &self,
+    ) -> impl Future<Output = Result<(), UnconfirmedProcessExit>> + use<> {
+        self.transport.close_confirmed()
     }
 
     fn request(

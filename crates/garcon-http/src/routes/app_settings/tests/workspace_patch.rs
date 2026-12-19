@@ -140,7 +140,7 @@ impl AppSettingsHost for SelectionHost {
         panic!("validation does not read the generation resource")
     }
 
-    async fn assert_thinking_modes_supported(
+    async fn assert_generation_selections_supported(
         &self,
         patch: &Map<String, Value>,
     ) -> ExecutorResult<()> {
@@ -272,7 +272,10 @@ impl AppSettingsHost for SearchHost {
         panic!("a search patch does not resolve a generation projection")
     }
 
-    async fn assert_thinking_modes_supported(&self, _: &Map<String, Value>) -> ExecutorResult<()> {
+    async fn assert_generation_selections_supported(
+        &self,
+        _: &Map<String, Value>,
+    ) -> ExecutorResult<()> {
         panic!("the feature patch does not change a generation selection")
     }
 

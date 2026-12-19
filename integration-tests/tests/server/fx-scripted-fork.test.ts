@@ -1,0 +1,87 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { assistantContents, userContents } from '../../support/chat-assertions.js';
+import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
+import { fxProbeFixtureOptions } from '../../support/fx-acp-probe.js';
+import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { waitForPersistedChat } from '../../support/persisted-chat.js';
+import {
+  FX_BINARY,
+  continueFxChatAndWait,
+  fxNativeSession,
+  setupScriptedFx,
+  startFxChatAndWait,
+} from '../../support/scripted-fx.js';
+
+const TURN_TIMEOUT_MS = 120_000;
+
+describe.skipIf(!FX_BINARY)('scripted fx handoff forks', () => {
+  const startFx = setupScriptedFx(afterEach);
+
+  test.each(['whole', 'point'] as const)('%s fork stays ledger-only and never invokes the native fork command', async (kind) => {
+    const testEnvironment = startFx();
+    const firstPrompt = `SCRIPTED_FX_${kind}_FIRST_PROMPT_${crypto.randomUUID()}`;
+    const firstReply = `SCRIPTED_FX_${kind}_FIRST_REPLY_${crypto.randomUUID()}`;
+    const secondPrompt = `SCRIPTED_FX_${kind}_SECOND_PROMPT_${crypto.randomUUID()}`;
+    const secondReply = `SCRIPTED_FX_${kind}_SECOND_REPLY_${crypto.randomUUID()}`;
+    testEnvironment.model.scriptTurn([chatCompletionsText(firstReply)]);
+    testEnvironment.model.scriptTurn([chatCompletionsText(secondReply)]);
+
+    await withIntegrationFixture(`fx-scripted-handoff-${kind}`, async (fixture) => {
+      const sourceChatId = fixture.newChatId();
+      await startFxChatAndWait(fixture, { chatId: sourceChatId, command: firstPrompt }, firstReply);
+      await continueFxChatAndWait(fixture, { chatId: sourceChatId, command: secondPrompt }, secondReply);
+      const source = await fixture.client.getMessages(sourceChatId);
+      const sourceNative = await fxNativeSession(fixture, sourceChatId);
+      const nativeRoot = join(fixture.executionDirs.home, '.fx', 'sessions', 'v2');
+      expect(await nativeSessionIds(nativeRoot)).toEqual([sourceNative.agentSessionId]);
+
+      const chatId = fixture.newChatId();
+      const request = {
+        sourceChatId,
+        chatId,
+        clientRequestId: crypto.randomUUID(),
+        ...(kind === 'point' ? {
+          transcriptViewId: source.transcriptViewId,
+          upToOrdinal: source.messages.find(entry => entry.message.type === 'assistant-message'
+            && entry.message.content === firstReply)?.ordinal,
+        } : {}),
+      };
+      if (kind === 'point') expect(request.upToOrdinal).toBeDefined();
+      const forked = await fixture.client.forkChat(request);
+      expect(forked.chat.id).toBe(chatId);
+      expect(forked.chat.executorId ?? 'local').toBe(fixture.client.executorId);
+      expect((await fixture.client.forkChat(request)).chat.id).toBe(chatId);
+
+      const target = await fixture.client.getMessages(chatId);
+      expect(userContents(target.messages)).toEqual(kind === 'whole'
+        ? [firstPrompt, secondPrompt]
+        : [firstPrompt]);
+      expect(assistantContents(target.messages)).toEqual(kind === 'whole'
+        ? [firstReply, secondReply]
+        : [firstReply]);
+      const binding = await waitForPersistedChat({
+        directories: fixture.dirs,
+        chatId,
+        select: chat => chat,
+        timeoutMessage: `Handoff fork ${chatId} was not registered.`,
+      });
+      expect(binding.agentSessionId).toBeNull();
+      expect(binding.nativeSession).toBeNull();
+      expect(binding.nativeSeedReceipt).toBeNull();
+      expect(await nativeSessionIds(nativeRoot)).toEqual([sourceNative.agentSessionId]);
+      expect(await Bun.file(join(fixture.executionDirs.home, 'fork-command')).exists()).toBe(false);
+      expect(await fixture.client.getMessages(sourceChatId)).toEqual(source);
+      expect(testEnvironment.model.requests()).toHaveLength(2);
+      testEnvironment.model.assertSettled();
+    }, fxProbeFixtureOptions(testEnvironment.fixtureOptions, FX_BINARY));
+  }, TURN_TIMEOUT_MS);
+});
+
+async function nativeSessionIds(nativeRoot: string): Promise<string[]> {
+  return (await readdir(nativeRoot, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && entry.name !== '.tmp')
+    .map(entry => entry.name)
+    .toSorted();
+}

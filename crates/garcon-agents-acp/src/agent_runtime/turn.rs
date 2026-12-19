@@ -24,6 +24,7 @@ use garcon_agents_common::execution::runtime_events::{
 };
 
 use super::*;
+use crate::client::AcpPromptSessionParams;
 use crate::event_converter::{
     AcpBlockingRequestToolUse, AcpCustomRequest, AcpRuntimeBoundary, AcpSessionUpdateContext,
     as_object, as_string,
@@ -257,12 +258,16 @@ impl AcpAgentRuntime {
         execution_started: Rc<Cell<bool>>,
     ) -> ExecutorResult<()> {
         self.0.shutdown.assert_open()?;
+        let scope = {
+            let current = session.borrow();
+            sessions::ModelScope::new(&current.project_path, current.config_options.as_ref())
+        };
         let default_model = self
             .0
             .state
             .borrow()
             .agent_default_models
-            .get(&session.borrow().project_path)
+            .get(&scope)
             .cloned();
         configure_session_for(&self.0.policy, session, request, default_model).await?;
         if turn.borrow().aborted {
@@ -337,6 +342,8 @@ impl AcpAgentRuntime {
             };
             let prompts = AcpTurnPrompts::new(AcpTurnPromptEvents {
                 steering: self.0.policy.steering.clone(),
+                delivery: self.0.policy.steering_delivery.clone(),
+                terminal_status: self.0.policy.terminal_status.clone(),
                 take_failure: Rc::new({
                     let context = context.clone();
                     move || {
@@ -538,6 +545,11 @@ impl AcpAgentRuntime {
             return;
         }
         session.borrow_mut().last_activity_at = self.0.clock.now_ms();
+        let prompts = turn.borrow().prompts.clone();
+        if prompts.observe_delivery(params) {
+            self.flush_before_runtime_row(session, turn, AcpRuntimeBoundary::SteeringDelivery);
+            return;
+        }
         let context = self.session_update_context(session);
         let mut rows = self.0.converter.from_session_update(params, &context);
         let flags = {

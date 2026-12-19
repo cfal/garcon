@@ -2,6 +2,7 @@ use std::{collections::BTreeMap, error::Error, ffi::OsStr, io, path::PathBuf, rc
 
 use garcon_agents_common::{
     environment::read_environment::read_environment,
+    spawn_failure::unlaunchable_binary_reason,
     which::{which, which_async},
 };
 
@@ -146,43 +147,15 @@ pub(crate) fn classify_launch_error(error: Box<dyn Error>, binary: Option<&str>)
         .source()
         .and_then(|source| source.downcast_ref::<io::Error>())
         .unwrap_or(error_io);
-    let Some(message) = unlaunchable_binary_message(original_io, binary) else {
+    let Some(message) = unlaunchable_binary_reason(original_io) else {
         return error;
     };
     integration_error(
         Code::BINARY_NOT_FOUND,
-        format!("Cannot launch Antigravity CLI on this executor: {message}"),
+        format!(
+            "Cannot launch Antigravity CLI on this executor: {message}, posix_spawn '{binary}'"
+        ),
     )
-}
-
-#[cfg(unix)]
-fn unlaunchable_binary_message(error: &io::Error, binary: &str) -> Option<String> {
-    let errno = error.raw_os_error()?;
-    let detail = match errno {
-        libc::ENOENT => "ENOENT: no such file or directory",
-        libc::EACCES => "EACCES: permission denied",
-        libc::ENOTDIR => "ENOTDIR: not a directory",
-        libc::EISDIR => "EISDIR: illegal operation on a directory",
-        libc::ELOOP => "ELOOP: too many symbolic links encountered",
-        libc::ENAMETOOLONG => "ENAMETOOLONG: name too long",
-        libc::EPERM => "EPERM: operation not permitted",
-        libc::ENOEXEC => "ENOEXEC: exec format error",
-        #[cfg(target_os = "linux")]
-        libc::ELIBBAD => "ELIBBAD: accessing a corrupted shared library",
-        #[cfg(target_os = "macos")]
-        libc::EBADARCH => "EBADARCH: bad CPU type in executable",
-        #[cfg(target_os = "macos")]
-        libc::EBADEXEC => "EBADEXEC: bad executable",
-        #[cfg(target_os = "macos")]
-        libc::EBADMACHO => "EBADMACHO: malformed Mach-O file",
-        _ => return None,
-    };
-    Some(format!("{detail}, posix_spawn '{binary}'"))
-}
-
-#[cfg(not(unix))]
-fn unlaunchable_binary_message(_: &io::Error, _: &str) -> Option<String> {
-    None
 }
 
 #[cfg(all(test, unix))]

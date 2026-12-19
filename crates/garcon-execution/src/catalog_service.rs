@@ -107,6 +107,7 @@ pub struct CatalogCapabilities<'a> {
     pub literal_execution: Option<&'a AgentLiteralExecution>,
     pub supports_compact: bool,
     pub supports_steering: bool,
+    pub supports_single_query: bool,
     pub file_attachment_mime_types: Option<&'a FileAttachmentMimeTypes>,
     pub accepts_api_provider_endpoints: bool,
     pub auth_login_supported: bool,
@@ -134,6 +135,7 @@ impl CatalogIntegration for AgentIntegration {
             literal_execution: self.literal_execution.as_ref(),
             supports_compact: self.compaction.is_some(),
             supports_steering: self.steering.is_some(),
+            supports_single_query: self.single_query.is_some(),
             file_attachment_mime_types: self
                 .attachments
                 .as_ref()
@@ -329,6 +331,7 @@ impl AgentCatalogService {
             supports_fork_while_running: true,
             supports_update_project_path: descriptor.supports_project_path_update,
             supports_steering: capabilities.supports_steering,
+            supports_single_query: capabilities.supports_single_query,
             supports_images: descriptor.supports_images,
             file_attachment_mime_types: Some(
                 capabilities

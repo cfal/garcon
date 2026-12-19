@@ -12,6 +12,7 @@
     "supportsForkWhileRunning": false,
     "supportsUpdateProjectPath": false,
     "supportsSteering": false,
+    "supportsSingleQuery": true,
     "supportsImages": false,
     "acceptsApiProviderEndpoints": false,
     "supportedProtocols": [],

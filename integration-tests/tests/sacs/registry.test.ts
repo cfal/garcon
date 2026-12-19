@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { ANTIGRAVITY_BINARY } from '../../support/scripted-antigravity.js';
+import { FX_BINARY } from '../../support/scripted-fx.js';
 import {
   allSacsScriptedDriverFactories,
   sacsScriptedDriverFactories,
@@ -17,6 +18,7 @@ test('[TLV5-L12.04-SACS-REGISTRY-01] registers every required scripted integrati
     ...(process.platform === 'linux' ? ['opencode'] : []),
     'pi',
     ...(ANTIGRAVITY_BINARY ? ['antigravity'] : []),
+    ...(FX_BINARY ? ['fx'] : []),
   ]);
   expect(new Set(ids).size).toBe(ids.length);
   if (process.env.GARCON_SACS_DRIVERS === undefined) {

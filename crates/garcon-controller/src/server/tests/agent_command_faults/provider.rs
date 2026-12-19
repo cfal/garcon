@@ -58,9 +58,9 @@ use garcon_interface::{
     },
     services::{
         AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentCompaction, AgentEndpoints,
-        AgentLifecycle, AgentLiteralExecution, AgentSteerFailureOutcome, AgentSteerRequest,
-        AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind, AgentSteerTargetRequest,
-        AgentSteering,
+        AgentLifecycle, AgentLiteralExecution, AgentSingleQuery, AgentSingleQueryRequest,
+        AgentSteerFailureOutcome, AgentSteerRequest, AgentSteerResult, AgentSteerTarget,
+        AgentSteerTargetKind, AgentSteerTargetRequest, AgentSteering,
     },
     terminals::ExecutionTerminalService,
     transcript::AgentNativeSessionRef,
@@ -223,7 +223,10 @@ impl Local {
                 .endpoint_fixture
                 .get()
                 .then(|| provider.clone() as Rc<dyn AgentEndpoints>),
-            single_query: None,
+            single_query: provider
+                .single_query_enabled
+                .get()
+                .then(|| provider.clone() as Rc<dyn AgentSingleQuery>),
             native_history_import: (!provider.native_history_disabled.get())
                 .then(|| provider.clone() as Rc<dyn AgentHistoryImport>),
             native_availability: None,
@@ -434,6 +437,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) supports_images: Cell<bool>,
     pub(super) command_model: Cell<Option<&'static str>>,
     pub(super) endpoint_fixture: Cell<bool>,
+    pub(super) single_query_enabled: Cell<bool>,
     pub(super) persistent_effort: Cell<bool>,
     pub(super) unreported_local: Cell<bool>,
     pub(super) validated_endpoints: RefCell<Vec<(AgentEndpointSelection, Option<f64>)>>,
@@ -932,6 +936,17 @@ impl AgentCatalog for Provider {
             requires_strict_model_discovery: false,
             generation: None,
         })
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentSingleQuery for Provider {
+    async fn run(&self, _: AgentSingleQueryRequest) -> ExecutorResult<String> {
+        panic!("saving generation settings must not run a query")
+    }
+
+    fn runs_tools_without_permission(&self) -> bool {
+        false
     }
 }
 

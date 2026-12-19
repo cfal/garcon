@@ -9,6 +9,7 @@ import type {
 
 export interface SacsSteeringFacet {
   readonly kind: 'steering';
+  readonly acknowledgement: 'during-model-hold' | 'after-model-release';
 }
 
 export interface SacsNativeSessionsFacet {

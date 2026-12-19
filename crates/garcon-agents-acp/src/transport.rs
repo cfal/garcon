@@ -5,7 +5,7 @@ mod process;
 mod read;
 mod write;
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::future::Future;
@@ -24,7 +24,7 @@ use garcon_base::{
     subscription::Subscription,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::json::{Opaque, is_truthy, stringify};
+use garcon_js::json::{is_truthy, stringify};
 use garcon_js::{number_to_string, trim};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -35,10 +35,12 @@ use tokio::time::sleep;
 
 use super::errors::{AcpRpcError, boxed, plain_error, shared, shared_error};
 use super::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
-use super::shutdown::{AcpChild, AcpShutdown};
+use super::shutdown::{AcpChild, AcpShutdown, confirm_exit};
 use super::timers::delay;
 use exit::deliver_exit;
-use garcon_agents_common::lifecycle::process_exit_fence::TerminatingProcess;
+use garcon_agents_common::lifecycle::process_exit_fence::{
+    TerminatingProcess, UnconfirmedProcessExit,
+};
 use garcon_agents_common::lifecycle::process_group::{
     PreparedProcessGroupChild, ProcessGroupChild,
 };
@@ -51,6 +53,7 @@ const MAX_OUTPUT_DURING_SEND: usize = 4 * 1024 * 1024;
 const READ_CHUNK: usize = 64 * 1024;
 const MAX_OUTPUT_LINE_BYTES: usize = 16 * 1024 * 1024;
 const STDOUT_EXIT_DRAIN_LIMIT: Duration = Duration::from_millis(100);
+const TRANSPORT_CHILD: &str = "ACP transport child";
 
 pub use garcon_agents_common::lifecycle::process_control::TerminationSignal as AcpSignal;
 pub use process::{
@@ -68,6 +71,8 @@ pub type SentCallback = Rc<dyn Fn() -> ExecutorResult<()>>;
 
 pub type ReplyCallback = Rc<dyn Fn(AcpReply<'_>) -> ExecutorResult<()>>;
 
+pub type RequestIdCallback = Rc<dyn Fn(AcpJsonRpcId)>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcpOutputDuringWrite {
     Hold,
@@ -80,6 +85,7 @@ pub struct AcpRequestOptions {
     pub pause_stdout: Option<watch::Receiver<bool>>,
     pub on_sent: Option<SentCallback>,
     pub on_reply: Option<ReplyCallback>,
+    pub on_request_id: Option<RequestIdCallback>,
     pub output_during_write: Option<AcpOutputDuringWrite>,
     pub timeout_ms: Option<f64>,
 }
@@ -117,6 +123,7 @@ struct PendingRequest {
 
 struct TransportState {
     process: Option<Rc<TransportProcess>>,
+    exit: Option<(process::ProcessExit, String)>,
     child: Option<Rc<AcpChild>>,
     generation: u64,
     next_id: u64,
@@ -157,6 +164,7 @@ struct TransportInner {
     request_timeout: Option<RequestTimeout>,
     write_timeout: Duration,
     max_line_bytes: usize,
+    strict_frames: Cell<bool>,
     shutdown: OnceCell<AcpShutdown>,
     state: RefCell<TransportState>,
     listeners: Listeners,
@@ -186,9 +194,11 @@ impl AcpTransport {
                 delay(timeout_ms)
             },
             max_line_bytes,
+            strict_frames: Cell::new(false),
             shutdown: OnceCell::new(),
             state: RefCell::new(TransportState {
                 process: None,
+                exit: None,
                 child: None,
                 generation: 0,
                 next_id: 1,
@@ -208,6 +218,11 @@ impl AcpTransport {
         });
         assert!(inner.me.set(Rc::downgrade(&inner)).is_ok());
         Self(inner)
+    }
+
+    pub fn with_strict_frames(self) -> Self {
+        self.0.strict_frames.set(true);
+        self
     }
 
     pub fn with_shutdown(self, shutdown: AcpShutdown) -> Self {
@@ -284,6 +299,8 @@ impl AcpTransport {
         let generation = {
             let mut state = self.0.state.borrow_mut();
             state.generation += 1;
+            let key = child.as_ref().map_or(TRANSPORT_CHILD, |child| child.key());
+            state.exit = Some((process.exit.clone(), key.to_owned()));
             state.process = Some(process);
             state.child = child;
             state.generation
@@ -308,6 +325,9 @@ impl AcpTransport {
             state.next_id += 1;
             id
         };
+        if let Some(on_request_id) = &options.on_request_id {
+            on_request_id(id.clone());
+        }
         let override_timeout = options.timeout_ms.map(RequestTimeout::from_ms);
         let timeout = override_timeout.as_ref().unwrap_or(&self.0.request_timeout);
         let (settle, settled) = oneshot::channel();
@@ -425,9 +445,28 @@ impl AcpTransport {
         )
     }
 
+    pub(crate) fn bind_session(&self, id: &str) {
+        if let Some(child) = &self.0.state.borrow().child {
+            child.bind_session(id);
+        }
+    }
+
     pub fn close(&self) {
         self.0
             .close_with_error(shared_error("ACP transport closed"), AcpSignal::Sigterm);
+    }
+
+    pub fn close_confirmed(
+        &self,
+    ) -> impl Future<Output = Result<(), UnconfirmedProcessExit>> + use<> {
+        let closed = self.0.state.borrow().exit.clone();
+        self.close();
+        async move {
+            let Some((exited, child)) = closed else {
+                return Ok(());
+            };
+            confirm_exit(child, exited).await
+        }
     }
 
     pub fn on_rpc_message(
