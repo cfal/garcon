@@ -840,6 +840,71 @@ async fn an_unmarked_reply_while_the_turn_still_runs_is_unknown() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn peer_errors_before_write_confirmation_still_prove_receipt() {
+    let running = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 12],
+        ["rpc-error", 1, -32603, "Model unavailable"],
+        ["sent", 1],
+        ["reply", 0, "end_turn"],
+    ]))
+    .await;
+    assert_eq!(
+        running,
+        json!([
+            {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Model unavailable"}},
+            {"event": "boundary", "failure": null},
+            {"event": "drained"},
+        ])
+    );
+    let crossed = delivery_events(json!([
+        ["run"],
+        ["steer", 1000],
+        ["id", 1, 12],
+        ["reply", 0, "end_turn"],
+        ["rpc-error", 1, -32603, "Session could not be saved"],
+        ["sent", 1],
+    ]))
+    .await;
+    assert_eq!(
+        crossed,
+        json!([
+            {"event": "boundary", "failure": null},
+            {"event": "boundary", "failure": "Session could not be saved"},
+            {"event": "decision", "result": {"kind": "failed", "outcome": "unknown", "message": "Session could not be saved"}},
+            {"event": "drained", "error": "Session could not be saved"},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_delivery_boundary_requires_all_steers_to_be_represented() {
+    LocalSet::new()
+        .run_until(async {
+            for code in [-32600, -32602, -32603] {
+                let script = Script::delivery();
+                let turn = script.turn();
+                let drained = turn.run(|reply| script.capture(reply, None, None));
+                let decision = steer_in_slot(&turn, &script);
+                script.mark_sent(1);
+                script.reply(
+                    1,
+                    Err(Box::new(AcpRpcError::new(None, Some(json!(code)), None))),
+                );
+                assert!(!matches!(
+                    decision.await.unwrap(),
+                    AgentSteerResult::Accepted
+                ));
+                script.reply(0, Ok(json!({"stopReason":"end_turn"})));
+                drained.await.unwrap();
+                assert_eq!(script.succeeded.take(), [false]);
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_unclassified_rpc_failure_after_a_write_is_unknown_while_the_turn_runs() {
     let events = delivery_events(json!([
         ["run"],

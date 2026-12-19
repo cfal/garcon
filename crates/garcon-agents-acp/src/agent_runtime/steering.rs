@@ -103,6 +103,7 @@ impl AcpAgentRuntime {
         let turn = turn.borrow();
         if turn.completed
             || turn.prompts.closed()
+            || (self.0.policy.steering_delivery.is_some() && !turn.prompts.turn_prompt_open())
             || turn.aborted
             || turn.source_retired
             || session.retired

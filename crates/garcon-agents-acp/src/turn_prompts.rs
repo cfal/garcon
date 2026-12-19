@@ -471,6 +471,9 @@ impl AcpTurnPrompts {
         let outcome = self
             .settle_delivery(reply, steer)
             .unwrap_or_else(|error| self.failed_decision(error.as_ref()));
+        if !matches!(outcome, AgentSteerResult::Accepted) {
+            self.0.state.borrow_mut().unrepresented_steers += 1;
+        }
         let awaited = steer.awaiting_late_reply.replace(false);
         steer.decision.resolve(outcome);
         self.close_if_drained();
@@ -489,7 +492,7 @@ impl AcpTurnPrompts {
         unconfirmed(message)
     }
 
-    fn turn_prompt_open(&self) -> bool {
+    pub(super) fn turn_prompt_open(&self) -> bool {
         let state = self.0.state.borrow();
         state
             .open
@@ -532,12 +535,13 @@ impl AcpTurnPrompts {
                 if echoed {
                     return Err(plain_error(message));
                 }
-                let refusal = as_rpc_error(error)
-                    .and_then(|rpc| delivery.and_then(|delivery| delivery.refusal(rpc)));
+                let rpc = as_rpc_error(error);
+                let refusal =
+                    rpc.and_then(|rpc| delivery.and_then(|delivery| delivery.refusal(rpc)));
                 if let Some(refusal) = refusal {
                     return Ok(refused(refusal, message));
                 }
-                if !steer.written.get() {
+                if rpc.is_none() && !steer.written.get() {
                     return Ok(not_delivered(message));
                 }
                 if !running {
