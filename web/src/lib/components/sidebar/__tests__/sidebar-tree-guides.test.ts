@@ -37,27 +37,28 @@ describe('sidebar tree guide geometry', () => {
 	});
 
 	it.each([
-		[40, '21px', '20px'],
-		[43, '22px', '21px'],
+		[40, '21px'],
+		[43, '22px'],
 	] as const)(
 		'centers a terminal elbow on single-line content of height %s',
-		(contentHeight, incomingHeight, armTop) => {
+		(contentHeight, armHeight) => {
 			const container = renderGuides(row, contentHeight);
 			const incoming = container.querySelector<HTMLElement>('[data-sidebar-tree-incoming]')!;
 			const arm = container.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!;
-			expect(incoming.style.height).toBe(incomingHeight);
+			expect(incoming.style.height).toBe(armHeight);
 			expect(incoming.style.left).toBe('12px');
-			expect(arm.style.top).toBe(armTop);
-			expect(arm.style.width).toBe('7px');
+			expect(arm.style.height).toBe(armHeight);
+			expect(arm.style.width).toBe('8px');
+			expect(arm.classList.contains('rounded-bl-[5px]')).toBe(true);
 		},
 	);
 
 	it.each([
-		[1, '19px'],
-		[15 / 14, '21px'],
+		[1, '20px'],
+		[15 / 14, '22px'],
 	] as const)(
 		'centers single-line preview strokes inside the bottom border at scale %s',
-		(chatFontScale, armTop) => {
+		(chatFontScale, armHeight) => {
 			const { container } = render(SidebarDisplayPreview, {
 				options: {
 					...DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
@@ -66,7 +67,7 @@ describe('sidebar tree guide geometry', () => {
 				},
 			});
 			const arm = container.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!;
-			expect(arm.style.top).toBe(armTop);
+			expect(arm.style.height).toBe(armHeight);
 		},
 	);
 
@@ -104,7 +105,7 @@ describe('sidebar tree guide geometry', () => {
 			});
 			expect(container.querySelector('[data-sidebar-tree-guides]')).toBeNull();
 			const arrows = container.querySelectorAll('[data-sidebar-delegation-arrow]');
-			expect(arrows).toHaveLength(2);
+			expect(arrows).toHaveLength(3);
 			expect(arrows[0].closest('[data-slot="chat-summary-header"]')).not.toBeNull();
 			expect(arrows[0].parentElement!.firstElementChild).toBe(arrows[0]);
 			expect(arrows[0].getAttribute('aria-hidden')).toBe('true');
@@ -129,7 +130,7 @@ describe('sidebar tree guide geometry', () => {
 		const arm = header.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!;
 		const chat = header.parentElement!.nextElementSibling!;
 		const incoming = chat.querySelector<HTMLElement>('[data-sidebar-tree-incoming]')!;
-		expect(parseInt(outgoing.style.top)).toBe(parseInt(arm.style.top) + 1);
+		expect(outgoing.style.top).toBe(arm.style.height);
 		expect(incoming.style.left).toBe(outgoing.style.left);
 	});
 
@@ -182,9 +183,9 @@ describe('sidebar tree guide geometry', () => {
 			const incoming = container.querySelector<HTMLElement>('[data-sidebar-tree-incoming]')!;
 			const arm = container.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!;
 			expect(incoming.style.height).toBe(`${Math.round(height / 2) + 1}px`);
-			expect(arm.style.top).toBe(`${Math.round(height / 2)}px`);
+			expect(arm.style.height).toBe(incoming.style.height);
 			expect(incoming.style.left).toBe('6px');
-			expect(arm.style.width).toBe('21px');
+			expect(arm.style.width).toBe('22px');
 		},
 	);
 
@@ -207,6 +208,8 @@ describe('sidebar tree guide geometry', () => {
 		expect(continuation.style.left).toBe('12px');
 		expect(incoming.style.left).toBe('24px');
 		expect(incoming.style.height).toBe('100%');
+		const arm = incoming.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!;
+		expect(arm.classList.contains('rounded-bl-[5px]')).toBe(false);
 		expect(continuation.classList.contains('top-0')).toBe(true);
 		expect(continuation.classList.contains('bottom-0')).toBe(true);
 	});

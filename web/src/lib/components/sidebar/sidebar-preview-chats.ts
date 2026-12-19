@@ -39,6 +39,13 @@ const delegate = {
 	projectPath: '/workspace/app/packages/api',
 };
 
+const verification = {
+	...delegate,
+	id: '1794000000000006',
+	title: 'Verify release',
+	lastMessage: 'Checking the build and tests.',
+};
+
 export const SIDEBAR_PREVIEW_CHATS: ChatSessionRecord[] = [
 	{
 		...parent,
@@ -50,6 +57,7 @@ export const SIDEBAR_PREVIEW_CHATS: ChatSessionRecord[] = [
 		lastMessage: 'Summary ready for review.',
 	},
 	parent,
+	verification,
 	{
 		...delegate,
 		id: '1794000000000002',
@@ -61,6 +69,7 @@ export const SIDEBAR_PREVIEW_CHATS: ChatSessionRecord[] = [
 	{
 		...delegate,
 		id: '1794000000000005',
+		parentChatId: verification.id,
 		title: 'Failed build',
 		isUnread: true,
 		activityStatus: 'error',
@@ -84,8 +93,9 @@ export function describePreviewChat(chat: ChatSessionRecord): string {
 	if (chat.isArchived) statuses.push(m.sidebar_chat_archived_status());
 	const title = statuses.length ? `${chat.title} (${statuses.join(', ')})` : chat.title;
 
-	if (chat.parentChatId === parent.id) {
-		return m.sidebar_display_preview_delegate({ title, parent: parent.title });
+	const owner = SIDEBAR_PREVIEW_CHATS.find((item) => item.id === chat.parentChatId);
+	if (owner) {
+		return m.sidebar_display_preview_delegate({ title, parent: owner.title });
 	}
 	if (chat.executorId === PREVIEW_REMOTE_EXECUTOR_ID) {
 		return m.sidebar_display_preview_independent({ title });

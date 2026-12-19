@@ -4,8 +4,12 @@ import { TYPOGRAPHY_SURFACES, type TypographySurface } from '$lib/theme/typograp
 import { searchSettings, settingsSearchEntries } from '../settings-search';
 
 describe('settings search', () => {
-	it('omits inactivity controls owned by the sidebar display dialog', () => {
-		expect(searchSettings(settingsSearchEntries(), 'inactivity')).toEqual([]);
+	it('finds sidebar sections and excludes desktop positioning on mobile', () => {
+		expect(searchSettings(settingsSearchEntries(), 'inactivity')[0].sidebar).toBe('grouping');
+		expect(searchSettings(settingsSearchEntries(), 'collapse delegated')[0].sidebar).toBe(
+			'delegation',
+		);
+		expect(searchSettings(settingsSearchEntries(true), 'dock chat sidebar')).toEqual([]);
 	});
 	it('finds the chat-swap preference under Behavior', () => {
 		expect(searchSettings(settingsSearchEntries(), 'swap chats')).toContainEqual({
@@ -18,7 +22,6 @@ describe('settings search', () => {
 		'Model controls on the left',
 		'User message alignment',
 		'Auto-hide chat scrollbar',
-		'Collapse delegated chat trees by default',
 		'Composer status bar',
 		'Project path',
 		'Git branch',

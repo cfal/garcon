@@ -1,5 +1,5 @@
 import { migrateSidebarGrouping } from '$lib/sidebar/display/sidebar-preferences';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SidebarHost from './SidebarHost.svelte';
@@ -305,8 +305,8 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Project path' }));
+		await openDisplay('Grouping');
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove Project path grouping' }));
 		expect(document.querySelector('[data-sidebar-project-header="/tmp/project-a"]')).toBeTruthy();
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
@@ -320,9 +320,9 @@ describe('sidebar search dialog flow', () => {
 		for (const action of ['Apply', 'Cancel', 'Close', 'Escape']) {
 			trigger.focus();
 			await openDisplay();
-			const checkbox = screen.getByRole('checkbox', { name: 'Project path' });
-			checkbox.focus();
-			if (action === 'Escape') await fireEvent.keyDown(checkbox, { key: 'Escape' });
+			const layout = screen.getByRole('radio', { name: 'Single-line' });
+			layout.focus();
+			if (action === 'Escape') await fireEvent.keyDown(layout, { key: 'Escape' });
 			else await fireEvent.click(screen.getByRole('button', { name: action }));
 			await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 			await waitFor(() => expect(document.activeElement).toBe(trigger));
@@ -342,8 +342,10 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Activity' }));
+		await openDisplay('Grouping');
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
+			target: { value: 'activity' },
+		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
 			expect(document.querySelector('[data-sidebar-section-header="inactive"]')).toBeTruthy(),
@@ -364,9 +366,11 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Project path' }));
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Status' }));
+		await openDisplay('Grouping');
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove Project path grouping' }));
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
+			target: { value: 'status' },
+		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
 			expect(
@@ -420,22 +424,21 @@ describe('sidebar search dialog flow', () => {
 				row.getAttribute('data-sidebar-virtual-row'),
 			);
 		expect(order()).toEqual(['child', 'parent']);
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Nest delegated chats' }));
+		await openDisplay('Delegated chats');
+		await fireEvent.click(screen.getByRole('switch', { name: 'Nest delegated chats' }));
 		expect(order()).toEqual(['child', 'parent']);
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() => expect(order()).toEqual(['parent', 'child']));
 		expect(document.querySelector('[data-sidebar-virtual-row-content] > button')).toBeNull();
-		await openDisplay();
-		expect(screen.getByRole('checkbox', { name: 'Combine nested paths' })).toHaveProperty(
-			'checked',
-			false,
-		);
-		expect(screen.getByRole('checkbox', { name: 'Nest delegated chats' })).toHaveProperty(
-			'checked',
-			true,
-		);
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Nest delegated chats' }));
+		await openDisplay('Grouping');
+		expect(
+			screen.getByRole('switch', { name: 'Combine nested paths' }).getAttribute('aria-checked'),
+		).toBe('false');
+		await fireEvent.click(screen.getByRole('button', { name: 'Delegated chats' }));
+		expect(
+			screen.getByRole('switch', { name: 'Nest delegated chats' }).getAttribute('aria-checked'),
+		).toBe('true');
+		await fireEvent.click(screen.getByRole('switch', { name: 'Nest delegated chats' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() => expect(order()).toEqual(['child', 'parent']));
 	});
@@ -448,8 +451,8 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Combine nested paths' }));
+		await openDisplay('Grouping');
+		await fireEvent.click(screen.getByRole('switch', { name: 'Combine nested paths' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
 			expect(
@@ -500,7 +503,7 @@ describe('sidebar search dialog flow', () => {
 			expect(summary?.querySelector('[data-slot="chat-project-path"]')).toBeNull();
 			for (const enabled of [true, false]) {
 				await openDisplay();
-				await fireEvent.click(screen.getByRole('checkbox', { name: 'Show project path' }));
+				await fireEvent.click(screen.getByRole('switch', { name: 'Show project path' }));
 				await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 				await waitFor(() => {
 					expect(Boolean(summary?.querySelector('[data-slot="chat-project-path"]'))).toBe(enabled);
@@ -630,8 +633,9 @@ describe('sidebar back-to-top control', () => {
 	});
 });
 
-async function openDisplay() {
+async function openDisplay(section?: 'Grouping' | 'Delegated chats') {
 	await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
 	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Configure sidebar' }));
-	await screen.findByRole('dialog');
+	const dialog = await screen.findByRole('dialog');
+	if (section) await fireEvent.click(within(dialog).getByRole('button', { name: section }));
 }

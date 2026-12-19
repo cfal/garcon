@@ -22,14 +22,18 @@ async function openSidebar(page: Page): Promise<void> {
 async function openSidebarDisplay(page: Page): Promise<Locator> {
   await page.getByRole('button', { name: 'More actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Configure sidebar', exact: true }).click();
-  return page.getByRole('dialog', { name: 'Sidebar display', exact: true });
+  return page.getByRole('dialog', { name: 'Configure sidebar', exact: true });
 }
 
 async function setSidebarGrouping(page: Page, grouping: 'No grouping' | 'Project'): Promise<void> {
   const dialog = await openSidebarDisplay(page);
-  const enabled = grouping === 'Project' ? ['Executor', 'Project path'] : [];
-  for (const name of ['Executor', 'Project path', 'Activity', 'Status']) {
-    await dialog.getByRole('checkbox', { name, exact: true }).setChecked(enabled.includes(name));
+  await dialog.getByRole('button', { name: 'Grouping', exact: true }).click();
+  const remove = dialog.getByRole('button', { name: /^Remove .* grouping$/ });
+  for (let remaining = await remove.count(); remaining > 0; remaining--) await remove.first().click();
+  if (grouping === 'Project') {
+    const add = dialog.getByRole('combobox', { name: 'Add grouping' });
+    await add.selectOption('executor');
+    await add.selectOption('project');
   }
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 }
@@ -37,17 +41,20 @@ async function setSidebarGrouping(page: Page, grouping: 'No grouping' | 'Project
 async function setChatItemLayout(page: Page, name: 'Single-line' | 'Compact' | 'Detailed'): Promise<void> {
   const dialog = await openSidebarDisplay(page);
   await dialog.getByRole('radio', { name, exact: true }).check();
-  await browserExpect(dialog.locator('[data-slot="sidebar-chat-summary"]')).toHaveCount(5);
+  await browserExpect(dialog.locator('[data-slot="sidebar-chat-summary"]')).toHaveCount(6);
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 }
 
-async function setDisplayCheckbox(
+async function setDisplaySwitch(
   page: Page,
   name: 'Separate archived branches' | 'Show project path',
   enabled: boolean,
 ): Promise<void> {
   const dialog = await openSidebarDisplay(page);
-  await dialog.getByRole('checkbox', { name, exact: true }).setChecked(enabled);
+  if (name === 'Separate archived branches') {
+    await dialog.getByRole('button', { name: 'Delegated chats', exact: true }).click();
+  }
+  await dialog.getByRole('switch', { name, exact: true }).setChecked(enabled);
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 }
 
@@ -62,15 +69,19 @@ async function expectAlignedWithGroup(button: Locator): Promise<void> {
   expect((await content.boundingBox())!.x).toBe((await chevron.boundingBox())!.x);
 }
 
+async function expectConnectedRails(upper: Locator, lower: Locator): Promise<void> {
+  const from = (await upper.boundingBox())!;
+  const to = (await lower.boundingBox())!;
+  expect(to.x).toBe(from.x);
+  expect(to.y).toBe(from.y + from.height);
+}
+
 async function expectConnectedGroupRails(page: Page): Promise<void> {
   const outgoing = page.locator('[data-sidebar-tree-outgoing]');
   await browserExpect(outgoing).toHaveCount(4);
   for (const rail of await outgoing.all()) {
     const next = virtualItem(rail).locator('xpath=following-sibling::*[1]');
-    const from = (await rail.boundingBox())!;
-    const to = (await next.locator('[data-sidebar-tree-incoming]').boundingBox())!;
-    expect(to.x).toBe(from.x);
-    expect(to.y).toBe(from.y + from.height);
+    await expectConnectedRails(rail, next.locator('[data-sidebar-tree-incoming]'));
   }
 }
 
@@ -216,6 +227,7 @@ test('chats align with the innermost chevron and inherited groups only indent de
         await browserExpect(guide).toHaveCSS('pointer-events', 'none');
         await browserExpect(guide).toHaveAttribute('aria-hidden', 'true');
         await browserExpect(incoming).toHaveAttribute('data-sidebar-tree-incoming', 'end');
+        await browserExpect(incoming.locator('[data-sidebar-tree-arm]')).toHaveCSS('border-bottom-left-radius', '5px');
         const guideBounds = await guide.boundingBox();
         const incomingBounds = await incoming.boundingBox();
         expect(incomingBounds!.y).toBe(guideBounds!.y);
@@ -291,14 +303,14 @@ test('archive separation preserves archived subtrees through dialog apply and re
       await openSidebar(page);
       for (const separate of [true, false]) {
         const dialog = await openSidebarDisplay(page);
-        const separation = dialog.getByRole('checkbox', { name: 'Separate archived branches', exact: true });
+        await dialog.getByRole('button', { name: 'Delegated chats', exact: true }).click();
+        const separation = dialog.getByRole('switch', { name: 'Separate archived branches', exact: true });
         await separation.setChecked(separate);
-        await dialog.getByRole('checkbox', { name: 'Nest delegated chats', exact: true }).uncheck();
-        await browserExpect(separation).toBeDisabled();
+        await dialog.getByRole('switch', { name: 'Nest delegated chats', exact: true }).uncheck();
+        await browserExpect(separation).toHaveCount(0);
+        await dialog.getByRole('switch', { name: 'Nest delegated chats', exact: true }).check();
         await browserExpect(separation).toBeChecked({ checked: separate });
-        await dialog.getByRole('checkbox', { name: 'Nest delegated chats', exact: true }).check();
-        await browserExpect(separation).toBeEnabled();
-        await browserExpect(dialog.locator('[data-sidebar-tree-guides]')).toHaveCount(separate ? 2 : 3);
+        await browserExpect(dialog.locator('[data-sidebar-tree-guides]')).toHaveCount(separate ? 3 : 4);
         await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
         await browserExpect(rowButton(a1)).toHaveCSS('padding-left', separate ? '12px' : '24px');
         await browserExpect(rowButton(a2)).toHaveCSS('padding-left', '24px');
@@ -316,7 +328,7 @@ test('archive separation preserves archived subtrees through dialog apply and re
     const after = await integration.client.listChats();
     const identities = (snapshot: typeof before) => snapshot.sessions.map(({ id, parentChatId, lineage, orderGroup }) => ({ id, parentChatId, lineage, orderGroup }));
     expect(identities(after)).toEqual(identities(before));
-    await setDisplayCheckbox(page, 'Separate archived branches', true);
+    await setDisplaySwitch(page, 'Separate archived branches', true);
     await browserExpect(rowButton(a1)).toHaveCSS('padding-left', '12px');
     await integration.client.toggleArchive(a);
     await browserExpect(rowButton(a1)).toHaveCSS('padding-left', '24px');
@@ -352,7 +364,15 @@ test('multi-line delegation arrows align with titles while single-line keeps tre
         await browserExpect(arrow).toHaveCount(singleLine ? 0 : 1);
         await browserExpect(child.locator('[data-slot="chat-summary-header"]')).toHaveCSS('font-size', '16px');
         await browserExpect(child.locator('.chat-item-root button').first()).toHaveCSS('padding-left', singleLine ? '24px' : '12px');
-        if (singleLine) continue;
+        if (singleLine) {
+          const rail = page.locator('[data-sidebar-tree-incoming="tee"]');
+          await browserExpect(rail.locator('[data-sidebar-tree-arm]')).toHaveCSS('border-bottom-left-radius', '0px');
+          const next = virtualItem(rail).locator('xpath=following-sibling::*[1]');
+          const elbow = next.locator('[data-sidebar-tree-arm]');
+          await browserExpect(elbow).toHaveCSS('border-bottom-left-radius', '5px');
+          await expectConnectedRails(rail, elbow);
+          continue;
+        }
         await browserExpect(arrow).toHaveText('\u21b3');
         await browserExpect(arrow).toHaveAttribute('aria-hidden', 'true');
         await browserExpect(arrow).toHaveCSS('pointer-events', 'none');
@@ -452,8 +472,10 @@ test('an idle delegated chat read in another tab leaves the sidebar', async () =
     await browserExpect(child).toHaveCount(0);
     await browserExpect(sibling).toHaveCount(0);
     const dialog = await openSidebarDisplay(page);
-    await browserExpect(dialog.getByRole('radio', { name: 'Unread with errors' })).toBeChecked();
-    await dialog.getByRole('radio', { name: 'Unread', exact: true }).check();
+    await dialog.getByRole('button', { name: 'Delegated chats', exact: true }).click();
+    const visibility = dialog.getByRole('combobox', { name: 'Show idle chats' });
+    await browserExpect(visibility).toHaveValue('unread-errors');
+    await visibility.selectOption('unread');
     await dialog.getByRole('button', { name: 'Apply' }).click();
     await browserExpect(child).toBeVisible();
     await page.reload();
@@ -501,7 +523,7 @@ for (const executionBackend of ['local', 'remote-controller-dials'] as const) {
           await setChatItemLayout(page, label);
           await browserExpect(summary).toHaveAttribute('data-layout', layout);
           for (const showPath of [false, true]) {
-            await setDisplayCheckbox(page, 'Show project path', showPath);
+            await setDisplaySwitch(page, 'Show project path', showPath);
             await expectRowGeometry(row, showPath);
             await browserExpect(virtualItem(row).locator('[data-sidebar-tree-guides]')).toHaveCount(0);
             const header = row.locator('[data-slot="chat-summary-header"]');
@@ -529,7 +551,7 @@ for (const executionBackend of ['local', 'remote-controller-dials'] as const) {
         await browserExpect(menuTrigger).toBeFocused();
         for (const action of ['Apply', 'Close', 'Escape']) {
           const dialog = await openSidebarDisplay(page);
-          await dialog.getByRole('checkbox', { name: 'Project path', exact: true }).focus();
+          await dialog.getByRole('button', { name: 'Grouping', exact: true }).focus();
           if (action === 'Escape') await page.keyboard.press('Escape');
           else await dialog.getByRole('button', { name: action, exact: true }).click();
           await browserExpect(dialog).toHaveCount(0);

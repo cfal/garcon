@@ -23,7 +23,7 @@
 		}
 		return rails;
 	});
-	const junction = $derived(Math.round((contentHeight - 1) / 2));
+	const armHeight = $derived(`${Math.round((contentHeight - 1) / 2) + 1}px`);
 	const parentRail = $derived(sidebarTreeInset(row, guide.parentDepth));
 	const rowRail = $derived(sidebarTreeInset(row));
 	const hasOutgoingRail = $derived(row.type !== 'chat' && !row.isCollapsed && rowRail < width);
@@ -32,35 +32,39 @@
 
 <div
 	aria-hidden="true"
-	class="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+	class="pointer-events-none absolute inset-0 z-10 overflow-hidden text-muted-foreground opacity-40"
 	data-sidebar-tree-guides
 >
 	{#each visibleContinuations as { depth, left } (depth)}
 		<span
-			class="absolute top-0 bottom-0 w-px bg-muted-foreground/40"
+			class="absolute top-0 bottom-0 w-px bg-current"
 			style:left={`${left}px`}
 			data-sidebar-tree-continuation={depth}
 		></span>
 	{/each}
 	{#if parentRail < width}
 		<span
-			class="absolute top-0 w-px bg-muted-foreground/40"
+			class="absolute top-0 w-px"
+			class:bg-current={!guide.isLastChild}
 			style:left={`${parentRail}px`}
-			style:height={guide.isLastChild ? `${junction + 1}px` : '100%'}
+			style:height={guide.isLastChild ? armHeight : '100%'}
 			data-sidebar-tree-incoming={guide.isLastChild ? 'end' : 'tee'}
-		></span>
-		<span
-			class="absolute h-px bg-muted-foreground/40"
-			style:left={`${parentRail + 1}px`}
-			style:top={`${junction}px`}
-			style:width={`${Math.max(0, armEnd - parentRail - 1)}px`}
-			data-sidebar-tree-arm
-		></span>
+		>
+			<span
+				class={[
+					'absolute top-0 left-0 border-b border-current',
+					guide.isLastChild && 'rounded-bl-[5px] border-l',
+				]}
+				style:height={armHeight}
+				style:width={`${armEnd - parentRail}px`}
+				data-sidebar-tree-arm
+			></span>
+		</span>
 		{#if hasOutgoingRail}
 			<span
-				class="absolute bottom-0 w-px bg-muted-foreground/40"
+				class="absolute bottom-0 w-px bg-current"
 				style:left={`${rowRail}px`}
-				style:top={`${junction + 1}px`}
+				style:top={armHeight}
 				data-sidebar-tree-outgoing
 			></span>
 		{/if}

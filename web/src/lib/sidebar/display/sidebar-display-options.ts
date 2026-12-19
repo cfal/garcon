@@ -1,4 +1,5 @@
 import type { SidebarInactivityDuration, SidebarSortMode } from '$lib/stores/local-settings.svelte';
+import { DEFAULT_CHAT_LIST_DOCK, type ChatListDock } from '$lib/layout/desktop-layout.js';
 import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
 import type { PinnedInsertPosition } from '$shared/settings';
 import {
@@ -10,6 +11,7 @@ import { defaultSidebarGroupingFields, type SidebarGroupingSelection } from './s
 export interface SidebarDisplayOptions {
 	groupingFields: readonly SidebarGroupingSelection[];
 	nestDelegatedChats: boolean;
+	collapseDelegatedChatsByDefault: boolean;
 	separateArchivedBranches: boolean;
 	hideIdleDelegatedChats: boolean;
 	idleDelegateVisibility: IdleDelegateVisibility;
@@ -22,7 +24,13 @@ export interface SidebarDisplayOptions {
 	pinnedInsertPosition: PinnedInsertPosition;
 }
 
+export type SidebarDisplaySection = 'overview' | 'grouping' | 'delegation';
+
 export interface SidebarDisplayPreferences {
+	chatListDock: ChatListDock;
+	chatListAutohide: boolean;
+	fullscreenCoversSidebar: boolean;
+	collapseDelegatedChatsByDefault: boolean;
 	sidebarGroupingFields: SidebarGroupingSelection[];
 	sidebarNestDelegatedChats: boolean;
 	sidebarSeparateArchivedBranches: boolean;
@@ -38,6 +46,10 @@ export function pickSidebarDisplayPreferences(
 	settings: SidebarDisplayPreferences,
 ): SidebarDisplayPreferences {
 	return {
+		chatListDock: settings.chatListDock,
+		chatListAutohide: settings.chatListAutohide,
+		fullscreenCoversSidebar: settings.fullscreenCoversSidebar,
+		collapseDelegatedChatsByDefault: settings.collapseDelegatedChatsByDefault,
 		sidebarGroupingFields: settings.sidebarGroupingFields,
 		sidebarNestDelegatedChats: settings.sidebarNestDelegatedChats,
 		sidebarSeparateArchivedBranches: settings.sidebarSeparateArchivedBranches,
@@ -50,8 +62,14 @@ export function pickSidebarDisplayPreferences(
 	};
 }
 
-export function defaultSidebarDisplayPreferences(): SidebarDisplayPreferences {
+export function defaultSidebarDisplayPreferences(
+	preserveDesktopFrom?: SidebarDisplayPreferences,
+): SidebarDisplayPreferences {
 	return {
+		chatListDock: preserveDesktopFrom?.chatListDock ?? DEFAULT_CHAT_LIST_DOCK,
+		chatListAutohide: preserveDesktopFrom?.chatListAutohide ?? false,
+		fullscreenCoversSidebar: preserveDesktopFrom?.fullscreenCoversSidebar ?? true,
+		collapseDelegatedChatsByDefault: false,
 		sidebarGroupingFields: defaultSidebarGroupingFields(),
 		sidebarNestDelegatedChats: true,
 		sidebarSeparateArchivedBranches: true,
@@ -70,6 +88,7 @@ export function sidebarDisplayOptions(
 ): SidebarDisplayOptions {
 	return {
 		groupingFields: preferences.sidebarGroupingFields,
+		collapseDelegatedChatsByDefault: preferences.collapseDelegatedChatsByDefault,
 		nestDelegatedChats: preferences.sidebarNestDelegatedChats,
 		separateArchivedBranches: preferences.sidebarSeparateArchivedBranches,
 		hideIdleDelegatedChats: preferences.sidebarHideIdleDelegatedChats,

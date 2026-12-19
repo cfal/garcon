@@ -40,7 +40,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
       await browserExpect(page.getByRole('dialog')).toHaveCount(0);
       await page.getByRole('button', { name: 'Sign in', exact: true }).click();
       const wizard = page.getByRole('dialog');
-      const body = wizard.locator('div.overflow-y-auto');
+      const body = wizard.locator(':scope > div.overflow-y-auto');
       await browserExpect(wizard.getByRole('heading', { name: 'Welcome to Garcon' })).toBeVisible();
       const titles = [
         'Welcome to Garcon',
@@ -111,23 +111,22 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
         await browserExpect.poll(() => wizard.evaluate(element => element.scrollTop)).toBe(0);
 
         if (title === 'Arrange your sidebar') {
-          await browserExpect(wizard.getByRole('checkbox', { name: 'Nest delegated chats', exact: true })).toBeChecked();
-          const visibility = wizard.getByRole('group', { name: 'Show idle delegated chats when' });
-          const errors = visibility.getByRole('radio', { name: 'Unread with errors' });
-          await browserExpect(errors).toBeChecked();
-          const grouping = wizard.getByRole('checkbox', { name: 'Project path', exact: true });
-          await browserExpect(grouping).not.toBeChecked();
-          await grouping.check();
-          expect(await wizard.getByRole('combobox', { name: 'Inactivity duration' }).evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
-          await wizard.getByRole('checkbox', { name: 'Show project path', exact: true }).check();
-          await wizard.getByRole('checkbox', { name: 'Dock chat sidebar on the right', exact: true }).check();
+          await wizard.getByRole('button', { name: 'Grouping', exact: true }).click();
+          await wizard.getByRole('combobox', { name: 'Add grouping' }).selectOption('project');
+          await wizard.getByRole('switch', { name: 'Show project path', exact: true }).check();
+          await wizard.getByRole('button', { name: 'Delegated chats', exact: true }).click();
+          await browserExpect(wizard.getByRole('switch', { name: 'Nest delegated chats', exact: true })).toBeChecked();
+          const visibility = wizard.getByRole('combobox', { name: 'Show idle chats' });
+          await browserExpect(visibility).toHaveValue('unread-errors');
+          expect(await visibility.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
+          await browserExpect(wizard.getByRole('group', { name: 'Position' })).toHaveCount(0);
           for (const width of [320, 1440]) {
             await page.setViewportSize({ width, height: 568 });
             for (const fontSize of [18, 20]) {
               await page.evaluate(size => {
                 document.documentElement.style.setProperty('--interface-font-scale', String(size / 14));
               }, fontSize);
-              for (const name of ['Single-line', 'Compact', 'Detailed', 'Never', 'Unread with errors', 'Unread']) {
+              for (const name of ['Single-line', 'Compact', 'Detailed']) {
                 expect(await wizard.getByRole('radio', { name, exact: true }).evaluate(radioTextFits)).toBe(true);
               }
             }
@@ -135,7 +134,6 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
               element.style.fontFamily = 'var(--font-choice-jetbrains-mono)';
               await document.fonts.load('20px "JetBrains Mono"');
             });
-            expect(await errors.evaluate(radioTextFits)).toBe(true);
             expect(await visibility.evaluate(element => {
               const bounds = element.getBoundingClientRect();
               const dialog = element.closest('[role="dialog"]')!.getBoundingClientRect();
@@ -145,6 +143,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
             await visibility.evaluate(element => element.style.removeProperty('font-family'));
           }
           await page.evaluate(() => document.documentElement.style.setProperty('--interface-font-scale', '1'));
+          await wizard.getByRole('radio', { name: 'Right', exact: true }).check();
           await page.setViewportSize({ width: 320, height: 568 });
         }
         if (title === 'Chat display') {
@@ -213,8 +212,8 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
       expect((await integration.client.get<RemoteSettingsSnapshot>('/api/v1/app/settings')).features.transcriptSearch.enabled).toBe(false);
       expect(await page.evaluate(() => JSON.parse(localStorage.getItem('pref_local_settings')!))).toMatchObject({
         sidebarGroupingFields: [
-          { field: 'executor', enabled: false },
           { field: 'project', enabled: true },
+          { field: 'executor', enabled: false },
           { field: 'activity', enabled: false },
           { field: 'status', enabled: false },
         ],

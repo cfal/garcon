@@ -177,10 +177,7 @@
 			chats.length > 0,
 	);
 	let collapseDelegatedChatsByDefault = $derived(
-		sidebarCollapsesDelegatedChatsByDefault({
-			...displayOptions,
-			collapseDelegatedChatsByDefault: localSettings.collapseDelegatedChatsByDefault,
-		}),
+		sidebarCollapsesDelegatedChatsByDefault(displayOptions),
 	);
 	let visibleUnreadChatIds = $derived.by(() =>
 		sidebarSearch.filteredChats
