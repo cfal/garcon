@@ -157,3 +157,26 @@ fn a_schema_mismatch_is_refused_without_changes() {
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 }
+
+impl super::WorkflowStore {
+    pub(in crate::workflows) fn trace_statements(
+        &self,
+        observe: impl Fn(&str) + Send + Sync + 'static,
+    ) {
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+
+        self.database
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .trace_v2(
+                TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |event: TraceEvent<'_>| {
+                    if let TraceEvent::Stmt(_, sql) = event {
+                        observe(sql);
+                    }
+                }),
+            )
+            .unwrap();
+    }
+}

@@ -42,11 +42,6 @@ const LIFECYCLE_CAPACITY: usize = 16;
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-tokio::task_local! {
-    pub(super) static WORKER_STARTED: std::sync::Arc<std::sync::OnceLock<std::time::Instant>>;
-}
-
 pub struct WorkflowJournalOptions {
     pub clock: Rc<dyn Clock>,
     pub retain_executor_references: Option<RetainReferences>,
@@ -928,17 +923,6 @@ impl WorkflowJournal {
         .await
     }
 
-    #[cfg(test)]
-    pub(super) async fn trace_sidebar_scans(
-        &self,
-    ) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
-        self.call(Class::Normal, Vec::new(), |store, _| {
-            (Ok(store.trace_sidebar_scans()), None)
-        })
-        .await
-        .unwrap()
-    }
-
     async fn call<T: Send + 'static>(
         &self,
         class: Class,
@@ -953,19 +937,8 @@ impl WorkflowJournal {
             .reserve(class, &CancellationToken::new())
             .await
             .map_err(|_| WorkflowStoreError::unavailable())?;
-        #[cfg(test)]
-        let started = WORKER_STARTED.try_with(std::sync::Arc::clone).ok();
         let reply = permit
-            .submit(
-                move |store| {
-                    #[cfg(test)]
-                    if let Some(started) = started {
-                        started.set(std::time::Instant::now()).unwrap();
-                    }
-                    job(store, &now)
-                },
-                None::<()>,
-            )
+            .submit(move |store| job(store, &now), None::<()>)
             .map_err(|_| WorkflowStoreError::unavailable())?;
         let outcome = if leases.is_empty() {
             reply.await

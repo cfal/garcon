@@ -32,7 +32,6 @@ use crate::{
         },
         runs,
         schema::schema_for_version,
-        service::WORKER_STARTED,
         store::{WORKFLOW_DATABASE_FILE, WorkflowStore, WorkflowStoreOptions},
     },
 };
@@ -804,18 +803,16 @@ async fn timed_stop(
     journal: &WorkflowJournal,
     request: StopRequest,
     start: &Instant,
+    transaction: &OnceLock<Instant>,
 ) -> (Acknowledged<StoppedRun>, Duration) {
-    let worker = Arc::new(OnceLock::new());
     let submitted = start.elapsed();
-    let result = WORKER_STARTED
-        .scope(Arc::clone(&worker), journal.stop(request))
-        .await;
+    let result = journal.stop(request).await;
     let completed = start.elapsed();
-    let started = worker.get().unwrap().duration_since(*start);
+    let started = transaction.get().unwrap().duration_since(*start);
     assert!(submitted <= started && started <= completed);
     let stopped = result.unwrap();
     eprintln!(
-        "sidebar stop run={} submitted_ms={:.3} worker_start_ms={:.3} completed_ms={:.3} submission_to_worker_ms={:.3}",
+        "sidebar stop run={} submitted_ms={:.3} worker_begin_immediate_ms={:.3} completed_ms={:.3} submission_to_begin_immediate_ms={:.3}",
         stopped.run.id,
         submitted.as_secs_f64() * 1_000.0,
         started.as_secs_f64() * 1_000.0,
@@ -1088,6 +1085,8 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     assert_eq!(opened.revision, FIXTURE_REVISION);
     assert!(opened.recovered.is_empty());
     assert_eq!(opened.active_run_ids.len(), LIVE_RUN_COUNT / 2);
+    let starts = local.block_on(&runtime, journal.trace_write_starts::<4>());
+    let [begin_a, begin_b, begin_c, begin_d] = starts.as_ref();
     let started = Instant::now();
     let start = &started;
     let journal_ref = &journal;
@@ -1113,8 +1112,8 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
                 let result = journal_ref.sidebar_runs(&CancellationToken::new()).await;
                 (result, start.elapsed())
             };
-            let stop_a = timed_stop(journal_ref, stop_a, start);
-            let stop_b = timed_stop(journal_ref, stop_b, start);
+            let stop_a = timed_stop(journal_ref, stop_a, start, begin_a);
+            let stop_b = timed_stop(journal_ref, stop_b, start, begin_b);
             tokio::join!(read, stop_a, stop_b)
         });
     let snapshot = read_result.unwrap();
@@ -1161,8 +1160,10 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     }
     let stop_c = stop_request("live-002", "stop-c");
     let stop_c_started = Instant::now();
-    let stop_c = local.block_on(&runtime, journal.stop(stop_c)).unwrap();
-    let stop_c_elapsed = stop_c_started.elapsed();
+    let (stop_c, stop_c_elapsed) = local.block_on(
+        &runtime,
+        timed_stop(&journal, stop_c, &stop_c_started, begin_c),
+    );
     assert_eq!(stop_c.run.id, "live-002");
     assert_eq!(stop_c.run.status, RunStatus::Stopped);
     assert_eq!(stop_c.run.journal_version, 1);
@@ -1200,7 +1201,7 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
                 let result = journal_ref.sidebar_runs(&CancellationToken::new()).await;
                 (result, start.elapsed())
             };
-            let stop = timed_stop(journal_ref, stop_d, start);
+            let stop = timed_stop(journal_ref, stop_d, start, begin_d);
             tokio::join!(read, stop)
         });
     let warm_pre_stop = warm_read_result.unwrap();

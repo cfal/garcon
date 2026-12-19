@@ -161,34 +161,6 @@ impl WorkflowStore {
         self.settle(outcome)
     }
 
-    #[cfg(test)]
-    pub(super) fn trace_sidebar_scans(&self) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
-        use rusqlite::trace::{TraceEvent, TraceEventCodes};
-        use std::sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        };
-
-        let count = Arc::new(AtomicUsize::new(0));
-        let observed = Arc::clone(&count);
-        self.database
-            .borrow_mut()
-            .as_mut()
-            .unwrap()
-            .trace_v2(
-                TraceEventCodes::SQLITE_TRACE_STMT,
-                Some(move |event: TraceEvent<'_>| {
-                    if let TraceEvent::Stmt(_, sql) = event
-                        && sql.contains("FROM workflow_attempts")
-                    {
-                        observed.fetch_add(1, Ordering::Relaxed);
-                    }
-                }),
-            )
-            .unwrap();
-        count
-    }
-
     pub(crate) fn read_sidebar<T>(
         &self,
         operation: impl FnOnce(&Connection, &mut SidebarCache) -> FaultResult<T>,

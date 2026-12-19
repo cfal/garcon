@@ -528,13 +528,7 @@ fn sidebar_cache_survives_noop_rollback_and_cancelled_reads() {
 }
 
 async fn assert_run_scans(harness: &Harness, expected: usize) -> SidebarSnapshot {
-    let scans = harness
-        .journal
-        .call(Class::Normal, Vec::new(), |store, _| {
-            (Ok(store.trace_sidebar_scans()), None)
-        })
-        .await
-        .unwrap();
+    let scans = harness.journal.trace_sidebar_scans().await;
     let snapshot = sidebar(harness).await;
     assert_eq!(snapshot.revision, harness.journal.revision());
     assert_eq!(snapshot.runs.len(), 2);
