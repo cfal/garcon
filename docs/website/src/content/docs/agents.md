@@ -16,6 +16,7 @@ Select an executor before an agent. The machine must have the agent's executable
 | OpenCode | Settings > Server > Other Agents | Executor-local OpenCode configuration and providers |
 | Amp | Settings > Server > Other Agents | Executor-local Amp CLI and login |
 | Factory Droid | Settings > Server > Other Agents | Executor-local Factory CLI and login |
+| Vercel fx | Settings > Server > Other Agents | Executor-local fx CLI, sign-in and model configuration |
 | Pi | Settings > Server > Other Agents | Executor-local Pi CLI and configuration |
 | Direct Chat | Settings > App > Behavior > Allow direct chats (off by default), then Server > Providers | Direct model conversation without a native coding-agent tool session |
 | Shell | Select Shell when creating a chat | Executor shell commands or Notes; no model credential required for commands |
@@ -53,6 +54,12 @@ Install Amp and authenticate its CLI on the executor. `AMP_BINARY` selects a dif
 ## Factory Droid
 
 Install Factory Droid and authenticate its native CLI on the executor. `FACTORY_BINARY` overrides its executable. Keep its native credentials and history with the execution account, including the independent worker volumes in Docker.
+
+## Vercel fx
+
+Install [Vercel fx v0.0.20](https://github.com/vercel-labs/fx/releases/tag/v0.0.20) and run `fx login` or configure a model connection on the selected executor. Set `GARCON_FX_BINARY` if another program uses the same name. The official container includes fx.
+
+Chats accept text and run in fx’s `ask` mode. You can approve tools, steer a running turn, stop it and resume the session. **Reload from native history** requires v0.0.20 and exclusive access to the session. Forks use the Garcon transcript and leave the native session in place. Choose a different agent for one-shot tasks in Automation.
 
 ## Pi
 

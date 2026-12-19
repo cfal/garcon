@@ -57,6 +57,7 @@ Do not combine TLS files with `--no-tls`. A dialing worker rejects `--no-tls` wi
 | `CURSOR_API_KEY` | Cursor native API key |
 | `AMP_BINARY` | Amp executable |
 | `FACTORY_BINARY` | Factory Droid executable |
+| `GARCON_FX_BINARY` | Vercel fx executable on the selected executor |
 | `GARCON_PI_BINARY`, `PI_BINARY` | Pi executable |
 | `PI_CODING_AGENT_DIR` | Pi configuration and data, default `~/.pi/agent` |
 | `PI_CODING_AGENT_SESSION_DIR` | Pi native session directory |

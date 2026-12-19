@@ -5,10 +5,12 @@ Garcon runs [Vercel Labs' fx](https://github.com/vercel-labs/fx) as a native cod
 ## Setup
 
 1. Install [fx v0.0.20](https://github.com/vercel-labs/fx/releases/tag/v0.0.20) for the executor's platform. Upstream publishes Linux and macOS binaries for x86_64 and arm64, but no native Windows binary. Garcon's [official container](docker.md) includes the binary; configure it inside the executor container.
-2. In the executor user's shell, run `fx login` or configure a native fx model connection. Use `fx status --json` and `fx models --json` in the project directory to check the configuration. For a remote executor, signing in on the controller does not sign the worker in.
+2. In the executor user's shell, run `fx login` or configure a native fx model connection. To check the sign-in status and model catalog that Garcon sees, run `fx status --json` and `fx models --json` from the executor process’s working directory. Chat sessions run in the project directory, where workspace-specific fx settings can select a different connection or model. For a remote executor, signing in on the controller does not sign the worker in.
 3. Select **Vercel fx** when starting a chat on that executor. Set `GARCON_FX_BINARY` on the executor if `fx` on its PATH isn't the coding agent.
 
 Garcon uses the executor's fx profile and native model catalog. It does not edit the user's fx settings, copy sign-in credentials to another executor, install the binary automatically, or configure Garcon-managed endpoint profiles for fx. A connection configured in fx itself works independently of Garcon's endpoint settings.
+
+Vercel fx supports interactive chats. Choose an agent with one-shot generation support in **Settings > Server > Automation** for chat titles, agent switch compaction, commit messages and prompt refinement.
 
 ## Sessions
 
