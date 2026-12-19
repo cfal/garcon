@@ -4200,6 +4200,8 @@
 	"permission_profile_chat_mode_auto_allow_ask": "Auto-allow Ask (Advanced)",
 	"permission_profile_chat_diff_title": "Changes for this chat",
 	"permission_profile_chat_diff_row": "{rule} changes from {from} to {to}",
+	"permission_profile_chat_inherited_change": "{rule} stays denied while locked. The profile skips this rule, so Custom inherits the workspace default ({to}) instead of {from} when the limit lifts.",
+	"permission_profile_chat_override_change": "{rule} stays denied while locked. The profile skips this rule, so Custom uses the existing override ({to}) instead of {from} when the limit lifts.",
 	"permission_profile_chat_no_changes": "This profile matches the current permissions for this chat.",
 	"permission_profile_chat_skipped": [
 		{

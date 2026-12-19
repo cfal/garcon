@@ -255,6 +255,7 @@
 
 	function applyProfile(): void {
 		if (!previewProfile || !preview || !mode || !effective || unavailable || stale) return;
+		if (preview.widening && !widenConfirmed) return;
 		stageRules(preview.rules, {
 			name: scriptProfileName(previewProfile),
 			skipped: preview.skipped,
@@ -637,7 +638,13 @@
 							{#if preview.changes.length}
 								<ul class="grid gap-1 text-sm">
 									{#each preview.changes as change (change.key)}
-										<li>{m.permission_profile_chat_diff_row({
+										{@const choice = preview.rules[change.key] ?? 'global'}
+										{@const describeChange = !preview.skipped.includes(change.key)
+											? m.permission_profile_chat_diff_row
+											: choice === 'global'
+												? m.permission_profile_chat_inherited_change
+												: m.permission_profile_chat_override_change}
+										<li>{describeChange({
 											rule: scriptPermissionRuleLabel(change.key),
 											from: scriptPermissionValueLabel(change.from),
 											to: scriptPermissionValueLabel(change.to),

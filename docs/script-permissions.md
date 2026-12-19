@@ -119,8 +119,11 @@ save, so it completes script setup.
 
 **Apply profile** in a chat stages a **Custom** copy with concrete values for
 every unlocked rule, including values that equal the current defaults. The
-preview lists the diff and the count of skipped locked rules. A widening change
-requires an explicit confirmation before **Apply profile** is enabled. Locked
+preview lists the diff and the count of skipped locked rules. It compares what
+the old and new policies would allow if temporary restrictions lifted. For
+example, changing from Off to Custom can make a skipped read inherit Allow
+from the workspace. The executor limit still denies that read while in force.
+Any wider grant requires confirmation before **Apply profile** is enabled. Locked
 rules keep their override or inheritance. The partial copy warning lists
 skipped rules even after a cap lifts. Unlocking a rule leaves its profile
 value unapplied, so its saved override or live workspace default can take

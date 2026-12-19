@@ -17,6 +17,7 @@ import {
 	type PermissionGroupLabels,
 	type PermissionOption,
 } from './permission-editor-types';
+import { compareUnconstrainedAccess, unconstrainedValue, type ScriptAccessChange } from './stale-chat-policy-review';
 
 export type ScriptMode = ScriptPermissions['mode'];
 
@@ -130,19 +131,6 @@ function constraintLabel(constraint: EffectiveScriptRule['constraint']): string 
 	}
 }
 
-function scriptRuleValue(
-	mode: ScriptMode,
-	rules: ScriptPermissions['rules'],
-	policy: EffectiveScriptPolicy,
-	id: ScriptPermissionKey,
-): ScriptPermissionValue {
-	const { globalValue: inherited, constraint } = policy[id];
-	const choice = rules?.[id] ?? 'global';
-	const saved = mode === 'custom' && choice !== 'global' ? choice : inherited;
-	return constraint || mode === 'off' ? 'deny'
-		: mode === 'bypass' && saved === 'ask' ? 'allow' : saved;
-}
-
 export function scriptPermissionGroups(
 	mode: ScriptMode,
 	rules: ScriptPermissions['rules'],
@@ -152,7 +140,7 @@ export function scriptPermissionGroups(
 	return permissionEditorGroups<ScriptPermissionKey, ScriptRuleOverride>(scriptGroups, (id) => {
 		const { value, globalValue: inherited, constraint } = policy[id];
 		const choice = rules?.[id] ?? 'global';
-		const effective = scriptRuleValue(mode, rules, policy, id);
+		const effective = constraint ? 'deny' : unconstrainedValue(mode, rules, policy, id);
 		return {
 			effective: scriptPermissionValueLabel(preview ? effective : value),
 			lockReason: constraintLabel(constraint),
@@ -193,22 +181,11 @@ export function patchScriptRules(
 	return next;
 }
 
-export interface ScriptProfileChange {
-	readonly key: ScriptPermissionKey;
-	readonly from: ScriptPermissionValue;
-	readonly to: ScriptPermissionValue;
-	readonly widening: boolean;
-}
-
 export interface ScriptProfileStage {
 	readonly rules: NonNullable<ScriptPermissions['rules']>;
-	readonly changes: readonly ScriptProfileChange[];
+	readonly changes: readonly ScriptAccessChange[];
 	readonly widening: boolean;
 	readonly skipped: readonly ScriptPermissionKey[];
-}
-
-function permissionRank(value: ScriptPermissionValue): number {
-	return value === 'allow' ? 2 : value === 'ask' ? 1 : 0;
 }
 
 export function stageScriptProfile(
@@ -217,22 +194,8 @@ export function stageScriptProfile(
 	policy: EffectiveScriptPolicy,
 	profile: ScriptPermissionProfile,
 ): ScriptProfileStage {
-	const next: NonNullable<ScriptPermissions['rules']> = { ...rules };
-	const changes: ScriptProfileChange[] = [];
-	const skipped: ScriptPermissionKey[] = [];
-	let widening = false;
-	for (const key of SCRIPT_PERMISSION_KEYS) {
-		if (policy[key].constraint) {
-			skipped.push(key);
-			continue;
-		}
-		const from = scriptRuleValue(mode, rules, policy, key);
-		const to = profile.rules[key];
-		next[key] = to;
-		if (to === from) continue;
-		const widens = permissionRank(to) > permissionRank(from);
-		if (widens) widening = true;
-		changes.push({ key, from, to, widening: widens });
-	}
-	return { rules: next, changes, widening, skipped };
+	const skipped = SCRIPT_PERMISSION_KEYS.filter((key) => policy[key].constraint);
+	const next = patchScriptRules(rules, profile.rules, (key) => !!policy[key].constraint);
+	const changes = compareUnconstrainedAccess({ mode, rules }, { mode: 'custom', rules: next }, policy);
+	return { rules: next, changes, widening: changes.some((change) => change.widening), skipped };
 }

@@ -281,6 +281,44 @@ it('previews a profile diff and stages a concrete Custom copy after widening con
 	expect(onSave).toHaveBeenCalledOnce();
 });
 
+it('requires confirmation when an all-deny profile moves Off to Custom and a skipped read inherits Allow', async () => {
+	const saved: ScriptPermissions = { mode: 'off' };
+	const defaults = { read_chat: 'allow' } as const;
+	const constraints = { read_chat: 'executor-limit' } as const;
+	const denyAll = Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [key, 'deny'])) as ScriptProfileRules;
+	vi.mocked(getWorkspaceScriptPolicy).mockResolvedValue({
+		...workspace,
+		resolvedScriptDefaults: { ...defaultRules, ...defaults },
+		profiles: [{ ...supportProfile, name: 'Deny all', rules: denyAll }],
+	});
+	vi.mocked(getChatScriptPolicy).mockResolvedValue(snapshot({
+		scriptPermissions: saved, effective: effectiveWith(saved, { defaults, constraints }),
+	}));
+	vi.mocked(setChatScriptPermissions).mockImplementation(async ({ scriptPermissions }) => snapshot({
+		scriptPermissions, effective: effectiveWith(scriptPermissions, { defaults, constraints }),
+		policyRevision: 'revision-two',
+	}));
+	render(ChatScriptPermissionsDialogTestHost, { props: { target, onSave: vi.fn() } });
+	await fireEvent.click(await screen.findByRole('button', { name: 'Deny all' }));
+	expect(screen.getByText('Read chat stays denied while locked. The profile skips this rule, so Custom inherits the workspace default (Allow) instead of Deny when the limit lifts.')).toBeTruthy();
+	const apply = screen.getByRole<HTMLButtonElement>('button', { name: 'Apply profile' });
+	expect(apply.disabled).toBe(true);
+	await fireEvent.click(screen.getByRole('checkbox', {
+		name: 'I understand this profile widens script permissions in this chat',
+	}));
+	await fireEvent.click(apply);
+	await openGroup('Workspace (12)');
+	expect(ruleRadio('Read chat', 'Allow').disabled).toBe(true);
+	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+	await waitFor(() => expect(setChatScriptPermissions).toHaveBeenCalledOnce());
+	const [{ scriptPermissions }] = vi.mocked(setChatScriptPermissions).mock.calls[0];
+	const expected: ScriptPermissions['rules'] = { ...denyAll };
+	delete expected.read_chat;
+	expect(scriptPermissions).toEqual({ mode: 'custom', rules: expected });
+	expect(effectiveWith(scriptPermissions, { defaults, constraints }).read_chat.value).toBe('deny');
+	expect(effectiveWith(scriptPermissions, { defaults }).read_chat.value).toBe('allow');
+});
+
 it('preserves inheritance for locked rules when applying a profile', async () => {
 	const saved: ScriptPermissions = { mode: 'global' };
 	const policy = snapshot({

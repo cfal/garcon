@@ -70,7 +70,8 @@ export interface StaleLockedChoice {
 	readonly conflict: boolean;
 }
 
-export interface StaleWidening {
+export interface ScriptAccessChange {
+	readonly widening: boolean;
 	readonly key: ScriptPermissionKey;
 	readonly from: ScriptPermissionValue;
 	readonly to: ScriptPermissionValue;
@@ -84,7 +85,7 @@ export interface StaleChatPolicyReview {
 	readonly base: readonly StaleBaseChange[];
 	readonly overlaps: readonly StaleOverlap[];
 	readonly locked: readonly StaleLockedChoice[];
-	readonly widening: readonly StaleWidening[];
+	readonly widening: readonly ScriptAccessChange[];
 	readonly unresolved: boolean;
 	readonly signature: string;
 	readonly rebased: {
@@ -104,7 +105,7 @@ function retainedChoice(
 	return rules?.[key] ?? 'global';
 }
 
-function unconstrainedValue(
+export function unconstrainedValue(
 	mode: ScriptPolicyMode,
 	rules: ScriptPermissions['rules'],
 	policy: EffectiveScriptPolicy,
@@ -122,6 +123,20 @@ function unconstrainedValue(
 
 function permissionRank(value: ScriptPermissionValue): number {
 	return value === 'allow' ? 2 : value === 'ask' ? 1 : 0;
+}
+
+export function compareUnconstrainedAccess(
+	before: StaleChatPolicyDraft,
+	after: StaleChatPolicyDraft,
+	policy: EffectiveScriptPolicy,
+): ScriptAccessChange[] {
+	const changes: ScriptAccessChange[] = [];
+	for (const key of SCRIPT_PERMISSION_KEYS) {
+		const from = unconstrainedValue(before.mode, before.rules, policy, key);
+		const to = unconstrainedValue(after.mode, after.rules, policy, key);
+		if (from !== to) changes.push({ key, from, to, widening: permissionRank(to) > permissionRank(from) });
+	}
+	return changes;
 }
 
 export function emptyStaleResolutions(): StaleChatPolicyResolutions {
@@ -236,12 +251,11 @@ export function reviewStaleChatPolicy(
 		(!!modeOverlap && !resolutions.mode) ||
 		overlaps.some((overlap) => !resolutions.rules[overlap.key]);
 
-	const widening: StaleWidening[] = [];
-	for (const key of SCRIPT_PERMISSION_KEYS) {
-		const from = unconstrainedValue(state.saved.mode, state.saved.rules, state.effective, key);
-		const to = unconstrainedValue(rebasedMode, rebasedRules, state.effective, key);
-		if (permissionRank(to) > permissionRank(from)) widening.push({ key, from, to });
-	}
+	const widening = compareUnconstrainedAccess(
+		state.saved,
+		{ mode: rebasedMode, rules: rebasedRules },
+		state.effective,
+	).filter((change) => change.widening);
 
 	const signature = [
 		state.policyRevision ?? '',

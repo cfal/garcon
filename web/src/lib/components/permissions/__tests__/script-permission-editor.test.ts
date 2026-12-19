@@ -100,11 +100,25 @@ describe('script permission editor helpers', () => {
 			{ key: 'delete_chat', from: 'ask', to: 'deny', widening: false },
 			{ key: 'schedule', from: 'ask', to: 'allow', widening: true },
 			{ key: 'read_chat', from: 'deny', to: 'allow', widening: true },
+			{ key: 'read_chat_details', from: 'deny', to: 'ask', widening: true },
 		]);
 		expect(staged.rules).toEqual({ ...profile.rules, read_chat_details: 'ask' });
 		const inherited = stageScriptProfile('global', undefined, policy({ read_chat_details: 'executor-limit' }), profile);
 		expect(inherited.rules.read_chat_details).toBeUndefined();
 		expect(inherited.rules.send_message).toBe(defaults.send_message);
+	});
+
+	it('keeps an explicit denial when a profile grants a locked workspace read', () => {
+		const limited = policy({ read_chat: 'executor-limit' });
+		const allowed = { ...limited, read_chat: { ...limited.read_chat, globalValue: 'allow' as const } };
+		const staged = stageScriptProfile('custom', { read_chat: 'deny' }, allowed, {
+			id: 'admin', name: 'Admin', rules: { ...defaults, read_chat: 'allow' },
+		});
+		expect(staged.rules.read_chat).toBe('deny');
+		expect(staged.changes).toEqual([]);
+		expect(staged.widening).toBe(false);
+		const lifted = { ...allowed, read_chat: { globalValue: 'allow', value: 'deny' } } as EffectiveScriptPolicy;
+		expect(row(scriptPermissionGroups('custom', staged.rules, lifted, true), 'read_chat').effective).toBe('Deny');
 	});
 
 	it('builds default groups from complete profile rules', () => {
