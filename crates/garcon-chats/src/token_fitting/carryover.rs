@@ -6,8 +6,8 @@ use garcon_contract::{
     transcript_seed::{
         CARRYOVER_INJECTION_MAX_CHARS, CarriedContext, CarriedContextBudgetTooSmall,
         CostedCarriedContext, ProjectionCostBudget, RECENT_TURNS_VERBATIM, RecentTranscript,
-        create_carryover_transcript, create_carryover_transcript_within_cost,
-        is_projectable_message, is_publication_gap_message,
+        create_carryover_transcript, create_compaction_history, is_projectable_message,
+        is_publication_gap_message,
     },
 };
 use serde::Serialize;
@@ -162,13 +162,12 @@ fn fit_history(
             minimum_entry_budget_tokens: Some(1.0),
         },
         |entry_budget| {
-            let older_history = create_carryover_transcript_within_cost(
+            let older_history = create_compaction_history(
                 older.unwrap_or(input.messages),
                 ProjectionCostBudget {
                     maximum_cost: entry_budget,
                     cost: &|text| estimate_handoff_tokens(text) as f64,
                 },
-                None,
             )?;
             let prompt = prompt(&older_history.context.prefix);
             Some(FittedCompactionPrompt {
@@ -336,6 +335,48 @@ mod tests {
             assert!(recent.contains(&format!("request {}", turns - 1)));
             assert!(recent.contains("<assistant>"));
         }
+    }
+
+    #[test]
+    fn shrinks_recent_context_or_declines_when_only_the_truncation_marker_fits() {
+        let mut rows = vec![json!({"type":"user-message", "content":"original objective"})];
+        for _ in 0..16 {
+            rows.push(json!({"type":"assistant-message", "content":"界".repeat(8_000)}));
+        }
+        let first_turn = rows.len();
+        for index in 0..3 {
+            rows.push(json!({"type":"user-message", "content":format!("request {index}")}));
+            rows.push(json!({"type":"assistant-message", "content":"界".repeat(4_000)}));
+        }
+        let messages = large_history(rows);
+        let recent = create_carryover_transcript(&messages[first_turn..], 0.0, None)
+            .unwrap()
+            .unwrap();
+        let fit_with_tight_budget = |messages: &[ChatMessage], recent: Option<&str>| {
+            let mut destination = CompactionDestination {
+                agent_id: "synthetic".into(),
+                model: "fixture".into(),
+                prompt: Some("a".into()),
+            };
+            let budget = CompactionBudget::Initial;
+            let frame = build_compaction_prompt("", recent, &destination, budget.summary_target());
+            let window = 200_000.0;
+            let available =
+                usable_handoff_token_budget(window) as usize - estimate_handoff_tokens(&frame);
+            let marker_only_tokens = 60;
+            destination.prompt = Some("a ".repeat(available - marker_only_tokens + 1));
+            fit_compaction_prompt(CompactionPromptInput {
+                messages,
+                destination: &destination,
+                context_window_tokens: window,
+                budget,
+            })
+        };
+        let fitted = fit_with_tight_budget(&messages, Some(&recent.prefix)).unwrap();
+        let fallback = fit_with_tight_budget(&messages[..first_turn], None);
+        assert_eq!(fitted.recent.prefix().matches("<user>").count(), 2);
+        assert!(fallback.is_none());
+        assert!(fitted.prompt.contains("original objective"));
     }
 
     #[test]

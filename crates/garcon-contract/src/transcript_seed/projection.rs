@@ -180,6 +180,22 @@ pub fn create_carryover_transcript_within_cost(
     budget: ProjectionCostBudget<'_>,
     summary: Option<&str>,
 ) -> Option<CostedCarriedContext> {
+    project_within_cost(messages, budget, summary).map(|(context, _)| context)
+}
+
+pub fn create_compaction_history(
+    messages: &[ChatMessage],
+    budget: ProjectionCostBudget<'_>,
+) -> Option<CostedCarriedContext> {
+    let (context, has_entries) = project_within_cost(messages, budget, None)?;
+    has_entries.then_some(context)
+}
+
+fn project_within_cost(
+    messages: &[ChatMessage],
+    budget: ProjectionCostBudget<'_>,
+    summary: Option<&str>,
+) -> Option<(CostedCarriedContext, bool)> {
     let ProjectionCostBudget { maximum_cost, cost } = budget;
     if !maximum_cost.is_finite() || maximum_cost <= 0.0 {
         return None;
@@ -188,13 +204,14 @@ pub fn create_carryover_transcript_within_cost(
     let full = prepared.full();
     let full_cost = cost(&full);
     if full_cost <= maximum_cost {
-        return Some(CostedCarriedContext {
+        let context = CostedCarriedContext {
             context: CarriedContext {
                 prefix: full,
                 summary_truncated: None,
             },
             admission_cost: Number(full_cost),
-        });
+        };
+        return Some((context, !prepared.entries.is_empty()));
     }
     if cost(&prepared.truncated_minimum()) > maximum_cost {
         return None;
@@ -224,13 +241,15 @@ pub fn create_carryover_transcript_within_cost(
         cost(&format!("{TRUNCATION_ELEMENT}\n")),
         &|text| cost(&format!("{text}\n")),
     );
-    Some(CostedCarriedContext {
+    let has_entries = !selected.is_empty();
+    let context = CostedCarriedContext {
         context: CarriedContext {
             prefix: prepared.truncated(&lead, selected),
             summary_truncated: Some(fitted_summary != prepared.summary_element),
         },
         admission_cost: Number(cost(&fixed_document) + admission_cost),
-    })
+    };
+    Some((context, has_entries))
 }
 
 pub fn render_carried_context(
