@@ -1,6 +1,7 @@
 use std::{error::Error, fmt, process::Stdio, time::Duration};
 
 use garcon_agents_acp::{shutdown::AcpShutdown, transport::AcpCommand};
+use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     resources::ExecutorResult,
@@ -55,21 +56,34 @@ impl fmt::Display for FxCommand {
     }
 }
 
-#[derive(Debug)]
-pub(crate) struct FxCliTimeout(FxCommand);
-
-impl fmt::Display for FxCliTimeout {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "fx {} timed out after {} ms",
-            self.0,
-            self.0.deadline().as_millis()
-        )
+async fn wait_for_output<T>(
+    shutdown: Option<&AcpShutdown>,
+    command: FxCommand,
+    output: impl Future<Output = ExecutorResult<T>>,
+) -> ExecutorResult<T> {
+    let signal = shutdown.map(AcpShutdown::signal);
+    let result = wait_unless_aborted(
+        async {
+            timeout(command.deadline(), output).await.map_err(|_| {
+                AgentIntegrationError::new(
+                    Code::UNAVAILABLE,
+                    format!(
+                        "fx {command} timed out after {} ms",
+                        command.deadline().as_millis()
+                    ),
+                    true,
+                    None,
+                )
+            })?
+        },
+        signal.as_ref(),
+    )
+    .await;
+    if let Some(shutdown) = shutdown {
+        shutdown.assert_open()?;
     }
+    result
 }
-
-impl Error for FxCliTimeout {}
 
 pub(crate) async fn run_fx(
     config: &FxConfig,
@@ -92,19 +106,22 @@ pub(crate) async fn run_fx(
         .stderr(Stdio::piped());
     #[cfg(unix)]
     child.kill_on_drop(true);
-    let process = AcpCommand::spawn(child, shutdown, |error| launch_error(error, binary)).await?;
+    let process = AcpCommand::spawn(child, shutdown, |error| launch_error(error, binary)).await;
+    if let Some(shutdown) = shutdown {
+        shutdown.assert_open()?;
+    }
+    let process = process?;
     let piped = || integration_error(Code::UNAVAILABLE, "The Vercel fx CLI could not be piped.");
     let stdout = process.take_stdout().ok_or_else(piped)?;
     let stderr = process.take_stderr().ok_or_else(piped)?;
-    let (out, err, exit_code) = timeout(command.deadline(), async {
+    let (out, err, exit_code) = wait_for_output(shutdown, command, async {
         tokio::try_join!(
             read_output(stdout, command, binary),
             read_output(stderr, command, binary),
             process.wait(),
         )
     })
-    .await
-    .map_err(|_| FxCliTimeout(command))??;
+    .await?;
     if exit_code == 0 {
         return Ok(decode_text(&out));
     }
@@ -128,8 +145,16 @@ async fn read_output(
 ) -> ExecutorResult<Vec<u8>> {
     let output_limit = command.output_limit();
     let mut bytes = Vec::new();
-    let mut chunk = [0u8; READ_CHUNK];
-    while let Ok(count) = stream.read(&mut chunk).await {
+    let mut chunk = vec![0u8; READ_CHUNK];
+    loop {
+        let count = stream.read(&mut chunk).await.map_err(|error| {
+            AgentIntegrationError::new(
+                Code::UNAVAILABLE,
+                format!("Cannot read output from fx {command}: {error}"),
+                true,
+                None,
+            )
+        })?;
         if count == 0 {
             break;
         }
@@ -216,4 +241,73 @@ pub(crate) fn clip(text: &str) -> String {
         clipped.push('…');
     }
     clipped
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{future::pending, io};
+
+    use garcon_agents_common::shared::shared_probe::{InFlightProbes, shared_probe};
+    use tokio_util::io::StreamReader;
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn every_waiter_gets_a_retryable_timeout() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let probes = InFlightProbes::<()>::default();
+                let first = shared_probe(&probes, "models", || {
+                    Box::pin(wait_for_output(None, FxCommand::Models, pending()))
+                });
+                let second = shared_probe(&probes, "models", || panic!("already probing"));
+                for waiter in [first, second] {
+                    let error = waiter.await.unwrap_err();
+                    let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
+                    assert_eq!(error.code, Code::UNAVAILABLE);
+                    assert!(error.retryable);
+                    assert_eq!(error.message, "fx models --json timed out after 20000 ms");
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_interrupts_pending_output_without_a_cacheable_provider_failure() {
+        let shutdown = AcpShutdown::default();
+        let wait = wait_for_output::<()>(Some(&shutdown), FxCommand::Models, pending());
+        tokio::pin!(wait);
+        assert!(futures::poll!(&mut wait).is_pending());
+        shutdown.signal().cancel();
+        let error = wait.await.unwrap_err();
+        assert!(error.downcast_ref::<AgentIntegrationError>().is_none());
+        assert_eq!(
+            error.to_string(),
+            shutdown.assert_open().unwrap_err().to_string()
+        );
+    }
+
+    #[tokio::test]
+    async fn read_errors_discard_even_a_valid_looking_prefix() {
+        let output = StreamReader::new(futures::stream::iter([
+            Ok(b"fx 0.0.20".as_slice()),
+            Err(io::Error::other("synthetic read failure")),
+        ]));
+        let error = read_output(output, FxCommand::Version, "fx")
+            .await
+            .unwrap_err();
+        let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
+        assert_eq!(error.code, Code::UNAVAILABLE);
+        assert!(error.retryable);
+        assert!(error.message.contains("synthetic read failure"));
+    }
+
+    #[tokio::test]
+    async fn output_is_limited_per_command() {
+        let command = FxCommand::Version;
+        let bytes = vec![0; command.output_limit() + 1];
+        let exact = &bytes[..command.output_limit()];
+        assert_eq!(read_output(exact, command, "fx").await.unwrap(), exact);
+        assert!(read_output(bytes.as_slice(), command, "fx").await.is_err());
+    }
 }

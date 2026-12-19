@@ -194,12 +194,16 @@ pub(crate) struct FxAuth(pub Rc<FxProbes>);
 #[async_trait(?Send)]
 impl AgentAuth for FxAuth {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentAuthStatus> {
-        Ok(match self.0.status(Some(&signal)).await {
+        let shutdown = self.0.config.shutdown();
+        let _admitted = shutdown.map(AcpShutdown::admit).transpose()?;
+        let result = self.0.status(Some(&signal)).await;
+        check_signal(Some(&signal))?;
+        if let Some(shutdown) = shutdown {
+            shutdown.assert_open()?;
+        }
+        Ok(match result {
             Ok((_, status)) => auth_status(&status),
-            Err(error) => {
-                check_signal(Some(&signal))?;
-                signed_out(auth_detail(error.as_ref()))
-            }
+            Err(error) => signed_out(auth_detail(error.as_ref())),
         })
     }
 
@@ -230,6 +234,24 @@ mod tests {
 
     fn signed_in(status: &str, auth: &str) -> String {
         status.replace("\"auth\":\"missing\"", &format!("\"auth\":\"{auth}\""))
+    }
+
+    #[tokio::test]
+    async fn shutdown_is_not_a_signed_out_status() {
+        let probes = Rc::new(FxProbes::new(FxConfig::new(Rc::new(
+            garcon_test_doubles::TestEnvironment::default(),
+        ))));
+        let shutdown = AcpShutdown::default();
+        probes.attach(shutdown.clone());
+        shutdown.signal().cancel();
+        let error = FxAuth(probes)
+            .status(CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            shutdown.assert_open().unwrap_err().to_string()
+        );
     }
 
     #[test]

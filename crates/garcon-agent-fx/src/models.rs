@@ -20,7 +20,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    cli::{FxCliTimeout, FxCommand, parse_object, run_fx, unreadable},
+    cli::{FxCommand, parse_object, run_fx, unreadable},
     status::{FxProbes, FxStatus},
 };
 
@@ -121,19 +121,7 @@ impl Listing {
     fn from_refresh(result: &ExecutorResult<Vec<AgentModelOption>>) -> Option<Self> {
         let result = match result {
             Ok(models) => Ok(models.clone()),
-            Err(error) => {
-                if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
-                    Err(error.clone())
-                } else {
-                    let timeout = error.downcast_ref::<FxCliTimeout>()?;
-                    Err(AgentIntegrationError::new(
-                        Code::UNAVAILABLE,
-                        timeout.to_string(),
-                        true,
-                        None,
-                    ))
-                }
-            }
+            Err(error) => Err(error.downcast_ref::<AgentIntegrationError>()?.clone()),
         };
         Some(Self {
             result,

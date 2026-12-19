@@ -1,7 +1,10 @@
 use std::{cell::OnceCell, collections::BTreeMap, error::Error, io, path::PathBuf, rc::Rc};
 
 use garcon_agents_acp::{policy::AcpChildEnv, shutdown::AcpShutdown};
-use garcon_agents_common::{environment::read_environment::read_environment, which::which_async};
+use garcon_agents_common::{
+    environment::read_environment::read_environment, spawn_failure::unlaunchable_binary_reason,
+    which::which_async,
+};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     host::{AgentEnvironmentReader, AgentProxyReader, InheritProxy},
@@ -83,10 +86,25 @@ pub(crate) fn integration_error(code: Code, message: impl Into<String>) -> Box<d
 }
 
 pub(crate) fn launch_error(error: io::Error, binary: &str) -> Box<dyn Error> {
-    integration_error(
-        Code::BINARY_NOT_FOUND,
+    let permanent = matches!(
+        error.kind(),
+        io::ErrorKind::NotFound
+            | io::ErrorKind::PermissionDenied
+            | io::ErrorKind::NotADirectory
+            | io::ErrorKind::IsADirectory
+    ) || unlaunchable_binary_reason(&error).is_some();
+    let code = if permanent {
+        Code::BINARY_NOT_FOUND
+    } else {
+        Code::UNAVAILABLE
+    };
+    AgentIntegrationError::new(
+        code,
         format!("Cannot launch the Vercel fx CLI at {binary} on this executor: {error}"),
+        !permanent,
+        None,
     )
+    .into()
 }
 
 #[cfg(test)]
@@ -165,9 +183,24 @@ mod tests {
     }
 
     #[test]
+    fn temporary_launch_failures_do_not_mark_fx_as_missing() {
+        for kind in [
+            io::ErrorKind::WouldBlock,
+            io::ErrorKind::OutOfMemory,
+            io::ErrorKind::ExecutableFileBusy,
+            io::ErrorKind::Other,
+        ] {
+            let error = launch_error(kind.into(), "fx");
+            let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
+            assert_eq!(error.code, Code::UNAVAILABLE);
+            assert!(error.retryable);
+        }
+    }
+
+    #[test]
     fn names_an_unlaunchable_binary_and_keeps_the_operating_system_reason() {
         let error = launch_error(
-            io::Error::other("synthetic spawn failure"),
+            io::Error::new(io::ErrorKind::PermissionDenied, "synthetic spawn failure"),
             "/synthetic/bin/fx",
         );
         assert_eq!(
