@@ -190,16 +190,32 @@ fn accept_page(
 
 impl TranscriptSearchService {
     pub async fn chat_states(&self) -> SearchResult<Vec<SearchChatState>> {
-        Ok(self.scan_chat_states().await?.0)
+        let teardown_incomplete = matches!(
+            &self.state.borrow().teardown,
+            super::Teardown::Closing(done) if done.is_cancelled()
+        );
+        let lifetime = if teardown_incomplete {
+            CancellationToken::new()
+        } else {
+            self.lifecycle_token()
+        };
+        Ok(self.read_chat_states(lifetime).await?.0)
     }
 
     pub async fn scan_chat_states(
         &self,
     ) -> SearchResult<(Vec<SearchChatState>, SearchIndexGeneration)> {
+        self.read_chat_states(self.lifecycle_token()).await
+    }
+
+    async fn read_chat_states(
+        &self,
+        lifetime: CancellationToken,
+    ) -> SearchResult<(Vec<SearchChatState>, SearchIndexGeneration)> {
         let worker = self.admitted_indexer()?;
         let index = SearchIndexGeneration {
             epoch: worker.epoch(),
-            lifetime: self.lifecycle_token(),
+            lifetime,
         };
         let mut states = Vec::new();
         let mut cursor: Option<ChatStateCursor> = None;

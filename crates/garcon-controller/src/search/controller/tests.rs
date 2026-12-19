@@ -1492,6 +1492,10 @@ async fn a_release_that_cannot_finish_fails_and_a_later_release_completes_it() {
                     f.controller.close(CLOSE_TIMEOUT).await.unwrap();
                     assert!(!f.controller.index_released());
                     assert!(f.controller.deps.service.chat_states().await.is_ok());
+                    assert!(matches!(
+                        f.controller.deps.service.scan_chat_states().await,
+                        Err(SearchServiceError::Unavailable)
+                    ));
                     assert!(f.controller.release_index().await.is_err());
                     assert!(!f.controller.index_released());
                 }
