@@ -395,6 +395,7 @@ pub(crate) async fn start_chat_surface(
             mark_search_catalog_dirty: &mark_search_catalog_dirty,
             clock: &clock,
             activities: &activities,
+            ownership: &opened.ownership,
         },
     )
     .await;

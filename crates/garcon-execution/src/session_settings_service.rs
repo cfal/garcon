@@ -44,6 +44,7 @@ use crate::{
     control_state::{StoredChatExecutionControlState, has_pending_turn_input},
     execution_planning::to_agent_endpoint_selection,
     interactive_read::read_before,
+    runtime_router::session_lifecycle::OwnershipTransferPending,
     session_types::AgentSessionSettingsPatch,
     types::{
         ChatExecutionCommands, ExecutionOperationResult, LocalExecutionFuture,
@@ -258,6 +259,7 @@ pub struct AgentSessionSettingsServiceOptions {
     pub registry: Rc<dyn SettingsChatRegistry>,
     pub directory: Rc<dyn SettingsIntegrationDirectory>,
     pub endpoint_resolver: Rc<dyn SettingsEndpointResolver>,
+    pub ownership_transfer_pending: Rc<OwnershipTransferPending>,
     pub get_execution: Rc<dyn Fn() -> Rc<dyn SettingsExecutionPort>>,
     pub has_admitted_provider_turn: Rc<dyn Fn(&str) -> bool>,
     pub chat_mutation_lock: Rc<KeyedLock>,
@@ -346,6 +348,7 @@ impl AgentSessionSettingsService {
         expected_agent_ownership_epoch: Option<&str>,
         signal: Option<CancellationToken>,
     ) -> ExecutionOperationResult<ChatRegistryEntry> {
+        self.assert_no_pending_handoff(chat_id)?;
         let deadline = (self.deadline)();
         let service = self.clone();
         let chat_id = chat_id.to_owned();
@@ -377,6 +380,15 @@ impl AgentSessionSettingsService {
         wait.await?
     }
 
+    pub fn assert_no_pending_handoff(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+        if (self.options.ownership_transfer_pending)(chat_id)
+            && self.options.registry.get_chat(chat_id).is_some()
+        {
+            return Err(DomainError::new_ownership_transfer_pending().into());
+        }
+        Ok(())
+    }
+
     async fn update_locked(
         &self,
         chat_id: &str,
@@ -385,6 +397,7 @@ impl AgentSessionSettingsService {
         signal: Option<CancellationToken>,
         deadline: f64,
     ) -> ExecutionOperationResult<ChatRegistryEntry> {
+        self.assert_no_pending_handoff(chat_id)?;
         let entry = self
             .options
             .registry

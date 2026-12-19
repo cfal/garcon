@@ -66,6 +66,7 @@ pub(super) struct ReadSurfaceBinding<'a> {
     pub mark_search_catalog_dirty: &'a Rc<dyn Fn(&str)>,
     pub clock: &'a Rc<dyn Clock>,
     pub activities: &'a Rc<ActivityTracker>,
+    pub ownership: &'a Rc<AgentOwnershipJournal>,
 }
 
 pub(super) struct BoundReadSurface {
@@ -100,6 +101,7 @@ pub(super) async fn bind_read_surface(
         mark_search_catalog_dirty,
         clock,
         activities,
+        ownership,
     } = binding;
     let surface = surface?;
     let routes = compose_routes([
@@ -126,6 +128,7 @@ pub(super) async fn bind_read_surface(
         chat_mutation_lock: chat_mutation_lock.clone(),
         detached_failures: detached_failures.clone(),
         clock: clock.clone(),
+        ownership: ownership.clone(),
     });
     let sockets = bind_browser(
         BrowserChatServices {

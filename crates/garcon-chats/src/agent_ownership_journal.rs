@@ -1,3 +1,7 @@
+mod handoff;
+
+pub use handoff::{HandoffBinding, HandoffConfirmationRequired, HandoffStatus};
+
 use garcon_base::reference_retention::RetainReferences;
 use std::{
     cell::RefCell,
@@ -50,11 +54,8 @@ use crate::{
     },
     carryover::segments::carry_over_revision,
     diagnostics::chat_error_input,
-    preambles::boundary::{LifecyclePreambleBoundaryKind, create_preamble_boundary_binding},
     registry_contracts::ChatRegistryEntry,
-    store::{
-        ChatRegistry, ChatRegistryPatch, ChatRemovalReason, RegistryWriteFailure, ResolvedChat,
-    },
+    store::{ChatRegistry, ChatRemovalReason, RegistryWriteFailure, stale_handoff},
 };
 
 const FILE: &str = "agent-ownership-journal.json";
@@ -205,7 +206,13 @@ impl AgentOwnershipJournal {
             return Err("Ownership cleanup release timeout must be a positive integer".into());
         }
         let path = workspace.join(FILE);
-        let current = load(&path).await?;
+        let mut current = load(&path).await?;
+        for stored in &mut current.intents {
+            let stored = Rc::make_mut(stored);
+            if let OwnershipIntent::Handoff(intent) = &stored.value {
+                stored.pending = registry.load_handoff(intent.clone());
+            }
+        }
         let intents = current.intents.clone();
         let journal = Rc::new(Self {
             path,
@@ -322,7 +329,13 @@ impl AgentOwnershipJournal {
         authority: Option<garcon_interface::domain_error::AssertAuthority>,
     ) -> Result<AgentHandoffIntent, BoxError> {
         let inherited = options.source.executor_id.as_deref().map(str::to_owned);
-        let stored = Rc::new(StoredIntent::handoff(AgentHandoffIntent {
+        let incarnation = self
+            .registry
+            .snapshot()
+            .sessions
+            .get(options.chat_id.as_str())
+            .map(|entry| entry.incarnation.clone());
+        let mut stored = StoredIntent::handoff(AgentHandoffIntent {
             version: 5,
             operation_id: options.operation_id,
             client_request_id: options.client_request_id,
@@ -340,9 +353,17 @@ impl AgentOwnershipJournal {
             },
             watermark: options.watermark,
             created_at: self.now()?,
-        })?);
+        })?;
         let journal = self.clone();
         tokio::task::spawn_local(self.tasks.track_future(async move {
+            let OwnershipIntent::Handoff(intent) = &stored.value else {
+                return Err(stale_handoff().into());
+            };
+            stored.pending = journal
+                .registry
+                .protect_handoff_source(intent.clone(), incarnation)
+                .await?;
+            let stored = Rc::new(stored);
             let id = stored.value.operation_id();
             journal
                 .mutate(inherited.as_deref(), |current| {
@@ -370,107 +391,25 @@ impl AgentOwnershipJournal {
                         stored.value.chat_id(),
                         ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE,
                     )?;
+                    let pending = stored.pending.as_ref().ok_or_else(stale_handoff)?;
+                    let entry = journal
+                        .registry
+                        .get_chat(stored.value.chat_id())
+                        .ok_or_else(stale_handoff)?;
+                    if !pending.matches_owner(&journal.registry)
+                        || !matches_handoff_source(&entry, &pending.intent)
+                    {
+                        return Err(stale_handoff().into());
+                    }
                     let mut candidate = current.clone();
                     candidate.intents.push(stored.clone());
                     Ok((Some(candidate), ()))
                 })
                 .await?;
-            let (_, intent) = journal.require_handoff(id)?;
-            Ok(intent)
-        }))
-        .await?
-    }
-
-    pub async fn apply_handoff_decision(
-        self: &Rc<Self>,
-        operation_id: &str,
-    ) -> Result<ResolvedChat, BoxError> {
-        let journal = self.clone();
-        let operation_id = operation_id.to_owned();
-        tokio::task::spawn_local(
-            self.tasks
-                .track_future(async move { journal.apply_handoff(&operation_id).await }),
-        )
-        .await?
-    }
-
-    async fn apply_handoff(&self, operation_id: &str) -> Result<ResolvedChat, BoxError> {
-        let (stored, intent) = self.require_handoff(operation_id)?;
-        let current = self.registry.get_chat(&intent.chat_id);
-        if let Some(current) = current
-            .as_ref()
-            .filter(|current| matches_handoff_target(Some(current), &intent))
-        {
-            return Ok(ResolvedChat {
-                id: garcon_contract::chat_id::ChatId::parse_str(&intent.chat_id)?,
-                entry: current.clone(),
-            });
-        }
-        let Some(current) = current.filter(|current| matches_handoff_source(current, &intent))
-        else {
-            return Err(DomainError::new(
-                ErrorCode::STALE_CHAT_OWNERSHIP,
-                format!("Agent handoff ownership changed for {}.", intent.chat_id),
-                409,
-                false,
-            )
-            .into());
-        };
-        let execution = &intent.target.execution;
-        let mut settings = current.agent_settings_by_id;
-        settings.insert(execution.agent_id.clone(), execution.agent_settings.clone());
-        let binding = create_preamble_boundary_binding(
-            LifecyclePreambleBoundaryKind::AgentSwitch,
-            intent.target.agent_ownership_epoch.clone(),
-        );
-        let patch = ChatRegistryPatch {
-            agent_id: Some(execution.agent_id.clone()),
-            model: Some(execution.model.clone()),
-            api_provider_id: Some(execution.api_provider_id.clone()),
-            model_endpoint_id: Some(execution.model_endpoint_id.clone()),
-            model_protocol: Some(execution.model_protocol),
-            permission_mode: Some(execution.permission_mode),
-            thinking_mode: Some(execution.thinking_mode),
-            agent_settings_by_id: Some(settings),
-            agent_session_id: Some(None),
-            native_session: Some(None),
-            native_seed_receipt: Some(None),
-            agent_ownership_epoch: Some(binding.agent_ownership_epoch),
-            pending_preamble_boundary: Some(Some(binding.pending_preamble_boundary)),
-            ..Default::default()
-        };
-        let updated = self
-            .registry
-            .install_agent_ownership(
-                &intent.chat_id,
-                execution.executor_id.as_option().cloned(),
-                execution
-                    .project_path
-                    .clone()
-                    .unwrap_or(current.project_path),
-                patch,
-            )
-            .await?
-            .ok_or_else(|| format!("Session not found: {}", intent.chat_id))?;
-        if intent.phase != HandoffPhase::RegistryCommitted {
-            self.replace_intent(stored.commit_handoff(intent)).await?;
-        }
-        Ok(updated)
-    }
-
-    pub async fn complete_handoff(self: &Rc<Self>, operation_id: &str) -> Result<(), BoxError> {
-        let journal = self.clone();
-        let operation_id = operation_id.to_owned();
-        tokio::task::spawn_local(self.tasks.track_future(async move {
-            let (_, intent) = journal.require_handoff(&operation_id)?;
-            if !matches_handoff_target(journal.registry.get_chat(&intent.chat_id).as_ref(), &intent)
-            {
-                return Err(format!(
-                    "Cannot complete handoff before target ownership is installed: {operation_id}"
-                )
-                .into());
+            if let Some(pending) = &stored.pending {
+                pending.release();
             }
-            journal.remove_intent(&operation_id).await
+            journal.decided_handoff(id)
         }))
         .await?
     }
@@ -796,23 +735,6 @@ impl AgentOwnershipJournal {
         )?))
     }
 
-    fn require_handoff(
-        &self,
-        id: &str,
-    ) -> Result<(Rc<StoredIntent>, AgentHandoffIntent), BoxError> {
-        self.current
-            .borrow()
-            .intents
-            .iter()
-            .find_map(|stored| match &stored.value {
-                OwnershipIntent::Handoff(intent) if intent.operation_id == id => {
-                    Some((stored.clone(), intent.as_ref().clone()))
-                }
-                _ => None,
-            })
-            .ok_or_else(|| format!("Agent handoff intent not found: {id}").into())
-    }
-
     async fn replace_intent(&self, intent: StoredIntent) -> Result<(), BoxError> {
         let intent = Rc::new(intent);
         self.mutate(None, |current| {
@@ -978,27 +900,39 @@ fn same_handoff_decision(left: &StoredIntent, right: &StoredIntent) -> bool {
         && a.watermark == b.watermark
 }
 
-fn matches_handoff_source(current: &ChatRegistryEntry, intent: &AgentHandoffIntent) -> bool {
+pub(crate) fn matches_handoff_source(
+    current: &ChatRegistryEntry,
+    intent: &AgentHandoffIntent,
+) -> bool {
     current.agent_id == intent.source.agent_id
         && effective_executor(current.executor_id.as_deref())
             == effective_executor(intent.source.executor_id.as_deref())
         && current.agent_ownership_epoch == intent.source.agent_ownership_epoch
 }
 
+pub(crate) fn matches_target_owner(
+    current: &ChatRegistryEntry,
+    intent: &AgentHandoffIntent,
+) -> bool {
+    let execution = &intent.target.execution;
+    current.agent_id == execution.agent_id
+        && effective_executor(current.executor_id.as_deref())
+            == effective_executor(execution.executor_id.as_deref())
+        && current.agent_ownership_epoch == intent.target.agent_ownership_epoch
+}
+
 pub fn matches_handoff_target(
     current: Option<&ChatRegistryEntry>,
     intent: &AgentHandoffIntent,
 ) -> bool {
-    let execution = &intent.target.execution;
     current.is_some_and(|current| {
-        current.agent_id == execution.agent_id
-            && effective_executor(current.executor_id.as_deref())
-                == effective_executor(execution.executor_id.as_deref())
-            && execution
+        matches_target_owner(current, intent)
+            && intent
+                .target
+                .execution
                 .project_path
                 .as_ref()
                 .is_none_or(|path| current.project_path == *path)
-            && current.agent_ownership_epoch == intent.target.agent_ownership_epoch
     })
 }
 

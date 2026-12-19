@@ -56,6 +56,7 @@ use crate::{
     },
     command_validation_error::CommandValidationError,
     control_state::StoredChatExecutionControlState,
+    runtime_router::session_lifecycle::OwnershipTransferPending,
     session_types::RunAgentTurnOptions,
     turn_identity::TurnCommandType,
     types::{
@@ -124,6 +125,7 @@ pub struct SessionCommands {
     pub transcripts: Rc<TranscriptLedgerStore>,
     pub tags: Rc<ChatTagMutationService>,
     pub new_id: Rc<dyn Fn() -> String>,
+    pub ownership_transfer_pending: Rc<OwnershipTransferPending>,
     pub deletion_guard: Rc<ChatDeletionGuard>,
 }
 

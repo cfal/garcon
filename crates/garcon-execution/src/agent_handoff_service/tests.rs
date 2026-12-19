@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use garcon_base::json_file_store::JsonFileStore;
+use garcon_base::{json_file_store::JsonFileStore, reference_retention::RetainReferences};
 use garcon_chats::{
     agent_ownership_journal::{
         OwnershipAgent, OwnershipAgentDirectory, OwnershipJournalOptions, OwnershipJournalWriter,
@@ -8,7 +8,8 @@ use garcon_chats::{
     },
     agent_ownership_journal_format::AgentOwnershipJournalFileV5,
     carryover::outcome::CarryOverOutcome,
-    store::{NewChatRegistryEntry, RegistryWriteFailure},
+    registry_contracts::ChatRegistrySnapshot,
+    store::{ChatRegistryOptions, NewChatRegistryEntry, RegistryWriteFailure, RegistryWriter},
 };
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -41,6 +42,9 @@ use crate::catalog_service::AgentCatalogService;
 use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 
 use super::*;
+
+mod recovery;
+mod retention;
 
 const CHAT: &str = "1795810498301000";
 const AT: &str = "2026-11-28T09:00:00.000Z";
@@ -113,6 +117,7 @@ struct Runtime {
     hold_for: Cell<Option<&'static str>>,
     reopened: RefCell<Vec<String>>,
     reopen_started: Notify,
+    commits: Cell<usize>,
     committed: Notify,
     fail_committed: Cell<bool>,
     journal_writer: Rc<JournalWriter>,
@@ -121,7 +126,40 @@ struct Runtime {
 }
 
 #[derive(Default)]
+struct RegistryEvidence {
+    confirmed: RefCell<Option<Rc<ChatRegistryEntry>>>,
+    failed_after_rename: Cell<Option<bool>>,
+    at_phase: RefCell<Option<Rc<ChatRegistryEntry>>>,
+    at_removal: RefCell<Option<Rc<ChatRegistryEntry>>>,
+}
+
+#[async_trait(?Send)]
+impl RegistryWriter for RegistryEvidence {
+    async fn write(
+        &self,
+        path: &Path,
+        snapshot: &ChatRegistrySnapshot,
+    ) -> Result<(), RegistryWriteFailure> {
+        self.confirmed.take();
+        self.failed_after_rename.set(None);
+        let result = RegistryWriter::write(&JsonFileStore::default(), path, snapshot).await;
+        match &result {
+            Ok(()) => {
+                self.confirmed.replace(
+                    snapshot
+                        .lookup(CHAT)
+                        .map(|(_, entry)| Rc::new(entry.clone())),
+                );
+            }
+            Err(error) => self.failed_after_rename.set(Some(error.renamed)),
+        }
+        result
+    }
+}
+
+#[derive(Default)]
 struct JournalWriter {
+    registry: Rc<RegistryEvidence>,
     disk: JsonFileStore,
     discharge: RefCell<Option<(String, usize)>>,
     discharge_attempts: Cell<usize>,
@@ -140,12 +178,20 @@ impl OwnershipJournalWriter for JournalWriter {
             let mut discharge = self.discharge.borrow_mut();
             if let Some((id, failures)) = discharge.as_mut() {
                 let document = serde_json::to_value(journal).unwrap();
-                if document["ownershipIntents"]
-                    .as_array()
-                    .unwrap()
+                let intents = document["ownershipIntents"].as_array().unwrap();
+                if let Some(intent) = intents
                     .iter()
-                    .all(|intent| intent["operationId"] != id.as_str())
+                    .find(|intent| intent["operationId"] == id.as_str())
                 {
+                    if intent["phase"] == "registry-committed" {
+                        self.registry
+                            .at_phase
+                            .replace(self.registry.confirmed.borrow().clone());
+                    }
+                } else {
+                    self.registry
+                        .at_removal
+                        .replace(self.registry.confirmed.borrow().clone());
                     self.discharge_attempts
                         .set(self.discharge_attempts.get() + 1);
                     if *failures > 0 {
@@ -213,6 +259,7 @@ impl HandoffRuntimePorts for Runtime {
         Ok(())
     }
     async fn on_committed(&self, _: &str) -> ExecutionOperationResult<()> {
+        self.commits.set(self.commits.get() + 1);
         self.committed.notify_one();
         if self.fail_committed.get() {
             return Err(DomainError::new_validation("synthetic-private-handoff")
@@ -261,7 +308,23 @@ async fn handoff_notification_warning_excludes_error_chain_details() {
         .await;
 }
 
+async fn run_recovery_case(work: impl std::future::Future<Output = ()>) {
+    LocalSet::new()
+        .run_until(tokio::time::timeout(Duration::from_secs(10), work))
+        .await
+        .unwrap();
+}
+
 async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
+    let (service, runtime, _) = service_with_references(root, root, None).await;
+    (service, runtime)
+}
+
+async fn service_with_references(
+    root: &Path,
+    config: &Path,
+    executors: Option<RetainReferences>,
+) -> (Rc<AgentHandoffService>, Rc<Runtime>, Rc<ApiProviderStore>) {
     let clock = Rc::new(ManualClock::new(1_795_856_400_000));
     let root_ledger = root.join("ledger");
     let path = root_ledger.to_str().unwrap();
@@ -270,11 +333,27 @@ async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
         ..Default::default()
     };
     let store = Rc::new(TranscriptLedgerStore::new_managed(path, options).unwrap());
-    let registry = ChatRegistry::open(root).await.unwrap();
+    let api_providers = ApiProviderStore::open(config, clock.clone()).await.unwrap();
+    let providers = executors.as_ref().map(|_| -> RetainReferences {
+        let store = api_providers.clone();
+        Rc::new(move |next, current| Ok(store.retain_references(next, current)?))
+    });
+    let journal_writer = Rc::new(JournalWriter::default());
+    let mut options = ChatRegistryOptions {
+        retain_executor_references: executors.clone(),
+        retain_provider_references: providers.clone(),
+        ..Default::default()
+    };
+    if executors.is_some() {
+        options.writer = journal_writer.registry.clone();
+        options.save_delay = Duration::from_secs(60);
+    }
+    let registry = ChatRegistry::open_with_options(root, options)
+        .await
+        .unwrap();
     for chat in registry.list_chat_ids() {
         store.register_chat_key(&chat).unwrap();
     }
-    let journal_writer = Rc::new(JournalWriter::default());
     let ownership = AgentOwnershipJournal::open(
         root,
         registry.clone(),
@@ -284,14 +363,13 @@ async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
         OwnershipJournalOptions {
             clock: clock.clone(),
             writer: journal_writer.clone(),
+            retain_executor_references: executors,
+            retain_provider_references: providers,
             ..Default::default()
         },
     )
     .await
     .unwrap();
-    let api_providers = ApiProviderStore::open(root.to_str().unwrap(), clock.clone())
-        .await
-        .unwrap();
     if !root.join("api-provider-assignments.json").exists() {
         ApiProviderAssignmentStore::initialize_fresh_workspace(root)
             .await
@@ -301,7 +379,7 @@ async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
         .await
         .unwrap();
     let endpoints = Rc::new(ApiProviderEndpointResolver::new(
-        ApiProviderAccess::new(api_providers, assignments, Rc::new(|_| true)),
+        ApiProviderAccess::new(api_providers.clone(), assignments, Rc::new(|_| true)),
         Rc::new(|_, _| Ok(Vec::new())),
     ));
     let integrations = Rc::new(AgentDirectory::new(Rc::new(Offline)));
@@ -331,6 +409,7 @@ async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
         hold_for: Cell::default(),
         reopened: RefCell::default(),
         reopen_started: Notify::new(),
+        commits: Cell::new(0),
         committed: Notify::new(),
         fail_committed: Cell::new(false),
         journal_writer,
@@ -339,6 +418,7 @@ async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
     });
     (
         AgentHandoffService::new(AgentHandoffOptions {
+            chat_mutation_lock: Rc::new(KeyedLock::new()),
             registry,
             resolver,
             ownership,
@@ -350,6 +430,7 @@ async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
             new_ownership_epoch: Some(Rc::new(|| "target-epoch".into())),
         }),
         runtime,
+        api_providers,
     )
 }
 
@@ -379,6 +460,14 @@ async fn decide(svc: &AgentHandoffService) -> AgentHandoffIntent {
 
 async fn decide_in(svc: &AgentHandoffService, chat: &str) -> AgentHandoffIntent {
     add_source(svc, chat).await;
+    decide_target(svc, chat, target()).await
+}
+
+async fn decide_target(
+    svc: &AgentHandoffService,
+    chat: &str,
+    target: ResolvedAgentHandoffTarget,
+) -> AgentHandoffIntent {
     svc.deps
         .ownership
         .decide_handoff(DecideHandoff {
@@ -387,11 +476,11 @@ async fn decide_in(svc: &AgentHandoffService, chat: &str) -> AgentHandoffIntent 
             submitted_target_hash: "a".repeat(64),
             chat_id: chat.into(),
             source: HandoffSource {
-                executor_id: OptionalNullable::ABSENT,
+                executor_id: svc.deps.registry.get_chat(chat).unwrap().executor_id,
                 agent_id: "codex".into(),
                 agent_ownership_epoch: "source-epoch".into(),
             },
-            target: target(),
+            target,
             target_agent_ownership_epoch: "target-epoch".into(),
             watermark: JournalWatermark {
                 view_id: VIEW.into(),
@@ -403,6 +492,14 @@ async fn decide_in(svc: &AgentHandoffService, chat: &str) -> AgentHandoffIntent 
 }
 
 async fn add_source(svc: &AgentHandoffService, chat: &str) {
+    add_configured_source(svc, chat, |_| {}).await;
+}
+
+async fn add_configured_source(
+    svc: &AgentHandoffService,
+    chat: &str,
+    configure: impl FnOnce(&mut ChatRegistryEntry),
+) {
     let mut entry = NewChatRegistryEntry::new(
         parse_chat_id(&json!(chat)).unwrap(),
         "codex".into(),
@@ -415,6 +512,7 @@ async fn add_source(svc: &AgentHandoffService, chat: &str) {
     );
     entry.entry.agent_ownership_epoch = "source-epoch".into();
     entry.entry.agent_session_id = Some("source-native".into());
+    configure(&mut entry.entry);
     svc.deps.registry.add_chat(entry).unwrap();
     svc.deps.registry.flush().await.unwrap();
     let _pin = svc.deps.store.pin_chat_for_test(chat).await.unwrap();
@@ -582,6 +680,9 @@ async fn managed_background_producer_recovery_reopens_an_evicted_writer() {
             let root = tempfile::tempdir().unwrap();
             let (service, runtime) = service(root.path()).await;
             let intent = decide(&service).await;
+            let recovery = service
+                .ensure_recovery(&intent, RecoveryStep::Producer)
+                .unwrap();
             service.apply_ledger_boundary(&intent).await.unwrap();
             service
                 .deps
@@ -597,7 +698,6 @@ async fn managed_background_producer_recovery_reopens_an_evicted_writer() {
                 .unwrap();
             evict_source(&service).await;
 
-            let recovery = service.ensure_recovery(intent, RecoveryStep::Producer);
             service.recover(recovery, 0).await;
             assert_eq!(runtime.reopen_attempts.get(), 1);
             assert!(service.recoveries.borrow().is_empty());
@@ -1126,8 +1226,10 @@ async fn handoff_tail_refuses_corruption_after_a_matching_marker_in_an_earlier_p
                 })
                 .await
                 .unwrap();
-            let mut boundary =
-                std::pin::pin!(service.execute_step(&intent, RecoveryStep::LedgerBoundary, true,));
+            let recovery = service
+                .capture_recovery(&intent, RecoveryStep::LedgerBoundary)
+                .unwrap();
+            let mut boundary = std::pin::pin!(service.execute_step(&recovery));
             assert!(
                 futures::poll!(boundary.as_mut()).is_pending(),
                 "recovery must yield after its first page"
@@ -1295,11 +1397,10 @@ async fn handoff_tail_cannot_advance_a_replaced_or_recreated_view() {
                     )
                 };
 
-                let mut boundary = std::pin::pin!(service.execute_step(
-                    &intent,
-                    RecoveryStep::LedgerBoundary,
-                    true,
-                ));
+                let recovery = service
+                    .capture_recovery(&intent, RecoveryStep::LedgerBoundary)
+                    .unwrap();
+                let mut boundary = std::pin::pin!(service.execute_step(&recovery));
                 assert!(
                     futures::poll!(boundary.as_mut()).is_pending(),
                     "tail must yield between pages"
@@ -1387,7 +1488,9 @@ async fn does_not_retry_a_boundary_discharged_during_background_recovery() {
                 })
                 .await
                 .unwrap();
-            let recovery = service.ensure_recovery(intent.clone(), RecoveryStep::LedgerBoundary);
+            let recovery = service
+                .ensure_recovery(&intent, RecoveryStep::LedgerBoundary)
+                .unwrap();
             let mut attempt = std::pin::pin!(service.attempt_recovery(&recovery, 0));
             assert!(futures::poll!(attempt.as_mut()).is_pending());
             service
@@ -1493,7 +1596,9 @@ async fn recovery_fences_a_late_provider_row_before_the_handoff_boundary() {
             let intent = decide(&service).await;
             let producer = service.deps.ledger.open_producer(CHAT, "codex").unwrap();
             let sink = producer.sink();
-            let recovery = service.ensure_recovery(intent.clone(), RecoveryStep::LedgerBoundary);
+            let recovery = service
+                .ensure_recovery(&intent, RecoveryStep::LedgerBoundary)
+                .unwrap();
             let mut attempt = Box::pin(service.recover(recovery, 0));
             assert!(futures::poll!(&mut attempt).is_pending());
 
@@ -1583,90 +1688,9 @@ async fn treats_a_retry_dispatched_journal_intent_as_complete_in_armed_backgroun
 
             service.roll_forward(intent).await.unwrap();
             service.drain().await;
-            tokio::time::sleep(retry_delay(0) * 3).await;
             assert!(armed.stop.is_cancelled());
             assert_eq!(writer.discharge_attempts.get(), 4);
             assert_eq!(runtime.reopen_attempts.get(), 1);
-            assert_recovered(&service, 2).await;
-        })
-        .await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn does_not_let_a_disowned_in_flight_recovery_replace_the_request_recovery_timer() {
-    LocalSet::new()
-        .run_until(async {
-            let dir = tempfile::tempdir().unwrap();
-            let (service, runtime) = service(dir.path()).await;
-            let intent = decide(&service).await;
-            let id = &intent.operation_id;
-            let writer = &runtime.journal_writer;
-            writer.discharge.replace(Some((id.clone(), 4)));
-            let (release, hold) = tokio::sync::oneshot::channel();
-            writer.hold_discharge.replace(Some(hold));
-            let startup = {
-                let service = service.clone();
-                tokio::task::spawn_local(async move { service.recover_pending_handoffs().await })
-            };
-            writer.discharge_held.notified().await;
-            let orphan = service.recoveries.borrow()[id].clone();
-            let (request, ()) = tokio::join!(service.roll_forward(intent.clone()), async {
-                assert!(orphan.stop.is_cancelled());
-                release.send(()).unwrap();
-                startup.await.unwrap();
-                assert!(!orphan.scheduled.get());
-            });
-            let error = request.unwrap_err();
-            assert_eq!(
-                as_domain_error(error.as_ref()).unwrap().code,
-                ErrorCode::OWNERSHIP_TRANSFER_PENDING
-            );
-            assert_eq!(writer.discharge_attempts.get(), 4);
-            let replacement = service.recoveries.borrow()[id].clone();
-            assert!(!Rc::ptr_eq(&replacement, &orphan));
-            assert!(replacement.scheduled.get());
-
-            runtime.committed.notified().await;
-            assert_eq!(writer.discharge_attempts.get(), 5);
-            assert_eq!(runtime.reopen_attempts.get(), 1);
-            assert_recovered(&service, 2).await;
-        })
-        .await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn replacement_recovery_waits_for_the_disowned_attempt_to_settle() {
-    LocalSet::new()
-        .run_until(async {
-            let dir = tempfile::tempdir().unwrap();
-            let (service, runtime) = service(dir.path()).await;
-            let intent = decide(&service).await;
-            let (finish, held) = tokio::sync::oneshot::channel();
-            runtime.hold_reopen.replace(Some(held));
-            let old = service.ensure_recovery(intent.clone(), RecoveryStep::LedgerBoundary);
-            let run = {
-                let service = service.clone();
-                let old = old.clone();
-                tokio::task::spawn_local(async move { service.recover(old, 0).await })
-            };
-            runtime.reopen_started.notified().await;
-            service.recoveries.borrow_mut().remove(&intent.operation_id);
-            old.stop.cancel();
-            let id = intent.operation_id.clone();
-            let next = service.ensure_recovery(intent, RecoveryStep::Producer);
-            let (finish_next, hold_next) = tokio::sync::oneshot::channel();
-            runtime.hold_reopen.replace(Some(hold_next));
-            service.schedule(next.clone(), 0);
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            assert_eq!(runtime.reopen_attempts.get(), 1);
-            finish.send(()).unwrap();
-            run.await.unwrap();
-            runtime.reopen_started.notified().await;
-            assert_eq!(runtime.reopen_attempts.get(), 2);
-            assert!(Rc::ptr_eq(&service.recoveries.borrow()[&id], &next));
-            finish_next.send(()).unwrap();
-            service.drain().await;
-            assert!(!service.recoveries.borrow().contains_key(&id));
             assert_recovered(&service, 2).await;
         })
         .await;
@@ -1680,7 +1704,9 @@ async fn skips_registry_recovery_when_another_actor_already_applied_and_discharg
             let (service, runtime) = service(dir.path()).await;
             let intent = decide(&service).await;
             service.apply_ledger_boundary(&intent).await.unwrap();
-            let recovery = service.ensure_recovery(intent.clone(), RecoveryStep::Registry);
+            let recovery = service
+                .ensure_recovery(&intent, RecoveryStep::Registry)
+                .unwrap();
             service
                 .deps
                 .ownership
@@ -1710,7 +1736,9 @@ async fn stops_a_displaced_recovery_when_a_discharged_chat_is_then_deleted() {
             let (service, runtime) = service(dir.path()).await;
             let intent = decide(&service).await;
             service.apply_ledger_boundary(&intent).await.unwrap();
-            let recovery = service.ensure_recovery(intent.clone(), RecoveryStep::Registry);
+            let recovery = service
+                .ensure_recovery(&intent, RecoveryStep::Registry)
+                .unwrap();
             service
                 .deps
                 .ownership
@@ -1727,6 +1755,12 @@ async fn stops_a_displaced_recovery_when_a_discharged_chat_is_then_deleted() {
 
             service.recover(recovery.clone(), 0).await;
             assert!(recovery.step.get() == RecoveryStep::Fenced);
+            assert!(
+                !service
+                    .recoveries
+                    .borrow()
+                    .contains_key(&intent.operation_id)
+            );
             assert!(!recovery.scheduled.get());
             assert_eq!(runtime.reopen_attempts.get(), 0);
             assert!(service.deps.registry.get_chat(CHAT).is_none());
@@ -1742,7 +1776,9 @@ async fn a_scheduled_recovery_retry_does_not_keep_the_service_alive() {
             let (service, runtime) = service(dir.path()).await;
             let intent = decide(&service).await;
             runtime.reopen_failures.set(1);
-            let recovery = service.ensure_recovery(intent, RecoveryStep::LedgerBoundary);
+            let recovery = service
+                .ensure_recovery(&intent, RecoveryStep::LedgerBoundary)
+                .unwrap();
             service.recover(recovery.clone(), 0).await;
             assert!(recovery.scheduled.get());
             let weak = Rc::downgrade(&service);
@@ -1880,7 +1916,9 @@ async fn does_not_schedule_a_retry_when_an_active_recovery_fails_after_shutdown(
             runtime.reopen_failures.set(1);
             let (release, hold) = tokio::sync::oneshot::channel();
             runtime.hold_reopen.replace(Some(hold));
-            let recovery = service.ensure_recovery(intent, RecoveryStep::LedgerBoundary);
+            let recovery = service
+                .ensure_recovery(&intent, RecoveryStep::LedgerBoundary)
+                .unwrap();
 
             tokio::join!(service.recover(recovery.clone(), 0), async {
                 runtime.reopen_started.notified().await;

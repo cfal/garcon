@@ -1,18 +1,28 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentHandoffCommandRequest } from '../../../contract/chat-command-contracts.js';
+import type {
+  AgentHandoffCommandRequest,
+  ExecutionSettingsPatchRequest,
+  ModelPatchRequest,
+} from '../../../contract/chat-command-contracts.js';
 import type { ChatDetailsResponse } from '../../../contract/chat-details.js';
+import type { ChatListEntry } from '../../../contract/chat-list.js';
 import type { TranscriptMessage } from '../../../contract/chat-view.js';
+import { effectiveExecutorId } from '../../../contract/executors.js';
 import { isRecord } from '../../../contract/json.js';
-import type { ChatSessionCreatedMessage } from '../../../contract/ws-events.js';
+import type {
+  ChatReadUpdatedV1Message,
+  ChatSessionCreatedMessage,
+} from '../../../contract/ws-events.js';
 import {
   assistantContents,
   userContents,
 } from '../../support/chat-assertions.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import {
+  type ChatMessagesPage,
   type ConfiguredDirectTestAgent,
   GarconApiError,
 } from '../../support/garcon-client.js';
@@ -20,7 +30,10 @@ import {
   type IntegrationFixture,
   withIntegrationFixture,
 } from '../../support/integration-fixture.js';
-import { waitForPersistedChat } from '../../support/persisted-chat.js';
+import {
+  waitForPersistedChat,
+  waitForPersistedNativeSession,
+} from '../../support/persisted-chat.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
@@ -41,6 +54,17 @@ interface HeldProviderRequest {
 interface HoldableProvider {
   holdNext(matcher: { model?: string }): HeldProviderRequest;
 }
+
+interface HandoffIntent {
+  readonly kind: 'handoff';
+  readonly chatId: string;
+  readonly clientRequestId: string;
+  readonly phase: string;
+  readonly source: { agentId: string; agentOwnershipEpoch: string };
+  readonly target: { execution: Record<string, unknown>; agentOwnershipEpoch: string };
+}
+
+const PENDING_HANDOFF = { status: 409, body: { errorCode: 'OWNERSHIP_TRANSFER_PENDING', retryable: true } };
 
 describe('repeated agent handoff lifecycle', () => {
   test('[TLV5-HANDOFF.05-SERVER-01] recovers one pending handoff while another chat remains fenced', async () => {
@@ -167,6 +191,108 @@ describe('repeated agent handoff lifecycle', () => {
         users: ['recoverable-handoff-source', 'recovered-chat-new-work'],
         assistants: ['echo:recoverable-handoff-source', 'recovered-chat-answer'],
       });
+      await expectPendingHandoffFence({
+        fixture,
+        history: blockedHistory,
+        source: blockedSource,
+        sourceAgent,
+        targetAgent,
+      });
+    });
+  }, 30_000);
+
+  test('replays a handoff held by a failing registry as one decision and keeps one switch across restart', async () => {
+    await withIntegrationFixture('pending-handoff-replay', async (fixture) => {
+      const sourceAgent = fixture.directAgents.openAi;
+      const targetAgent = fixture.directAgents.anthropic;
+      const executorId = fixture.client.executorId;
+      const chatId = fixture.newChatId();
+      const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+      const registry = join(fixture.dirs.workspace, 'chats.json');
+      const heldRegistry = join(fixture.dirs.workspace, 'held-chats.json');
+      const executors = async () => {
+        const served = (await fixture.client.listChats()).sessions.find((chat) => chat.id === chatId);
+        const persisted = (await persistedChats(fixture))[chatId];
+        if (!served || !persisted) throw new Error(`Chat ${chatId} left the served or persisted registry.`);
+        return [effectiveExecutorId(served.executorId), effectiveExecutorId(persisted.executorId)];
+      };
+      const first = await fixture.client.startDirectChat({
+        chatId,
+        content: 'before-registry-hold',
+        projectPath: fixture.dirs.project,
+        agent: sourceAgent,
+      });
+      expect((await fixture.client.waitForTurnTerminal(chatId, first.turnId)).type).toBe('agent-run-finished');
+      await waitForPersistedNativeSession({
+        directories: fixture.dirs, chatId, agentId: sourceAgent.agentId,
+      });
+      const source = (await fixture.client.listChats()).sessions.find((chat) => chat.id === chatId);
+      if (!source) throw new Error(`Chat ${chatId} was not registered before its registry was held.`);
+      const before = probeTranscriptLedger(ledger);
+      const instance = (await fixture.client.getExecutionControl(chatId)).serverInstanceId;
+      const selection = {
+        chatId,
+        clientRequestId: crypto.randomUUID(),
+        handoff: fixture.client.directHandoffRequest({
+          agent: targetAgent, expectedAgentOwnershipEpoch: source.agentOwnershipEpoch,
+        }),
+      } satisfies AgentHandoffCommandRequest;
+      const select = (request: AgentHandoffCommandRequest) => fixture.client.post('/api/v1/chats/agent-handoff', request);
+      const oneSwitch = [...before, expect.objectContaining({
+        ordinal: before.at(-1)!.ordinal + 1,
+        kind: 'agent-switch',
+        value: expect.objectContaining({
+          fromAgentId: sourceAgent.agentId,
+          toAgentId: targetAgent.agentId,
+          fromExecutorId: executorId,
+          toExecutorId: executorId,
+        }),
+      })];
+      await rename(registry, heldRegistry);
+      await mkdir(registry);
+      let decided: HandoffIntent[] = [];
+      try {
+        expect(await rejectionOf(select(selection))).toMatchObject(PENDING_HANDOFF);
+        decided = await pendingHandoffs(fixture, chatId);
+        expect(decided).toHaveLength(1);
+        expect(decided[0]).toMatchObject({
+          kind: 'handoff',
+          chatId,
+          clientRequestId: selection.clientRequestId,
+          phase: 'commit-decided',
+          source: { agentId: sourceAgent.agentId, agentOwnershipEpoch: source.agentOwnershipEpoch },
+          target: {
+            execution: expect.objectContaining(selection.handoff.target),
+            agentOwnershipEpoch: expect.any(String),
+          },
+        });
+        expect(await rejectionOf(select(selection))).toMatchObject(PENDING_HANDOFF);
+        expect(await pendingHandoffs(fixture, chatId)).toEqual(decided);
+        expect(await rejectionOf(select({
+          ...selection,
+          handoff: { ...selection.handoff, target: { ...selection.handoff.target, permissionMode: 'manualBypass' } },
+        }))).toMatchObject({ status: 409, body: { errorCode: 'IDEMPOTENCY_CONFLICT', retryable: false } });
+        expect(await pendingHandoffs(fixture, chatId)).toEqual(decided);
+        expect(probeTranscriptLedger(ledger)).toEqual(oneSwitch);
+        expect(fixture.fakeProviders.anthropic.requests()).toHaveLength(0);
+      } finally {
+        await rmdir(registry);
+      }
+      const targetEpoch = decided[0]!.target.agentOwnershipEpoch;
+      await waitForHandoffRecovery(fixture, chatId, targetAgent.agentId, targetEpoch);
+      expect((await fixture.client.getExecutionControl(chatId)).serverInstanceId).toBe(instance);
+      expect(probeTranscriptLedger(ledger)).toEqual(oneSwitch);
+      expect(await executors()).toEqual([executorId, executorId]);
+
+      await fixture.restartGarcon();
+      const { client } = fixture;
+      expect((await client.getExecutionControl(chatId)).serverInstanceId).not.toBe(instance);
+      expect(probeTranscriptLedger(ledger)).toEqual(oneSwitch);
+      expect(await pendingHandoffs(fixture, chatId)).toEqual([]);
+      expect((await client.listChats()).sessions.find((chat) => chat.id === chatId))
+        .toMatchObject({ agentId: targetAgent.agentId, agentOwnershipEpoch: targetEpoch });
+      expect(await executors()).toEqual([executorId, executorId]);
+      expect(fixture.fakeProviders.anthropic.requests()).toHaveLength(0);
     });
   }, 30_000);
 
@@ -677,4 +803,84 @@ async function expectHistory(
   expect(userContents(history.messages)).toEqual(expected.users);
   expect(assistantContents(history.messages)).toEqual(expected.assistants);
   return history;
+}
+
+async function pendingHandoffs(fixture: IntegrationFixture, chatId: string): Promise<HandoffIntent[]> {
+  const journal = JSON.parse(
+    await readFile(join(fixture.dirs.workspace, 'agent-ownership-journal.json'), 'utf8'),
+  ) as { ownershipIntents: HandoffIntent[] };
+  return journal.ownershipIntents.filter((intent) => intent.kind === 'handoff' && intent.chatId === chatId);
+}
+
+async function persistedChats(
+  fixture: IntegrationFixture,
+): Promise<Record<string, { executorId?: string | null }>> {
+  const registry = JSON.parse(await readFile(join(fixture.dirs.workspace, 'chats.json'), 'utf8')) as {
+    sessions: Record<string, { executorId?: string | null }>;
+  };
+  return registry.sessions;
+}
+
+async function expectPendingHandoffFence(input: {
+  fixture: IntegrationFixture;
+  history: ChatMessagesPage;
+  source: ChatListEntry;
+  sourceAgent: ConfiguredDirectTestAgent;
+  targetAgent: ConfiguredDirectTestAgent;
+}): Promise<void> {
+  const { fixture, history, source, sourceAgent, targetAgent } = input;
+  const { client, fakeProviders } = fixture;
+  const chatId = source.id;
+  const epoch = source.agentOwnershipEpoch;
+  const destination = join(fixture.executionDirs.project, 'pending-handoff-destination');
+  const anthropicRequests = fakeProviders.anthropic.requests().length;
+  const readCursor = client.markEvents();
+  expect(await client.markChatsRead([{ chatId, lastReadAt: new Date().toISOString() }]))
+    .toMatchObject({ success: true });
+  await client.waitForEvent(
+    (event): event is ChatReadUpdatedV1Message => event.type === 'chat-read-updated-v1' && event.chatId === chatId,
+    'the read receipt for the fenced chat',
+    { afterIndex: readCursor },
+  );
+  await mkdir(destination);
+  const admissions: Array<readonly [string, string, (path: string) => PromiseLike<unknown>]> = [
+    ['PATCH', '/api/v1/chats/execution-settings', (path) => client.patch(path, {
+      chatId, expectedAgentOwnershipEpoch: epoch, thinkingMode: 'medium',
+    } satisfies ExecutionSettingsPatchRequest)],
+    ['PATCH', '/api/v1/chats/model', (path) => client.patch(path, {
+      chatId, expectedAgentOwnershipEpoch: epoch, model: sourceAgent.provider.model,
+    } satisfies ModelPatchRequest)],
+    ['PATCH', '/api/v1/chats/project-path', () => client.updateProjectPath({ chatId, projectPath: destination })],
+    ['PATCH', '/api/v1/chats/execution-settings', (path) => client.patch(path, {
+      chatId, expectedAgentOwnershipEpoch: 'stale-epoch', thinkingMode: 'medium',
+    } satisfies ExecutionSettingsPatchRequest)],
+    ['POST', '/api/v1/chats/agent-handoff', (path) => client.post(path, {
+      chatId, clientRequestId: crypto.randomUUID(),
+      handoff: client.directHandoffRequest({ agent: targetAgent, expectedAgentOwnershipEpoch: epoch }),
+    } satisfies AgentHandoffCommandRequest)],
+    ['POST', '/api/v1/chats/run', () => client.handoffDirectChat({
+      chatId, content: 'competing-handoff-input', agent: targetAgent, expectedAgentOwnershipEpoch: epoch,
+    })],
+    ['POST', '/api/v1/chats/queue/entries', () => client.enqueue({
+      chatId, clientRequestId: crypto.randomUUID(), content: 'queued-while-pending',
+    })],
+  ];
+  for (const [method, path, admission] of admissions) {
+    expect(await rejectionOf(admission(path))).toMatchObject({ method, path, ...PENDING_HANDOFF });
+  }
+  expect((await client.getExecutionControl(chatId)).queue).toMatchObject({ entries: [], pause: null });
+  expect((await client.listChats()).sessions.find((chat) => chat.id === chatId)).toMatchObject({
+    agentId: source.agentId,
+    agentOwnershipEpoch: epoch,
+    model: source.model,
+    permissionMode: source.permissionMode,
+    thinkingMode: source.thinkingMode,
+    projectPath: source.projectPath,
+  });
+  expect(await client.getMessages(chatId)).toEqual(history);
+  expect(fakeProviders.anthropic.requests()).toHaveLength(anthropicRequests);
+  expect(await rejectionOf(client.reloadChat(chatId))).toMatchObject({
+    response: { chatId, code: 'CHAT_RUNNING', retryable: true },
+  });
+  expect((await client.getMessages(chatId)).transcriptViewId).toBe(history.transcriptViewId);
 }

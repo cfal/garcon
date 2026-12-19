@@ -141,6 +141,7 @@ pub(super) async fn commands_with_deletion_guard(
         tags: ChatTagMutationService::new(chats, lock, Rc::new(Unused), Rc::new(Unused)),
         transcripts,
         new_id: Rc::new(|| "turn-command".into()),
+        ownership_transfer_pending: Rc::new(|_| false),
         deletion_guard,
     })
 }

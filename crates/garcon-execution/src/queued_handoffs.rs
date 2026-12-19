@@ -79,6 +79,10 @@ impl QueuedHandoffs {
         }
     }
 
+    pub(crate) fn has_pending(&self, chat: &str) -> bool {
+        self.handoffs.has_pending(chat)
+    }
+
     pub(crate) fn owner_differs(&self, chat: &str, owner: &AgentHandoffTarget) -> bool {
         self.support
             .chats
@@ -232,6 +236,10 @@ impl QueuedHandoffs {
                 let Some(source) = this.support.chats.get_chat(&chat) else {
                     return Ok(false);
                 };
+                if this.has_pending(&chat) {
+                    this.wait_for_recovery(&chat);
+                    return Ok(false);
+                }
                 let Some(control) = coordinator.read_queued_handoff_control(&chat).await? else {
                     return Ok(false);
                 };
@@ -330,15 +338,19 @@ impl QueuedHandoffs {
     ) -> bool {
         let domain = as_domain_error(error);
         if domain.is_some_and(|error| error.code == ErrorCode::OWNERSHIP_TRANSFER_PENDING) {
-            self.waiting
-                .borrow_mut()
-                .insert(chat.to_owned(), WaitingOn::Recovery);
+            self.wait_for_recovery(chat);
             return true;
         }
         let retryable = domain.is_some_and(|error| error.retryable)
             || as_agent_call_error(error)
                 .is_some_and(|call| call.outcome != AgentDeliveryOutcome::Rejected);
         retryable && self.wait_for_executor(chat, entry, target)
+    }
+
+    fn wait_for_recovery(&self, chat: &str) {
+        self.waiting
+            .borrow_mut()
+            .insert(chat.to_owned(), WaitingOn::Recovery);
     }
 
     fn wait_for_executor(&self, chat: &str, entry: &str, target: &AgentHandoffTarget) -> bool {

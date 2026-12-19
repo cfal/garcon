@@ -1,5 +1,7 @@
 use std::net::SocketAddr;
 
+use garcon_chats::agent_ownership_journal_format::HandoffPhase;
+
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -1679,4 +1681,276 @@ async fn a_send_to_a_legacy_only_chat_that_cannot_migrate_reports_the_transcript
             f.close().await;
         })
         .await;
+}
+
+async fn handoff_patch_fixture() -> Fixture {
+    let target = Rc::new(Provider::default());
+    target.project_path_updates.set(true);
+    Fixture::open_fixture(
+        false,
+        Rc::new(Provider::default()),
+        Some((&target, "codex")),
+    )
+    .await
+}
+
+async fn install_patch_target(f: &Fixture) -> (u16, Value) {
+    let (status, _, reply) = f
+        .http(
+            "POST",
+            "agent-handoff",
+            json!({
+                "chatId":CHAT, "clientRequestId":"patch-handoff", "handoff":handoff_target()
+            }),
+        )
+        .await;
+    (status, reply)
+}
+
+fn installed_target_patch(f: &Fixture, route: &str) -> Value {
+    let entry = f.controller.chats().registry().get_chat(CHAT).unwrap();
+    assert_eq!(entry.agent_id, "codex");
+    assert_ne!(entry.agent_ownership_epoch, "synthetic-epoch");
+    let mut body = json!({"chatId":CHAT,"expectedAgentOwnershipEpoch":entry.agent_ownership_epoch});
+    match route {
+        "execution-settings" => {
+            body["thinkingMode"] = json!("ultra");
+        }
+        "project-path" => {
+            let next = f._root.path().join("new project");
+            std::fs::create_dir(&next).unwrap();
+            body["projectPath"] = json!(next);
+            body["expectedProjectPath"] = json!(entry.project_path);
+            body["expectedExecutorId"] = json!("local");
+        }
+        _ => unreachable!(),
+    }
+    body
+}
+
+#[tokio::test]
+async fn discharged_handoff_accepts_current_epoch_settings_and_path() {
+    LocalSet::new()
+        .run_until(async {
+            let f = handoff_patch_fixture().await;
+            let (status, reply) = install_patch_target(&f).await;
+            assert_eq!(status, 200, "{reply}");
+            assert!(!f.controller.chats().ownership.has_pending(CHAT));
+            for route in ["execution-settings", "project-path"] {
+                let body = installed_target_patch(&f, route);
+                let (status, _, reply) = f.http("PATCH", route, body).await;
+                assert_eq!(status, 200, "{reply}");
+            }
+            let entry = f.controller.chats().registry().get_chat(CHAT).unwrap();
+            assert_eq!(
+                entry.thinking_mode,
+                garcon_contract::chat_modes::ThinkingMode::Ultra
+            );
+            assert_eq!(
+                std::path::Path::new(&entry.project_path),
+                f._root.path().join("new project")
+            );
+            f.close().await;
+        })
+        .await;
+}
+
+fn assert_pending_conflict(status: u16, reply: &Value) {
+    assert_eq!(status, 409, "{reply}");
+    assert_eq!(reply["errorCode"], "OWNERSHIP_TRANSFER_PENDING", "{reply}");
+    assert_eq!(reply["retryable"], true, "{reply}");
+}
+
+fn unapplied_patches(f: &Fixture, route: &str) -> Vec<(&'static str, Value, fn(u16, &Value))> {
+    let entry = f.controller.chats().registry().get_chat(CHAT).unwrap();
+    match route {
+        "execution-settings" => vec![
+            (
+                "execution-settings",
+                json!({"chatId":CHAT,"expectedAgentOwnershipEpoch":"previous"}),
+                unchanged_settings,
+            ),
+            ("model", json!({"chatId":CHAT,"model":" "}), model_required),
+            (
+                "execution-settings",
+                json!({"chatId":CHAT,"agentSettingsPatch":[]}),
+                agent_patch_object_required,
+            ),
+        ],
+        "project-path" => vec![(
+            "project-path",
+            json!({"chatId":CHAT,"projectPath":entry.project_path,"expectedExecutorId":"local",
+                "expectedAgentOwnershipEpoch":entry.agent_ownership_epoch,
+                "expectedProjectPath":entry.project_path}),
+            unchanged_path,
+        )],
+        _ => unreachable!(),
+    }
+}
+
+fn unchanged_settings(status: u16, reply: &Value) {
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["thinkingMode"], "ultra");
+}
+
+fn model_required(status: u16, reply: &Value) {
+    assert_eq!(status, 400, "{reply}");
+    assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+    assert_eq!(reply["error"], "model is required");
+}
+
+fn agent_patch_object_required(status: u16, reply: &Value) {
+    assert_eq!(status, 400, "{reply}");
+    assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+    assert_eq!(reply["error"], "agentSettingsPatch must be an object");
+}
+
+fn unchanged_path(status: u16, reply: &Value) {
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["previousProjectPath"], reply["projectPath"]);
+}
+
+async fn pending_handoff_patch(route: &str, phase: HandoffPhase) {
+    use garcon_base::json_file_store::testing::hold_rename;
+    use garcon_chats::store::ChatRegistryPatch;
+
+    let f = handoff_patch_fixture().await;
+    let surface = f.controller.chats();
+    let registry = surface.registry();
+    let journal = registry
+        .path()
+        .with_file_name("agent-ownership-journal.json");
+    let skip = match phase {
+        HandoffPhase::CommitDecided => 1,
+        HandoffPhase::RegistryCommitted => 2,
+    };
+    let mut browser = super::transcript_publication::Browser::connect(&f.controller).await;
+    browser
+        .send(json!({"type":"ws-ping","clientRequestId":"handoff-ready","sentAt":0}))
+        .await;
+    browser.next_matching(&["ws-pong"]).await;
+    let first = hold_rename(&journal, skip);
+    let failed_write = tokio::sync::Notify::new();
+    let faults = async {
+        let mut gate = first;
+        loop {
+            gate.entered.await.unwrap();
+            let next = hold_rename(&journal, 0);
+            gate.release
+                .send(Err(std::io::Error::other("Synthetic journal failure")))
+                .unwrap();
+            gate = next;
+            failed_write.notify_waiters();
+        }
+    };
+    let exercise = async {
+        let (status, reply) = install_patch_target(&f).await;
+        assert_pending_conflict(status, &reply);
+        for _ in 0..3 {
+            failed_write.notified().await;
+        }
+        assert!(!f.execution().owns_execution(CHAT));
+        let intents = surface.ownership.pending_handoffs();
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].phase, phase);
+        let before = registry.get_chat(CHAT).unwrap();
+        registry
+            .update_chat(
+                CHAT,
+                ChatRegistryPatch {
+                    tags: Some(vec!["synthetic".into()]),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(f.watermark(CHAT).unwrap().view_id, f.view);
+        assert_eq!(
+            f.rows(CHAT)
+                .unwrap()
+                .iter()
+                .filter(|row| row.data.kind() == "agent-switch")
+                .count(),
+            1
+        );
+        let body = installed_target_patch(&f, route);
+        let (status, _, reply) = f.http("PATCH", route, body.clone()).await;
+        assert!(surface.ownership.has_pending(CHAT));
+        let after = registry.get_chat(CHAT).unwrap();
+        assert_eq!(
+            after.thinking_mode, before.thinking_mode,
+            "{status} {reply}"
+        );
+        assert_eq!(after.project_path, before.project_path, "{status} {reply}");
+        assert_pending_conflict(status, &reply);
+        for (suffix, request, _) in unapplied_patches(&f, route) {
+            let (status, _, reply) = f.http("PATCH", suffix, request).await;
+            assert_pending_conflict(status, &reply);
+        }
+        assert!(surface.ownership.has_pending(CHAT));
+        let unchanged = registry.get_chat(CHAT).unwrap();
+        assert_eq!(unchanged.thinking_mode, before.thinking_mode);
+        assert_eq!(unchanged.project_path, before.project_path);
+        body
+    };
+    let body = tokio::select! {
+        body = exercise => body,
+        _ = faults => unreachable!(),
+    };
+    loop {
+        let event = browser
+            .next_matching(&["chat-list-refresh-requested"])
+            .await;
+        if event["reason"] == "agent-handoff" && event["chatId"] == CHAT {
+            break;
+        }
+    }
+    drop(browser);
+    assert!(!surface.ownership.has_pending(CHAT));
+    let (status, _, reply) = f.http("PATCH", route, body.clone()).await;
+    assert_eq!(status, 200, "{reply}");
+    let disk = garcon_chats::store::ChatRegistry::open(registry.path().parent().unwrap())
+        .await
+        .unwrap();
+    let entry = disk.get_chat(CHAT).unwrap();
+    assert_eq!(entry.tags, ["synthetic"]);
+    assert_eq!(
+        body["expectedAgentOwnershipEpoch"],
+        entry.agent_ownership_epoch
+    );
+    match route {
+        "execution-settings" => assert_eq!(
+            entry.thinking_mode,
+            garcon_contract::chat_modes::ThinkingMode::Ultra
+        ),
+        "project-path" => assert_eq!(body["projectPath"], entry.project_path),
+        _ => unreachable!(),
+    }
+    for (suffix, request, discharged) in unapplied_patches(&f, route) {
+        let (status, _, reply) = f.http("PATCH", suffix, request).await;
+        discharged(status, &reply);
+    }
+    f.close().await;
+}
+
+#[tokio::test]
+async fn pending_handoff_fences_current_epoch_settings() {
+    LocalSet::new()
+        .run_until(timeout(
+            WAIT,
+            pending_handoff_patch("execution-settings", HandoffPhase::CommitDecided),
+        ))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn pending_handoff_fences_current_epoch_project_path() {
+    LocalSet::new()
+        .run_until(timeout(
+            WAIT,
+            pending_handoff_patch("project-path", HandoffPhase::RegistryCommitted),
+        ))
+        .await
+        .unwrap();
 }

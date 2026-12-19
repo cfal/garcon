@@ -17,7 +17,7 @@ use garcon_contract::{
     script_permissions::ScriptTurnProfile,
     trimmed_string::NonEmptyTrimmedString,
 };
-use garcon_interface::domain_error::AssertAuthority;
+use garcon_interface::domain_error::{AssertAuthority, DomainError};
 use garcon_js::OptionalNullable;
 use garcon_ledger::store::TranscriptReadSignal;
 use tokio_util::sync::CancellationToken;
@@ -29,6 +29,7 @@ use crate::{
     },
     agent_handoff_service::{
         AgentHandoffService, DecideHandoffWork, HandoffDecisionGuard, HandoffPreparationInput,
+        verify_replay,
     },
     agent_handoff_target::{HandoffKind, ResolveHandoffTarget},
     agent_run_command_input::{agent_run_command_payload, run_exclusions},
@@ -129,6 +130,15 @@ impl HandoffCommands {
         .await
     }
 
+    fn pending_handoff(
+        &self,
+        chat: &str,
+        request: &str,
+    ) -> ExecutionOperationResult<Option<AgentHandoffIntent>> {
+        self.session.support.require_chat(chat)?;
+        self.service.pending_request(chat, request)
+    }
+
     async fn select(
         self: &Rc<Self>,
         chat_id: ChatId,
@@ -137,6 +147,11 @@ impl HandoffCommands {
         signal: CancellationToken,
     ) -> ExecutionOperationResult<AgentHandoffCommandResponse> {
         require_request_id(&client_request_id)?;
+        if let Some(intent) = self.pending_handoff(&chat_id, &client_request_id)?
+            && let SelectionRequest::Switch(handoff) = &request
+        {
+            verify_replay(&intent, handoff)?;
+        }
         let this = self.clone();
         self.session
             .support
@@ -161,7 +176,7 @@ impl HandoffCommands {
         let mut reservation = None;
         let result = async {
             check()?;
-            self.session.support.require_chat(chat)?;
+            self.pending_handoff(chat, &client_request_id)?;
             reservation = Some(queue.reserve_transcript_snapshot(chat)?);
             commit_promptless_handoff(PromptlessHandoff {
                 support: &self.session.support,
@@ -209,12 +224,43 @@ impl HandoffCommands {
             .await
     }
 
+    async fn pending_run(
+        &self,
+        input: &AgentRunCommandRequest,
+        handoff: &AgentHandoffRequest,
+    ) -> ExecutionOperationResult<Option<AgentHandoffIntent>> {
+        let chat = &input.chat_id;
+        let request = &input.client_request_id;
+        let pending = self.pending_handoff(chat, request)?;
+        if let Some(intent) = &pending {
+            verify_replay(intent, handoff)?;
+            if self
+                .session
+                .ledger
+                .get_record(&command_ledger_key("agent-run", chat, request))
+                .await
+                .is_none()
+            {
+                return Err(DomainError::new_ownership_transfer_pending().into());
+            }
+        }
+        Ok(pending)
+    }
+
     async fn submit_run_with_profile(
         self: &Rc<Self>,
         input: AgentRunCommandRequest,
         authority: Option<AssertAuthority>,
         profile: ScriptTurnProfile,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        if let Some(handoff) = &input.handoff
+            && self.service.has_pending(&input.chat_id)
+        {
+            if let Some(check) = &authority {
+                check()?;
+            }
+            self.pending_run(&input, handoff).await?;
+        }
         let this = self.clone();
         self.session
             .support
@@ -245,6 +291,7 @@ impl HandoffCommands {
                 None => session.submit_direct_run_locked(input, deadline).await,
             };
         };
+        let pending = self.pending_run(&input, handoff).await?;
         let chat = &input.chat_id;
         let support = &session.support;
         support
@@ -297,6 +344,8 @@ impl HandoffCommands {
                 let reply = agent_turn_duplicate(record, chat)?;
                 return self.project_and_apply_tags(reply, &input, authority).await;
             }
+        } else if pending.is_some() {
+            return Err(DomainError::new_ownership_transfer_pending().into());
         }
         let source = support
             .chats
@@ -333,6 +382,7 @@ impl HandoffCommands {
                 chat_id: chat,
                 client_request_id: &input.client_request_id,
                 handoff,
+                pending_target: pending.map(|intent| intent.target.execution),
                 command: Some(&input.command),
                 source: &source,
                 require_explicit_bypass: input.permission_fallback_policy
@@ -464,7 +514,32 @@ pub(crate) async fn commit_promptless_handoff(
         signal: signal.clone(),
         queue_entry,
     });
+    let pending = service.pending_request(chat, &client_request_id)?;
     guard.check(&coordinator.read_chat_execution_control(chat).await?)?;
+    if let Some(intent) = pending {
+        let handoff = match request {
+            SelectionRequest::Switch(handoff) => *handoff,
+            SelectionRequest::Fresh(binding) => {
+                let key = support.transcripts.capture_chat_key(chat)?;
+                let _pin = support
+                    .transcripts
+                    .probe_existing_pinned(&key)
+                    .await?
+                    .ok_or_else(DomainError::new_ownership_transfer_pending)?;
+                let current = support.chats.get_chat(chat).ok_or_else(|| {
+                    validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404)
+                })?;
+                let snapshot = support.transcripts.native_activity_state(chat)?;
+                if SessionBinding::from_snapshot(snapshot, &current) != Some(binding) {
+                    return Err(DomainError::new_ownership_transfer_pending().into());
+                }
+                fresh_handoff(&current)
+            }
+        };
+        verify_replay(&intent, &handoff)?;
+        TranscriptReadSignal::new(&signal).check()?;
+        return service.resume_handoff(intent).await;
+    }
     let read_signal = Some(TranscriptReadSignal::new(&signal));
     let key = support.transcripts.capture_chat_key(chat)?;
     support.adoption.ensure(&key, read_signal).await?;

@@ -148,7 +148,7 @@ impl ReleaseReference {
 
 #[derive(Debug, Clone)]
 pub(crate) enum OwnershipIntent {
-    Handoff(Box<AgentHandoffIntent>),
+    Handoff(Rc<AgentHandoffIntent>),
     Delete(DeleteIntent),
 }
 
@@ -171,6 +171,7 @@ impl OwnershipIntent {
 #[derive(Debug, Clone)]
 pub(crate) struct StoredIntent {
     pub value: OwnershipIntent,
+    pub(crate) pending: Option<Rc<crate::store::PendingHandoff>>,
     wire: Opaque,
 }
 
@@ -178,7 +179,8 @@ impl StoredIntent {
     pub(crate) fn handoff(intent: AgentHandoffIntent) -> Result<Self, serde_json::Error> {
         let wire = Opaque::from_value(serde_json::to_value(&intent)?);
         Ok(Self {
-            value: OwnershipIntent::Handoff(Box::new(intent)),
+            value: OwnershipIntent::Handoff(Rc::new(intent)),
+            pending: None,
             wire,
         })
     }
@@ -187,6 +189,7 @@ impl StoredIntent {
         let wire = Opaque::from_value(serde_json::to_value(&intent)?);
         Ok(Self {
             value: OwnershipIntent::Delete(intent),
+            pending: None,
             wire,
         })
     }
@@ -200,7 +203,8 @@ impl StoredIntent {
         let mut wire = (*self.wire).clone();
         wire["phase"] = Value::String("registry-committed".into());
         Self {
-            value: OwnershipIntent::Handoff(Box::new(intent)),
+            value: OwnershipIntent::Handoff(Rc::new(intent)),
+            pending: self.pending.clone(),
             wire: Opaque::from_value(wire),
         }
     }
@@ -211,6 +215,7 @@ impl StoredIntent {
         wire["phase"] = Value::String("registry-removed".into());
         Self {
             value: OwnershipIntent::Delete(intent),
+            pending: None,
             wire: Opaque::from_value(wire),
         }
     }
@@ -230,6 +235,7 @@ impl StoredIntent {
         intent.release_references = remaining;
         Self {
             value: OwnershipIntent::Delete(intent),
+            pending: None,
             wire: Opaque::from_value(wire),
         }
     }
@@ -324,11 +330,12 @@ fn parse_intent(raw: &Value) -> Option<StoredIntent> {
     let operation_id = string(raw, "operationId")?;
     let chat_id = string(raw, "chatId")?;
     let value = match raw["kind"].as_str()? {
-        "handoff" => OwnershipIntent::Handoff(Box::new(parse_handoff(raw, operation_id, chat_id)?)),
+        "handoff" => OwnershipIntent::Handoff(Rc::new(parse_handoff(raw, operation_id, chat_id)?)),
         "delete" => OwnershipIntent::Delete(parse_delete(raw, operation_id, chat_id)?),
         _ => return None,
     };
     Some(StoredIntent {
+        pending: None,
         value,
         wire: Opaque::from_value(raw.clone()),
     })

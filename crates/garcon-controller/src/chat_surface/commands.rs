@@ -148,6 +148,7 @@ pub(super) struct ChatReloadOptions {
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub detached_failures: Rc<DetachedFailures>,
     pub clock: Rc<dyn Clock>,
+    pub ownership: Rc<AgentOwnershipJournal>,
 }
 
 pub(super) fn chat_reload_handler(options: ChatReloadOptions) -> Rc<ChatReloadHandler> {
@@ -155,6 +156,7 @@ pub(super) fn chat_reload_handler(options: ChatReloadOptions) -> Rc<ChatReloadHa
         ledger: options.ledger,
         adoption: options.adoption,
         registry: Rc::new(TranscriptMutationRegistry::new(options.chats.clone())),
+        ownership_transfer_pending: Rc::new(move |chat| options.ownership.has_pending(chat)),
         integrations: Rc::new(ReloadIntegrations::new(options.directory)),
         execution: Rc::new(TranscriptMutationCoordinator::new(options.coordinator)),
         reopen_producer: Rc::new(move |chat| options.registry.reopen_transcript_producer(chat)),

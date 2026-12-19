@@ -514,7 +514,6 @@ describe('native queued agent handoff', () => {
           expect((await client.getExecutionControl(chatId)).queue.entries.map(item => item.id)).toEqual([entry.entryId]);
         } finally {
           await rmdir(registry);
-          await rename(saved, registry);
         }
         await client.waitForEvent(
           (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished' && event.chatId === chatId,

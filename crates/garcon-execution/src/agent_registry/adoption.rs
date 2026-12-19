@@ -1,9 +1,8 @@
 use std::rc::Rc;
 
 use garcon_chats::{
-    carryover::segments::carry_over_revision,
-    registry_contracts::ChatRegistryEntry,
-    store::{ChatRegistry, ChatRegistryPatch},
+    carryover::segments::carry_over_revision, registry_contracts::ChatRegistryEntry,
+    store::ChatRegistry,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::adoption::{
@@ -28,15 +27,7 @@ impl TranscriptAdoptionRegistry for AdoptionChatRegistry {
         chat_id: &str,
         value: TranscriptSessionCache,
     ) -> ExecutorResult<()> {
-        let _ = self.0.update_chat(
-            chat_id,
-            ChatRegistryPatch {
-                agent_session_id: Some(value.agent_session_id),
-                native_session: Some(value.native_session),
-                native_seed_receipt: Some(value.native_seed_receipt),
-                ..Default::default()
-            },
-        )?;
+        self.0.repair_adopted_session(chat_id, value)?;
         Ok(())
     }
 }

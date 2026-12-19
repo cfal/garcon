@@ -437,6 +437,7 @@ async fn harness(root: &Path, scenario: &str) -> Harness {
         ),
         transcripts: store.clone(),
         new_id: Rc::new(|| "unmanaged-turn".into()),
+        ownership_transfer_pending: Rc::new(|_| false),
         deletion_guard: Rc::new(|_| Ok(())),
     });
     let forks = Rc::new(NativeForks::default());

@@ -10,6 +10,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     script_permissions::ScriptTurnProfile,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_js::{Number, json::Opaque};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -92,21 +93,32 @@ impl QueueCommands {
     ) -> ExecutionOperationResult<QueueEntryResponse> {
         self.support.require_chat(input.chat_id.as_str())?;
         assert_content(&input.content, input.images.as_deref())?;
+        let acceptance = create_input(&input, &(self.new_id)())?;
+        if self.pending_handoff(&input.chat_id)
+            && needs_queue_admission(self.ledger.observe(&acceptance).await?.as_ref())
+        {
+            return Err(DomainError::new_ownership_transfer_pending().into());
+        }
         let owner = self.clone();
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
                 owner
-                    .support
-                    .assert_current_transcript_view(
-                        input.chat_id.as_str(),
-                        &input.transcript_view_id,
+                    .create_entry_locked(
+                        input,
+                        acceptance,
+                        deadline,
+                        QueueOwnerSource::Tail,
+                        profile,
                     )
-                    .await?;
-                owner
-                    .create_entry_locked(input, deadline, QueueOwnerSource::Tail, profile)
                     .await
             })
             .await
+    }
+
+    fn pending_handoff(&self, chat: &str) -> bool {
+        self.handoffs
+            .as_ref()
+            .is_some_and(|owner| owner.has_pending(chat))
     }
 
     pub async fn create_scheduled_locked(
@@ -114,8 +126,10 @@ impl QueueCommands {
         input: QueueEntryCreateCommandRequest,
         deadline: f64,
     ) -> ExecutionOperationResult<QueueEntryResponse> {
+        let acceptance = create_input(&input, &(self.new_id)())?;
         self.create_entry_locked(
             input,
+            acceptance,
             deadline,
             QueueOwnerSource::Chat,
             ScriptTurnProfile::Unattended,
@@ -126,39 +140,22 @@ impl QueueCommands {
     async fn create_entry_locked(
         &self,
         input: QueueEntryCreateCommandRequest,
+        acceptance: LedgerAcceptInput,
         deadline: f64,
         source: QueueOwnerSource,
         profile: ScriptTurnProfile,
     ) -> ExecutionOperationResult<QueueEntryResponse> {
-        let prepared_id = (self.new_id)();
-        let mut payload = json!({
-            "chatId": input.chat_id,
-            "transcriptViewId": input.transcript_view_id,
-            "clientMessageId": input.client_message_id,
-            "excludedResendOrdinals": input.excluded_resend_ordinals,
-            "content": input.content,
-            "images": input.images,
-            "expectedModel": input.expected_model,
-            "expectedAgentId": input.expected_agent_id,
-            "expectedAgentOwnershipEpoch": input.expected_agent_ownership_epoch,
-            "handoff": input.handoff,
-            "expectedQueueDestination": input.expected_queue_destination,
-        });
-        if let Some(fields) = payload.as_object_mut() {
-            fields.retain(|_, value| !value.is_null());
-        }
-        let acceptance = accept_input(
-            "queue-entry-create",
-            &input.chat_id,
-            &input.client_request_id,
-            &prepared_id,
-            payload,
-        )?;
+        self.support.require_chat(&input.chat_id)?;
         let observed = self.ledger.observe(&acceptance).await?;
-        let needs_admission = observed.as_ref().is_none_or(|result| {
-            matches!(result, LedgerAcceptResult::Duplicate { record }
-                if record.status == CommandLedgerStatus::Accepted)
-        });
+        let needs_admission = needs_queue_admission(observed.as_ref());
+        if needs_admission && self.pending_handoff(&input.chat_id) {
+            return Err(DomainError::new_ownership_transfer_pending().into());
+        }
+        if matches!(source, QueueOwnerSource::Tail) {
+            self.support
+                .assert_current_transcript_view(&input.chat_id, &input.transcript_view_id)
+                .await?;
+        }
         if needs_admission {
             self.assert_queue_selection(&input)?;
         }
@@ -180,9 +177,9 @@ impl QueueCommands {
         let (record, duplicate) = accepted_record(accepted)?;
         let entry_id = record
             .entry_id
-            .as_deref()
-            .unwrap_or(&prepared_id)
-            .to_owned();
+            .clone()
+            .or(acceptance.entry_id)
+            .ok_or("Missing queue entry identity")?;
         if duplicate && record.status != CommandLedgerStatus::Accepted {
             let control = self
                 .queue
@@ -515,6 +512,42 @@ impl Edit {
             ),
         }
     }
+}
+
+fn needs_queue_admission(receipt: Option<&LedgerAcceptResult>) -> bool {
+    receipt.is_none_or(|result| {
+        matches!(result, LedgerAcceptResult::Duplicate { record }
+            if record.status == CommandLedgerStatus::Accepted)
+    })
+}
+
+fn create_input(
+    input: &QueueEntryCreateCommandRequest,
+    entry: &str,
+) -> ExecutionOperationResult<LedgerAcceptInput> {
+    let mut payload = json!({
+        "chatId": input.chat_id,
+        "transcriptViewId": input.transcript_view_id,
+        "clientMessageId": input.client_message_id,
+        "excludedResendOrdinals": input.excluded_resend_ordinals,
+        "content": input.content,
+        "images": input.images,
+        "expectedModel": input.expected_model,
+        "expectedAgentId": input.expected_agent_id,
+        "expectedAgentOwnershipEpoch": input.expected_agent_ownership_epoch,
+        "handoff": input.handoff,
+        "expectedQueueDestination": input.expected_queue_destination,
+    });
+    if let Some(fields) = payload.as_object_mut() {
+        fields.retain(|_, value| !value.is_null());
+    }
+    accept_input(
+        "queue-entry-create",
+        &input.chat_id,
+        &input.client_request_id,
+        entry,
+        payload,
+    )
 }
 
 fn accept_input(

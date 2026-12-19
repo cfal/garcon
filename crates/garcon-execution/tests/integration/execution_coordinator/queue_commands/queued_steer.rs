@@ -26,6 +26,7 @@ impl QueuedSteer {
         let (queue, ports) = fixture("held-queued-steer");
         let session = commands(root.path(), queue.clone()).await;
         let steers = SteerCommands::new(SteerCommandOptions {
+            ownership_transfer_pending: session.ownership_transfer_pending.clone(),
             support: session.support.clone(),
             queue: queue.clone(),
             ledger: session.ledger.clone(),

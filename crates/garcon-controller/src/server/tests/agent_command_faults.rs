@@ -468,6 +468,10 @@ impl Fixture {
                 ledger: self.ledger.clone(),
                 adoption: runtime.adoption.clone(),
                 registry: Rc::new(TranscriptMutationRegistry::new(surface.registry())),
+                ownership_transfer_pending: Rc::new({
+                    let ownership = surface.ownership.clone();
+                    move |chat| ownership.has_pending(chat)
+                }),
                 integrations: Rc::new(ReloadIntegrations::new(runtime.directory.clone())),
                 execution: Rc::new(TranscriptMutationCoordinator::new(
                     runtime.coordinator.clone(),
