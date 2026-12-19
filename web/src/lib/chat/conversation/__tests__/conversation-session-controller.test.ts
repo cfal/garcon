@@ -4700,6 +4700,7 @@ describe('ConversationSessionController', () => {
 			success: true,
 			commandType: 'steer',
 			clientRequestId: 'req-steer-hotkey',
+			steerAcknowledgement: 'submitted',
 			chatId: 'chat-1',
 			turnId: 'turn-1',
 			status: 'accepted',
@@ -4711,6 +4712,9 @@ describe('ConversationSessionController', () => {
 		);
 
 		expect(outcome).toBe('accepted');
+		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1', 'info', expect.stringContaining('submitted'),
+		);
 		expect(mockSteerChat).toHaveBeenCalledWith(
 			expect.objectContaining({
 				chatId: 'chat-1',

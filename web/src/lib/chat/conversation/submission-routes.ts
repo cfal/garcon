@@ -189,6 +189,9 @@ export async function submitSteerRoute(
 			deps.chatState.acceptQueuedSteer(chatId, receipt, conversationUi.getExecutionControl(chatId));
 		} else {
 			deps.chatState.markOptimisticUserInputDelivered(chatId, submission.clientMessageId);
+			if (result.steerAcknowledgement === 'submitted') {
+				deps.chatState.appendLocalNoticeForChat(chatId, 'info', m.chat_notice_steer_submitted());
+			}
 		}
 		return 'accepted';
 	} catch (error) {

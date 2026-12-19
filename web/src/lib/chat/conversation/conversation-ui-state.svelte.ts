@@ -19,6 +19,7 @@ import {
 	type TransientFeedApplyResult,
 } from '$lib/chat/transcript/transient-feed-state.js';
 import { untrack } from 'svelte';
+import * as m from '$lib/paraglide/messages.js';
 import { PendingAgentHandoffStore } from './pending-agent-handoff-store.svelte.js';
 
 const EMPTY_PENDING_PERMISSIONS: readonly PendingPermissionRequest[] = Object.freeze([]);
@@ -104,9 +105,11 @@ export class ConversationUiState implements ConversationUiPort {
 	#observedChatIds: ReadonlySet<string> = new Set();
 	private readonly executionControlAuthority = new ExecutionControlInstanceAuthority();
 
-	constructor(private readonly onExecutionControlChanged?: (
-		chatId: string, control: ChatExecutionControlState | null,
-	) => void, private readonly onSocketInstanceConfirmed?: (serverInstanceId: string) => void) {}
+	constructor(
+		private readonly onExecutionControlChanged?: (chatId: string, control: ChatExecutionControlState | null) => void,
+		private readonly onSocketInstanceConfirmed?: (serverInstanceId: string) => void,
+		private readonly onSteerNotice?: (chatId: string, kind: 'info' | 'warning' | 'error', text: string) => void,
+	) {}
 
 	get pendingPermissionRequests(): PendingPermissionRequest[] {
 		const chatId = this.activeTransientChatId;
@@ -290,10 +293,29 @@ export class ConversationUiState implements ConversationUiPort {
 	}
 
 	#installExecutionControl(chatId: string, control: ChatExecutionControlState): void {
+		const previous = this.executionControlByChatId[chatId];
 		this.executionControlByChatId = { ...this.executionControlByChatId, [chatId]: control };
 
 		this.pendingAgentHandoffs.observeQueue(chatId, control.queue);
 		this.onExecutionControlChanged?.(chatId, control);
+		if (!this.onSteerNotice || previous?.serverInstanceId !== control.serverInstanceId) return;
+		for (const dispatch of control.queue.recentlyDispatched) {
+			if (!dispatch.steerOutcome || dispatch.steerOutcome === 'confirmed') continue;
+			if (previous.queue.recentlyDispatched.some(item =>
+				item.entryId === dispatch.entryId && item.revision === dispatch.revision
+			)) continue;
+			switch (dispatch.steerOutcome) {
+				case 'submitted':
+					this.onSteerNotice(chatId, 'info', m.chat_notice_steer_submitted());
+					break;
+				case 'not-sent':
+					this.onSteerNotice(chatId, 'error', m.chat_notice_pending_steer_not_sent());
+					break;
+				case 'unknown':
+					this.onSteerNotice(chatId, 'warning', m.chat_notice_pending_steer_unknown());
+					break;
+			}
+		}
 	}
 
 	#clearExecutionControls(): void {

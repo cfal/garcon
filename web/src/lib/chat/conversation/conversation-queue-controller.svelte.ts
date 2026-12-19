@@ -327,6 +327,8 @@ export class ConversationQueueController {
 					'error',
 					m.chat_notice_steer_outcome_unconfirmed(),
 				);
+			} else if (result.delivery !== 'queued' && result.steerAcknowledgement === 'submitted') {
+				this.options.chatState.appendLocalNoticeForChat(chatId, 'info', m.chat_notice_steer_submitted());
 			}
 		} catch (error) {
 			if (!this.#hasChat(chatId)) throw error;

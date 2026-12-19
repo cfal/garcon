@@ -444,6 +444,7 @@ describe('ConversationQueueController', () => {
 			status: 'accepted' as const,
 			acceptedAt: '2026-08-02T00:00:00.000Z',
 			turnId: 'turn-active',
+			steerAcknowledgement: 'submitted' as const,
 			serverInstanceId: 'server-instance-test',
 			control,
 		}));
@@ -456,6 +457,9 @@ describe('ConversationQueueController', () => {
 
 		await controller.steerEntryForChat('chat-1', entry, 7);
 
+		expect(chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1', 'info', expect.stringContaining('submitted'),
+		);
 		expect(acceptedInputs.steerQueuedEntry).toHaveBeenCalledWith({
 			chatId: 'chat-1',
 			transcriptViewId: 'view-1',
