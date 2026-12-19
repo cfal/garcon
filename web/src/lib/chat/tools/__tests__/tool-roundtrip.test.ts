@@ -6,6 +6,8 @@ import {
 	AntigravityEnterPlanModeToolUseMessage,
 	AntigravityExitPlanModeToolUseMessage,
 	ExecToolUseMessage,
+	OpenCodeWaitToolUseMessage,
+	OpenCodeCancelToolUseMessage,
 	WaitToolUseMessage,
 	ScheduleToolUseMessage,
 	ReadToolUseMessage,
@@ -124,6 +126,13 @@ describe('tool-use serialization round-trip', () => {
 		expect(parsed.code).toBe(code);
 		expect(parsed.language).toBe('javascript');
 		expect(parsed.type).toBe('exec-tool-use');
+	});
+
+	it('round-trips OpenCode background job controls', () => {
+		const wait = new OpenCodeWaitToolUseMessage(TS, 'wait');
+		const cancel = new OpenCodeCancelToolUseMessage(TS, 'cancel', ['job-a', 'job-b']);
+		expect(roundTrip(wait)).toEqual(wait);
+		expect(roundTrip(cancel)).toEqual(cancel);
 	});
 
 	it('WaitToolUseMessage preserves execution controls', () => {

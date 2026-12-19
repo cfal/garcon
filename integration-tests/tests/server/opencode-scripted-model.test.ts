@@ -22,7 +22,6 @@ import {
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
-  OPENCODE_PLUGIN_SEED_FILES,
   OPENCODE_TEST_MODEL,
   OPENCODE_TEST_MODEL_ID,
   OPENCODE_VERSION,
@@ -75,16 +74,17 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
       expect(testEnvironment.agentModel).toBe(OPENCODE_TEST_MODEL);
       expect(requests[0]?.body.model).toBe(OPENCODE_TEST_MODEL_ID);
       expect(modelToolNames(requests[0]?.body ?? {}).toSorted()).toEqual([
-        'bash',
         'edit',
+        'execute',
         'glob',
         'grep',
         'question',
         'read',
+        'shell',
         'skill',
-        'task',
-        'todowrite',
+        'subagent',
         'webfetch',
+        'websearch',
         'write',
       ]);
       testEnvironment.model.assertSettled();
@@ -106,7 +106,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
     ].join('\n');
     const reply = marker('CONDITIONAL_APPLY_PATCH_REPLY');
     testEnvironment.model.scriptTurn([
-      chatCompletionsToolUse(toolCallId, 'apply_patch', { patchText }),
+      chatCompletionsToolUse(toolCallId, 'patch', { patchText }),
     ]);
     testEnvironment.model.scriptTurn([chatCompletionsText(reply)]);
     const requestCursor = testEnvironment.model.markRequests();
@@ -132,16 +132,17 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
       expect(requests).toHaveLength(2);
       expect(requests[0]?.body.model).toBe(modelId);
       expect(modelToolNames(requests[0]?.body ?? {}).toSorted()).toEqual([
-        'apply_patch',
-        'bash',
+        'execute',
         'glob',
         'grep',
+        'patch',
         'question',
         'read',
+        'shell',
         'skill',
-        'task',
-        'todowrite',
+        'subagent',
         'webfetch',
+        'websearch',
       ]);
       expect(requests[1]?.toolResults).toHaveLength(1);
       expect(requests[1]?.toolResults[0]?.toolCallId).toBe(toolCallId);
@@ -249,9 +250,9 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
         afterIndex: cursor,
       });
 
-      for (const [name, contents] of Object.entries(OPENCODE_PLUGIN_SEED_FILES)) {
-        expect(await readFile(join(paths.globalConfig, name), 'utf8')).toBe(contents);
-      }
+      const registration = await Bun.file(join(paths.xdgState, 'opencode', 'service.json')).json();
+      expect(registration.version).toBe(OPENCODE_VERSION);
+      expect(registration.pid).toBeGreaterThan(1);
       expect(testEnvironment.model.otherRequests()).toEqual([]);
 
       expect(await readFile(join(paths.config), 'utf8')).toContain('garcon-fake');
@@ -303,12 +304,12 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
       expect(native.agentSessionId.length).toBeGreaterThan(0);
       expect(native.artificialPath).toBe(`!opencode:${native.agentSessionId}`);
       const rows = readOpenCodeSessionRows(native);
-      expect(rows.messages.some((message) => message.data.role === 'user')).toBe(true);
+      expect(rows.messages.some((message) => message.data.type === 'user')).toBe(true);
       testEnvironment.model.assertSettled();
     }, withScriptedOpenCode());
   }, 120_000);
 
-  test('uses a provider-owned ordered user ID and exact Garcon prompt part ID', async () => {
+  test('stores the caller-supplied prompt ID before the generated assistant step', async () => {
     const testEnvironment = requireEnvironment();
     const prompt = marker('ORDERED_PROMPT');
     testEnvironment.model.scriptTurn([chatCompletionsText(marker('ORDERED_REPLY'))]);
@@ -331,15 +332,13 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
 
       const native = await openCodeNativeSession(fixture, chatId);
       const rows = readOpenCodeSessionRows(native);
-      const user = rows.messages.find((row) => row.data.role === 'user');
-      const assistant = rows.messages.find((row) => row.data.role === 'assistant');
-      const promptPart = rows.parts.find((row) => row.data.text === prompt);
-
-      expect(user?.id).toMatch(/^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
-      expect(promptPart?.id).toMatch(/^prt_[0-9a-f]{32}$/);
-      expect(promptPart?.message_id).toBe(user?.id);
-      expect(assistant?.data.parentID).toBe(user?.id);
-      expect(assistant!.id > user!.id).toBe(true);
+      const user = rows.messages.find((row) => row.data.type === 'user');
+      const assistant = rows.messages.find((row) => row.data.type === 'assistant');
+      if (!user || !assistant) throw new Error('Missing native turn');
+      expect(user.id).toMatch(/^msg_[0-9a-f]{32}$/);
+      expect(user?.data.text).toBe(prompt);
+      expect(assistant?.id).toMatch(/^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
+      expect(rows.messages.map(row => row.id).slice(0, 2)).toEqual([user.id, assistant.id]);
       expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(1);
       testEnvironment.model.assertSettled();
     }, withScriptedOpenCode());
@@ -350,7 +349,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
     const toolMarker = marker('TOOL_OUTPUT');
     const reply = marker('TOOL_TURN_REPLY');
     const command = `printf %s ${toolMarker}`;
-    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_tool_turn', 'bash', {
+    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_tool_turn', 'shell', {
       command,
     })]);
     testEnvironment.model.scriptTurn([chatCompletionsText(reply)]);
@@ -399,14 +398,13 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
     const childReply = marker('SESSION_HEADER_CHILD_REPLY');
     const finalReply = marker('SESSION_HEADER_FINAL_REPLY');
     testEnvironment.model.scriptTurn([
-      chatCompletionsToolUse('call_session_header_task', 'task', {
-        subagent_type: 'general',
+      chatCompletionsToolUse('call_session_header_task', 'subagent', {
+        agent: 'general',
         description: 'Return fixture marker',
-        prompt: `Reply exactly ${childReply}`,
+        prompt: 'Reply with the child marker.',
       }),
     ]);
-    testEnvironment.model.scriptTurn([chatCompletionsText(childReply)]);
-    testEnvironment.model.scriptTurn([chatCompletionsText(finalReply)]);
+    scriptChildReport(testEnvironment, childReply, finalReply);
 
     await withIntegrationFixture('opencode-scripted-session-headers', async (fixture) => {
       const chatId = fixture.newChatId();
@@ -427,14 +425,15 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
 
       const native = await openCodeNativeSession(fixture, chatId);
       const requests = testEnvironment.model.requestsSince(requestCursor);
-      expect(requests).toHaveLength(3);
-      expect(requests[0]?.sessionIdHeader).toBe(native.agentSessionId);
-      expect(requests[0]?.parentSessionIdHeader).toBeNull();
-      expect(requests[1]?.sessionIdHeader).toBeTruthy();
-      expect(requests[1]?.sessionIdHeader).not.toBe(native.agentSessionId);
-      expect(requests[1]?.parentSessionIdHeader).toBe(native.agentSessionId);
-      expect(requests[2]?.sessionIdHeader).toBe(native.agentSessionId);
-      expect(requests[2]?.parentSessionIdHeader).toBeNull();
+      expect(requests).toHaveLength(4);
+      const roots = requests.filter((request) => !request.parentSessionIdHeader);
+      expect(roots.map((request) => request.sessionIdHeader)).toEqual(Array(3).fill(native.agentSessionId));
+      const child = requests.find((request) => request.parentSessionIdHeader);
+      expect(child?.sessionIdHeader).toBeTruthy();
+      expect(child?.sessionIdHeader).not.toBe(native.agentSessionId);
+      expect(child?.parentSessionIdHeader).toBe(native.agentSessionId);
+      expect(roots[2]?.lastUserText).toContain(childReply);
+      expect(JSON.stringify((await fixture.client.getMessages(chatId)).messages)).not.toContain(childReply);
       testEnvironment.model.assertSettled();
     }, withScriptedOpenCode());
   }, 120_000);
@@ -450,7 +449,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
     const reply = marker('SESSION_IDENTITY_REPLY');
     const outputFileName = 'opencode-session-identity.txt';
     const command = `printf '%s\\n%s\\n' "$OPENCODE_SESSION_ID" "$GARCON_TEST_USER_PLUGIN" > ${outputFileName}`;
-    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_session_identity', 'bash', {
+    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_session_identity', 'shell', {
       command,
     })]);
     testEnvironment.model.scriptTurn([chatCompletionsText(reply)]);
@@ -494,7 +493,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
     const subagentReply = marker('TASK_REPLY');
     const finalReply = marker('BUILTIN_MATRIX_REPLY');
     const webServer = Bun.serve({
-      hostname: '127.0.0.1',
+      hostname: '0.0.0.0',
       port: 0,
       fetch: () => new Response(webMarker, {
         headers: { 'content-type': 'text/plain' },
@@ -521,46 +520,39 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
 
         for (const block of [
           chatCompletionsToolUse('call_builtin_write', 'write', {
-            filePath,
+            path: filePath,
             content: 'initial\n',
           }),
-          chatCompletionsToolUse('call_builtin_read', 'read', { filePath }),
+          chatCompletionsToolUse('call_builtin_read', 'read', { path: filePath }),
           chatCompletionsToolUse('call_builtin_edit', 'edit', {
-            filePath,
+            path: filePath,
             oldString: 'initial',
             newString: 'updated',
           }),
           chatCompletionsToolUse('call_builtin_glob', 'glob', {
             pattern: '**/opencode-tool-inventory.txt',
-            path: fixture.dirs.project,
+            path: '.',
           }),
           chatCompletionsToolUse('call_builtin_grep', 'grep', {
             pattern: 'updated',
-            path: fixture.dirs.project,
+            path: '.',
             include: '*.txt',
           }),
-          chatCompletionsToolUse('call_builtin_todo', 'todowrite', {
-            todos: [{
-              content: 'Verify built-in tools',
-              status: 'completed',
-              priority: 'high',
-            }],
-          }),
+          chatCompletionsToolUse('call_builtin_exec', 'execute', { code: 'return 2 + 2' }),
           chatCompletionsToolUse('call_builtin_skill', 'skill', { name: 'inventory' }),
           chatCompletionsToolUse('call_builtin_webfetch', 'webfetch', {
             url: `http://127.0.0.1:${webServer.port}/fixture`,
             format: 'text',
           }),
-          chatCompletionsToolUse('call_builtin_task', 'task', {
-            subagent_type: 'general',
+          chatCompletionsToolUse('call_builtin_task', 'subagent', {
+            agent: 'general',
             description: 'Return fixture marker',
             prompt: `Reply exactly ${subagentReply}`,
           }),
         ]) {
           testEnvironment.model.scriptTurn([block]);
         }
-        testEnvironment.model.scriptTurn([chatCompletionsText(subagentReply)]);
-        testEnvironment.model.scriptTurn([chatCompletionsText(finalReply)]);
+        scriptChildReport(testEnvironment, subagentReply, finalReply);
 
         const chatId = fixture.newChatId();
         const cursor = fixture.client.markEvents();
@@ -585,7 +577,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
           'edit-tool-use',
           'glob-tool-use',
           'grep-tool-use',
-          'todo-write-tool-use',
+          'exec-tool-use',
           'external-tool-use',
           'web-fetch-tool-use',
           'task-tool-use',
@@ -954,4 +946,21 @@ function modelToolNames(body: Record<string, unknown>): string[] {
 
 function marker(label: string): string {
   return `SCRIPTED_OPENCODE_${label}_${crypto.randomUUID().replaceAll('-', '')}`;
+}
+
+function scriptChildReport(environment: ScriptedOpenCodeTestEnvironment, childReply: string, finalReply: string) {
+  const parent = Promise.withResolvers<void>();
+  for (let i = 0; i < 3; i++) {
+    environment.model.scriptTurn(async (request) => {
+      if (request.parentSessionIdHeader) {
+        await parent.promise;
+        return [chatCompletionsText(childReply)];
+      }
+      if (request.lastUserText?.includes(childReply) && request.lastUserText.includes('<background-result')) {
+        return [chatCompletionsText(finalReply)];
+      }
+      parent.resolve();
+      return [chatCompletionsText('Waiting for the child report')];
+    });
+  }
 }

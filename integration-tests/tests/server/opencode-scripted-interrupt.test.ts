@@ -32,6 +32,7 @@ import {
   openCodeNativeSession,
   readOpenCodeSessionRows,
   readExecutionSupervisorStates,
+  nativeServiceHeaders,
   scriptedOpenCodeRunRequest,
   scriptedOpenCodeStartRequest,
   startScriptedOpenCodeTestEnvironment,
@@ -113,7 +114,7 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
       expect((await fixture.client.getMessages(chatId)).resendCandidates.map(({ content }) => content))
         .toEqual([stoppedPrompt]);
 
-      await waitForAbortedAssistant(fixture, chatId);
+      await waitForNativeInterrupt(fixture, chatId);
       await waitForModelRequestAbort(heldRequest);
       held.release();
 
@@ -165,7 +166,7 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
       'wait "$child"',
       'touch stop-completed.marker',
     ].join('; ');
-    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_stopped_tool', 'bash', {
+    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_stopped_tool', 'shell', {
       command,
     })]);
     testEnvironment.model.scriptTurn([chatCompletionsText(stoppedReply)]);
@@ -215,7 +216,7 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
         chatId,
         active.turnId,
       );
-      await waitForAbortedAssistant(fixture, chatId);
+      await waitForNativeInterrupt(fixture, chatId);
       await waitForProcessesExit(processIdentities);
       await fixture.client.waitForEvent(
         (event): event is ChatMessagesMessage =>
@@ -237,11 +238,9 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
       const native = await openCodeNativeSession(fixture, chatId);
       const rows = readOpenCodeSessionRows(native);
       const toolPart = rows.parts.find((row) => row.data.type === 'tool');
-      expect(toolPart?.data.tool).toBe('bash');
+      expect(toolPart?.data.name).toBe('shell');
       expect(JSON.stringify(toolPart?.data.state)).toContain(command.slice(0, 24));
-      const abortedAssistant = rows.messages.find((row) => row.data.role === 'assistant');
-      expect((abortedAssistant?.data.error as { name?: string } | undefined)?.name)
-        .toBe('MessageAbortedError');
+      expect(rows.messages.at(-1)?.data).toMatchObject({ type: 'idle', outcome: 'interrupted' });
 
       const previousSupervisors = await readExecutionSupervisorStates(fixture);
       expect(previousSupervisors).toHaveLength(1);
@@ -289,7 +288,7 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
       'wait "$child"',
       'touch crash-completed.marker',
     ].join('; ');
-    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_crash_tool', 'bash', {
+    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_crash_tool', 'shell', {
       command,
     })]);
 
@@ -328,13 +327,21 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
 
       testEnvironment.model.reset();
       const recoveryReply = marker('CRASH_TOOL_RECOVERY_REPLY');
-      testEnvironment.model.scriptTurn([chatCompletionsText(recoveryReply)]);
+      const recoveryPrompt = marker('CRASH_TOOL_RECOVERY_PROMPT');
+      const recovered = Promise.withResolvers<void>();
+      for (let i = 0; i < 2; i++) {
+        testEnvironment.model.scriptTurn((request) => {
+          if (request.lastUserText === recoveryPrompt) return [chatCompletionsText(recoveryReply)];
+          if (request.lastUserText?.includes('server restarted')) recovered.resolve();
+          return [chatCompletionsText('Native tool recovery')];
+        });
+      }
       const recoveryChatId = fixture.newChatId();
       const recoveryCursor = fixture.client.markEvents();
       const recovery = await fixture.client.startChat(scriptedOpenCodeStartRequest({
         chatId: recoveryChatId,
         projectPath: fixture.dirs.project,
-        command: marker('CRASH_TOOL_RECOVERY_PROMPT'),
+        command: recoveryPrompt,
       }));
       await waitForVisibleResponse({
         fixture,
@@ -343,6 +350,7 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
         marker: recoveryReply,
         afterIndex: recoveryCursor,
       });
+      await recovered.promise;
       testEnvironment.model.assertSettled();
     }, withScriptedOpenCode());
   }, 120_000);
@@ -455,8 +463,8 @@ function expectAbortedToolRows(
     (message) => message.toolId === tools[0]?.toolId,
   );
   expect(results).toHaveLength(1);
-  expect(results[0]?.isError).toBe(false);
-  expect(JSON.stringify(results[0]?.content)).toContain('User aborted the command');
+  expect(results[0]?.isError).toBe(true);
+  expect(JSON.stringify(results[0]?.content)).toContain('Command interrupted by the user');
 }
 
 function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
@@ -482,18 +490,19 @@ async function abortOpenCodeSessionOutOfBand(
     throw new Error('Expected one running proxied OpenCode supervisor with a backend URL.');
   }
   const endpoint = new URL(
-    `/session/${encodeURIComponent(agentSessionId)}/abort`,
+    `/api/session/${encodeURIComponent(agentSessionId)}/interrupt`,
     supervisors[0].backendUrl,
   );
-  endpoint.searchParams.set('directory', fixture.dirs.project);
+
   const response = await fetch(endpoint, {
     method: 'POST',
+    headers: await nativeServiceHeaders(fixture),
     signal: AbortSignal.timeout(LIVE_TURN_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error(`OpenCode native abort failed with HTTP ${response.status}.`);
   }
-  if (await response.json() !== true) {
+  if ((await response.json() as { interrupted: boolean }).interrupted !== true) {
     throw new Error('OpenCode native abort was not acknowledged.');
   }
 }
@@ -533,7 +542,7 @@ function expectOpenCodeStoppedTurnEventOrder(
   }));
 }
 
-async function waitForAbortedAssistant(
+async function waitForNativeInterrupt(
   fixture: IntegrationFixture,
   chatId: string,
 ): Promise<void> {
@@ -541,15 +550,10 @@ async function waitForAbortedAssistant(
   const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
   while (Date.now() < deadline) {
     const rows = readOpenCodeSessionRows(native);
-    const assistant = rows.messages.find((row) => row.data.role === 'assistant');
-    const error = assistant?.data.error;
-    if (error !== null && typeof error === 'object'
-      && (error as Record<string, unknown>).name === 'MessageAbortedError') {
-      return;
-    }
+    if (rows.messages.at(-1)?.data.outcome === 'interrupted') return;
     await Bun.sleep(25);
   }
-  throw new Error('OpenCode never settled the aborted assistant message.');
+  throw new Error('OpenCode never recorded the interrupted terminal.');
 }
 
 async function waitForModelRequestAbort(request: RecordedChatCompletionsRequest): Promise<void> {

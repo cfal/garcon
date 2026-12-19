@@ -229,11 +229,11 @@ export class OpenCodeTransportController {
     return (await this.#observations())?.requests ?? [];
   }
 
-  async waitForRequest(method: string, pathPrefix: string): Promise<OpenCodeRequestObservation> {
+  async waitForRequest(method: string, pathPrefix: string, index = 0): Promise<OpenCodeRequestObservation> {
     return this.#waitForObservation(
-      (observations) => observations.requests.find(
+      (observations) => observations.requests.filter(
         (request) => request.method === method && request.path.startsWith(pathPrefix),
-      ),
+      )[index],
       `${method} request below ${pathPrefix} was never observed`,
       DEFAULT_TIMEOUT_MS,
     );

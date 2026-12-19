@@ -46,7 +46,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode steering', () =
     const steerReply = marker('TOOL_STEER_REPLY');
     const requestCursor = testEnvironment.model.markRequests();
     const held = testEnvironment.model.scriptHeldTurn([
-      chatCompletionsToolUse('call_oc_steer', 'bash', { command: `printf %s ${toolOutput}` }),
+      chatCompletionsToolUse('call_oc_steer', 'shell', { command: `printf %s ${toolOutput}` }),
     ]);
     testEnvironment.model.scriptTurn([chatCompletionsText(steerReply)]);
 
@@ -123,7 +123,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode steering', () =
     const receivedReply = marker('CHAT_ID_RECEIVED');
     testEnvironment.model.scriptTurn(() => [
       chatCompletionsText(`<garcon-get-chat-id />${marker('CHAT_ID_REQUEST')}`),
-      chatCompletionsToolUse('call_oc_chat_id', 'bash', {
+      chatCompletionsToolUse('call_oc_chat_id', 'shell', {
         command: `while [ ! -f "${releasePath}" ]; do sleep 0.05; done`,
       }),
     ]);

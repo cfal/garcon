@@ -6,6 +6,8 @@ import {
 	getToolDisplayLabel,
 } from '$lib/chat/tools/tool-display-registry.js';
 import {
+	OpenCodeWaitToolUseMessage,
+	OpenCodeCancelToolUseMessage,
 	AskUserQuestionToolUseMessage,
 	ApplyPatchToolUseMessage,
 	AmpFinderToolUseMessage,
@@ -34,6 +36,8 @@ describe('TOOL_DISPLAY_REGISTRY', () => {
 			'claude-tool-search-tool-use',
 			'claude-monitor-tool-use',
 			'exec-tool-use',
+			'opencode-wait-tool-use',
+			'opencode-cancel-tool-use',
 			'wait-tool-use',
 			'read-tool-use',
 			'list-tool-use',
@@ -82,6 +86,15 @@ describe('TOOL_DISPLAY_REGISTRY', () => {
 		expect(input.getValue?.({ action: 'send_input', taskId: 'job', input: 'ok\n' })).toBe('job\nInput: "ok\\n"');
 		expect(result?.getContentProps?.({ content: {} })?.content).toBe('');
 		expect(result?.getContentProps?.({ content: { raw: 'Task is running' } })?.content).toBe('Task is running');
+	});
+
+	it('shows OpenCode background controls by type', () => {
+		const wait = new OpenCodeWaitToolUseMessage('', 'wait');
+		const cancel = new OpenCodeCancelToolUseMessage('', 'cancel', ['job-a', 'job-b']);
+		expect(getToolDisplayLabel(wait)).toBe('Wait');
+		expect(getToolDisplayLabel(cancel)).toBe('Cancel');
+		expect(TOOL_DISPLAY_REGISTRY[cancel.type].input.getValue?.(getToolDisplayDetails(cancel)))
+			.toBe('job-a, job-b');
 	});
 
 	it('uses canonical type keys for core tools', () => {

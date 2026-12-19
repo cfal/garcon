@@ -114,7 +114,7 @@ for (const driverFactory of sacsScriptedDriverFactories) {
         const steeredReply = marker(activeDriver.id, 'STEER_SECOND_REPLY');
 
         await withIntegrationFixture(`${activeDriver.id}-sacs-steer-order`, async (fixture) => {
-          const held = activeDriver.holdAssistant(fixture, firstReply);
+          const held = activeDriver.holdInterruptibleAssistant(fixture, firstReply);
           activeDriver.scriptAssistant(fixture, steeredReply);
           try {
             const chatId = fixture.newChatId();

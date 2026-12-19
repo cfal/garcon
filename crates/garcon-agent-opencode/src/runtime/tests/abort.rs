@@ -28,7 +28,7 @@ async fn check_stream_body_failure(fault: BodyFault, expected: &str) {
             let (url, release, server) = serve_held_chunked_body(
                 "200 OK",
                 "text/event-stream",
-                "data: {\"payload\":{\"type\":\"server.connected\"}}\n\n",
+                "data: {\"id\":\"evt_first\",\"type\":\"server.connected\",\"data\":{\"stream\":\"test\"}}\n\n",
                 fault,
             )
             .await;

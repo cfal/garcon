@@ -502,7 +502,11 @@ impl OpenCodeRuntime {
             data.deferred_terminal = None;
             data.last_activity_at = runtime.now();
         }
-        runtime.routes.retire_turn(turn);
+        if turn.borrow().provider_prompt_request_completed
+            || turn.borrow().provider_message_id.is_none()
+        {
+            runtime.routes.retire_turn(turn);
+        }
         runtime.decisions.cancel_for_session(id, "aborted");
         let operation = turn.borrow().operation.clone();
         runtime.publish_finished(id, &operation, None);

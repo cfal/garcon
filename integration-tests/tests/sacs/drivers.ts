@@ -1,6 +1,7 @@
 import { access, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Database } from 'bun:sqlite';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import {
   chatCompletionsText,
   chatCompletionsToolUse,
@@ -179,10 +180,10 @@ const openCodeForkingFacet: SacsNativeForkingFacet = {
       const markerPattern = `%${marker}%`;
       const messageIds = new Set<string>([
         ...(database.query(
-          'SELECT DISTINCT message_id AS id FROM part WHERE session_id = ? AND data LIKE ?',
+          'SELECT DISTINCT message_id AS id FROM session_part WHERE session_id = ? AND data LIKE ?',
         ).all(sessionId, markerPattern) as Array<{ id: string }>).map((row) => row.id),
         ...(database.query(
-          'SELECT id FROM message WHERE session_id = ? AND data LIKE ?',
+          'SELECT id FROM session_message WHERE session_id = ? AND data LIKE ?',
         ).all(sessionId, markerPattern) as Array<{ id: string }>).map((row) => row.id),
       ]);
       if (messageIds.size === 0) {
@@ -190,8 +191,8 @@ const openCodeForkingFacet: SacsNativeForkingFacet = {
       }
       database.transaction(() => {
         for (const messageId of messageIds) {
-          database.query('DELETE FROM part WHERE message_id = ?').run(messageId);
-          database.query('DELETE FROM message WHERE id = ?').run(messageId);
+          database.query('DELETE FROM session_part WHERE message_id = ?').run(messageId);
+          database.query('DELETE FROM session_message WHERE id = ?').run(messageId);
         }
       })();
     } finally {
@@ -255,12 +256,12 @@ async function prepareOpenCodeHistorySource(
       const database = new Database(path, { strict: true });
       try {
         originalMessage = database.query(`
-          SELECT id, data FROM message WHERE session_id = ? ORDER BY id LIMIT 1
+          SELECT id, data FROM session_message WHERE session_id = ? ORDER BY seq LIMIT 1
         `).get(sessionId) as { id: string; data: string } | null;
         if (!originalMessage) {
           throw new Error(`SACS OpenCode session ${sessionId} has no messages to corrupt.`);
         }
-        database.query('UPDATE message SET data = ? WHERE id = ?')
+        database.query('UPDATE session_message SET data = ? WHERE id = ?')
           .run('{}', originalMessage.id);
       } finally {
         database.close();
@@ -270,8 +271,8 @@ async function prepareOpenCodeHistorySource(
       const database = new Database(path, { strict: true });
       try {
         database.transaction(() => {
-          database.query('DELETE FROM part WHERE session_id = ?').run(sessionId);
-          database.query('DELETE FROM message WHERE session_id = ?').run(sessionId);
+          database.query('DELETE FROM session_part WHERE session_id = ?').run(sessionId);
+          database.query('DELETE FROM session_message WHERE session_id = ?').run(sessionId);
         })();
       } finally {
         database.close();
@@ -303,7 +304,7 @@ async function prepareOpenCodeHistorySource(
       }
       const database = new Database(path, { strict: true });
       try {
-        database.query('UPDATE message SET data = ? WHERE id = ?')
+        database.query('UPDATE session_message SET data = ? WHERE id = ?')
           .run(originalMessage.data, originalMessage.id);
       } finally {
         database.close();
@@ -313,18 +314,18 @@ async function prepareOpenCodeHistorySource(
       const database = new Database(path, { strict: true });
       try {
         removedTables = [
-          { table: 'session', column: 'id' },
-          { table: 'message', column: 'session_id' },
-          { table: 'part', column: 'session_id' },
+          { table: 'session_v2', column: 'id' },
+          { table: 'session_message', column: 'session_id' },
+          { table: 'session_part', column: 'session_id' },
         ].map(({ table, column }) => ({
           table,
           rows: database.query(`SELECT * FROM ${table} WHERE ${column} = ?`)
             .all(sessionId) as OpenCodeStoredRow[],
         }));
         database.transaction(() => {
-          database.query('DELETE FROM part WHERE session_id = ?').run(sessionId);
-          database.query('DELETE FROM message WHERE session_id = ?').run(sessionId);
-          database.query('DELETE FROM session WHERE id = ?').run(sessionId);
+          database.query('DELETE FROM session_part WHERE session_id = ?').run(sessionId);
+          database.query('DELETE FROM session_message WHERE session_id = ?').run(sessionId);
+          database.query('DELETE FROM session_v2 WHERE id = ?').run(sessionId);
         })();
       } finally {
         database.close();
@@ -616,9 +617,24 @@ const openCodeDriver: SacsDriverFactory = {
       holdAssistant: (_fixture, content) => heldTurn(environment.model.scriptHeldTurn([
         chatCompletionsText(content),
       ])),
-      holdInterruptibleAssistant: (_fixture, content) => heldTurn(
-        environment.model.scriptHeldTurn([chatCompletionsText(content)]),
-      ),
+      holdInterruptibleAssistant: (fixture, content) => {
+        const toolId = `sacs-opencode-ready-${crypto.randomUUID()}`;
+        const afterIndex = fixture.client.markEvents();
+        environment.model.scriptTurn([chatCompletionsToolUse(toolId, 'shell', {
+          command: "printf 'sacs opencode ready'",
+        })]);
+        const held = environment.model.scriptHeldTurn([chatCompletionsText(content)]);
+        return heldTurn({
+          requested: held.requested.then(() => fixture.client.waitForEvent(
+            (event): event is ChatMessagesMessage => event.type === 'chat-messages'
+              && event.messages.some(({ message }) =>
+                message.type === 'bash-tool-use' && message.toolId === toolId),
+            'OpenCode prompt delivered',
+            { afterIndex },
+          )),
+          release: () => held.release(),
+        });
+      },
       scriptAssistant: (_fixture, content) => environment.model.scriptTurn([
         chatCompletionsText(content),
       ]),

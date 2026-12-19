@@ -191,7 +191,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode fork matrix', (
       expect(assistantContents(reforkSeed.messages)).toEqual([reply]);
 
       testEnvironment.model.scriptTurn((request) => {
-        expect(request.userTexts).toEqual([prompt, reforkPrompt]);
+        expect(request.userTexts).toEqual([prompt, expect.stringMatching(/^<fork-notice>[\s\S]*<\/fork-notice>$/), reforkPrompt]);
         return [chatCompletionsText(reforkReply)];
       });
       const reforkCursor = fixture.client.markEvents();

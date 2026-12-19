@@ -6,7 +6,7 @@ use garcon_agents_common::shared::{
 };
 use garcon_contract::chat_message_coercion::{
     AskUserQuestionOption, AskUserQuestionPrompt, as_allowed_prompts, as_optional_changes,
-    as_record,
+    as_record, as_string_array,
 };
 use garcon_contract::chat_types::ToolUseChatMessage as Message;
 use garcon_js::{OptionalNullable, json::Opaque};
@@ -15,6 +15,11 @@ use serde_json::{Map, Value};
 pub(crate) const OPENCODE_BUILTIN_TOOL_IDS: &[&str] = &[
     "invalid",
     "question",
+    "shell",
+    "subagent",
+    "patch",
+    "wait",
+    "cancel",
     "bash",
     "read",
     "glob",
@@ -129,11 +134,17 @@ fn known_tool(ts: &str, tool_id: &str, key: &str, input: &Map<String, Value>) ->
     let first_string = |keys: &[&str]| coalesce(keys).as_str().map(str::to_owned);
     let tool_id = tool_id.to_owned();
     Some(match key {
-        "bash" | "shellcommand" | "execcommand" => Message::Bash {
+        "bash" | "shell" | "shellcommand" | "execcommand" => Message::Bash {
             timestamp,
             tool_id,
             command: string("command")?,
             description: string("description"),
+        },
+        "wait" => Message::OpenCodeWait { timestamp, tool_id },
+        "cancel" => Message::OpenCodeCancel {
+            timestamp,
+            tool_id,
+            ids: as_string_array(prop("ids"))?,
         },
         "read" => Message::Read {
             timestamp,
@@ -146,7 +157,7 @@ fn known_tool(ts: &str, tool_id: &str, key: &str, input: &Map<String, Value>) ->
         "edit" => Message::Edit {
             timestamp,
             tool_id,
-            file_path: first_string(&["file_path", "filePath"]),
+            file_path: first_string(&["file_path", "filePath", "path"]),
             old_string: first_string(&["old_string", "oldString"]),
             new_string: first_string(&["new_string", "newString"]),
             changes: as_optional_changes(prop("changes")),
@@ -154,10 +165,10 @@ fn known_tool(ts: &str, tool_id: &str, key: &str, input: &Map<String, Value>) ->
         "write" => Message::Write {
             timestamp,
             tool_id,
-            file_path: first_string(&["file_path", "filePath"])?,
+            file_path: first_string(&["file_path", "filePath", "path"])?,
             content: string("content"),
         },
-        "applypatch" => Message::ApplyPatch {
+        "applypatch" | "patch" => Message::ApplyPatch {
             timestamp,
             tool_id,
             file_path: None,
@@ -194,14 +205,14 @@ fn known_tool(ts: &str, tool_id: &str, key: &str, input: &Map<String, Value>) ->
             todos: normalize_todo_items(coalesce(&["todos", "items"])),
         },
         "todoread" => Message::TodoRead { timestamp, tool_id },
-        "task" => Message::Task {
+        "task" | "subagent" => Message::Task {
             timestamp,
             tool_id,
-            subagent_type: first_string(&["subagent_type", "subagentType"]),
+            subagent_type: first_string(&["subagent_type", "subagentType", "agent"]),
             description: string("description"),
             prompt: string("prompt"),
             model: string("model"),
-            resume: first_string(&["task_id", "taskId", "resume"]),
+            resume: first_string(&["task_id", "taskId", "resume", "sessionID"]),
         },
         "updateplan" => Message::UpdatePlan {
             timestamp,

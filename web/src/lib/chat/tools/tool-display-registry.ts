@@ -44,6 +44,8 @@ function asFiniteNumber(value: unknown): number | undefined {
 const DISPLAY_NAME_BY_TYPE: Record<string, string> = {
 	'bash-tool-use': 'Bash',
 	'exec-tool-use': 'Exec',
+	'opencode-wait-tool-use': 'Wait',
+	'opencode-cancel-tool-use': 'Cancel',
 	'wait-tool-use': 'Wait',
 	'read-tool-use': 'Read',
 	'list-tool-use': 'List',
@@ -218,6 +220,24 @@ export const TOOL_DISPLAY_REGISTRY: ToolDisplayRegistry = {
 		},
 		result: {
 			mode: 'special',
+		},
+	},
+
+	'opencode-wait-tool-use': {
+		input: {
+			mode: 'inline',
+			label: 'Wait',
+			getValue: () => 'Background work',
+			action: 'none',
+		},
+	},
+
+	'opencode-cancel-tool-use': {
+		input: {
+			mode: 'inline',
+			label: 'Cancel',
+			getValue: (input) => Array.isArray(input.ids) ? input.ids.join(', ') : '',
+			action: 'none',
 		},
 	},
 

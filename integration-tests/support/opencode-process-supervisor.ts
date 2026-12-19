@@ -4,7 +4,7 @@ import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { probeTranscriptLedger, type ProbedTranscriptRow } from './transcript-ledger-probe.js';
 
-export const PINNED_OPENCODE_VERSION = '1.19.6';
+export const PINNED_OPENCODE_VERSION = '2.6.4';
 export const OPENCODE_GLOBAL_EVENT_CAPTURE = 'global-event.jsonl';
 const PROVIDER_OWNER_ENV = 'GARCON_TEST_OPENCODE_OWNER_GENERATION';
 
@@ -227,7 +227,7 @@ export async function verifyPinnedBinaryVersion(input: {
   const [stdout, stderr, exitCode] = await Promise.race([completion, timedOut]).finally(() => {
     if (timeout) clearTimeout(timeout);
   });
-  const version = stdout.trim();
+  const version = stdout.trim().replace(/^opencode v/, '');
   if (exitCode !== 0 || version !== expected) {
     throw new Error(
       `Pinned OpenCode binary reported "${version}" (exit ${exitCode}), expected "${expected}".`
@@ -358,17 +358,49 @@ function signalProcessIdentity(identity: OpenCodeProcessIdentity, signal: NodeJS
   }
 }
 
-function parseServeArguments(argv: string[]): { hostname: string; port: number } {
-  let hostname = '127.0.0.1';
-  let port = 0;
-  for (const argument of argv) {
-    if (argument.startsWith('--hostname=')) hostname = argument.slice('--hostname='.length);
-    if (argument.startsWith('--port=')) port = Number(argument.slice('--port='.length));
+interface FixtureRegistration {
+  id: string;
+  pid: number;
+  url: string;
+  version: string;
+  password: string;
+}
+
+async function runServiceCommand(args: string[], binary: string, root: string): Promise<number> {
+  const command = args.join(' ');
+  const directory = join(root, 'client');
+  if (command === 'debug paths state') {
+    console.log(directory);
+    return 0;
   }
-  if (!Number.isInteger(port) || port < 0) {
-    throw new Error(`Supervisor could not parse the requested port from: ${argv.join(' ')}`);
+  if (command !== 'service start') {
+    return Bun.spawn([binary, ...args], {
+      env: buildOpenCodeProviderEnvironment(process.env),
+      stdin: 'ignore', stdout: 'inherit', stderr: 'inherit',
+    }).exited;
   }
-  return { hostname, port };
+
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const file = join(directory, 'service.json');
+  const previous = await readJsonFile<FixtureRegistration>(file);
+  if (previous && linuxProcessStartTimeTicks(previous.pid)) {
+    console.log(previous.url);
+    return 0;
+  }
+  const worker = Bun.spawn([process.execPath, import.meta.path, 'fixture-service', String(process.ppid)], {
+    detached: true, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore',
+  });
+  worker.unref();
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline && worker.exitCode === null) {
+    const current = await readJsonFile<FixtureRegistration>(file);
+    if (current && current.id !== previous?.id) {
+      console.log(current.url);
+      return 0;
+    }
+    await Bun.sleep(10);
+  }
+  throw new Error('Disposable OpenCode service did not register.');
 }
 
 async function waitForProviderStartGate(
@@ -388,7 +420,8 @@ async function waitForProviderStartGate(
 }
 
 export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<number> {
-  const parentPid = process.ppid;
+  const worker = argv[0] === 'fixture-service';
+  const parentPid = worker ? Number(argv[1]) : process.ppid;
   const parentStartTimeTicks = linuxProcessStartTimeTicks(parentPid);
   const binary = process.env.GARCON_TEST_OPENCODE_REAL_BINARY;
   const processStateDir = process.env.GARCON_TEST_OPENCODE_PROCESS_STATE;
@@ -401,6 +434,7 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
     );
     return 2;
   }
+  if (!worker && argv.length) return runServiceCommand(argv, binary, processStateDir);
   const mode: OpenCodeProcessState['mode'] = proxyDir ? 'proxy' : 'direct';
   const generationId = crypto.randomUUID();
   const childEnv = buildOpenCodeProviderEnvironment(process.env);
@@ -496,7 +530,7 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
 
   parentWatcher = setInterval(() => {
     if (
-      process.ppid !== parentPid
+      (!worker && process.ppid !== parentPid)
       || !processIdentityAlive(parentPid, parentStartTimeTicks)
     ) {
       shutdown('parent-exited');
@@ -526,7 +560,7 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
     await writeState();
     if (
       stopping
-      || process.ppid !== parentPid
+      || (!worker && process.ppid !== parentPid)
       || !processIdentityAlive(parentPid, parentStartTimeTicks)
     ) {
       shutdown('parent-exited');
@@ -567,65 +601,36 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
       throw new Error('OpenCode supervisor could not establish the provider process group.');
     };
 
-    if (mode === 'direct') {
-      await waitForProviderStartGate(
-        process.env.GARCON_TEST_OPENCODE_START_GATE,
-        () => stopping,
-      );
-      if (stopping) {
-        await shutdownPromise;
-        return exitCode;
-      }
-      await registerProvider(Bun.spawn([setsidBinary, binary, ...argv], {
-        env: childEnv,
-        stdin: 'ignore',
-        stdout: 'inherit',
-        stderr: 'inherit',
-      }));
-      await writeState();
-    } else {
-      const serve = parseServeArguments(argv);
-      await waitForProviderStartGate(
-        process.env.GARCON_TEST_OPENCODE_START_GATE,
-        () => stopping,
-      );
-      if (stopping) {
-        await shutdownPromise;
-        return exitCode;
-      }
-      const backend = Bun.spawn([
-        setsidBinary,
-        binary,
-        'serve',
-        `--hostname=${serve.hostname}`,
-        '--port=0',
-      ], {
-        env: childEnv,
-        stdin: 'ignore',
-        stdout: 'pipe',
-        stderr: 'inherit',
-      });
-      await registerProvider(backend);
-      await writeState();
-      if (stopping) {
-        await shutdownPromise;
-        return exitCode;
-      }
-      const backendUrl = await waitForBackendReady(backend);
-      if (stopping) {
-        await shutdownPromise;
-        return exitCode;
-      }
-      state.backendUrl = backendUrl;
-      await writeState();
-      if (stopping) {
-        await shutdownPromise;
-        return exitCode;
-      }
+    await waitForProviderStartGate(
+      process.env.GARCON_TEST_OPENCODE_START_GATE,
+      () => stopping,
+    );
+    if (stopping) {
+      await shutdownPromise;
+      return exitCode;
+    }
+    const backend = Bun.spawn([
+      setsidBinary, binary, 'serve', '--service', '--hostname=0.0.0.0', '--port=0',
+    ], {
+      env: childEnv,
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'inherit',
+    });
+    await registerProvider(backend);
+    await writeState();
+    const backendUrl = (await waitForBackendReady(backend)).replace('0.0.0.0', '127.0.0.1');
+    if (stopping) {
+      await shutdownPromise;
+      return exitCode;
+    }
+    state.backendUrl = backendUrl;
+    await writeState();
+    let url = backendUrl;
+    if (proxyDir) {
+      const serve = { hostname: '0.0.0.0', port: 0 };
       frontend = startTransportProxy({
-        backendUrl,
-        listen: serve,
-        proxyDir: proxyDir!,
+        backendUrl, listen: serve, proxyDir,
         captureGlobalEvents: process.env.GARCON_TEST_OPENCODE_CAPTURE_GLOBAL_EVENTS === '1',
       });
       const listening = new Promise<void>((resolve, reject) => {
@@ -637,14 +642,16 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
         await shutdownPromise;
         return exitCode;
       }
-      const boundAddress = frontend!.address();
-      const boundPort = typeof boundAddress === 'object' && boundAddress
-        ? boundAddress.port
-        : serve.port;
-      process.stdout.write(
-        `opencode server listening on http://${serve.hostname}:${boundPort}\n`,
-      );
+      const address = frontend.address();
+      if (!address || typeof address !== 'object') throw new Error('Missing OpenCode proxy address.');
+      url = `http://127.0.0.1:${address.port}`;
     }
+    const file = join(childEnv.XDG_STATE_HOME, 'opencode', 'service.json');
+    const registration = await readJsonFile<FixtureRegistration>(file);
+    if (!registration || registration.pid !== backend.pid || registration.version !== PINNED_OPENCODE_VERSION) {
+      throw new Error('Unexpected OpenCode service registration.');
+    }
+    await writeJsonAtomic(join(processStateDir, 'client', 'service.json'), { ...registration, url });
   } catch (error) {
     if (!stopping) {
       shutdown('startup-failed');
@@ -683,7 +690,7 @@ export function waitForBackendReady(backend: BackendReadinessProcess): Promise<s
       const lines = pendingLine.split('\n');
       pendingLine = flush ? '' : lines.pop() ?? '';
       for (const line of lines) {
-        const match = /^opencode server listening on\s+(https?:\/\/[^\s]+)/.exec(line.trim());
+        const match = /^server listening on\s+(https?:\/\/[^\s]+)/.exec(line.trim());
         if (match) {
           succeed(match[1]);
         } else if (line.trim()) {
@@ -727,11 +734,11 @@ function omitBufferedPermissionReply(
     const data = frame.toString('utf8').split(/\r?\n/)
       .filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
     const payload = data.includes('"permission.replied"') ? (JSON.parse(data) as {
-      payload?: { type: string; properties?: Partial<OpenCodePermissionReplyIdentity> };
-    })?.payload : undefined;
+      type: string; data?: Partial<OpenCodePermissionReplyIdentity>;
+    }) : undefined;
     if (payload?.type === 'permission.replied'
-      && payload.properties?.sessionID === identity.sessionID
-      && payload.properties.requestID === identity.requestID) {
+      && payload.data?.sessionID === identity.sessionID
+      && payload.data.requestID === identity.requestID) {
       omitted++;
     } else {
       write(frame);
@@ -838,7 +845,7 @@ function startTransportProxy(input: {
 
   const recordRequest = (method: string, path: string, refusal?: string) => {
     const observation: OpenCodeRequestObservation = { method, path, ...(refusal === undefined ? {} : { refused: true }) };
-    if (method === 'POST' && /^\/session(?:\/[^/]+\/(?:message|prompt_async))?$/.test(path)) {
+    if (method === 'POST' && /^\/session(?:\/[^/]+\/prompt)?$/.test(path)) {
       try {
         const ledgerPath = readFileSync(ledgerAddressPath, 'utf8');
         try {
@@ -860,7 +867,7 @@ function startTransportProxy(input: {
   };
 
   return createServer((request, response) => {
-    const path = (request.url ?? '/').split('?')[0];
+    const path = (request.url ?? '/').split('?')[0].replace(/^\/api\//, '/');
     const method = request.method ?? 'GET';
     const refusal = method === 'POST' && path === '/session' ? sessionRefusal : undefined;
     recordRequest(method, path, refusal);
@@ -881,7 +888,7 @@ function startTransportProxy(input: {
       headers: { ...request.headers, host: backend.host },
     }, (backendResponse) => {
       if (!beforeHeaders) response.writeHead(backendResponse.statusCode ?? 502, backendResponse.headers);
-      if (path !== '/global/event') {
+      if (path !== '/event') {
         if (!holdResponse) {
           backendResponse.pipe(response);
           return;

@@ -242,6 +242,12 @@ impl OpenCodeRuntime {
             &attachments,
             variant,
         ));
+        parameters.insert(
+            "permission".into(),
+            json!(map_permission_mode(
+                start.execution.permission_mode.as_str()
+            )),
+        );
         let request = turn_request(
             client,
             "OpenCode prompt",
@@ -273,15 +279,22 @@ impl OpenCodeRuntime {
         self.assert_instance_current(&instance)?;
         assert_open_code_execution_open(execution)?;
         let client = instance.client.clone();
+        let mut settings = Map::from_iter([(
+            "permission".to_owned(),
+            json!(map_permission_mode(execution.permission_mode.as_str())),
+        )]);
+        if let Some(model) = parse_open_code_model(execution.model.as_deref()) {
+            settings.insert(
+                "model".into(),
+                json!({"id":model.model_id,"providerID":model.provider_id}),
+            );
+        }
         let result = self
             .scoped_request(
                 "OpenCode session create",
                 client.clone(),
                 OpenCodeRequest::SessionCreate,
-                Map::from_iter([(
-                    "permission".to_owned(),
-                    json!(map_permission_mode(execution.permission_mode.as_str())),
-                )]),
+                settings,
                 &scope,
                 OpenCodeRequestControl::default(),
             )
@@ -371,6 +384,7 @@ impl OpenCodeRuntime {
             create_open_code_turn_context(execution.operation.clone(), false, self.new_id.as_ref());
         self.prepare_turn_session(&instance, id, session.as_ref(), &scope)
             .await?;
+        self.assert_instance_current(&instance)?;
         let variant = self
             .models
             .resolve_thinking_variant_for_turn(execution.model.as_deref(), execution.thinking_mode)
@@ -466,6 +480,7 @@ impl OpenCodeRuntime {
             )
             .await?;
             let mut params = session_params(id);
+            params.insert("id".into(), json!(turn.borrow().provider_prompt_part_id));
             if let Some(model) = parse_open_code_model(execution.model.as_deref()) {
                 params.insert("providerID".to_owned(), json!(model.provider_id));
                 params.insert("modelID".to_owned(), json!(model.model_id));

@@ -247,12 +247,6 @@ fn string_map(values: &IndexMap<String, String>) -> Value {
     )
 }
 
-pub(crate) fn javascript_object(map: Map<String, Value>) -> Value {
-    let mut value = Value::Object(map);
-    garcon_js::json::normalize(&mut value);
-    value
-}
-
 pub(crate) fn snapshot_turn(turn: &OpenCodeTurnContext) -> Value {
     let data = turn.borrow();
     let mut snapshot = serde_json::json!({

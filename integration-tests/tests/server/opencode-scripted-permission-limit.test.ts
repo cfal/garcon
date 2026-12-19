@@ -28,7 +28,6 @@ describe.skipIf(process.platform !== 'linux' || !native)('scripted OpenCode pend
   afterEach(() => { environment?.dispose(); });
 
   test('rejects only the excess question and refills the slot on the same turn', async () => {
-    const release = Promise.withResolvers<void>();
     const questions = Array.from({ length: 17 }, (_, index) => `Question ${index + 1}?`);
     const refill = 'Refill the pending slot?';
     const reply = 'SCRIPTED_OPENCODE_QUESTION_LIMIT_DONE';
@@ -39,91 +38,76 @@ describe.skipIf(process.platform !== 'linux' || !native)('scripted OpenCode pend
       ] }],
     });
     const toolCalls = new Map(questions.map((prompt, index) => [prompt, `call_limit_${index}`]));
-    environment.model.scriptSplitTurn(
-      [...toolCalls].map(([prompt, id]) => questionCall(prompt, id)),
-      [questionCall(refill, 'call_limit_refill')],
-      release.promise,
-    );
-    try {
-      await withIntegrationFixture('opencode-question-limit', async (fixture) => {
-        const { client } = fixture;
-        const chatId = fixture.newChatId();
-        const cursor = client.markEvents();
-        const turn = await client.startChat(scriptedOpenCodeStartRequest({
-          chatId, projectPath: fixture.executionDirs.project, command: 'Request concurrent answers.',
-        }));
-        try {
-          await waitForOverflow(client, chatId, cursor);
-          const initial = await pendingRequests(client, chatId);
-          expect(initial).toHaveLength(16);
-          const seen = new Set(initial.map(questionPrompt));
-          expect(seen.size).toBe(16);
-          const omitted = questions.filter(prompt => !seen.has(prompt));
-          expect(omitted).toHaveLength(1);
+    environment.model.scriptTurn([...toolCalls].map(([prompt, id]) => questionCall(prompt, id)));
+    environment.model.scriptTurn([questionCall(refill, 'call_limit_refill')]);
+    environment.model.scriptTurn([chatCompletionsText('Questions answered')]);
+    await withIntegrationFixture('opencode-question-limit', async (fixture) => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      const cursor = client.markEvents();
+      const turn = await client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.executionDirs.project, command: 'Request concurrent answers.',
+      }));
+      await waitForOverflow(client, chatId, cursor);
+      const initial = await pendingRequests(client, chatId);
+      expect(initial).toHaveLength(16);
+      const seen = new Set(initial.map(questionPrompt));
+      expect(seen.size).toBe(16);
+      const omitted = questions.filter(prompt => !seen.has(prompt));
+      expect(omitted).toHaveLength(1);
 
-          const first = initial[0]!;
-          const rest = initial.slice(1);
-          await answerQuestion(client, chatId, first);
-          await client.waitForEvent(
-            (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
-              && event.messages.some(({ message }) => message.type === 'permission-resolved'
-                && message.permissionOccurrenceId === first.permissionOccurrenceId),
-            'the first question resolution before refilling its slot',
-            { ...WAIT, afterIndex: cursor },
-          );
-          release.resolve();
-          const replacement = await client.waitForTransientPermission(chatId, row =>
-            row.message.type === 'permission-request' && questionPrompt(row.message) === refill,
-          { ...WAIT, afterIndex: cursor });
-          const current = await pendingRequests(client, chatId);
-          expect(current.map(row => row.permissionOccurrenceId).sort()).toEqual([
-            ...rest.map(row => row.permissionOccurrenceId),
-            replacement.permissionOccurrenceId,
-          ].sort());
-          for (const request of current) {
-            await answerQuestion(client, chatId, request);
-          }
+      const first = initial[0]!;
+      const rest = initial.slice(1);
+      await answerQuestion(client, chatId, first);
+      await client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+          && event.messages.some(({ message }) => message.type === 'permission-resolved'
+            && message.permissionOccurrenceId === first.permissionOccurrenceId),
+        'the first question resolution before refilling its slot',
+        { ...WAIT, afterIndex: cursor },
+      );
+      for (const request of rest) await answerQuestion(client, chatId, request);
+      const replacement = await client.waitForTransientPermission(chatId, row =>
+        row.message.type === 'permission-request' && questionPrompt(row.message) === refill,
+      { ...WAIT, afterIndex: cursor });
+      const current = await pendingRequests(client, chatId);
+      expect(current.map(row => row.permissionOccurrenceId)).toEqual([replacement.permissionOccurrenceId]);
+      await answerQuestion(client, chatId, current[0]!);
 
-          expect(await client.waitForTurnTerminal(chatId, turn.turnId, { ...WAIT, afterIndex: cursor }))
-            .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
-          const transcript = await client.getMessages(chatId);
-          const visible = messagesOfType(transcript.messages, 'permission-request');
-          expect(visible.map(questionPrompt).sort()).toEqual([...seen, refill].sort());
-          expect(messagesOfType(transcript.messages, 'permission-resolved')
-            .map(row => [row.permissionOccurrenceId, row.allowed]).sort()).toEqual(
-            visible.map(row => [row.permissionOccurrenceId, true]).sort(),
-          );
-          expect(messagesOfType(transcript.messages, 'permission-cancelled')).toEqual([]);
-          expect(messagesOfType(transcript.messages, 'permission-expired')).toEqual([]);
-          expect(await pendingRequests(client, chatId)).toEqual([]);
-          expectNotice(transcript.messages);
-          const rows = broadcastRows(client, chatId, cursor);
-          expect(messagesOfType(rows, 'permission-request').map(questionPrompt).sort()).toEqual([...seen, refill].sort());
-          expect(messagesOfType(rows, 'permission-cancelled')).toEqual([]);
-          expect(messagesOfType(rows, 'permission-expired')).toEqual([]);
-          expectNotice(rows);
+      expect(await client.waitForTurnTerminal(chatId, turn.turnId, { ...WAIT, afterIndex: cursor }))
+        .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
+      const transcript = await client.getMessages(chatId);
+      const visible = messagesOfType(transcript.messages, 'permission-request');
+      expect(visible.map(questionPrompt).sort()).toEqual([...seen, refill].sort());
+      expect(messagesOfType(transcript.messages, 'permission-resolved')
+        .map(row => [row.permissionOccurrenceId, row.allowed]).sort()).toEqual(
+        visible.map(row => [row.permissionOccurrenceId, true]).sort(),
+      );
+      expect(messagesOfType(transcript.messages, 'permission-cancelled')).toEqual([]);
+      expect(messagesOfType(transcript.messages, 'permission-expired')).toEqual([]);
+      expect(await pendingRequests(client, chatId)).toEqual([]);
+      expectNotice(transcript.messages);
+      const rows = broadcastRows(client, chatId, cursor);
+      expect(messagesOfType(rows, 'permission-request').map(questionPrompt).sort()).toEqual([...seen, refill].sort());
+      expect(messagesOfType(rows, 'permission-cancelled')).toEqual([]);
+      expect(messagesOfType(rows, 'permission-expired')).toEqual([]);
+      expectNotice(rows);
 
-          const results = messagesOfType(transcript.messages, 'tool-result');
-          expect(results).toHaveLength(18);
-          for (const [prompt, id] of [...toolCalls, [refill, 'call_limit_refill'] as const]) {
-            const denied = omitted.includes(prompt);
-            expect(results.find(result => result.toolId === id)).toMatchObject({
-              isError: denied,
-              content: { raw: expect.stringContaining(denied ? 'The user dismissed this question' : `"${prompt}"="Continue"`) },
-            });
-          }
-          expect(environment.model.requests()).toHaveLength(1);
-          environment.model.scriptTurn([chatCompletionsText(reply)]);
-          const nextCursor = client.markEvents();
-          const next = await client.runChat(scriptedOpenCodeRunRequest({ chatId, command: 'Continue after the questions.' }));
-          await waitForVisibleResponse({ fixture, chatId, turnId: next.turnId, marker: reply, afterIndex: nextCursor });
-        } finally {
-          release.resolve();
-        }
-      }, environment);
-    } finally {
-      release.resolve();
-    }
+      const results = messagesOfType(transcript.messages, 'tool-result');
+      expect(results).toHaveLength(18);
+      for (const [prompt, id] of [...toolCalls, [refill, 'call_limit_refill'] as const]) {
+        const denied = omitted.includes(prompt);
+        expect(results.find(result => result.toolId === id)).toMatchObject({
+          isError: denied,
+          content: { raw: expect.stringContaining(denied ? 'Garcon could not accept another question' : `"${prompt}"="Continue"`) },
+        });
+      }
+      expect(environment.model.requests()).toHaveLength(3);
+      environment.model.scriptTurn([chatCompletionsText(reply)]);
+      const nextCursor = client.markEvents();
+      const next = await client.runChat(scriptedOpenCodeRunRequest({ chatId, command: 'Continue after the questions.' }));
+      await waitForVisibleResponse({ fixture, chatId, turnId: next.turnId, marker: reply, afterIndex: nextCursor });
+    }, environment);
   }, 120_000);
 
   test('auto-denies the excess approval and frees the cascaded slots before turn settlement', async () => {
@@ -162,7 +146,7 @@ describe.skipIf(process.platform !== 'linux' || !native)('scripted OpenCode pend
           expect(output?.toolCallId).toBe(callId);
           expect(JSON.parse(output!.content)).toEqual(Object.fromEntries(markers.map(marker => [
             marker,
-            seen.has(marker) ? 'cascade' : 'directly-denied',
+            'Tool.Error: User denied tool use',
           ])));
           const ids = visible.map(row => row.permissionOccurrenceId).sort();
           expect(await pendingRequests(client, chatId)).toEqual([]);

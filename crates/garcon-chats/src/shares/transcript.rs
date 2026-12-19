@@ -215,6 +215,10 @@ fn tool(wire: &Value) -> (&'static str, String) {
             fallback(&lines, "Bash command executed.").into()
         }
         "exec-tool-use" => format!("Execute {}\n{}", get("language"), get("code")),
+        "opencode-wait-tool-use" => "Wait for background work".into(),
+        "opencode-cancel-tool-use" => {
+            format!("Cancel background work: {}", json::stringify(&wire["ids"]))
+        }
         "wait-tool-use" => {
             let mut lines = format!("Wait for execution {}", get("executionId"));
             if let Some(n) = wire.get("yieldTimeMs") {

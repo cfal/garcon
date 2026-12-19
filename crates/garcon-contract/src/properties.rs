@@ -68,6 +68,8 @@ chat_message_types! {
 tool_use_types! {
     Bash => "bash-tool-use",
     Exec => "exec-tool-use",
+    OpenCodeWait => "opencode-wait-tool-use",
+    OpenCodeCancel => "opencode-cancel-tool-use",
     Wait => "wait-tool-use",
     Read => "read-tool-use",
     List => "list-tool-use",

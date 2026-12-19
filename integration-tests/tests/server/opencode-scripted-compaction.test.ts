@@ -37,8 +37,7 @@ import {
 } from '../../support/scripted-opencode.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
-const AUTOCONTINUE_TEXT =
-  'Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.';
+const CHECKPOINT = '<conversation-checkpoint>';
 const HIGH_USAGE = {
   prompt_tokens: 94_000,
   completion_tokens: 1_000,
@@ -47,7 +46,7 @@ const HIGH_USAGE = {
 
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
-describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction against a scripted model', () => {
+describe.skipIf(process.platform !== 'linux')('OpenCode V2 automatic compaction against a scripted model', () => {
   beforeEach(() => {
     environment = startScriptedOpenCodeTestEnvironment({ autoCompact: true });
   });
@@ -67,11 +66,11 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
     const requestCursor = testEnvironment.model.markRequests();
     testEnvironment.model.scriptTurn([chatCompletionsToolUse(
       'call_threshold_compaction',
-      'bash',
+      'shell',
       { command },
       { usage: HIGH_USAGE },
     )]);
-    testEnvironment.model.scriptTurn([chatCompletionsText(summary)]);
+    testEnvironment.model.scriptTurn([chatCompletionsText(`## Objective\n- ${summary}`)]);
     testEnvironment.model.scriptTurn([chatCompletionsText(answer)]);
 
     await withIntegrationFixture('opencode-scripted-threshold-compaction', async (fixture) => {
@@ -113,7 +112,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
       expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(3);
 
       const native = await openCodeNativeSession(fixture, chatId);
-      assertNoReplayMarkerChain(readOpenCodeSessionRows(native), 'threshold');
+      expectNativeCompaction(readOpenCodeSessionRows(native));
       testEnvironment.model.assertSettled();
 
       const liveProjection = renderingProjection(live.messages);
@@ -128,11 +127,8 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
       await reloadFromNativeHistory(fixture, chatId);
       const imported = await fixture.client.getMessages(chatId);
       expect(imported.transcriptViewId).not.toBe(restored.transcriptViewId);
-      const reloadableProjection = renderingProjection(
-        live.messages.filter(({ message }) => message.type !== 'compaction'),
-      );
-      expect(renderingProjection(imported.messages)).toEqual(reloadableProjection);
-      expect(messagesOfType(imported.messages, 'compaction')).toEqual([]);
+      expect(renderingProjection(imported.messages)).toEqual(liveProjection);
+      expect(messagesOfType(imported.messages, 'compaction')).toHaveLength(1);
       expectCompactionInternalsHidden(imported.messages, [summary]);
     }, withScriptedOpenCode());
   }, 120_000);
@@ -146,15 +142,30 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
     });
   }, 120_000);
 
-  test.each(['Request body too large', 'multimodal data size is too large'])(
-    'classifies a plain HTTP 400 "%s" as overflow and continues through compaction',
-    async (message) => {
-      await exerciseFirstTurnOverflow({ kind: 'http-error', status: 400, message });
-    },
-    120_000,
-  );
+  test('compacts after an HTTP 400 request body overflow', async () => {
+    await exerciseFirstTurnOverflow({ kind: 'http-error', status: 400, message: 'Request body too large' });
+  }, 120_000);
 
-  test('[TLV5-OPENCODE.01-SCRIPTED-03] overflow replay inherits operation metadata without duplicating the user row', async () => {
+  test('reports a multimodal size error without attempting compaction', async () => {
+    const { model } = requireEnvironment();
+    const message = 'multimodal data size is too large';
+    model.scriptFault({ kind: 'http-error', status: 400, message });
+    await withIntegrationFixture('opencode-media-limit', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const afterIndex = fixture.client.markEvents();
+      const turn = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.dirs.project, command: marker('MEDIA_LIMIT'),
+      }));
+      expect(await fixture.client.waitForTurnTerminal(chatId, turn.turnId, { afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS }))
+        .toMatchObject({ type: 'agent-run-failed', error: message });
+      const page = await fixture.client.getMessages(chatId);
+      expect(page.messages.map(({ message }) => message.type)).toEqual(['user-message', 'error']);
+      expect(model.requests()).toHaveLength(1);
+      model.assertSettled();
+    }, withScriptedOpenCode());
+  }, 120_000);
+
+  test('[TLV5-OPENCODE.01-SCRIPTED-03] overflow continues the same operation without replaying the user row', async () => {
     const testEnvironment = requireEnvironment();
     const firstPrompt = marker('REPLAY_FIRST_PROMPT');
     const firstAnswer = marker('REPLAY_FIRST_ANSWER');
@@ -170,7 +181,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
       message: overflow,
       code: 'context_length_exceeded',
     });
-    testEnvironment.model.scriptTurn([chatCompletionsText(summary)]);
+    testEnvironment.model.scriptTurn([chatCompletionsText(`## Objective\n- ${summary}`)]);
     testEnvironment.model.scriptTurn([chatCompletionsText(secondAnswer)]);
 
     await withIntegrationFixture('opencode-scripted-overflow-replay', async (fixture) => {
@@ -228,18 +239,10 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
 
       const native = await openCodeNativeSession(fixture, chatId);
       const rows = readOpenCodeSessionRows(native);
-      const promptParts = rows.parts.filter((row) => row.data.text === secondPrompt);
-      expect(promptParts).toHaveLength(2);
-      expect(new Set(promptParts.map((row) => row.id)).size).toBe(2);
-      expect(new Set(promptParts.map((row) => row.message_id)).size).toBe(2);
-      const inheritedIdentities = promptParts.map((row) => (
-        asRecord(row.data.metadata)?.garcon_operation_part_id
-      ));
-      expect(inheritedIdentities[0]).toMatch(/^prt_[0-9a-f]{32}$/);
-      expect(inheritedIdentities[1]).toBe(inheritedIdentities[0]);
-      expect(rows.parts.some((row) => (
-        asRecord(row.data.metadata)?.compaction_continue === true
-      ))).toBe(false);
+      const prompts = rows.messages.filter((row) => row.data.text === secondPrompt);
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]?.id).toMatch(/^msg_[0-9a-f]{32}$/);
+      expect(rows.messages.filter((row) => row.data.type === 'compaction')).toHaveLength(1);
       testEnvironment.model.assertSettled();
     }, withScriptedOpenCode());
   }, 120_000);
@@ -307,7 +310,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
         const error = transcript.messages[1]!;
         expect(error.message).toMatchObject({
           content: expect.stringContaining(
-            'Session too large to compact - context exceeds model limit even after stripping media',
+            'OpenCode compaction failed',
           ),
         });
         const live = client.eventsSince(eventCursor);
@@ -337,8 +340,8 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
         const failedNative = await openCodeNativeSession(fixture, chatId);
         expect(failedNative.agentSessionId).not.toBe(peerNative.agentSessionId);
         expect(await readExecutionSupervisorStates(fixture)).toHaveLength(1);
-        expect(readOpenCodeSessionRows(failedNative).parts.some(({ data }) =>
-          data.type === 'compaction' && data.auto === true)).toBe(true);
+        expect(readOpenCodeSessionRows(failedNative).messages.some(({ data }) =>
+          data.type === 'compaction' && data.reason === 'auto' && data.status === 'failed')).toBe(true);
         expect(testEnvironment.model.requestsSince(requestCursor).map(({ sessionIdHeader }) => sessionIdHeader))
           .toEqual([peerNative.agentSessionId, failedNative.agentSessionId, failedNative.agentSessionId]);
         heldPeer.release();
@@ -365,7 +368,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
     const followUpAnswer = marker('MANUAL_FOLLOWUP_ANSWER');
     const requestCursor = testEnvironment.model.markRequests();
     testEnvironment.model.scriptTurn([chatCompletionsText(answer)]);
-    testEnvironment.model.scriptTurn([chatCompletionsText(summary)]);
+    testEnvironment.model.scriptTurn([chatCompletionsText(`## Objective\n- ${summary}`)]);
 
     await withIntegrationFixture('opencode-manual-compaction', async (fixture) => {
       const chatId = fixture.newChatId();
@@ -406,14 +409,14 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
       expect(userContents(compacted.messages)).toEqual([prompt]);
       expect(assistantContents(compacted.messages)).toEqual([answer]);
       expect(JSON.stringify(compacted.messages)).not.toContain(summary);
-      expect(JSON.stringify(compacted.messages)).not.toContain(AUTOCONTINUE_TEXT);
+      expect(JSON.stringify(compacted.messages)).not.toContain(CHECKPOINT);
       expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(2);
       testEnvironment.model.assertSettled();
 
       const native = await openCodeNativeSession(fixture, chatId);
       const rows = readOpenCodeSessionRows(native);
-      expect(rows.parts.some((row) => (
-        row.data.type === 'compaction' && row.data.auto === false
+      expect(rows.messages.some((row) => (
+        row.data.type === 'compaction' && row.data.reason === 'manual' && row.data.status === 'completed'
       ))).toBe(true);
 
       await reloadFromNativeHistory(fixture, chatId);
@@ -455,7 +458,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
       status: 500,
       message: summaryFault,
     });
-    testEnvironment.model.scriptTurn([chatCompletionsText(summary)]);
+    testEnvironment.model.scriptTurn([chatCompletionsText(`## Objective\n- ${summary}`)]);
 
     await withIntegrationFixture('opencode-manual-compaction-retried', async (fixture) => {
       const chatId = fixture.newChatId();
@@ -511,8 +514,10 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
     const firstSummary = marker('REPEATED_FIRST_SUMMARY');
     const secondSummary = marker('REPEATED_SECOND_SUMMARY');
     testEnvironment.model.scriptTurn([chatCompletionsText(answer)]);
-    testEnvironment.model.scriptTurn([chatCompletionsText(firstSummary)]);
-    testEnvironment.model.scriptTurn([chatCompletionsText(secondSummary)]);
+    testEnvironment.model.scriptTurn([chatCompletionsText(`## Objective\n- ${firstSummary}`)]);
+    const between = marker('BETWEEN_COMPACTIONS');
+    testEnvironment.model.scriptTurn([chatCompletionsText(between)]);
+    testEnvironment.model.scriptTurn([chatCompletionsText(`## Objective\n- ${secondSummary}`)]);
 
     await withIntegrationFixture('opencode-manual-compaction-repeated', async (fixture) => {
       const chatId = fixture.newChatId();
@@ -546,7 +551,11 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
           afterIndex: compactCursor,
           timeoutMs: LIVE_TURN_TIMEOUT_MS,
         });
-        void summary;
+        if (summary === firstSummary) {
+          const afterIndex = fixture.client.markEvents();
+          const next = await fixture.client.runChat(scriptedOpenCodeRunRequest({ chatId, command: marker('NEXT') }));
+          await waitForVisibleResponse({ fixture, chatId, turnId: next.turnId, marker: between, afterIndex });
+        }
       }
 
       const transcript = await fixture.client.getMessages(chatId);
@@ -573,7 +582,7 @@ async function exerciseFirstTurnOverflow(
   const answer = marker('NO_REPLAY_ANSWER');
   const requestCursor = testEnvironment.model.markRequests();
   testEnvironment.model.scriptFault(fault);
-  testEnvironment.model.scriptTurn([chatCompletionsText(summary)]);
+  testEnvironment.model.scriptTurn([chatCompletionsText(`## Objective\n- ${summary}`)]);
   testEnvironment.model.scriptTurn([chatCompletionsText(answer)]);
 
   await withIntegrationFixture('opencode-scripted-overflow-no-replay', async (fixture) => {
@@ -610,9 +619,9 @@ async function exerciseFirstTurnOverflow(
     const requests = testEnvironment.model.requestsSince(requestCursor);
     expect(requests).toHaveLength(3);
     expect(requests[0].lastUserText).toBe(prompt);
-    expect(requests[2].lastUserText).toContain(AUTOCONTINUE_TEXT);
+    expect(requests[2].lastUserText).toContain(CHECKPOINT);
     const native = await openCodeNativeSession(fixture, chatId);
-    assertNoReplayMarkerChain(readOpenCodeSessionRows(native), 'overflow');
+    expectNativeCompaction(readOpenCodeSessionRows(native));
     testEnvironment.model.assertSettled();
   }, withScriptedOpenCode());
 }
@@ -637,9 +646,9 @@ async function exerciseInterruptedCompaction(
   });
   let held: HeldChatCompletionsTurn;
   if (phase === 'summary') {
-    held = testEnvironment.model.scriptHeldTurn([chatCompletionsText(summary)]);
+    held = testEnvironment.model.scriptHeldTurn([chatCompletionsText(`## Objective\n- ${summary}`)]);
   } else {
-    testEnvironment.model.scriptTurn([chatCompletionsText(summary)]);
+    testEnvironment.model.scriptTurn([chatCompletionsText(`## Objective\n- ${summary}`)]);
     held = testEnvironment.model.scriptHeldTurn([chatCompletionsText(stoppedAnswer)]);
   }
 
@@ -656,12 +665,9 @@ async function exerciseInterruptedCompaction(
 
       const native = await openCodeNativeSession(fixture, chatId);
       const rowsAtInterrupt = readOpenCodeSessionRows(native);
-      expect(rowsAtInterrupt.parts.some((row) => (
-        row.data.type === 'compaction' && row.data.auto === true
-      ))).toBe(true);
-      expect(rowsAtInterrupt.parts.some((row) => (
-        asRecord(row.data.metadata)?.compaction_continue === true
-      ))).toBe(phase === 'continuation');
+      const boundary = rowsAtInterrupt.messages.find((row) => row.data.type === 'compaction');
+      expect(boundary?.data.reason).toBe('auto');
+      expect(boundary?.data.status === 'completed').toBe(phase === 'continuation');
 
       if (phase === 'continuation') {
         await fixture.client.waitForEvent(
@@ -689,12 +695,9 @@ async function exerciseInterruptedCompaction(
       expectCompactionInternalsHidden(stopped.messages, [overflow, summary, stoppedAnswer]);
       await reloadFromNativeHistory(fixture, chatId);
       const reloaded = await fixture.client.getMessages(chatId);
-      expect(messagesOfType(reloaded.messages, 'compaction')).toEqual([]);
+      expect(messagesOfType(reloaded.messages, 'compaction')).toHaveLength(phase === 'continuation' ? 1 : 0);
       expectCompactionInternalsHidden(reloaded.messages, [overflow, summary, stoppedAnswer]);
 
-      if (phase === 'summary') {
-        testEnvironment.model.scriptTurn([chatCompletionsText(recoverySummary)]);
-      }
       testEnvironment.model.scriptTurn([chatCompletionsText(recoveryAnswer)]);
       const recoveryCursor = fixture.client.markEvents();
       const recovery = await fixture.client.runChat(scriptedOpenCodeRunRequest({
@@ -713,14 +716,14 @@ async function exerciseInterruptedCompaction(
       expect(userContents(recovered.messages)).toEqual([prompt, recoveryPrompt]);
       expect(assistantContents(recovered.messages)).toEqual([recoveryAnswer]);
       expect(messagesOfType(recovered.messages, 'error')).toEqual([]);
-      expect(messagesOfType(recovered.messages, 'compaction')).toEqual([]);
+      expect(messagesOfType(recovered.messages, 'compaction')).toHaveLength(phase === 'continuation' ? 1 : 0);
       expectCompactionInternalsHidden(recovered.messages, [
         overflow,
         summary,
         stoppedAnswer,
         recoverySummary,
       ]);
-      expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(4);
+      expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(phase === 'continuation' ? 4 : 3);
     } finally {
       held.release();
     }
@@ -750,36 +753,15 @@ async function stopChat(fixture: IntegrationFixture, chatId: string, turnId: str
   await waitForInterruptedTurn(fixture.client, chatId, turnId, stopCursor);
 }
 
-function assertNoReplayMarkerChain(rows: OpenCodeSessionRows, trigger: 'threshold' | 'overflow'): void {
-  const control = rows.parts.find((row) => row.data.type === 'compaction');
-  if (!control) throw new Error('OpenCode did not persist its compaction control part.');
-  expect(control.data.auto).toBe(true);
-  expect(control.data.overflow ?? false).toBe(trigger === 'overflow');
-
-  const summary = rows.messages.find((row) => row.data.summary === true);
-  if (!summary) throw new Error('OpenCode did not persist its compaction summary assistant.');
-  expect(summary.data).toMatchObject({
-    role: 'assistant',
-    parentID: control.message_id,
-    summary: true,
-  });
-
-  const continuation = rows.parts.find((row) => (
-    row.data.type === 'text'
-    && row.data.synthetic === true
-    && asRecord(row.data.metadata)?.compaction_continue === true
-  ));
-  if (!continuation) throw new Error('OpenCode did not persist its compaction continuation.');
-  expect(continuation.data.synthetic).toBe(true);
-  expect(asRecord(continuation.data.metadata)?.compaction_continue).toBe(true);
-
-  const answer = rows.messages.find((row) => (
-    row.data.role === 'assistant' && row.data.parentID === continuation.message_id
-  ));
-  if (!answer) throw new Error('OpenCode did not persist its post-compaction answer.');
-  expect(control.message_id < summary.id).toBe(true);
-  expect(summary.id < continuation.message_id).toBe(true);
-  expect(continuation.message_id < answer.id).toBe(true);
+function expectNativeCompaction(rows: OpenCodeSessionRows): void {
+  const controls = rows.messages.filter((row) => row.data.type === 'compaction');
+  expect(controls).toHaveLength(1);
+  const control = controls[0]!;
+  expect(control.data).toMatchObject({ reason: 'auto', status: 'completed' });
+  expect(control.id).toMatch(/^msg_/);
+  const continued = rows.messages.slice(rows.messages.indexOf(control) + 1);
+  expect(continued.map((row) => row.data.type)).toEqual(['assistant', 'idle']);
+  expect(continued.at(-1)?.data.outcome).toBe('succeeded');
 }
 
 function expectCompactionInternalsHidden(
@@ -787,7 +769,7 @@ function expectCompactionInternalsHidden(
   markers: readonly string[],
 ): void {
   const rendered = JSON.stringify(messages.map((entry) => entry.message));
-  for (const value of [...markers, AUTOCONTINUE_TEXT]) {
+  for (const value of [...markers, CHECKPOINT]) {
     expect(rendered).not.toContain(value);
   }
 }
@@ -836,12 +818,6 @@ function renderingProjection(messages: readonly TranscriptMessage[]): unknown[] 
     const { timestamp: _timestamp, ...rendered } = message;
     return rendered;
   });
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
 }
 
 function requireEnvironment(): ScriptedOpenCodeTestEnvironment {

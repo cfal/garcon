@@ -264,6 +264,35 @@ impl OpenCodeModelDiscovery {
             None,
         )
         .await?;
+        if let Some(models) = result["data"].as_array() {
+            return Ok(models
+                .iter()
+                .filter(|model| model["enabled"] != false)
+                .filter_map(|model| {
+                    let provider = model["providerID"].as_str()?;
+                    let id = model["id"].as_str()?;
+                    let name = model["name"].as_str().unwrap_or(id);
+                    let variants = serde_json::Value::Object(serde_json::Map::from_iter(
+                        model["variants"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|v| Some((v["id"].as_str()?.to_owned(), json!({})))),
+                    ));
+                    Some(OpenCodeModelOption {
+                        value: format!("{provider}/{id}"),
+                        label: format!("{provider}: {name}"),
+                        supports_images: model["capabilities"]["input"]
+                            .as_array()
+                            .map(|types| types.iter().any(|t| t == "image")),
+                        thinking_modes: crate::thinking_variant::thinking_modes_from_variants(
+                            &variants,
+                        )
+                        .or_else(|| Some(Vec::new())),
+                    })
+                })
+                .collect());
+        }
         let providers: Vec<_> = if configured {
             configured_providers_from_result(&result).iter().collect()
         } else {

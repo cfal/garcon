@@ -46,8 +46,8 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
         const transport = OpenCodeTransportController.forFixture(fixture);
         const requests = await nativePermissionRequests(fixture);
         const firstRequest = requests.get(MARKERS[0]!)!;
-        const firstPath = `/permission/${firstRequest.requestID}/reply`;
-        const siblingPath = `/permission/${requests.get(MARKERS[1]!)!.requestID}/reply`;
+        const firstPath = `/session/${firstRequest.sessionID}/permission/${firstRequest.requestID}/reply`;
+        const siblingPath = `/session/${firstRequest.sessionID}/permission/${requests.get(MARKERS[1]!)!.requestID}/reply`;
         const replyArrivesLate = form === 'missing response before stream reply';
         const settlesWithoutReply = form === 'HTTP 500 without a stream reply through settlement';
         const expectsUnknown = replyArrivesLate || settlesWithoutReply || form === 'missing HTTP response';
@@ -88,7 +88,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
             const unknown = rejectionOf(answer(first, true, true));
             void unknown.catch(() => {});
             const response = await transport.heldResponse(firstPath);
-            expect(response.status).toBe(200);
+            expect(response.status).toBe(204);
             await transport.waitForEndMarkerBuffered(connection);
             if (settlesWithoutReply) await transport.replaceResponseWithServerError(response.id);
             else await transport.dropResponse(response.id);
@@ -106,7 +106,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
           const pending = answer(first, allow, allow);
           void pending.catch(() => {});
           const response = await transport.heldResponse(firstPath);
-          expect(response.status).toBe(200);
+          expect(response.status).toBe(204);
           try {
             await waitForToolResult(client, chatId, cursor);
             const intermediate = await client.getMessages(chatId);
@@ -127,8 +127,8 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
 
         const modelRequest = await step.requested;
         expect(modelRequest.toolResults).toEqual([expect.objectContaining({ toolCallId: CALL, content: expect.any(String) })]);
-        expect(JSON.parse(modelRequest.toolResults[0]!.content)).toEqual(Object.fromEntries(MARKERS.map((marker, i) => [
-          marker, allow ? 'allowed' : i === 0 ? 'directly-denied' : 'cascade',
+        expect(JSON.parse(modelRequest.toolResults[0]!.content)).toEqual(Object.fromEntries(MARKERS.map((marker) => [
+          marker, allow ? 'allowed' : 'Tool.Error: User denied tool use',
         ])));
         const expected = occurrences([sibling.message, other.message]);
         await Promise.all(expected.map(id => client.waitForEvent(
@@ -226,12 +226,12 @@ async function nativePermissionRequests(fixture: IntegrationFixture): Promise<Ma
   const requests = new Map<string, OpenCodePermissionReplyIdentity>();
   for (const line of Buffer.concat(chunks).toString('utf8').split('\n')) {
     if (!line.startsWith('data: ')) continue;
-    const { payload } = JSON.parse(line.slice(6)) as {
-      payload?: { type: string; properties?: { id: string; sessionID: string; patterns: string[] } };
+    const payload = JSON.parse(line.slice(6)) as {
+      type: string; data: { id: string; sessionID: string; resources: string[] };
     };
-    if (payload?.type === 'permission.asked' && payload.properties) {
-      const { id, sessionID, patterns } = payload.properties;
-      requests.set(patterns[0]!, { requestID: id, sessionID });
+    if (payload.type === 'permission.asked') {
+      const { id, sessionID, resources } = payload.data;
+      requests.set(resources[0]!, { requestID: id, sessionID });
     }
   }
   expect([...requests.keys()].sort()).toEqual([...MARKERS].sort());

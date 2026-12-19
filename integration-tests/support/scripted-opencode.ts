@@ -3,17 +3,14 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { chmod, copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
 import type {
   AgentRunCommandRequest,
   StartChatCommandRequest,
 } from '../../contract/chat-command-contracts.js';
 import { effectiveExecutorId } from '../../contract/executors.js';
-import {
-  FakeChatCompletionsModel,
-  type ChatCompletionsFault,
-} from './fake-chat-completions-model.js';
+import { FakeChatCompletionsModel } from './fake-chat-completions-model.js';
 import type { IntegrationDirectories, IntegrationFixture, IntegrationFixtureOptions } from './integration-fixture.js';
 import { waitForPersistedNativeSession } from './persisted-chat.js';
 import {
@@ -45,36 +42,12 @@ export const OPENCODE_RIPGREP_VERSION = '16.0.0';
 export const OPENCODE_TEST_REASONING_MODEL_ID = 'fake-reasoning';
 export const OPENCODE_TEST_REASONING_MODEL = `${OPENCODE_TEST_PROVIDER}/${OPENCODE_TEST_REASONING_MODEL_ID}`;
 
-export const OPENCODE_RETRY_EXHAUSTION_REQUEST_COUNT = 6;
-
-type HttpChatCompletionsFault = Extract<ChatCompletionsFault, { kind: 'http-error' }>;
-
-export function scriptOpenCodeRetryExhaustion(
-  model: FakeChatCompletionsModel,
-  fault: Omit<HttpChatCompletionsFault, 'retryAfterMs'>,
-): void {
-  for (let attempt = 0; attempt < OPENCODE_RETRY_EXHAUSTION_REQUEST_COUNT; attempt += 1) {
-    model.scriptFault({ ...fault, retryAfterMs: 0 });
-  }
-}
-
 const SYSTEM_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 
 const OPENCODE_AGENT_SETTINGS: AgentSettingsEnvelope = {
   ownerId: 'opencode',
   schemaVersion: 1,
   values: {},
-};
-
-export const OPENCODE_PLUGIN_SEED_FILES: Record<string, string> = {
-  'package.json': JSON.stringify({
-    dependencies: { '@opencode-ai/plugin': OPENCODE_VERSION },
-  }, null, 2),
-  'package-lock.json': JSON.stringify({
-    lockfileVersion: 3,
-    packages: { '': { dependencies: { '@opencode-ai/plugin': OPENCODE_VERSION } } },
-  }, null, 2),
-  '.gitignore': ['node_modules', 'package.json', 'package-lock.json', 'bun.lock', '.gitignore'].join('\n'),
 };
 
 const require = createRequire(import.meta.url);
@@ -160,7 +133,7 @@ export function openCodePaths(
     xdgCache: join(root, 'xdg-cache'),
     npmCache: join(root, 'npm-cache'),
     managedConfig: join(root, 'managed-config'),
-    sessionIdentityProbePlugin: join(root, 'session-identity-probe-plugin.js'),
+    sessionIdentityProbePlugin: join(root, 'xdg-config', 'opencode', 'plugins', 'session-identity-probe-plugin.js'),
     temp: join(root, 'tmp'),
   };
 }
@@ -180,23 +153,27 @@ function openCodeConfig(
   return {
     formatter: false,
     lsp: false,
-    ...(options.subagentDepth === undefined ? {} : { subagent_depth: options.subagentDepth }),
+    ...(options.subagentDepth === undefined ? {} : { experimental: { subagent_depth: options.subagentDepth } }),
     enabled_providers: [OPENCODE_TEST_PROVIDER],
     model: agentModel,
     small_model: agentModel,
     agent: {
       title: { disable: true },
       summary: { disable: true },
-      ...(options.nestedTaskAgent
-        ? {
-            'scripted-nested': {
-              mode: 'subagent',
-              description: 'Exercises deterministic nested task behavior.',
-              permission: { task: 'allow' },
-            },
-          }
-        : {}),
     },
+    ...(options.nestedTaskAgent ? {
+      permissions: [{ action: 'doom_loop', resource: '*', effect: 'ask' }],
+      agents: {
+        'scripted-nested': {
+          mode: 'subagent',
+          description: 'Exercises deterministic nested task behavior.',
+          permissions: [
+            { action: 'subagent', resource: '*', effect: 'allow' },
+            { action: 'doom_loop', resource: '*', effect: 'ask' },
+          ],
+        },
+      },
+    } : {}),
     provider: {
       [OPENCODE_TEST_PROVIDER]: {
         id: OPENCODE_TEST_PROVIDER,
@@ -305,7 +282,6 @@ export function startScriptedOpenCodeTestEnvironment(options: {
       OPENCODE_CONFIG: paths.config,
       OPENCODE_TEST_MANAGED_CONFIG_DIR: paths.managedConfig,
       OPENCODE_DISABLE_PROJECT_CONFIG: '1',
-      OPENCODE_PURE: '1',
       OPENCODE_DISABLE_AUTOUPDATE: '1',
       OPENCODE_DISABLE_MODELS_FETCH: '1',
       OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
@@ -336,13 +312,7 @@ export function startScriptedOpenCodeTestEnvironment(options: {
       if (options.captureTransport) environment.GARCON_TEST_OPENCODE_CAPTURE_GLOBAL_EVENTS = '1';
     }
     if (options.sessionIdentityProbe) {
-      environment.OPENCODE_CONFIG_CONTENT = JSON.stringify({
-        formatter: false,
-        plugin: [[
-          pathToFileURL(paths.sessionIdentityProbePlugin).href,
-          { marker: options.sessionIdentityProbe.userPluginMarker },
-        ]],
-      });
+      environment.GARCON_TEST_USER_PLUGIN_MARKER = options.sessionIdentityProbe.userPluginMarker;
       environment.OPENCODE_SESSION_ID = options.sessionIdentityProbe.ambientSessionId;
     }
     return environment;
@@ -402,16 +372,19 @@ export function startScriptedOpenCodeTestEnvironment(options: {
       mode: 0o600,
     });
     if (options.sessionIdentityProbe) {
+      await mkdir(join(paths.globalConfig, 'plugins'), { recursive: true });
       await writeFile(paths.sessionIdentityProbePlugin, [
-        'export const SessionIdentityProbe = async (_input, options) => ({',
-        "  'shell.env': async (_hook, output) => {",
-        '    output.env.GARCON_TEST_USER_PLUGIN = options.marker;',
+        'export default {',
+        "  id: 'garcon-test-identity',",
+        '  async setup(ctx) {',
+        "    await ctx.shell.hook('create.before', (invocation) => {",
+        '      invocation.env.GARCON_TEST_USER_PLUGIN = process.env.GARCON_TEST_USER_PLUGIN_MARKER;',
+        '    });',
         '  },',
-        '});',
+        '};',
         '',
       ].join('\n'), { mode: 0o600 });
     }
-    await writeOpenCodePluginSeed(paths.globalConfig);
     await writeOpenCodeRipgrepSeed(paths.bin);
     await writeOpenCodeSupervisorShim(paths.bin);
     const version = await verifyPinnedBinaryVersion({
@@ -551,13 +524,6 @@ async function terminateOpenCodeSupervisors(paths: OpenCodePaths): Promise<void>
   }
   if (failures.length > 0) {
     throw new Error(`OpenCode process cleanup failed for ${paths.root}:\n${failures.join('\n')}`);
-  }
-}
-
-export async function writeOpenCodePluginSeed(globalConfigDir: string): Promise<void> {
-  await mkdir(join(globalConfigDir, 'node_modules'), { recursive: true });
-  for (const [name, contents] of Object.entries(OPENCODE_PLUGIN_SEED_FILES)) {
-    await writeFile(join(globalConfigDir, name), contents);
   }
 }
 
@@ -745,6 +711,12 @@ export function scriptedOpenCodeRunRequest(input: {
   };
 }
 
+export async function nativeServiceHeaders(fixture: IntegrationFixture): Promise<HeadersInit> {
+  const file = join(openCodePaths(fixture.executionDirs).xdgState, 'opencode', 'service.json');
+  const { password } = await Bun.file(file).json() as { password: string };
+  return { authorization: `Basic ${btoa('opencode:' + password)}`, 'content-type': 'application/json' };
+}
+
 export interface OpenCodeNativeSession {
   agentSessionId: string;
   artificialPath: string;
@@ -793,20 +765,21 @@ export function readOpenCodeSessionRows(native: OpenCodeNativeSession): OpenCode
   const database = new Database(native.databasePath, { readonly: true, strict: true });
   try {
     const messages = database.query(`
-      SELECT id, data, time_created
-      FROM message
+      SELECT id, json_set(data, '$.type', type) AS data, time_created
+      FROM session_message
       WHERE session_id = ?
-      ORDER BY time_created, id
+      ORDER BY seq
     `).all(native.agentSessionId) as Array<{
       id: string;
       data: string;
       time_created: number;
     }>;
     const parts = database.query(`
-      SELECT id, message_id, data, time_created
-      FROM part
+      SELECT message_id || '/' || type || '/' || coalesce(call_id, ordinal) AS id,
+        message_id, json_set(data, '$.type', type) AS data, time_created
+      FROM session_part
       WHERE session_id = ?
-      ORDER BY time_created, id
+      ORDER BY time_created, ordinal
     `).all(native.agentSessionId) as Array<{
       id: string;
       message_id: string;
@@ -834,7 +807,7 @@ export function readOpenCodeSessionRows(native: OpenCodeNativeSession): OpenCode
 export function readOpenCodeSessionCount(databasePath: string): number {
   const database = new Database(databasePath, { readonly: true, strict: true });
   try {
-    const row = database.query('SELECT COUNT(*) AS count FROM session').get() as {
+    const row = database.query('SELECT COUNT(*) AS count FROM session_v2').get() as {
       count: number;
     } | null;
     return row?.count ?? 0;
@@ -846,7 +819,7 @@ export function readOpenCodeSessionCount(databasePath: string): number {
 export function readOpenCodeSessionDirectory(native: OpenCodeNativeSession): string | null {
   const database = new Database(native.databasePath, { readonly: true, strict: true });
   try {
-    const row = database.query('SELECT directory FROM session WHERE id = ?')
+    const row = database.query('SELECT directory FROM session_v2 WHERE id = ?')
       .get(native.agentSessionId) as { directory: string } | null;
     return row?.directory ?? null;
   } finally {
@@ -856,16 +829,16 @@ export function readOpenCodeSessionDirectory(native: OpenCodeNativeSession): str
 
 export function readOpenCodeSessionPermission(
   native: OpenCodeNativeSession,
-): Array<{ permission: string; pattern: string; action: string }> | undefined {
+): Array<{ action: string; resource: string; effect: string }> | undefined {
   const database = new Database(native.databasePath, { readonly: true, strict: true });
   try {
-    const row = database.query('SELECT permission FROM session WHERE id = ?')
+    const row = database.query('SELECT permission FROM session_v2 WHERE id = ?')
       .get(native.agentSessionId) as { permission: string | null } | null;
     if (!row?.permission) return undefined;
     return JSON.parse(row.permission) as Array<{
-      permission: string;
-      pattern: string;
       action: string;
+      resource: string;
+      effect: string;
     }>;
   } finally {
     database.close();

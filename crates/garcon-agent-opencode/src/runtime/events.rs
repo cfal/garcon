@@ -5,7 +5,6 @@ use garcon_interface::native_message_source::{
     NativeMessageSourceInput, NativeSourced, attach_native_message_source,
     get_native_message_source,
 };
-use tokio::task::yield_now;
 
 use super::{
     super::{
@@ -584,48 +583,18 @@ impl OpenCodeRuntime {
         self: Rc<Self>,
         input: ConfirmEventDeliveryInput,
     ) -> LocalBoxFuture<'static, ExecutorResult<()>> {
-        let marker = format!("garcon-event-stream-readiness-{}", (self.new_id)());
-        let mut delivery = (input.wait_for_event)(
-            Rc::new({
-                let marker = marker.clone();
-                move |event| {
-                    event.kind == "tui.toast.show"
-                        && event.property("message").as_str() == Some(marker.as_str())
-                }
-            }),
-            Some(input.signal.clone()),
-        );
         async move {
-            let scope = OpenCodeRequestScope {
-                directory: input.directory,
-            };
-            loop {
-                if let Some(result) = (&mut delivery).now_or_never() {
-                    return result.map(|_| ());
-                }
-                let result = self
-                    .scoped_request(
-                        "OpenCode event stream delivery probe",
-                        input.client.clone(),
-                        OpenCodeRequest::ShowToast,
-                        Map::from_iter([
-                            ("message".to_owned(), json!(marker)),
-                            ("variant".to_owned(), json!("info")),
-                            ("duration".to_owned(), json!(1)),
-                        ]),
-                        &scope,
-                        OpenCodeRequestControl {
-                            signal: Some(input.signal.clone()),
-                            ..Default::default()
-                        },
-                    )
-                    .await?;
-                throw_open_code_result_error(
-                    &result,
-                    "OpenCode event stream delivery probe failed",
-                )?;
-                yield_now().await;
+            input.client.verify(&input.signal).await?;
+            if !self
+                .get_client_if_initialized()
+                .is_some_and(|client| Rc::ptr_eq(&client, &input.client))
+            {
+                return Err(error(
+                    "Error",
+                    "OpenCode service retired during stream verification",
+                ));
             }
+            input.signal.throw_if_aborted()
         }
         .boxed_local()
     }

@@ -7,10 +7,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, SystemClock};
 use tokio_util::task::TaskTracker;
 
-use super::{
-    instance_lifecycle::OpenCodeInstance, server_instance::create_open_code_instance,
-    session_identity_plugin::SessionIdentityPlugin,
-};
+use super::{instance_lifecycle::OpenCodeInstance, server_instance::create_open_code_instance};
 
 const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_MODEL_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(3);
@@ -71,7 +68,6 @@ pub struct NormalizedOpenCodeRuntimeOptions {
 pub(super) fn normalize_open_code_runtime_options(
     options: &OpenCodeRuntimeOptions,
     processes: &TaskTracker,
-    plugin: &SessionIdentityPlugin,
 ) -> NormalizedOpenCodeRuntimeOptions {
     NormalizedOpenCodeRuntimeOptions {
         proxy: options
@@ -104,11 +100,9 @@ pub(super) fn normalize_open_code_runtime_options(
         requires_executable: options.create_instance.is_none(),
         create_instance: options.create_instance.clone().unwrap_or_else(|| {
             let processes = processes.clone();
-            let plugin = plugin.clone();
             Rc::new(move |launch| {
                 let OpenCodeLaunch { signal, proxy } = launch;
-                create_open_code_instance(signal, proxy, processes.clone(), plugin.clone())
-                    .boxed_local()
+                create_open_code_instance(signal, proxy, processes.clone()).boxed_local()
             })
         }),
         find_executable: options.find_executable.clone(),
@@ -124,12 +118,8 @@ mod tests {
     #[test]
     fn normalizes_default_timers_and_does_not_require_an_executable_for_an_injected_factory() {
         let processes = TaskTracker::new();
-        let plugin = SessionIdentityPlugin::default();
-        let defaults = normalize_open_code_runtime_options(
-            &OpenCodeRuntimeOptions::default(),
-            &processes,
-            &plugin,
-        );
+        let defaults =
+            normalize_open_code_runtime_options(&OpenCodeRuntimeOptions::default(), &processes);
         assert_eq!(defaults.startup_timeout, Duration::from_millis(15_000));
         assert_eq!(
             defaults.model_discovery_timeout,
@@ -159,7 +149,6 @@ mod tests {
                 ..Default::default()
             },
             &processes,
-            &plugin,
         );
         assert!(!overrides.requires_executable);
         assert_eq!(overrides.clock.now_ms(), 32);
