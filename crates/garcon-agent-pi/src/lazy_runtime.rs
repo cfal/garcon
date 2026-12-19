@@ -15,7 +15,8 @@ use garcon_base::{
     event_loop::microtask_hop,
 };
 use garcon_interface::{
-    execution::AgentRunningSession, resources::ExecutorResult, services::AgentSteerResult,
+    execution::AgentRunningSession, native_history::NativeSessionAvailability,
+    resources::ExecutorResult, services::AgentSteerResult,
 };
 
 use crate::runtime_types::{PiResumeRequest, PiStartRequest, PiStartedSession};
@@ -26,6 +27,11 @@ pub trait PiRuntime {
     async fn run_turn(&self, request: PiResumeRequest) -> ExecutorResult<()>;
     async fn abort(&self, agent_session_id: &str) -> ExecutorResult<bool>;
     fn is_running(&self, agent_session_id: &str) -> bool;
+    fn session_availability(
+        &self,
+        chat_id: &str,
+        agent_session_id: &str,
+    ) -> Option<NativeSessionAvailability>;
     fn running_sessions(&self) -> Vec<AgentRunningSession>;
     fn capture_steer_target(&self, agent_session_id: &str) -> Option<RuntimeSteerTarget>;
     async fn steer(&self, request: RuntimeSteerRequest) -> ExecutorResult<AgentSteerResult>;
@@ -146,6 +152,16 @@ impl LazyPiRuntime {
         self.state
             .runtime()
             .is_some_and(|runtime| runtime.is_running(agent_session_id))
+    }
+
+    pub(crate) fn session_availability(
+        &self,
+        chat_id: &str,
+        agent_session_id: &str,
+    ) -> Option<NativeSessionAvailability> {
+        self.state
+            .runtime()?
+            .session_availability(chat_id, agent_session_id)
     }
 
     pub fn running_sessions(&self) -> Vec<AgentRunningSession> {

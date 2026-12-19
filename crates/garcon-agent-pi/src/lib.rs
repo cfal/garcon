@@ -39,8 +39,11 @@ use garcon_agents_common::{
         native_history_import::create_native_history_import,
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
-    shared::single_query_control::{
-        CliSingleQueryDirectory, run_isolated_single_query, single_query_cli_options,
+    shared::{
+        shared_probe::wait_unless_aborted,
+        single_query_control::{
+            CliSingleQueryDirectory, run_isolated_single_query, single_query_cli_options,
+        },
     },
 };
 use garcon_contract::{
@@ -58,6 +61,7 @@ use garcon_interface::{
     integration::{AgentIntegration, AgentIntegrationDefinition},
     native_history::{
         AgentHistoryImportRequest, AgentNativeSessionAccess, AgentNativeSessionReleaseRequest,
+        NativeSessionAvailability, NativeSessionProbe,
     },
     resources::ExecutorResult,
     services::{AgentAuth, AgentAuthLoginCapabilities, AgentSingleQuery, AgentSingleQueryRequest},
@@ -209,7 +213,7 @@ impl AgentIntegrationDefinition for PiAgentIntegration {
             endpoints: None,
             single_query: Some(Rc::new(PiSingleQuery { config })),
             native_history_import: Some(Rc::new(native_history)),
-            native_availability: None,
+            native_availability: Some(evidence.clone()),
             native_activity: Some(Rc::new(native_activity)),
             native_sessions: Some(evidence),
             configuration_validation: None,
@@ -342,6 +346,32 @@ impl PiNativeEvidence {
             return Ok(None);
         };
         find_pi_session_file_by_session_id(id, reference.project_path, &self.config).await
+    }
+}
+
+#[async_trait(?Send)]
+impl NativeSessionProbe for PiNativeEvidence {
+    async fn availability(
+        &self,
+        request: AgentHistoryImportRequest,
+    ) -> ExecutorResult<NativeSessionAvailability> {
+        use NativeSessionAvailability::Unknown;
+
+        check_signal(Some(&request.signal))?;
+        let native = self.sessions.decode(request.chat.native_session.as_ref())?;
+        let (Some(id), Some(path)) = (native.agent_session_id.as_deref(), native.path.as_deref())
+        else {
+            return Ok(Unknown);
+        };
+        if request.chat.agent_session_id.as_deref() != Some(id) {
+            return Ok(Unknown);
+        }
+        if let Some(availability) = self.runtime.session_availability(&request.chat.chat_id, id) {
+            return Ok(availability);
+        }
+        let probe =
+            session_paths::session_availability(path, id, &request.chat.project_path, &self.config);
+        wait_unless_aborted(probe.map(ExecutorResult::Ok), Some(&request.signal)).await
     }
 }
 

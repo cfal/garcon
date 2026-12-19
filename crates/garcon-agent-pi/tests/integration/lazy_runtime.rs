@@ -14,7 +14,8 @@ use garcon_agents_common::execution::runtime_events::{
 };
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::{
-    diagnostics::error_metadata, execution::AgentRunningSession, resources::ExecutorResult,
+    diagnostics::error_metadata, execution::AgentRunningSession,
+    native_history::NativeSessionAvailability, resources::ExecutorResult,
     services::AgentSteerResult,
 };
 use tokio::{sync::oneshot, task::LocalSet};
@@ -62,6 +63,10 @@ impl PiRuntime for Runtime {
 
     fn is_running(&self, session: &str) -> bool {
         session == "pi-session"
+    }
+
+    fn session_availability(&self, _: &str, _: &str) -> Option<NativeSessionAvailability> {
+        None
     }
 
     fn running_sessions(&self) -> Vec<AgentRunningSession> {

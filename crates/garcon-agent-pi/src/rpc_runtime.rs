@@ -46,6 +46,7 @@ use garcon_interface::errors::executor_disconnect::as_agent_integration_error;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::AgentRunningSession,
+    native_history::NativeSessionAvailability,
     native_message_source::NativeSourced,
     producer::AgentRunFailureDetail,
     resources::ExecutorResult,
@@ -269,6 +270,28 @@ impl PiRuntime for PiRpcRuntime {
     fn is_running(&self, agent_session_id: &str) -> bool {
         self.session(agent_session_id)
             .is_some_and(|session| session.borrow().turn.is_some())
+    }
+
+    fn session_availability(
+        &self,
+        chat_id: &str,
+        agent_session_id: &str,
+    ) -> Option<NativeSessionAvailability> {
+        use NativeSessionAvailability::{Present, Unknown};
+
+        if self.0.launching.borrow().contains(agent_session_id) {
+            return Some(Unknown);
+        }
+        let session = self.session(agent_session_id)?;
+        let session = session.borrow();
+        if session.chat_id != chat_id {
+            return None;
+        }
+        if session.state != SessionState::Idle || session.turn.is_some() || session.native_run_open
+        {
+            return Some(Unknown);
+        }
+        (!session.conversation_observed && session.can_reuse_process()).then_some(Present)
     }
 
     fn running_sessions(&self) -> Vec<AgentRunningSession> {

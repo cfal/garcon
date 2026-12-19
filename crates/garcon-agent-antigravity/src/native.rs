@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::error::Error;
+use std::path::Path;
 use std::process::Stdio;
 use std::rc::Rc;
 use std::time::Duration;
@@ -40,7 +41,7 @@ use garcon_interface::{
     native_fork::{AgentNativeFork, AgentNativeForkOutcome, AgentNativeForkRequest},
     native_history::{
         AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream,
-        AgentImportedTranscriptRow,
+        AgentImportedTranscriptRow, NativeSessionAvailability, NativeSessionProbe,
     },
     native_message_source::NativeSourced,
     producer::AgentEstablishedSession,
@@ -48,6 +49,7 @@ use garcon_interface::{
 };
 use garcon_js::{json::Opaque, trim, utf16};
 use serde_json::{Map, Value, json};
+use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
@@ -76,10 +78,10 @@ impl FreshAcpClient {
         signal: &CancellationToken,
     ) -> ExecutorResult<Self> {
         check_stopped(config, signal)?;
-        let binary = wait_for_launch(config, signal, config.binary_async()).await?;
+        let binary = wait_for_operation(config, signal, config.binary_async()).await?;
         let proxy_signal = signal.child_token();
         let _cancel_proxy = proxy_signal.clone().drop_guard();
-        let proxy = wait_for_launch(
+        let proxy = wait_for_operation(
             config,
             signal,
             launch_proxy(None, config.proxy.as_ref(), &proxy_signal),
@@ -110,7 +112,7 @@ impl FreshAcpClient {
             cwd: cwd.to_owned(),
             env: noninteractive_environment(config)?,
         };
-        let connected = wait_for_launch(config, signal, guard.client.connect(&spec)).await;
+        let connected = wait_for_operation(config, signal, guard.client.connect(&spec)).await;
         check_stopped(config, signal)?;
         connected.map_err(|error| classify_launch_error(error, Some(&spec.command)))?;
         Ok(guard)
@@ -123,7 +125,7 @@ impl Drop for FreshAcpClient {
     }
 }
 
-async fn wait_for_launch<T>(
+async fn wait_for_operation<T>(
     config: &AntigravityConfig,
     signal: &CancellationToken,
     operation: impl Future<Output = ExecutorResult<T>>,
@@ -150,6 +152,67 @@ fn check_stopped(config: &AntigravityConfig, signal: &CancellationToken) -> Exec
         shutdown.assert_open()?;
     }
     Ok(())
+}
+
+pub(super) fn conversation_path(id: &str) -> ExecutorResult<String> {
+    let home = std::env::home_dir().ok_or("Could not resolve the executor's home directory")?;
+    Ok(garcon_js::path::native::join(&[
+        &home.to_string_lossy(),
+        ".gemini",
+        "antigravity-cli",
+        "conversations",
+        &format!("{id}.db"),
+    ]))
+}
+
+async fn conversation_availability(path: &Path) -> NativeSessionAvailability {
+    use NativeSessionAvailability::{Missing, Present, Unknown};
+
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(metadata) if metadata.is_file() => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Missing,
+        _ => return Unknown,
+    }
+    let Ok(mut file) = tokio::fs::File::open(path).await else {
+        return Unknown;
+    };
+    const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
+    let mut header = [0; SQLITE_MAGIC.len()];
+    if file.read_exact(&mut header).await.is_ok() && header.as_slice() == SQLITE_MAGIC {
+        Present
+    } else {
+        Unknown
+    }
+}
+
+#[async_trait(?Send)]
+impl NativeSessionProbe for NativeSessions {
+    async fn availability(
+        &self,
+        request: AgentHistoryImportRequest,
+    ) -> ExecutorResult<NativeSessionAvailability> {
+        use NativeSessionAvailability::{Present, Unknown};
+
+        check_stopped(&self.config, &request.signal)?;
+        let native = self.codec.decode(request.chat.native_session.as_ref())?;
+        let Some(id) = native.agent_session_id.as_deref() else {
+            return Ok(Unknown);
+        };
+        if request.chat.agent_session_id.as_deref() != Some(id)
+            || native.path != create_antigravity_native_path(id)
+            || canonical_uuid(id).is_none()
+        {
+            return Ok(Unknown);
+        }
+        if self.runtime.retains_session(&request.chat.chat_id, id) {
+            return Ok(Present);
+        }
+        wait_for_operation(&self.config, &request.signal, async {
+            let path = conversation_path(id)?;
+            Ok(conversation_availability(Path::new(&path)).await)
+        })
+        .await
+    }
 }
 
 fn missing_session() -> Box<dyn Error> {
@@ -730,7 +793,7 @@ async fn discard_child(
     signal: &CancellationToken,
 ) -> ExecutorResult<()> {
     check_stopped(config, signal)?;
-    let binary = wait_for_launch(config, signal, config.binary_async()).await?;
+    let binary = wait_for_operation(config, signal, config.binary_async()).await?;
     check_stopped(config, signal)?;
     let env = noninteractive_environment(config)?;
     let mut command = Command::new(&binary);
@@ -775,4 +838,34 @@ async fn discard_child(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        NativeSessionAvailability::{Missing, Present, Unknown},
+        conversation_availability,
+    };
+
+    #[tokio::test]
+    async fn only_an_absent_conversation_database_is_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("session.db");
+        assert_eq!(conversation_availability(&file).await, Missing);
+        assert!(!file.exists());
+        tokio::fs::write(&file, "invalid").await.unwrap();
+        assert_eq!(conversation_availability(&file).await, Unknown);
+        tokio::fs::write(&file, b"SQLite format 3\0").await.unwrap();
+        assert_eq!(conversation_availability(&file).await, Present);
+        assert_eq!(conversation_availability(root.path()).await, Unknown);
+
+        #[cfg(unix)]
+        {
+            let link = root.path().join("linked.db");
+            tokio::fs::symlink(&file, &link).await.unwrap();
+            assert_eq!(conversation_availability(&link).await, Unknown);
+            tokio::fs::remove_file(&file).await.unwrap();
+            assert_eq!(conversation_availability(&link).await, Unknown);
+        }
+    }
 }
