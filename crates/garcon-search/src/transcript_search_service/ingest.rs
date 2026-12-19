@@ -5,7 +5,10 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::{event_loop::microtask_hop, panic_containment::contain_future};
+use garcon_base::{
+    event_loop::microtask_hop,
+    panic_containment::{contain_future, test_fault},
+};
 use garcon_contract::chat_search::TranscriptSearchActiveChat;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -18,8 +21,8 @@ use crate::{
         is_search_error_code,
     },
     worker_protocol::{
-        IndexerEvent, IndexerRequest, MAX_FRAME_BYTES, MAX_ROWS_PER_FRAME, WorkerFailure,
-        json_byte_len,
+        ChatStateCursor, IndexerEvent, IndexerRequest, MAX_FRAME_BYTES, MAX_ROWS_PER_FRAME,
+        WorkerFailure, json_byte_len, valid_state_page,
     },
     worker_supervisor::{Response, WorkerSession},
 };
@@ -32,6 +35,7 @@ use super::{
 #[cfg(test)]
 mod tests;
 
+const STATE_PAGE_ACCEPTED: &str = "search.state.page.accepted";
 const MAINTENANCE_PASSES: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +61,7 @@ pub struct TranscriptSearchSyncRequest {
 enum Work {
     Build(TranscriptSearchSyncRequest),
     Delete(String),
+    Prune(String, Rc<dyn Fn(&str) -> bool>),
     MarkFailed {
         chat_id: String,
         transcript_view_id: String,
@@ -68,7 +73,7 @@ impl Work {
     fn chat_id(&self) -> &str {
         match self {
             Self::Build(request) => &request.chat_id,
-            Self::Delete(id) => id,
+            Self::Delete(id) | Self::Prune(id, _) => id,
             Self::MarkFailed { chat_id, .. } => chat_id,
         }
     }
@@ -138,14 +143,108 @@ impl Ingest {
     }
 }
 
+#[derive(Clone)]
+pub struct SearchIndexGeneration {
+    epoch: u64,
+    lifetime: CancellationToken,
+}
+
+impl SearchIndexGeneration {
+    pub fn current(&self, service: &TranscriptSearchService) -> bool {
+        !self.lifetime.is_cancelled()
+            && service
+                .admitted_indexer()
+                .is_ok_and(|worker| worker.epoch() == self.epoch)
+    }
+}
+
+fn accept_page(
+    states: &mut Vec<SearchChatState>,
+    previous_generation: Option<u64>,
+    event: IndexerEvent,
+) -> SearchResult<Option<ChatStateCursor>> {
+    let IndexerEvent::ChatStates {
+        states: page,
+        generation,
+        more,
+    } = event
+    else {
+        return Err(SearchServiceError::InvalidResponse);
+    };
+    if !valid_state_page(&page, generation, more)
+        || previous_generation.is_some_and(|previous| previous != generation)
+        || states
+            .last()
+            .zip(page.first())
+            .is_some_and(|(last, first)| last.chat_id >= first.chat_id)
+    {
+        return Err(SearchServiceError::InvalidResponse);
+    }
+    let next = page.last().filter(|_| more).map(|last| ChatStateCursor {
+        after: last.chat_id.clone(),
+        generation,
+    });
+    states.extend(page);
+    Ok(next)
+}
+
 impl TranscriptSearchService {
     pub async fn chat_states(&self) -> SearchResult<Vec<SearchChatState>> {
-        let IndexerEvent::ChatStates { states } =
-            self.request_indexer(IndexerRequest::ChatStates).await?
-        else {
-            return Err(SearchServiceError::InvalidResponse);
+        let teardown_incomplete = matches!(
+            &self.state.borrow().teardown,
+            super::Teardown::Closing(done) if done.is_cancelled()
+        );
+        let lifetime = if teardown_incomplete {
+            CancellationToken::new()
+        } else {
+            self.lifecycle_token()
         };
-        Ok(states)
+        Ok(self.read_chat_states(lifetime).await?.0)
+    }
+
+    pub async fn scan_chat_states(
+        &self,
+    ) -> SearchResult<(Vec<SearchChatState>, SearchIndexGeneration)> {
+        self.read_chat_states(self.lifecycle_token()).await
+    }
+
+    async fn read_chat_states(
+        &self,
+        lifetime: CancellationToken,
+    ) -> SearchResult<(Vec<SearchChatState>, SearchIndexGeneration)> {
+        let worker = self.admitted_indexer()?;
+        let index = SearchIndexGeneration {
+            epoch: worker.epoch(),
+            lifetime,
+        };
+        let mut states = Vec::new();
+        let mut cursor: Option<ChatStateCursor> = None;
+        loop {
+            if !index.current(self) {
+                return Err(SearchServiceError::Unavailable);
+            }
+            let previous = cursor.as_ref().map(|cursor| cursor.generation);
+            let event = tokio::select! { biased;
+                () = index.lifetime.cancelled() => return Err(SearchServiceError::Unavailable),
+                reply = request_worker(&worker, IndexerRequest::ChatStates(cursor)) => reply?,
+            };
+            if !index.current(self) {
+                return Err(SearchServiceError::Unavailable);
+            }
+            cursor = accept_page(&mut states, previous, event)?;
+            if cursor.is_none() {
+                return Ok((states, index));
+            }
+            test_fault::reach(STATE_PAGE_ACCEPTED, &self.db_path).await;
+        }
+    }
+
+    pub async fn prune_chat(
+        self: &Rc<Self>,
+        chat_id: String,
+        permitted: Rc<dyn Fn(&str) -> bool>,
+    ) -> SearchResult<()> {
+        self.enqueue(Work::Prune(chat_id, permitted)).await
     }
 
     pub async fn sync_chat(
@@ -286,6 +385,12 @@ impl TranscriptSearchService {
     ) -> SearchResult<()> {
         match work {
             Work::Build(request) => self.run_sync(worker, request, life).await,
+            Work::Prune(chat_id, permitted) => {
+                if permitted(chat_id) {
+                    self.run_delete(worker, chat_id).await?;
+                }
+                Ok(())
+            }
             Work::Delete(chat_id) => self.run_delete(worker, chat_id).await,
             Work::MarkFailed {
                 chat_id,

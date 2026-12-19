@@ -71,7 +71,7 @@ fn hold_startup_replies(epoch: u64) -> io::Result<IndexerWorker> {
                         held.as_ref().unwrap().send(command).ok().unwrap();
                         continue;
                     }
-                    IndexerRequest::ChatStates => {
+                    IndexerRequest::ChatStates(_) => {
                         held.take().unwrap().send(command).ok().unwrap();
                         continue;
                     }
@@ -116,7 +116,11 @@ fn hold_count_snapshots(epoch: u64) -> io::Result<IndexerWorker> {
                     current: false,
                     stale_rows: false,
                 }),
-                IndexerRequest::ChatStates => Ok(IndexerEvent::ChatStates { states: vec![] }),
+                IndexerRequest::ChatStates(_) => Ok(IndexerEvent::ChatStates {
+                    states: vec![],
+                    generation: 1,
+                    more: false,
+                }),
                 IndexerRequest::Close => {
                     close_search_database(db.take().unwrap()).unwrap();
                     Ok(IndexerEvent::Closed)
@@ -536,7 +540,7 @@ async fn held_initial_counts_reply_expires_at_the_progress_watchdog() {
 async fn fence_indexer(service: &Rc<TranscriptSearchService>) {
     assert!(matches!(
         service
-            .request_indexer(IndexerRequest::ChatStates)
+            .request_indexer(IndexerRequest::ChatStates(None))
             .await
             .unwrap(),
         IndexerEvent::ChatStates { .. }
@@ -744,7 +748,7 @@ async fn empty_resync_publishes_startup_phases_when_worker_replies_arrive_togeth
             let counts = held.recv().await.unwrap();
             assert!(matches!(counts.request, IndexerRequest::StatusSnapshot));
             let chats = held.recv().await.unwrap();
-            assert!(matches!(chats.request, IndexerRequest::ChatStates));
+            assert!(matches!(chats.request, IndexerRequest::ChatStates(None)));
             counts
                 .reply
                 .send
@@ -760,7 +764,11 @@ async fn empty_resync_publishes_startup_phases_when_worker_replies_arrive_togeth
                 .send
                 .try_send((
                     chats.identity,
-                    Ok(IndexerEvent::ChatStates { states: vec![] }),
+                    Ok(IndexerEvent::ChatStates {
+                        states: vec![],
+                        generation: 1,
+                        more: false,
+                    }),
                 ))
                 .unwrap();
             resync.await.unwrap();

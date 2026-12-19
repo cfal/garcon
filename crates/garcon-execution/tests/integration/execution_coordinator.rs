@@ -592,7 +592,11 @@ fn fixture_with_settlement(
                     })
                 }
             }),
-            controls: repository,
+            controls: if scenario == delete_command::DELETE_CONTROL_PANIC {
+                Rc::new(delete_command::FailingDelete(repository))
+            } else {
+                repository
+            },
             options: ChatExecutionCoordinatorOptions {
                 host: ports.clone(),
                 working_directory_settlement: settlement.or_else(|| Some(ports.clone())),

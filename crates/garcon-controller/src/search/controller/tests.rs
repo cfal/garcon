@@ -26,6 +26,8 @@ use super::frames::searchable_rows;
 use super::*;
 use crate::test_support::{WatchdogPhases, with_watchdog};
 
+mod paging;
+
 const AT: &str = "2030-01-01T12:00:00.000Z";
 const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -109,6 +111,15 @@ impl Fixture {
         ids: &[&str],
         logger: Rc<dyn AgentLogger>,
     ) -> Self {
+        Self::with_catalog(workspace, ids, logger, |_| {})
+    }
+
+    fn with_catalog(
+        workspace: tempfile::TempDir,
+        ids: &[&str],
+        logger: Rc<dyn AgentLogger>,
+        configure: impl FnOnce(&mut TranscriptSearchControllerDeps),
+    ) -> Self {
         let activities = Rc::<ActivityTracker>::default();
         let store = Rc::new(
             TranscriptLedgerStore::new_managed(
@@ -140,7 +151,7 @@ impl Fixture {
             held_file: workspace.path().join("held-segment"),
             file_open: Cell::default(),
         });
-        let controller = TranscriptSearchController::new(TranscriptSearchControllerDeps {
+        let mut deps = TranscriptSearchControllerDeps {
             list_chat_ids: Rc::new({
                 let registry = registry.clone();
                 move || registry.borrow().clone()
@@ -162,7 +173,9 @@ impl Fixture {
             logger,
             timeout: None,
             activities,
-        });
+        };
+        configure(&mut deps);
+        let controller = TranscriptSearchController::new(deps);
         Self {
             controller,
             store,
@@ -1479,6 +1492,10 @@ async fn a_release_that_cannot_finish_fails_and_a_later_release_completes_it() {
                     f.controller.close(CLOSE_TIMEOUT).await.unwrap();
                     assert!(!f.controller.index_released());
                     assert!(f.controller.deps.service.chat_states().await.is_ok());
+                    assert!(matches!(
+                        f.controller.deps.service.scan_chat_states().await,
+                        Err(SearchServiceError::Unavailable)
+                    ));
                     assert!(f.controller.release_index().await.is_err());
                     assert!(!f.controller.index_released());
                 }

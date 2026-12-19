@@ -161,6 +161,8 @@ fn validates_every_indexer_event_tuple() {
     for event in [
         Opened { recreated: false },
         ChatStates {
+            generation: 1,
+            more: false,
             states: vec![state.clone()],
         },
         SyncAccepted {
@@ -196,6 +198,8 @@ fn validates_every_indexer_event_tuple() {
     }
     for event in [
         ChatStates {
+            generation: 1,
+            more: false,
             states: vec![SearchChatState {
                 indexed_through: 3,
                 ..state
@@ -365,4 +369,29 @@ fn frame_split_preserves_every_entry_in_order() {
             done: true
         }
     );
+}
+
+#[test]
+fn state_frames_keep_the_row_and_compact_byte_limits() {
+    let mut states = (0..=MAX_ROWS_PER_FRAME)
+        .map(|i| SearchChatState {
+            chat_id: format!("{i:016}"),
+            transcript_view_id: "\u{1}".repeat(256),
+            status: SearchChatStatus::Indexed,
+            indexed_through: 1,
+            target_through: 1,
+            last_error_code: None,
+        })
+        .collect::<Vec<_>>();
+    assert!(!valid_state_page(&states, 1, false));
+    states.pop();
+    assert!(valid_indexer_event(&IndexerEvent::ChatStates {
+        states,
+        generation: 1,
+        more: true
+    }));
+    let mut text = "x".repeat(MAX_FRAME_BYTES - 4);
+    assert!(json_bytes_within(&[&text], MAX_FRAME_BYTES));
+    text.push('x');
+    assert!(!json_bytes_within(&[&text], MAX_FRAME_BYTES));
 }

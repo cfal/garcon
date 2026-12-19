@@ -33,7 +33,10 @@ use crate::{
     worker_supervisor::{WorkerError, WorkerSlotError},
 };
 
-pub use ingest::{SearchFrameSource, TranscriptSearchSyncFrame, TranscriptSearchSyncRequest};
+pub use ingest::{
+    SearchFrameSource, SearchIndexGeneration, TranscriptSearchSyncFrame,
+    TranscriptSearchSyncRequest,
+};
 pub use readers::TranscriptSearchRequest;
 pub use status::{SearchStatusListener, TranscriptSearchResyncScope};
 
