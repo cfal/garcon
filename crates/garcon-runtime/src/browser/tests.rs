@@ -23,6 +23,8 @@ use tokio::task::LocalSet;
 use super::cdp::{CdpError, testing};
 use super::{BrowserRuntime, BrowserRuntimeOptions};
 
+mod select_picker;
+
 #[tokio::test(flavor = "current_thread")]
 async fn oversized_reply_does_not_break_another_session() {
     LocalSet::new()
@@ -359,7 +361,7 @@ async fn evaluation_fences_main_commits_through_authorization_and_reply() {
                 if !main || dispatched {
                     let eval = match evaluation {
                         Some(eval) => eval,
-                        None => tokio::time::timeout(Duration::from_secs(1), read_message(&mut reader)).await.expect("evaluation dispatched"),
+                        None => tokio::time::timeout(Duration::from_secs(1), read_beside_picker(&mut reader, &mut writer)).await.expect("evaluation dispatched"),
                     };
                     assert_eq!(eval["method"], "Runtime.evaluate");
                     assert_eq!(eval["params"]["uniqueContextId"], "first");
@@ -1533,6 +1535,25 @@ async fn a_watch_during_a_renderer_swap_starts_the_screencast_on_commit() {
             eventually(async || tab.is_casting().then_some(())).await;
         })
         .await;
+}
+
+async fn read_beside_picker(
+    reader: &mut tokio::io::DuplexStream,
+    writer: &mut tokio::io::DuplexStream,
+) -> Value {
+    loop {
+        let message = read_message(reader).await;
+        let installing = message["method"] == "Runtime.evaluate"
+            && message["params"]["expression"]
+                .as_str()
+                .is_some_and(|source| source.contains("garconSelectPicker"));
+        let creating = message["method"] == "Page.createIsolatedWorld"
+            && message["params"]["worldName"] == "garcon";
+        if !installing && !creating {
+            return message;
+        }
+        reply(writer, json!({"id": message["id"], "result": {}})).await;
+    }
 }
 
 async fn read_until(

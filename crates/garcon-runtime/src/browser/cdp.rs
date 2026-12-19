@@ -32,6 +32,21 @@ type EventHandler = Rc<dyn Fn(CdpEvent)>;
 type CloseHandler = Rc<dyn Fn()>;
 type Reply = Result<Value, CdpError>;
 
+struct UnansweredCall<'a> {
+    connection: &'a CdpConnection,
+    id: u64,
+    answered: bool,
+}
+
+impl Drop for UnansweredCall<'_> {
+    fn drop(&mut self) {
+        if !self.answered {
+            let removed = self.connection.state.borrow_mut().pending.remove(&self.id);
+            drop(removed);
+        }
+    }
+}
+
 struct PendingCall {
     sender: oneshot::Sender<Reply>,
     execution: Option<String>,
@@ -178,7 +193,23 @@ impl CdpConnection {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, CdpError> {
-        self.dispatch(session_id, method, params, timeout, CallOwner::Browser)
+        self.dispatch(
+            session_id,
+            method,
+            params,
+            Some(timeout),
+            CallOwner::Browser,
+        )
+        .await
+    }
+
+    pub(super) async fn call_until_reply(
+        &self,
+        session_id: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, CdpError> {
+        self.dispatch(session_id, method, params, None, CallOwner::Browser)
             .await
     }
 
@@ -216,7 +247,7 @@ impl CdpConnection {
             Some(session),
             "Page.handleJavaScriptDialog",
             params,
-            DEFAULT_CALL_TIMEOUT,
+            Some(DEFAULT_CALL_TIMEOUT),
             CallOwner::Dialog(dialog, agent.then_some(session)),
         )
         .await
@@ -232,7 +263,7 @@ impl CdpConnection {
             None,
             "Target.closeTarget",
             json!({"targetId": target}),
-            DEFAULT_CALL_TIMEOUT,
+            Some(DEFAULT_CALL_TIMEOUT),
             CallOwner::Close(agent_session, Box::new(on_closed)),
         )
         .await
@@ -250,7 +281,7 @@ impl CdpConnection {
             Some(session),
             method,
             params,
-            timeout,
+            Some(timeout),
             CallOwner::Agent(owner),
         )
         .await
@@ -261,7 +292,7 @@ impl CdpConnection {
         session_id: Option<&str>,
         method: &str,
         params: Value,
-        timeout: Duration,
+        timeout: Option<Duration>,
         owner: CallOwner<'_>,
     ) -> Reply {
         let id = self.reserve_id()?;
@@ -301,19 +332,31 @@ impl CdpConnection {
             drop(removed);
             return Err(CdpError::Closed);
         }
-        if method == "Target.createTarget" {
-            return receiver.await.unwrap_or(Err(CdpError::Closed));
-        }
+        let Some(timeout) = timeout.filter(|_| method != "Target.createTarget") else {
+            let mut waiting = UnansweredCall {
+                connection: self,
+                id,
+                answered: false,
+            };
+            let reply = receiver.await.unwrap_or(Err(CdpError::Closed));
+            waiting.answered = true;
+            return reply;
+        };
+        let mut waiting = UnansweredCall {
+            connection: self,
+            id,
+            answered: tracked,
+        };
         match tokio::time::timeout(timeout, receiver).await {
-            Ok(Ok(reply)) => reply,
-            Ok(Err(_)) => Err(CdpError::Closed),
-            Err(_) => {
-                if !tracked {
-                    let removed = self.state.borrow_mut().pending.remove(&id);
-                    drop(removed);
-                }
-                Err(CdpError::Timeout(method.to_owned()))
+            Ok(Ok(reply)) => {
+                waiting.answered = true;
+                reply
             }
+            Ok(Err(_)) => {
+                waiting.answered = true;
+                Err(CdpError::Closed)
+            }
+            Err(_) => Err(CdpError::Timeout(method.to_owned())),
         }
     }
 
@@ -491,6 +534,10 @@ fn reply_id(message: &[u8]) -> Option<u64> {
 #[cfg(test)]
 pub(super) mod testing {
     use super::*;
+
+    pub(crate) fn pending_calls(connection: &CdpConnection) -> usize {
+        connection.state.borrow().pending.len()
+    }
 
     pub(crate) fn connected() -> (
         Rc<CdpConnection>,

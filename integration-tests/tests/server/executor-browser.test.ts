@@ -5,12 +5,17 @@ import type {
   BrowserAgentList,
   BrowserAgentTabResponse,
   BrowserCloseResponse,
+  BrowserInputEvent,
   BrowserList,
   BrowserTab,
   BrowserTabResponse,
 } from '../../../contract/browser.js';
 import { BrowserPreview } from '../../support/browser-preview.js';
 import { browserEnvironment, browserEvent, browserExecutablePath } from '../../support/browser-fixture.js';
+import {
+  SELECT_CLOSED_ALPHA, SELECT_COMMITTED_BETA, SELECT_COMMITTED_COLOR, SELECT_CONTROL, decodeJpeg, nearColor, openBetaCenter,
+  pixelAt, selectRegions, serveSelectFixture, type PixelImage,
+} from '../../support/browser-select.js';
 import { cliConfigDir, runCli, withCliFixture } from '../../support/cli-fixture.js';
 import { invokeCliProbe } from '../../support/ipc-cli-probe.js';
 import { executionBackend } from '../../support/execution-backend.js';
@@ -130,6 +135,83 @@ test.skipIf(!browserExecutablePath)(`executor browser tabs stream, arbitrate con
       expect((await list(client, executorId)).tabs).toEqual([]);
       expect(await client.delete<BrowserCloseResponse>('/api/v1/browser/tabs', { executorId, tabId }))
         .toMatchObject({ closed: false });
+    }, { executionBackend: backend, serverEnvironment: browserEnvironment() });
+  } finally {
+    server.stop(true);
+  }
+}, 90_000);
+
+test.skipIf(!browserExecutablePath)(`user input opens, selects from and dismisses a native select picker (${backend})`, async () => {
+  const server = serveSelectFixture();
+  try {
+    await withIntegrationFixture(`browser-select-${backend}`, async fixture => {
+      const { client } = fixture;
+      const executorId = client.executorId;
+      const afterOpen = client.markEvents();
+      const { runtimeId, tab } = await client.post<BrowserTabResponse>('/api/v1/browser/tabs', {
+        executorId, url: `http://127.0.0.1:${server.port}/`, viewport: { width: 800, height: 600, deviceScaleFactor: 2 },
+      });
+      const tabId = tab.tabId;
+      const titled = (description: string, afterIndex: number, matches: (title: string) => boolean) =>
+        client.waitForEvent(browserEvent('browser-tab-updated', event =>
+          event.executorId === executorId && event.runtimeId === runtimeId && event.tab.tabId === tabId && matches(event.tab.title)),
+        description, { afterIndex });
+      await titled('closed select', afterOpen, title => title === SELECT_CLOSED_ALPHA);
+
+      const preview = await BrowserPreview.connect(client);
+      const watchId = crypto.randomUUID();
+      client.sendBrowser({ type: 'browser-watch', executorId, runtimeId, tabId, watchId });
+      const initial = await preview.next(watchId);
+      preview.ack(initial);
+      expect(selectRegions(await decodeJpeg(initial.jpeg)).beta).toBeNull();
+      const painted = async (matches: (image: PixelImage) => boolean) => {
+        for (;;) {
+          const frame = await preview.next(watchId);
+          preview.ack(frame);
+          if (matches(await decodeJpeg(frame.jpeg))) return frame;
+        }
+      };
+      const committed = (image: PixelImage) => nearColor(pixelAt(image, 4, 4), SELECT_COMMITTED_COLOR, 40);
+
+      const send = (event: BrowserInputEvent) => client.sendBrowser({ type: 'browser-input', executorId, runtimeId, tabId, event });
+      const click = (x: number, y: number) => {
+        send({ kind: 'mouse', action: 'move', x, y, button: 'none', buttons: 0, clickCount: 0, modifiers: 0 });
+        send({ kind: 'mouse', action: 'down', x, y, button: 'left', buttons: 1, clickCount: 1, modifiers: 0 });
+        send({ kind: 'mouse', action: 'up', x, y, button: 'left', buttons: 0, clickCount: 1, modifiers: 0 });
+      };
+      const press = (key: string, code: string) => {
+        send({ kind: 'key', action: 'down', key, code, modifiers: 0, repeat: false });
+        send({ kind: 'key', action: 'up', key, code, modifiers: 0, repeat: false });
+      };
+      const opened = async (afterIndex: number) => {
+        const event = await titled('visible Beta option', afterIndex, title => openBetaCenter(title) !== null);
+        return openBetaCenter(event.tab.title)!;
+      };
+
+      let afterIndex = client.markEvents();
+      click(SELECT_CONTROL.left + SELECT_CONTROL.width / 2, SELECT_CONTROL.top + SELECT_CONTROL.height / 2);
+      const beta = await opened(afterIndex);
+      expect(beta.y).toBeGreaterThan(SELECT_CONTROL.top + SELECT_CONTROL.height);
+      expect((await painted(image => selectRegions(image).beta !== null)).seq).toBeGreaterThan(initial.seq);
+
+      afterIndex = client.markEvents();
+      click(beta.x, beta.y);
+      await titled('committed Beta', afterIndex, title => title === SELECT_COMMITTED_BETA);
+      const closed = await painted(image => committed(image) && selectRegions(image).beta === null);
+
+      afterIndex = client.markEvents();
+      press(' ', 'Space');
+      await opened(afterIndex);
+      const reopened = await painted(image => committed(image) && selectRegions(image).beta !== null);
+      expect(reopened.seq).toBeGreaterThan(closed.seq);
+      afterIndex = client.markEvents();
+      press('Escape', 'Escape');
+      await titled('dismissed picker', afterIndex, title => title === SELECT_COMMITTED_BETA);
+
+      client.sendBrowser({ type: 'browser-unwatch', executorId, tabId, watchId });
+      preview.close();
+      expect(await client.delete<BrowserCloseResponse>('/api/v1/browser/tabs', { executorId, tabId }))
+        .toMatchObject({ tabId, closed: true });
     }, { executionBackend: backend, serverEnvironment: browserEnvironment() });
   } finally {
     server.stop(true);

@@ -409,6 +409,131 @@ viewer cannot replace a shared watch. Only the latest watch request can
 confirm or retire its subscription. Each viewer
 tab has at most one retry deadline for the outstanding frame.
 
+### Native form controls
+
+Chromium paints the menu of an ordinary single-choice `<select>` in a
+separate popup widget, which `Page.startScreencast` does not capture. The
+executor therefore registers a fixed script in the `garcon` isolated world
+of every page, popup and out-of-process frame. Just before Chromium opens a
+menu, the script switches that select to Chromium's customizable select,
+which renders the menu inside the document, so the existing screencast and
+input paths carry it. No preview channel or wire message is added.
+
+The script prepares an enabled, closed, single-choice select whose parsed
+`size` is at most 1. It holds `appearance: base-select` on the select, with
+its computed size, padding and font, and on its `::picker(select)`, using
+two paused, element-scoped Web Animations effects built in its own world.
+Paused effects never replace page animations. It writes no markup, inline
+styles or stylesheets, and never moves focus, stops propagation or cancels
+a default action. It ignores untrusted and already cancelled events, and it
+skips a select whose control and picker already compute to `base-select`.
+
+- A primary-button press on an unfocused select prepares it when the press
+  focuses it, so options added by focus handlers appear. Focus on the select
+  or an enclosing open shadow root counts, as does the previously focused
+  control losing focus to it, even when that control's `blur` handler
+  redirects focus.
+- A press on a focused select, or an opening key, prepares it before the
+  default action. Opening keys follow Garcon's key encoding: Space with or
+  without Alt or Shift, F4 without Alt or Control, Alt+ArrowDown or
+  Alt+ArrowUp, Enter except on macOS, and plain ArrowDown or ArrowUp only on
+  macOS. A select whose control already computes to `base-select` opens with
+  any arrow key.
+- The picker inherits the select's background only while its computed
+  colour has no alpha component in Chromium's serialization; otherwise it
+  keeps Chromium's default background. This is re-evaluated while open, and
+  the picker resets `text-indent` to `0px`, so option text stays readable.
+  Author colours are never changed.
+
+The script cancels only its own effects: before the next press or key once
+the menu has closed, at the next frame after other input, within 250 ms
+once the menu is invalid, and when the document is hidden. A menu is valid
+while Chromium reports it open, its select is connected, enabled, visible,
+not inert and not inside a same-origin frame that is hidden, inert or has a
+zero-sized viewport, its document has focus, nothing outside the select has
+focus, and the select has not itself taken focus back. A check that throws
+also releases the effects.
+
+Installation is recorded on the document and on the window of the `garcon`
+world. A document rewritten with `document.open()` or replaced while its
+window survives, as with a `javascript:` URL, re-arms the existing
+installation instead of adding listeners. When a select moves to another
+same-origin document, the receiving document has the previous one release
+its effects first.
+
+While open, a prepared select behaves as a customizable select:
+
+- With a focusable option, opening moves focus to it, so the select fires
+  `blur` and `focusout`. A menu opened before its options arrive keeps
+  focus on the select; later options are mouse-selectable, and keyboard
+  navigation reaches them after reopening.
+- After a choice Chromium focuses the select again, so a `change` handler
+  that blurs or moves focus loses it back to the select.
+- Keys pressed in the menu reach the focused option and bubble through the
+  select. Navigation starts at the selected option when it is focusable,
+  otherwise at the first focusable option.
+- A select that refocuses itself, for example on `click`, closes its menu.
+- A select that stops rendering while open keeps `:open` until it renders
+  again. One whose author style keeps its own appearance at `base-select`
+  can then stay open without the script's effects.
+
+The executor runtime keeps this best effort and fenced:
+
+- The permanent registration never blocks attachment or debugger release.
+  An out-of-process frame session tracks it as absent, pending or
+  registered across renderer crashes, keeps a late reply outstanding while
+  the session lives, and sends at most two registrations in total. An error
+  reply, including one caused by a crash, counts as not registered.
+- Current documents are initialized by one coalesced pass per session at a
+  time, queued by frame commits, by the `init`, `firstPaint` and
+  `DOMContentLoaded` lifecycle events, by popup adoption and by crash
+  recovery. Each pass ensures a `garcon` world and evaluates a guarded
+  expression addressed by that world's `uniqueContextId`, which Chromium
+  never reuses. The expression runs the script only when the document has
+  no installation, and returns `undefined`. Work queued for a document is
+  skipped once the frame commits another document or detaches.
+- Out-of-process frames enable the Runtime domain and lifecycle events as a
+  best effort; neither failure blocks setup.
+- No command is sent and no debugger is released for a session that has
+  detached, crashed, closed or been shut down. Every setup step rechecks the
+  session and its renderer generation, and `Inspector.targetReloadedAfterCrash`
+  runs setup again for the replacement renderer. A page whose renderer
+  crashes is closed. Paused requests are buffered only for a session that a
+  pending attachment can still claim, and are discarded when it ends.
+- The title watcher in the same world installs once per document and
+  follows rewritten documents and replaced `<head>` elements.
+- Abandoned untracked calls, such as a cancelled open's registration,
+  release their pending replies. Agent evaluations, dialog operations and
+  target creation keep their existing settlement rules.
+
+Accepted limits, where the menu stays in Chromium's invisible popup or the
+script does extra work:
+
+- Page scripts that stop or redirect activation or focus events beyond what
+  the script observes, or change the select's eligibility, `size` or
+  rendering mode while it opens. This includes stopping all six focus
+  events in a shadow root with `stopImmediatePropagation()`, removing the
+  departing control from its `blur` handler, capture listeners that stop
+  `mousedown` or `keydown` after `document.open()`, and opening the menu
+  with `showPicker()` from a cancelled `mousedown`, like any other
+  programmatic `showPicker()` call.
+- Selects inside closed shadow roots, which the script does not pierce.
+- A cross-origin embedding frame hidden or made inert while its picker is
+  open; the effects remain until the picker closes or the frame loses
+  focus.
+- Chromium versions without customizable select, and important author
+  declarations that keep either part from computing to `base-select`.
+- Other author styles on the select are inherited by the picker, as for any
+  customizable select.
+- During closed-select typeahead, Space briefly applies the effects, so
+  page key handlers can observe `base-select`; the select stays closed and
+  selection follows Chromium.
+- On rare recovery paths, such as a registration kept by Chromium despite a
+  crash error, the idempotent script can run more than once in a document.
+- The two effects are visible through `getAnimations()` while a menu is open.
+- Datalist suggestions, date, time and color pickers, autofill, file
+  choosers and context menus are separate widgets and are not captured.
+
 ## Agent Site Policy
 
 The controller stores the policy in `browser-policy.json` in the configuration
@@ -502,13 +627,34 @@ transport retains headroom for screenshots before scale retries.
   child while a second viewer, primary control and an active turn progress.
 - `integration-tests/tests/chromium/browser-web-preview.test.ts` checks real
   canvas paint, automatic static-page repaint after a split proxy connection
-  without replacing primary, visibility changes and logout.
+  without replacing primary, visibility changes and logout. It also opens a
+  select in the resized viewer, clicks its painted option row and reopens
+  it from the keyboard, measuring only in frames of the current size.
 - `integration-tests/tests/webkit/browser-web-preview.test.ts` checks that a
-  tap in the mobile viewer changes the pixels painted by the preview.
+  tap in the mobile viewer changes the pixels painted by the preview, and
+  that taps on a select and its painted option row commit the selection.
 
 - Runtime unit tests drive a real headless Chromium when
   `GARCON_TEST_BROWSER_EXECUTABLE` is set and otherwise cover discovery,
   policy, key mapping and snapshot rendering without one.
+- Select-picker runtime tests drive real input and decode screencast frames
+  for the painted option row. They cover mouse and keyboard activation and
+  dismissal with style and geometry restored; native rendering for list
+  boxes, multiple selects, important `appearance` and already customizable
+  selects; explicit `size` values; page animations kept intact; readability
+  of option text across author colours; focus-populated and late options;
+  shadow roots, cross-site and same-origin frames, popups, rewritten and
+  replaced documents, moved and adopted selects and a strict CSP page; and
+  release on hiding, inertness, disabling, collapsed frames and focus
+  changes. They also pin the accepted limits and behaviour differences
+  above, including typeahead and the single set of window listeners.
+- Protocol doubles cover the runtime lifecycle: registration before debugger
+  release and its failure, late and capped registrations, coalesced
+  initialization by commit and lifecycle event addressed by
+  `uniqueContextId`, superseded and detached frames, and detachment,
+  destruction, crash, reload, connection loss and shutdown at each setup
+  step, with no stray command, release or buffered pause. Their protocol
+  reads are bounded so a missing step fails rather than hangs.
 - Contract tests pin the wire shapes, policy matching and JavaScript-number
   integers; link and route-inventory tests cover the new methods and routes.
 - `integration-tests/tests/server/executor-browser.test.ts` uses
@@ -516,7 +662,9 @@ transport retains headroom for screenshots before scale retries.
   skips without one. On Local and both remote dial directions it opens,
   watches, drives and closes tabs, checks control hand-off, the site policy and
   survival of a controller restart, and runs `garcon-cli browser` directly and
-  through the executor gateway.
+  through the executor gateway. It also opens a select through viewer
+  input and requires preview frames showing the option row, the committed
+  page and the keyboard-opened menu.
 - `integration-tests/tests/server/executor-browser-bulk.test.ts` streams a
   busy page through a TCP proxy in both dial directions. It requires the frame
   bytes to cross the bulk connection with primary carrying under a tenth as
