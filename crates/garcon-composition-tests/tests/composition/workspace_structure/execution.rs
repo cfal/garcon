@@ -63,7 +63,7 @@ fn visit_coordinator(root: &Path, mut inspect: impl FnMut(&Path, &Scope<'_>, &Bi
         );
         let source = Source::read(&file);
         let scope = source.excluding(test_only);
-        let bindings = Bindings::collect(&scope, &inherited);
+        let bindings = Bindings::collect(&scope, inherited);
         inspect(&file, &scope, &bindings);
         for (inline, module) in scope.external_modules {
             let paths = declared_paths(&module.attrs);
@@ -146,6 +146,7 @@ fn imports(tree: &syn::UseTree, prefix: &mut Vec<String>, result: &mut Vec<(Vec<
 
 struct Bindings {
     locks: BTreeSet<String>,
+    parent_locks: BTreeSet<String>,
     owners: BTreeSet<String>,
     filesystem: bool,
 }
@@ -182,10 +183,10 @@ fn aliases<const N: usize>(initial: [&str; N], links: &[(String, String)]) -> BT
 
 impl Bindings {
     fn local(scope: &Scope<'_>) -> Self {
-        Self::collect(scope, &BTreeSet::new())
+        Self::collect(scope, BTreeSet::new())
     }
 
-    fn collect(scope: &Scope<'_>, inherited: &BTreeSet<String>) -> Self {
+    fn collect(scope: &Scope<'_>, parent_locks: BTreeSet<String>) -> Self {
         let mut uses = Vec::new();
         let mut links = Vec::new();
         for item in &scope.items {
@@ -215,7 +216,7 @@ impl Bindings {
             if let [parent, name] = path.as_slice()
                 && parent == "super"
             {
-                for lock in inherited {
+                for lock in &parent_locks {
                     if name == "*" || name == lock {
                         links.push(("KeyedLock".to_owned(), lock.clone()));
                     }
@@ -230,6 +231,7 @@ impl Bindings {
             });
         Self {
             locks: aliases(["KeyedLock"], &links),
+            parent_locks,
             owners: aliases(["ExecutionOwnership"], &links),
             filesystem,
         }
@@ -241,9 +243,14 @@ impl Bindings {
             .iter()
             .filter_map(|(_, expr)| called_path(expr))
             .filter(|(segments, _)| {
-                matches!(segments.as_slice(), [.., lock, method]
-                if self.locks.contains(lock.trim_start_matches("r#"))
-                && matches!(method.trim_start_matches("r#"), "new" | "default"))
+                let [prefix @ .., lock, method] = segments.as_slice() else {
+                    return false;
+                };
+                let lock = lock.trim_start_matches("r#");
+                matches!(method.trim_start_matches("r#"), "new" | "default")
+                    && (self.locks.contains(lock)
+                        || (matches!(prefix, [parent] if parent == "super")
+                            && self.parent_locks.contains(lock)))
             })
             .count()
     }
@@ -648,7 +655,17 @@ fn discovers_aliased_locks_in_new_siblings_and_nested_modules() {
     std::fs::create_dir_all(dir.join("sibling/inner")).unwrap();
     std::fs::write(
         root.join(COORDINATOR),
-        "use crate::KeyedLock as Gate; #[cfg(test)] mod tests; mod sibling;",
+        "use crate::KeyedLock as Gate; #[cfg(test)] mod tests; mod sibling; mod qualified; mod unrelated;",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("qualified.rs"),
+        "fn make() { super::Gate::new(); }",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("unrelated.rs"),
+        "struct Gate; impl Gate { fn new() -> Self { Self } } fn make() { Gate::new(); }",
     )
     .unwrap();
     std::fs::write(
@@ -663,14 +680,14 @@ fn discovers_aliased_locks_in_new_siblings_and_nested_modules() {
     .unwrap();
     let mut owners = Vec::new();
     visit_coordinator(root, |path, scope, bindings| {
-        let count = bindings.constructors(scope);
-        if count > 0 {
-            owners.push((path.to_owned(), count));
-        }
+        owners.push((path.to_owned(), bindings.constructors(scope)));
     });
     assert_eq!(
         owners,
         [
+            (root.join(COORDINATOR), 0),
+            (dir.join("unrelated.rs"), 0),
+            (dir.join("qualified.rs"), 1),
             (dir.join("sibling.rs"), 1),
             (dir.join("sibling/inner/nested.rs"), 2)
         ]
