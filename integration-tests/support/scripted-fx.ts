@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
 import type {
   AgentRunCommandRequest,
@@ -9,8 +9,10 @@ import { FX_CLI_RELEASE, fxCliVersion } from '../../scripts/install-fx-cli.js';
 import { FakeChatCompletionsModel } from './fake-chat-completions-model.js';
 import type {
   IntegrationDirectories,
+  IntegrationFixture,
   IntegrationFixtureOptions,
 } from './integration-fixture.js';
+import { waitForVisibleResponse } from './live-agent.js';
 import { waitForPersistedNativeSession } from './persisted-chat.js';
 
 export const FX_TEST_PROVIDER = 'garcon';
@@ -75,14 +77,23 @@ export function fxSettings(
   };
 }
 
-export function scriptedFxEnvironment(gatewayBaseUrl: string) {
+export function scriptedFxFixtureOptions(gatewayBaseUrl: string): ScriptedFxTestEnvironment['fixtureOptions'] {
   return {
-    GARCON_FX_BINARY: FX_BINARY,
-    PATH: SYSTEM_PATH,
-    FX_AUTO_UPGRADE: '0',
-    FX_DISABLE_KEYCHAIN: '1',
-    FX_SOUND: '0',
-    FX_GATEWAY_BASE_URL: gatewayBaseUrl,
+    serverEnvironment: {
+      GARCON_FX_BINARY: FX_BINARY,
+      PATH: SYSTEM_PATH,
+      FX_AUTO_UPGRADE: '0',
+      FX_DISABLE_KEYCHAIN: '1',
+      FX_SOUND: '0',
+      FX_GATEWAY_BASE_URL: gatewayBaseUrl,
+    },
+    resolveServerEnvironment: (directories) => ({ FX_HOME: join(directories.home, '.fx') }),
+    async prepareRemoteController(directories) {
+      return {
+        GARCON_FX_BINARY: join(directories.home, 'missing-fx'),
+        FX_HOME: join(directories.home, '.fx'),
+      };
+    },
   };
 }
 
@@ -111,17 +122,8 @@ export function startScriptedFxTestEnvironment(
   return {
     model,
     fixtureOptions: {
-      serverEnvironment: scriptedFxEnvironment(`${model.baseUrl}/unexpected-gateway`),
+      ...scriptedFxFixtureOptions(`${model.baseUrl}/unexpected-gateway`),
       prepareWorkspace,
-      resolveServerEnvironment: (directories) => ({
-        FX_HOME: join(directories.home, '.fx'),
-      }),
-      async prepareRemoteController(directories) {
-        return {
-          GARCON_FX_BINARY: join(directories.home, 'missing-fx'),
-          FX_HOME: join(directories.home, '.fx'),
-        };
-      },
       extraDiagnostics: () => ({
         fx: {
           version: FX_CLI_RELEASE.version,
@@ -164,14 +166,15 @@ export function setupScriptedFx(afterEach: (cleanup: () => void) => void) {
   };
 }
 
-export function scriptedFxStartRequest(input: {
+interface FxTurnInput {
   chatId: string;
-  projectPath: string;
   command: string;
   model?: string;
-  permissionMode?: StartChatCommandRequest['permissionMode'];
-  thinkingMode?: StartChatCommandRequest['thinkingMode'];
-}): StartChatCommandRequest {
+  permissionMode?: AgentRunCommandRequest['permissionMode'];
+  thinkingMode?: AgentRunCommandRequest['thinkingMode'];
+}
+
+export function scriptedFxStartRequest(input: FxTurnInput & { projectPath: string }): StartChatCommandRequest {
   return {
     origin: 'interactive',
     clientRequestId: crypto.randomUUID(),
@@ -187,13 +190,7 @@ export function scriptedFxStartRequest(input: {
   };
 }
 
-export function scriptedFxRunRequest(input: {
-  chatId: string;
-  command: string;
-  model?: string;
-  permissionMode?: AgentRunCommandRequest['permissionMode'];
-  thinkingMode?: AgentRunCommandRequest['thinkingMode'];
-}): Omit<AgentRunCommandRequest, 'transcriptViewId'> {
+export function scriptedFxRunRequest(input: FxTurnInput): Omit<AgentRunCommandRequest, 'transcriptViewId'> {
   return {
     clientRequestId: crypto.randomUUID(),
     clientMessageId: crypto.randomUUID(),
@@ -204,6 +201,28 @@ export function scriptedFxRunRequest(input: {
     agentSettings: FX_AGENT_SETTINGS,
     model: input.model ?? FX_TEST_MODEL,
   };
+}
+
+export async function startFxChatAndWait(
+  fixture: IntegrationFixture,
+  input: FxTurnInput,
+  marker: string,
+): Promise<void> {
+  const afterIndex = fixture.client.markEvents();
+  const { turnId } = await fixture.client.startChat(scriptedFxStartRequest({
+    ...input, projectPath: fixture.executionDirs.project,
+  }));
+  await waitForVisibleResponse({ fixture, chatId: input.chatId, turnId, marker, afterIndex });
+}
+
+export async function continueFxChatAndWait(
+  fixture: IntegrationFixture,
+  input: FxTurnInput,
+  marker: string,
+): Promise<void> {
+  const afterIndex = fixture.client.markEvents();
+  const { turnId } = await fixture.client.runChat(scriptedFxRunRequest(input));
+  await waitForVisibleResponse({ fixture, chatId: input.chatId, turnId, marker, afterIndex });
 }
 
 export interface FxNativeSession {
@@ -239,7 +258,7 @@ export async function fxNativeSession(
   }
   return {
     agentSessionId: chat.agentSessionId,
-    directory: join(fixture.executionDirs.home, '.fx', 'sessions', 'v2', chat.agentSessionId),
+    directory: dirname(logPath),
     logPath,
   };
 }

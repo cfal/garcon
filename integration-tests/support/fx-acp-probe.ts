@@ -23,25 +23,17 @@ export type FxProbeMarker =
   | 'release-steer'
   | 'fork-command';
 
-export function fxProbeEnvironment(
-  binary: string,
-  options: { dieAfterSteer?: boolean; lateSteer?: boolean; queueProbe?: boolean } = {},
-) {
-  return {
-    SCRIPTED_FX_REAL: binary,
-    SCRIPTED_FX_PROBE: probePath,
-    SCRIPTED_FX_PROBE_BUN: process.execPath,
-    ...(options.dieAfterSteer ? { SCRIPTED_FX_DIE_AFTER_STEER: '1' } : {}),
-    ...(options.lateSteer ? { SCRIPTED_FX_LATE_STEER: '1' } : {}),
-    ...(options.queueProbe ? { SCRIPTED_FX_QUEUE_PROBE: '1' } : {}),
-  };
+interface FxProbeBehavior {
+  dieAfterSteer?: boolean;
+  lateSteer?: boolean;
+  queueProbe?: boolean;
 }
 
-export function fxProbeBinaryPath(home: string): string {
+function fxProbeBinaryPath(home: string): string {
   return join(home, 'fx-probe');
 }
 
-export async function writeFxProbe(home: string): Promise<void> {
+async function writeFxProbe(home: string): Promise<void> {
   await writeFile(fxProbeBinaryPath(home), [
     '#!/bin/sh',
     'if [ "$1" != acp ]; then exec "$SCRIPTED_FX_PROBE_BUN" "$SCRIPTED_FX_PROBE" cli "$@"; fi',
@@ -53,13 +45,18 @@ export async function writeFxProbe(home: string): Promise<void> {
 export function fxProbeFixtureOptions(
   options: IntegrationFixtureOptions,
   binary: string,
-  behavior: { dieAfterSteer?: boolean; lateSteer?: boolean; queueProbe?: boolean } = {},
+  behavior: FxProbeBehavior = {},
 ): IntegrationFixtureOptions {
   return {
     ...options,
     serverEnvironment: {
       ...options.serverEnvironment,
-      ...fxProbeEnvironment(binary, behavior),
+      SCRIPTED_FX_REAL: binary,
+      SCRIPTED_FX_PROBE: probePath,
+      SCRIPTED_FX_PROBE_BUN: process.execPath,
+      ...(behavior.dieAfterSteer ? { SCRIPTED_FX_DIE_AFTER_STEER: '1' } : {}),
+      ...(behavior.lateSteer ? { SCRIPTED_FX_LATE_STEER: '1' } : {}),
+      ...(behavior.queueProbe ? { SCRIPTED_FX_QUEUE_PROBE: '1' } : {}),
     },
     resolveServerEnvironment: (directories: IntegrationDirectories) => ({
       ...options.resolveServerEnvironment?.(directories),
@@ -189,51 +186,63 @@ export async function readFxPromptTerminals(home: string): Promise<FxPromptTermi
   }
 }
 
-async function relay(input: boolean): Promise<void> {
+async function relayInput(home: string, line: string): Promise<void> {
+  const parsed = frame(line);
+  const steering = steeringPromptId(parsed);
+  if (steering === null) return forward(line);
+
+  await writeFile(join(home, 'steer-written'), String(steering));
+  if (process.env.SCRIPTED_FX_LATE_STEER === '1') {
+    await waitForFxProbeMarker(home, 'release-steer');
+  }
+  await forward(line);
+  if (process.env.SCRIPTED_FX_QUEUE_PROBE === '1') {
+    const probe = queueProbePrompt(parsed);
+    if (!probe) throw new Error('fx steering prompt had no native session ID.');
+    await forward(probe);
+  }
+  if (process.env.SCRIPTED_FX_DIE_AFTER_STEER === '1') process.exit(87);
+}
+
+async function relayOutput(home: string, line: string): Promise<void> {
+  const parsed = frame(line);
+  if (parsed?.id === QUEUE_PROBE_ID) {
+    if (isQueueProbeRefusal(parsed)) await writeFile(join(home, 'steer-queued'), '');
+    return;
+  }
+
+  const echo = steeringEchoId(parsed);
+  if (echo !== null && await matchingSteeringId(home, echo)) {
+    await writeFile(join(home, 'steer-echo'), String(echo));
+    if (process.env.SCRIPTED_FX_DIE_AFTER_STEER === '1') process.exit(88);
+  }
+  const terminal = isTurnTerminal(parsed);
+  if (terminal || isRecord(parsed?.error)) {
+    const result = isRecord(parsed?.result) ? parsed.result : null;
+    const entry: FxPromptTerminal = {
+      id: typeof parsed?.id === 'string' || typeof parsed?.id === 'number' ? parsed.id : null,
+      stopReason: typeof result?.stopReason === 'string' ? result.stopReason : null,
+      meta: result?._meta ?? null,
+      error: parsed?.error ?? null,
+    };
+    await appendFile(join(home, 'fx-prompt-terminals.jsonl'), `${JSON.stringify(entry)}\n`);
+  }
+  const disposition = steeringDisposition(parsed);
+  if (disposition && await matchingSteeringId(home, disposition.id)) {
+    await writeFile(join(home, `steer-${disposition.outcome}`), String(disposition.id));
+  }
+  await forward(line);
+  if (terminal && process.env.SCRIPTED_FX_LATE_STEER === '1') {
+    await writeFile(join(home, 'original-reply'), '');
+  }
+}
+
+async function relay(direction: 'input' | 'output'): Promise<void> {
   const home = process.env.HOME;
   if (!home) throw new Error('fx probe requires HOME.');
+  const relayLine = direction === 'input' ? relayInput : relayOutput;
   for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-    const parsed = frame(line);
-    if (!input && parsed?.id === QUEUE_PROBE_ID) {
-      if (isQueueProbeRefusal(parsed)) await writeFile(join(home, 'steer-queued'), '');
-      continue;
-    }
-    const steering = input ? steeringPromptId(parsed) : null;
-    const echo = input ? null : steeringEchoId(parsed);
-    if (steering !== null) {
-      await writeFile(join(home, 'steer-written'), String(steering));
-      if (process.env.SCRIPTED_FX_LATE_STEER === '1') {
-        await waitForFxProbeMarker(home, 'release-steer');
-      }
-    }
-    if (echo !== null && await matchingSteeringId(home, echo)) {
-      await writeFile(join(home, 'steer-echo'), String(echo));
-      if (process.env.SCRIPTED_FX_DIE_AFTER_STEER === '1') process.exit(88);
-    }
-    if (!input && (isTurnTerminal(parsed) || isRecord(parsed?.error))) {
-      const result = isRecord(parsed?.result) ? parsed.result : null;
-      const terminal: FxPromptTerminal = {
-        id: typeof parsed?.id === 'string' || typeof parsed?.id === 'number' ? parsed.id : null,
-        stopReason: typeof result?.stopReason === 'string' ? result.stopReason : null,
-        meta: result?._meta ?? null,
-        error: parsed?.error ?? null,
-      };
-      await appendFile(join(home, 'fx-prompt-terminals.jsonl'), `${JSON.stringify(terminal)}\n`);
-    }
-    const disposition = input ? null : steeringDisposition(parsed);
-    if (disposition && await matchingSteeringId(home, disposition.id)) {
-      await writeFile(join(home, `steer-${disposition.outcome}`), String(disposition.id));
-    }
-    await forward(line);
-    if (steering !== null && process.env.SCRIPTED_FX_QUEUE_PROBE === '1') {
-      const probe = queueProbePrompt(parsed);
-      if (!probe) throw new Error('fx steering prompt had no native session ID.');
-      await forward(probe);
-    }
-    if (steering !== null && process.env.SCRIPTED_FX_DIE_AFTER_STEER === '1') process.exit(87);
-    if (!input && process.env.SCRIPTED_FX_LATE_STEER === '1' && isTurnTerminal(parsed)) {
-      await writeFile(join(home, 'original-reply'), '');
-    }
+    await relayLine(home, line);
   }
 }
 
@@ -366,7 +375,7 @@ export class FxAcpOwner {
 
   async close(): Promise<void> {
     this.#closed = true;
-    if (this.#child.exitCode === null && this.#child.signalCode === null) {
+    if (!this.exited) {
       void this.#child.stdin.end();
       try {
         await withTimeout(this.#child.exited, 2_000, () => 'fx ACP owner did not stop');
@@ -387,7 +396,7 @@ if (import.meta.main) {
       [...command, 'input'], [process.env.SCRIPTED_FX_REAL!, ...args], [...command, 'output'],
     );
   } else if (mode === 'input' || mode === 'output') {
-    await relay(mode === 'input');
+    await relay(mode);
   } else if (mode === 'cli') {
     process.exitCode = await runCli(args);
   } else {

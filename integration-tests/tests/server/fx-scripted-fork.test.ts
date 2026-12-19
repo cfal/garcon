@@ -5,14 +5,13 @@ import { assistantContents, userContents } from '../../support/chat-assertions.j
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import { fxProbeFixtureOptions } from '../../support/fx-acp-probe.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { waitForVisibleResponse } from '../../support/live-agent.js';
 import { waitForPersistedChat } from '../../support/persisted-chat.js';
 import {
   FX_BINARY,
+  continueFxChatAndWait,
   fxNativeSession,
-  scriptedFxRunRequest,
-  scriptedFxStartRequest,
   setupScriptedFx,
+  startFxChatAndWait,
 } from '../../support/scripted-fx.js';
 
 const TURN_TIMEOUT_MS = 120_000;
@@ -31,20 +30,8 @@ describe.skipIf(!FX_BINARY)('scripted fx handoff forks', () => {
 
     await withIntegrationFixture(`fx-scripted-handoff-${kind}`, async (fixture) => {
       const sourceChatId = fixture.newChatId();
-      const firstCursor = fixture.client.markEvents();
-      const first = await fixture.client.startChat(scriptedFxStartRequest({
-        chatId: sourceChatId, projectPath: fixture.executionDirs.project, command: firstPrompt,
-      }));
-      await waitForVisibleResponse({
-        fixture, chatId: sourceChatId, turnId: first.turnId, marker: firstReply, afterIndex: firstCursor,
-      });
-      const secondCursor = fixture.client.markEvents();
-      const second = await fixture.client.runChat(scriptedFxRunRequest({
-        chatId: sourceChatId, command: secondPrompt,
-      }));
-      await waitForVisibleResponse({
-        fixture, chatId: sourceChatId, turnId: second.turnId, marker: secondReply, afterIndex: secondCursor,
-      });
+      await startFxChatAndWait(fixture, { chatId: sourceChatId, command: firstPrompt }, firstReply);
+      await continueFxChatAndWait(fixture, { chatId: sourceChatId, command: secondPrompt }, secondReply);
       const source = await fixture.client.getMessages(sourceChatId);
       const sourceNative = await fxNativeSession(fixture, sourceChatId);
       const nativeRoot = join(fixture.executionDirs.home, '.fx', 'sessions', 'v2');

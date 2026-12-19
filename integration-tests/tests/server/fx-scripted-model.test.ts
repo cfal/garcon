@@ -14,13 +14,15 @@ import {
   FX_BINARY,
   FX_TEST_MODEL,
   FX_TEST_PROVIDER,
+  continueFxChatAndWait,
   fxNativeSession,
   fxSettings,
   fxSettingsPath,
-  scriptedFxEnvironment,
+  scriptedFxFixtureOptions,
   scriptedFxRunRequest,
   scriptedFxStartRequest,
   setupScriptedFx,
+  startFxChatAndWait,
   type ScriptedFxTestEnvironment,
 } from '../../support/scripted-fx.js';
 
@@ -98,22 +100,21 @@ async function waitForLaunchedProcesses(fixture: IntegrationFixture, count: numb
   }
 }
 
+async function assertFxUnavailable({ client }: IntegrationFixture): Promise<void> {
+  const catalog = await client.listAgentCatalog();
+  expect(catalog.agents.find((agent) => agent.id === 'fx')?.models).toEqual([]);
+  expect(await client.get<Record<string, AgentAuthStatus>>(fxAuthUrl(client.executorId)))
+    .toMatchObject({ fx: { authenticated: false } });
+}
+
 test('offers no selectable models and no sign-in when the executor lacks fx', async () => {
-  await withIntegrationFixture('fx-missing-cli', async ({ client }) => {
-    const catalog = await client.listAgentCatalog();
-    expect(catalog.agents.find((agent) => agent.id === 'fx')?.models).toEqual([]);
-    expect(await client.get<Record<string, AgentAuthStatus>>(fxAuthUrl(client.executorId)))
-      .toMatchObject({ fx: { authenticated: false } });
-  }, { resolveServerEnvironment: (dirs) => ({ GARCON_FX_BINARY: join(dirs.home, 'missing-fx') }) });
+  await withIntegrationFixture('fx-missing-cli', assertFxUnavailable, {
+    resolveServerEnvironment: (dirs) => ({ GARCON_FX_BINARY: join(dirs.home, 'missing-fx') }),
+  });
 }, TURN_TIMEOUT_MS);
 
 test('does not treat a different program named fx as the coding agent', async () => {
-  await withIntegrationFixture('fx-foreign-cli', async ({ client }) => {
-    const catalog = await client.listAgentCatalog();
-    expect(catalog.agents.find((agent) => agent.id === 'fx')?.models).toEqual([]);
-    expect(await client.get<Record<string, AgentAuthStatus>>(fxAuthUrl(client.executorId)))
-      .toMatchObject({ fx: { authenticated: false } });
-  }, {
+  await withIntegrationFixture('fx-foreign-cli', assertFxUnavailable, {
     resolveServerEnvironment: (dirs) => ({ GARCON_FX_BINARY: join(dirs.home, 'foreign-fx') }),
     async prepareWorkspace(dirs) {
       await writeFile(join(dirs.home, 'foreign-fx'), '#!/bin/sh\necho 20.0.2\n', { mode: 0o700 });
@@ -142,14 +143,7 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
         expect(fx?.models.map((model) => model.value)).toEqual(['default', publicModel]);
         expect(await client.get<Record<string, AgentAuthStatus>>(fxAuthUrl(client.executorId)))
           .toMatchObject({ fx: { authenticated: false, source: 'none' } });
-      }, {
-        serverEnvironment: scriptedFxEnvironment(`http://127.0.0.1:${gateway.port}`),
-        resolveServerEnvironment: (dirs) => ({ FX_HOME: join(dirs.home, '.fx') }),
-        prepareRemoteController: async (dirs) => ({
-          GARCON_FX_BINARY: join(dirs.home, 'missing-fx'),
-          FX_HOME: join(dirs.home, '.fx'),
-        }),
-      });
+      }, scriptedFxFixtureOptions(`http://127.0.0.1:${gateway.port}`));
     } finally {
       gateway.stop(true);
     }
@@ -192,11 +186,7 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
 
     await withIntegrationFixture('fx-scripted-prompt', async (fixture) => {
       const chatId = fixture.newChatId();
-      const cursor = fixture.client.markEvents();
-      const turn = await fixture.client.startChat(scriptedFxStartRequest({
-        chatId, projectPath: fixture.executionDirs.project, command: prompt,
-      }));
-      await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
+      await startFxChatAndWait(fixture, { chatId, command: prompt }, reply);
 
       const messages = (await fixture.client.getMessages(chatId)).messages;
       expect(userContents(messages)).toEqual([prompt]);
@@ -224,17 +214,9 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
     env.model.scriptTurn([chatCompletionsText(secondReply)]);
     await withIntegrationFixture('fx-scripted-default-model', async (fixture) => {
       const chatId = fixture.newChatId();
-      const firstCursor = fixture.client.markEvents();
-      const first = await fixture.client.startChat(scriptedFxStartRequest({
-        chatId, projectPath: fixture.executionDirs.project, command: 'use the alternate model', model: other,
-      }));
-      await waitForVisibleResponse({ fixture, chatId, turnId: first.turnId, marker: firstReply, afterIndex: firstCursor });
+      await startFxChatAndWait(fixture, { chatId, command: 'use the alternate model', model: other }, firstReply);
       const session = await fxNativeSession(fixture, chatId);
-      const secondCursor = fixture.client.markEvents();
-      const second = await fixture.client.runChat(scriptedFxRunRequest({
-        chatId, command: 'use the original model', model: 'default',
-      }));
-      await waitForVisibleResponse({ fixture, chatId, turnId: second.turnId, marker: secondReply, afterIndex: secondCursor });
+      await continueFxChatAndWait(fixture, { chatId, command: 'use the original model', model: 'default' }, secondReply);
       expect((await fxNativeSession(fixture, chatId)).agentSessionId).toBe(session.agentSessionId);
       expect(env.model.requests().map(request => request.body.model)).toEqual([other, FX_TEST_MODEL]);
       env.model.assertSettled();
@@ -251,11 +233,7 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
           .toMatchObject({ fx: { authenticated: false } });
       }
       const chatId = fixture.newChatId();
-      const afterIndex = fixture.client.markEvents();
-      const turn = await fixture.client.startChat(scriptedFxStartRequest({
-        chatId, projectPath: fixture.executionDirs.project, command: 'create a native session',
-      }));
-      await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex });
+      await startFxChatAndWait(fixture, { chatId, command: 'create a native session' }, reply);
       const before = await fixture.client.getMessages(chatId);
       const launches = await readLaunchedProcesses(fixture);
       await writeFile(join(fixture.executionDirs.home, 'record-fx'), [
@@ -291,12 +269,12 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
         }
         const reply = marker('PROVIDER_DEFAULT');
         env.model.scriptTurn([chatCompletionsText(reply)]);
-        const afterIndex = fixture.client.markEvents();
         const input = { chatId, command: `synthetic prompt ${index}`, model: 'default' };
-        const turn = index === 2
-          ? await fixture.client.runChat(scriptedFxRunRequest(input))
-          : await fixture.client.startChat(scriptedFxStartRequest({ ...input, projectPath: fixture.executionDirs.project }));
-        await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex });
+        if (index === 2) {
+          await continueFxChatAndWait(fixture, input, reply);
+        } else {
+          await startFxChatAndWait(fixture, input, reply);
+        }
       }
       expect(env.model.requests().map(request => request.body.model)).toEqual([FX_TEST_MODEL, alternate, FX_TEST_MODEL]);
       env.model.assertSettled();
@@ -433,11 +411,7 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
     env.model.scriptTurn([chatCompletionsText(reply)]);
     await withIntegrationFixture('fx-scripted-question', async (fixture) => {
       const chatId = fixture.newChatId();
-      const afterIndex = fixture.client.markEvents();
-      const turn = await fixture.client.startChat(scriptedFxStartRequest({
-        chatId, projectPath: fixture.executionDirs.project, command: 'ask about the format',
-      }));
-      await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex });
+      await startFxChatAndWait(fixture, { chatId, command: 'ask about the format' }, reply);
       const check = async () => {
         const { messages } = await fixture.client.getMessages(chatId);
         expect(messagesOfType(messages, 'ask-user-question-tool-use')).toHaveLength(1);
@@ -536,19 +510,13 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
       });
       await waitForVisibleResponse({ fixture, chatId, turnId: first.turnId, marker: replies[0]!, afterIndex: firstCursor });
 
-      const secondCursor = fixture.client.markEvents();
-      const second = await fixture.client.runChat(scriptedFxRunRequest({
-        chatId, command: 'continue with an explicit model', model: FX_TEST_MODEL,
-      }));
-      await waitForVisibleResponse({ fixture, chatId, turnId: second.turnId, marker: replies[1]!, afterIndex: secondCursor });
+      await continueFxChatAndWait(fixture, { chatId, command: 'continue with an explicit model', model: FX_TEST_MODEL }, replies[1]!);
       const session = await fxNativeSession(fixture, chatId);
       expect(await readFile(settings, 'utf8')).toBe(original);
 
       await fixture.restartGarcon();
       expect(await readFile(settings, 'utf8')).toBe(original);
-      const thirdCursor = fixture.client.markEvents();
-      const third = await fixture.client.runChat(scriptedFxRunRequest({ chatId, command: 'continue after restart' }));
-      await waitForVisibleResponse({ fixture, chatId, turnId: third.turnId, marker: replies[2]!, afterIndex: thirdCursor });
+      await continueFxChatAndWait(fixture, { chatId, command: 'continue after restart' }, replies[2]!);
 
       expect((await fxNativeSession(fixture, chatId)).agentSessionId).toBe(session.agentSessionId);
       expect(await readFile(join(fixture.executionDirs.project, 'asked.txt'), 'utf8')).toBe('asked');
@@ -634,9 +602,7 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
       const partial = assistantContents(failed);
       expect(partial).toEqual([expect.stringContaining('Scripted request rejected.')]);
       const session = await fxNativeSession(fixture, chatId);
-      const nextCursor = fixture.client.markEvents();
-      const next = await fixture.client.runChat(scriptedFxRunRequest({ chatId, command: 'try again' }));
-      await waitForVisibleResponse({ fixture, chatId, turnId: next.turnId, marker: reply, afterIndex: nextCursor });
+      await continueFxChatAndWait(fixture, { chatId, command: 'try again' }, reply);
 
       expect((await fxNativeSession(fixture, chatId)).agentSessionId).toBe(session.agentSessionId);
       const recovered = (await fixture.client.getMessages(chatId)).messages;
@@ -664,18 +630,12 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
 
     await withIntegrationFixture('fx-scripted-restart', async (fixture) => {
       const chatId = fixture.newChatId();
-      const firstCursor = fixture.client.markEvents();
-      const first = await fixture.client.startChat(scriptedFxStartRequest({
-        chatId, projectPath: fixture.executionDirs.project, command: firstPrompt,
-      }));
-      await waitForVisibleResponse({ fixture, chatId, turnId: first.turnId, marker: firstReply, afterIndex: firstCursor });
+      await startFxChatAndWait(fixture, { chatId, command: firstPrompt }, firstReply);
       const session = await fxNativeSession(fixture, chatId);
 
       await fixture.restartGarcon();
 
-      const secondCursor = fixture.client.markEvents();
-      const second = await fixture.client.runChat(scriptedFxRunRequest({ chatId, command: secondPrompt }));
-      await waitForVisibleResponse({ fixture, chatId, turnId: second.turnId, marker: secondReply, afterIndex: secondCursor });
+      await continueFxChatAndWait(fixture, { chatId, command: secondPrompt }, secondReply);
       expect((await fxNativeSession(fixture, chatId)).agentSessionId).toBe(session.agentSessionId);
       const transcript = (await fixture.client.getMessages(chatId)).messages;
       expect(userContents(transcript)).toEqual([firstPrompt, secondPrompt]);
@@ -696,18 +656,12 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
 
     await withIntegrationFixture('fx-scripted-child-death', async (fixture) => {
       const chatId = fixture.newChatId();
-      const firstCursor = fixture.client.markEvents();
-      const first = await fixture.client.startChat(scriptedFxStartRequest({
-        chatId, projectPath: fixture.executionDirs.project, command: promptOf[0]!,
-      }));
-      await waitForVisibleResponse({ fixture, chatId, turnId: first.turnId, marker: replies[0]!, afterIndex: firstCursor });
+      await startFxChatAndWait(fixture, { chatId, command: promptOf[0]! }, replies[0]!);
       const session = await fxNativeSession(fixture, chatId);
       const [idleChild] = await waitForLaunchedProcesses(fixture, 1);
       process.kill(idleChild!, 'SIGKILL');
 
-      const secondCursor = fixture.client.markEvents();
-      const second = await fixture.client.runChat(scriptedFxRunRequest({ chatId, command: promptOf[1]! }));
-      await waitForVisibleResponse({ fixture, chatId, turnId: second.turnId, marker: replies[1]!, afterIndex: secondCursor });
+      await continueFxChatAndWait(fixture, { chatId, command: promptOf[1]! }, replies[1]!);
       expect(await waitForLaunchedProcesses(fixture, 2)).toHaveLength(2);
 
       const thirdCursor = fixture.client.markEvents();
@@ -720,9 +674,7 @@ describe.skipIf(!FX_BINARY)('scripted fx', () => {
       })).type).toBe('agent-run-failed');
       held.release();
 
-      const fourthCursor = fixture.client.markEvents();
-      const fourth = await fixture.client.runChat(scriptedFxRunRequest({ chatId, command: promptOf[2]! }));
-      await waitForVisibleResponse({ fixture, chatId, turnId: fourth.turnId, marker: replies[2]!, afterIndex: fourthCursor });
+      await continueFxChatAndWait(fixture, { chatId, command: promptOf[2]! }, replies[2]!);
 
       expect((await fxNativeSession(fixture, chatId)).agentSessionId).toBe(session.agentSessionId);
       const messages = (await fixture.client.getMessages(chatId)).messages;

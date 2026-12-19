@@ -4,13 +4,12 @@ import { chatCompletionsText } from '../../support/fake-chat-completions-model.j
 import { FxAcpOwner } from '../../support/fx-acp-probe.js';
 import { GarconWsRequestError } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
-import { waitForVisibleResponse } from '../../support/live-agent.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   FX_BINARY,
   fxNativeSession,
-  scriptedFxStartRequest,
   setupScriptedFx,
+  startFxChatAndWait,
 } from '../../support/scripted-fx.js';
 
 const TURN_TIMEOUT_MS = 120_000;
@@ -44,13 +43,7 @@ describe.skipIf(!FX_BINARY)('scripted fx native history', () => {
 
     await withIntegrationFixture('fx-scripted-history-busy', async (fixture) => {
       const chatId = fixture.newChatId();
-      const cursor = fixture.client.markEvents();
-      const turn = await fixture.client.startChat(scriptedFxStartRequest({
-        chatId, projectPath: fixture.executionDirs.project, command: prompt,
-      }));
-      await waitForVisibleResponse({
-        fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor,
-      });
+      await startFxChatAndWait(fixture, { chatId, command: prompt }, reply);
       const session = await fxNativeSession(fixture, chatId);
       const before = await fixture.client.getMessages(chatId);
       await fixture.restartGarcon();
@@ -91,12 +84,8 @@ describe.skipIf(!FX_BINARY)('scripted fx native history', () => {
 
     await withIntegrationFixture('fx-scripted-history-pages', async (fixture) => {
       const chatId = fixture.newChatId();
-      const afterIndex = fixture.client.markEvents();
       const first = turns[0]!;
-      const turn = await fixture.client.startChat(scriptedFxStartRequest({
-        chatId, projectPath: fixture.executionDirs.project, command: first.prompt,
-      }));
-      await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: first.reply, afterIndex });
+      await startFxChatAndWait(fixture, { chatId, command: first.prompt }, first.reply);
       const { agentSessionId } = await fxNativeSession(fixture, chatId);
       await fixture.restartGarcon();
 

@@ -9,12 +9,12 @@ import {
   waitForFxProbeMarker,
 } from '../../support/fx-acp-probe.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { LIVE_TURN_TIMEOUT_MS, waitForVisibleResponse } from '../../support/live-agent.js';
+import { LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   FX_BINARY,
+  continueFxChatAndWait,
   fxNativeSession,
-  scriptedFxRunRequest,
   scriptedFxStartRequest,
   setupScriptedFx,
   type ScriptedFxTestEnvironment,
@@ -206,11 +206,7 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
         held.release();
         expect(testEnvironment.model.requests()).toHaveLength(1);
 
-        const nextCursor = fixture.client.markEvents();
-        const next = await fixture.client.runChat(scriptedFxRunRequest({ chatId, command: recovery }));
-        await waitForVisibleResponse({
-          fixture, chatId, turnId: next.turnId, marker: recoveryReply, afterIndex: nextCursor,
-        });
+        await continueFxChatAndWait(fixture, { chatId, command: recovery }, recoveryReply);
 
         expect((await fxNativeSession(fixture, chatId)).agentSessionId).toBe(session.agentSessionId);
         const transcript = (await fixture.client.getMessages(chatId)).messages;
@@ -266,11 +262,7 @@ describe.skipIf(!FX_BINARY)('scripted fx steering', () => {
         held.release();
         expect(testEnvironment.model.requests()).toHaveLength(1);
 
-        const nextCursor = fixture.client.markEvents();
-        const next = await fixture.client.runChat(scriptedFxRunRequest({ chatId, command: recovery }));
-        await waitForVisibleResponse({
-          fixture, chatId, turnId: next.turnId, marker: recoveryReply, afterIndex: nextCursor,
-        });
+        await continueFxChatAndWait(fixture, { chatId, command: recovery }, recoveryReply);
 
         expect((await fxNativeSession(fixture, chatId)).agentSessionId).toBe(session.agentSessionId);
         const transcript = (await fixture.client.getMessages(chatId)).messages;
