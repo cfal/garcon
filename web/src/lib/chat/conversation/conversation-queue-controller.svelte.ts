@@ -326,9 +326,10 @@ export class ConversationQueueController {
 					chatId,
 					'error',
 					m.chat_notice_steer_outcome_unconfirmed(),
+					'steer',
 				);
 			} else if (result.delivery !== 'queued' && result.steerAcknowledgement === 'submitted') {
-				this.options.chatState.appendLocalNoticeForChat(chatId, 'info', m.chat_notice_steer_submitted());
+				this.options.chatState.appendLocalNoticeForChat(chatId, 'info', m.chat_notice_steer_submitted(), 'steer');
 			}
 		} catch (error) {
 			if (!this.#hasChat(chatId)) throw error;
@@ -350,6 +351,7 @@ export class ConversationQueueController {
 				!instanceConfirmed || failure.deliveryOutcome === 'unknown' || !failure.structured
 					? m.chat_notice_steer_outcome_unconfirmed()
 					: steerFailureNotice(error),
+				'steer',
 			);
 			throw error;
 		}

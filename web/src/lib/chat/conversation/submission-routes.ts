@@ -190,7 +190,7 @@ export async function submitSteerRoute(
 		} else {
 			deps.chatState.markOptimisticUserInputDelivered(chatId, submission.clientMessageId);
 			if (result.steerAcknowledgement === 'submitted') {
-				deps.chatState.appendLocalNoticeForChat(chatId, 'info', m.chat_notice_steer_submitted());
+				deps.chatState.appendLocalNoticeForChat(chatId, 'info', m.chat_notice_steer_submitted(), 'steer');
 			}
 		}
 		return 'accepted';
@@ -206,6 +206,7 @@ export async function submitSteerRoute(
 			context.chatId,
 			'error',
 			outcomeUnknown ? m.chat_notice_steer_outcome_unconfirmed() : steerFailureNotice(error),
+			'steer',
 		);
 		return outcomeUnknown ? 'unknown' : 'rejected';
 	}

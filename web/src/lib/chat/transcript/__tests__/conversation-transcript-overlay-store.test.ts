@@ -291,6 +291,31 @@ describe('ConversationTranscriptOverlayStore', () => {
 		expect(overlays.forChat('chat-1').excludedResendOrdinals).toEqual([]);
 	});
 
+	it('bounds steer notices separately and clears them on the next submission, explicit clear or replacement', () => {
+		const overlays = new ConversationTranscriptOverlayStore();
+		const overlay = overlays.forChat('chat-1');
+		for (let index = 0; index < 10; index += 1) {
+			overlays.appendLocalNotice('chat-1', 'info', `steer-${index}`, 'steer');
+			overlays.appendServerNotice('chat-1', 'warning', `server-${index}`);
+		}
+		expect(overlay.notices).toHaveLength(16);
+		overlays.applyCommittedBatch({
+			chatId: 'chat-1', transcriptViewId: 'view', lastOrdinal: 1,
+			messages: [echoed('steer', 1)], resendCandidates: [], noticeRevision: overlay.noticeRevision,
+		});
+		expect(overlay.notices.map(notice => notice.content)).toEqual([
+			'steer-2', 'steer-3', 'steer-4', 'steer-5', 'steer-6', 'steer-7', 'steer-8', 'steer-9',
+		]);
+		overlays.upsertOptimisticInput('chat-1', optimistic('next'), 1);
+		expect(overlay.notices).toEqual([]);
+		overlays.appendLocalNotice('chat-1', 'warning', 'uncertain', 'steer');
+		overlays.clearNoticesThrough('chat-1');
+		expect(overlay.notices).toEqual([]);
+		overlays.appendLocalNotice('chat-1', 'error', 'refused', 'steer');
+		overlays.resetForTranscriptReplacement('chat-1');
+		expect(overlay.notices).toEqual([]);
+	});
+
 	it('bounds retained server notices per chat without dropping local notices', () => {
 		const overlays = new ConversationTranscriptOverlayStore();
 		overlays.appendLocalNotice('chat-1', 'warning', 'local');

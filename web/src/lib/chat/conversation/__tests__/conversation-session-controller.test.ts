@@ -4692,7 +4692,7 @@ describe('ConversationSessionController', () => {
 		);
 	});
 
-	it('uses Ctrl+Enter preference to steer an active turn without queueing', async () => {
+	it.each(['submitted', 'confirmed'] as const)('uses Ctrl+Enter preference to steer an active turn without queueing (%s)', async steerAcknowledgement => {
 		const chat = createRunningChat({ agentId: 'codex', model: 'gpt-5.5', isProcessing: true });
 		const { deps } = createDeps(chat);
 		deps.composerState.inputText = '/review the failing contract literally';
@@ -4700,7 +4700,7 @@ describe('ConversationSessionController', () => {
 			success: true,
 			commandType: 'steer',
 			clientRequestId: 'req-steer-hotkey',
-			steerAcknowledgement: 'submitted',
+			steerAcknowledgement,
 			chatId: 'chat-1',
 			turnId: 'turn-1',
 			status: 'accepted',
@@ -4712,9 +4712,13 @@ describe('ConversationSessionController', () => {
 		);
 
 		expect(outcome).toBe('accepted');
-		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
-			'chat-1', 'info', expect.stringContaining('submitted'),
-		);
+		if (steerAcknowledgement === 'submitted') {
+			expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+				'chat-1', 'info', expect.stringContaining('submitted'), 'steer',
+			);
+		} else {
+			expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
+		}
 		expect(mockSteerChat).toHaveBeenCalledWith(
 			expect.objectContaining({
 				chatId: 'chat-1',
